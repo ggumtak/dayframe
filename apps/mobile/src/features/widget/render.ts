@@ -1,4 +1,4 @@
-import { captureTask, repairCheck, repairNotice } from './capture';
+import { captureTask, checkpointCapture, drainCaptures, repairCheck, repairNotice } from './capture';
 import { MutationAbortedError } from '@/lib/apiErrors';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
@@ -25,7 +25,7 @@ import { completeOccurrence } from '@/features/reminders/complete';
 import { type AccentId, accentPalette, DEFAULT_ACCENT, parseAccent } from '@/features/settings/palettes';
 import { DEFAULT_PERSONAL_PREFS, parsePersonalPrefs, type StartOfWeek, type TimeFormat } from '@/features/settings/prefs';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
-import { ApiFailure, api } from '@/lib/api';
+import { ApiFailure, api, captureApi } from '@/lib/api';
 import { deviceTimeZone, instantFor, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { countByDate } from '@/lib/occurrences';
@@ -673,11 +673,14 @@ function retryable(error: unknown): boolean {
   return error.status >= 500 || error.status === 401 || error.status === 408 || error.status === 429;
 }
 
-async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPrefs): Promise<void> {
+const account = () => AsyncStorage.getItem('dayframe-account');
+
+async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPrefs, owner: string): Promise<void> {
   const text = String(data.text ?? '').trim();
-  if (!text) return;
+  if (!text || owner !== await account()) return;
   const rawPriority = Number(data.priority);
   const item: PendingQuickAdd = {
+    owner,
     id: uuid(),
     text,
     defaultDate: String(data.defaultDate ?? 'today').trim(),
@@ -686,7 +689,7 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
   };
   await changePendingAdds(items => [...items, item], true);
   const outcome = await addQuickTask(item, prefs, true);
-  if (outcome === 'done' || outcome === 'dropped') await changePendingAdds(items => items.filter(other => other.id !== item.id));
+  if (outcome === 'done' || outcome === 'dropped') await changePendingAdds(items => items.filter(other => other.owner !== owner || other.id !== item.id));
 }
 
 let retryingAdds: Promise<void> | null = null;
@@ -695,20 +698,10 @@ let retryingAdds: Promise<void> | null = null;
 export function retryPendingQuickAdds(): Promise<void> {
   retryingAdds ??= (async () => {
     try {
-      const items = await readPendingAdds();
-      if (!items.length) return;
-      const prefs = await readWidgetPrefs();
-      const settled = new Set<string>();
-      for (const item of items) {
-        if (!item || typeof item.id !== 'string') continue;
-        if (!Number.isFinite(Date.parse(item.at))) { settled.add(item.id); continue; }
-        const outcome = await addQuickTask(item, prefs, false).catch(() => 'retry' as const);
-        if (outcome === 'tags') continue;
-        if (outcome !== 'retry') settled.add(item.id);
-        // Still offline: the rest would fail the same way.
-        else break;
-      }
-      await changePendingAdds((current) => current.filter((item) => !settled.has(item.id)));
+      let prefs: WidgetRenderPrefs | undefined;
+      await drainCaptures(account, readPendingAdds,
+        async item => addQuickTask(item, prefs ??= await readWidgetPrefs(), false),
+        (owner, ids) => changePendingAdds(items => items.filter(q => q.owner !== owner || !ids.has(q.id))));
     } finally {
       retryingAdds = null;
     }
@@ -722,8 +715,10 @@ export function retryPendingQuickAdds(): Promise<void> {
  */
 async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean): Promise<'done' | 'retry' | 'tags' | 'dropped'> {
   const { id, text: rawText, defaultDate } = item;
-  const account = () => AsyncStorage.getItem('dayframe-account');
-  const owner = await account();
+  const { owner } = item;
+  if (!owner || owner !== await account()) return 'dropped';
+  const updateOwned = (change: (current: WidgetSnapshot) => WidgetSnapshot) =>
+    update(async current => owner === await account() ? change(current) : current);
   const rawPriority = item.priority ?? Number.NaN;
   const zone = deviceTimeZone();
   const typedAt = Temporal.Instant.from(item.at);
@@ -741,7 +736,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   }
 
   if (parsed?.tags.some(isHiddenTag)) {
-    await update(current => ({ ...current, notice: kindCopy.reserved }));
+    await updateOwned(current => ({ ...current, notice: kindCopy.reserved }));
     return 'dropped';
   }
 
@@ -771,7 +766,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   } : null;
 
   if (optimistic) {
-    await update((current) => {
+    await updateOwned((current) => {
       const kept = snapshotTasks([{ ...optimistic, completed_at: null }], Date.now());
       return {
         ...current,
@@ -783,7 +778,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     });
   }
 
-  let created: Task;
+  let created: Task | null;
   try {
     created = await captureTask(item, {
       title, priority, timezone: zone,
@@ -791,24 +786,24 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
       ...(parsed?.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
       ...(parsed?.recurrence_local_time ? { recurrence_local_time: parsed.recurrence_local_time } : {}),
       ...(parsed?.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
-    }, parsed?.project ?? null, parsed?.tags ?? [], api, () => recordStorage.getItem('dayframe-project-meta-v1'),
+    }, parsed?.project ?? null, parsed?.tags ?? [], captureApi(owner), () => recordStorage.getItem('dayframe-project-meta-v1'),
     async () => !!owner && owner === await account(),
-    () => changePendingAdds(items => items.map(other => other.id === id ? item : other), true),
+    () => changePendingAdds(items => checkpointCapture(items, item), true),
     async repair => {
-      await update(current => ({ ...current, repairs: [...(current.repairs ?? []).filter(r => r.id !== id), repair] }));
+      await updateOwned(current => ({ ...current, repairs: [...(current.repairs ?? []).filter(r => r.id !== id), { ...repair, owner }] }));
     });
   } catch (error) {
-    if (error instanceof MutationAbortedError) return 'dropped';
+    if (error instanceof MutationAbortedError) return 'retry';
     const again = retryable(error);
     if (item.created) {
       if (owner !== await account()) return 'dropped';
       // A link failure is never a reason to undo the created task or lose the remaining tags.
-      await update(current => ({ ...current, notice: kindCopy.tagsPending }));
+      await updateOwned(current => ({ ...current, notice: kindCopy.tagsPending }));
       externalChange();
       return again ? 'retry' : 'tags';
     }
     if (fresh) {
-      await update((current) => ({
+      await updateOwned((current) => ({
         ...current,
         notice: again ? '연결되면 추가합니다' : '추가하지 못했습니다',
         tasks: current.tasks.filter((task) => task.id !== id),
@@ -818,9 +813,9 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     return again ? 'retry' : 'dropped';
   }
 
-  if (owner !== await account()) return 'dropped';
+  if (!created || owner !== await account()) return 'dropped';
   const matchedProject = item.project;
-  await update((current) => {
+  await updateOwned((current) => {
     const nextSnapshot = withTask(current, id, created);
     return matchedProject
       ? { ...nextSnapshot, tasks: nextSnapshot.tasks.map((task) => (task.id === created.id ? { ...task, projectName: matchedProject.name } : task)) }
@@ -1084,6 +1079,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
   if (widgetAction === 'WIDGET_DELETED') return;
   const name = widgetInfo.widgetName as WidgetName;
   const data = clickActionData ?? {};
+  const captureOwner = clickAction === ACTIONS.quickAdd || clickAction === ACTIONS.repairKind ? await account() : null;
   const prefs = await readWidgetPrefs();
   if (widgetAction === 'WIDGET_CLICK') {
     if (clickAction === ACTIONS.complete) {
@@ -1104,19 +1100,19 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
       await completeFocus(String(data.id ?? ''), prefs);
     } else if (clickAction === ACTIONS.repairKind) {
       const id = String(data.id ?? '');
-      const owner = await AsyncStorage.getItem('dayframe-account');
+      const owner = captureOwner;
       const guard = async () => {
         if (!owner || owner !== await AsyncStorage.getItem('dayframe-account')) throw new MutationAbortedError();
       };
-      if (owner && (await readSnapshot()).repairs?.some(r => r.id === id)) {
+      if (owner && (await readSnapshot()).repairs?.some(r => r.id === id && r.owner === owner)) {
         try {
-          await repairCheck(api, id, guard);
+          await repairCheck(captureApi(owner), id, guard);
           await update(current => ({ ...current, notice: null, repairs: current.repairs?.filter(r => r.id !== id) }));
           externalChange();
         } catch { /* Preserve the explicit repair action until the link is confirmed. */ }
       }
     } else if (clickAction === ACTIONS.quickAdd) {
-      await quickAddTask(data, prefs);
+      if (captureOwner) await quickAddTask(data, prefs, captureOwner);
     } else if (clickAction === ACTIONS.quickAddHabit) {
       await quickAddHabit(data, prefs);
     } else if (clickAction === ACTIONS.postpone) {

@@ -24,7 +24,7 @@ import { taskRun } from './store';
 export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrder?: boolean }) {
   const minute = useMinute();
   const { byId } = useTaskIndex();
-  const { checks } = useTaskKinds();
+  const { checks, focusable } = useTaskKinds();
   const { complete } = useTaskFlow();
   const { colors } = useTheme();
   const { run, setRows, execute, preview, pending, blocked } = useTaskRun();
@@ -47,7 +47,7 @@ export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrd
       <>
         {showOrder && <ScrollView style={{ maxHeight: 130 }} contentContainerStyle={styles.order}>
           <Txt variant="smallStrong">{kindCopy.order}</Txt>
-          {rows.map((task, index) => <Txt key={task.id} variant="small">{index + 1}. {task.title}</Txt>)}
+          {rows.filter(t => focusable.has(t.id)).map((task, index) => <Txt key={task.id} variant="small">{index + 1}. {task.title}</Txt>)}
         </ScrollView>}
         {caption && <View style={styles.order}>{caption}</View>}
         <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
@@ -79,10 +79,12 @@ export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrd
         <Txt variant="smallStrong" tone="accent">{kindCopy.appointment}{late > 0 ? ' · ' + kindCopy.late(late) : ''}</Txt>
         <Txt variant="bodyStrong" numberOfLines={2}>{item.title}</Txt>
         <View style={styles.actions}>
+          <RunAction icon="square" label={copy.stop} a11y={copy.end}
+            onPress={() => execute('stop_run_focus', preview.key)} />
           <RunAction icon="check" label={kindCopy.complete} a11y={kindCopy.complete} onPress={() => {
             const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find(t => t.id === alert.id);
             const kinds = liveKinds();
-            if (valid() && kinds.ready && live && !live.completed_at && !live.all_day && sameInstant(live.due_at, alert.due)
+            if (valid() && live && !live.completed_at && !live.all_day && sameInstant(live.due_at, alert.due)
               && kinds.checks.has(live.id)) complete(live);
           }} />
           <RunAction icon="play" label={kindCopy.resume} a11y={kindCopy.resume} accent onPress={() => {

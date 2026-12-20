@@ -1,5 +1,5 @@
-import { listChecks } from '@/features/tasks/projectMeta';
-import { attachCheck, CHECK_ONLY_TAG, inferTaskKind, isHiddenTag, type KindChange, resolveTag, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
+import { listChecks, resolvedListChecks } from '@/features/tasks/projectMeta';
+import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { MutationAbortedError } from '@/lib/apiErrors';
 import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
@@ -18,7 +18,7 @@ import {
 } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
 
-import { createOnce, finishTags, type TagProgress } from './taskCreate';
+import { createOnce, finishTags, initialKind, resolveNamedList, type TagProgress } from './taskCreate';
 import { checkpointWrites, claimedAccountId, flushPersistedClient, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 import {
@@ -67,7 +67,7 @@ async function ensureProject(name: string): Promise<Project> {
 }
 
 async function ensureTag(name: string): Promise<Tag> {
-  const find = (list: Tag[] | undefined) => list?.find((tag) => sameName(tag.name, name));
+  const find = (list: Tag[] | undefined) => list?.find(tag => tagKey(tag.name) === tagKey(name));
   const cached = find(queryClient.getQueryData<Tag[]>(keys.tags));
   if (cached) return cached;
   const owner = claimedAccountId();
@@ -156,19 +156,23 @@ export function discardRejectedLine(row: RejectedLine) {
   });
 }
 
-async function postTask(vars: CreateTaskVars) {
+async function postTask(vars: CreateTaskVars, owner: string | null) {
   if (vars.created) return { task: await api.task(vars.id), repair: false };
-  const project = vars.projectName && !vars.input.parent_task_id ? await ensureProject(vars.projectName) : null;
+  await resolveNamedList(vars, ensureProject, resolvedListChecks, async () => {
+    if (!owner || owner !== claimedAccountId()) throw new MutationAbortedError();
+    await checkpointWrites();
+  });
+  if (!owner || owner !== claimedAccountId()) throw new MutationAbortedError();
   const kind = vars.taskKind ?? (vars.tagNames?.some(isHiddenTag) ? 'check' : undefined);
-  return createOnce(api, { ...vars.input, id: vars.id, kind, ...(project ? { project_id: project.id } : {}) });
+  return createOnce(api, { ...vars.input, id: vars.id, kind });
 }
 
 queryClient.setMutationDefaults(writes.createTask, {
   scope,
   mutationFn: async (vars: CreateTaskVars) => {
     const owner = claimedAccountId();
-    const { task, repair } = await postTask(vars).catch(error => {
-      const row = rejectedLine(error, vars);
+    const { task, repair } = await postTask(vars, owner).catch(error => {
+      const row = !vars.created && rejectedLine(error, vars);
       if (row && owner && owner === claimedAccountId()) {
         queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
           ...(rows ?? []).filter(item => item.id !== row.id), row,
@@ -181,9 +185,10 @@ queryClient.setMutationDefaults(writes.createTask, {
     // From this point, pending ordinary tags have no say in classification. In
     // particular a replay may have just read another device's newer explicit choice.
     vars.created = true;
-    if (vars.taskKind !== task.kind) {
-      editTasks(tasks => tasks.map(row => row.id === task.id ? { ...row, kind: task.kind } : row));
-    }
+    vars.remainingTags ??= (vars.tagNames ?? []).filter(name => !isHiddenTag(name));
+    editTasks(tasks => tasks.map(row => row.id === task.id && !row.user_id ? { ...row, kind: task.kind } : row));
+    if (vars.remainingTags.length) await checkpointWrites();
+    if (owner !== claimedAccountId()) throw new MutationAbortedError();
     if (repair) {
       showToast(kindCopy.repair(task.title), {
         actionLabel: kindCopy.retry, onAction: () => {
@@ -225,7 +230,7 @@ queryClient.setMutationDefaults(writes.createTask, {
   },
   onSuccess: (task: Task) => {
     if (hasPendingTaskWrite(task.id)) return;
-    editTasks((tasks) => tasks.map((item) => (item.id === task.id ? task : item)));
+    editTasks(tasks => tasks.map(item => item.id === task.id && !item.user_id ? task : item));
   },
   onSettled: () => settle(keys.tasks, keys.taskTags, keys.projects, keys.tags),
 });
@@ -349,7 +354,8 @@ queryClient.setMutationDefaults(writes.reopenTask, {
   // Put the task back at once; the completion it undoes may still be waiting in the queue.
   onMutate: async (task: Task) => {
     await hold(keys.tasks, keys.completedTasks);
-    editTasks((tasks) => [...tasks.filter((item) => item.id !== task.id), { ...task, completed_at: null }]);
+    const reopened = reopenedTask(task, completedRows(queryClient));
+    editTasks(tasks => [...tasks.filter(item => item.id !== task.id), reopened]);
     queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((item) => item.id !== task.id));
   },
   onSuccess: (task: Task) => {
@@ -960,10 +966,7 @@ export function useTaskActions() {
     create: (vars: Omit<CreateTaskVars, 'id'>) => {
       const id = uuid();
       const { input } = vars;
-      const taskKind = inferTaskKind({
-        timed: !!input.due_at && !input.all_day, durationMinutes: input.duration_minutes ?? null,
-        listDefault: listChecks(input.project_id), override: vars.taskKind,
-      });
+      const taskKind = initialKind(vars, listChecks(input.project_id));
       const names = (vars.tagNames ?? []).filter(name => !isHiddenTag(name));
       if (names.length !== vars.tagNames?.length && vars.tagNames?.length) showToast(kindCopy.reserved);
       create({ ...vars, id, taskKind, tagNames: taskKind === 'check' ? [CHECK_ONLY_TAG, ...names] : names,

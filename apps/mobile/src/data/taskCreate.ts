@@ -1,6 +1,6 @@
 import { ApiFailure, rejectsField } from '../lib/apiErrors.ts';
 import type { Task, TaskInput } from '../lib/shared.ts';
-import { isHiddenTag } from '../features/tasks/taskKind.ts';
+import { inferTaskKind, isHiddenTag, type TaskKind } from '../features/tasks/taskKind.ts';
 
 type TaskApi = { createTask(input: TaskInput): Promise<Task>; task(id: string): Promise<Task> };
 
@@ -28,4 +28,26 @@ export async function finishTags(progress: TagProgress, names: readonly string[]
     progress.remainingTags = pending.slice(index + 1);
     await checkpoint();
   }
+}
+
+type Draft = {
+  input: TaskInput; projectName?: string | null; taskKind?: TaskKind; tagNames?: string[];
+};
+
+export function initialKind(draft: Draft, listDefault: boolean) {
+  const { input, taskKind } = draft;
+  if (!taskKind && draft.projectName && !input.parent_task_id && !input.project_id) return undefined;
+  return inferTaskKind({ timed: !!input.due_at && !input.all_day, durationMinutes: input.duration_minutes ?? null,
+    listDefault, override: taskKind });
+}
+
+/** Resolve once and checkpoint both the ID and choice. Retries must not consult a changed list default. */
+export async function resolveNamedList(draft: Draft, project: (name: string) => Promise<{ id: string }>,
+  listChecks: (id: string) => Promise<boolean>, checkpoint: () => Promise<void>) {
+  if (!draft.projectName || draft.input.parent_task_id) return;
+  const id = draft.input.project_id ?? (await project(draft.projectName)).id;
+  const input = { ...draft.input, project_id: id };
+  draft.taskKind ??= draft.tagNames?.some(isHiddenTag) ? 'check' : initialKind({ input }, await listChecks(id));
+  draft.input = input;
+  await checkpoint();
 }

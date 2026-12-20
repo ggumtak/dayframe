@@ -11,6 +11,7 @@ const empty: WidgetSnapshot = { signedIn: false, tasks: [] };
 
 /** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
 export interface PendingQuickAdd extends Capture {
+  owner: string;
   /** The task id, the same on every try, so a try that did reach the server is not added twice. */
   id: string;
   text: string;

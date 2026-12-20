@@ -1,9 +1,27 @@
--- Opt-in read. The kind and the task always come from the same MVCC snapshot.
+-- Match JS trim (ECMAScript WhiteSpace + LineTerminator), NFC and ASCII case.
+-- NFC also maps the Kelvin sign to K. Leave existing spellings and links intact.
+create or replace function public.is_check_only_tag(value text)
+returns boolean language sql immutable strict parallel safe security invoker set search_path = '' as $$
+  select lower(pg_catalog.normalize(btrim(value,
+    U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'),
+    'NFC') collate "C") = '__df_checkonly'
+$$;
+revoke all on function public.is_check_only_tag(text) from public, anon, authenticated;
+grant execute on function public.is_check_only_tag(text) to authenticated;
+
+-- Nonunique so an account with several legacy variants remains readable.
+create index if not exists tags_check_only_owner on public.tags(user_id,id)
+  where public.is_check_only_tag(name);
+
+-- Compute the marker IDs once. Keep the membership probe correlated to the page's
+-- task IDs instead of hashing the account's full task_tags history for each page.
 create or replace view public.tasks_with_kind with (security_invoker = true) as
 select t.*, case when exists (
-  select from public.task_tags l join public.tags g on (g.user_id,g.id) = (l.user_id,l.tag_id)
+  select from public.task_tags l
   where (l.user_id,l.task_id) = (t.user_id,t.id)
-    and lower(btrim(g.name)) = '__df_checkonly'
+    and l.tag_id = any(array(select g.id from public.tags g
+      where g.user_id = auth.uid() and public.is_check_only_tag(g.name)))
+  offset 0
 ) then 'check' else 'focus' end as kind
 from public.tasks t;
 revoke all on public.tasks_with_kind from public, anon, authenticated;
@@ -39,11 +57,17 @@ begin
     returning * into saved;
     if item->>'kind' = 'check' then
       if reserved is null then
-        insert into public.tags(name) values ('__df_checkonly')
-          on conflict (user_id,lower(name)) do nothing returning id into reserved;
+        select id into reserved from public.tags
+          where user_id = auth.uid() and public.is_check_only_tag(name)
+          order by id limit 1 for share;
         if reserved is null then
-          select id into strict reserved from public.tags
-            where user_id = auth.uid() and lower(name) = '__df_checkonly' for key share;
+          insert into public.tags(name) values ('__df_checkonly')
+            on conflict (user_id,lower(name)) do nothing returning id into reserved;
+          if reserved is null then
+            select id into strict reserved from public.tags
+              where user_id = auth.uid() and public.is_check_only_tag(name)
+              order by id limit 1 for share;
+          end if;
         end if;
       end if;
       insert into public.task_tags(task_id,tag_id) values (saved.id,reserved);

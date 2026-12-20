@@ -2469,7 +2469,7 @@ export default function AskAssistant() {
           undoSteps.push(() => localUndo.forEach((step) => step()));
           appliedCount += 1;
         } else if (action.kind === 'update_task' && action.taskId) {
-          const kindOf = action.taskKind ? kindReader() : null;
+          const kindOf = action.taskKind ? kindReader([{ id: action.taskId }]) : null;
           if (action.taskKind && !kindOf) continue;
           const existing = liveTaskById.get(action.taskId);
           if (!existing) continue;
@@ -2754,7 +2754,7 @@ export default function AskAssistant() {
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
-          const kindOf = kindReader();
+          const kindOf = kindReader([existing], 'open');
           if (!kindOf) continue;
           const copyId = taskActions.create({ input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id) });
 

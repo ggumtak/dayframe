@@ -1,5 +1,5 @@
 import { appointmentDecision, dayAppointments, nextAppointment, observeRun, occurrence } from '@/features/taskRun/appointments';
-import { liveKinds, TaskKinds, useKindProjection } from '@/features/tasks/useTaskKinds';
+import { liveKinds, refreshKinds, TaskKinds, useKindProjection } from '@/features/tasks/useTaskKinds';
 import { useIsRestoring } from '@tanstack/react-query';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
@@ -35,7 +35,7 @@ import { showToast } from '@/lib/toast';
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
-import { completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, startableSessions } from './model';
+import { eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, startableSessions } from './model';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
 import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
@@ -837,6 +837,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [running, prefs.focusMinutes]);
 
+  function validTaskTarget(id: string) {
+    const live = liveKinds();
+    if (!live.kinds.has(id)) refreshKinds();
+    return eligibleTaskTarget(id, queryClient.getQueryData<Task[]>(keys.tasks), live.focusable, isTaskHidden);
+  }
+
   const start = useCallback((override?: {
     target?: FocusTarget;
     minutes?: number | null;
@@ -850,9 +856,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const useTarget = override && 'target' in override ? (override.target ?? null) : target;
     // Direct starts (Focus tab, suggestions) follow the same task rules as startFor. Habit starts are unchanged.
     if (useTarget?.kind === 'task') {
-      const live = liveKinds();
-      if (!live.ready || live.checks.has(useTarget.id)
-        || !queryClient.getQueryData<Task[]>(keys.tasks)?.some(task => task.id === useTarget.id)) return false;
+      if (!validTaskTarget(useTarget.id)) return false;
       if (isRoutineRunActive() || habitModalOpen()) {
         showToast(runCopy.routine);
         return false;
@@ -969,7 +973,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
     if (endsAt <= nowMs) {
       if (runPrefs.autoNextFocus && !taskMissing && nowMs - endsAt <= 30 * 60_000) {
-        start({
+        return start({
           mode: 'pomodoro',
           target: resolvedTarget,
           minutes: nextFocusMinutes,
@@ -978,8 +982,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           totalRounds: roundsMeta?.totalRounds ?? null,
           sessionId: nextSessionId,
           roundsBefore: roundsBefore + 1,
-        });
-        return 'restarted';
+        }) ? 'restarted' : 'skipped';
       }
       return 'skipped';
     }
@@ -1113,7 +1116,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   // Exact deadline timeout for countdown/break auto-transitions (zero periodic polling in FocusRuntimeProvider!).
   const appointmentSchedule = useMemo(() => {
-    if (!savedRun?.session || savedRun.date !== todayKey || !kinds.ready || !tasksLoaded) return null;
+    if (!savedRun?.session || savedRun.date !== todayKey || !tasksLoaded) return null;
     const step = savedRun.steps[savedRun.index];
     if (kinds.checks.has(step.id)) return null;
     // The task run has no inter-step rest. A future owned rest must explicitly reserve its next session ID.
@@ -1172,7 +1175,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         const step = run.steps[run.index];
         const owned = session ? active?.id === run.session && active?.task_id === step.id && session.id === run.session
           : !active && restStore.get()?.nextSessionId === run.session && restStore.get()?.taskId === step.id;
-        if (owned && run === taskRun.get() && run.owner === claimedAccountId() && tasks && live.ready
+        if (owned && run === taskRun.get() && run.owner === claimedAccountId() && tasks
           && !live.checks.has(step.id) && !finishedRef.current.has(run.session!)) {
           const mod = getSessionModSnapshot();
           const decision = appointmentDecision(from, time, run, {
@@ -1270,7 +1273,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               : finishedRest?.habitId
                 ? { kind: 'habit', id: finishedRest.habitId }
                 : state.target;
-            state.start({
+            const started = state.start({
               sessionId: finishedRest?.nextSessionId,
               mode: 'pomodoro',
               target: nextTarget,
@@ -1279,6 +1282,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               targetRounds: finishedRest?.remainingRounds ?? null,
               totalRounds: finishedRest?.totalRounds ?? null,
             });
+            if (!started) {
+              showBreakPopup({ event: 'end', long: wasLong });
+              showToast(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
+              return;
+            }
             showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작합니다' });
             showToast(
               wasLong
@@ -1332,10 +1340,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (options.taskId) {
-      const live = liveKinds();
-      if (!live.ready || live.checks.has(options.taskId)
-        || !queryClient.getQueryData<Task[]>(keys.tasks)?.some(task => task.id === options.taskId)
-        || claimRunTap(options.taskId, true)) return;
+      if (!validTaskTarget(options.taskId) || claimRunTap(options.taskId, true)) return;
     }
     const nextTarget: FocusTarget = options.taskId
       ? { kind: 'task', id: options.taskId }
@@ -1574,6 +1579,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (!activePendingSwitch) return;
     const next = activePendingSwitch;
     setPendingSwitch(null);
+    const destination = next.nextTarget;
+    if (destination?.kind === 'task' && (!validTaskTarget(destination.id)
+      || isRoutineRunActive() || habitModalOpen() || claimRunTap(destination.id, false))) return;
+    const sessions = queryClient.getQueryData<FocusSession[]>(keys.focus);
+    if (!sessions?.some(s => s.id === next.forSessionId && s.status === 'running')
+      || hasUnpublishedStart(sessions)) return;
     let completedPomodoro = false;
     if (running) {
       const startedMs = new Date(running.started_at).getTime();

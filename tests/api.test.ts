@@ -339,3 +339,17 @@ test("kind-aware create is one RPC, legacy create and patch contracts are unchan
   assert.equal((await handler(request("tasks/" + habitId, "PATCH", { kind: "check" }))).status, 400);
   assert.deepEqual(calls, ["/rest/v1/tasks", "/rest/v1/rpc/create_tasks_with_kind"]);
 });
+
+test("reserved tag variants use the canonical spelling for inserts and renames", async () => {
+  const names: string[] = [];
+  const handler = createHandler({ url: upstream, key: "test", fetch: async (input, init) => {
+    if (new URL(String(input)).pathname === "/auth/v1/user") return Response.json({ id: userId });
+    const row = JSON.parse(String(init?.body));
+    names.push(row.name);
+    return Response.json([row]);
+  } });
+  const body = { name: "\t__DF_CHECKONLY\u00a0" };
+  assert.equal((await handler(request("tags", "POST", body))).status, 201);
+  assert.equal((await handler(request("tags/" + habitId, "PATCH", body))).status, 200);
+  assert.deepEqual(names, ["__df_checkonly", "__df_checkonly"]);
+});

@@ -1,4 +1,5 @@
-import { QueryClient } from '@tanstack/react-query';
+import { restoreHistory, serializePersistedClient } from '../../data/persistTrim.ts';
+import { dehydrate, hydrate, QueryClient } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -295,7 +296,8 @@ test('first offline check survives streamed backup, staging and restart without 
   });
   const online = mergeSnapshots({ ...emptyData(), tasks: [task('t', { kind: 'focus' })] }, cachedData(client, owner));
   applyKindMetadata(client, owner, online);
-  assert.equal(online.tasks[0].kind, 'check');
+  assert.equal(online.tasks[0].kind, undefined);
+  assert.deepEqual(online.task_tags, []);
   const file = buildBackup(cachedData(client, owner), {}, { version: 'test', update: 'test' }, new Date(stamp));
   const chunks = [...encodeBackup(file)];
   const { server } = await decodeBackup(async () => chunks.shift() ?? new Uint8Array());
@@ -307,5 +309,36 @@ test('first offline check survives streamed backup, staging and restart without 
   await next.hydrateTransfer(owner);
   assert.equal(next.client.getQueryData<Task[]>(keys.tasks)?.[0].kind, 'check');
   assert.equal(planRestore((await next.pendingRestore(owner))!, emptyData()).tasks[0].kind, 'check');
+  client.clear();
+});
+
+test('a trimmed, rehydrated outbox cannot produce an empty backup for a pending check', () => {
+  const { client } = device();
+  client.setQueryData(keys.tasks, [task('t', { kind: 'check' })]);
+  client.getMutationCache().build(client, { mutationKey: ['write', 'task', 'create'], gcTime: Infinity }, {
+    status: 'pending', variables: { id: 't', taskKind: 'check', input: { title: 'offline', due_at: stamp } },
+    submittedAt: 1, isPaused: true, data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+  });
+  const disk = serializePersistedClient({ timestamp: 1, buster: 'v1', clientState: dehydrate(client) }, '2026-12-20', 450);
+  const restored = device().client;
+  hydrate(restored, restoreHistory(JSON.parse(disk)).clientState);
+  assert.equal(restored.getQueryData(keys.tasks), undefined);
+  assert.equal(restored.getMutationCache().getAll().length, 1);
+  assert.throws(() => cachedData(restored, owner), /pending-task/);
+  client.clear();
+  restored.clear();
+});
+
+test('a lost focus create reply cannot remove a joined check link from online export', () => {
+  const { client } = device();
+  const hidden = { ...base, name: '__df_checkonly', id: 'hidden' };
+  const link = { user_id: owner, task_id: 't', tag_id: hidden.id };
+  const data = { ...emptyData(), tasks: [task('t', { kind: 'check' })], tags: [hidden], task_tags: [link] };
+  client.getMutationCache().build(client, { mutationKey: ['write', 'task', 'create'], gcTime: Infinity }, {
+    status: 'pending', variables: { id: 't', taskKind: 'focus' }, submittedAt: 1, isPaused: true,
+    data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+  });
+  applyKindMetadata(client, owner, data);
+  assert.deepEqual(data.task_tags, [link]);
   client.clear();
 });

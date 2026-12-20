@@ -235,3 +235,9 @@ export function startableSessions<T>(
   if (state?.data) return state.data;
   return restoring || state?.fetchStatus === 'fetching' ? undefined : [];
 }
+
+/** Evaluate against the current open cache again when a delayed switch is confirmed. */
+export function eligibleTaskTarget(id: string, tasks: readonly { id: string; completed_at: string | null }[] | undefined,
+  focusable: ReadonlySet<string>, hidden: (id: string) => boolean) {
+  return focusable.has(id) && !hidden(id) && !!tasks?.some(t => t.id === id && !t.completed_at);
+}

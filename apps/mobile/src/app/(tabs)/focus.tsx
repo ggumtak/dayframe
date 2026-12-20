@@ -374,9 +374,9 @@ export default function Focus() {
   const { data: sessions } = useFocusSessions();
   const { data: habits } = useHabits();
   const { tasks: allTasks, byId, children } = useTaskIndex();
-  const { checks, ready: kindsReady } = useTaskKinds();
-  const tasks = useMemo(() => kindsReady ? allTasks.filter(t => !checks.has(t.id)) : EMPTY_TASKS,
-    [allTasks, checks, kindsReady]);
+  const { focusable } = useTaskKinds();
+  const tasks = useMemo(() => allTasks.filter(t => focusable.has(t.id)),
+    [allTasks, focusable]);
   const { completedChildren } = useSubtaskProgress();
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();

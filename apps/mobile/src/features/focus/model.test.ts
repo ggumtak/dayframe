@@ -5,7 +5,7 @@ import { breakBannerSchedule } from './breakPopupModel.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { defaultFocusPrefs, nextBreak, startableSessions } from './model.ts';
+import { defaultFocusPrefs, eligibleTaskTarget, nextBreak, startableSessions } from './model.ts';
 
 test('a start waits only while a first read or cache restore could still reveal a running session', () => {
   const list = [{ id: 'a' }];
@@ -29,4 +29,16 @@ test('the final finite round contributes no rest to guard, quiet, chime or break
   assert.equal(quietDeadline(true, true, session, mod, false, rest, null), 61000);
   assert.deepEqual(chimeTimes(session, prefs.mode, mod, rest, null, 0), [{ at: 61000, rising: false }]);
   assert.deepEqual(breakBannerSchedule(session, prefs.mode, mod, rest, null, 0), []);
+});
+
+test('a pending switch must recheck the destination before stopping the old focus', () => {
+  const tasks = [{ id: 'b', completed_at: null }];
+  const focus = new Set(['a', 'b']);
+  const eligible = () => eligibleTaskTarget('b', tasks, focus, () => false);
+  assert.ok(eligible());
+  focus.delete('b');
+  assert.equal(eligible(), false);
+  focus.add('b');
+  tasks.pop();
+  assert.equal(eligible(), false);
 });

@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import { canonicalTagName } from "../../../packages/shared/taskKind.ts";
 import { z } from "zod";
 import type {
   AppVersion, FocusSession, Habit, HabitLog, HabitStats, McpConnection, NewMcpConnection, Page, Project, RescheduleResult,
@@ -77,6 +78,10 @@ function filters(table: Resource, params: URLSearchParams): Record<string, strin
 }
 
 async function createResource(request: Request, db: Supabase, table: Exclude<Resource, "subtasks">, userId: string) {
+  if (table === "tags") {
+    const { name } = await readJson(request, schema.tag);
+    return { status: 201, data: await insert<Tag>(db, table, { name: canonicalTagName(name) }) };
+  }
   if (table === "habits") {
     const input = await readJson(request, schema.habit);
     const start_date = input.start_date ?? Temporal.Now.zonedDateTimeISO(input.timezone).toPlainDate().toString();
@@ -101,7 +106,10 @@ async function editResource(request: Request, db: Supabase, table: Resource, fil
   switch (table) {
     case "projects": return update<Project>(db, table, filter, requireChanges(await readJson(request, schema.project.partial())));
     case "sections": return update<Section>(db, table, filter, requireChanges(await readJson(request, schema.project.partial())));
-    case "tags": return update<Tag>(db, table, filter, await readJson(request, schema.tag));
+    case "tags": {
+      const { name } = await readJson(request, schema.tag);
+      return update<Tag>(db, table, filter, { name: canonicalTagName(name) });
+    }
     case "tasks": {
       const patch = requireChanges(await readJson(request, schema.taskPatch));
       if ("preserve_recurrence" in patch) {

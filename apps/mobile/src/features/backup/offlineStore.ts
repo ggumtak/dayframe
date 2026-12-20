@@ -123,7 +123,8 @@ export function createOfflineStore(disk: Disk, client: QueryClient, claimed: () 
   }
 
   return {
-    offlineSnapshot: (owner: string) => run(owner, ({ data }) => mergeSnapshots(cachedData(client, owner), data)),
+    offlineSnapshot: (owner: string, purpose: 'backup' | 'restore' = 'backup') =>
+      run(owner, ({ data }) => mergeSnapshots(cachedData(client, owner, purpose), data)),
     pendingRestore: (owner: string) => run(owner, ({ data, manifest }) => {
       if (!manifest?.pending) return null;
       versions.set(data, manifest.revision);
@@ -140,7 +141,7 @@ export function createOfflineStore(disk: Disk, client: QueryClient, claimed: () 
     }, 'startup'),
     stageOffline: (owner: string, incoming: BackupServerData) => run(owner, async ({ data, manifest }, save) => {
       assertOwner(owner, incoming);
-      const current = mergeSnapshots(cachedData(client, owner), data);
+      const current = mergeSnapshots(cachedData(client, owner, 'restore'), data);
       const diff = additions(current, incoming);
       const added = countRows(diff);
       // Even a currently cached completion can disappear on restart. The server has no history-write API.

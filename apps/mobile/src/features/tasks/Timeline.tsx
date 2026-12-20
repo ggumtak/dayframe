@@ -668,7 +668,7 @@ export function Timeline({
   const flow = useTaskFlow();
   const taskActions = useTaskActions();
   const startTaskFocus = useStartTaskFocus();
-  const { checks, ready: kindsReady } = useTaskKinds();
+  const { focusable } = useTaskKinds();
   const { byId: openById } = useTaskIndex();
   const mayPlace = usePlacementGuard();
   const { data: completedAll } = useCompletedTasks();
@@ -1470,7 +1470,7 @@ export function Timeline({
             </View>
 
             <View>
-              {kindsReady && !checks.has(pickedTask.id) && (
+              {focusable.has(pickedTask.id) && (
                 <Row icon="play" label="집중 시작" detail={formatDurationMinutes(pickedDuration)} onPress={startFocusForPicked} />
               )}
               <Row

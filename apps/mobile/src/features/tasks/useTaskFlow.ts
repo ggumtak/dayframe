@@ -364,7 +364,8 @@ export function useTaskFlow() {
   }, [actions]);
 
   const duplicate = useCallback((task: Task, options: { openSubtasks?: Task[]; completedSubtasks?: Task[]; tagNames?: string[] } = {}) => {
-    const kindOf = kindReader();
+    const allChildren = [...(options.openSubtasks ?? []), ...(options.completedSubtasks ?? [])];
+    const kindOf = kindReader([task, ...allChildren]);
     if (!kindOf) return;
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const siblings = allOpen.filter((item) => (task.parent_task_id
@@ -388,7 +389,6 @@ export function useTaskFlow() {
       },
       taskKind: kindOf(task.id), tagNames: options.tagNames,
     });
-    const allChildren = [...(options.openSubtasks ?? []), ...(options.completedSubtasks ?? [])];
     allChildren.forEach((child, index) => {
       actions.create({
         taskKind: kindOf(child.id),

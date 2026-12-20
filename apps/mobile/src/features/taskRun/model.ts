@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { sameInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Task } from '../../lib/shared.ts';
 
 export type Step = { id: string; due: string };
@@ -60,7 +61,7 @@ export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: 
   while (index < run.steps.length) {
     const step = run.steps[index];
     const task = tasks.get(step.id);
-    if (task && !checks.has(task.id) && !task.completed_at && !task.parent_task_id && task.due_at === step.due) break;
+    if (task && !checks.has(task.id) && !task.completed_at && !task.parent_task_id && sameInstant(task.due_at, step.due)) break;
     index++;
   }
   return index === run.index ? run : { ...run, index };

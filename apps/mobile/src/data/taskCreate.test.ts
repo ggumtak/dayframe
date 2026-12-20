@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { ApiFailure, shouldRetryWrite } from '../lib/apiErrors.ts';
 import type { Task } from '../lib/shared.ts';
-import { createOnce, finishTags, type TagProgress } from './taskCreate.ts';
+import { createOnce, finishTags, initialKind, resolveNamedList, type TagProgress } from './taskCreate.ts';
 
 const input = { id: 't', title: 'test', kind: 'check' as const };
 
@@ -34,4 +34,23 @@ test('old strict servers leave the create queued and never receive an unclassifi
     task: async () => assert.fail(),
   }, input), shouldRetryWrite);
   assert.equal(calls, 1);
+});
+
+test('Quick Add defers an unresolved list, persists the first default and preserves explicit focus', async () => {
+  for (const override of [undefined, 'focus'] as const) {
+    const draft = { input: { title: 'errand' }, projectName: 'shop', taskKind: override };
+    assert.equal(initialKind(draft, false), override);
+    let disk = '';
+    await resolveNamedList(draft, async () => ({ id: 'shop-id' }), async () => true,
+      async () => { disk = JSON.stringify(draft); });
+    const saved = JSON.parse(disk);
+    assert.equal(saved.input.project_id, 'shop-id');
+    assert.equal(saved.taskKind, override ?? 'check');
+    await resolveNamedList(saved, async () => assert.fail(), async () => assert.fail(), async () => {});
+    const result = await createOnce({ task: async () => assert.fail(), createTask: async post => {
+      assert.equal(post.kind, override ?? 'check');
+      return post as Task;
+    } }, { ...saved.input, id: 't', kind: saved.taskKind });
+    assert.equal(result.repair, false);
+  }
 });

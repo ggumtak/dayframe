@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { appointmentDecision, appointments, nextAppointment, observeAppointments, observeRun, occurrence } from './appointments.ts';
-import { parseRun } from './model.ts';
+import { projectKinds, reopenedTask } from '../tasks/taskKind.ts';
+import type { Task } from '../../lib/shared.ts';
+import { parseRun, reconcile } from './model.ts';
 
 const run = { owner: 'me', date: '2026-12-20', steps: [{ id: 'work', due: 'date' }], index: 0, session: 'mine' };
 const session = { id: 'mine', date: run.date, endsAt: null, paused: false };
@@ -75,4 +77,16 @@ test('owned observations survive cold start: rejected past edit stays silent, sc
   const empty = observeRun(scheduled, moved.slice(0, 1), 80);
   assert.deepEqual(observeRun(parseRun(JSON.stringify(empty.run))!, moved.slice(0, 1), 110).items, []);
   assert.equal(parseRun(JSON.stringify({ ...saved.run, session: 'new' }))?.observed, undefined);
+});
+
+test('an offline reopen preserves joined kind and unrelated unknowns leave ownership and deadlines intact', () => {
+  const plain = task('reopen') as Task;
+  const row = reopenedTask(plain, [{ ...plain, kind: 'check' }]);
+  assert.equal(row.kind, 'check');
+  const open = [row, { ...task('a'), kind: 'check' as const }, { ...task('work'), kind: 'focus' as const }, task('unknown')];
+  const projection = projectKinds([], [], [], open);
+  assert.ok(!projection.focusable.has('unknown'));
+  assert.equal(reconcile(run, new Map(open.map(t => [t.id, t])),
+    [{ id: 'mine', status: 'running', task_id: 'work' }], 'work', false, projection.checks), run);
+  assert.ok(appointments(open, projection.checks, 0, 500).some(item => item.id === 'a'));
 });

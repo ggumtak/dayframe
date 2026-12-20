@@ -143,7 +143,7 @@ export function BatchBar({
   const projectActions = useProjectActions();
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
-  const { checks, ready: kindsReady } = useTaskKinds();
+  const { focusable } = useTaskKinds();
   const startTaskFocus = useStartTaskFocus();
   const { tasks: allOpenTasks, children } = useTaskIndex();
   const { completedChildren } = useSubtaskProgress();
@@ -751,7 +751,7 @@ export function BatchBar({
   };
 
   const groupIntoNewParent = () => {
-    const kindOf = kindReader();
+    const kindOf = kindReader(groupTargets.roots, 'open');
     if (!kindOf) return;
     const trimmed = groupParentTitle.trim();
     const roots = groupTargets.roots;
@@ -781,7 +781,7 @@ export function BatchBar({
   };
 
   const groupUnderExistingParent = (target: Task) => {
-    const kindOf = kindReader();
+    const kindOf = kindReader(groupTargets.roots, 'open');
     if (!kindOf) return;
     const roots = groupTargets.roots;
     if (!roots.length) return;
@@ -1032,7 +1032,7 @@ export function BatchBar({
   };
 
   const batchPromoteSubtasks = () => {
-    const kindOf = kindReader();
+    const kindOf = kindReader(selectedSubtasks, 'open');
     if (!kindOf) return;
     if (!selectedSubtasks.length) return;
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -1166,7 +1166,9 @@ export function BatchBar({
   };
 
   const batchDuplicate = () => {
-    const kindOf = kindReader();
+    const kindOf = kindReader(groupTargets.roots, id => [
+      ...(children.get(id) ?? []), ...(completedChildren.get(id) ?? []),
+    ]);
     if (!kindOf) return;
     const targets = groupTargets.roots;
     if (!targets.length) return;
@@ -1311,7 +1313,7 @@ export function BatchBar({
   };
 
   const focus = () => {
-    if (!single || !kindsReady || checks.has(single.id)) return;
+    if (!single || !focusable.has(single.id)) return;
     haptic.tap();
     startTaskFocus(single);
     onCancel();
@@ -1499,7 +1501,7 @@ export function BatchBar({
         <View style={[styles.actions, { borderTopColor: colors.border, opacity: count ? 1 : 0.45 }]} pointerEvents={count ? 'auto' : 'none'}>
           {single ? (
             <>
-              {kindsReady && !checks.has(single.id) && <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />}
+              {focusable.has(single.id) && <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />}
               <BatchButton icon="calendar" label="일정" accessibilityLabel="날짜·시간" onPress={() => setScheduling(single)} />
               <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
               <BatchButton icon="folder" label="이동" disabled={!movable.length} onPress={() => setSheet('move')} />

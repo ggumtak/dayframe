@@ -32,7 +32,7 @@ export function usePromoteSubtask() {
   const { byId } = useTaskIndex();
   const reminderOverrides = useReminderOverrides();
   return useCallback((task: Task) => {
-    const kindOf = kindReader();
+    const kindOf = kindReader([task], 'open');
     if (!kindOf) return false;
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];

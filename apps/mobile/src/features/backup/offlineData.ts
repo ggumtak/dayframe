@@ -88,7 +88,7 @@ export function mergeSnapshots(current: BackupServerData, incoming: BackupServer
 export const countRows = (data: BackupServerData) => tables.reduce((n, key) => n + data[key].length, 0);
 
 /** The authenticated cache may contain optimistic rows with a blank user_id. Never infer ownership of file rows. */
-export function cachedData(client: QueryClient, owner: string): BackupServerData {
+export function cachedData(client: QueryClient, owner: string, purpose: 'backup' | 'restore' = 'backup'): BackupServerData {
   const normalize = <T extends { user_id: string }>(row: T) => row.user_id === '' ? { ...row, user_id: owner } : row;
   const queries = <T>(key: readonly string[]) => client.getQueriesData<T[]>({ queryKey: key }).flatMap(([, rows]) => rows ?? []);
   const done = queries<TaskCompletion>(keys.done).map((row) => ({ ...row, task: normalize(row.task) }));
@@ -110,9 +110,20 @@ export function cachedData(client: QueryClient, owner: string): BackupServerData
     focus_sessions: (client.getQueryData<BackupServerData['focus_sessions']>(keys.focus) ?? [])
       .filter((row) => row.status !== 'running').map(normalize),
   };
+  if (purpose === 'backup') assertPendingTasksIncluded(client, data);
   applyKindMetadata(client, owner, data);
   assertOwner(owner, data);
   return data;
+}
+
+function assertPendingTasksIncluded(client: QueryClient, data: BackupServerData) {
+  // The outbox is stored separately and survives eviction of the entire open query.
+  // A backup contains no outbox, so a missing draft (or a still unresolved list) cannot round-trip.
+  const present = new Set(data.tasks.map(id));
+  for (const mutation of client.getMutationCache().findAll({ mutationKey: ['write', 'task', 'create'], status: 'pending' })) {
+    const draft = mutation.state.variables as { id: string; projectName?: string; input?: { project_id?: string } };
+    if (!present.has(draft.id) || (draft.projectName && !draft.input?.project_id)) throw new Error('pending-task');
+  }
 }
 
 /** Apply pending changes last, including when an online export also has a server row. */
@@ -125,7 +136,7 @@ export function applyKindMetadata(client: QueryClient, owner: string, data: Back
   for (const task of data.tasks) if (task.kind) changes.set(task.id, task.kind === 'check');
   for (const mutation of client.getMutationCache().findAll({ mutationKey: ['write', 'task'], status: 'pending' })) {
     const change = pendingKind(mutation.options.mutationKey?.[2], mutation.state.variables);
-    if (change) changes.set(change.taskId, change.kind === 'check');
+    if (change && (!change.initial || !changes.has(change.taskId))) changes.set(change.taskId, change.kind === 'check');
   }
   if (changes.size) {
     data.task_tags = data.task_tags.filter(link => !hidden.has(link.tag_id) || !changes.has(link.task_id));

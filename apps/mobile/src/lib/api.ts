@@ -178,6 +178,20 @@ async function sincePages<T>(
 
 const json = <T>(path: string, method: string, body?: object) => request<T>(path, { method, body: body ?? {} });
 
+// Every page, conflict read and link shares the capture owner's token policy, including 401 retries.
+export function captureApi(owner: string) {
+  if (!owner) throw new ApiFailure(401, 'UNAUTHORIZED', 'Missing account');
+  const pages = <T>(path: string) => backupPages<T>((offset, limit) => accountRead(owner, path, { offset, limit }));
+  return {
+    projects: () => pages<Project>('/projects'),
+    tags: () => pages<Tag>('/tags'),
+    createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
+    task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
+    createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
+    attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
+  };
+}
+
 export const api = {
   me: () => request<User>('/me'),
   updateMe: (patch: UserPatch) => json<User>('/me', 'PATCH', patch),

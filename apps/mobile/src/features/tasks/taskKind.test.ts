@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ApiFailure, MutationAbortedError } from '../../lib/apiErrors.ts';
+import type { Task } from '../../lib/shared.ts';
 import { rejectedLine } from '../../data/quickBatch.ts';
-import { attachCheck, CHECK_ONLY_TAG, pendingKind, projectKinds, readKinds, resolveTag } from './taskKind.ts';
+import { attachCheck, CHECK_ONLY_TAG, pendingKind, projectKinds, readKinds, resolveTag, sourceIds } from './taskKind.ts';
 
 const tag = { id: 'server', name: CHECK_ONLY_TAG, user_id: 'me', created_at: 'now' };
 const link = { user_id: 'me', task_id: 't', tag_id: tag.id };
@@ -18,7 +19,7 @@ test('persisted offline creation and the last pending kind win before any real l
   pending.push(pendingKind('kind', { taskId: 't', kind: 'check' }));
   assert.ok(projectKinds([], [], pending).checks.has('t'));
   assert.equal(projectKinds(undefined, [], pending).ready, false);
-  assert.equal(projectKinds([], [link], []).ready, false);
+  assert.equal(readKinds(projectKinds([], [link], [], [{ id: 't', kind: 'check' }]), ['t']), null);
   assert.ok(projectKinds([tag], [link], []).checks.has('t'));
   assert.equal(rejectedLine(new ApiFailure(400, 'INVALID_INPUT', ''), {
     id: 't', input: {}, batchLine: { text: 'errand', plainText: true, taskKind: 'check' },
@@ -49,19 +50,44 @@ test('logout during resolution or attachment cannot publish an old link, repair 
 test('joined check beats an older empty link snapshot and a missing kind blocks copying and starts', () => {
   const old = Array.from({ length: 5000 }, (_, i) => ({ ...link, task_id: 'old' + i }));
   const snapshot = projectKinds([tag], old, [], [{ id: 't', kind: 'check' }]);
-  assert.equal(readKinds(snapshot)?.('t'), 'check');
+  assert.equal(readKinds(snapshot, ['t'])?.('t'), 'check');
   for (const unknown of [projectKinds([tag], old, [], [{ id: 't' }]), projectKinds(undefined, [link], []),
     projectKinds([tag], undefined, [])]) {
-    assert.equal(unknown.ready, false);
-    assert.equal(readKinds(unknown), null);
+    assert.equal(readKinds(unknown, ['t']), null);
   }
 });
 
 test('one unknown child blocks the entire subtree even with a classified parent', () => {
   const parent = { id: 'parent', kind: 'focus' as const };
   const child = { id: 'child' };
-  assert.equal(readKinds(projectKinds([], [], [], [parent, child])), null);
-  const ready = readKinds(projectKinds([], [], [{ taskId: child.id, kind: 'check' }], [parent, child]));
+  assert.equal(readKinds(projectKinds([], [], [], [parent, child]), ['parent', 'child']), null);
+  const ready = readKinds(projectKinds([], [], [{ taskId: child.id, kind: 'check' }], [parent, child]), ['parent', 'child']);
   assert.equal(ready?.(child.id), 'check');
   assert.equal(ready?.(parent.id), 'focus');
+});
+
+test('unanswered creation cannot overrule a joined kind but a later edit can', () => {
+  const pending = [pendingKind('create', { id: 't', taskKind: 'focus' })];
+  const joined = [{ id: 't', kind: 'check' as const }];
+  const snapshot = projectKinds([tag], [link], pending, joined);
+  assert.ok(snapshot.checks.has('t'));
+  assert.ok(!snapshot.focusable.has('t'));
+  pending.push(pendingKind('kind', { taskId: 't', kind: 'focus' }));
+  assert.ok(projectKinds([tag], [link], pending, joined).focusable.has('t'));
+});
+
+test('source lookup ignores stale unclassified duplicates and unrelated rows but rejects absent IDs', () => {
+  const rows = [{ id: 'other' }, { id: 't', kind: 'check' as const }, { id: 't' }];
+  for (const order of [rows, [...rows].reverse()]) {
+    const snapshot = projectKinds([], [{ ...link, task_id: 'other' }], [], order);
+    assert.equal(readKinds(snapshot, ['t'])?.('t'), 'check');
+    assert.equal(readKinds(snapshot, ['t', 'missing']), null);
+    assert.equal(readKinds(snapshot, ['t', 'other']), null);
+  }
+});
+
+test('copy preflight includes grandchildren before any root is created', () => {
+  const ids = sourceIds([{ id: 'a' }], id => id === 'a' ? [{ id: 'b' } as Task] : id === 'b' ? [{ id: 'c' } as Task] : []);
+  assert.deepEqual([...ids], ['a', 'b', 'c']);
+  assert.equal(readKinds(projectKinds([], [], [], [{ id: 'a', kind: 'focus' }, { id: 'b', kind: 'check' }]), ids), null);
 });

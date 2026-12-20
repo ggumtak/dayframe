@@ -1,4 +1,4 @@
-import { kindReader } from '@/features/tasks/useTaskKinds';
+import { kindReader, refreshKinds } from '@/features/tasks/useTaskKinds';
 import { useSyncExternalStore } from 'react';
 
 import type { useHabitActions } from '@/data/habits';
@@ -107,11 +107,14 @@ export function copyTasksToClipboard(
   }
 
   const sourceTasks = topTasks.length > 0 ? topTasks : unique;
-  const kindOf = kindReader();
+  const sources = sourceTasks.map(task => ({ task,
+    subtasks: (lookup?.childrenOf?.(task.id) ?? selectedChildren.get(task.id) ?? []).filter(t => !t.completed_at),
+  }));
+  const kindOf = kindReader(sources.flatMap(({ task, subtasks }) => [task, ...subtasks]));
   if (!kindOf) return;
-  const items = sourceTasks.map((task) => snapshotTask(task, {
+  const items = sources.map(({ task, subtasks }) => snapshotTask(task, {
     kindOf, tagNames: lookup?.tagsOf?.(task.id),
-    subtasks: lookup?.childrenOf?.(task.id) ?? selectedChildren.get(task.id),
+    subtasks,
   }));
 
   setPayload({ kind: 'tasks', items, copiedAt: Date.now() });
@@ -165,7 +168,11 @@ export function pasteTasksFromClipboard(
   const current = payload;
   if (!current || current.kind !== 'tasks' || current.items.length === 0) return [];
 
-  if (!kindReader()) return [];
+  // The portable snapshot already owns its kinds, even after the source disappears.
+  if (current.items.some(item => !item.taskKind || item.subtasks.some(child => !child.taskKind))) {
+    refreshKinds();
+    return [];
+  }
   const createdParentIds: string[] = [];
   for (const item of current.items) {
     const spec = resolveTaskPasteSpec(item, target);

@@ -109,7 +109,7 @@ export async function pickBackup(owner: string) {
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);
-  const [current, list, device] = await Promise.all([offlineSnapshot(owner), exportWishes(owner), deviceData(owner)]);
+  const [current, list, device] = await Promise.all([offlineSnapshot(owner, 'restore'), exportWishes(owner), deviceData(owner)]);
   checkAccount(owner);
   const known = new Set([...list.deletedIds, ...list.wishes.map(row => row.id)]);
   const newWishes = file.bucket.filter(row => !known.has(row.id)).length;

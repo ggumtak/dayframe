@@ -1,11 +1,11 @@
 import { createOnce, finishTags, type TagProgress } from '../../data/taskCreate.ts';
-import { MutationAbortedError } from '../../lib/apiErrors.ts';
+import { ApiFailure, MutationAbortedError } from '../../lib/apiErrors.ts';
 import type { Project, Tag, TaskInput } from '../../lib/shared.ts';
-import { attachCheck, inferTaskKind, isHiddenTag, resolveTag, type TaskKind } from '../tasks/taskKind.ts';
+import { attachCheck, inferTaskKind, isHiddenTag, resolveTag, tagKey, type TaskKind } from '../tasks/taskKind.ts';
 import { kindCopy } from '../tasks/taskKindCopy.ts';
 
 export type Capture = TagProgress & { id: string; created?: boolean; taskKind?: TaskKind; project?: Pick<Project, 'id' | 'name'> | null };
-export type Repair = { id: string; title: string };
+export type Repair = { id: string; title: string; owner?: string };
 type Tags = { tags(): Promise<Tag[]>; createTag(name: string): Promise<Tag>; attachTag(id: string, tag: string): Promise<void> };
 
 export function repairNotice<T extends { notice?: string | null; repairs?: Repair[] }>(snapshot: T) {
@@ -40,22 +40,68 @@ export async function captureTask(item: Capture, input: TaskInput, project: stri
   await guard();
   await checkpoint();
   await guard();
-  const { task, repair } = await createOnce(api, { ...input, id: item.id, kind: item.taskKind,
-    ...(item.project ? { project_id: item.project.id } : {}) }, item.created);
+  const result = await createOnce(api, { ...input, id: item.id, kind: item.taskKind,
+    ...(item.project ? { project_id: item.project.id } : {}) }, item.created).catch(error => {
+    // Only a read of the acknowledged ID can prove deletion. A tag 404 is different.
+    if (item.created && error instanceof ApiFailure && error.status === 404 && error.code === 'NOT_FOUND') return null;
+    throw error;
+  });
+  if (!result) return null;
+  const { task, repair } = result;
   await guard();
+  item.id = task.id;
   item.created = true;
+  item.remainingTags ??= names.filter(name => !isHiddenTag(name));
+  await checkpoint();
+  await guard();
   if (repair) await warn({ id: task.id, title: task.title });
-  const pending = item.remainingTags ?? names;
+  const pending = item.remainingTags;
   if (pending.length) {
     await guard();
     const tags = await api.tags();
     await finishTags(item, pending, async name => {
       await guard();
-      const tag = tags.find(t => t.name.toLowerCase() === name.toLowerCase()) ?? await resolveTag(name, api, () => true);
+      const tag = tags.find(t => tagKey(t.name) === tagKey(name)) ?? await resolveTag(name, api, () => true);
       await guard();
       await api.attachTag(task.id, tag.id);
       await guard();
     }, checkpoint);
   }
   return task;
+}
+
+type OwnedCapture = Capture & { owner: string; at: string };
+export type CaptureOutcome = 'done' | 'retry' | 'tags' | 'dropped';
+
+export function checkpointCapture<T extends OwnedCapture>(queue: T[], item: T) {
+  const index = queue.findIndex(q => q.owner === item.owner && q.id === item.id && q.at === item.at);
+  if (index < 0) throw new MutationAbortedError();
+  // A fresh tap and a background drain may have read the same earlier checkpoint.
+  const saved = queue[index];
+  if (saved.created && (!item.created || (saved.remainingTags?.length ?? Infinity) < (item.remainingTags?.length ?? Infinity))) {
+    throw new MutationAbortedError();
+  }
+  queue[index] = item;
+  return queue;
+}
+
+export async function drainCaptures<T extends OwnedCapture>(
+  account: () => Promise<string | null>, read: () => Promise<T[]>,
+  send: (item: T) => Promise<CaptureOutcome>, remove: (owner: string, ids: Set<string>) => Promise<void>,
+) {
+  const owner = await account();
+  if (!owner) return;
+  const items = await read();
+  const settled = new Set<string>();
+  for (const item of items) {
+    if (owner !== await account()) return;
+    // A pre-upgrade record with no owner cannot safely be attributed to the current account.
+    if (item?.owner !== owner || typeof item.id !== 'string') continue;
+    if (!Number.isFinite(Date.parse(item.at))) { settled.add(item.id); continue; }
+    const outcome = await send(item).catch(() => 'retry' as const);
+    if (owner !== await account()) return;
+    if (outcome === 'retry') break;
+    if (outcome !== 'tags') settled.add(item.id);
+  }
+  if (settled.size && owner === await account()) await remove(owner, settled);
 }

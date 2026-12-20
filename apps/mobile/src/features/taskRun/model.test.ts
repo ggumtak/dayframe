@@ -99,3 +99,11 @@ test('reclassification skips the next step and detaches the current session with
   assert.equal(reconcile(run, tasks, [], undefined, false, new Set(), true), run);
   assert.equal(reconcile(run, tasks, [{ ...session, id: 'other' }], 'a', false, new Set(), true), null);
 });
+
+test('the cursor accepts a synced representation of the same instant only for that occurrence', () => {
+  const synced = new Map(tasks);
+  synced.set('b', { ...row('b'), due_at: '2026-12-20T09:00:00+09:00' });
+  assert.equal(advance(run, synced).index, 1);
+  synced.set('b', { ...row('b'), due_at: '2026-12-20T00:00:00.000001+00:00' });
+  assert.equal(advance(run, synced).index, 2);
+});

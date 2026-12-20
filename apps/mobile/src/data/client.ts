@@ -180,7 +180,7 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
 export async function checkpointWrites() {
   persister.persistClient({ timestamp: Date.now(), buster: persistOptions.buster ?? '',
     clientState: dehydrate(queryClient, persistOptions.dehydrateOptions) });
-  await flushPersistedClient();
+  if (!await flushPersistedClient()) throw new Error('Write checkpoint failed');
 }
 
 type Key = readonly unknown[];

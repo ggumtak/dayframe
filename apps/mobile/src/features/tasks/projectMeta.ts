@@ -34,6 +34,8 @@ const store = createLocalStore<Record<string, ProjectMeta>>({
   accountScoped: true,
 });
 
+export const resolvedListChecks = async (id: string) => (await store.getWhenReady())[id]?.checkOnlyDefault === true;
+
 export const listChecks = (id?: string | null) => !!id && store.get()[id]?.checkOnlyDefault === true;
 
 export function setProjectMeta(projectId: string, meta: ProjectMeta): void {

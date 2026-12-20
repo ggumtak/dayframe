@@ -1,7 +1,7 @@
 import { useMinute } from '@/lib/clock';
-import { liveKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
+import { liveKinds, refreshKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { dueMinutes, formatTime, logicalToday, deviceTimeZone } from '@/lib/dates';
+import { dueMinutes, formatTime, sameInstant, logicalToday, deviceTimeZone } from '@/lib/dates';
 import { splitToday } from '@/features/tasks/todayList';
 import { byPosition, isTaskHidden } from '@/data/tasks';
 import { appointments, nextAppointment } from './appointments';
@@ -57,11 +57,11 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const starting = useIsMutating({ mutationKey: writes.startFocus, predicate: m =>
     (m.state.variables as { id: string } | undefined)?.id === saved?.session }) > 0;
   const linked = focus.activeTarget?.kind === 'task' ? focus.activeTarget.id : undefined;
-  const { checks, ready: classified } = useTaskKinds();
+  const { checks, focusable } = useTaskKinds();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const ownedBreak = !!saved?.session && saved.session === focus.rest?.nextSessionId
     && focus.rest.taskId === saved.steps[saved.index].id;
-  const ready = classified && hydrated && !!owner && !!tasks && !!sessions;
+  const ready = hydrated && !!owner && !!tasks && !!sessions;
   const stale = saved && (saved.owner !== owner || saved.date !== date || routine.active);
   const run = ready && saved ? (stale ? null : reconcile(saved, tasks, sessions, linked, starting, checks, ownedBreak)) : saved;
   useEffect(() => {
@@ -70,7 +70,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
 
   const pending = !ready || run !== saved || (!!run?.session && focus.running?.id !== run.session);
   const active = !!run && run.index < run.steps.length;
-  const steps = useMemo(() => runSteps(rows, checks), [rows, checks]);
+  const steps = useMemo(() => runSteps(rows.filter(t => focusable.has(t.id))), [rows, focusable]);
   const queue = useMemo(() => active ? run : { owner, date, index: 0, steps, session: null },
     [active, run, owner, date, steps]);
   const now = useMinute() * 60_000;
@@ -86,7 +86,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const current = tasks?.get(queue.steps[queue.index]?.id);
   const following = tasks && active && run.session ? advance(run, tasks, checks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
-  const blocked = pending ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
+  const blocked = pending || (next && !focusable.has(next.id)) ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
     ?? (routine.active ? 'routine' : focus.onBreak || (focus.running && !queue.session) ? 'busy' : undefined);
   // Bind AI approval to this exact list, cursor, focus session and task settings.
   const preview: RunPreview = {
@@ -106,7 +106,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     const stop = action === 'stop_run_focus';
     if (action === 'start_run_focus' ? active : !active) return false;
     if (!stop && (blocked || isRoutineRunActive() || habitModalOpen())) {
-      showToast(copy[blocked ?? 'routine']);
+      if (blocked === 'loading') refreshKinds();
+      else showToast(copy[blocked ?? 'routine']);
       return false;
     }
     if (!stop) {
@@ -115,13 +116,13 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       // A moved appointment or reordered step invalidates an approval before React repaints.
       const visible = liveTasks?.filter(t => !isTaskHidden(t.id));
       if (!tasks || visible?.length !== tasks.size || visible.some(t => tasks.get(t.id) !== t)) return false;
-      if (!live.ready || live.checks.size !== checks.size || [...checks].some(id => !live.checks.has(id))
+      if ((next && !live.focusable.has(next.id)) || live.checks.size !== checks.size || [...checks].some(id => !live.checks.has(id))
         || logicalToday(deviceTimeZone(), dayStartHour).toString() !== date) return false;
     }
     if (!stop && next) {
       // Approval can land between an optimistic task update and React's next commit.
       const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find(t => t.id === next.id);
-      if (!live || live.completed_at || live.parent_task_id || live.due_at !== following.steps[following.index].due
+      if (!live || live.completed_at || live.parent_task_id || !sameInstant(live.due_at, following.steps[following.index].due)
         || live.title !== next.title || live.duration_minutes !== next.duration_minutes) return false;
     }
     if (queue.session) {

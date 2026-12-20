@@ -308,7 +308,7 @@ export function useTaskRowRenderers({
 }: TaskRowRendererProps) {
   const { colors, taskTitleFace } = useTheme();
   const { widthClass } = useLayout();
-  const { checks, ready } = useTaskKinds();
+  const { focusable } = useTaskKinds();
   const phoneToday = variant === 'today' && widthClass === 'compact';
   const selection = useContext(TaskSelectionContext);
   // Read the maps once per list so an updated chain or clock only invalidates the affected rows.
@@ -354,7 +354,7 @@ export function useTaskRowRenderers({
     const projectId = hideProject ? null : task.project_id;
     return (
       <TaskRow
-        task={task} hideStart={hideStart || !ready || checks.has(task.id)} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
+        task={task} hideStart={hideStart || !focusable.has(task.id)} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
         badge={!nested && !selecting && badge?.id === task.id ? badge.label : undefined}
