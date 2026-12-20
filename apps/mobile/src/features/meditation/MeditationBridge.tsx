@@ -3,7 +3,6 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { claimedAccountId, queryClient } from '@/data/client';
-import { keys } from '@/data/keys';
 import { useSession } from '@/data/session';
 import { dayTypes } from '@/features/dayType/store';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -17,6 +16,7 @@ import type { FocusSession } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { copy } from './copy';
+import { conflicts, refreshPlan } from './pending';
 import { reconcile, type Receipt } from './settlement';
 import { onSettingConflict } from './state';
 import { ready } from './targets';
@@ -29,8 +29,10 @@ async function read<T>(owner: string, path: string) {
 
 const workers = new Set<string>();
 const announced = new Set<string>();
+const pendingWrites = () => queryClient.getMutationCache().findAll({ status: 'pending', mutationKey: ['write'] })
+  .map(m => ({ mutationKey: m.options.mutationKey, status: m.state.status, variables: m.state.variables }));
 async function drain(owner: string, current: () => boolean) {
-  if (workers.has(owner) || !onlineManager.isOnline() || !current() || queryClient.isMutating()) return;
+  if (workers.has(owner) || !onlineManager.isOnline() || !current()) return;
   workers.add(owner);
   try {
     const blocked = new Set<string>();
@@ -38,10 +40,11 @@ async function drain(owner: string, current: () => boolean) {
       if (r.owner !== owner || !current()) return;
       const target = r.spec.target?.id ?? r.id;
       if (blocked.has(target)) continue;
-      if (r.step === 'review') { blocked.add(target); continue; }
+      const valid = () => current() && !pendingWrites().some(w => conflicts(r, w));
+      if (r.step === 'review' || !valid()) { blocked.add(target); continue; }
       try {
         await reconcile(r, {
-          current,
+          current: valid,
           checkpoint: async (id, step, patch) => { await invoke(owner, 'checkpoint', { id, step, patch }); },
           insert: row => accountInsert(owner, 'focus_sessions', row),
           read: id => read<FocusSession>(owner, '/focus-sessions/' + id),
@@ -54,8 +57,8 @@ async function drain(owner: string, current: () => boolean) {
             }
           },
           refresh: async receipt => {
-            await Promise.all([keys.focus, ['tasks'], keys.habits, ['habit-logs'], ['habit-stats']].map(queryKey =>
-              queryClient.invalidateQueries({ queryKey }, { throwOnError: true })));
+            await Promise.all(refreshPlan(receipt, pendingWrites()).map(({ queryKey, defer }) =>
+              queryClient.invalidateQueries({ queryKey, refetchType: defer ? 'none' : 'active' }, { throwOnError: true })));
             if (!current() || announced.has(receipt.id)) return;
             announced.add(receipt.id);
             if (receipt.result === 'review') blocked.add(target);

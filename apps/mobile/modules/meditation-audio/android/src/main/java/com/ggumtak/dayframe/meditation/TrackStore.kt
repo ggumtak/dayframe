@@ -73,9 +73,11 @@ internal fun inspect(file: File): AudioInfo {
   } finally { ex.release() }
 }
 
+private fun interface SampleSink { fun emit(sample: Int) }
+
 // Decode on a producer only. Seek before the resume cursor, then trim by output PTS.
 // MediaCodec handles gapless delay/padding from the extractor format.
-private fun decode(file: File, info: AudioInfo, start: Long, done: () -> Boolean, emit: (Int) -> Unit) {
+private fun decode(file: File, info: AudioInfo, start: Long, done: () -> Boolean, sink: SampleSink) {
   val ex = MediaExtractor()
   var codec: MediaCodec? = null
   try {
@@ -120,7 +122,7 @@ private fun decode(file: File, info: AudioInfo, start: Long, done: () -> Boolean
           if (started || frame >= start) {
             if (!started) require(frame - start < info.rate/4)
             started = true
-            emit(v)
+            sink.emit(v)
           }
           frame++
         }
@@ -170,10 +172,15 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
     } catch (_: Throwable) { failed = true }
   }
   fun prime() {
-    block = ready.poll(4,TimeUnit.SECONDS) ?: error("decode")
+    val deadline = SystemClock.elapsedRealtime()+4000
+    while (true) {
+      check(!closed && !failed && SystemClock.elapsedRealtime() < deadline)
+      block = ready.poll(25,TimeUnit.MILLISECONDS) ?: continue
+      break
+    }
     val until = SystemClock.elapsedRealtime()+3000
-    while (ready.size < 10 && !failed && SystemClock.elapsedRealtime()<until) Thread.sleep(5)
-    check(!failed)
+    while (ready.size < 10 && !closed && !failed && SystemClock.elapsedRealtime()<until) Thread.sleep(5)
+    check(!closed && !failed)
   }
   fun next(): Int {
     if (index == block.size) {

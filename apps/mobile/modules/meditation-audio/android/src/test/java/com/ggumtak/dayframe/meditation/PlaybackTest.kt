@@ -1,0 +1,70 @@
+package com.ggumtak.dayframe.meditation
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackTest {
+  @Test(timeout = 1000) fun focusLossBeforeFirstWrite() {
+    val playback = Playback(123)
+    assertThrows(IllegalStateException::class.java) {
+      playback.prime(10) {
+        focusChanged(-1) { reason -> assertEquals("focus",reason); playback.stop() }
+        playback.submit(it) { _, _ -> throw AssertionError("wrote after cancellation") }
+      }
+    }
+    assertThrows(IllegalStateException::class.java) { playback.prime(10) { fail("mixed after cancellation") } }
+    assertEquals(123L,playback.cursor)
+  }
+
+  @Test(timeout = 1000) fun focusLossBetweenPartialWrites() {
+    val playback = Playback(0)
+    var writes = 0
+    assertThrows(IllegalStateException::class.java) {
+      playback.prime(10) { remaining ->
+        playback.submit(remaining) { _, _ ->
+          writes++
+          focusChanged(-2) { playback.stop() }
+          3
+        }
+      }
+    }
+    assertEquals(1,writes)
+    assertEquals(3L,playback.cursor)
+  }
+
+  @Test(timeout = 1000) fun noProgressAbortsAndPartialWritesAdvance() {
+    val p = Playback(0)
+    assertThrows(IllegalStateException::class.java) { p.prime(5) {} }
+    assertThrows(IllegalStateException::class.java) { p.submit(5) { _, _ -> 0 } }
+    p.prime(15) { p.submit(minOf(8,it)) { _, left -> minOf(left,3) } }
+    assertEquals(15L,p.cursor)
+  }
+
+  @Test fun pauseOnPrivateOutputRequiresSameDeviceEvenAfterRestart() {
+    assertEquals(42,pausedRoute(42,0))
+    assertEquals(42,pausedRoute(42,-1))
+    assertEquals(42,pausedRoute(0,42))
+    assertEquals(-1,pausedRoute(-1,0))
+    for (reason in listOf("user","focus")) {
+      assertTrue(needsWarning(reason,42) { it == 99 })
+      assertTrue(needsWarning(reason,-1) { true })
+      assertFalse(needsWarning(reason,42) { it == 42 })
+      assertFalse(needsWarning(reason,0) { false })
+    }
+    assertTrue(needsWarning("route",42) { true })
+  }
+
+  @Test fun finishWhilePausedAndResumedIncludesPauseButNotCallbackDelay() {
+    val first = 5000L
+    val wall = 1000000000L
+    val paused = finishElapsed(null,600000,600000,first+660000)
+    val resumed = finishElapsed(first+360000,300000,600000,first+665000)
+    for (end in listOf(paused,resumed)) {
+      assertEquals(first+660000,end)
+      assertFalse(clockChanged(wall,first,wall+660000,end))
+      assertTrue(clockChanged(wall,first,wall+660000+3*86400000L,end))
+      assertTrue(clockChanged(wall,first,wall-3600000,end))
+      assertTrue(clockChanged(wall,-1,wall+660000,end))
+    }
+  }
+}

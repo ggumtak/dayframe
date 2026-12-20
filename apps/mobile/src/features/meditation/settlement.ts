@@ -1,11 +1,12 @@
 import type { FocusSession } from '../../../../../packages/shared/types.ts';
 import { isMeditation, type Settlement, type Resolution, type Meditation } from './state.ts';
 
-export type Frozen = Omit<Settlement, 'finished' | 'session' | 'target'> & {
+export type Frozen = Omit<Settlement, 'finished' | 'elapsed' | 'session' | 'target'> & {
   target: Settlement['target'] | null; name?: string; settings: Meditation; revision: number;
 };
 export type Receipt = {
   owner: string; id: string; started: number; finished: number; active: number; total: number;
+  elapsed?: number; clockChanged?: boolean;
   outcome: 'natural' | 'save' | 'complete'; spec: Frozen;
   step: 'terminal' | 'focusPending' | 'unlinked' | 'focusSaved' | 'sending' | 'resolved' | 'review';
   row?: FocusSession; request?: Settlement; result?: Resolution;
@@ -70,11 +71,16 @@ export async function reconcile(r: Receipt, io: IO) {
   if (r.step === 'focusSaved') {
     if (t && r.outcome !== 'save' && (r.row?.task_id || r.row?.habit_id)) {
       const { zone, date, hour } = r.spec;
-      await save({ step: 'sending', request: { zone, date, hour, session: r.id, target: t, finished: new Date(r.finished).toISOString() } });
+      if (t.kind === 'task' && (r.clockChanged || r.elapsed == null ||
+        r.elapsed < r.active || Math.abs(r.finished - r.started - r.elapsed) > 60000)) {
+        await save({ step: 'review', result: 'review' });
+      } else await save({ step: 'sending', request: { zone, date, hour, session: r.id, target: t,
+        elapsed: r.elapsed, finished: new Date(r.finished).toISOString() } });
     } else await save({ step: 'resolved', ...(t && r.outcome !== 'save' && { result: 'skipped' }) });
   }
   if (r.step === 'sending') {
-    const result = await io.apply(r.request!);
+    // Pre-ledger clients could have committed an untracked write and lost its reply.
+    const result = r.request!.elapsed == null ? 'review' : await io.apply(r.request!);
     if (!['review', 'skipped', 'applied'].includes(result)) throw new Error('Invalid settlement');
     await save({ step: result === 'review' ? 'review' : 'resolved', result });
   }

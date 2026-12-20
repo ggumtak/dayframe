@@ -1714,3 +1714,13 @@ test("meditation settings are personal, revisioned, strict and never accept file
   }
   assert.equal((await read()).value.duration_minutes, 17);
 });
+
+test("MCP persists canonical meditation bindings for uppercase UUIDs", async () => {
+  const area = "meditation_settings";
+  const id = crypto.randomUUID();
+  const { call, records } = await backend({ personal: true, paged: true, habits: [{ id, name: "Tea" }] });
+  const result = await call("edit_item", { area, revision: 0, completion_target: { kind: "habit", id: id.toUpperCase() } });
+  assert.equal(result.isError, false, result.text);
+  const saved = records.get("dayframe-meditation-v1")!.payload as { completionTarget: { id: string } };
+  assert.equal(saved.completionTarget.id, id);
+});

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { prepareInsert } from '../../lib/backupAccess.ts';
+import { writes } from '../../data/keys.ts';
+import { conflicts, refreshPlan } from './pending.ts';
 import { completed, type Receipt, reconcile } from './settlement.ts';
 import { changeSettings, defaults, exportMeditation, importMeditation, isMeditation, meditationId, meditationKey,
   mergeSettings, readMeditation, settings } from './state.ts';
@@ -10,7 +12,7 @@ const owner = '00000000-0000-4000-8000-000000000001';
 const target = { kind: 'habit', id: owner } as const;
 const id = meditationId(owner);
 const r: Receipt = { owner, id, step: 'terminal', outcome: 'natural', total: 600000, active: 600000, started: Date.now() - 780000,
-  finished: Date.now(), spec: { settings: defaults, revision: 1, zone: 'UTC', hour: 0, date: '2026-12-20',
+  finished: Date.now(), elapsed: 780000, spec: { settings: defaults, revision: 1, zone: 'UTC', hour: 0, date: '2026-12-20',
     target: { ...target, observed: null, desired: 1 } } };
 
 test('strict account page, atomic conflict, backups drop links and never replace local choices', () => {
@@ -36,6 +38,44 @@ test('tagged net minutes round trip, no short or interrupted credit', () => {
   assert.equal(completed({ ...r, active: 170000 }), undefined);
 });
 
+test('mixed-case stored bindings resolve and merge without spurious conflicts', () => {
+  const canonical = { ...defaults, completionTarget: { kind: 'task' as const, id } };
+  const mixed = { ...defaults, completionTarget: { kind: 'task' as const, id: id.toUpperCase() } };
+  assert.deepEqual(readMeditation(meditationKey, mixed), canonical);
+  assert.deepEqual(mergeSettings(defaults, mixed, canonical), canonical);
+});
+
+test('only conflicting writes hold a receipt and optimistic lists are left intact', () => {
+  const write = (mutationKey: readonly string[], variables: unknown) => ({ mutationKey, variables, status: 'pending' });
+  const rename = write(writes.updateProject, { id: owner });
+  const other = write(writes.startFocus, { id: owner });
+  const log = write(writes.setHabitLog, { habitId: owner, date: r.spec.date });
+  assert.equal(conflicts(r, rename), false);
+  assert.equal(conflicts(r, other), false);
+  assert.equal(conflicts(r, write(writes.deleteFocus, id)), true);
+  assert.equal(conflicts(r, log), true);
+  assert.equal(conflicts(r, write(writes.setHabitLog, { habitId: id, date: r.spec.date })), false);
+  assert.deepEqual(refreshPlan(r, [rename, other]).map(p => p.defer), [true, false, false]);
+  assert.deepEqual(refreshPlan({ ...r, spec: { ...r.spec, target: null } }, [rename]),
+    [{ queryKey: ['focus-sessions'], defer: false }]);
+});
+
+test('clock jumps retain focus minutes and hold task recurrence for review', async () => {
+  const task = { kind: 'task' as const, id: owner, due_at: null, occurrence_at: null, updated_at: '2025-12-15T08:00:00Z',
+    recurrence_rule: 'FREQ=DAILY', recurrence_mode: 'schedule' as const, recurrence_anchor_at: null, timezone: 'UTC', includeOverdue: false };
+  for (const drift of [{ clockChanged: true }, { finished: r.finished + 3 * 86400000 }]) {
+    let saved = 0;
+    let review = false;
+    await reconcile({ ...r, ...drift, spec: { ...r.spec, target: task } }, {
+      current: () => true, checkpoint: async () => {}, insert: async row => { saved = Date.parse(row.ended_at!) - r.started; },
+      read: async () => undefined, missing: async () => false, apply: async () => assert.fail(),
+      refresh: async receipt => { review = receipt.step === 'review'; }, ack: async () => assert.fail(),
+    });
+    assert.equal(saved, 600000);
+    assert.ok(review);
+  }
+});
+
 test('death after each durable step and lost insert replies cannot double credit or redirect', async () => {
   let cursor = r;
   let writes = 0, applied = 0, ack = false;
@@ -52,4 +92,17 @@ test('death after each durable step and lost insert replies cannot double credit
   for (let i = 0; i < 4; i++) await assert.rejects(run(), /restart/);
   await run();
   assert.deepEqual([writes, applied, ack], [1, 1, true]);
+});
+
+test('an unconfirmed pre-ledger delivery cannot recreate a deleted habit check-in', async () => {
+  const { date, zone, hour } = r.spec;
+  let review = false;
+  await reconcile({ ...r, step: 'sending', request: {
+    date, zone, hour, session: id, target: r.spec.target!, finished: new Date(r.finished).toISOString(),
+  } }, {
+    current: () => true, checkpoint: async () => {}, insert: async () => assert.fail(),
+    read: async () => undefined, missing: async () => false, apply: async () => assert.fail(),
+    refresh: async receipt => { review = receipt.step === 'review'; }, ack: async () => assert.fail(),
+  });
+  assert.ok(review);
 });

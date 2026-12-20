@@ -2,6 +2,7 @@ package com.ggumtak.dayframe.meditation
 
 import android.app.*
 import android.content.*
+import android.media.AudioManager
 import android.os.*
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -25,6 +26,8 @@ internal object Transport {
   private var startId = 0
   private var sequence = 0L
   private var launch: String? = null
+  private var foreground: (() -> Boolean)? = null
+  private var routeConfirmed = false
   private var promise: Promise? = null
   private var job: ImportJob? = null
   private var pendingWrite: (() -> Unit)? = null
@@ -37,11 +40,11 @@ internal object Transport {
   private fun validate(owner: String) { check(journal?.owner == owner) }
   private fun release(paused: Boolean = false) {
     service?.let {
-      it.stopForeground(if (paused) Service.STOP_FOREGROUND_DETACH else Service.STOP_FOREGROUND_REMOVE)
-      it.stopSelfResult(startId)
+      runCatching { it.stopForeground(if (paused) Service.STOP_FOREGROUND_DETACH else Service.STOP_FOREGROUND_REMOVE) }
+      runCatching { it.stopSelfResult(startId) }
     }
     service = null
-    if (!paused) manager.cancel(SLOT)
+    if (!paused) runCatching { manager.cancel(SLOT) }
   }
   private fun show() { runCatching { manager.notify(SLOT,notification(ctx,live)) } }
   private fun clearPreview() { preview?.close(); preview = null }
@@ -72,16 +75,22 @@ internal object Transport {
     val player = engine
     player?.silence()
     val active = player?.active() ?: row.getLong("active")
-    val wall = if (player != null) row.getLong("wall")+active-row.getLong("active") else System.currentTimeMillis()
+    val elapsed = now()
+    val end = finishElapsed(player?.anchor,row.getLong("active"),active,elapsed)
+    val wall = System.currentTimeMillis() - (elapsed-end)
+    val initial = row.optLong("initial",-1)
     val receipt = if (outcome in listOf("natural","save","complete") && active >= 60000)
       JSONObject().put("spec",row.getJSONObject("spec")).put("id",row.getString("id")).put("owner",j.owner)
         .put("outcome",outcome).put("step","terminal").put("active",active).put("total",row.getLong("total"))
-        .put("started",row.getLong("started")).put("finished",wall) else null
+        .put("started",row.getLong("started")).put("finished",wall)
+        .put("elapsed",end-initial).put("clockChanged",row.optBoolean("clockChanged") ||
+          clockChanged(row.getLong("started"),initial,wall,end)) else null
     try { persistTerminal(receipt,outcome == "interrupted") }
     finally {
       engine = null
       player?.close()
       launch = null
+      foreground = null
       promise?.reject("E_MEDITATION","Playback unavailable",null)
       promise = null
       release()
@@ -113,11 +122,17 @@ internal object Transport {
       if (it.getString("phase") == "paused" && !canResume(it.getInt("boot"),boot,it.getLong("expires"),now())) finish("interrupted")
     }
   }
+  private fun warning(row: JSONObject) = needsWarning(row.optString("reason"),row.optInt("route",-1)) { id ->
+    runCatching {
+      ctx.getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.id == id }
+    }.getOrDefault(false)
+  }
   private fun snapshot(): String {
     val row = live?.let { JSONObject(it.toString()) }
     if (row != null) {
       val active = engine?.active() ?: row.getLong("active")
       row.put("active",active).put("remaining",row.getLong("total")-active)
+      if (row.optString("phase") == "paused" && warning(row)) row.put("reason","route")
     }
     val tracks = JSONObject(j.data.getJSONObject("tracks").toString())
     val selected = j.data.optString("local")
@@ -133,10 +148,12 @@ internal object Transport {
     changed()
   }
 
-  private fun begin(p: Promise?, resume: Boolean) {
+  private fun begin(p: Promise?, resume: Boolean, visible: (() -> Boolean)?, confirmed: Boolean = false) {
     clearPreview()
     val key = UUID.randomUUID().toString()
     launch = key
+    foreground = visible
+    routeConfirmed = confirmed
     promise = p
     try {
       ContextCompat.startForegroundService(ctx,Intent(ctx,MeditationAudioService::class.java).putExtra("token",key))
@@ -147,10 +164,15 @@ internal object Transport {
     engine?.close()
     engine = null
     launch = null
-    promise?.reject("E_PLAY","Playback unavailable",null)
+    foreground = null
+    val pending = promise
     promise = null
-    if (resume) { release(true); show() } else finish("cancel")
-    changed()
+    try {
+      if (resume && live?.optString("phase") == "paused") { release(true); show() } else finish("cancel")
+    } finally {
+      changed()
+      pending?.reject("E_PLAY","Playback unavailable",null)
+    }
   }
   private fun player(row: JSONObject, previewing: Boolean): PcmRenderer {
     val settings = row.getJSONObject("spec").getJSONObject("settings")
@@ -181,22 +203,30 @@ internal object Transport {
     val resume = row.getString("phase") == "paused"
     try {
       check(promoted)
-      if (resume) check(canResume(row.getInt("boot"),boot,row.getLong("expires"),now()))
+      if (resume) {
+        check(canResume(row.getInt("boot"),boot,row.getLong("expires"),now()))
+        if (!routeConfirmed && warning(row)) throw RouteChanged()
+      }
       val output = player(row,false)
       engine = output
-      output.start()
+      output.start(if (resume && !routeConfirmed) row.getInt("route") else 0) { foreground?.invoke() ?: true }
       val wall = System.currentTimeMillis()-(now()-output.anchor)
       mutate {
-        if (!resume) it.put("started",wall)
-        it.put("phase","playing").put("anchor",output.anchor).put("wall",wall).remove("reason")
+        if (!resume) it.put("started",wall).put("initial",output.anchor)
+        else if (clockChanged(it.getLong("started"),it.optLong("initial",-1),wall,output.anchor)) it.put("clockChanged",true)
+        it.put("phase","playing").put("anchor",output.anchor).remove("reason")
       }
       launch = null
+      foreground = null
       show()
       val value = snapshot()
       remember(row.optString("command"),value)
       promise?.resolve(value)
       promise = null
-    } catch (_: Throwable) { failLaunch(resume) }
+    } catch (e: Throwable) {
+      if (resume && e is RouteChanged) runCatching { mutate { it.put("reason","route") } }
+      failLaunch(resume)
+    }
   }
   fun destroyed(s: MeditationAudioService) { if (service === s) finish("interrupted") }
   private fun pause(reason: String) {
@@ -206,8 +236,12 @@ internal object Transport {
     engine = null
     output.close()
     try {
-      mutate { it.put("phase","paused").put("active",output.active()).put("expires",now()+3600000)
-        .put("reason",reason).put("generation",it.getLong("generation")+1) }
+      mutate {
+        val elapsed = now()
+        if (clockChanged(it.getLong("started"),it.optLong("initial",-1),System.currentTimeMillis(),elapsed)) it.put("clockChanged",true)
+        it.put("phase","paused").put("active",output.active()).put("expires",elapsed+3600000)
+          .put("route",output.route).put("reason",reason).put("generation",it.getLong("generation")+1)
+      }
       release(true)
       show()
     } catch (_: Throwable) { finish("interrupted") }
@@ -233,13 +267,20 @@ internal object Transport {
     when (action) {
       "pause" -> pause("user")
       "save" -> finish("save")
-      "resume" -> if (live?.optString("reason") != "route" && engine == null) resume(null,"")
+      "resume" -> if (engine == null) resume(null,"",null,false)
     }
   }
-  private fun resume(p: Promise?, command: String) {
-    check(live?.getString("phase") == "paused")
+  private fun resume(p: Promise?, command: String, visible: (() -> Boolean)?, confirmed: Boolean) {
+    val row = checkNotNull(live)
+    check(row.getString("phase") == "paused")
+    if (!confirmed && warning(row)) {
+      mutate { it.put("reason","route") }
+      show()
+      p?.resolve(snapshot())
+      return
+    }
     mutate { it.put("generation",it.getLong("generation")+1).put("command",command) }
-    begin(p,true)
+    begin(p,true,visible,confirmed)
   }
   private fun remember(command: String, value: String) {
     if (command.isBlank()) return
@@ -294,7 +335,7 @@ internal object Transport {
             row.put("total",if (sound=="bell") 2500 else 10000)
             val sample = player(row,true)
             preview = sample
-            try { sample.start() } catch (e: Throwable) { clearPreview(); throw e }
+            try { sample.start(visible = visible) } catch (e: Throwable) { clearPreview(); throw e }
           } else {
             require(sound != "bell" && id.matches(Regex("4d4544[0-9a-f]{2}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))
             check(lease == input.getString("token") && now() < leaseUntil && queue.length() < 100 && j.dir.usableSpace > 8000000)
@@ -304,14 +345,14 @@ internal object Transport {
             j.edit { it.put("live",row).put("generation",row.getLong("generation")) }
             lease = null
             if (!visible()) { finish("cancel"); error("background") }
-            begin(p,false)
+            begin(p,false,visible)
             return@submit
           }
         }
         "pause" -> pause("user")
         "resume" -> {
-          check(visible() && (live?.optString("reason") != "route" || input.optBoolean("confirmed")))
-          resume(p,command)
+          check(visible())
+          resume(p,command,visible,input.optBoolean("confirmed"))
           return@submit
         }
         "extend" -> {

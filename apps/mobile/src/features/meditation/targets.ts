@@ -27,12 +27,25 @@ import { invoke, reserve, snapshot } from './transport';
 let hydrated = false;
 export function ready(value: boolean) { hydrated = value; }
 type Target = { name?: string; detail?: string; proof?: Evidence; overdue?: boolean; repeat?: boolean };
-export function resolveTarget(s: Meditation, date: string): Target {
+function boundHabit(id: string) {
+  const canonical = id.toLowerCase();
+  return queryClient.getQueryData<Habit[]>(keys.habits)?.find(h => h.id === canonical && !h.archived_at);
+}
+export function resolveTarget(s: Meditation, taskDate?: string) {
+  const t = s.completionTarget;
+  const habit = t.kind === 'habit' ? boundHabit(t.id) : undefined;
+  const zone = habit?.timezone ?? deviceTimeZone();
+  const hour = getPersonalPrefs().dayStartHour;
+  const date = !habit && taskDate ? taskDate : logicalToday(zone, hour).toString();
+  return { zone, hour, date, target: evidence(s, date, habit) };
+}
+function evidence(s: Meditation, date: string, habit?: Habit): Target {
   const t = s.completionTarget;
   const unavailable = { detail: copy.again };
   if (t.kind === 'none') return s.bindingConflict ? unavailable : {};
   if (t.kind === 'task') {
-    const task = queryClient.getQueryData<Task[]>(keys.tasks)?.find(x => x.id === t.id);
+    const canonical = t.id.toLowerCase();
+    const task = queryClient.getQueryData<Task[]>(keys.tasks)?.find(x => x.id === canonical);
     if (!task) return unavailable;
     const due = dueDate(task)?.toString();
     const name = task.title;
@@ -45,28 +58,24 @@ export function resolveTarget(s: Meditation, date: string): Target {
     return { name, detail: due, repeat, overdue: !!due && due < date, proof: { kind: 'task', id, due_at, occurrence_at, updated_at,
       recurrence_rule, recurrence_mode, recurrence_anchor_at, timezone, includeOverdue: !!due && due < date } };
   }
-  const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find(h => h.id === t.id && !h.archived_at);
   if (!habit) return unavailable;
   const name = habit.name;
-  const history = habitHistory(t.id, date, true);
+  const history = habitHistory(habit.id, date, true);
   if (!history) return { name, detail: copy.hold };
   const log = history.find(l => l.log_date === date);
   const calendar = dayTypes.get();
-  const status = habitDayStatus(habit, getHabitMetaMap()[t.id], log, date, getDayKind(date),
+  const status = habitDayStatus(habit, getHabitMetaMap()[habit.id], log, date, getDayKind(date),
     allDayKinds(calendar.custom, calendar.hiddenBuiltins).map(k => k.id));
   if (status !== 'open') return { name, detail: status === 'done' ? copy.done : copy.later };
-  return { name, detail: date, proof: { kind: 'habit', id: t.id, desired: (log?.count ?? 0) + 1,
+  return { name, detail: date, proof: { kind: 'habit', id: habit.id, desired: (log?.count ?? 0) + 1,
     observed: log ? { created_at: log.created_at, count: log.count } : null } };
 }
 
 export function context(owner: string, minutes?: number) {
   const book = meditationSnapshot(owner);
   if (!book || owner !== claimedAccountId()) throw Error('No account');
-  const zone = deviceTimeZone();
-  const hour = getPersonalPrefs().dayStartHour;
-  const date = logicalToday(zone, hour).toString();
   const s = { ...settings(book), ...(minutes && { durationMinutes: minutes }) };
-  const target = resolveTarget(s, date);
+  const { zone, hour, date, target } = resolveTarget(s);
   const spec: Frozen = { settings: s, zone, hour, date, target: target.proof ?? null, name: target.name,
     revision: book.get(meditationKey)?.revision ?? 0 };
   return { spec, target, fingerprint: JSON.stringify([owner, spec, settings(book), snapshot()?.local, target.repeat]) };

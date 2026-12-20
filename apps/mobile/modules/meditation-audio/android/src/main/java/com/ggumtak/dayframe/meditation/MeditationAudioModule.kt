@@ -3,6 +3,8 @@ package com.ggumtak.dayframe.meditation
 import android.app.Activity
 import android.content.Intent
 import android.provider.OpenableColumns
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -25,7 +27,10 @@ class MeditationAudioModule : Module() {
     OnActivityEntersBackground { Transport.stopPreview() }
     AsyncFunction("call") { op: String, payload: String, p: Promise ->
       Transport.call(appContext.reactContext!!.applicationContext,op,JSONObject(payload),p) {
-        appContext.currentActivity?.hasWindowFocus() == true
+        // A React Modal owns window focus while its host activity remains resumed.
+        val activity = appContext.currentActivity
+        activity is LifecycleOwner && !activity.isFinishing && !activity.isDestroyed &&
+          activity.lifecycle.currentState == Lifecycle.State.RESUMED
       }
     }
     AsyncFunction("stopPreview") { Transport.stopPreview() }

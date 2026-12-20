@@ -152,7 +152,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const subscribe = useCallback((fn: () => void) => onRecordChange(meditationPrefix(owner), fn), [owner]);
   const book = useSyncExternalStore(subscribe, () => meditationSnapshot(owner));
   const s = live?.spec.settings ?? settings(book);
-  const target = resolveTarget(s, date);
+  const { target } = resolveTarget(s, date);
   const [sheet, open] = useState('');
   const [text, input] = useState('');
   const [track, choose] = useState('');
@@ -218,7 +218,9 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       <View style={row}>
         <Action label={c.extend} disabled={live.remaining <= 6500 || live.total > 10500000} onPress={() => report(command(live, 'extend'))} />
         <Action primary grow label={live.phase === 'paused' ? c.resume : c.pause} onPress={() => live.reason === 'route' ? open(c.resume)
-          : report(command(live, live.phase === 'paused' ? 'resume' : 'pause'))} />
+          : report(command(live, live.phase === 'paused' ? 'resume' : 'pause').then(result => {
+            if (result.live?.reason === 'route') open(c.resume);
+          }))} />
       </View>
       {volume('soundVolume')}{volume('bellVolume')}
       <View style={row}>
@@ -332,7 +334,9 @@ export function MeditationPill({ state, dismiss }: { state: Snapshot & { readAt:
       <Clock state={state} minutes={0} small />
     </Pressable>
     <Action label={live.phase === 'paused' ? c.resume : c.pause} onPress={() => live.reason === 'route' ? router.navigate('/focus')
-      : report(command(live, live.phase === 'paused' ? 'resume' : 'pause'))} />
+      : report(command(live, live.phase === 'paused' ? 'resume' : 'pause').then(result => {
+        if (result.live?.reason === 'route') router.navigate('/focus');
+      }))} />
     <Action label="×" onPress={dismiss} />
     </View>
   </View>;

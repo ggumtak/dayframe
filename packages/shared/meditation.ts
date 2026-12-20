@@ -26,7 +26,9 @@ export function readMeditation(key: string, raw: unknown): Meditation {
     || !sounds.includes(s.soundId) || !level(s.soundVolume) || !level(s.bellVolume) || typeof s.endBell !== 'boolean'
     || !valid(s.completionTarget) || typeof s.bindingConflict !== 'boolean'
     || (s.bindingConflict && s.completionTarget.kind !== 'none')) throw new Error('Invalid meditation settings');
-  return s;
+  const t = s.completionTarget;
+  return t.kind === 'none' || t.id === t.id.toLowerCase() ? s :
+    { ...s, completionTarget: { ...t, id: t.id.toLowerCase() } };
 }
 
 // Application UUIDv8 tag "MED". Presentation hint only. Keep the random RFC variant bits.
@@ -41,5 +43,5 @@ export type Evidence =
       recurrence_rule: string | null; recurrence_mode: 'schedule' | 'completion'; recurrence_anchor_at: string | null;
       timezone: string; includeOverdue: boolean }
   | { kind: 'habit'; id: string; observed: { count: number; created_at: string } | null; desired: number };
-export type Settlement = { session: string; finished: string; zone: string; hour: number; date: string; target: Evidence };
+export type Settlement = { session: string; finished: string; elapsed?: number; zone: string; hour: number; date: string; target: Evidence };
 export type Resolution = 'applied' | 'skipped' | 'review';

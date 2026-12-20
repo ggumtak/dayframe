@@ -7,7 +7,7 @@ export * from '../../../../../packages/shared/meditation.ts';
 export const meditationPrefix = (owner: string) => 'local/meditation-v1/' + encodeURIComponent(owner) + '/';
 export function settings(book?: Book<Meditation> | null) {
   const row = book?.get(key);
-  return row?.pending ?? row?.base ?? defaults;
+  return readMeditation(key, row?.pending ?? row?.base ?? defaults);
 }
 
 export function changeSettings(book: Book<Meditation>, patch: Partial<Meditation>): Book<Meditation> {
@@ -23,6 +23,9 @@ export function onSettingConflict(fn: () => void) {
 }
 
 export function mergeSettings(before: Meditation, local: Meditation, server: Meditation) {
+  before = readMeditation(key, before);
+  local = readMeditation(key, local);
+  server = readMeditation(key, server);
   const next = { ...server };
   for (const field of ['durationMinutes', 'intervalBellMinutes', 'soundVolume', 'bellVolume', 'endBell', 'soundId'] as const) {
     if (local[field] === before[field] || local[field] === server[field]) continue;

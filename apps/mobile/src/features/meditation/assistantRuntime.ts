@@ -21,7 +21,7 @@ function versions() {
 }
 function identity(owner: string) {
   const live = snapshot()?.live;
-  return JSON.stringify([context(owner).fingerprint, live?.id, live?.generation, live?.phase]);
+  return JSON.stringify([context(owner).fingerprint, live?.id, live?.generation, live?.phase, live?.reason]);
 }
 export async function meditationWorkspace(owner: string): Promise<MeditationContext | undefined> {
   try {
@@ -69,6 +69,11 @@ export async function applyMeditation(op: MeditationApproval) {
   const live = snapshot()?.live;
   if (!live) return false;
   if (op.kind === 'finish_focus') await command(live, 'stop', { outcome: 'save' });
-  else await command(live, op.kind === 'pause_focus' ? 'pause' : 'resume', { confirmed: true });
+  else if (op.kind === 'pause_focus') await command(live, 'pause');
+  else {
+    // Only a still-current approval that displayed the speaker warning can confirm it.
+    const result = await command(live, 'resume', { confirmed: live.reason === 'route' });
+    if (result.live?.phase !== 'playing') return false;
+  }
   return true;
 }

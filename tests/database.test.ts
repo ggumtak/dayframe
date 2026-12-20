@@ -535,3 +535,46 @@ test("an exceptionally large move stays available without publishing an oversize
   assert.equal(await count("dayframe_account_records where record_key='dayframe-overdue-previous-v1' and payload is null"), 1);
   await assert.rejects(db.query("select dayframe_mcp_change('undo_overdue',1)"), { code: "PT409" });
 });
+
+test("meditation habit credit is atomic, scoped and survives deletion and changed evidence", async () => {
+  await as("authenticated", alice);
+  const id = crypto.randomUUID();
+  const date = "2025-12-16";
+  await db.query("insert into habits(id,name,cadence,target_count,timezone,start_date) values ($1,'Meditate','daily',3,'Asia/Seoul',$2)", [id, date]);
+  const sessions = Array.from({ length: 6 }, () => "4d454400-0000-8000-" + crypto.randomUUID().slice(19));
+  for (const session of sessions) {
+    await db.query("insert into focus_sessions(id,habit_id,started_at,ended_at,status) " +
+      "values ($1,$2,'2025-12-15 16:00Z','2025-12-15 16:10Z','completed')", [session, id]);
+  }
+  const settle = async (i: number, observed = 0, created: string | null = null, day = date, zone = "Asia/Seoul", hour = 0) =>
+    (await db.query<{ result: string }>("select settle_meditation_habit($1,$2,$3,$4,$5,$6,$7,true) as result",
+      [sessions[i], id, day, hour, zone, observed, created])).rows[0].result;
+  const logs = async () => (await db.query<{ count: number; created: string }>(
+    "select count, created_at::text as created from habit_logs where habit_id=$1", [id])).rows;
+  assert.equal(await settle(0, 0, null, "2025-12-15", "UTC"), "review");
+  assert.equal(await settle(0, 0, null, date, "Asia/Seoul", 3), "review");
+  assert.deepEqual(await logs(), []);
+  assert.equal(await settle(0), "applied");
+  const [initial] = await logs();
+  assert.equal(await settle(0, 1, initial.created), "applied");
+  assert.equal((await logs())[0].count, 1);
+  assert.equal(await settle(1), "applied");
+  assert.equal((await logs())[0].count, 2);
+  assert.equal(await settle(2, 1, initial.created), "applied");
+  assert.equal((await logs())[0].count, 3);
+  assert.equal(await settle(3), "skipped");
+  await db.query("delete from habit_logs where habit_id=$1", [id]);
+  assert.equal(await settle(0), "applied");
+  assert.equal(await settle(3), "skipped");
+  assert.equal(await settle(4, 1, initial.created), "review");
+  assert.equal(await settle(4), "review");
+  assert.deepEqual(await logs(), []);
+  await db.query("insert into habit_logs(habit_id,log_date,status,count) values ($1,$2,'frozen',0)", [id,date]);
+  assert.equal(await settle(5), "skipped");
+  assert.equal((await logs())[0].count, 0);
+  await assert.rejects(db.query("delete from meditation_habit_outcomes"), { code: "42501" });
+  await as("authenticated", bob);
+  assert.equal(await settle(0), "review");
+  await as("anon");
+  await assert.rejects(settle(0), { code: "42501" });
+});
