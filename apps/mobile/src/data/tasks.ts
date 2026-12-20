@@ -1,3 +1,7 @@
+import { listChecks } from '@/features/tasks/projectMeta';
+import { attachCheck, CHECK_ONLY_TAG, inferTaskKind, isHiddenTag, type KindChange, resolveTag, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { MutationAbortedError, shouldRetryWrite } from '@/lib/apiErrors';
 import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
@@ -65,15 +69,52 @@ async function ensureTag(name: string): Promise<Tag> {
   const find = (list: Tag[] | undefined) => list?.find((tag) => sameName(tag.name, name));
   const cached = find(queryClient.getQueryData<Tag[]>(keys.tags));
   if (cached) return cached;
-  try {
-    const created = await api.createTag(name);
-    queryClient.setQueryData<Tag[]>(keys.tags, (list) => [...(list ?? []), created]);
-    return created;
-  } catch (error) {
-    const existing = error instanceof ApiFailure && error.status === 409 ? find(await api.tags()) : undefined;
-    if (!existing) throw error;
-    return existing;
+  const owner = claimedAccountId();
+  const tag = await resolveTag(name, api, () => owner === claimedAccountId());
+  if (owner !== claimedAccountId()) throw new MutationAbortedError();
+  queryClient.setQueryData<Tag[]>(keys.tags, list => list && [...list.filter(item => item.id !== tag.id), tag]);
+  return tag;
+}
+
+function validateTag(name: string) {
+  if (isHiddenTag(name)) throw new ApiFailure(400, 'INVALID_INPUT', kindCopy.reserved);
+}
+function validateTagIds(ids: string[]) {
+  const tags = queryClient.getQueryData<Tag[]>(keys.tags);
+  for (const tag of tags ?? []) if (ids.includes(tag.id)) validateTag(tag.name);
+}
+
+async function writeKind({ taskId, kind }: KindChange) {
+  const owner = claimedAccountId();
+  const current = () => !!owner && owner === claimedAccountId();
+  if (!current()) throw new MutationAbortedError();
+  await hold(keys.tags, keys.taskTags);
+  if (!current()) throw new MutationAbortedError();
+  const change: SetTaskTagsVars = { taskId, attach: [], detach: [] };
+  if (kind === 'check') {
+    change.attach.push(await attachCheck(taskId, ensureTag, api.attachTag, current));
+  } else {
+    // Re-read on removal: another device may have created the tag since our last fetch.
+    for (const tag of await api.tags()) {
+      if (!isHiddenTag(tag.name)) continue;
+      if (!current()) throw new MutationAbortedError();
+      await api.detachTag(taskId, tag.id);
+      change.detach.push(tag.id);
+    }
   }
+  if (!current()) throw new MutationAbortedError();
+  queryClient.setQueryData<TaskTag[]>(keys.taskTags, links => links && applyOptimisticTaskTags(links, change));
+}
+
+queryClient.setMutationDefaults(writes.setTaskKind, {
+  scope, mutationFn: writeKind, onSettled: () => settle(keys.tags, keys.taskTags),
+});
+
+export function setTaskKind(taskId: string, kind: TaskKind) {
+  const mutation = queryClient.getMutationCache().build<void, Error, KindChange, unknown>(queryClient, {
+    mutationKey: writes.setTaskKind, scope,
+  });
+  void mutation.execute({ taskId, kind }).catch(() => {}); // shared mutation error UI
 }
 
 export interface CreateTaskVars {
@@ -82,6 +123,7 @@ export interface CreateTaskVars {
   /** Names from quick entry; missing projects and tags are created on save. */
   projectName?: string | null;
   tagNames?: string[];
+  taskKind?: TaskKind;
   batchLine?: BatchLine;
 }
 
@@ -136,7 +178,26 @@ queryClient.setMutationDefaults(writes.createTask, {
       throw error;
     });
     // A rejected tag does not mean the task itself failed. Never offer a second copy of it.
-    for (const name of vars.tagNames ?? []) await api.attachTag(task.id, (await ensureTag(name)).id);
+    if (!owner || owner !== claimedAccountId()) throw new MutationAbortedError();
+    if (vars.taskKind === 'check' || (!vars.taskKind && vars.tagNames?.some(isHiddenTag))) {
+      try {
+        await writeKind({ taskId: task.id, kind: 'check' });
+      } catch (error) {
+        if (shouldRetryWrite(error) || owner !== claimedAccountId()) throw error;
+        showToast(kindCopy.repair(task.title), {
+          actionLabel: kindCopy.retry, onAction: () => {
+            if (owner === claimedAccountId()) setTaskKind(task.id, 'check');
+          },
+        });
+      }
+    }
+    for (const name of vars.tagNames ?? []) {
+      if (isHiddenTag(name)) continue;
+      if (owner !== claimedAccountId()) throw new MutationAbortedError();
+      const tag = await ensureTag(name);
+      if (owner !== claimedAccountId()) throw new MutationAbortedError();
+      await api.attachTag(task.id, tag.id);
+    }
     return task;
   },
   onMutate: async (vars: CreateTaskVars) => {
@@ -310,6 +371,7 @@ function setHidden(ids: Iterable<string>, hidden: boolean) {
   hiddenVersion += 1;
   hiddenListeners.forEach((listener) => listener());
 }
+export const isTaskHidden = (id: string) => hiddenIds.has(id);
 export const hideTasks = (ids: Iterable<string>) => setHidden(ids, true);
 export const unhideTasks = (ids: Iterable<string>) => setHidden(ids, false);
 const getHiddenVersion = () => hiddenVersion;
@@ -420,6 +482,7 @@ export interface SetTaskTagsVars { taskId: string; attach: string[]; detach: str
 queryClient.setMutationDefaults(writes.setTaskTags, {
   scope,
   mutationFn: async (vars: SetTaskTagsVars) => {
+    validateTagIds([...vars.attach, ...vars.detach]);
     const detachSet = new Set(vars.detach);
     const attachOnly = vars.attach.filter((tagId) => !detachSet.has(tagId));
     const overlap = vars.attach.filter((tagId) => detachSet.has(tagId));
@@ -432,6 +495,7 @@ queryClient.setMutationDefaults(writes.setTaskTags, {
     }
   },
   onMutate: async (vars: SetTaskTagsVars) => {
+    validateTagIds([...vars.attach, ...vars.detach]);
     await hold(keys.taskTags);
     queryClient.setQueryData<TaskTag[]>(keys.taskTags, (links) => links && applyOptimisticTaskTags(links, vars));
   },
@@ -541,6 +605,7 @@ queryClient.setMutationDefaults(writes.createTag, {
   scope,
   mutationFn: async (name: string) => {
     try {
+      validateTag(name);
       return await api.createTag(name);
     } catch (error) {
       const existing = error instanceof ApiFailure && error.status === 409
@@ -557,8 +622,10 @@ queryClient.setMutationDefaults(writes.createTag, {
 
 queryClient.setMutationDefaults(writes.updateTag, {
   scope,
-  mutationFn: ({ id, name }: RenameVars) => api.updateTag(id, name),
+  mutationFn: ({ id, name }: RenameVars) => { validateTag(name); validateTagIds([id]); return api.updateTag(id, name); },
   onMutate: async ({ id, name }: RenameVars) => {
+    validateTag(name);
+    validateTagIds([id]);
     await hold(keys.tags);
     queryClient.setQueryData<Tag[]>(keys.tags, (list) => list?.map((tag) => (tag.id === id ? { ...tag, name } : tag)));
   },
@@ -567,8 +634,9 @@ queryClient.setMutationDefaults(writes.updateTag, {
 
 queryClient.setMutationDefaults(writes.deleteTag, {
   scope,
-  mutationFn: (id: string) => api.deleteTag(id),
+  mutationFn: (id: string) => { validateTagIds([id]); return api.deleteTag(id); },
   onMutate: async (id: string) => {
+    validateTagIds([id]);
     await hold(keys.tags, keys.taskTags);
     queryClient.setQueryData<Tag[]>(keys.tags, (list) => list?.filter((tag) => tag.id !== id));
     queryClient.setQueryData<TaskTag[]>(keys.taskTags, (links) => links?.filter((link) => link.tag_id !== id));
@@ -584,6 +652,7 @@ queryClient.setMutationDefaults(writes.attachTagByName, {
   networkMode: 'always',
   meta: { silentError: true },
   mutationFn: async ({ taskId, name }: AttachTagByNameVars) => {
+    validateTag(name);
     const tag = await ensureTag(name);
     await api.attachTag(taskId, tag.id);
     return tag;
@@ -699,7 +768,7 @@ export function useTasks() {
 }
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: api.projects });
 export const useSections = () => useQuery({ queryKey: keys.sections, queryFn: api.sections });
-export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags });
+export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags, select: visibleTags<Tag> });
 export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
 /** Completed tasks, minus any hidden behind a pending "undo delete". */
 export function useCompletedTasks() {
@@ -716,16 +785,24 @@ export const byPosition = (a: Task, b: Task) => a.position - b.position || (a.id
 
 /** Sorts scheduled work the way a day is read: by calendar day, timed items chronologically before all-day items, undated last. */
 export function bySchedule(a: Task, b: Task): number {
+  return compareSchedule(a, b, true);
+}
+
+export function byFocusSchedule(a: Task, b: Task): number {
+  return compareSchedule(a, b, false);
+}
+
+function compareSchedule(a: Task, b: Task, rank: boolean): number {
   const aDue = parsedDue(a);
   const bDue = parsedDue(b);
-  if (!aDue && !bDue) return a.priority - b.priority || byPosition(a, b);
+  if (!aDue && !bDue) return (rank ? a.priority - b.priority : 0) || byPosition(a, b);
   if (!aDue) return 1;
   if (!bDue) return -1;
   const dayOrder = aDue.epochDay - bDue.epochDay;
   if (dayOrder !== 0) return dayOrder;
   if (a.all_day !== b.all_day) return a.all_day ? 1 : -1;
   if (!a.all_day && aDue.epochMs !== bDue.epochMs) return aDue.epochMs - bDue.epochMs;
-  return a.priority - b.priority || byPosition(a, b);
+  return (rank ? a.priority - b.priority : 0) || byPosition(a, b);
 }
 
 /** Sorts highest priority first (P1 → P4), then earliest due date, then manual order. */
@@ -880,7 +957,16 @@ export function useTaskActions() {
   return useMemo(() => ({
     create: (vars: Omit<CreateTaskVars, 'id'>) => {
       const id = uuid();
-      create({ ...vars, id });
+      const { input } = vars;
+      const taskKind = inferTaskKind({
+        timed: !!input.due_at && !input.all_day, durationMinutes: input.duration_minutes ?? null,
+        listDefault: listChecks(input.project_id), override: vars.taskKind,
+      });
+      const names = (vars.tagNames ?? []).filter(name => !isHiddenTag(name));
+      if (names.length !== vars.tagNames?.length && vars.tagNames?.length) showToast(kindCopy.reserved);
+      create({ ...vars, id, taskKind, tagNames: taskKind === 'check' ? [CHECK_ONLY_TAG, ...names] : names,
+        ...(vars.batchLine ? { batchLine: { ...vars.batchLine, taskKind } } : {}),
+      });
       return id;
     },
     update: (id: string, patch: TaskPatch) => update({ id, patch }),

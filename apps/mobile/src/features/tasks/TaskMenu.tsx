@@ -1,3 +1,4 @@
+import { useTaskKinds } from './useTaskKinds';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
@@ -84,6 +85,7 @@ function TaskMenuContent({
   const prefs = usePersonalPrefs();
   const projectMeta = useProjectMetaMap();
   const flow = useTaskFlow();
+  const { checks, ready } = useTaskKinds();
   const startTaskFocus = useStartTaskFocus();
   const actions = useTaskActions();
   const { byId } = useTaskIndex();
@@ -123,7 +125,7 @@ function TaskMenuContent({
     act();
   };
 
-  const openFocus = () => run(() => startTaskFocus(task));
+  const openFocus = () => ready && !checks.has(task.id) && run(() => startTaskFocus(task));
 
   const addTag = async () => {
     const name = newTag.trim().replace(/^@/, '');
@@ -210,7 +212,7 @@ function TaskMenuContent({
       </View>
 
       <View style={styles.actions}>
-        <Action icon="play" label="집중" accessibilityLabel="집중 시작" onPress={openFocus} />
+        {ready && !checks.has(task.id) && <Action icon="play" label="집중" accessibilityLabel="집중 시작" onPress={openFocus} />}
         <Action icon="sun" label="오늘" onPress={() => run(() => flow.reschedule(task, now))} />
         <Action icon="sunrise" label="내일" onPress={() => run(() => flow.reschedule(task, now.add({ days: 1 })))} />
         <Action icon="calendar" label="일정" accessibilityLabel="날짜·시간" onPress={() => run(() => onSchedule(task))} />

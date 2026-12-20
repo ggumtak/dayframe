@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { arrangeToday } from '../tasks/todayOrder.ts';
+import { arrangeToday, focusOrder, partitionKinds } from '../tasks/todayOrder.ts';
 import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
 
 const row = (id: string) => ({ id, due_at: '2026-12-20T00:00:00Z', parent_task_id: null, completed_at: null });
@@ -80,4 +80,22 @@ test('a failed or quarantined planning book does not hold the run in loading', (
   assert.equal(planningBlock({ enabled: true }, false, false, false), 'loading');
   assert.equal(planningBlock({ enabled: true }, true, false, true), undefined);
   assert.equal(planningBlock({ enabled: false }, false, false, false), undefined);
+});
+
+test('checks sort by clock then position and never enter the visible focus queue', () => {
+  const list = rows.map((t, i) => ({ ...t, all_day: i !== 1, position: 4 - i, priority: i + 1 }));
+  const checks = new Set(['a', 'b', 'd']);
+  assert.deepEqual(partitionKinds(list, checks).checks.map(t => t.id), ['b', 'd', 'a']);
+  assert.deepEqual(runSteps(list, checks), [run.steps[2]]);
+  const order = (values: typeof list) => runSteps(focusOrder(values, (a, b) => a.position - b.position,
+    { d: { kind: 'task', id: 'b' } }, null)).map(s => s.id);
+  assert.deepEqual(order(list), ['c', 'b', 'd', 'a']);
+  assert.deepEqual(order(list.map(t => ({ ...t, priority: 5 - t.priority }))), order(list));
+});
+
+test('reclassification skips the next step and detaches the current session without adopting a replacement', () => {
+  assert.equal(advance(run, tasks, new Set(['b'])).index, 2);
+  assert.equal(reconcile(run, tasks, [session], 'a', false, new Set(['a'])), null);
+  assert.equal(reconcile(run, tasks, [], undefined, false, new Set(), true), run);
+  assert.equal(reconcile(run, tasks, [{ ...session, id: 'other' }], 'a', false, new Set(), true), null);
 });

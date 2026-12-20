@@ -6,7 +6,7 @@ import { availableHistory, trackHabitHistory } from '../../data/habitHistory.ts'
 import { keys } from '../../data/keys.ts';
 import type { HabitLog, Task, TaskCompletion } from '../../lib/shared.ts';
 import { buildBackup, parseBackup, type BackupServerData } from './format.ts';
-import { additions, countRows, emptyData, mergeSnapshots } from './offlineData.ts';
+import { additions, cachedData, countRows, emptyData, mergeSnapshots } from './offlineData.ts';
 import { type CompletionArchive, historyKey, transferKey, withArchivedDay } from './offlineHistory.ts';
 import { createOfflineStore } from './offlineStore.ts';
 
@@ -233,4 +233,30 @@ test('cold start loads only the newest completion page, older days share a singl
   await read;
   assert.deepEqual(restart.client.getQueryData<CompletionArchive>(historyKey)?.rows, times);
   assert.equal(await restart.pendingRestore(owner), null);
+});
+
+test('restore reuses the real check-only tag ID across devices', () => {
+  const tags = [{ ...rows.tags[0], name: '__df_checkonly' }];
+  const merged = mergeSnapshots({ ...emptyData(), tags: [{ ...tags[0], id: 'remote' }] }, { ...rows, tags });
+  assert.equal(merged.tags.length, 1);
+  assert.equal(merged.task_tags[0].tag_id, 'remote');
+});
+
+test('pending checks export only real IDs and a later focus edit keeps all ordinary tags', () => {
+  const { client } = device();
+  client.setQueryData(keys.tasks, rows.tasks);
+  client.setQueryData(keys.tags, rows.tags);
+  client.setQueryData(keys.taskTags, rows.task_tags);
+  const queue = (kind: string) => client.getMutationCache().build(client,
+    { mutationKey: ['write', 'task', 'kind'], gcTime: Infinity }, {
+      status: 'pending', variables: { taskId: 't', kind }, submittedAt: 1, isPaused: true,
+      data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+    });
+  queue('check');
+  assert.deepEqual(cachedData(client, owner).task_tags, rows.task_tags);
+  client.setQueryData(keys.tags, [...rows.tags, { ...base, name: '__df_checkonly', id: 'real' }]);
+  assert.deepEqual(cachedData(client, owner).task_tags, [...rows.task_tags, { user_id: owner, task_id: 't', tag_id: 'real' }]);
+  queue('focus');
+  assert.deepEqual(cachedData(client, owner).task_tags, rows.task_tags);
+  client.clear();
 });

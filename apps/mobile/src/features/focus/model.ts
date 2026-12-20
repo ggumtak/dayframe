@@ -71,8 +71,8 @@ export function normalizeFocusPrefs(raw: Partial<FocusPrefs> | null | undefined)
 }
 
 /** Returns the earned break after completing a round, or `null` in single-timer or stopwatch mode. */
-export function nextBreak(prefs: FocusPrefs, completedTodayBefore: number): { minutes: number; seconds: number; long: boolean } | null {
-  if (prefs.mode !== 'pomodoro') return null;
+export function nextBreak(prefs: FocusPrefs, completedTodayBefore: number, finalRound = false): { minutes: number; seconds: number; long: boolean } | null {
+  if (finalRound || prefs.mode !== 'pomodoro') return null;
   const long = (completedTodayBefore + 1) % prefs.roundsBeforeLongBreak === 0;
   const minutes = long ? prefs.longBreakMinutes : prefs.shortBreakMinutes;
   return { minutes, seconds: minutes * 60, long };

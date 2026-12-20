@@ -1,3 +1,4 @@
+import { kindReader } from '@/features/tasks/useTaskKinds';
 import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
@@ -363,6 +364,7 @@ export function useTaskFlow() {
   }, [actions]);
 
   const duplicate = useCallback((task: Task, options: { openSubtasks?: Task[]; completedSubtasks?: Task[]; tagNames?: string[] } = {}) => {
+    const kindOf = kindReader();
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const siblings = allOpen.filter((item) => (task.parent_task_id
       ? item.parent_task_id === task.parent_task_id
@@ -383,11 +385,12 @@ export function useTaskFlow() {
         ...(task.recurrence_local_time ? { recurrence_local_time: task.recurrence_local_time } : {}),
         ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
       },
-      tagNames: options.tagNames,
+      taskKind: kindOf(task.id), tagNames: options.tagNames,
     });
     const allChildren = [...(options.openSubtasks ?? []), ...(options.completedSubtasks ?? [])];
     allChildren.forEach((child, index) => {
       actions.create({
+        taskKind: kindOf(child.id),
         input: {
           title: child.title,
           notes: child.notes,

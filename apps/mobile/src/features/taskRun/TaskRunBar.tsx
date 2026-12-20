@@ -1,6 +1,14 @@
+import { useMinute } from '@/lib/clock';
+import { claimedAccountId, queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { useTaskIndex } from '@/data/tasks';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { liveKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
+import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { getSessionModSnapshot } from '@/features/focus/prefs';
 import { router } from 'expo-router';
 import { useLayoutEffect } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Icon, Txt } from '@/components/ui';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -12,7 +20,11 @@ import { useTaskRun } from './controller';
 import { runCopy as copy } from './copy';
 import { taskRun } from './store';
 
-export function TaskRunBar({ rows }: { rows: readonly Task[] }) {
+export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrder?: boolean }) {
+  const minute = useMinute();
+  const { byId } = useTaskIndex();
+  const { checks } = useTaskKinds();
+  const { complete } = useTaskFlow();
   const { colors } = useTheme();
   const { run, setRows, execute, preview, pending, blocked } = useTaskRun();
   const { isPaused, togglePause, targetName } = useFocusStatus();
@@ -26,31 +38,69 @@ export function TaskRunBar({ rows }: { rows: readonly Task[] }) {
     else execute(run ? 'advance_run_focus' : 'start_run_focus', preview.key);
   };
   const panel = [styles.panel, { backgroundColor: colors.accentSoft }];
+  const summary = [preview.appointment, preview.errands ? kindCopy.errands(preview.errands) : null].filter(Boolean).join(' · ');
+  const caption = summary ? <Txt variant="meta" tone="muted" numberOfLines={2}>{summary}</Txt> : null;
   if (!run) {
-    if (!preview.count) return null;
+    if (!preview.count) return caption && <View style={[panel, styles.running]}>{caption}</View>;
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
-        style={({ pressed }) => [panel, styles.line, { opacity: pressed ? 0.65 : 1 }]}>
-        <Icon name="play-circle" size={19} color={colors.accentText} />
-        <Txt variant="smallStrong" tone="accent" style={styles.title}>{copy.start}</Txt>
-        <Txt variant="meta" tone="muted">{copy.count(preview.count)}</Txt>
-      </Pressable>
+      <>
+        {showOrder && <ScrollView style={{ maxHeight: 130 }} contentContainerStyle={styles.order}>
+          <Txt variant="smallStrong">{kindCopy.order}</Txt>
+          {rows.map((task, index) => <Txt key={task.id} variant="small">{index + 1}. {task.title}</Txt>)}
+        </ScrollView>}
+        {caption && <View style={styles.order}>{caption}</View>}
+        <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
+          style={({ pressed }) => [panel, styles.line, { opacity: pressed ? 0.65 : 1 }]}>
+          <Icon name="play-circle" size={19} color={colors.accentText} />
+          <Txt variant="smallStrong" tone="accent" style={styles.title}>{copy.start}</Txt>
+          <Txt variant="meta" tone="muted">{copy.count(preview.count)}</Txt>
+        </Pressable>
+      </>
     );
   }
   if (!preview.active) return (
-    <View style={[panel, styles.line]}>
-      <Icon name="check-circle" size={19} color={colors.accentText} />
-      <Txt variant="smallStrong" tone="accent" style={styles.title}>{copy.done}</Txt>
-      <RunAction icon="x" label={copy.close} a11y={copy.close} onPress={() => taskRun.set(null)} />
+    <View style={[panel, styles.running]}>
+      {caption}
+      <View style={styles.line}>
+        <Icon name="check-circle" size={19} color={colors.accentText} />
+        <Txt variant="smallStrong" tone="accent" style={styles.title}>{copy.done}</Txt>
+        <RunAction icon="x" label={copy.close} a11y={copy.close} onPress={() => taskRun.set(null)} />
+      </View>
     </View>
   );
-  const pause = isPaused ? copy.resume : copy.pause;
+  const alert = run.appointment;
+  const item = alert && byId.get(alert.id);
+  if (alert && (isPaused || !run.session) && item && checks.has(item.id) && !item.all_day && item.due_at === alert.due) {
+    const late = Math.floor(minute - Date.parse(alert.due) / 60000);
+    const valid = () => !pending && taskRun.get() === run && claimedAccountId() === run.owner;
+    return (
+      <View style={[panel, styles.running]}>
+        <Txt variant="smallStrong" tone="accent">{kindCopy.appointment}{late > 0 ? ' · ' + kindCopy.late(late) : ''}</Txt>
+        <Txt variant="bodyStrong" numberOfLines={2}>{item.title}</Txt>
+        <View style={styles.actions}>
+          <RunAction icon="check" label={kindCopy.complete} a11y={kindCopy.complete} onPress={() => {
+            const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find(t => t.id === alert.id);
+            if (valid() && live && !live.completed_at && !live.all_day && live.due_at === alert.due
+              && liveKinds().checks.has(live.id)) complete(live);
+          }} />
+          <RunAction icon="play" label={kindCopy.resume} a11y={kindCopy.resume} accent onPress={() => {
+            if (!valid()) return;
+            if (!run.session) return start();
+            const mod = getSessionModSnapshot();
+            if (mod.id === run.session && mod.pausedAt !== null) togglePause();
+          }} />
+        </View>
+      </View>
+    );
+  }
+  const pause = isPaused ? (alert ? kindCopy.resume : copy.resume) : copy.pause;
   return (
     <View style={[panel, styles.running]}>
       <View style={styles.line}>
         <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(run.index + 1, run.steps.length)}</Txt>
         <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName}</Txt>
       </View>
+      {caption}
       <View style={styles.actions} pointerEvents={pending ? 'none' : 'auto'}>
         {run.session ? <>
           <RunAction icon={isPaused ? 'play' : 'pause'} label={pause} a11y={pause} accent onPress={togglePause} />
@@ -64,6 +114,7 @@ export function TaskRunBar({ rows }: { rows: readonly Task[] }) {
 }
 
 const styles = StyleSheet.create({
+  order: { paddingHorizontal: space.lg, paddingVertical: space.xs },
   panel: { marginHorizontal: space.md, marginVertical: 3, paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   title: { flex: 1, minWidth: 0 },

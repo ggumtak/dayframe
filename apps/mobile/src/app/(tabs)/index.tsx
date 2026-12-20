@@ -1,3 +1,5 @@
+import { CheckOnlyCard } from '@/features/tasks/CheckOnlyCard';
+import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -13,7 +15,7 @@ import { Button, EmptyState, Icon, Loading, Row, Screen, SectionCard, Sheet } fr
 import { useFocusSessions } from '@/data/focus';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
-import { byPosition, byPriority, bySchedule, useDoneOn, useTaskActions } from '@/data/tasks';
+import { byFocusSchedule, byPosition, byPriority, bySchedule, useDoneOn, useTaskActions } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
 import {
   clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
@@ -53,7 +55,7 @@ import { nextTasks, taskWindow, todayChain } from '@/features/tasks/nextTask';
 import { TaskElapsedContext, taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { arrangeToday, arrangeTodayEntries, habitKey, leadSchedule, manualRank, orderAfterDrop, priorityEntries } from '@/features/tasks/todayOrder';
+import { arrangeToday, arrangeTodayEntries, focusOrder, habitKey, manualRank, partitionKinds, orderAfterDrop, priorityEntries } from '@/features/tasks/todayOrder';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createTodayReuser, dayQuickAddDefaults, dayWord, filterTasksByTimeSlot, groupByPriority,
@@ -306,10 +308,10 @@ export default function Today() {
   const compare = useMemo(() => {
     if (sort === 'manual') return (a: Task, b: Task) => compareManual(a, b) || byPosition(a, b);
     if (sort === 'priority') return byPriority;
-    if (sort === 'schedule') return bySchedule;
+    if (sort === 'schedule') return isToday ? byFocusSchedule : bySchedule;
     const context = { subtaskProgress, nowMs: smartNowMs, dayStartHour: prefs.dayStartHour };
     return (a: Task, b: Task) => bySmartRank(a, b, context);
-  }, [sort, compareManual, subtaskProgress, smartNowMs, prefs.dayStartHour]);
+  }, [isToday, sort, compareManual, subtaskProgress, smartNowMs, prefs.dayStartHour]);
   const projectIds = useMemo(() => [...projectNames.keys()], [projectNames]);
 
   const [reuseToday] = useState(createTodayReuser);
@@ -395,7 +397,12 @@ export default function Today() {
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
     [due, timeTab, eveningSet, resolveLinkedBucket],
   );
-  const slotOverdue = timeTab === 'all' ? overdue : EMPTY_TASKS;
+  const { checks } = useTaskKinds();
+  const focusDue = useMemo(() => due.filter(t => !checks.has(t.id)), [due, checks]);
+  const slotOverdue = useMemo(() => timeTab === 'all' ? overdue.filter(t => !checks.has(t.id)) : EMPTY_TASKS,
+    [timeTab, overdue, checks]);
+  const checkRows = useMemo(() => partitionKinds(timeTab === 'all' ? allVisibleToday : slotDue, checks).checks,
+    [timeTab, allVisibleToday, slotDue, checks]);
   const slotHabits = useMemo(
     () => (timeTab === 'all' ? activeHabits : activeHabits.filter((habit) => habitGroupMap.get(habit.id) === timeTab)),
     [activeHabits, timeTab, habitGroupMap],
@@ -408,8 +415,8 @@ export default function Today() {
 
   // Pick the lead from the whole day's order so changing the filter never changes which row is badged.
   const { mitTasks, eveningTasks: dayEvening, restDue } = useMemo(
-    () => partitionDailyFocus([], due, effectiveMitIds, effectiveEveningIds),
-    [due, effectiveMitIds, effectiveEveningIds],
+    () => partitionDailyFocus([], focusDue, effectiveMitIds, effectiveEveningIds),
+    [focusDue, effectiveMitIds, effectiveEveningIds],
   );
   const groupHabits = grouping === 'priority' && !selecting && listHabits.some(habit => habitPriority(habitMeta[habit.id]) < 4);
   const dayGroups = useMemo(() => groupHabits ? groupByPriority([], restDue, listHabits, habitMeta)
@@ -418,23 +425,21 @@ export default function Today() {
   const dayMit = useMemo(() => manual ? [...mitTasks].sort(compareManual) : mitTasks, [mitTasks, manual, compareManual]);
 
   const arrangement = useMemo(() => ({
-    mitIds: effectiveMitIds, eveningIds: effectiveEveningIds, links, manualIds: manual ? savedOrder : null,
-  }), [effectiveMitIds, effectiveEveningIds, links, manual, savedOrder]);
-  const scheduledList = useMemo(() => grouped ? [] : arrangeToday(due, arrangement),
-    [grouped, due, arrangement]);
+    // Pinned and evening tasks keep their badges without silently reordering a runnable list.
+    mitIds: EMPTY_IDS, eveningIds: EMPTY_IDS, links, manualIds: manual ? savedOrder : null,
+  }), [links, manual, savedOrder]);
+  const dayList = useMemo(() => grouped ? [] : arrangeToday(focusDue, arrangement),
+    [grouped, focusDue, arrangement]);
   const elapsed = useMemo(() => new Set(isToday
     ? due.filter(task => taskWindow(task, now) === 'elapsed').map(taskId) : []), [due, isToday, now]);
-  const nowTask = useMemo(() => isToday && !run.active ? nextTasks(due, {
+  const nowTask = useMemo(() => isToday && !run.active ? nextTasks(focusDue, {
     now, chain, evening: eveningSet, mitIds: effectiveMitIds, manualOrder: manual ? savedOrder : null, dayStartHour,
-  })[0] ?? null : null, [isToday, run.active, due, now, chain, eveningSet, effectiveMitIds, manual, savedOrder, dayStartHour]);
+  })[0] ?? null : null, [isToday, run.active, focusDue, now, chain, eveningSet, effectiveMitIds, manual, savedOrder, dayStartHour]);
   const badge = useMemo(() => todayBadge(nowTask, now,
     !!nowTask && (effectiveMitIds.includes(nowTask.id) || chain.get(nowTask.id) === 'ready')),
     [nowTask, now, effectiveMitIds, chain]);
 
   // Change presentation only. Cursor, AI screen context, drag and multi-select all use the same visible order.
-  const defaultSchedule = !phone && isToday && !grouped && sort === 'schedule';
-  const dayList = useMemo(() => defaultSchedule ? leadSchedule(scheduledList, nowTask, arrangement) : scheduledList,
-    [defaultSchedule, scheduledList, nowTask, arrangement]);
   const preferred = useMemo(() => badge ?? (nowTask
     ? { id: nowTask.id, label: '다음' as const } : null), [badge, nowTask]);
 
@@ -528,7 +533,7 @@ export default function Today() {
     });
   }, [setSort]);
 
-  const visibleListTasks = useMemo(() => {
+  const visibleFocus = useMemo(() => {
     if (mainView !== 'list') return [];
     const past = selecting || overdueOpen ? slotOverdue : [];
     if (!grouped) return [...past, ...(selecting ? todayList : todayEntries.flatMap(entry => entry.kind === 'task' ? [entry.task] : []))];
@@ -537,6 +542,13 @@ export default function Today() {
     ));
     return [...past, ...mitList, ...daytime, ...eveningTasks];
   }, [mainView, slotOverdue, overdueOpen, grouped, todayList, todayEntries, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
+
+  const visibleListTasks = useMemo(() => mainView === 'list' ? [...checkRows, ...visibleFocus] : [],
+    [mainView, checkRows, visibleFocus]);
+  const analysisView = grouped || sort === 'priority' || sort === 'smart';
+  const runRows = useMemo(() => analysisView
+    ? focusOrder(visibleFocus.filter(t => !t.parent_task_id), byFocusSchedule, links, savedOrder.length ? savedOrder : null)
+    : visibleFocus, [analysisView, visibleFocus, links, savedOrder]);
 
   const cursor = useListCursor(visibleListTasks, taskId, {
     enabled: isFocused && mainView === 'list',
@@ -781,7 +793,7 @@ export default function Today() {
     ? mitList.length + displayGroups.length + eveningTasks.length
     : todayList.length;
   const showListHabits = !selecting && slotListHabits.length > 0;
-  const emptyLine = listCount > 0 || showListHabits || slotRepeatPreviews.length > 0
+  const emptyLine = checkRows.length || listCount > 0 || showListHabits || slotRepeatPreviews.length > 0
     ? null
     : slotTitle
       ? `${slotTitle} 할 일 없음`
@@ -829,6 +841,8 @@ export default function Today() {
           <Animated.View
             key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
             entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
+            <CheckOnlyCard model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
+              onToggleSelect={toggleSelect} onStartSelect={startSelect} focusedTaskId={cursor.focusedId} />
             {top}
             {habitsPosition === 'top' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             {grouped && !emptyLine ? (
@@ -943,7 +957,7 @@ export default function Today() {
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           <PlanningEntry today={isToday && !selecting} focused={isFocused} />
-          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleListTasks} /> : null}
+          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={runRows} showOrder={analysisView} /> : null}
           {isLoading ? <Loading /> : mainView === 'list' ? list : (
             <>
               {top}
@@ -1030,7 +1044,7 @@ export default function Today() {
           ? tomorrowChoices(allVisibleToday, slotDue, mainView === 'list' ? slotTitle : undefined)
           : []}
         onDefer={deferRemainingToTomorrow}
-        onSelect={(mainView === 'list' || mainView === 'matrix') && (selecting || (mainView === 'list' ? slotOverdue.length + slotDue.length > 0 : roots.length > 0)) ? () => {
+        onSelect={(mainView === 'list' || mainView === 'matrix') && (selecting || (mainView === 'list' ? checkRows.length + slotOverdue.length + slotDue.length > 0 : roots.length > 0)) ? () => {
           haptic.tap();
           if (selecting) clearSelection();
           else selection.enter();

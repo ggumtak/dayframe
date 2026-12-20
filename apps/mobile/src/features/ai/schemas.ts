@@ -1,3 +1,4 @@
+import { isHiddenTag, type TaskKind } from '../tasks/taskKind.ts';
 // The JSON shape each feature asks for (sent as `output_config.format`) and the code that checks a reply
 // against it before anything else reads it. Structured outputs make a matching reply very likely, not
 // certain (a refusal or a cut-off reply may not match), so every field is checked again here, values out
@@ -328,12 +329,14 @@ export const COMMAND_PARAM_KEYS = [
   'remove_tag',
   'is_mit',
   'is_evening',
+  'task_kind',
   'task_after',
   'reminder_minutes',
   'list_color',
   'list_icon',
   'list_checklist_mode',
   'list_pinned',
+  'list_check_only_default',
   'list_show_progress',
   'habit_cadence',
   'habit_target',
@@ -428,6 +431,8 @@ export interface CommandAction {
   removeTags: string[];
   isMit: boolean | null;
   isEvening: boolean | null;
+  taskKind?: TaskKind;
+  listCheckOnlyDefault?: boolean;
   /** Task dependency: { kind: 'task' | 'habit', id }, 'none' (update_task only), or null. */
   taskAfter: CommandTaskAfter | null;
   /** Lead minutes (0..43200), 'off' (from -1 or 'off'), or null. */
@@ -539,7 +544,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ADD_TASK_ALLOWED_PARAMS = new Set<CommandParamKey>([
   'title', 'parent_task_id', 'date', 'time', 'recurrence_rule', 'recurrence_mode',
   'duration_minutes', 'priority', 'list', 'project_id', 'section_id', 'notes',
-  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_after', 'reminder_minutes',
+  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_kind', 'task_after', 'reminder_minutes',
 ]);
 
 const ADD_HABIT_ALLOWED_PARAMS = new Set<CommandParamKey>([
@@ -707,7 +712,7 @@ function parseListIcon(value: unknown): CommandListIcon | null {
 function cleanTagName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const cleaned = value.replace(/\s+/g, ' ').trim().replace(/^@+/, '').trim();
-  return cleaned ? cleaned.slice(0, 120) : null;
+  return cleaned && !isHiddenTag(cleaned) ? cleaned.slice(0, 120) : null;
 }
 
 function parseTagValues(rawValues: readonly unknown[], canonicalTags: readonly string[]): { tags: string[]; hadInvalid: boolean } {
@@ -1629,6 +1634,17 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     const input = extractActionInput(item);
     const getRaw = (key: CommandParamKey) => input.scalars.get(key);
     const base = emptyCommandAction(kind);
+    if (kind === 'add_task' || kind === 'update_task') {
+      const value = getRaw('task_kind');
+      if (value === 'focus' || value === 'check') base.taskKind = value;
+      else if (hasNonEmptyValue(value)) continue;
+    }
+    if (kind === 'add_list' || kind === 'update_list') {
+      const value = getRaw('list_check_only_default');
+      const flag = parseCommandBool(value);
+      if (flag !== null) base.listCheckOnlyDefault = flag;
+      else if (hasNonEmptyValue(value)) continue;
+    }
 
     if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
@@ -1819,7 +1835,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         || recurrenceMode !== null || durationMinutes !== null || priority !== null || listName !== null
         || projectId !== null || sectionId !== null || notes !== null || subtasks.length > 0
         || addTags.length > 0 || removeTags.length > 0 || isMit !== null || isEvening !== null
-        || taskAfter !== null || reminderMinutes !== null;
+        || taskAfter !== null || reminderMinutes !== null || base.taskKind !== undefined;
       if (!hasChange) continue;
 
       if (taskAfter === 'none') delete workingTaskLinks[taskId];
@@ -1885,7 +1901,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const listPinned = parseCommandBool(getRaw('list_pinned'));
       const listShowProgress = parseCommandBool(getRaw('list_show_progress'));
       const hasChange = title !== null || listColor !== null || listIcon !== null
-        || listChecklistMode !== null || listPinned !== null || listShowProgress !== null;
+        || listChecklistMode !== null || listPinned !== null || listShowProgress !== null || base.listCheckOnlyDefault !== undefined;
       if (!hasChange) continue;
       actions.push({
         ...base,

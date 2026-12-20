@@ -1,3 +1,4 @@
+import { isHiddenTag, type TaskKind } from '../tasks/taskKind.ts';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { dueMinutes, instantFor } from '../../lib/dayMath.ts';
@@ -10,6 +11,7 @@ import type { PomodoroStep } from '../routineRun/durations.ts';
 // Kept free of React Native and `@/` path aliases so `node --test` verifies every rule directly.
 
 export interface CopiedSubtask {
+  taskKind?: TaskKind;
   title: string;
   priority: Priority;
   duration_minutes: number | null;
@@ -17,6 +19,7 @@ export interface CopiedSubtask {
 }
 
 export interface CopiedTaskItem {
+  taskKind?: TaskKind;
   title: string;
   notes: string | null;
   priority: Priority;
@@ -173,13 +176,13 @@ function cloneHabitMeta(meta?: CopiedHabitMeta): CopiedHabitMeta {
 /** Captures a portable snapshot of a task, its clock time, tags, and open subtasks sorted by position. */
 export function snapshotTask(
   task: Task,
-  opts: { tagNames?: readonly string[]; subtasks?: readonly Task[] } = {},
+  opts: { kindOf?: (id: string) => TaskKind; tagNames?: readonly string[]; subtasks?: readonly Task[] } = {},
 ): CopiedTaskItem {
   const seenTags = new Set<string>();
   const tagNames: string[] = [];
   for (const raw of opts.tagNames ?? []) {
     const trimmed = raw.trim();
-    if (!trimmed || seenTags.has(trimmed)) continue;
+    if (!trimmed || isHiddenTag(trimmed) || seenTags.has(trimmed)) continue;
     seenTags.add(trimmed);
     tagNames.push(trimmed);
   }
@@ -188,6 +191,7 @@ export function snapshotTask(
     .filter((child) => !child.completed_at)
     .sort((a, b) => a.position - b.position)
     .map((child) => ({
+      ...(opts.kindOf && { taskKind: opts.kindOf(child.id) }),
       title: child.title,
       priority: child.priority,
       duration_minutes: child.duration_minutes,
@@ -198,6 +202,7 @@ export function snapshotTask(
   const section_id = project_id !== null ? (task.section_id ?? null) : null;
 
   return {
+    ...(opts.kindOf && { taskKind: opts.kindOf(task.id) }),
     title: task.title,
     notes: task.notes,
     priority: task.priority,

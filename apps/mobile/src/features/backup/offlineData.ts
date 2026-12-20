@@ -1,3 +1,4 @@
+import { isHiddenTag, pendingKind } from '../tasks/taskKind.ts';
 import type { QueryClient } from '@tanstack/react-query';
 
 import { inheritHistory, staleHistory } from '../../data/habitHistory.ts';
@@ -106,6 +107,21 @@ export function cachedData(client: QueryClient, owner: string): BackupServerData
     focus_sessions: (client.getQueryData<BackupServerData['focus_sessions']>(keys.focus) ?? [])
       .filter((row) => row.status !== 'running').map(normalize),
   };
+  // A queued change can outlive the app. Export its effective link only when a real tag ID exists.
+  const tag = data.tags.find(t => isHiddenTag(t.name));
+  if (tag) {
+    const changes = new Map<string, boolean>();
+    for (const mutation of client.getMutationCache().findAll({ mutationKey: ['write', 'task'], status: 'pending' })) {
+      const change = pendingKind(mutation.options.mutationKey?.[2], mutation.state.variables);
+      if (change) changes.set(change.taskId, change.kind === 'check');
+    }
+    if (changes.size) {
+      data.task_tags = data.task_tags.filter(link => link.tag_id !== tag.id || !changes.has(link.task_id));
+      for (const task of data.tasks) {
+        if (changes.get(task.id)) data.task_tags.push({ user_id: owner, task_id: task.id, tag_id: tag.id });
+      }
+    }
+  }
   assertOwner(owner, data);
   return data;
 }

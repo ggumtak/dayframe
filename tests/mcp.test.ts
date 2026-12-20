@@ -23,7 +23,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean; competingOrders?: string[][] } = {}) {
+async function backend(options: { tags?: object[]; taskTags?: object[]; projects?: object[]; dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean; competingOrders?: string[][] } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -126,8 +126,10 @@ async function backend(options: { dayStart?: number; oversized?: boolean; legacy
       return Response.json(options.paged ? [] : [{ record_key: key, ...records.get(key) }]);
     }
     if (path === "/rest/v1/users") return Response.json([{ id: owner, timezone: "Asia/Seoul", new_task_date: options.newTaskDate ?? "today" }]);
+    if (path === "/rest/v1/tags" && method === "GET") return Response.json(options.tags ?? []);
+    if (path === "/rest/v1/task_tags" && method === "GET") return Response.json(options.taskTags ?? []);
     if (path === "/rest/v1/tags" && method === "POST") return Response.json([{ id: "12121212-1212-4121-8121-121212121212", ...body }]);
-    if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : []);
+    if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : options.projects ?? []);
     if (path === "/rest/v1/tasks" && method === "POST") {
       return Response.json([{ id: taskId, project_id: null, parent_task_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", ...body }]);
     }
@@ -1697,4 +1699,51 @@ test("planning roles swap in one call and the pair is validated once", async () 
     (records.get("dayframe-planning-bindings-v1")!.payload as { eveningHabitId: string }).eveningHabitId], [e, m]);
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m, evening_habit_id: m })).text, /both planning roles/);
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m })).text, /both planning roles/);
+});
+
+test("task kinds never expose a reserved tag, including tag IDs and parsed names", async () => {
+  const hidden = "__df_checkonly";
+  const id = "12121212-1212-4121-8121-121212121212";
+  const { call, calls } = await backend({
+    tags: [{ name: hidden, id }], taskTags: [{ tag_id: id, task_id: taskId }],
+    tasks: [{ id: taskId, title: "치약 사기", timezone: "Asia/Seoul", project_id: null }],
+  });
+  const result = await call("list_tasks", { view: "all", kind: "check" });
+  assert.equal(JSON.parse(result.text).tasks[0].kind, "check");
+  assert.ok(!result.text.includes(hidden));
+  assert.equal(JSON.parse((await call("list_tasks", { view: "all", kind: "focus" })).text).total, 0);
+  const projects = await call("list_projects");
+  assert.deepEqual(JSON.parse(projects.text).tagRows, []);
+  assert.ok(!projects.text.includes(hidden));
+  for (const response of [
+    await call("add_task", { text: "치약 사기 @__DF_CHECKONLY" }),
+    await call("update_task", { task_id: taskId, add_tags: [hidden] }),
+    await call("update_task", { task_id: taskId, remove_tags: [hidden] }),
+    await call("edit_item", { area: "tags", name: hidden }),
+    await call("edit_item", { area: "tags", name: "visible", id, expected: "old" }),
+  ]) {
+    assert.equal(response.isError, true, response.text);
+    assert.ok(!response.text.toLowerCase().includes(hidden));
+  }
+  assert.ok(calls.every(c => c.method === "GET"));
+  assert.equal((await call("update_task", { task_id: taskId, kind: "focus" })).isError, false);
+  assert.ok(calls.some(c => c.method === "DELETE" && c.path === "/rest/v1/task_tags"));
+});
+
+test("task creation honours explicit, inferred and list kinds and metadata edits keep other fields", async () => {
+  const { call, records } = await backend({ projects: [{ id: projectId, name: "쇼핑" }] });
+  const key = "dayframe-project-meta-v1";
+  const meta = { color: "red", icon: "star", pinned: true };
+  records.set(key, { revision: 2, payload: { [projectId]: meta } });
+  const edit = (value: unknown) => call("edit_item", { area: "project_meta", id: projectId, check_only_default: value });
+  assert.equal((await edit(null)).isError, true);
+  assert.equal((await edit(true)).isError, false);
+  assert.deepEqual(records.get(key)?.payload, { [projectId]: { ...meta, checkOnlyDefault: true } });
+  const add = async (text: string, kind?: string | null) => JSON.parse((await call("add_task", { text, kind })).text).added.kind;
+  assert.equal(await add("치약 #쇼핑", null), "check");
+  assert.equal(await add("치약 #쇼핑", "focus"), "focus");
+  assert.equal(await add("오늘 오후 3시 회의"), "check");
+  assert.equal(await add("오늘 오후 3시 회의 30분간"), "focus");
+  assert.equal((await edit(false)).isError, false);
+  assert.equal(await add("치약 #쇼핑"), "focus");
 });

@@ -33,6 +33,7 @@ export const writes = {
   deleteTask: ['write', 'task', 'delete'] as const,
   reorderTasks: ['write', 'task', 'reorder'] as const,
   rescheduleOverdue: ['write', 'task', 'reschedule-overdue'] as const,
+  setTaskKind: ['write', 'task', 'kind'] as const,
   setTaskTags: ['write', 'task', 'tags'] as const,
   attachTagByName: ['write', 'task', 'attach-tag-by-name'] as const,
   createProject: ['write', 'project', 'create'] as const,

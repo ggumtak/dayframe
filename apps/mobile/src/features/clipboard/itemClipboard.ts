@@ -1,3 +1,4 @@
+import { kindReader } from '@/features/tasks/useTaskKinds';
 import { useSyncExternalStore } from 'react';
 
 import type { useHabitActions } from '@/data/habits';
@@ -106,8 +107,9 @@ export function copyTasksToClipboard(
   }
 
   const sourceTasks = topTasks.length > 0 ? topTasks : unique;
+  const kindOf = kindReader();
   const items = sourceTasks.map((task) => snapshotTask(task, {
-    tagNames: lookup?.tagsOf?.(task.id),
+    kindOf, tagNames: lookup?.tagsOf?.(task.id),
     subtasks: lookup?.childrenOf?.(task.id) ?? selectedChildren.get(task.id),
   }));
 
@@ -166,13 +168,14 @@ export function pasteTasksFromClipboard(
   for (const item of current.items) {
     const spec = resolveTaskPasteSpec(item, target);
     const parentId = deps.create({
-      input: spec.input,
+      input: spec.input, taskKind: item.taskKind,
       tagNames: spec.tagNames.length > 0 ? spec.tagNames : undefined,
     });
     createdParentIds.push(parentId);
 
     spec.subtasks.forEach((sub, index) => {
       deps.create({
+        taskKind: sub.taskKind,
         input: {
           title: sub.title,
           notes: sub.notes,

@@ -287,3 +287,20 @@ export function priorityEntries<T extends { id: string; priority: number }, H ex
   }
   return result.concat(entries.slice(task, first));
 }
+
+export function partitionKinds<T extends { id: string; due_at: string | null; all_day: boolean; position: number }>(
+  rows: T[], checkIds: ReadonlySet<string>,
+) {
+  const checks = rows.filter(t => checkIds.has(t.id));
+  checks.sort((a, b) => {
+    const time = (t: T) => t.all_day || !t.due_at ? Infinity : Date.parse(t.due_at);
+    return time(a) - time(b) || a.position - b.position || a.id.localeCompare(b.id);
+  });
+  return { checks, focus: checks.length ? rows.filter(t => !checkIds.has(t.id)) : rows };
+}
+
+/** The expanded run preview for analysis views must not inherit priority, MIT or smart ranking. */
+export function focusOrder<T extends { id: string }>(rows: T[], compare: (a: T, b: T) => number,
+  links: TaskLinks, manualIds: readonly string[] | null) {
+  return arrangeToday([...rows].sort(compare), { mitIds: [], eveningIds: [], links, manualIds });
+}

@@ -295,3 +295,9 @@ test('evening drafts travel in device backups additively, and an unreadable one 
   // A draft already on this phone is kept.
   assert.deepEqual(mergeDevice({ [key]: JSON.stringify({ ...draft, mitIds: [], occurrences: [] }) }, clean), {});
 });
+
+test('list defaults survive backup only as booleans', () => {
+  const key = 'dayframe-project-meta-v1';
+  const value = { one: { color: 'red', icon: 'hash', pinned: true, checkOnlyDefault: true }, two: { icon: 'hash', checkOnlyDefault: 'true' } };
+  assert.deepEqual(JSON.parse(sanitizeDevice({ [key]: json(value) })[key]), { one: value.one, two: { icon: 'hash' } });
+});

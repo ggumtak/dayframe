@@ -1,3 +1,5 @@
+import { attachCheck, inferTaskKind, isHiddenTag, resolveTag, visibleTags } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recordStorage } from '@/features/sync/storage';
 import { requestWidgetUpdate, type WidgetTaskHandler } from 'react-native-android-widget';
@@ -715,6 +717,8 @@ export function retryPendingQuickAdds(): Promise<void> {
  */
 async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean): Promise<'done' | 'retry' | 'dropped'> {
   const { id, text: rawText, defaultDate } = item;
+  const account = () => AsyncStorage.getItem('dayframe-account');
+  const owner = await account();
   const rawPriority = item.priority ?? Number.NaN;
   const zone = deviceTimeZone();
   const typedAt = Temporal.Instant.from(item.at);
@@ -729,6 +733,11 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     }
   } catch {
     // Fall back to plain title when input has non-schedule text.
+  }
+
+  if (parsed?.tags.some(isHiddenTag)) {
+    await update(current => ({ ...current, notice: kindCopy.reserved }));
+    return 'dropped';
   }
 
   // QuickAddOverlayActivity encodes chip urgency as 1 ("보통") .. 4 ("!!!"), inverse of Dayframe's p1..p4.
@@ -776,6 +785,15 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
       const projects = await api.projects().catch(() => []);
       matchedProject = projects.find((project) => project.name.toLowerCase() === parsed!.project!.toLowerCase());
     }
+    if (!item.taskKind) {
+      const meta = matchedProject ? await recordStorage.getItem('dayframe-project-meta-v1') : null;
+      let listDefault = false;
+      try { listDefault = !!matchedProject && !!meta && JSON.parse(meta)?.[matchedProject.id]?.checkOnlyDefault === true; }
+      catch { /* Unreadable list settings have no default. */ }
+      item.taskKind = inferTaskKind({ listDefault, timed: !!schedule.due_at && !schedule.all_day,
+        durationMinutes: parsed?.duration_minutes ?? null });
+    }
+    if (owner !== await account()) return 'dropped';
     created = await api.createTask({
       id,
       title,
@@ -790,6 +808,10 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   } catch (error) {
     // A conflict on this id means an earlier try did reach the server.
     if (!fresh && error instanceof ApiFailure && error.status === 409) {
+      if (item.taskKind === 'check') {
+        const result = await attachWidgetKind();
+        if (result === 'retry') return result;
+      }
       externalChange();
       return 'done';
     }
@@ -805,9 +827,24 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     return again ? 'retry' : 'dropped';
   }
 
+  async function attachWidgetKind() {
+    try {
+      if (owner !== await account()) return 'dropped';
+      const tags = await api.tags();
+      if (owner !== await account()) return 'dropped';
+      await attachCheck(id, async name => tags.find(tag => isHiddenTag(tag.name)) ?? resolveTag(name, api, () => true),
+        async (taskId, tagId) => { if (owner === await account()) await api.attachTag(taskId, tagId); }, () => true);
+    } catch (error) {
+      if (retryable(error)) return 'retry';
+      await update(current => ({ ...current, notice: kindCopy.repair(title) }));
+    }
+    return 'done';
+  }
+  if (item.taskKind === 'check' && await attachWidgetKind() === 'retry') return 'retry';
+  if (owner !== await account()) return 'dropped';
   if (parsed?.tags?.length) {
     const existingTags = await api.tags().catch(() => []);
-    const tagMap = new Map(existingTags.map((tag) => [tag.name.toLowerCase(), tag.id]));
+    const tagMap = new Map(visibleTags(existingTags).map((tag) => [tag.name.toLowerCase(), tag.id]));
     await Promise.allSettled(parsed.tags.map((name) => {
       const tagId = tagMap.get(name.toLowerCase());
       return tagId ? api.attachTag(created.id, tagId) : Promise.resolve();
