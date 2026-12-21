@@ -21,7 +21,7 @@ const cacheMs = 15 * 60_000;
 const timeoutMs = 8_000;
 const workId = (key: unknown) => typeof key === 'string' ? /^(?:\/works\/)?(OL\d{1,16}W)$/.exec(key)?.[1] : undefined;
 const editionId = (key: unknown) => typeof key === 'string' ? /^(?:\/books\/)?(OL\d{1,16}M)$/.exec(key)?.[1] : undefined;
-function text(v: unknown, limit: number): string | null {
+export function text(v: unknown, limit: number): string | null {
   if (typeof v !== 'string' || v.includes('\0') || /[\uD800-\uDFFF]/u.test(v)) return null;
   const s = v.trim().replace(/\s+/g, ' ');
   return s && s.length <= limit ? s : null;

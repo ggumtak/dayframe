@@ -91,8 +91,29 @@ export const startDay = '읽기 시작한 날';
 export const initialHelp = '이미 읽은 쪽은 오늘 읽은 분량에 포함하지 않아요.';
 export const initialError = '읽기 시작한 날과 이미 읽은 쪽이 이후 기록보다 앞서야 해요.';
 export const extraFields = '판본과 시작 정보';
-export const loadPages = '쪽수 찾기';
-export const searchHelp = '제목·지은이나 ISBN으로 오픈 라이브러리에서 찾아요.';
+export const findBook = '책 찾기';
+export const findCost = 'AI가 서점에서 찾아요. 내 Anthropic 키로 한 번에 약 100~200원 들어요.';
+export const findBusy = '교보문고·알라딘·YES24에서 찾고 있어요. 10~30초 정도 걸려요.';
+export const pickEdition = '어느 책인가요?';
+export const storeNames = { kyobo: '교보문고', aladin: '알라딘', yes24: 'YES24' } as const;
+export const findUsage = (usage: string) => '이번 검색 · ' + usage;
+export const findCached = '방금 찾은 결과 · 추가 비용 없음';
+export const notHere = '직접 입력하기';
+export const foundAt = (store: string) => store + '에서 확인한 쪽수예요. 내 책과 다르면 고쳐 주세요.';
+export const openStore = '서점에서 보기';
+export const pagesMissing = '쪽수는 확인하지 못했어요. 직접 입력하거나 비워 둬도 돼요.';
+export const findNone = '맞는 책을 찾지 못했어요. 제목을 조금 바꾸거나 직접 입력해 주세요.';
+export const aiSettings = 'AI 비서 설정';
+export const findErrors = {
+  offline: '인터넷에 연결되어 있지 않아요. 연결한 뒤 다시 시도하거나 직접 입력해 주세요.',
+  timeout: '찾는 데 시간이 오래 걸렸어요. 다시 시도하거나 직접 입력해 주세요.',
+  no_key: 'Anthropic 키가 필요해요. AI 비서 설정에서 저장하거나 직접 입력해 주세요.',
+  bad_key: '저장된 Anthropic 키가 맞지 않아요. AI 비서 설정에서 다시 확인해 주세요.',
+  no_credit: '크레딧이 부족해요. Anthropic 콘솔에서 충전하거나 직접 입력해 주세요.',
+  server: '지금은 검색이 어려워요. 잠시 뒤 다시 시도하거나 직접 입력해 주세요.',
+  web_search_disabled: '웹 검색이 꺼져 있어요. Anthropic 콘솔의 Settings → Capabilities에서 켜 주세요.',
+  default: '책 정보를 찾지 못했어요. 직접 입력하거나 쪽수 없이도 추가할 수 있어요.',
+};
 export const lookupBusy = '판본을 찾고 있어요';
 export const searchEditions = '판본 선택';
 export const otherEditions = '다른 판본';

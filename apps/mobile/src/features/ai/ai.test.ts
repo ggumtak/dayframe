@@ -80,6 +80,15 @@ test('usage line reads the way the screens show it', () => {
   assert.equal(usageLine('claude-haiku-5-5', { input: 900, output: 300 }), '입력 900 · 출력 300 토큰 · $0.001 미만');
 });
 
+test('web searches add $0.01 each and show as a count in the usage line', () => {
+  const tokens = estimateCostUsd('claude-sonnet-5-5', { input: 20_000, output: 1_000 });
+  const searched = estimateCostUsd('claude-sonnet-5-5', { input: 20_000, output: 1_000, webSearches: 3 });
+  assert.ok(Math.abs(searched - tokens - 0.03) < 1e-12);
+  assert.equal(estimateCostUsd('claude-sonnet-5-5', { input: 0, output: 0, webSearches: -2 }), 0);
+  assert.equal(usageLine('claude-sonnet-5-5', { input: 20_000, output: 1_000, webSearches: 3 }), '입력 20,000 · 출력 1,000 토큰 · 약 $0.08 · 검색 3회');
+  assert.equal(usageLine('claude-sonnet-5-5', { input: 800, output: 200, webSearches: 0 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
+});
+
 test('keys are cleaned, checked and masked without revealing them', () => {
   const key = 'sk-ant-api03-' + 'x'.repeat(80) + 'abcd';
   assert.equal(cleanKey(`  "${key}"\n`), key);
