@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, View } from 'react-native';
 
 import { CheckMark } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -78,8 +78,13 @@ export function StepDraft({ habit, date, original, close, current }: {
   const [text, setText] = useState(original?.title ?? '');
   const [busy, setBusy] = useState(false);
   const attempt = useRef<{ title: string; op: string; step: string } | null>(null);
+  const input = useRef<TextInputInstance>(null);
+  const typed = useRef(text);
   const [baseline, refresh] = useState(original?.title);
   const conflict = original && baseline !== current?.title;
+  // Adding keeps the input open for the next item; an empty submit or leaving it empty closes it.
+  const adding = !original;
+  const change = (next: string) => { typed.current = next; setText(next); };
   const save = async () => {
     const title = text.trim();
     if (busy || !owner) return;
@@ -87,6 +92,7 @@ export function StepDraft({ habit, date, original, close, current }: {
       refresh(current.title);
       return;
     }
+    if (adding && !title) return close();
     if (!stepTitle(title)) return showToast(c.invalid, { tone: 'error' });
     if (attempt.current?.title !== title || (original && !current && attempt.current.step === original.id)) attempt.current = { title, op: uuid(), step: current?.id ?? uuid() };
     const { step, op } = attempt.current;
@@ -94,14 +100,24 @@ export function StepDraft({ habit, date, original, close, current }: {
     try {
       await commitStep(owner, habit, date, current ? { kind: 'rename', step, title }
         : { kind: 'add', step, title, name: habit.name }, { op, originalTitle: current?.title });
-      close();
+      if (!adding) return close();
+      // Only after success: a retry of a failed save must reuse its op and step ids.
+      attempt.current = null;
+      setText(prior => {
+        const next = prior.trim() === title ? '' : prior;
+        typed.current = next;
+        return next;
+      });
+      input.current?.focus();
     } catch (error) { notify(error); }
     finally { setBusy(false); }
   };
   return <View style={{ paddingHorizontal: space.sm }}>
     {conflict ? <Txt variant="meta">{c.stale} {current?.title}</Txt> : null}
-    <TextInput autoFocus value={text} onChangeText={setText} editable={!busy} placeholder={c.title}
+    <TextInput ref={input} autoFocus value={text} onChangeText={change} editable={adding || !busy} placeholder={c.title}
       accessibilityLabel={c.title} placeholderTextColor={colors.textMuted} onSubmitEditing={save}
+      submitBehavior={adding ? 'submit' : undefined} blurOnSubmit={Platform.OS === 'web' ? !adding : undefined}
+      onBlur={() => { if (adding && !typed.current.trim()) close(); }}
       style={{ minHeight: 44, color: colors.text, borderBottomColor: colors.control, borderBottomWidth: 1 }} />
     <View style={styles.actions}>
       <Button kind="ghost" label={c.cancel} disabled={busy} onPress={close} />
@@ -118,6 +134,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
   const attempts = useRef(new Map<string, Tap>());
   const [open, expand] = useState(false);
   const [menu, setMenu] = useState('');
+  const applying = useRef(false);
   const [draft, edit] = useState<{ step?: Step } | null>(null);
   const [confirm, remove] = useState<{ step: Step; rows: Step[] } | null>(null);
   const today = stepToday(habit);
@@ -139,13 +156,16 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
     } catch (error) { notify(error); }
   };
   const apply = async (action: StepAction, expected?: Step[]) => {
-    if (pressBlocked()) return;
+    if (pressBlocked() || applying.current) return;
+    applying.current = true;
     try {
       await commitStep(owner, habit, date, action, { expected });
       if (action.kind === 'delete') showToast(c.deleted);
-      setMenu('');
+      // The menu is keyed by step id, so it follows a moved row for the next 위로/아래로 tap.
+      if (action.kind !== 'move') setMenu('');
       remove(null);
     } catch (error) { notify(error); }
+    finally { applying.current = false; }
   };
   const start = (step?: Step) => {
     if (pressBlocked()) return;
