@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, recordKeys, retiredRecordKeys, rewriteKey, same, unpack, weeklyMemoKey } from './records.ts';
+import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, readRecords, recordKeys, retiredRecordKeys, rewriteKey, same, unpack, weeklyMemoKey } from './records.ts';
 
 const date = '2026-11-30';
 const key = diaryKey + '/' + date;
@@ -126,6 +126,11 @@ test('unpack recovers safely from corrupt JSON and non-object diary blobs and fi
   assert.deepEqual(unpack('dayframe-ai-review-v1', '{not valid json'), {});
   assert.deepEqual(unpack(diaryKey, '["not","an","object"]'), {});
   assert.deepEqual(unpack(diaryKey, 'broken-json'), {});
+  // Only readRecords tells a row it could not read apart from an empty or cleared one.
+  assert.equal(readRecords(diaryKey, 'broken-json'), undefined);
+  assert.equal(readRecords(diaryKey, '["not","an","object"]'), undefined);
+  assert.deepEqual(readRecords(diaryKey, null), {});
+  assert.deepEqual(readRecords(diaryKey, '{}'), {});
   assert.deepEqual(
     unpack(diaryKey, JSON.stringify({ '2026-12-05': entry('ok'), 'bad-key': entry('skip') })),
     { [diaryKey + '/2026-12-05']: entry('ok') },

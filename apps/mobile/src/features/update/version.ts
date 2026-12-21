@@ -150,7 +150,8 @@ export function resolveUpdateMode(state: {
 }
 
 export const OTA_BACKGROUND_STALE_MS = 60_000;
-export const OTA_BACKGROUND_POLL_MS = 5 * 60_000;
+// Coming to the front always checks (after the cooldown above), so the poll is only for a phone left open.
+export const OTA_BACKGROUND_POLL_MS = 30 * 60_000;
 
 /**
  * Decides whether a silent background OTA check should run now. Skips while expo-updates' launch

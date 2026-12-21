@@ -817,6 +817,76 @@ test('corrupt shadow/base JSON and missing record chunks never block bindRecords
   }
 });
 
+test('unreadable records · a missing part or corrupt row sends no deletion, keeps a copy and is restored after an edit and restart', async () => {
+  const hooks = memoryDevices();
+  try {
+    type Phone = typeof import('./storage.ts');
+    type Row = { record_key: string; revision: number; payload: Json };
+    const rows = new Map<string, Row>();
+    const sent: { key: string; value: Json }[] = [];
+    const sync = async (phone: Phone) => {
+      for (let i = 0; i < 8; i++) {
+        if (!await phone.exchangeRecords('owner', async (known, changes) => {
+          for (const { key, revision, value } of changes) {
+            sent.push({ key, value });
+            if ((rows.get(key)?.revision ?? 0) === revision) rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+          }
+          return [...rows.values()].filter(row => known[row.record_key] !== row.revision).slice(0, 48);
+        })) return;
+      }
+      assert.fail('record exchange did not settle');
+    };
+    const metaKey = 'dayframe-habit-meta-v1';
+    const day = (date: string, content: string) => ({ date, content });
+    // The first day is long enough to be stored in several parts.
+    const days = { '2026-12-01': day('2026-12-01', '긴 기록 '.repeat(40_000)), '2026-12-02': day('2026-12-02', '둘째 날') };
+    const meta = { h1: { color: 'red' } };
+    const first = await loadStorage('device=unreadable-records');
+    await first.recordStorage.setItem(diaryKey, JSON.stringify(days));
+    await first.recordStorage.setItem(metaKey, JSON.stringify(meta));
+    await first.bindRecords('owner', 'owner');
+    await sync(first);
+    assert.deepEqual(rows.get(diaryKey + '/2026-12-02')?.payload, days['2026-12-02']);
+
+    const { recordDisk: disk } = await import('./disk.ts?device=unreadable-records&probe=1');
+    const keys = await disk.getAllKeys();
+    assert.ok(keys.includes('record-parts/' + diaryKey + '/1'));
+    await disk.removeItem('record-parts/' + diaryKey + '/1');
+    await disk.setItem(metaKey, '{"h1":');
+
+    // The diary screen shows nothing and she writes a new day before any sync. Then the app is killed.
+    const second = await loadStorage('device=unreadable-records&restart=1');
+    await second.bindRecords('owner', 'owner');
+    assert.equal(await second.recordStorage.getItem(diaryKey), null);
+    const added = day('2026-12-03', '새 기록');
+    await second.recordStorage.setItem(diaryKey, JSON.stringify({ '2026-12-03': added }));
+
+    sent.length = 0;
+    const third = await loadStorage('device=unreadable-records&restart=2');
+    await third.bindRecords('owner', 'owner');
+    await sync(third);
+    assert.deepEqual(sent, [{ key: diaryKey + '/2026-12-03', value: added }]);
+    assert.deepEqual(JSON.parse(await third.recordStorage.getItem(diaryKey) ?? '{}'), { ...days, '2026-12-03': added });
+    assert.deepEqual(JSON.parse(await third.recordStorage.getItem(metaKey) ?? '{}'), meta);
+    assert.deepEqual(rows.get(diaryKey + '/2026-12-01')?.payload, days['2026-12-01']);
+    assert.deepEqual(rows.get(metaKey)?.payload, meta);
+
+    // A copy of each unreadable row is kept, and the mark is gone once the server copy is back.
+    const copies = (await disk.getAllKeys()).filter(key => key.startsWith('account-sync/quarantine/owner/'));
+    const copy = async (key: string) => disk.getItem(copies.find(k => k.startsWith('account-sync/quarantine/owner/' + key + '/'))!);
+    assert.equal(copies.length, 2);
+    assert.equal(await copy(metaKey), '{"h1":');
+    assert.ok((await copy(diaryKey))?.startsWith('{"2026-12-01"'));
+    assert.equal(await disk.getItem('account-sync/unreadable/owner'), null);
+
+    // A real clear is still sent.
+    await third.recordStorage.removeItem(diaryKey);
+    await sync(third);
+    assert.equal(rows.get(diaryKey + '/2026-12-02')?.payload, null);
+    assert.equal(rows.get(diaryKey + '/2026-12-03')?.payload, null);
+  } finally { hooks.deregister(); }
+});
+
 test('workout · MCP recovery row is only mirrored, never applied, quarantined or uploaded', async () => {
   const hooks = memoryDevices();
   try {
