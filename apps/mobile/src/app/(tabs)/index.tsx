@@ -603,6 +603,7 @@ export default function Today() {
   });
   const openAssistant = () => router.push(AI_ROUTES.hub);
   const openSettings = () => router.push('/settings');
+  const [settingsHidden, setSettingsHidden] = useState(false);
   const openMenu = useCallback(() => {
     haptic.tap();
     setMenuOpen(true);
@@ -924,7 +925,7 @@ export default function Today() {
           <DaySwipe onStep={stepDay}>
             <TodayHeader
               date={day} isToday={isToday} dayLabel={dayLabel} onMore={openMenu} onAi={openAssistant}
-              routineLauncher={launcher} onSettings={openSettings} moreActive={selecting || sort !== 'schedule' || grouping !== 'none' || mainView !== 'list'}
+              routineLauncher={launcher} onSettings={openSettings} onSettingsHidden={setSettingsHidden} moreActive={selecting || sort !== 'schedule' || grouping !== 'none' || mainView !== 'list'}
               dayKind={dayKind} onToggleDayKind={toggleDayKind}
               onDayKindLongPress={() => setDayKindsOpen(true)} onPickDate={openDatePicker} onToday={() => showDay(date)} />
           </DaySwipe>
@@ -1049,7 +1050,8 @@ export default function Today() {
         pasteLabel={hasClipboard ? `${clipboardSummaryLabel(clipboard)} 붙여넣기` : undefined}
         pasteDetail={hasClipboard ? (pasteLoc || undefined) : undefined}
         onPaste={hasClipboard ? handlePaste : undefined}
-        onShare={shareToday} dayLabel={dayLabel} estimatedMinutes={estimatedMinutes} />
+        onShare={shareToday} dayLabel={dayLabel} estimatedMinutes={estimatedMinutes}
+        onSettings={settingsHidden ? openSettings : undefined} />
     </Screen></TaskSelectionContext.Provider>
   );
 }

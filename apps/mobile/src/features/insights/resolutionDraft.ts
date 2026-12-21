@@ -34,3 +34,13 @@ export function saveInsightDraft(
   const item: Insight = { id: newId(), kind: opened.kind, text, createdAt: now };
   return { list: [...list, patch ? patchInsight(item, patch) : item], separate: true };
 }
+
+/** 실행 취소 after 표시 해제: the same account, a cleared marker still current and an entry to put back. */
+export function canUndoClear(
+  previous: ResolutionSelection,
+  cleared: { owner: string | null; marker: ResolutionSelection },
+  now: { owner: string | null; marker: ResolutionSelection | null },
+) {
+  return previous.id !== null && now.owner === cleared.owner
+    && now.marker?.id === null && now.marker.at === cleared.marker.at;
+}

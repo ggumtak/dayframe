@@ -1510,6 +1510,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 onPress={() => fromMenu(() => router.push({ pathname: '/habit-order', params: { kind: kindFilter } }))}
               />
             ) : null}
+            {/* The header hides its 설정 gear at compact widths; keep it reachable here. */}
+            {compact ? <Row icon="settings" label="설정" onPress={() => fromMenu(() => router.push('/settings'))} /> : null}
             <Divider />
             <Txt variant="eyebrow" tone="muted" style={styles.menuHead}>루틴 실행</Txt>
             <Row
