@@ -38,9 +38,9 @@ test('account store hydrates a legacy day, resumes independent drafts, and undoe
   const third = saveRewrite(date, 'draft', '세 번째', null)!;
   saveRewrite(date, 'draft', '', third);
   const changed = saveRewrite(date, 'save', '고친 글', second)!;
-  toast.undo();
-  assert.deepEqual(entries().slice(0, 2), [first, changed]);
-  assert.equal(entries()[2].draft, third.draft);
+  // Clearing a draft is quiet: no toast and no undo.
+  assert.equal(toast.undo, undefined);
+  assert.deepEqual(entries(), [first, changed]);
   assert.equal(rewriteStatus(rewrites.get()[date]), 'done');
   const conflict = saveRewrite(date, 'save', '다른 수정', second)!;
   chooseRewrite(date, conflict.id!, 0);
@@ -48,7 +48,7 @@ test('account store hydrates a legacy day, resumes independent drafts, and undoe
   removeRewrite(date, 'legacy');
   assert.equal(rewriteStatus(rewrites.get()[date]), 'done');
   removeRewrite(date, second.id);
-  assert.equal(rewriteStatus(rewrites.get()[date]), 'draft');
+  assert.equal(rewriteStatus(rewrites.get()[date]), 'empty');
   saveHappiness(date, '잘 자기');
   saveHappiness(date, '');
   toast.undo();
@@ -59,7 +59,6 @@ test('account store hydrates a legacy day, resumes independent drafts, and undoe
   assert.equal(rewrites.get()[date].happiness?.text, '차 한 잔');
   saveRewrite(date, 'draft', '', entries()[0]);
   client.switchAccount();
-  toast.undo();
   assert.equal(rewriteStatus(rewrites.get()[date]), 'empty');
   await rewrites.reload();
   assert.deepEqual(entries(), []);

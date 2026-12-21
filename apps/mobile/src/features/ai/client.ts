@@ -12,12 +12,17 @@
 // - The key is read from secure storage per request and handed only to the SDK, which sends it only to
 //   api.anthropic.com. It is never logged. Errors carry a scrubbed one-line `detail` (status, error type,
 //   the server's message, request id) for the "자세히" line, never the key or what was sent.
-import { AiError, type AiErrorKind, classifyStatus, describeHttpFailure, describeInvalid, shouldRetryWithoutFallback } from './errors';
+// - The one exception to structured outputs is runAiSearch() (책 찾기): a web-search request that answers in
+//   plain text lines with citations, because `output_config.format` and citations do not go together. It
+//   sends no `fallbacks` (the combination with web search was never tried live). See searchRequest.ts.
+import { AiError, type AiErrorKind, describeInvalid, shouldRetryWithoutFallback } from './errors';
 import { readKey } from './keyStore';
 import { type AiEffort, type AiModelId, type AiUsage, hasServerFallback } from './models';
 import { readAiPrefs } from './prefs';
 import { CHECK_SYSTEM, CHECK_USER } from './prompts';
 import type { AiSchema } from './schemas';
+import { type AnthropicClient, errorType, loadSdk, toAiError, usageOf } from './sdk';
+import { runSearchRequest, type SearchReply } from './searchRequest';
 
 export type AiFeature =
   | 'ask'
@@ -54,10 +59,6 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 const CACHE_MIN_CHARS = 1024;
 
-type Sdk = typeof import('@anthropic-ai/sdk');
-type AnthropicClient = InstanceType<Sdk['default']>;
-let sdk: Promise<Sdk> | null = null;
-const loadSdk = () => (sdk ??= import('@anthropic-ai/sdk'));
 let cachedClient: { key: string; client: AnthropicClient } | null = null;
 
 async function clientFor(key: string): Promise<AnthropicClient> {
@@ -70,53 +71,13 @@ async function clientFor(key: string): Promise<AnthropicClient> {
   return client;
 }
 
-/** Turns anything the SDK throws into an AiError, from its typed classes. */
-async function toAiError(error: unknown, signal?: AbortSignal, note?: string): Promise<AiError> {
-  const withNote = (detail: string) => (note ? `${detail} (${note})` : detail);
-  if (error instanceof AiError) return error.detail && note ? new AiError(error.kind, withNote(error.detail)) : error;
-  if (signal?.aborted) return new AiError('cancelled');
-  const { default: Anthropic } = await loadSdk();
-  if (error instanceof Anthropic.APIUserAbortError) return new AiError('cancelled');
-  if (error instanceof Anthropic.APIConnectionTimeoutError) return new AiError('timeout', withNote('시간 초과 (APIConnectionTimeoutError)'));
-  if (error instanceof Anthropic.APIConnectionError) {
-    return new AiError('offline', withNote(describeHttpFailure({ type: 'APIConnectionError', message: error.cause instanceof Error ? error.cause.message : null })));
-  }
-  if (error instanceof Anthropic.APIError) {
-    const body = error.error as { error?: { message?: string; details?: { error_code?: string } }; request_id?: string } | undefined;
-    const message = body?.error?.message;
-    const detail = describeHttpFailure({
-      status: error.status, type: errorType(error), message, requestId: error.requestID ?? body?.request_id,
-    });
-    return new AiError(classifyStatus(error.status, errorType(error), body?.error?.details?.error_code, message), withNote(detail));
-  }
-  return new AiError('server', withNote(describeHttpFailure({ type: error instanceof Error ? error.name : typeof error })));
-}
-
 /** Set once the API refuses `fallbacks`; later requests in this app session go without it. */
 let fallbackUnsupported = false;
-
-function errorType(error: { error?: unknown; type?: string | null }): string | undefined {
-  const body = error.error as { error?: { type?: string } } | undefined;
-  return body?.error?.type ?? error.type ?? undefined;
-}
 
 async function modelAndKey(): Promise<{ key: string; model: AiModelId }> {
   const [key, prefs] = await Promise.all([readKey(), readAiPrefs()]);
   if (!key) throw new AiError('no_key');
   return { key, model: prefs.model };
-}
-
-function usageOf(usage: {
-  input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null;
-}): AiUsage {
-  const cacheCreationTokens = usage.cache_creation_input_tokens ?? 0;
-  const cacheReadTokens = usage.cache_read_input_tokens ?? 0;
-  return {
-    input: usage.input_tokens + cacheCreationTokens + cacheReadTokens,
-    output: usage.output_tokens,
-    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
-    ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
-  };
 }
 
 export async function runAi<T>({ feature, system, user, userPrefix, schema, effort, signal, modelOverride }: {
@@ -193,6 +154,22 @@ export async function runAi<T>({ feature, system, user, userPrefix, schema, effo
     const data = schema.parse(raw);
     if (data === null) throw new AiError('invalid', `${describeInvalid(raw, schema.rootKey)} · ${response.model}`);
     return { data, model, servedBy: response.model, usage: usageOf(response.usage) };
+  } catch (error) {
+    throw await toAiError(error, signal);
+  }
+}
+
+/**
+ * 책 찾기: one web-search request on the owner's own key, pinned to Sonnet 5.5 whatever the global model
+ * preference. Only the system prompt and the user text the caller builds are sent (see bookSearch.ts).
+ */
+export async function runAiSearch({ system, user, signal }: {
+  system: string; user: string; signal?: AbortSignal;
+}): Promise<SearchReply> {
+  try {
+    const key = await readKey();
+    if (!key) throw new AiError('no_key');
+    return await runSearchRequest(await clientFor(key), { system, user, signal });
   } catch (error) {
     throw await toAiError(error, signal);
   }
