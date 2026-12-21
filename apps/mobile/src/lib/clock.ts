@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { deviceTimeZone, logicalToday, Temporal } from './dates';
@@ -78,4 +78,15 @@ export function useLogicalTodayKey(dayStartHour = 0, timeZone?: string): string 
     [zone, dayStartHour],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** One shared subscription for a mixed-zone list. Change identity only at a logical boundary. */
+export function useHabitDates(habits: readonly { timezone: string }[] | undefined, hour: number) {
+  const zones = useMemo(() => [...new Set(habits?.map(h => h.timezone))], [habits]);
+  const read = useCallback(() => zones.map(zone => logicalTodayIsoForMinute(zone, hour, minute)).join(','), [zones, hour]);
+  const snapshot = useSyncExternalStore(subscribe, read, read);
+  return useMemo(() => {
+    const days = snapshot.split(',');
+    return new Map(zones.map((zone, i) => [zone, days[i]]));
+  }, [zones, snapshot]);
 }

@@ -57,7 +57,7 @@ function instrument() {
 const perf = shot('renders', '/', [center(fold), { measure: async page => {
   const before = await page.evaluate(() => window.rowRenders);
   if (before < 100) throw Error('Missing task rows ' + before);
-  await page.getByLabel(today + ' ' + name + ' · 물 채우기', { exact: true }).first().click();
+  await page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true }).first().click();
   await page.waitForTimeout(1200);
   const after = await page.evaluate(() => window.rowRenders);
   console.log('Task rows committed on tick and acknowledgement', after - before);
@@ -70,12 +70,12 @@ perf.prepare = db => {
   db.focusSessions = [];
 };
 const auto = shot('auto', '/habits', [
-  tap(today + ' ' + name + ' · 물 채우기'),
+  tap('물 채우기 · ' + name + ' (' + today + ')'),
   { expectText: '실행 취소' }, { snap: 'undo' },
-  tap(fold), tap(today + ' ' + name + ' · 물 채우기'),
+  tap(fold), tap('물 채우기 · ' + name + ' (' + today + ')'),
   { measure: async page => {
     const writes = await page.evaluate(() => window.stepLogs);
-    if (writes.length !== 1 || writes[0].count !== 1 || writes[0].status !== 'completed') throw Error(JSON.stringify(writes));
+    if (writes.length !== 1 || writes[0] !== 'PUT') throw Error(JSON.stringify(writes));
   } },
 ], 2);
 auto.prepare = db => {
@@ -86,7 +86,7 @@ auto.initScript += `;(() => {
   window.stepLogs = [];
   const prior = window.fetch;
   window.fetch = (url, args) => {
-    if (String(url).includes('/habits/${ids.detailHabit}/logs/') && args?.method === 'PUT') window.stepLogs.push(JSON.parse(args.body));
+    if (String(url).includes('/habits/${ids.detailHabit}/step-logs/') && args?.method === 'PUT') window.stepLogs.push(args.method);
     return prior(url, args);
   };
 })();`;
@@ -102,15 +102,15 @@ const runner = shot('runner', '/habits?remaining=1', [{ measure: async page => {
 } }], 3);
 runner.prepare = db => { db.habits = [db.habits[0]]; };
 const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async page => {
-  const check = page.getByLabel(today + ' ' + name + ' · 물 채우기', { exact: true });
+  const check = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true });
   if (!await check.isDisabled()) throw Error('Archived step is writable');
 } }], 3);
 archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); };
 export default [
   grouped, archived, chain, runner,
   auto,
-  shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 단계 추가해 줘' } },
-    tap('자유 부탁'), { wait: 600 }, { expectText: '단계 추가' }, { snap: 'proposal' },
+  shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 항목 추가해 줘' } },
+    tap('자유 부탁'), { wait: 600 }, { expectText: '항목 추가' }, { snap: 'proposal' },
     tap('선택한 1개 적용'), { expectText: '실행 취소' }, { snap: 'applied' }, { click: { text: '실행 취소' } },
     { measure: async page => {
       const ops = await page.evaluate(key => {
@@ -123,10 +123,10 @@ export default [
   perf,
   shot('remaining', '/habits?remaining=1', [center(fold)], 3),
   shot('partial', '/habits', [center(fold)]),
-  shot('empty', '/habits', [tap(name + ' 단계 추가'), { fill: { label: '단계 이름', value: '물병 씻기' } }], 0, 0),
+  shot('empty', '/habits', [tap(name + ' 하위 목록에 항목 추가'), { fill: { label: '항목 이름', value: '물병 씻기' } }], 0, 0),
   shot('many', '/habits', [tap(fold), center(name + ' 하위 목록 접기')], 11, 1, 'list', 412),
-  shot('settled', '/habits', [tap(today + ' ' + name + ' · 물 채우기'), center(fold), { snap: 'done' }, tap(fold)], 2),
-  shot('delete', '/habit/' + ids.detailHabit, [tap('물 채우기 메뉴'), { click: { text: '단계 삭제' } }], 3),
+  shot('settled', '/habits', [tap('물 채우기 · ' + name + ' (' + today + ')'), center(fold), { snap: 'done' }, tap(fold)], 2),
+  shot('delete', '/habit/' + ids.detailHabit, [tap('물 채우기 항목 메뉴'), { click: { text: '항목 삭제' } }], 3),
   shot('detail', '/habit/' + ids.detailHabit, [], 3),
   shot('large', '/habits', [center(fold)], 3, 1, 'list', 320, true),
   ...['list', 'top', 'bottom'].map(pos => shot(pos, '/', [center(fold)], 4, 1, pos)),

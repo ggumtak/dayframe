@@ -8,7 +8,8 @@ import { parseCommandReply } from '../ai/schemas.ts';
 import { mergeDevice } from '../backup/device.ts';
 import { emptyData } from '../backup/offlineData.ts';
 import { remapBackup } from '../backup/stepMigration.ts';
-import { stepInverse, type StepContext } from './assistant.ts';
+import { buildDeleteConfirmCopy } from '../ai/commandMeta.ts';
+import { habitDetailsForPrompt, parentLabel, stepInverse, type StepContext, undoBatch } from './assistant.ts';
 import { activeStepHabit, currentPage, editStep, exportSteps, importSteps, receiveSteps, stepPages, viewSteps } from './state.ts';
 
 const id = () => crypto.randomUUID();
@@ -90,4 +91,43 @@ test('bad local day is isolated, while a multi-year book hydrates in one batch',
   const recovered = await stepPages.loadBook(owner, disk, blocked);
   assert.equal(recovered.size, 1095);
   assert.ok(blocked.has(checksKey(date)));
+});
+
+test('off-page targets use full owner IDs and explicit detail targets precede caps', () => {
+  const all = Array.from({ length: 99 }, (_, i) => ({ ...habit, id: id(), archived_at: i < 82 ? null : date }));
+  const details = habitDetailsForPrompt(all, [all[81].id, all[98].id]);
+  assert.deepEqual(details.slice(0, 2), [all[81], all[98]]);
+  assert.equal(details.length, 95);
+  const steps: StepContext = () => ({ today: date, date, name: 'A', rows: [], archived: false, uuid: id });
+  const parse = (target_id: string) => parseCommandReply({
+    reply: 'OK', intent: 'apply', actions: [{ kind: 'list_habit_steps', target_id, params: [] }],
+  }, { habitIds: [], stepHabitIds: new Set(all.map(h => h.id)), taskIds: [], listNames: [], today: Temporal.PlainDate.from(date), steps });
+  assert.equal(parse(all[80].id)?.actions[0].stepProposal?.habit, all[80].id);
+  assert.deepEqual(parse(id())?.actions, []);
+});
+
+test('duplicate names and titles identify parent, position and check in both preview and confirmation', () => {
+  const second = id();
+  const rows = [...viewSteps(checked, old, date), { id: second, checked: false, title: 'X' }];
+  const label = parentLabel(habit, [habit, { ...habit, id: to }]);
+  const steps: StepContext = () => ({ today: date, date, name: 'A', parentLabel: label, rows, archived: false, uuid: id });
+  for (const [index, row] of rows.entries()) {
+    const action = parseCommandReply({ reply: 'OK', intent: 'apply', actions: [{
+      kind: 'delete_habit_step', target_id: old, params: [{ key: 'step_id', value: row.id }],
+    }] }, { habitIds: [old], taskIds: [], listNames: [], today: Temporal.PlainDate.from(date), steps })!.actions[0];
+    for (const title of [action.stepProposal!.title, buildDeleteConfirmCopy([action], {}).title]) {
+      assert.ok(title.includes(old) && title.includes(index ? '2. ☐ X' : '1. ☑ X'));
+    }
+  }
+});
+
+test('mixed assistant batch waits for stale inverse and still reverses deferred deletion', async () => {
+  const results: string[] = [];
+  const ok = await undoBatch([() => results.push('task'), async () => {
+    await Promise.resolve();
+    results.push('step');
+    throw Error('stale');
+  }]);
+  assert.equal(ok, false);
+  assert.deepEqual(results, ['step', 'task']);
 });

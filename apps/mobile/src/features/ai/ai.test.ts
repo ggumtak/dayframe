@@ -1287,7 +1287,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
 
   const habitCopy = buildDeleteConfirmCopy([makeAction('delete_habit', { habitId: 'h1' })], lookup);
   assert.match(habitCopy.title, /아침 운동/);
-  assert.match(habitCopy.message, /모든 기록/);
+  assert.match(habitCopy.message, /습관 기록/);
   assert.match(habitCopy.message, /되돌릴 수 없어요./);
 
   const sectionCopy = buildDeleteConfirmCopy([makeAction('delete_section', { sectionId: 's1' })], lookup);
@@ -1317,7 +1317,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   ], lookup);
   assert.match(mixed.title, /2개 삭제/);
   assert.match(mixed.items![0], /#업무.*할 일 5개.*섹션 2개/);
-  assert.match(mixed.items![1], /아침 운동.*모든 기록/);
+  assert.match(mixed.items![1], /아침 운동.*습관 기록/);
   assert.match(mixed.message, /되돌릴 수 없어요./);
   assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);
   assert.match(mixed.message, /그 외 변경 2건/);
@@ -1331,7 +1331,7 @@ test('large habit confirmations preserve every name and state the shared warning
     const copy = buildDeleteConfirmCopy(actions, { habitName });
     assert.equal(copy.confirmLabel, count + '개 삭제');
     assert.deepEqual(copy.items, actions.map(action => '습관 ‘' + habitName(action.habitId!) + '’'));
-    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없어요. ' + stepCopy.detached);
+    assert.equal(copy.message, '습관 기록이 사라지며 되돌릴 수 없어요. ' + stepCopy.detached);
   }
 });
 
@@ -2275,4 +2275,17 @@ test('habit priorities use task command values and edits require a preview', () 
   }, ctx);
   assert.deepEqual(result?.actions.map(action => action.priority), [1, 4]);
   assert.equal(result?.autoAdd, undefined);
+});
+
+test('step prompt keeps habit metadata, whole rows, total and a usable continuation', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: crypto.randomUUID(), title: '<' + 'X'.repeat(110), checked: !!i }));
+  const prompt = commandUser('목록', nowContext(NOW, TZ), { listNames: [], tasks: [], habits: [{
+    id: 'h', name: 'X', cadence: 'weekly', target: 4, archived: true, reminderTime: null,
+    steps: { date: '2026-12-20', rows, total: 20 },
+  }] });
+  assert.match(prompt, /cadence=weekly.*target=4.*archived=true/);
+  const page = JSON.parse(prompt.split('<habit_steps>\n')[1].split('\n')[0]);
+  assert.equal(page.total, 20);
+  assert.ok(page.nextOffset > 0 && page.nextOffset < 20);
+  assert.deepEqual(page.rows, rows.slice(0, page.nextOffset));
 });

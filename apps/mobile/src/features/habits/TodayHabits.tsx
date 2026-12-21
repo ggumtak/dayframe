@@ -659,8 +659,9 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
  * HabitAdjustSheet; in list mode the left checkbox checks in and the row body opens `/habit/[id]`. Nothing when there
  * are no habits.
  */
-export const TodayHabits = memo(function TodayHabits({ habits, details, dates, asList = false, afterTasks = false, readOnly = false, dayHabits = habits }: {
+export const TodayHabits = memo(function TodayHabits({ dated, habits, details, dates, asList = false, afterTasks = false, readOnly = false, dayHabits = habits }: {
   habits: Habit[];
+  dated?: boolean;
   /** A day ahead: the habits are shown, not checked in. */
   readOnly?: boolean;
   details: ReturnType<typeof useHabitDetails>;
@@ -689,7 +690,7 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
   const rows = visible.map((day, index) => asList ? (
     <View key={day.habit.id}>
       <HabitListRow day={day} isLast hairlineAbove={index === 0 && afterTasks} />
-      <HabitSteps habit={day.habit} date={day.date} readOnly={day.readOnly} divider={index !== shown.length - 1} />
+      <HabitSteps habit={day.habit} date={day.date} dated={dated} readOnly={day.readOnly} divider={index !== shown.length - 1} />
     </View>
   ) : (
     <View key={day.habit.id} style={{ width: `${100 / columns}%` }}>
@@ -713,7 +714,7 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
         </Pressable>
       ) : undefined}>
       <View style={styles.row}>{rows}</View>
-      {visible.map(day => <HabitSteps key={day.habit.id} habit={day.habit} date={day.date} circle cap={1} readOnly={day.readOnly} />)}
+      {visible.map(day => <HabitSteps key={day.habit.id} habit={day.habit} date={day.date} dated={dated} circle cap={1} readOnly={day.readOnly} />)}
       {sheet}
     </SectionCard>
   );

@@ -65,7 +65,7 @@ export const TodayList = memo(function TodayList({
               compact={compact} inRun={activeStepId === entry.habit.id}
               cue={habitCue?.id === entry.habit.id ? habitCue.label : undefined} />}
         renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) :
-          <HabitSteps habit={entry.habit} date={days.get(entry.habit.id)!.date} readOnly={habitsReadOnly} divider={index !== last} />)}
+          <HabitSteps dated={hideDate} habit={entry.habit} date={days.get(entry.habit.id)!.date} readOnly={habitsReadOnly} divider={index !== last} />)}
         onReorder={onReorder} onHold={holdEntry} canHoldItem={canHoldEntry} />
       {sheet}
     </>

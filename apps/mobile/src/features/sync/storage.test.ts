@@ -1,5 +1,5 @@
 import { catalogKey, checksKey as stepChecks, type StepAction } from '../../../../../packages/shared/habitSteps.ts';
-import { editStep, exportSteps, stepPrefix, viewSteps } from '../habitSteps/state.ts';
+import { checkboxIntent, confirmedTap, editStep, exportSteps, stepPrefix, viewSteps } from '../habitSteps/state.ts';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
@@ -1232,7 +1232,18 @@ test('step write failure publishes no phantom rows and re-reads an ambiguous com
     let calls = 0;
     const unsub = store.onRecordChange(stepPrefix(owner), () => calls++);
     unsub();
-    await store.accessSteps(owner, book => editStep(book, habit, date, { kind: 'set', step, checked: true }, crypto.randomUUID()).next);
+    const row = viewSteps(store.stepSnapshot(owner)!, habit, date)[0];
+    const tap = checkboxIntent(undefined, row, date, () => crypto.randomUUID());
+    const check = () => store.accessSteps(owner, book =>
+      editStep(book, habit, date, { kind: 'set', step, checked: tap.checked }, tap.op).next);
+    await store.recordStorage.setItem('simulate-step-write', 'after');
+    await assert.rejects(check());
+    assert.equal(checkboxIntent(tap, row, date, () => crypto.randomUUID()), tap);
+    await store.recordStorage.removeItem('simulate-step-write');
+    assert.ok(confirmedTap(await store.accessSteps(owner), habit, tap));
+    const retried = await check();
+    assert.ok(viewSteps(retried, habit, date)[0].checked);
+    assert.deepEqual(Object.keys(retried.get(stepChecks(date))!.pending!.ops), [tap.op]);
     assert.equal(calls, 0);
   } finally { hooks.deregister(); }
 });

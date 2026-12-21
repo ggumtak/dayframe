@@ -509,6 +509,7 @@ export interface CommandReply {
 
 export interface CommandContext {
   steps?: StepContext;
+  stepHabitIds?: ReadonlySet<string>;
   workspace?: Workspace;
   listNames: string[];
   taskIds: string[];
@@ -1634,7 +1635,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     const base = emptyCommandAction(kind);
 
     if ((stepKinds as readonly string[]).includes(kind)) {
-      if (!context.steps || typeof item.target_id !== 'string' || !habitIds.includes(item.target_id)) continue;
+      if (!context.steps || typeof item.target_id !== 'string' || !(context.stepHabitIds?.has(item.target_id) ?? habitIds.includes(item.target_id))) continue;
       const op = parseStepOperation(item, context.steps);
       if (!op) continue;
       actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });

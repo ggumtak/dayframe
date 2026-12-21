@@ -64,7 +64,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { priorityLabel, priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
 import { syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { useLogicalTodayKey } from '@/lib/clock';
+import { useHabitDates, useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -327,9 +327,10 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   useDayTypeFreezes(liveHabits, details, todayKey);
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
 
+  const zoneDates = useHabitDates(habits, prefs.dayStartHour);
   const habitDateFor = useCallback((habit: Habit) => (
-    habit.timezone === localTimeZone ? todayKey : logicalToday(habit.timezone, prefs.dayStartHour).toString()
-  ), [localTimeZone, prefs.dayStartHour, todayKey]);
+    zoneDates.get(habit.timezone) ?? logicalToday(habit.timezone, prefs.dayStartHour).toString()
+  ), [zoneDates, prefs.dayStartHour]);
 
   const remainingOnly = remainingDay === todayKey && kept.length > 0 && !previewFilterKind && !selecting;
   const missingHistory = kept.some(habit => details.get(habit.id)?.logsMissing);

@@ -97,3 +97,17 @@ export function importSteps(book: StepBook, entries: [string, string][]): StepBo
   }
   return next;
 }
+
+export type Tap = { step: string; checked: boolean; op: string; date: string };
+
+// Preserve the explicit value and identity when the UI still shows the pre-write projection.
+export function checkboxIntent(previous: Tap | undefined, row: { id: string; checked: boolean },
+  date: string, uuid: () => string): Tap {
+  if (previous?.date === date && previous.step === row.id && previous.checked !== row.checked) return previous;
+  return { step: row.id, checked: !row.checked, date, op: uuid() };
+}
+
+export function confirmedTap(book: StepBook, habit: string, tap: Tap) {
+  const event = currentPage(book, checksKey(tap.date)).ops[tap.op];
+  return event?.kind === 'set' && event.habit === habit && event.step === tap.step && event.checked === tap.checked;
+}

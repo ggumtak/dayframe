@@ -133,7 +133,7 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
   if (action.kind === 'delete_habit') {
     const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
     const label = `습관 ‘${name}’`;
-    return sameKind ? { label, warning: confirmCopy.habitWarning + ' ' + stepCopy.detached }
+    return sameKind ? { label, warning: confirmCopy.habitWarning }
       : { label, detail: confirmCopy.habitImpact + ' · ' + stepCopy.detached, warning: confirmCopy.permanent };
   }
 

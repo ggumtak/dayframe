@@ -1,3 +1,4 @@
+import { confirmCopy } from '@/components/confirmCopy';
 import { StepDraft } from '@/features/habitSteps/HabitSteps';
 import { stepCopy } from '@/features/habitSteps/copy';
 import { showHabitUndoToast } from './undo';
@@ -329,7 +330,7 @@ function HabitDeleteConfirm({ target, onClose }: { target: Habit | null; onClose
       visible={!!target}
       onClose={onClose}
       title="습관을 삭제할까요?"
-      message={target ? `‘${target.name}’의 기록이 모두 사라지며 되돌릴 수 없습니다. ${stepCopy.detached}` : ''}
+      message={target ? confirmCopy.habitWarning : ''}
       confirmLabel="삭제"
       confirmKind="danger"
       onConfirm={() => {

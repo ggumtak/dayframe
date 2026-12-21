@@ -5,10 +5,10 @@ export const stepKinds = ['list_habit_steps', 'add_habit_step', 'rename_habit_st
   'set_habit_step', 'delete_habit_step'] as const;
 
 export type StepContext = (id: string, requested?: string) => {
-  date: string; today: string; name: string; archived: boolean; rows: Step[]; uuid: () => string;
+  date: string; today: string; name: string; parentLabel?: string; archived: boolean; rows: Step[]; uuid: () => string;
 } | undefined;
 export type Proposal = {
-  title: string; detail: string; date: string; habit: string; rows: Step[];
+  title: string; detail: string; date: string; habit: string; parentLabel: string; rows: Step[];
   change?: StepAction;
 };
 
@@ -27,8 +27,9 @@ export function parseStepOperation(item: Record<string, unknown>, resolve: StepC
   const { date, today, name, rows } = source;
   const title = fields.get('title'), step = fields.get('step_id'), after = fields.get('after_id');
   const index = rows.findIndex(row => row.id === step);
-  const label = (text: string) => copy.check(date, name, text);
-  const base = { habit, rows, date };
+  const parentLabel = source.parentLabel ?? name;
+  const label = (text: string) => copy.check(date, parentLabel, text);
+  const base = { habit, rows, date, parentLabel };
   if (kind === 'list_habit_steps') {
     const offset = fields.get('offset') ?? '0';
     if ([...fields.keys()].some(key => !['date', 'offset'].includes(key)) || !/^\d{1,6}$/.test(offset)) return;
@@ -43,7 +44,7 @@ export function parseStepOperation(item: Record<string, unknown>, resolve: StepC
   }
   if (!step || index < 0) return;
   const target = rows[index];
-  const preview = { ...base, title: label(target.title) };
+  const preview = { ...base, title: label((index + 1) + '. ' + (target.checked ? '☑ ' : '☐ ') + target.title) };
   if (kind === 'delete_habit_step' && fields.size === 1) {
     return { ...preview, detail: copy.retained, change: { kind: 'delete', step } };
   }
@@ -71,4 +72,28 @@ export function stepInverse(change: StepAction, rows: Step[], op: string): StepA
   if (change.kind === 'rename') return { ...change, title: rows[i].title };
   if (change.kind === 'move') return { ...change, after: rows[i - 1]?.id ?? null };
   return { ...change, checked: rows[i].checked };
+}
+
+type Parent = { id: string; name: string };
+export function parentLabel(habit: Parent, all: readonly Parent[]) {
+  return all.some(h => h.name === habit.name && h.id !== habit.id) ? habit.name + ' · ' + habit.id : habit.name;
+}
+
+export function habitDetailsForPrompt<T extends Parent & { archived_at: string | null }>(
+  all: readonly T[], selected: readonly string[] = [], request = '',
+) {
+  const ids = new Set(selected);
+  const ordered = [...all.filter(h => ids.has(h.id)), ...all.filter(h => !ids.has(h.id) && request.includes(h.name)),
+    ...all.filter(h => !ids.has(h.id) && !request.includes(h.name))];
+  let active = 0, archived = 0;
+  return ordered.filter(h => h.archived_at ? archived++ < 15 : active++ < 80);
+}
+
+// A stale inverse must not strand a deferred task deletion or claim a successful batch undo.
+export async function undoBatch(actions: (() => unknown)[]) {
+  let complete = true;
+  for (const undo of actions.slice().reverse()) {
+    try { await undo(); } catch { complete = false; }
+  }
+  return complete;
 }

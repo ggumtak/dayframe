@@ -6,7 +6,8 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { useSortableRow } from '@/components/SortableList';
 import { Button, Divider, Icon, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
-import { useHabitActions } from '@/data/habits';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { accessSteps, onRecordChange, retrySteps, stepProtection, stepSnapshot } from '@/features/sync/storage';
 import { uuid } from '@/lib/ids';
 import type { Habit } from '@/lib/shared';
@@ -14,13 +15,13 @@ import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
 import { catalogKey, checksKey, projectSteps, type Step, type StepAction, stepTitle } from '../../../../../packages/shared/habitSteps';
-import { commitStep, stepToday } from './actions';
+import { commitStep, stepToday, tapStep } from './actions';
 import { stepCopy as c } from './copy';
-import { currentPage, stepPrefix } from './state';
+import { checkboxIntent, currentPage, stepPrefix, type Tap } from './state';
 
 type Props = {
   habit: Habit; date: string; cap?: number; circle?: boolean; full?: boolean; readOnly?: boolean;
-  checksOnly?: boolean; divider?: boolean; indented?: boolean; header?: boolean;
+  dated?: boolean; checksOnly?: boolean; divider?: boolean; indented?: boolean; header?: boolean;
 };
 
 const noSteps: Step[] = [];
@@ -69,48 +70,55 @@ function notify(error: unknown) {
   showToast(error instanceof Error && [c.date, c.load, c.missing, c.stale].includes(error.message) ? error.message : c.save, { tone: 'error' });
 }
 
-export function StepDraft({ habit, date, original, close, expected }: {
-  habit: Habit; date: string; original?: Step; close: () => void; expected?: Step[];
+export function StepDraft({ habit, date, original, close, current }: {
+  habit: Habit; date: string; original?: Step; close: () => void; current?: Step;
 }) {
   const owner = claimedAccountId() ?? '';
   const { colors } = useTheme();
   const [text, setText] = useState(original?.title ?? '');
   const [busy, setBusy] = useState(false);
   const attempt = useRef<{ title: string; op: string; step: string } | null>(null);
+  const [baseline, refresh] = useState(original?.title);
+  const conflict = original && baseline !== current?.title;
   const save = async () => {
     const title = text.trim();
     if (busy || !owner) return;
+    if (conflict && current) {
+      refresh(current.title);
+      return;
+    }
     if (!stepTitle(title)) return showToast(c.invalid, { tone: 'error' });
-    if (attempt.current?.title !== title) attempt.current = { title, op: uuid(), step: original?.id ?? uuid() };
+    if (attempt.current?.title !== title || (original && !current && attempt.current.step === original.id)) attempt.current = { title, op: uuid(), step: current?.id ?? uuid() };
     const { step, op } = attempt.current;
     setBusy(true);
     try {
-      await commitStep(owner, habit, date, original ? { kind: 'rename', step, title }
-        : { kind: 'add', step, title, name: habit.name }, undefined, expected, op);
+      await commitStep(owner, habit, date, current ? { kind: 'rename', step, title }
+        : { kind: 'add', step, title, name: habit.name }, { op, originalTitle: current?.title });
       close();
     } catch (error) { notify(error); }
     finally { setBusy(false); }
   };
   return <View style={{ paddingHorizontal: space.sm }}>
+    {conflict ? <Txt variant="meta">{c.stale} {current?.title}</Txt> : null}
     <TextInput autoFocus value={text} onChangeText={setText} editable={!busy} placeholder={c.title}
       accessibilityLabel={c.title} placeholderTextColor={colors.textMuted} onSubmitEditing={save}
       style={{ minHeight: 44, color: colors.text, borderBottomColor: colors.control, borderBottomWidth: 1 }} />
     <View style={styles.actions}>
       <Button kind="ghost" label={c.cancel} disabled={busy} onPress={close} />
-      <Button kind="ghost" label={c.submit} disabled={busy} onPress={save} />
+      <Button kind="ghost" label={conflict ? current ? c.retry : c.asNew : c.submit} disabled={busy} onPress={save} />
     </View>
   </View>;
 }
 
-function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, indented, steps, owner, header }: Props & {
+function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, indented, steps, owner, header, dated }: Props & {
   steps: Step[]; owner: string;
 }) {
   const { colors } = useTheme();
   const { pressBlocked } = useSortableRow();
-  const { setLog } = useHabitActions();
+  const attempts = useRef(new Map<string, Tap>());
   const [open, expand] = useState(false);
   const [menu, setMenu] = useState('');
-  const [draft, edit] = useState<{ step?: Step; rows: Step[] } | null>(null);
+  const [draft, edit] = useState<{ step?: Step } | null>(null);
   const [confirm, remove] = useState<{ step: Step; rows: Step[] } | null>(null);
   const today = stepToday(habit);
   const disabled = !!(readOnly || habit.archived_at || date < habit.start_date || date > today);
@@ -118,11 +126,22 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
   const pending = steps.filter(s => !s.checked);
   const expanded = full || open || !!draft;
   const shown = expanded ? steps : pending.slice(0, cap);
-  const apply = async (action: StepAction | { kind: 'toggle'; step: string }, expected?: Step[]) => {
+  const check = async (row: Step) => {
+    if (pressBlocked()) return;
+    const prior = attempts.current.get(row.id);
+    const tap = checkboxIntent(prior, row, dated ? date : stepToday(habit), uuid);
+    attempts.current.set(row.id, tap);
+    try {
+      const result = await tapStep(owner, habit, tap, prior === tap);
+      if (attempts.current.get(row.id) === tap) attempts.current.delete(row.id);
+      if (result.last && !draft) expand(false);
+      setMenu('');
+    } catch (error) { notify(error); }
+  };
+  const apply = async (action: StepAction, expected?: Step[]) => {
     if (pressBlocked()) return;
     try {
-      const result = await commitStep(owner, habit, date, action, setLog, expected);
-      if (result.last && !draft) expand(false);
+      await commitStep(owner, habit, date, action, { expected });
       if (action.kind === 'delete') showToast(c.deleted);
       setMenu('');
       remove(null);
@@ -130,9 +149,10 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
   };
   const start = (step?: Step) => {
     if (pressBlocked()) return;
-    edit({ step, rows: steps });
+    edit({ step });
     setMenu('');
   };
+  if (!steps.length && !full && !draft) return null;
   return <View style={[styles.rail, { borderColor: colors.border, marginLeft: full || circle ? space.xs : indented ? 56 : 32 }]}>
     {full ? <Txt variant="metaStrong" tone="muted">{c.list}</Txt> :
       <Pressable accessibilityRole="button" accessibilityLabel={c.fold(habit.name, !!expanded)}
@@ -149,7 +169,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
         <View style={styles.line}>
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: step.checked, disabled }} disabled={disabled}
             accessibilityLabel={c.check(date, habit.name, step.title)} style={[styles.line, { flex: 1 }]}
-            onPress={() => apply({ kind: 'toggle', step: step.id })}>
+            onPress={() => check(step)}>
             <CheckMark size={16} checked={step.checked} done={step.checked} />
             <Txt variant="small" tone={step.checked || disabled ? 'muted' : 'default'} style={{ flex: 1 }}>{step.title}</Txt>
           </Pressable>
@@ -166,7 +186,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
         </View> : null}
       </View>;
     })}
-    {editable && draft ? <StepDraft habit={habit} date={date} original={draft.step} expected={draft.rows} close={() => edit(null)} />
+    {editable && draft ? <StepDraft habit={habit} date={date} original={draft.step} current={steps.find(s => s.id === draft.step?.id)} close={() => edit(null)} />
       : editable && (expanded || !header) ? <Pressable accessibilityRole="button" onPress={() => start()} style={styles.line}>
         <Txt variant="small" tone="accent">{c.add}</Txt>
       </Pressable> : null}
@@ -177,10 +197,12 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
 
 export const HabitSteps = memo(function HabitSteps(props: Props) {
   const owner = claimedAccountId() ?? '';
-  const { steps, retry } = useSteps(owner, props.habit.id, props.date);
+  const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour, props.habit.timezone);
+  const date = props.dated ? props.date : today;
+  const { steps, retry } = useSteps(owner, props.habit.id, date);
   return <>
     {!steps ? <Button kind="ghost" label={c.load + ' ' + c.retry} onPress={retry} />
-      : steps.length || props.full ? <Checklist key={owner + props.habit.id + props.date} {...props} owner={owner} steps={steps} /> : null}
+      : <Checklist key={owner + props.habit.id + date} {...props} date={date} owner={owner} steps={steps} />}
     {props.divider ? <Divider inset={44} /> : null}
   </>;
 });
