@@ -5,7 +5,7 @@ import { AppState } from 'react-native';
 
 import { invalidateAppQueries, queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
-import { keys } from '@/data/keys';
+import { isFullHistoryKey, keys } from '@/data/keys';
 import { habitHistory, periodProgress, useHabits } from '@/data/habits';
 import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
@@ -306,7 +306,8 @@ export function BackgroundSync() {
     const timer = setInterval(() => {
       if (!focusManager.isFocused() || !onlineManager.isOnline() || queryClient.isMutating()) return;
       void queryClient.refetchQueries({
-        type: 'active', stale: true, predicate: query => query.queryKey[0] !== keys.update[0],
+        type: 'active', stale: true,
+        predicate: query => query.queryKey[0] !== keys.update[0] && !isFullHistoryKey(query.queryKey),
       }, { cancelRefetch: false });
     }, 180_000);
     return () => clearInterval(timer);
