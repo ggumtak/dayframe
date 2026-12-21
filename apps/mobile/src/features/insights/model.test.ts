@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { sameSelection, saveInsightDraft } from './resolutionDraft.ts';
+import { canUndoClear, sameSelection, saveInsightDraft } from './resolutionDraft.ts';
 import { mergeRecord } from '../sync/records.ts';
 import { activeResolution, activeResolutionKey, assistantInsights, type Insight, parseInsights, parseSelection, searchInsights, shouldShowInsightSearch, sortInsights } from './model.ts';
 
@@ -109,4 +109,18 @@ test('Today drafts stay bound to the original ID and detect switch, reselect, de
   }
   const saved = saveInsightDraft(resolutions, target.item, 'mine', () => 'copy', second);
   assert.deepEqual(saved.list, [{ ...resolutions[0], text: 'mine' }, resolutions[1]]);
+});
+
+test('표시 해제 실행 취소 runs only for the same account while the cleared marker is current', () => {
+  const previous = { id: 'a', at: '2026-12-22T01:00:00.000Z' };
+  const marker = { id: null, at: '2026-12-22T01:00:05.000Z' };
+  const cleared = { owner: 'me', marker };
+  assert.ok(canUndoClear(previous, cleared, { owner: 'me', marker }));
+  assert.ok(canUndoClear(previous, cleared, { owner: 'me', marker: { ...marker } }));
+  assert.ok(!canUndoClear(previous, cleared, { owner: 'other', marker }));
+  assert.ok(!canUndoClear(previous, cleared, { owner: null, marker }));
+  assert.ok(!canUndoClear(previous, cleared, { owner: 'me', marker: null }));
+  assert.ok(!canUndoClear(previous, cleared, { owner: 'me', marker: { id: 'b', at: '2026-12-22T01:00:06.000Z' } }));
+  assert.ok(!canUndoClear(previous, cleared, { owner: 'me', marker: { id: null, at: '2026-12-22T01:00:07.000Z' } }));
+  assert.ok(!canUndoClear({ id: null, at: previous.at }, cleared, { owner: 'me', marker }));
 });

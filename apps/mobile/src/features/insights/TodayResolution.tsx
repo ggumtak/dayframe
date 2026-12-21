@@ -8,7 +8,7 @@ import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from 
 
 import { activeResolution, MAX_INSIGHT_CHARS, sortInsights } from './model';
 import { type DraftMode, type ResolutionTarget, sameSelection } from './resolutionDraft';
-import { insights, replaceTodayResolution, resolutionSelection, saveInsightText, setResolution } from './store';
+import { clearResolution, insights, replaceTodayResolution, resolutionSelection, saveInsightText, setResolution } from './store';
 
 type Panel = { mode: 'actions' | DraftMode; target: ResolutionTarget };
 
@@ -20,6 +20,11 @@ export const TodayResolution = memo(function TodayResolution() {
   const { colors } = useTheme();
   const [panel, setPanel] = useState<Panel | null>(null);
   const close = () => setPanel(null);
+  const hide = (target: ResolutionTarget) => {
+    const undo = clearResolution(target.selection);
+    close();
+    if (undo) showToast('하루의 다짐 표시를 해제했어요.', { actionLabel: '실행 취소', onAction: () => { undo(); } });
+  };
   if (panel?.mode === 'actions' && !sameSelection(list, selection, panel.target)) close();
   if (!item && !panel) return null;
   return (
@@ -41,7 +46,7 @@ export const TodayResolution = memo(function TodayResolution() {
           <>
             <Row icon="edit-2" label="수정" onPress={() => setPanel({ ...panel, mode: 'edit' })} />
             <Row icon="repeat" label="다른 다짐으로 바꾸기" onPress={() => setPanel({ ...panel, mode: 'replace' })} />
-            <Row icon="eye-off" label="표시 해제" onPress={() => { setResolution(null, panel.target.selection); close(); }} />
+            <Row icon="eye-off" label="표시 해제" onPress={() => hide(panel.target)} />
           </>
         ) : panel ? (
           <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">

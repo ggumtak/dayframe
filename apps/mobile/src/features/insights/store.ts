@@ -1,3 +1,4 @@
+import { claimedAccountId } from '@/data/client';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
@@ -5,7 +6,7 @@ import {
   activeResolution, activeResolutionKey, type Insight, type InsightKind, MAX_INSIGHT_CHARS,
   parseInsights, parseSelection, type ResolutionSelection,
 } from './model';
-import { type InsightPatch, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft } from './resolutionDraft';
+import { canUndoClear, type InsightPatch, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft } from './resolutionDraft';
 
 export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
@@ -53,6 +54,19 @@ export function setResolution(id: string | null, expected: ResolutionSelection |
   if (id !== null && !activeResolution(insights.get(), next)) return false;
   resolutionSelection.set(next);
   return true;
+}
+
+/** 표시 해제. Returns its 실행 취소, or null when the selection had already changed. */
+export function clearResolution(expected: ResolutionSelection): (() => boolean) | null {
+  const owner = claimedAccountId();
+  if (!setResolution(null, expected)) return null;
+  const marker = resolutionSelection.get();
+  if (!marker) return null;
+  return () => {
+    const current = resolutionSelection.get();
+    return canUndoClear(expected, { owner, marker }, { owner: claimedAccountId(), marker: current })
+      && setResolution(expected.id, current);
+  };
 }
 
 export function saveInsightText(opened: Insight, draft: string, patch?: Pick<InsightPatch, 'pinned' | 'kind'>): boolean {
