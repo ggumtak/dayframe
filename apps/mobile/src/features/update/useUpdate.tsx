@@ -156,7 +156,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Run a quiet OTA check once launch settles (skipping if expo-updates just checked at launch),
-  // whenever the app returns to the foreground, and every 5 minutes.
+  // whenever the app returns to the foreground, and every 30 minutes while it stays open.
   useEffect(() => {
     if (!otaEnabled || otaStartupRunning) return;
     checkOtaSilently();

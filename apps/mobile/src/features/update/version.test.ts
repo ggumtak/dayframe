@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import {
   APK_CACHE_MAX_AGE_MS, compareVersions, computeCheckFailed, fetchGithubRelease, fromGithubRelease, isNewer, isRequired,
-  isStaleApk, isTrustedApkUrl, newestRelease, OTA_BACKGROUND_STALE_MS, parseVersion, readableNotes, resolveUpdateMode,
+  isStaleApk, isTrustedApkUrl, newestRelease, OTA_BACKGROUND_POLL_MS, OTA_BACKGROUND_STALE_MS, parseVersion, readableNotes, resolveUpdateMode,
   shouldRunBackgroundOtaCheck, updateBannerKey, updateDateLabel, versionCodeOf,
 } from './version.ts';
 
@@ -166,6 +166,8 @@ test('shouldRunBackgroundOtaCheck respects enabled state, active work, pending O
   assert.equal(shouldRunBackgroundOtaCheck({ ...base, ota: 'failed' }), true);
   assert.equal(shouldRunBackgroundOtaCheck({ ...base, lastCheckedAt: base.now - OTA_BACKGROUND_STALE_MS + 1 }), false);
   assert.equal(shouldRunBackgroundOtaCheck({ ...base, lastCheckedAt: base.now - OTA_BACKGROUND_STALE_MS }), true);
+  // Foreground checks stay; the open-app poll (OTA and release query) is every 30 minutes, not 5.
+  assert.equal(OTA_BACKGROUND_POLL_MS, 30 * 60_000);
 });
 
 test('updateBannerKey distinguishes each APK version and OTA update id', () => {
