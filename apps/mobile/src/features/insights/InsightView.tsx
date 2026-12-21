@@ -15,7 +15,7 @@ import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 import {
   type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
 } from './model';
-import { addInsight, insights, removeInsight, restoreInsight, updateInsight } from './store';
+import { addInsight, insights, removeInsight, restoreInsight, setResolution, updateInsight } from './store';
 
 const KINDS: InsightKind[] = ['insight', 'resolve'];
 
@@ -50,11 +50,12 @@ function InsightRow({
   item: Insight; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();
+  const label = item.activeResolutionAt ? '하루의 다짐' : INSIGHT_KIND_LABEL[item.kind];
   return (
     <Pressable
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
-      accessibilityLabel={`${INSIGHT_KIND_LABEL[item.kind]}: ${item.text}`}
+      accessibilityLabel={`${label}: ${item.text}`}
       onPress={onPress}
       style={({ pressed }) => [styles.item, selectable && styles.itemSelectable, {
         borderBottomColor: colors.border,
@@ -70,7 +71,7 @@ function InsightRow({
         <View style={styles.itemHead}>
           {item.pinned ? <Icon name="bookmark" size={13} color={colors.accentText} /> : null}
           <Txt variant="caption" tone={item.kind === 'resolve' ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
-            {INSIGHT_KIND_LABEL[item.kind]}
+            {label}
           </Txt>
           <Txt variant="caption" tone="faint" tabular>{dateLabel(item.createdAt)}</Txt>
         </View>
@@ -81,7 +82,7 @@ function InsightRow({
 }
 
 /**
- * 기록 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
+ * 기록 > 모아보기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
  * pinned ones grouped at the top. Tap an entry to view full text, edit, pin, copy or delete it.
  */
 export function InsightView({
@@ -201,6 +202,7 @@ export function InsightView({
     if (!count) return;
     haptic.tap();
     const snapshot = selectedItems.map((item) => ({ id: item.id, kind: item.kind }));
+    const active = selectedItems.find(item => item.activeResolutionAt);
     for (const item of selectedItems) {
       updateInsight(item.id, { kind: nextKind });
     }
@@ -213,6 +215,7 @@ export function InsightView({
         onAction: () => {
           haptic.light();
           for (const entry of snapshot) updateInsight(entry.id, { kind: entry.kind });
+          if (active && !insights.get().some(item => item.activeResolutionAt)) setResolution(active.id);
         },
       },
     );
@@ -266,7 +269,7 @@ export function InsightView({
   };
 
   return (
-    // Same keyboard handling as 생각일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
+    // Same keyboard handling as 관찰일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
     <ScreenKeyboardAvoid>
       <ScrollView
         ref={scrollRef}
@@ -497,6 +500,17 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               accessibilityLabel="내용 고치기"
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
             <View style={styles.row}>
+              {item.kind === 'resolve' ? (
+                <Chip icon="sun" label={item.activeResolutionAt ? '표시 해제' : '하루의 다짐으로 표시'}
+                  selected={!!item.activeResolutionAt}
+                  onPress={() => {
+                    const patch = pendingTextPatch();
+                    if (patch.text) updateInsight(item.id, patch);
+                    if (!item.activeResolutionAt) setResolution(item.id);
+                    else if (insights.get().some(row => row.id === item.id && row.activeResolutionAt)) setResolution(null);
+                    onClose();
+                  }} />
+              ) : null}
               <Chip
                 icon="bookmark" label={item.pinned ? '고정 해제' : '맨 위에 고정'} selected={!!item.pinned}
                 onPress={() => {
@@ -557,7 +571,7 @@ const styles = StyleSheet.create({
   itemSelectable: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   itemBody: { gap: 6 },
   itemBodySelectable: { flex: 1, minWidth: 0 },
-  itemHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  itemHead: { flexWrap: 'wrap', flexDirection: 'row', alignItems: 'center', gap: space.sm },
   sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
   batchWrap: {
     position: 'absolute',
