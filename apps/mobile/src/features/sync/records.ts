@@ -46,6 +46,11 @@ export function domainOf(key: string): string {
 }
 
 export function unpack(key: string, raw: string | null): Record<string, Json> {
+  return readRecords(key, raw) ?? {};
+}
+
+/** Like `unpack`, but `undefined` when the stored text can't be read, which is not the same as a cleared record. */
+export function readRecords(key: string, raw: string | null): Record<string, Json> | undefined {
   if (raw === null) return {};
   if (plain.has(key)) return { [key]: raw };
   if (key === weeklyMemoKey) {
@@ -56,14 +61,14 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
     value = JSON.parse(raw) as Json;
   } catch {
     console.warn(`[records] Ignoring corrupt JSON for ${key}`);
-    return {};
+    return undefined;
   }
   if (key === mistakeMemoKey && typeof value !== 'string') return {};
   if (key === legacyMemoCopiesKey) return Array.isArray(value) ? { [key]: memoCopies(value) } : {};
   if (!isDailyRecord(key)) return { [key]: value };
   if (!obj(value)) {
     console.warn(`[records] Ignoring non-object diary payload for ${key}`);
-    return {};
+    return undefined;
   }
   return Object.fromEntries(
     Object.entries(value)
