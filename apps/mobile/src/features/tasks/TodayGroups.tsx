@@ -39,7 +39,7 @@ const GroupSection = memo(function GroupSection({
   const { colors } = useTheme();
   const quickAdd = useQuickAdd();
   const name = group.title ?? (group.projectId ? model.projectNames.get(group.projectId) ?? '목록' : '미분류');
-  const count = group.overdue.length + group.due.length + (group.habits?.length ?? 0);
+  const count = group.overdue.length + group.due.length + (group.beforeTasks?.length ?? 0) + (group.habits?.length ?? 0);
   const hiddenOverdue = folded && !group.danger ? group.overdue.length : 0;
   // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
   const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
@@ -92,6 +92,7 @@ const GroupSection = memo(function GroupSection({
 
   return (
     <SectionCard header={header} folded={folded} style={condensed && compactTaskSection}>
+      {!folded && group.beforeTasks ? renderHabits?.(group.beforeTasks, false) : null}
       {folded || !rows.length ? null : (
         <TaskRows
           model={model} tasks={rows} hideDate={hideDate} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
