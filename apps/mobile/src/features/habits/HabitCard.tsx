@@ -1,3 +1,6 @@
+import { StepDraft } from '@/features/habitSteps/HabitSteps';
+import { stepCopy } from '@/features/habitSteps/copy';
+import { showHabitUndoToast } from './undo';
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -38,26 +41,12 @@ import { getHabitMetaMap, type HabitMeta, setHabitMeta, useHabitMetaMap } from '
 import { habitPriority } from './priority';
 import { weekdaysLabel } from './schedule';
 
+export { showHabitUndoToast } from './undo';
+
 const SIZE = 52;
 const STROKE = 4;
 const THIN = 1.5;
 const DAY_CELL_HIT_SLOP = { top: 6, bottom: 6, left: 1, right: 1 } as const;
-
-/** Shows a check-in toast with 1-tap Undo that restores the previous `{ status, count }`. */
-export function showHabitUndoToast(
-  message: string,
-  restore: () => void,
-  cheer = false,
-) {
-  showToast(message, {
-    cheer,
-    actionLabel: '실행 취소',
-    onAction: () => {
-      haptic.light();
-      restore();
-    },
-  });
-}
 
 function HabitAdjustSheetBody({
   visible,
@@ -340,7 +329,7 @@ function HabitDeleteConfirm({ target, onClose }: { target: Habit | null; onClose
       visible={!!target}
       onClose={onClose}
       title="습관을 삭제할까요?"
-      message={target ? `‘${target.name}’의 기록이 모두 사라지며 되돌릴 수 없습니다.` : ''}
+      message={target ? `‘${target.name}’의 기록이 모두 사라지며 되돌릴 수 없습니다. ${stepCopy.detached}` : ''}
       confirmLabel="삭제"
       confirmKind="danger"
       onConfirm={() => {
@@ -659,6 +648,7 @@ const HabitCardMain = memo(function HabitCardMain({
 }: HabitCardProps) {
   const { colors } = useTheme();
   const onCard = useOnCard();
+  const [adding, setAdding] = useState(false);
   const { pressBlocked } = useSortableRow();
   const prefs = usePersonalPrefs();
   const focusPrefs = useFocusPrefs();
@@ -797,7 +787,7 @@ const HabitCardMain = memo(function HabitCardMain({
                   {look.emoji ? (
                     <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
                   ) : null}
-                  <Txt variant="bodyStrong" numberOfLines={1} style={styles.titleText}><PriorityMark priority={priority} />{habit.name}</Txt>
+                  <Txt variant="bodyStrong" numberOfLines={part === 'header' ? 2 : 1} style={styles.titleText}><PriorityMark priority={priority} />{habit.name}</Txt>
                 </View>
                 {hasStatusRow ? (
                   <View style={[styles.statusRow, indented && styles.indented]}>
@@ -841,6 +831,14 @@ const HabitCardMain = memo(function HabitCardMain({
             </View>
             {selectable ? null : (
               <View style={styles.cardActions}>
+                {part === 'header' && !habit.archived_at ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={stepCopy.addFor(habit.name)}
+                    style={{ width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}
+                    onPress={event => { event.stopPropagation(); if (!pressBlocked()) setAdding(true); }}>
+                    <Icon name="list" size={17} color={colors.textMuted} />
+                    <View style={{ position: 'absolute', right: 4, bottom: 9 }}><Icon name="plus" size={11} color={colors.textMuted} /></View>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`${habit.name} 단일 시작`}
@@ -882,6 +880,7 @@ const HabitCardMain = memo(function HabitCardMain({
           ) : null}
         </View>
       </Pressable>
+      {adding && !selectable ? <StepDraft key={habit.id + activeDate} habit={habit} date={logicalToday(habit.timezone, prefs.dayStartHour).toString()} close={() => setAdding(false)} /> : null}
       <HabitAdjustSheet
         visible={!selectable && menu}
         onClose={closeMenu}

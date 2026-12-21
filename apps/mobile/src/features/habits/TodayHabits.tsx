@@ -1,3 +1,4 @@
+import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router } from 'expo-router';
 import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, useWindowDimensions, View } from 'react-native';
@@ -686,8 +687,10 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
   const hidden = shown.length - foldSize;
   const visible = asList || expanded ? shown : shown.slice(0, foldSize);
   const rows = visible.map((day, index) => asList ? (
-    <HabitListRow
-      key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks} />
+    <View key={day.habit.id}>
+      <HabitListRow day={day} isLast hairlineAbove={index === 0 && afterTasks} />
+      <HabitSteps habit={day.habit} date={day.date} readOnly={day.readOnly} divider={index !== shown.length - 1} />
+    </View>
   ) : (
     <View key={day.habit.id} style={{ width: `${100 / columns}%` }}>
       <HabitCircle priority={day.priority} habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
@@ -710,6 +713,7 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
         </Pressable>
       ) : undefined}>
       <View style={styles.row}>{rows}</View>
+      {visible.map(day => <HabitSteps key={day.habit.id} habit={day.habit} date={day.date} circle cap={1} readOnly={day.readOnly} />)}
       {sheet}
     </SectionCard>
   );

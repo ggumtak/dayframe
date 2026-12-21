@@ -1,3 +1,4 @@
+import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { memo, useCallback, useMemo } from 'react';
 
 import { SortableList } from '@/components/SortableList';
@@ -60,10 +61,11 @@ export const TodayList = memo(function TodayList({
         items={shown} keyOf={(entry) => entry.key}
         renderItem={(entry, index) => entry.kind === 'task'
           ? renderRow(entry.task, index === last)
-          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} isLast={index === last}
+          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} isLast
               compact={compact} inRun={activeStepId === entry.habit.id}
               cue={habitCue?.id === entry.habit.id ? habitCue.label : undefined} />}
-        renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) : null)}
+        renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) :
+          <HabitSteps habit={entry.habit} date={days.get(entry.habit.id)!.date} readOnly={habitsReadOnly} divider={index !== last} />)}
         onReorder={onReorder} onHold={holdEntry} canHoldItem={canHoldEntry} />
       {sheet}
     </>

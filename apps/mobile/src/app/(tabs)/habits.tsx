@@ -1,3 +1,4 @@
+import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Fragment, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -1051,6 +1052,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)}
                           parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} planningRole={planningRoleOf(habit.id)} />
+                        <HabitSteps habit={habit} date={habitDateFor(habit)} cap={4} header />
                       </Fragment>
                     ))}
                   </SectionCard>
@@ -1138,6 +1140,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                         const nextRow = dragRows[index + 1];
                         const isLastInGroupOrList = !nextRow || nextRow.kind === 'header';
                         return (
+                          <>
+                          <HabitSteps habit={habit} date={habitDateFor(habit)} cap={4} indented={!!entry.parent} header />
                           <HabitCard
                             part="weekStrip"
                             habit={habit}
@@ -1148,6 +1152,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                             focused={cursor.focusedId === habit.id}
                             isLast={isLastInGroupOrList}
                           />
+                          </>
                         );
                       }}
                     />
