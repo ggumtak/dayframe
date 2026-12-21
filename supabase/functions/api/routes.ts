@@ -4,7 +4,7 @@ import type {
   AppVersion, FocusSession, Habit, HabitLog, HabitStats, McpConnection, NewMcpConnection, Page, Project, RescheduleResult,
   Section, Tag, Task, TaskCompletion, TaskTag, User,
 } from "../../../packages/shared/types.ts";
-import { ApiProblem, onlyResult, queryInteger, readJson, requireChanges, Supabase, type SupabaseConfig, validate } from "./http.ts";
+import { ApiProblem, MissingColumn, onlyResult, queryInteger, readJson, requireChanges, Supabase, type SupabaseConfig, validate } from "./http.ts";
 import { connectionUrl, hashToken, newToken } from "./mcp.ts";
 import { parseTask } from "./parser.ts";
 import { movedOccurrenceSlot, nextOccurrence, occurrenceFloor } from "./schedule.ts";
@@ -318,12 +318,20 @@ export async function authenticatedRoute(
   if (table === "habits" && suffix === "step-logs" && parts.length === 4) {
     const date = validate(schema.localDate, extra);
     if (method === "PUT") {
+      // The receipt is part of INSERT ... RETURNING. A rejected column aborts the whole
+      // statement. Never retry without the projection or read a version in a second request.
       const rows = await db.rest<{ created_at: string; xmin: string }[]>("habit_logs", {
         on_conflict: "user_id,habit_id,log_date", select: "created_at,xmin",
       }, "POST", { user_id: userId, habit_id: id, log_date: date, status: "completed", count: 1 },
-      "resolution=ignore-duplicates,return=representation");
-      const row = rows[0];
-      return { data: { inserted: !!row, receipt: row ? { created_at: row.created_at, version: String(row.xmin) } : null } };
+      "resolution=ignore-duplicates,return=representation").catch(error => {
+        if (error instanceof MissingColumn) return [];
+        throw error;
+      });
+      const row = rows?.[0];
+      if (!row || !schema.instant.safeParse(row.created_at).success || !/^[0-9]{1,10}$/.test(String(row.xmin))) {
+        return { data: { inserted: false, receipt: null } };
+      }
+      return { data: { inserted: true, receipt: { created_at: row.created_at, version: String(row.xmin) } } };
     }
     if (method === "DELETE") {
       // A manual upsert can leave created_at and even status/count unchanged. Pin the tuple version too.
@@ -332,7 +340,10 @@ export async function authenticatedRoute(
       const removed = await db.rest<HabitLog[]>("habit_logs", {
         user_id: uuidFilter(userId), habit_id: uuidFilter(id), log_date: "eq." + date,
         status: "eq.completed", count: "eq.1", created_at: "eq." + created, xmin: "eq." + version,
-      }, "DELETE", undefined, "return=representation");
+      }, "DELETE", undefined, "return=representation").catch(error => {
+        if (error instanceof MissingColumn) return [];
+        throw error;
+      });
       return { data: { deleted: removed.length === 1 } };
     }
     throw unsupported();

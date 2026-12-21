@@ -13,6 +13,13 @@ export class ApiProblem extends Error {
   }
 }
 
+// Retain the error category internally without exposing database details to callers.
+export class MissingColumn extends ApiProblem {
+  constructor() {
+    super(503, "DATABASE_UNAVAILABLE", "Data service is temporarily unavailable");
+  }
+}
+
 export function validate<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
@@ -131,6 +138,7 @@ export class Supabase {
     if (path === "rpc/dayframe_mcp_change" && code === "PGRST202" && response.status === 404) {
       throw new ApiProblem(503, "RECOVERY_RPC_MISSING", "Recovery migration missing");
     }
+    if (code === "42703" || code === "PGRST204") throw new MissingColumn();
     if (code === "PT404") throw new ApiProblem(404, "NOT_FOUND", "Resource not found");
     if (code === "PT409") throw new ApiProblem(409, "STALE_RESOURCE", "Refresh this resource before retrying");
     if (code === "23505") throw new ApiProblem(409, "CONFLICT", "A unique value or running session already exists");

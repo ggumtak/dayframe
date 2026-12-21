@@ -547,6 +547,11 @@ test("step log insert preserves other writers and xmin blocks undo even after sa
   const add = async () => (await db.query<{ xmin: string }>(
     "insert into habit_logs(habit_id,log_date,status,count) values ($1,'2000-01-02','completed',1) " +
     "on conflict(user_id,habit_id,log_date) do nothing returning created_at,xmin", [id])).rows;
+  // Simulate a deployment where a requested receipt column cannot be resolved.
+  await assert.rejects(db.query(
+    "insert into habit_logs(habit_id,log_date,status,count) values ($1,'2000-01-02','completed',1) " +
+    "on conflict(user_id,habit_id,log_date) do nothing returning created_at,missing_xmin", [id]), { code: "42703" });
+  assert.equal((await db.query("select * from habit_logs where habit_id=$1", [id])).rows.length, 0);
   const [receipt] = await add();
   assert.deepEqual(await add(), []);
   await db.query("update habit_logs set count = 1 where habit_id=$1", [id]);
