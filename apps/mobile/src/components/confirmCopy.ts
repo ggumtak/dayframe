@@ -1,4 +1,4 @@
-// Placeholder copy shared by confirmation sheets.
+import { stepCopy } from '../features/habitSteps/copy.ts';
 export const confirmCopy = {
   more: (count: number) => `외 ${count}개`,
   collapse: '접기',
@@ -8,8 +8,8 @@ export const confirmCopy = {
     return parts.length ? parts.join('와 ') + '가 함께 삭제돼요' : undefined;
   },
   permanent: '되돌릴 수 없어요.',
-  habitWarning: '모든 기록이 사라지며 되돌릴 수 없어요.',
-  habitImpact: '모든 기록이 사라져요',
+  habitWarning: '습관 기록이 사라지며 되돌릴 수 없어요. ' + stepCopy.detached,
+  habitImpact: '습관 기록이 사라져요',
   sectionWarning: '할 일은 목록에 남고 섹션만 삭제되며 되돌릴 수 없어요.',
   tagWarning: '모든 할 일에서 빠지며 되돌릴 수 없어요.',
   sectionImpact: '할 일은 목록에 남고 섹션만 사라져요',

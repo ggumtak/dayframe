@@ -201,6 +201,10 @@ function command(user) {
       actions: [commandAction(memo ? 'set_workout_memo' : 'set_workout_tip', target.target_id, fields)] };
   }
 
+  if (requestText === '물 8잔 마시기에 물통 정리 항목 추가해 줘') {
+    const habit = habits.find(item => item.name === '물 8잔 마시기');
+    return { intent: 'apply', reply: '물통 정리', actions: [commandAction('add_habit_step', habit.id, [['title', '물통 정리']])] };
+  }
   if (requestText === '아침 루틴을 지키는 다짐을 제안해 줘') {
     return { intent: 'suggest', reply: '다짐과 첫 할 일을 준비했습니다.', actions: [
       commandAction('add_insight', '', [['insight_kind', 'commitment'],

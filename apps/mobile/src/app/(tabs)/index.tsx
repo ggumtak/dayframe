@@ -80,8 +80,8 @@ import { listCue } from '@/features/today/listCue';
 import { TodayTimeTabs } from '@/features/today/TodayTimeTabs';
 import { UpdateBanner } from '@/features/update/UpdateBanner';
 import { taskDayDots } from '@/lib/calendarDots';
-import { useLogicalTodayKey, useMinute } from '@/lib/clock';
-import { deviceTimeZone, formatTime, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
+import { useHabitDates, useLogicalTodayKey, useMinute } from '@/lib/clock';
+import { deviceTimeZone, formatTime, logicalDayStart, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { PANE_FRAME_MAX } from '@/lib/layout';
@@ -235,6 +235,7 @@ export default function Today() {
   // The two planning habits are pinned entries of their own (top and bottom), never ordinary habit rows,
   // counts, drag order or day-type freezes.
   const planningIds = usePlanningBoundIds();
+  const zoneDates = useHabitDates(habitData, prefs.dayStartHour);
   const { startedHabits, habitDates } = useMemo(() => {
     const habitDates = new Map<string, string>();
     // The habits' own order is the one the 습관 tab lists them in: by time group, each habit followed by the ones set to
@@ -245,14 +246,14 @@ export default function Today() {
     const startedHabits = live.filter(habit => {
       let on = habitDates.get(habit.timezone);
       if (!on) {
-        const base = habit.timezone === timeZone ? date : logicalToday(habit.timezone, prefs.dayStartHour);
+        const base = habit.timezone === timeZone ? date : Temporal.PlainDate.from(zoneDates.get(habit.timezone)!);
         on = dayOffset === 0 ? base.toString() : base.add({ days: dayOffset }).toString();
         habitDates.set(habit.timezone, on);
       }
       return habit.start_date <= on;
     });
     return { startedHabits, habitDates };
-  }, [habitData, habitMeta, planningIds, prefs.dayStartHour, timeZone, date, dayOffset]);
+  }, [habitData, habitMeta, planningIds, zoneDates, timeZone, date, dayOffset]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
   // How each habit stands today (schedule.ts): off for this kind of day, excused (건너뛰기 / 쉬어가기), done or open.
@@ -832,7 +833,7 @@ export default function Today() {
             key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
             entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
             {top}
-            {habitsPosition === 'top' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
+            {habitsPosition === 'top' ? <TodayHabits dated={!isToday} habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             {grouped && !emptyLine ? (
               <>
                 {mitList.length ? (
@@ -845,7 +846,7 @@ export default function Today() {
                 {displayGroups.length ? (
                   <TodayGroups
                     renderHabits={(habits, afterTasks) => (
-                      <TodayHabits habits={habits} dayHabits={listHabits} details={habitDetails} dates={habitDates}
+                      <TodayHabits dated={!isToday} habits={habits} dayHabits={listHabits} details={habitDetails} dates={habitDates}
                         asList afterTasks={afterTasks} readOnly={habitsReadOnly} />
                     )}
                     groups={displayGroups} model={dayModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
@@ -861,7 +862,7 @@ export default function Today() {
                 ) : null}
                 {showListHabits && !groupHabits ? (
                   <SectionCard style={listCardStyle}>
-                    <TodayHabits habits={slotListHabits} dayHabits={listHabits} details={habitDetails} dates={habitDates} asList readOnly={habitsReadOnly} />
+                    <TodayHabits dated={!isToday} habits={slotListHabits} dayHabits={listHabits} details={habitDetails} dates={habitDates} asList readOnly={habitsReadOnly} />
                   </SectionCard>
                 ) : null}
               </>
@@ -898,7 +899,7 @@ export default function Today() {
                 ))}
               </SectionCard>
             ) : null}
-            {habitsPosition === 'bottom' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
+            {habitsPosition === 'bottom' ? <TodayHabits dated={!isToday} habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             <PlanningEveningEntry today={isToday && !selecting} />
             {!selecting && timeTab === 'all' ? <DoneToday items={done} dayLabel={dayLabel} isToday={isToday} /> : null}
           </Animated.View>

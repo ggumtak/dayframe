@@ -1,3 +1,4 @@
+import { appendStep, catalogKey as stepCatalog, emptySteps } from "../packages/shared/habitSteps.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Temporal } from "@js-temporal/polyfill";
@@ -1707,4 +1708,80 @@ test("planning roles swap in one call and the pair is validated once", async () 
     (records.get("dayframe-planning-bindings-v1")!.payload as { eveningHabitId: string }).eveningHabitId], [e, m]);
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m, evening_habit_id: m })).text, /both planning roles/);
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m })).text, /both planning roles/);
+});
+
+test("habit steps use exact CAS, verified paged replies, no implicit check-in and a bound delete preview", async () => {
+  const habit_id = projectId, step_id = taskId;
+  const habit = { id: habit_id, name: "Morning", cadence: "daily", target_count: 1,
+    timezone: "Asia/Seoul", archived_at: null, start_date: "2020-01-01" };
+  const { call, calls, records } = await backend({ habits: [habit], paged: true });
+  const read = async () => JSON.parse((await call("list_habits", { habit_id, include_steps: true })).text);
+  const edit = (step_action: string, revision: number, args: object) =>
+    call("edit_item", { area: "habit_steps", habit_id, step_id, step_action, revision, ...args });
+  const added = await edit("add", 0, { title: "A" });
+  assert.equal(added.isError, false, added.text);
+  const { date } = await read();
+  assert.equal(JSON.parse((await edit("rename", 0, { title: "B" })).text).conflict, true);
+  assert.equal((await edit("rename", 1, { title: "B" })).isError, false);
+  assert.equal((await edit("move", 2, { after_id: step_id })).isError, true);
+  assert.equal((await edit("move", 2, { after_id: null })).isError, false);
+  for (const args of [{ checked: "true" }, { date: "2025-02-30" }, { extra: 0 }, { step_id: defaultOwner }]) {
+    assert.equal((await edit("set", 3, { date, checked: true, day_revision: 0, ...args })).isError, true);
+  }
+  assert.equal(records.size, 1);
+  const saved = await edit("set", 3, { date, checked: true, day_revision: 0 });
+  assert.deepEqual(JSON.parse(saved.text), { habit_id, step_id, date, saved: true, revision: 3, day_revision: 1 });
+  assert.deepEqual((await read()).steps, [{ id: step_id, title: "B", checked: true }]);
+  await edit("set", 3, { date, checked: false, day_revision: 1 });
+  assert.equal(calls.filter(c => c.path.endsWith("/habit_logs")).length, 0);
+  const remove = (extras: object) => call("remove_habit", { habit_id, step_id, mode: "delete_step", ...extras });
+  const preview = JSON.parse((await remove({})).text);
+  const confirm = { confirm_token: preview.confirm_token, confirm_delete: true, expected: "B", revision: 3 };
+  assert.equal(JSON.parse((await remove({ ...confirm, confirm_token: "wrong" })).text).preview, true);
+  assert.equal((await remove({ mode: "delete" })).isError, true);
+  await edit("rename", 3, { title: "C" });
+  const fresh = JSON.parse((await remove(confirm)).text);
+  assert.equal(fresh.preview, true);
+  assert.equal((await read()).steps.length, 1);
+  await remove({ ...confirm, expected: "C", revision: 4, confirm_token: fresh.confirm_token });
+  assert.deepEqual((await read()).steps, []);
+  assert.equal((await remove(confirm)).isError, true);
+});
+
+test("step paging, day boundaries, skipped/frozen and multi-count parents, archived protection and CAS verification", async () => {
+  const habit_id = projectId;
+  const base = { id: habit_id, name: "A", cadence: "daily", target_count: 1, timezone: "Asia/Seoul",
+    archived_at: null, start_date: "2020-01-01" };
+  const read = { habit_id, include_steps: true };
+  const { call, records } = await backend({ habits: [base], dayStart: 4 });
+  const now = Temporal.Now.zonedDateTimeISO(base.timezone);
+  const date = now.subtract({ hours: 4 }).toPlainDate().toString();
+  let catalog = emptySteps;
+  for (let i = 0; i < 51; i++) catalog = appendStep(catalog, emptySteps, habit_id, date,
+    { kind: "add", title: String(i), step: crypto.randomUUID(), name: "A" }, crypto.randomUUID()).page;
+  records.set(stepCatalog, { revision: 6, payload: catalog });
+  const page = JSON.parse((await call("list_habits", read)).text);
+  assert.equal(page.date, date);
+  assert.equal(page.steps.length, 50);
+  assert.equal(page.nextOffset, 50);
+  const tail = JSON.parse((await call("list_habits", { ...read, offset: 50 })).text);
+  assert.equal(tail.nextOffset, null);
+  assert.equal(tail.steps[0].title, "50");
+  assert.equal((await call("list_habits", { ...read, date: "2019-01-01" })).isError, true);
+  const args = { area: "habit_steps", habit_id, step_id: taskId, revision: 0, step_action: "add", title: "A" };
+  for (const status of ["skipped", "frozen", "completed", "multi", "weekly"]) {
+    const target_count = status === "multi" || status === "weekly" ? 4 : 1;
+    const session = await backend({ habits: [{ ...base, cadence: status === "weekly" ? "weekly" : "daily", target_count }],
+      logs: target_count === 1 ? [{ habit_id, log_date: date, status, count: 1 }] : [], dayStart: 4 });
+    await session.call("edit_item", args);
+    await session.call("edit_item", { area: "habit_steps", habit_id, step_id: taskId, revision: 1, step_action: "set",
+      day_revision: 0, date, checked: true });
+    assert.equal(session.calls.filter(c => c.method === "POST" && c.path.endsWith("/habit_logs")).length,
+      0, status);
+  }
+  const archived = await backend({ habits: [{ ...base, archived_at: date }] });
+  assert.equal((await archived.call("edit_item", args)).isError, true);
+  assert.equal(archived.records.size, 0);
+  const other = await backend({ habits: [base], owner: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" });
+  assert.deepEqual(JSON.parse((await other.call("list_habits", read)).text).steps, []);
 });

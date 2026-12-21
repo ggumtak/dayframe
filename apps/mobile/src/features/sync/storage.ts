@@ -9,6 +9,7 @@ import {
 } from '../planning/draft.ts';
 import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
+import { stepPages } from '../habitSteps/state.ts';
 import { readingPages } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
@@ -161,6 +162,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
   type State = {
     book?: Book<P>;
     blocked?: Set<string>;
+    damaged?: Set<string>;
     needsRead?: boolean;
     erased?: boolean;
     sent: Map<string, PageChange<P>>;
@@ -189,6 +191,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
     if (!owner || r?.id !== owner) return;
     const state = get(r);
     if (state.erased) return;
+    if (state.damaged?.size) state.needsRead = true;
     for (const key of state.blocked ?? []) delete r.known[key];
     edits.forEach(fn => fn());
   }
@@ -213,7 +216,9 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
       if (state.erased) throw new Error('Record unavailable');
       if (!state.book || state.needsRead) {
         const blocked = new Set<string>();
-        const loaded = await loadBook(owner, recordDisk, blocked, state.needsRead ? undefined : r.initialKeys);
+        const damaged = new Set<string>();
+        const loaded = await loadBook(owner, recordDisk, blocked, state.needsRead ? undefined : r.initialKeys, damaged);
+        state.damaged = damaged;
         if (replica !== r || state.erased) throw new Error('Record account changed');
         for (const key of Object.keys(r.known)) if (matches(key)) delete r.known[key];
         state.book = loaded;
@@ -306,6 +311,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
             r.known[row.record_key] = row.revision;
             continue;
           }
+          if (state.damaged?.has(row.record_key)) continue;
           readPage(row.record_key, row.payload);
           valid.push(row);
           blocked.delete(row.record_key);
@@ -338,6 +344,12 @@ const growth = scopedStore(growthPages);
 const planning = scopedStore(planningPages);
 // Role bindings (and later drafts) beside the strict 3.6.0 planning book, each page protected on its own.
 const planningExtras = scopedStore(planningExtrasPages, undefined, canSendPlanningExtra);
+const steps = scopedStore(stepPages, undefined, () => true);
+export const { snapshot: stepSnapshot, access: accessSteps, retry: retrySteps } = steps;
+export function stepProtection(owner: string): ReadonlySet<string> | undefined {
+  return replica?.id === owner ? steps.get(replica).blocked : undefined;
+}
+export const eraseSteps = steps.erase;
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
 const skin = scopedStore(skinPages);
@@ -353,7 +365,7 @@ const planningDrafts = scopedStore({
     if (wroteDraftConflicts(after)) publish(draftConflictPrefix(owner), null);
   },
 }, undefined, canSendPlanningDraft);
-const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading];
+const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, steps];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const {
   snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,
