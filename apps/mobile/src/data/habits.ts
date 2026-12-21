@@ -128,6 +128,7 @@ export function queueStepLog(owner: string, habitId: string, date: string, messa
     if (mutation.state.isPaused) {
       // Remove the paused intent from persistence. An in-memory retry also sees cancelled.
       cache.remove(mutation);
+      mutation.destroy();
       return;
     }
     const receipt = await result;

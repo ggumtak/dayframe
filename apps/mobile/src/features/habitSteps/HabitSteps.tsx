@@ -156,7 +156,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
   return <View style={[styles.rail, { borderColor: colors.border, marginLeft: full || circle ? space.xs : indented ? 56 : 32 }]}>
     {full ? <Txt variant="metaStrong" tone="muted">{c.list}</Txt> :
       <Pressable accessibilityRole="button" accessibilityLabel={c.fold(habit.name, !!expanded)}
-        accessibilityState={{ expanded: !!expanded }} style={styles.line}
+        aria-expanded={!!expanded} style={styles.line}
         onPress={() => { if (!pressBlocked() && !draft) { expand(!open); setMenu(''); } }}>
         <Txt style={{ flexShrink: 1 }} variant="metaStrong" tone={circle ? 'default' : 'muted'}>{circle ? habit.name : c.list}</Txt>
         <Txt variant="meta" tone={pending.length < steps.length ? 'accent' : 'muted'} tabular>{steps.length - pending.length}/{steps.length}</Txt>
@@ -167,7 +167,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
       const index = steps.indexOf(step);
       return <View key={step.id}>
         <View style={styles.line}>
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: step.checked, disabled }} disabled={disabled}
+          <Pressable accessibilityRole="checkbox" aria-checked={step.checked} aria-disabled={disabled} disabled={disabled}
             accessibilityLabel={c.check(date, habit.name, step.title)} style={[styles.line, { flex: 1 }]}
             onPress={() => check(step)}>
             <CheckMark size={16} checked={step.checked} done={step.checked} />

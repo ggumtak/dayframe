@@ -82,14 +82,34 @@ auto.prepare = db => {
   db.habits[0].target_count = 1;
   db.habitLogs = db.habitLogs.filter(row => row.habit_id !== ids.detailHabit || row.log_date !== today);
 };
-auto.initScript += `;(() => {
+const watchStepLogs = `;(() => {
   window.stepLogs = [];
   const prior = window.fetch;
   window.fetch = (url, args) => {
-    if (String(url).includes('/habits/${ids.detailHabit}/step-logs/') && args?.method === 'PUT') window.stepLogs.push(args.method);
+    if (String(url).includes('/habits/${ids.detailHabit}/step-logs/') && ['PUT','DELETE'].includes(args?.method)) window.stepLogs.push(args.method);
     return prior(url, args);
   };
 })();`;
+auto.initScript += watchStepLogs;
+const undo = shot('guarded-undo', '/habits', [
+  tap('물 채우기 · ' + name + ' (' + today + ')'), { expectText: '실행 취소' },
+  { click: { text: '실행 취소' } }, { wait: 450 },
+  { measure: async page => {
+    const writes = await page.evaluate(() => window.stepLogs);
+    if (writes.join() !== 'PUT,DELETE') throw Error('Missing guarded undo ' + writes);
+    await page.getByLabel(fold, { exact: true }).first().click();
+    const step = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true }).first();
+    if (await step.getAttribute('aria-checked') !== 'true') throw Error('Parent undo changed the step');
+  } },
+], 2);
+undo.prepare = auto.prepare;
+undo.initScript += watchStepLogs;
+const draft = shot('draft', '/habits', [
+  tap(fold), tap('물 채우기 항목 메뉴'), { click: { text: '이름 수정' } },
+  { fill: { label: '항목 이름', value: '물 채우고 정리' } },
+  tap('아침에 한 잔 · ' + name + ' (' + today + ')'), { click: { text: '저장' } },
+  { expectText: '물 채우고 정리' }, center('물 채우고 정리 항목 메뉴'),
+], 3);
 const grouped = shot('grouped', '/', [center(fold)], 4);
 grouped.storage['dayframe-today-group'] = 'priority';
 grouped.storage['dayframe-habit-meta-v1'] = JSON.stringify({ [ids.detailHabit]: { priority: 2 } });
@@ -108,7 +128,7 @@ const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async 
 archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); };
 export default [
   grouped, archived, chain, runner,
-  auto,
+  auto, undo, draft,
   shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 항목 추가해 줘' } },
     tap('자유 부탁'), { wait: 600 }, { expectText: '항목 추가' }, { snap: 'proposal' },
     tap('선택한 1개 적용'), { expectText: '실행 취소' }, { snap: 'applied' }, { click: { text: '실행 취소' } },
