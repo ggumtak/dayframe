@@ -8,7 +8,7 @@ import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
-import { parseInsights } from '../insights/model.ts';
+import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
 import { isReadingKey, readReading } from '../reading/state.ts';
@@ -148,6 +148,7 @@ const notes: Record<string, (raw: string) => object | undefined> = {
 };
 
 const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
+  [activeResolutionKey]: v => parseSelection(v) ?? undefined,
   'dayframe-habit-meta-v1': v => keyed(v, habit),
   'dayframe-project-meta-v1': v => keyed(v, item => object(item) ? {
     ...pick(item, ['color', 'icon']),
@@ -180,8 +181,8 @@ const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
   'dayframe-routine-durations-v1': normalizeDurations,
   'dayframe-pomodoro-rotations-v1': v => normalizeRotationGroups(v).map(g => ({ ...g, items: g.items.map(subject) })),
   'dayframe-saved-filters-v1': (_, raw) => parseSavedFilters(raw),
-  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned, activeResolutionAt }) =>
-    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}), ...(activeResolutionAt ? { activeResolutionAt } : {}) })),
+  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned }) =>
+    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}) })),
   'dayframe-break-ideas-v1': v => v.filter(object).filter(item => text(item.id) && text(item.text)).map(item => pick(item, ['id', 'text'])),
   'dayframe-checklist-templates': v => v.filter(object).filter(t => text(t.id) && text(t.title) && Array.isArray(t.items)).map(t => ({
     ...pick(t, ['id', 'title', 'icon', 'notes']), items: strings(t.items), tags: Array.isArray(t.tags) ? strings(t.tags) : undefined,
@@ -277,15 +278,6 @@ function append(local: Json[], incoming: Json[], limit = Infinity): Json[] {
 function mergeRows(key: string, local: Json, incoming: Json): Json {
   if (Array.isArray(local) && Array.isArray(incoming)) {
     const limit = key === 'dayframe-recent-searches-v1' ? 10 : key === 'dayframe-dismissed-completions-v1' ? 500 : Infinity;
-    if (key === 'dayframe-insights-v1' && local.some(row => object(row) && row.kind === 'resolve' && row.activeResolutionAt)) {
-      // File imports add history but never displace a standing choice on this device.
-      return append(local, incoming.map(row => {
-        if (!object(row) || !row.activeResolutionAt) return row;
-        const copy = { ...row };
-        delete copy.activeResolutionAt;
-        return copy;
-      }));
-    }
     return append(local, incoming, limit);
   }
   if (!object(local) || !object(incoming) || key === 'dayframe-ai-review-v1') return local;
@@ -398,7 +390,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       writes[key] = raw;
       continue;
     }
-    if (current[key] === raw || plain[key] || key === mistakeMemoKey) continue;
+    if (current[key] === raw || plain[key] || key === mistakeMemoKey || key === activeResolutionKey) continue;
     try {
       const prior: Json = JSON.parse(current[key]);
       const result = mergeRows(key, prior, JSON.parse(raw));

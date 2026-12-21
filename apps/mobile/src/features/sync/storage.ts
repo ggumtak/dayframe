@@ -1,6 +1,7 @@
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
+import { activeResolutionKey } from '../insights/model.ts';
 import { growthPages } from '../growth/state.ts';
 import {
   canSendPlanningDraft, draftConflictDate, draftConflictKey, draftConflictPrefix, planningDraftsPages, readDraftConflicts,
@@ -46,7 +47,8 @@ interface Replica {
 
 const allowed = new Set(recordKeys);
 const memoDomains = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey]);
-const needsAppliedMarker = (key: string) => [rewriteKey, weeklyMemoKey, legacyMemoCopiesKey].includes(domainOf(key));
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey].filter(key => allowed.has(key)));
+const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
 const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + key;

@@ -1,31 +1,36 @@
-import { activeResolution, type Insight, MAX_INSIGHT_CHARS, selectResolution } from './model.ts';
+import { activeResolution, type Insight, MAX_INSIGHT_CHARS, type ResolutionSelection } from './model.ts';
 
-export type DraftMode = 'edit' | 'replace';
+export type InsightPatch = Partial<Pick<Insight, 'pinned' | 'kind' | 'text'>>;
 
-export function sameSelection(current: Insight | undefined, opened: Insight) {
-  return current?.id === opened.id && current.activeResolutionAt === opened.activeResolutionAt;
+export function patchInsight(item: Insight, patch: InsightPatch) {
+  const next = { ...item, ...patch };
+  if (patch.text !== undefined) next.text = patch.text.trim().slice(0, MAX_INSIGHT_CHARS) || item.text;
+  if (!next.pinned) delete next.pinned;
+  return next;
 }
 
-/** Run against the latest store snapshot. Keep conflicts as ordinary unmarked
- * entries so neither a synced edit nor a new selection can be overwritten. */
-export function saveResolutionDraft(
-  list: Insight[], mode: DraftMode, opened: Insight, draft: string, newId: () => string, now: string,
+export type DraftMode = 'edit' | 'replace';
+export type ResolutionTarget = { item: Insight; selection: ResolutionSelection };
+
+export function sameSelection(list: Insight[], selection: ResolutionSelection | null, target: ResolutionTarget) {
+  return selection?.at === target.selection.at && activeResolution(list, selection)?.id === target.item.id;
+}
+
+/** A dirty draft whose original changed, disappeared or changed kind becomes
+ * a separate entry. Only an explicit save can write the draft. */
+export function saveInsightDraft(
+  list: Insight[], opened: Insight, draft: string, newId: () => string, now: string,
+  patch?: Pick<InsightPatch, 'pinned' | 'kind'>,
 ) {
   const text = draft.trim().slice(0, MAX_INSIGHT_CHARS);
-  if (!text || (mode === 'edit' && (draft === opened.text || text === opened.text.trim()))) {
-    return { list, separate: false };
+  const dirty = !!text && text !== opened.text.trim();
+  const target = list.find(row => row.id === opened.id && row.kind === opened.kind);
+  if (target && (!dirty || target.text === opened.text || target.text === text)) {
+    if (!patch && (!dirty || target.text === text)) return { list, separate: false };
+    const changes = dirty ? { ...patch, text } : patch ?? {};
+    return { list: list.map(row => row === target ? patchInsight(row, changes) : row), separate: false };
   }
-  if (mode === 'edit') {
-    const target = list.find(row => row.id === opened.id && row.kind === 'resolve');
-    if (target?.text === text) return { list, separate: false };
-    if (target?.text === opened.text) {
-      return { list: list.map(row => row === target ? { ...row, text } : row), separate: false };
-    }
-  }
-  const item: Insight = { id: newId(), kind: 'resolve', text, createdAt: now };
-  const next = [...list, item];
-  if (mode === 'replace' && sameSelection(activeResolution(list), opened)) {
-    return { list: selectResolution(next, item.id, now), separate: false };
-  }
-  return { list: next, separate: true };
+  if (!dirty) return { list, separate: false };
+  const item: Insight = { id: newId(), kind: opened.kind, text, createdAt: now };
+  return { list: [...list, item], separate: true };
 }

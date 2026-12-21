@@ -199,6 +199,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 |`dayframe-day-type-v1`|D1, D2, D4|
 |`dayframe-routine-apps-v1`|H7|
 |`dayframe-insights-v1`|W3|
+|`dayframe-active-resolution-v1`|W3 (하루의 다짐 selection, read with insights)|
 |`dayframe-break-ideas-v1`|F5|
 |`dayframe-routine-durations-v1`|H7|
 |`dayframe-pomodoro-rotations-v1`|F4|

@@ -1283,10 +1283,15 @@ test("personal tools use exact v1 keys and exclude deleted items, alternatives a
   const point = { id: "a", kind: "insight", text: "A", createdAt: date };
   assert.deepEqual(await read("insights", "dayframe-insights-v1", [point]), [point]);
   const resolution = { ...point, id: "r", kind: "resolve", pinned: true };
-  const activeResolutionAt = "2026-12-12T01:00:00.000Z";
-  assert.deepEqual(await read("insights", "dayframe-insights-v1", [
-    { ...point, activeResolutionAt }, { ...resolution, activeResolutionAt },
-  ]), [{ ...resolution, active_resolution: true }, point]);
+  const at = "2026-12-12T01:00:00.000Z";
+  const list = [point, { ...resolution, activeResolutionAt: at }];
+  const readInsights = () => read("insights", "dayframe-insights-v1", list);
+  assert.deepEqual(await readInsights(), [resolution, point]);
+  for (const id of ["a", "deleted", null, "r"]) {
+    records.set("dayframe-active-resolution-v1", { revision: 8, payload: { id, at, secret: "hidden" } });
+    assert.deepEqual(await readInsights(), [id === "r" ? { ...resolution, active_resolution: true } : resolution, point]);
+  }
+  assert.deepEqual(await read("insights", "dayframe-insights-v1", [point]), [point]);
   const wish = { id: "a", title: "A", done: false };
   assert.deepEqual(await read("bucket", "dayframe-bucket-v1", {
     wishes: [{ ...wish, alternatives: ["B"] }], deletedIds: ["b"],

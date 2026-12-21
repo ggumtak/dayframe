@@ -1,8 +1,11 @@
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
-import { activeResolution, type Insight, type InsightKind, MAX_INSIGHT_CHARS, normalizeResolutions, parseInsights, selectResolution } from './model';
-import { type DraftMode, sameSelection, saveResolutionDraft } from './resolutionDraft';
+import {
+  activeResolution, activeResolutionKey, type Insight, type InsightKind, MAX_INSIGHT_CHARS,
+  parseInsights, parseSelection, type ResolutionSelection,
+} from './model';
+import { type InsightPatch, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft } from './resolutionDraft';
 
 export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
@@ -10,7 +13,7 @@ export const INSIGHTS_KEY = 'dayframe-insights-v1';
 export const insights = createLocalStore<Insight[]>({
   key: INSIGHTS_KEY, initial: [], accountScoped: true, parse: parseInsights,
   // Something written before the stored list finished loading is kept beside it, not over it.
-  mergeOnHydrate: (stored, current) => normalizeResolutions([...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))]),
+  mergeOnHydrate: (stored, current) => [...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))],
 });
 
 /** Saves a new entry and returns it, or null for empty text. */
@@ -22,15 +25,8 @@ export function addInsight(kind: InsightKind, text: string): Insight | null {
   return item;
 }
 
-export function updateInsight(id: string, patch: Partial<Pick<Insight, 'kind' | 'text' | 'pinned'>>): void {
-  insights.set((list) => list.map((item) => {
-    if (item.id !== id) return item;
-    const next = { ...item, ...patch };
-    if (patch.text !== undefined) next.text = patch.text.trim().slice(0, MAX_INSIGHT_CHARS) || item.text;
-    if (next.kind !== 'resolve') delete next.activeResolutionAt;
-    if (!next.pinned) delete next.pinned;
-    return next;
-  }));
+export function updateInsight(id: string, patch: InsightPatch): void {
+  insights.set(list => list.map(item => item.id === id ? patchInsight(item, patch) : item));
 }
 
 export function removeInsight(id: string): Insight | undefined {
@@ -41,22 +37,37 @@ export function removeInsight(id: string): Insight | undefined {
 
 /** Puts back an entry taken out by 실행 취소. */
 export function restoreInsight(item: Insight): void {
-  insights.set((list) => (list.some((old) => old.id === item.id) ? list : normalizeResolutions([...list, item])));
+  insights.set((list) => (list.some((old) => old.id === item.id) ? list : [...list, item]));
 }
 
-export function setResolution(id: string | null, expected?: Insight): void {
-  insights.set(list => {
-    if (expected && !sameSelection(activeResolution(list), expected)) return list;
-    return selectResolution(list, id, new Date().toISOString());
-  });
+export const resolutionSelection = createLocalStore<ResolutionSelection | null>({
+  key: activeResolutionKey, initial: null, accountScoped: true, parse: raw => parseSelection(JSON.parse(raw)),
+});
+
+/** Marker actions never write the list, including when a sheet has a dirty draft. */
+export function setResolution(id: string | null, expected: ResolutionSelection | null): boolean {
+  if (resolutionSelection.get() !== expected) return false;
+  // Advance even across two rapid taps or an earlier device clock.
+  const at = new Date(Math.max(Date.now(), expected ? Date.parse(expected.at) + 1 : 0)).toISOString();
+  const next = { id, at };
+  if (id !== null && !activeResolution(insights.get(), next)) return false;
+  resolutionSelection.set(next);
+  return true;
 }
 
-export function saveTodayResolution(mode: DraftMode, opened: Insight, draft: string): boolean {
+export function saveInsightText(opened: Insight, draft: string, patch?: Pick<InsightPatch, 'pinned' | 'kind'>): boolean {
   let separate = false;
   insights.set(list => {
-    const saved = saveResolutionDraft(list, mode, opened, draft, uuid, new Date().toISOString());
+    const saved = saveInsightDraft(list, opened, draft, uuid, new Date().toISOString(), patch);
     separate = saved.separate;
     return saved.list;
   });
   return separate;
+}
+
+/** Keep the new writing even when the selection changed while replacing it. */
+export function replaceTodayResolution(target: ResolutionTarget, draft: string): boolean {
+  const current = sameSelection(insights.get(), resolutionSelection.get(), target);
+  const item = addInsight('resolve', draft);
+  return !!item && (!current || !setResolution(item.id, target.selection));
 }

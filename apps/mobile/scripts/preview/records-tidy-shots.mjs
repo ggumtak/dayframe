@@ -11,7 +11,8 @@ const items = [
 ];
 const key = 'dayframe-insights-v1';
 const storage = { 'account-sync/mirror-owner': USER_ID, [key]: JSON.stringify(items) };
-const active = { ...storage, [key]: JSON.stringify([{ ...items[0], activeResolutionAt: createdAt }, ...items.slice(1)]) };
+const marker = 'dayframe-active-resolution-v1';
+const active = { ...storage, [marker]: JSON.stringify({ id: 'r1', at: createdAt }) };
 const tap = label => ({ click: { label } });
 const expect = expectText => ({ expectText });
 const seeResolution = expect('하루의 다짐');
@@ -51,15 +52,17 @@ function instrument() {
     },
   };
 }
-const remote = rows => ({ measure: async page => {
-  await page.evaluate(([k, value]) => window.previewRecordChange(k, value), [key, rows]);
+const remote = (rows, record = key) => ({ measure: async page => {
+  await page.evaluate(([k, value]) => window.previewRecordChange(k, value), [record, rows]);
   await page.waitForFunction(([k, value]) => localStorage.getItem(k) === JSON.stringify(value),
-    [key, rows], { timeout: 5000 });
+    [record, rows], { timeout: 5000 });
 } });
 const input = page => page.getByLabel('다짐 입력', { exact: true });
 const fill = value => ({ fill: { label: '다짐 입력', value } });
-const syncedText = value => [{ ...items[0], text: value, activeResolutionAt: createdAt }, ...items.slice(1)];
-const switched = [items[0], { ...items[1], activeResolutionAt: createdAt }, items[2]];
+const syncedText = value => [{ ...items[0], text: value }, ...items.slice(1)];
+const switched = { id: 'r2', at: '2026-12-11T02:00:00.000Z' };
+const cleared = { id: null, at: '2026-12-12T02:00:00.000Z' };
+const selectionId = page => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.id, marker);
 const checkDraft = value => ({ measure: async page => {
   if (await input(page).inputValue({ timeout: 2000 }) !== value) throw Error('Draft lost or stale');
 } });
@@ -83,6 +86,41 @@ export default [
       if (params.get('wish') !== 'w21' || params.get('at') !== '2' ||
         !await target.evaluate(el => el.getBoundingClientRect().bottom < innerHeight)) throw Error('Lost wish target');
     } }] },
+  ...[false, true].flatMap(clear => [
+    ['edit', syncedText('다른 기기의 문구')],
+    ['delete', items.slice(1)],
+    ['convert', [{ ...items[0], kind: 'insight', text: '다른 기기의 깨달음' }, ...items.slice(1)]],
+  ].map(([change, rows]) => ({
+    ...shared, name: 'records-' + (clear ? 'clear-' : 'mark-') + change, path: '/diary?section=insight',
+    storage: clear ? active : storage, viewport: narrow, steps: [
+      tap((clear ? '하루의 다짐: ' : '다짐: ') + text), { fill: { label: '내용 고치기', value: '내 문구' } },
+      remote(rows),
+      { measure: async page => {
+        const before = await page.evaluate(k => window.previewRecord(k), key);
+        await page.getByLabel(clear ? '하루의 다짐 해제' : '하루의 다짐으로 표시', { exact: true }).click({ timeout: 3000 });
+        if (clear || change === 'edit') {
+          await page.waitForFunction(([k, id]) => window.previewRecord(k)?.payload?.id === id,
+            [marker, clear ? null : 'r1'], { timeout: 5000 });
+        } else {
+          await page.getByText('다짐이 바뀌어 표시를 변경하지 못했어요.', { exact: true }).waitFor({ timeout: 3000 });
+        }
+        const field = page.getByLabel('내용 고치기', { exact: true });
+        if (!await field.isVisible() || await field.inputValue() !== '내 문구') throw Error('Marker lost the draft');
+        const [disk, server] = await page.evaluate(k => [localStorage.getItem(k), window.previewRecord(k)], key);
+        if (disk !== JSON.stringify(rows) || JSON.stringify(server) !== JSON.stringify(before)) throw Error('Marker wrote insights');
+        const expected = clear ? null : change === 'edit' ? 'r1' : undefined;
+        if (await selectionId(page) !== expected) throw Error('Wrong selection');
+      } }, { snap: 'draft' }, tap('저장'),
+      { measure: async page => {
+        await page.waitForFunction(k => window.previewRecord(k)?.payload.some(row => row.text === '내 문구'), key, { timeout: 5000 });
+        const copies = await page.evaluate(k => [JSON.parse(localStorage.getItem(k)), window.previewRecord(k).payload], key);
+        for (const copy of copies) {
+          if (JSON.stringify(copy.slice(0, -1)) !== JSON.stringify(rows) || copy.at(-1).id === 'r1' ||
+            copy.at(-1).text !== '내 문구' || copy.at(-1).kind !== 'resolve') throw Error('Save lost synced writing');
+        }
+      } },
+    ],
+  }))),
   { ...shared, name: 'records-sync-text', path: '/', storage: active, steps: [
     tap('하루의 다짐: ' + text), tap('수정'), remote(syncedText('동기화된 문구')), checkDraft('동기화된 문구'),
     { measure: async page => {
@@ -91,19 +129,19 @@ export default [
     fill('내 문구'), remote(syncedText('다른 기기의 문구')), checkDraft('내 문구'), tap('저장'),
     { measure: async page => {
       const rows = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
-      if (rows.length !== 4 || rows.find(row => row.activeResolutionAt)?.text !== '다른 기기의 문구' ||
-        !rows.some(row => row.text === '내 문구' && !row.activeResolutionAt)) throw Error('Lost conflict copy');
+      if (rows.length !== 4 || rows.find(row => row.id === 'r1')?.text !== '다른 기기의 문구' ||
+        await selectionId(page) !== 'r1' || !rows.some(row => row.text === '내 문구' && row.id !== 'r1')) throw Error('Lost conflict copy');
     } },
   ] },
   ...['edit', 'replace'].map(mode => ({
     ...shared, name: 'records-sync-' + mode, path: '/', storage: active, viewport: narrow, steps: [
       tap('하루의 다짐: ' + text), tap(mode === 'edit' ? '수정' : '다른 다짐으로 바꾸기'),
-      fill('작성 중인 다짐'), remote(switched), checkDraft('작성 중인 다짐'),
-      remote(items), checkDraft('작성 중인 다짐'), { snap: 'draft' }, tap(mode === 'edit' ? '저장' : '따로 저장'),
+      fill('작성 중인 다짐'), remote(switched, marker), checkDraft('작성 중인 다짐'),
+      remote(cleared, marker), checkDraft('작성 중인 다짐'), { snap: 'draft' }, tap(mode === 'edit' ? '저장' : '따로 저장'),
       { measure: async page => {
         const rows = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
         const saved = rows.find(row => row.text === '작성 중인 다짐');
-        if (!saved || (mode === 'edit') !== (saved.id === 'r1') || rows.some(row => row.activeResolutionAt) ||
+        if (!saved || (mode === 'edit') !== (saved.id === 'r1') || rows.some(row => 'activeResolutionAt' in row) || await selectionId(page) !== null ||
           rows.find(row => row.id === 'r2')?.text !== previous) throw Error('Wrong draft target or selection');
       } },
     ],
@@ -153,7 +191,7 @@ export default [
     return [
       ...['thought', 'mistake', 'rewrite'].map(section => shot(section, '/diary?section=' + section, [strip])),
       shot('collection', '/diary', [tap('모아보기'), expect('깨달음')]),
-      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('하루의 다짐으로 표시'), seeResolution]),
+      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('하루의 다짐으로 표시'), expect('하루의 다짐 해제'), tap('취소'), seeResolution]),
       shot('today-empty', '/', [{ rejectText: '하루의 다짐' }]),
       shot('today', '/', [seeResolution], active),
     ];
@@ -175,7 +213,7 @@ export default [
     tap('하루의 다짐: 매일 한 줄 쓰자.'), tap('표시 해제'), { rejectText: '하루의 다짐' },
     { measure: async page => {
       const rows = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
-      if (rows.length !== 4 || rows.some(row => row.activeResolutionAt) ||
+      if (rows.length !== 4 || rows.some(row => 'activeResolutionAt' in row) || await selectionId(page) !== null ||
         !rows.some(row => row.id === 'r1' && row.text === '한 번 더 생각하자.' && row.createdAt === createdAt)) throw Error('Resolution history');
     } },
   ] },

@@ -1,4 +1,4 @@
-import { activeResolution, type Insight, isInsight } from '../insights/model.ts';
+import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 
@@ -17,7 +17,7 @@ export const recordKeys = [
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-today-order-v1',
   'dayframe-focus-guard-v1', 'dayframe-focus-meta-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
-  'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', 'dayframe-break-ideas-v1',
+  'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', activeResolutionKey, 'dayframe-break-ideas-v1',
   'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1', 'dayframe-pomodoro-progress-v1',
 ];
 /**
@@ -190,45 +190,15 @@ function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
   return (mergeValue(base ?? undefined, local, remote) ?? local) as Obj;
 }
 
-// A selection is not an edit to the writing. Merge the v1 rows without markers
-// first, so adding, clearing or moving a marker cannot defeat a deletion.
-function splitInsights(rows: Json[]) {
-  const markers = new Map<string, string>();
-  const entries = rows.map(row => {
-    if (!obj(row) || !isInsight(row) || !Object.hasOwn(row, 'activeResolutionAt')) return row;
-    const { activeResolutionAt, ...entry } = row;
-    if (typeof activeResolutionAt === 'string') markers.set(row.id, activeResolutionAt);
-    return entry;
-  });
-  return { entries, markers };
-}
-
-function mergeInsights(base: Json, local: Json[], remote: Json[]): Json {
-  const prior = splitInsights(Array.isArray(base) ? base : []);
-  const here = splitInsights(local);
-  const there = splitInsights(remote);
-  const rows = mergeValue(prior.entries, here.entries, there.entries);
-  if (!Array.isArray(rows)) return rows ?? null;
-  // Only changed choices compete. An explicit clear beats an unchanged marker.
-  const candidates: Insight[] = [];
-  for (const row of rows) {
-    if (!obj(row) || !isInsight(row)) continue;
-    const before = prior.markers.get(row.id);
-    const a = here.markers.get(row.id), b = there.markers.get(row.id);
-    const choices = a === b ? [a] : [a, b].filter(at => at !== before);
-    for (const at of choices) {
-      if (at) candidates.push({ ...row, activeResolutionAt: at });
-    }
-  }
-  const winner = activeResolution(candidates);
-  const at = winner?.activeResolutionAt;
-  if (!winner || !at) return rows;
-  return rows.map(row => obj(row) && isInsight(row) && row.id === winner.id ? { ...row, activeResolutionAt: at } : row);
-}
-
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
-  if (key === 'dayframe-insights-v1' && Array.isArray(local) && Array.isArray(remote)) {
-    return mergeInsights(base, local, remote);
+  if (key === activeResolutionKey) {
+    // The id and timestamp travel together. A clear is a dated choice too.
+    const here = parseSelection(local), there = parseSelection(remote);
+    if (!here || !there) return here ?? there;
+    if (here.at !== there.at) return here.at > there.at ? here : there;
+    // Deterministic even for simultaneous writes. A clear wins a tie.
+    if (here.id === null || there.id === null) return here.id === null ? here : there;
+    return here.id > there.id ? here : there;
   }
   if (key.startsWith(weeklyMemoKey + '/')) {
     const week = key.slice(weeklyMemoKey.length + 1);

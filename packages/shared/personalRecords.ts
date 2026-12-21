@@ -1,7 +1,7 @@
 import { parseRecordDate } from './recordDate.ts';
 import { parseDiaryMap, parseMistakeStoreState } from './diary.ts';
 import { parseWeeklyMemo } from './weeklyMemo.ts';
-import { parseInsights, sortInsights } from './insights.ts';
+import { activeResolution, parseInsights, parseSelection, sortInsights } from './insights.ts';
 import { parseList } from './bucket.ts';
 import { daysKey, weeksKey, practicesKey, readPage } from './growth.ts';
 import { readChecks, checksKey } from './skincare.ts';
@@ -36,7 +36,7 @@ export function personalKey(area: Area, date?: string) {
 }
 
 // Explicit projections exclude conflict copies, deleted ids, recovery rows and local drafts.
-export function personalValue(area: Area, date: string | undefined, raw: unknown) {
+export function personalValue(area: Area, date: string | undefined, raw: unknown, selection?: unknown) {
   const key = personalKey(area, date);
   if (raw == null) return null;
   switch (area) {
@@ -54,8 +54,11 @@ export function personalValue(area: Area, date: string | undefined, raw: unknown
     case 'insights': {
       const list = parseInsights(JSON.stringify(raw));
       if (!Array.isArray(raw) || list.length !== raw.length) break;
-      return sortInsights(list).map(({ id, kind, text, createdAt, pinned, activeResolutionAt }) =>
-        ({ id, kind, text, createdAt, pinned, ...(activeResolutionAt ? { active_resolution: true } : {}) }));
+      const active = activeResolution(list, parseSelection(selection));
+      return sortInsights(list).map(item => {
+        const { id, kind, text, createdAt, pinned } = item;
+        return { id, kind, text, createdAt, pinned, ...(item === active ? { active_resolution: true } : {}) };
+      });
     }
     case 'weekly_memo': {
       const memo = parseWeeklyMemo(date!, raw);

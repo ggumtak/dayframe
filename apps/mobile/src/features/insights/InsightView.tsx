@@ -13,9 +13,9 @@ import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import {
-  type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
+  activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
 } from './model';
-import { addInsight, insights, removeInsight, restoreInsight, setResolution, updateInsight } from './store';
+import { addInsight, insights, removeInsight, resolutionSelection, restoreInsight, saveInsightText, setResolution, updateInsight } from './store';
 
 const KINDS: InsightKind[] = ['insight', 'resolve'];
 
@@ -45,12 +45,12 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
 }
 
 function InsightRow({
-  item, isLast, selectable, selected, onPress,
+  item, active, isLast, selectable, selected, onPress,
 }: {
-  item: Insight; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
+  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();
-  const label = item.activeResolutionAt ? '하루의 다짐' : INSIGHT_KIND_LABEL[item.kind];
+  const label = active ? '하루의 다짐' : INSIGHT_KIND_LABEL[item.kind];
   return (
     <Pressable
       accessibilityRole={selectable ? 'checkbox' : 'button'}
@@ -97,6 +97,7 @@ export function InsightView({
   const { colors } = useTheme();
   const { setFabHidden } = useQuickAdd();
   const all = insights.useValue();
+  const active = activeResolution(all, resolutionSelection.useValue());
   const [kind, setKind] = useState<InsightKind>('insight');
   const draftRef = useRef('');
   const [canSave, setCanSave] = useState(false);
@@ -202,7 +203,6 @@ export function InsightView({
     if (!count) return;
     haptic.tap();
     const snapshot = selectedItems.map((item) => ({ id: item.id, kind: item.kind }));
-    const active = selectedItems.find(item => item.activeResolutionAt);
     for (const item of selectedItems) {
       updateInsight(item.id, { kind: nextKind });
     }
@@ -215,7 +215,6 @@ export function InsightView({
         onAction: () => {
           haptic.light();
           for (const entry of snapshot) updateInsight(entry.id, { kind: entry.kind });
-          if (active && !insights.get().some(item => item.activeResolutionAt)) setResolution(active.id);
         },
       },
     );
@@ -331,6 +330,7 @@ export function InsightView({
                 <InsightRow
                   key={item.id}
                   item={item}
+                  active={active === item}
                   isLast={index === pinned.length - 1}
                   selectable={selecting}
                   selected={selecting && selectedIds.has(item.id)}
@@ -352,6 +352,7 @@ export function InsightView({
                 <InsightRow
                   key={item.id}
                   item={item}
+                  active={active === item}
                   isLast={index === regular.length - 1}
                   selectable={selecting}
                   selected={selecting && selectedIds.has(item.id)}
@@ -450,12 +451,16 @@ export function InsightView({
 function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => void }) {
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
+  const selection = resolutionSelection.useValue();
+  const marked = !!item && selection?.id === item.id;
   const draftRef = useRef(item?.text ?? '');
   const currentKey = `${item?.id ?? ''}:${item?.text ?? ''}`;
   const [trackedKey, setTrackedKey] = useState(currentKey);
+  const [markerFailed, setMarkerFailed] = useState(false);
   const [canSave, setCanSave] = useState(() => Boolean(item?.text.trim()));
   if (trackedKey !== currentKey) {
     setTrackedKey(currentKey);
+    setMarkerFailed(false);
     setCanSave(Boolean(item?.text.trim()));
   }
   const editor = useWritingInput(item?.text ?? '');
@@ -467,16 +472,9 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
     replaceText(next);
   }, [item?.id, item?.text, replaceText]);
 
-  const pendingTextPatch = (): Partial<Pick<Insight, 'text'>> => {
-    if (!item) return {};
-    const trimmed = draftRef.current.trim();
-    return trimmed && trimmed !== item.text ? { text: trimmed } : {};
-  };
-
-  const handleSave = () => {
-    if (item) {
-      const patch = pendingTextPatch();
-      if (patch.text) updateInsight(item.id, patch);
+  const handleSave = (patch?: Partial<Pick<Insight, 'pinned' | 'kind'>>) => {
+    if (item && saveInsightText(item, draftRef.current, patch)) {
+      showToast('작성한 글을 깨달음에 따로 저장했어요.');
     }
     onClose();
   };
@@ -501,28 +499,16 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
             <View style={styles.row}>
               {item.kind === 'resolve' ? (
-                <Chip icon="sun" label={item.activeResolutionAt ? '하루의 다짐 해제' : '하루의 다짐으로 표시'}
-                  selected={!!item.activeResolutionAt}
-                  onPress={() => {
-                    const patch = pendingTextPatch();
-                    if (patch.text) updateInsight(item.id, patch);
-                    if (!item.activeResolutionAt) setResolution(item.id);
-                    else if (insights.get().some(row => row.id === item.id && row.activeResolutionAt)) setResolution(null);
-                    onClose();
-                  }} />
+                <Chip icon="sun" label={marked ? '하루의 다짐 해제' : '하루의 다짐으로 표시'}
+                  selected={marked}
+                  onPress={() => setMarkerFailed(!setResolution(marked ? null : item.id, selection))} />
               ) : null}
               <Chip
                 icon="bookmark" label={item.pinned ? '고정 해제' : '맨 위에 고정'} selected={!!item.pinned}
-                onPress={() => {
-                  updateInsight(item.id, { ...pendingTextPatch(), pinned: !item.pinned });
-                  onClose();
-                }} />
+                onPress={() => handleSave({ pinned: !item.pinned })} />
               <Chip
                 label={item.kind === 'insight' ? '다짐으로 바꾸기' : '깨달음으로 바꾸기'}
-                onPress={() => {
-                  updateInsight(item.id, { ...pendingTextPatch(), kind: item.kind === 'insight' ? 'resolve' : 'insight' });
-                  onClose();
-                }} />
+                onPress={() => handleSave({ kind: item.kind === 'insight' ? 'resolve' : 'insight' })} />
               <Chip
                 icon="copy" label="복사"
                 onPress={() => {
@@ -537,10 +523,11 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                   if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreInsight(removed) });
                 }} />
             </View>
+            {markerFailed ? <Txt variant="small" tone="muted">다짐이 바뀌어 표시를 변경하지 못했어요.</Txt> : null}
           </ScrollView>
           <View style={styles.sheetActions}>
             <Button label="취소" kind="secondary" onPress={onClose} style={{ flex: 1 }} />
-            <Button label="저장" kind="primary" disabled={!canSave} onPress={handleSave} style={{ flex: 2 }} />
+            <Button label="저장" kind="primary" disabled={!canSave} onPress={() => handleSave()} style={{ flex: 2 }} />
           </View>
         </>
       ) : null}

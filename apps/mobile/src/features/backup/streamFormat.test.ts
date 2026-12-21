@@ -47,6 +47,17 @@ test('v2 round-trips all five remembered diary sections and omits unknown ones',
   }
 });
 
+test('v2 round-trips a separate choice, explicit clear and older files without a marker', async () => {
+  const key = 'dayframe-insights-v1', marker = 'dayframe-active-resolution-v1';
+  const row = { id: 'r', kind: 'resolve', text: 'read', createdAt: now.toISOString() };
+  for (const id of ['r', null, undefined]) {
+    const device = { [key]: JSON.stringify([row]), ...(id !== undefined && { [marker]: JSON.stringify({ id, at: now.toISOString() }) }) };
+    const file = buildBackup(fixture.server, device, fixture.app, now);
+    const restored = await decode(Buffer.concat([...encodeBackup(file)]));
+    assert.deepEqual(mergeDevice({}, restored.device), device);
+  }
+});
+
 test('multi-megabyte diary and large individual row round-trip in bounded blocks', async () => {
   const pair = { original: '솔직한 마음'.repeat(8000), rewrite: '새로운 시선'.repeat(8000) };
   const device = {

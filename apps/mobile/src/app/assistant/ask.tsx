@@ -159,8 +159,8 @@ import { habitOrder } from '@/features/habits/habitOrder';
 import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
-import { assistantInsights } from '@/features/insights/model';
-import { addInsight, insights, removeInsight } from '@/features/insights/store';
+import { activeResolution, assistantInsights } from '@/features/insights/model';
+import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
@@ -3735,6 +3735,7 @@ export default function AskAssistant() {
     const liveRotations = pomodoroRotations.get();
     const liveDayTypes = dayTypes.get();
     const liveInsights = insights.get();
+    const active = activeResolution(liveInsights, resolutionSelection.get());
     const liveHapticsEnabled = getPreference(HAPTICS_PREF_KEY) !== '0';
 
     const tagNamesByTask = new Map<string, string[]>();
@@ -3942,12 +3943,12 @@ export default function AskAssistant() {
       ai_auto_reset_days: liveChat.autoResetDays,
     };
 
-    const visibleInsights = assistantInsights(liveInsights);
+    const visibleInsights = assistantInsights(liveInsights, active);
     const contextRecentInsights: CommandInsightInput[] = visibleInsights
       .map((item) => ({
         id: item.id,
         kind: item.kind === 'resolve' ? 'commitment' : 'insight',
-        activeResolution: !!item.activeResolutionAt,
+        activeResolution: item === active,
         text: item.text,
         pinned: item.pinned,
       }));

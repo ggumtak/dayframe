@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
@@ -6,27 +6,27 @@ import { useWritingInput } from '@/features/diary/useWritingInput';
 import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
 
-import { activeResolution, type Insight, MAX_INSIGHT_CHARS, sortInsights } from './model';
-import { type DraftMode, sameSelection } from './resolutionDraft';
-import { insights, saveTodayResolution, setResolution } from './store';
+import { activeResolution, MAX_INSIGHT_CHARS, sortInsights } from './model';
+import { type DraftMode, type ResolutionTarget, sameSelection } from './resolutionDraft';
+import { insights, replaceTodayResolution, resolutionSelection, saveInsightText, setResolution } from './store';
 
-const readActive = () => activeResolution(insights.get());
-
-type Panel = { mode: 'actions' | DraftMode; target: Insight };
+type Panel = { mode: 'actions' | DraftMode; target: ResolutionTarget };
 
 // Keep the sheet mounted across selection changes, independent of the live card.
 export const TodayResolution = memo(function TodayResolution() {
-  const item = useSyncExternalStore(insights.subscribe, readActive, readActive);
+  const list = insights.useValue();
+  const selection = resolutionSelection.useValue();
+  const item = activeResolution(list, selection);
   const { colors } = useTheme();
   const [panel, setPanel] = useState<Panel | null>(null);
   const close = () => setPanel(null);
-  if (panel?.mode === 'actions' && !sameSelection(item, panel.target)) close();
+  if (panel?.mode === 'actions' && !sameSelection(list, selection, panel.target)) close();
   if (!item && !panel) return null;
   return (
     <>
-      {item ? (
+      {item && selection ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`하루의 다짐: ${item.text}`}
-          onPress={() => setPanel({ mode: 'actions', target: item })}
+          onPress={() => setPanel({ mode: 'actions', target: { item, selection } })}
           style={({ pressed }) => [styles.card, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
           <View style={styles.heading}>
             <Txt variant="caption" tone="muted">하루의 다짐</Txt>
@@ -41,12 +41,12 @@ export const TodayResolution = memo(function TodayResolution() {
           <>
             <Row icon="edit-2" label="수정" onPress={() => setPanel({ ...panel, mode: 'edit' })} />
             <Row icon="repeat" label="다른 다짐으로 바꾸기" onPress={() => setPanel({ ...panel, mode: 'replace' })} />
-            <Row icon="eye-off" label="표시 해제" onPress={() => { setResolution(null, panel.target); close(); }} />
+            <Row icon="eye-off" label="표시 해제" onPress={() => { setResolution(null, panel.target.selection); close(); }} />
           </>
         ) : panel ? (
           <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
             <ResolutionEditor mode={panel.mode} target={panel.target} close={close} />
-            {panel.mode === 'replace' && sameSelection(item, panel.target)
+            {panel.mode === 'replace' && sameSelection(list, selection, panel.target)
               ? <ResolutionChoices current={panel.target} close={close} /> : null}
           </ScrollView>
         ) : null}
@@ -55,15 +55,15 @@ export const TodayResolution = memo(function TodayResolution() {
   );
 });
 
-function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Insight; close: () => void }) {
+function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: ResolutionTarget; close: () => void }) {
   const { colors } = useTheme();
   const list = insights.useValue();
   const editing = mode === 'edit';
-  const current = editing ? list.find(row => row.id === target.id && row.kind === 'resolve') : undefined;
-  const selectionChanged = !sameSelection(activeResolution(list), target);
-  const opening = useRef(target);
-  const draft = useRef(editing ? target.text : '');
-  const { inputProps, replaceText, typedText } = useWritingInput(editing ? target.text : '');
+  const current = editing ? list.find(row => row.id === target.item.id && row.kind === 'resolve') : undefined;
+  const selectionChanged = !sameSelection(list, resolutionSelection.useValue(), target);
+  const opening = useRef(target.item);
+  const draft = useRef(editing ? target.item.text : '');
+  const { inputProps, replaceText, typedText } = useWritingInput(editing ? target.item.text : '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
 
   // Let Android own IME composition. Only replace text while the editor is clean.
@@ -94,7 +94,8 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: In
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
       <Button label={editing ? '저장' : selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary" disabled={change !== 'dirty'} onPress={() => {
-        if (saveTodayResolution(mode, opening.current, draft.current)) {
+        const separate = editing ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
+        if (separate) {
           showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.');
         }
         close();
@@ -103,16 +104,16 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: In
   );
 }
 
-function ResolutionChoices({ current, close }: { current: Insight; close: () => void }) {
+function ResolutionChoices({ current, close }: { current: ResolutionTarget; close: () => void }) {
   const { colors } = useTheme();
   const all = insights.useValue();
-  const choices = sortInsights(all.filter(row => row.kind === 'resolve' && row.id !== current.id && row.text.trim()));
+  const choices = sortInsights(all.filter(row => row.kind === 'resolve' && row.id !== current.item.id && row.text.trim()));
   if (!choices.length) return null;
   return (
     <>
       <Txt variant="smallStrong" tone="muted" style={styles.label}>저장된 다짐에서 선택</Txt>
       {choices.map(row => (
-        <Pressable key={row.id} accessibilityRole="button" onPress={() => { setResolution(row.id, current); close(); }}
+        <Pressable key={row.id} accessibilityRole="button" onPress={() => { setResolution(row.id, current.selection); close(); }}
           style={({ pressed }) => [styles.choice, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surfaceElevated }]}>
           <Txt numberOfLines={3}>{row.text}</Txt>
         </Pressable>
