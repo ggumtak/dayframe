@@ -51,7 +51,81 @@ function instrument() {
     },
   };
 }
+const remote = rows => ({ measure: async page => {
+  await page.evaluate(([k, value]) => window.previewRecordChange(k, value), [key, rows]);
+  await page.waitForFunction(([k, value]) => localStorage.getItem(k) === JSON.stringify(value),
+    [key, rows], { timeout: 5000 });
+} });
+const input = page => page.getByLabel('다짐 입력', { exact: true });
+const fill = value => ({ fill: { label: '다짐 입력', value } });
+const syncedText = value => [{ ...items[0], text: value, activeResolutionAt: createdAt }, ...items.slice(1)];
+const switched = [items[0], { ...items[1], activeResolutionAt: createdAt }, items[2]];
+const checkDraft = value => ({ measure: async page => {
+  if (await input(page).inputValue({ timeout: 2000 }) !== value) throw Error('Draft lost or stale');
+} });
+const narrow = { width: 320, height: 700 };
+const older = Array.from({ length: 32 }, (_, i) => ({
+  id: 'old-' + i, kind: 'resolve', text: '저장된 다짐 ' + (i + 1), createdAt: '2025-01-01T00:00:00.000Z',
+}));
+const wishes = Array.from({ length: 24 }, (_, i) => ({ id: 'w' + i, title: '여행 ' + i, done: false }));
+
 export default [
+  { ...shared, name: 'records-review-today', path: '/diary?section=thought&review=1',
+    steps: [{ measure: page => page.getByText(/^오늘 · .* 돌아보기$/).waitFor({ timeout: 3000 }) }] },
+  { ...shared, name: 'records-wish-redirect', path: '/bucket-list?wish=w21&at=2', viewport: narrow,
+    storage: { ['local/bucket-v2/' + encodeURIComponent(USER_ID)]: JSON.stringify({
+      revision: 1, base: { wishes, deletedIds: [] }, blocked: [], imported: [],
+    }) },
+    steps: [{ measure: async page => {
+      const target = page.getByText(wishes[21].title, { exact: true });
+      await target.waitFor({ timeout: 3000 });
+      const params = new URL(page.url()).searchParams;
+      if (params.get('wish') !== 'w21' || params.get('at') !== '2' ||
+        !await target.evaluate(el => el.getBoundingClientRect().bottom < innerHeight)) throw Error('Lost wish target');
+    } }] },
+  { ...shared, name: 'records-sync-text', path: '/', storage: active, steps: [
+    tap('하루의 다짐: ' + text), tap('수정'), remote(syncedText('동기화된 문구')), checkDraft('동기화된 문구'),
+    { measure: async page => {
+      if (!await page.getByLabel('저장', { exact: true }).first().isDisabled()) throw Error('Clean save enabled');
+    } },
+    fill('내 문구'), remote(syncedText('다른 기기의 문구')), checkDraft('내 문구'), tap('저장'),
+    { measure: async page => {
+      const rows = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+      if (rows.length !== 4 || rows.find(row => row.activeResolutionAt)?.text !== '다른 기기의 문구' ||
+        !rows.some(row => row.text === '내 문구' && !row.activeResolutionAt)) throw Error('Lost conflict copy');
+    } },
+  ] },
+  ...['edit', 'replace'].map(mode => ({
+    ...shared, name: 'records-sync-' + mode, path: '/', storage: active, viewport: narrow, steps: [
+      tap('하루의 다짐: ' + text), tap(mode === 'edit' ? '수정' : '다른 다짐으로 바꾸기'),
+      fill('작성 중인 다짐'), remote(switched), checkDraft('작성 중인 다짐'),
+      remote(items), checkDraft('작성 중인 다짐'), { snap: 'draft' }, tap(mode === 'edit' ? '저장' : '따로 저장'),
+      { measure: async page => {
+        const rows = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+        const saved = rows.find(row => row.text === '작성 중인 다짐');
+        if (!saved || (mode === 'edit') !== (saved.id === 'r1') || rows.some(row => row.activeResolutionAt) ||
+          rows.find(row => row.id === 'r2')?.text !== previous) throw Error('Wrong draft target or selection');
+      } },
+    ],
+  })),
+  { ...shared, name: 'records-picker-320', path: '/', viewport: narrow,
+    storage: { ...active, [key]: JSON.stringify([...JSON.parse(active[key]), ...older]) },
+    steps: [tap('하루의 다짐: ' + text), tap('다른 다짐으로 바꾸기'),
+      { measure: async page => {
+        await input(page).focus();
+        await page.setViewportSize({ width: 320, height: 380 }); // Simulate 320 dp occupied by the keyboard.
+      } }, { snap: 'keyboard' },
+      { measure: async page => {
+        await page.mouse.move(160, 310);
+        await page.mouse.wheel(0, 3000);
+      } }, { snap: 'end' },
+      { measure: async page => {
+        const last = page.getByText(older.at(-1).text, { exact: true });
+        if (!await last.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight && el.getBoundingClientRect().top >= 0)
+          || !await input(page).evaluate(el => el === document.activeElement)) throw Error('Unreachable with keyboard');
+        await last.tap({ timeout: 3000 });
+      } }, tap('하루의 다짐: ' + older.at(-1).text),
+    ] },
   { ...shared, name: 'records-renders', path: '/', storage: active,
     initScript: shared.initScript + ';(' + instrument.toString() + ')();',
     steps: [seeResolution, tap('하루의 다짐: ' + text), tap('수정'),
@@ -95,8 +169,8 @@ export default [
     ]),
     tap('하루의 다짐: ' + text), { snap: 'menu' }, tap('수정'),
     { fill: { label: '다짐 입력', value: '한 번 더 생각하자.' } }, tap('저장'),
-    tap('하루의 다짐: 한 번 더 생각하자.'), tap('새 다짐으로 바꾸기'), { snap: 'picker' }, { click: { text: previous } },
-    tap('하루의 다짐: ' + previous), tap('새 다짐으로 바꾸기'),
+    tap('하루의 다짐: 한 번 더 생각하자.'), tap('다른 다짐으로 바꾸기'), { snap: 'picker' }, { click: { text: previous } },
+    tap('하루의 다짐: ' + previous), tap('다른 다짐으로 바꾸기'),
     { fill: { label: '다짐 입력', value: '매일 한 줄 쓰자.' } }, tap('새 다짐으로 표시'),
     tap('하루의 다짐: 매일 한 줄 쓰자.'), tap('표시 해제'), { rejectText: '하루의 다짐' },
     { measure: async page => {

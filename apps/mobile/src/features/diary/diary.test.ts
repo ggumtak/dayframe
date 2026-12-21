@@ -25,6 +25,7 @@ import {
   deleteDiaryEntry,
   deleteMistakeEntry,
   diaryAnchorMinHeight,
+  diaryLinkDate,
   diaryDatesSet,
   diaryEndRoom,
   EMPTY_MISTAKE_STATE,
@@ -80,6 +81,18 @@ test('기록 links and remembered choices accept exactly the five section IDs in
   for (const invalid of [undefined, null, ['bucket'], 'bucket-list', 'diary', 'Bucket', '']) {
     assert.equal(isDiarySection(invalid), false);
   }
+});
+
+test('bare thought review opens logical today, never a future or malformed date', () => {
+  const link = { section: 'thought', review: '1' };
+  const today = '2026-12-20';
+  assert.deepEqual(diaryLinkDate(link, today), { iso: today, reviewTarget: today });
+  assert.equal(diaryLinkDate({ ...link, date: '2026-12-19' }, today).reviewTarget, '2026-12-19');
+  for (const date of ['', '2026-02-31', 'bad', '2026-12-21']) {
+    assert.equal(diaryLinkDate({ ...link, date }, today).reviewTarget, null);
+  }
+  assert.equal(diaryLinkDate({ ...link, section: 'rewrite' }, today).reviewTarget, null);
+  assert.equal(diaryLinkDate({}, today).iso, null);
 });
 
 const NOW_ISO = '2026-11-29T13:00:00.000Z';

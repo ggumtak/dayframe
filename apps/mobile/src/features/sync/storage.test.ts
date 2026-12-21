@@ -38,6 +38,14 @@ const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => i
 
 function memoryDevices() {
   return registerHooks({ resolve(specifier, context, next) {
+    if (specifier === './records.ts' && new URL(context.parentURL!).searchParams.has('legacyInsights')) {
+      // Before markers, insights used the ordinary v1 array merger.
+      const url = next(specifier, context).url;
+      const code = `import { mergeRecord as merge } from "${url}"; export * from "${url}";
+        export const mergeRecord = (key, ...args) =>
+          merge(key === 'dayframe-insights-v1' ? 'legacy-array' : key, ...args);`;
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../planning/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
       const code = 'import { planningPages as p } from "' + next(specifier, context).url
         + '"; export const planningPages = {...p, matches: () => false};';
@@ -89,6 +97,51 @@ function memoryDevices() {
     return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(source) + '#' + device };
   } });
 }
+
+test('insights · move or clear while a peer deletes, in both exchange orders including a v1 writer', async () => {
+  const hooks = memoryDevices();
+  try {
+    const key = 'dayframe-insights-v1';
+    const createdAt = '2026-12-10T10:00:00.000Z';
+    const a = { id: 'a', kind: 'resolve', text: 'first', createdAt };
+    const b = { ...a, id: 'b', text: 'second' };
+    // An old client can submit the deletion first. When it comes second, only an
+    // upgraded merger can resolve the conflict without resurrecting the entry.
+    for (const move of [true, false]) for (const first of ['picker', 'peer', 'legacy']) {
+      const prefix = 'resolution-' + move + '-' + first;
+      const picker = await loadStorage('device=' + prefix + '-picker');
+      const peer = await loadStorage('device=' + prefix + '-peer' + (first === 'legacy' ? '&legacyInsights' : ''));
+      const rows = new Map();
+      const sync = async (phone: typeof peer) => {
+        for (let i = 0; i < 6; i++) {
+          if (!await phone.exchangeRecords('owner', async (known, changes) => {
+            for (const c of changes) {
+              const revision = rows.get(c.key)?.revision ?? 0;
+              if (revision === c.revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+            }
+            return [...rows.values()].filter(r => known[r.record_key] !== r.revision);
+          })) return;
+        }
+        assert.fail('insights exchange did not settle');
+      };
+      await picker.bindRecords('owner', 'owner');
+      await peer.bindRecords('owner', 'owner');
+      await picker.recordStorage.setItem(key, JSON.stringify([{ ...a, activeResolutionAt: createdAt }, b]));
+      await sync(picker);
+      await sync(peer);
+      // The pre-marker client simply filters by id and serializes the remaining objects.
+      const legacy = JSON.parse((await peer.recordStorage.getItem(key))!) as { id: string }[];
+      await peer.recordStorage.setItem(key, JSON.stringify(legacy.filter(row => row.id !== 'a')));
+      const survivor = move ? { ...b, activeResolutionAt: '2026-12-11T10:00:00.000Z' } : b;
+      await picker.recordStorage.setItem(key, JSON.stringify([a, survivor]));
+      for (const phone of first === 'picker' ? [picker, peer, picker] : [peer, picker, peer]) await sync(phone);
+      assert.deepEqual(rows.get(key).payload, [survivor]);
+      for (const phone of [peer, picker]) {
+        assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(key))!), [survivor]);
+      }
+    }
+  } finally { hooks.deregister(); }
+});
 
 test('planning · offline completion wins, settings merge and a legacy phone pulls both records again on upgrade', async () => {
   const hooks = memoryDevices();

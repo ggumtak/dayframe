@@ -556,8 +556,8 @@ function DiaryEditor({
   }, [bottomPadding, dateIso, discard, flush, handleChangeText, insertPrompt, moveCaret, quickInsert, registerHandle, replaceText, inputRef]);
 
   const placeholder = isToday
-    ? '지금 뭐 해요? 기분은 어때요?'
-    : (isActive ? '이날은 뭘 했어요? 기분은 어땠어요?' : '관찰 남기기');
+    ? '지금 하고 있는 일과 기분'
+    : (isActive ? '이날 했던 일과 기분' : '기록 남기기');
 
   return (
     <TextInput

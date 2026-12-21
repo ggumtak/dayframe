@@ -1788,7 +1788,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     clearSavedQuickAddDraft();
                     setInputState(resetInput());
                     closePane();
-                    showToast('깨달음으로 남겼어요. 기록 > 모아보기 > 깨달음에서 볼 수 있어요.');
+                    showToast('깨달음으로 남겼어요. 기록 → 모아보기 → 깨달음에서 볼 수 있어요.');
                     closeSheet(false);
                   }} />
               ) : null}

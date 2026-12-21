@@ -501,7 +501,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
             <View style={styles.row}>
               {item.kind === 'resolve' ? (
-                <Chip icon="sun" label={item.activeResolutionAt ? '표시 해제' : '하루의 다짐으로 표시'}
+                <Chip icon="sun" label={item.activeResolutionAt ? '하루의 다짐 해제' : '하루의 다짐으로 표시'}
                   selected={!!item.activeResolutionAt}
                   onPress={() => {
                     const patch = pendingTextPatch();

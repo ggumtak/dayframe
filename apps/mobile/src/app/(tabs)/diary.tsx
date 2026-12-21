@@ -10,6 +10,7 @@ import { type DiarySection, isDiarySection, SECTION_OPTIONS, type WritingSection
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
+  diaryLinkDate,
   mistakesForWeek,
   parsePlainDate,
   weekSaturdayFor,
@@ -66,19 +67,17 @@ export default function DiaryTab() {
 
   // Honor deep links from CommandPalette or external navigation (e.g. /diary?date=2026-01-15 or /diary?section=mistake&at=...),
   // both on initial mount and when params change while the tab is already mounted.
-  const initialParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
+  const { iso: linkDate, reviewTarget } = diaryLinkDate(params, todayIso);
   const [pinnedDateIso, setPinnedDateIso] = useState<string | null>(
-    initialParamDate && initialParamDate !== todayIso ? initialParamDate : null,
+    linkDate && linkDate !== todayIso ? linkDate : null,
   );
   const [deepLinkJump, setDeepLinkJump] = useState<{ iso: string; nonce: number } | null>(
-    initialParamDate ? { iso: initialParamDate, nonce: 1 } : null,
+    linkDate ? { iso: linkDate, nonce: 1 } : null,
   );
-  const reviewTarget = params.review === '1' && (!params.section || params.section === 'thought')
-    && initialParamDate && initialParamDate <= todayIso ? initialParamDate : null;
   const [reviewDate, setReviewDate] = useState(reviewTarget);
-  const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}|${params.review ?? ''}|${params.wish ?? ''}`;
+  const paramToken = JSON.stringify([params.section, params.date, params.at, params.review, params.wish]);
   const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
-    isDiarySection(params.section) ? params.section : initialParamDate ? 'thought' : null,
+    isDiarySection(params.section) ? params.section : linkDate ? 'thought' : null,
   );
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
@@ -88,21 +87,20 @@ export default function DiaryTab() {
     setSearchOpen(false);
     setCalendarOpen(false);
     setReviewDate(reviewTarget);
-    const validParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
     if (isDiarySection(params.section)) {
       setSectionOverride(params.section);
       if (params.section !== 'insight') setInsightSelecting(false);
-    } else if (validParamDate) {
+    } else if (linkDate) {
       setSectionOverride('thought');
       setInsightSelecting(false);
     }
-    if (params.section === 'rewrite' && !validParamDate) {
+    if (params.section === 'rewrite' && !linkDate) {
       setPinnedDateIso(null);
       setVisibleDateIso(null);
-    } else if (validParamDate) {
-      setPinnedDateIso(validParamDate === todayIso ? null : validParamDate);
+    } else if (linkDate) {
+      setPinnedDateIso(linkDate === todayIso ? null : linkDate);
       setVisibleDateIso(null);
-      setDeepLinkJump((prev) => ({ iso: validParamDate, nonce: (prev?.nonce ?? 0) + 1 }));
+      setDeepLinkJump((prev) => ({ iso: linkDate, nonce: (prev?.nonce ?? 0) + 1 }));
     }
   }
   const activeSection: DiarySection = sectionOverride ?? section;
@@ -124,12 +122,12 @@ export default function DiaryTab() {
     setReviewDate(null);
     setCollectionOpen(false);
     // Consume a deep link on manual navigation so the same link works again.
-    if (params.section || params.date || params.wish) {
+    if (params.section || params.date || params.wish || params.review) {
       router.setParams({ section: undefined, date: undefined, at: undefined, review: undefined, wish: undefined });
     }
     setSectionOverride(null);
     setSection(next);
-  }, [activeSection, params.section, params.date, params.wish, setSection, todayIso, visibleDateIso]);
+  }, [activeSection, params.section, params.date, params.wish, params.review, setSection, todayIso, visibleDateIso]);
 
   const leaveCollection = useCallback(() => handleChangeSection(lastWriting.current), [handleChangeSection]);
 

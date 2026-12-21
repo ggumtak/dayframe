@@ -1,7 +1,8 @@
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
-import { type Insight, type InsightKind, MAX_INSIGHT_CHARS, normalizeResolutions, parseInsights, selectResolution } from './model';
+import { activeResolution, type Insight, type InsightKind, MAX_INSIGHT_CHARS, normalizeResolutions, parseInsights, selectResolution } from './model';
+import { type DraftMode, sameSelection, saveResolutionDraft } from './resolutionDraft';
 
 export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
@@ -43,14 +44,19 @@ export function restoreInsight(item: Insight): void {
   insights.set((list) => (list.some((old) => old.id === item.id) ? list : normalizeResolutions([...list, item])));
 }
 
-export function setResolution(id: string | null): void {
-  insights.set(list => selectResolution(list, id, new Date().toISOString()));
+export function setResolution(id: string | null, expected?: Insight): void {
+  insights.set(list => {
+    if (expected && !sameSelection(activeResolution(list), expected)) return list;
+    return selectResolution(list, id, new Date().toISOString());
+  });
 }
 
-/** Replace in one write so a sync never sees an intermediate empty selection. */
-export function createResolution(text: string): void {
-  const body = text.trim().slice(0, MAX_INSIGHT_CHARS);
-  if (!body) return;
-  const item: Insight = { id: uuid(), kind: 'resolve', text: body, createdAt: new Date().toISOString() };
-  insights.set(list => selectResolution([...list, item], item.id, item.createdAt));
+export function saveTodayResolution(mode: DraftMode, opened: Insight, draft: string): boolean {
+  let separate = false;
+  insights.set(list => {
+    const saved = saveResolutionDraft(list, mode, opened, draft, uuid, new Date().toISOString());
+    separate = saved.separate;
+    return saved.list;
+  });
+  return separate;
 }

@@ -3,6 +3,7 @@ import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
+import { isDiarySection } from '../diary/sections.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
@@ -52,7 +53,7 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-list-done-window': raw => ['today', '3', '7', '30', 'all'].includes(raw),
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
-  'dayframe-diary-section': raw => ['thought', 'mistake', 'insight', 'rewrite'].includes(raw),
+  'dayframe-diary-section': isDiarySection,
   'dayframe-last-tab-v1': raw => !!resumeTab(raw),
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };

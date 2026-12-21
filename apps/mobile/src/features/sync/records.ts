@@ -1,4 +1,4 @@
-import { type Insight, isInsight, normalizeResolutions } from '../insights/model.ts';
+import { activeResolution, type Insight, isInsight } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 
@@ -190,15 +190,45 @@ function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
   return (mergeValue(base ?? undefined, local, remote) ?? local) as Obj;
 }
 
-export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
-  // Keep the v1 id/field merge (including edits by unaware clients). Resolve
-  // simultaneous selections before writing back, so deleting the winner cannot revive a loser.
-  if (key === 'dayframe-insights-v1' && Array.isArray(local) && Array.isArray(remote)) {
-    const rows = mergeValue(base ?? undefined, local, remote);
-    if (Array.isArray(rows) && rows.every((row): row is Json & Insight => isInsight(row))) {
-      return normalizeResolutions(rows);
+// A selection is not an edit to the writing. Merge the v1 rows without markers
+// first, so adding, clearing or moving a marker cannot defeat a deletion.
+function splitInsights(rows: Json[]) {
+  const markers = new Map<string, string>();
+  const entries = rows.map(row => {
+    if (!obj(row) || !isInsight(row) || !Object.hasOwn(row, 'activeResolutionAt')) return row;
+    const { activeResolutionAt, ...entry } = row;
+    if (typeof activeResolutionAt === 'string') markers.set(row.id, activeResolutionAt);
+    return entry;
+  });
+  return { entries, markers };
+}
+
+function mergeInsights(base: Json, local: Json[], remote: Json[]): Json {
+  const prior = splitInsights(Array.isArray(base) ? base : []);
+  const here = splitInsights(local);
+  const there = splitInsights(remote);
+  const rows = mergeValue(prior.entries, here.entries, there.entries);
+  if (!Array.isArray(rows)) return rows ?? null;
+  // Only changed choices compete. An explicit clear beats an unchanged marker.
+  const candidates: Insight[] = [];
+  for (const row of rows) {
+    if (!obj(row) || !isInsight(row)) continue;
+    const before = prior.markers.get(row.id);
+    const a = here.markers.get(row.id), b = there.markers.get(row.id);
+    const choices = a === b ? [a] : [a, b].filter(at => at !== before);
+    for (const at of choices) {
+      if (at) candidates.push({ ...row, activeResolutionAt: at });
     }
-    return rows ?? null;
+  }
+  const winner = activeResolution(candidates);
+  const at = winner?.activeResolutionAt;
+  if (!winner || !at) return rows;
+  return rows.map(row => obj(row) && isInsight(row) && row.id === winner.id ? { ...row, activeResolutionAt: at } : row);
+}
+
+export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
+  if (key === 'dayframe-insights-v1' && Array.isArray(local) && Array.isArray(remote)) {
+    return mergeInsights(base, local, remote);
   }
   if (key.startsWith(weeklyMemoKey + '/')) {
     const week = key.slice(weeklyMemoKey.length + 1);

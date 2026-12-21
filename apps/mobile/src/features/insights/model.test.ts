@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { saveResolutionDraft } from './resolutionDraft.ts';
 import { mergeRecord, pack, unpack } from '../sync/records.ts';
 import { activeResolution, assistantInsights, type Insight, parseInsights, selectResolution, searchInsights, shouldShowInsightSearch, sortInsights } from './model.ts';
 
@@ -71,7 +72,7 @@ test('two offline choices converge, and clearing or deleting never revives a pri
     const merged = mergeRecord(key, payload(resolutions), payload(pair[0]), payload(pair[1]));
     assert.deepEqual(merged, b);
     assert.deepEqual(mergeRecord(key, merged, merged, payload(resolutions)), resolutions);
-    assert.equal(activeResolution(parseInsights(JSON.stringify(merged)).slice(0, 1)), undefined);
+    assert.deepEqual(mergeRecord(key, merged, payload([b[0]]), merged), [b[0]]);
   }
   assert.equal(activeResolution([b[1], { ...a[0], activeResolutionAt: second }])?.id, 'b');
   assert.deepEqual(selectResolution(a, 'b', second), b);
@@ -88,4 +89,45 @@ test('the assistant includes an old active entry once despite ten newer pins', (
   assert.equal(visible.length, 10);
   assert.equal(visible[0], list[1]);
   assert.equal(visible.filter(item => item.activeResolutionAt).length, 1);
+});
+
+test('only a real edit survives deletion, even when the deleted row gains or loses a marker', () => {
+  const active = selectResolution(resolutions, 'a', first);
+  const moved = selectResolution(active, 'b', second);
+  for (const [base, changed] of [[active, moved], [active, resolutions], [resolutions, active]]) {
+    const removed = [base[1]];
+    for (const [left, right] of [[changed, removed], [removed, changed]]) {
+      assert.deepEqual(mergeRecord(key, payload(base), payload(left), payload(right)), [changed[1]]);
+    }
+  }
+  const edit = [{ ...moved[0], text: 'real edit' }, moved[1]];
+  for (const [left, right] of [[edit, [active[1]]], [[active[1]], edit]]) {
+    const result = parseInsights(JSON.stringify(mergeRecord(key, payload(active), payload(left), payload(right))));
+    assert.equal(result.find(row => row.id === 'a')?.text, 'real edit');
+    assert.equal(activeResolution(result)?.id, 'b');
+  }
+});
+
+test('Today save checks opening text inside the update, preserving both concurrent versions', () => {
+  const [opened, other] = selectResolution(resolutions, 'a', first);
+  const remote = [{ ...opened, text: 'synced' }, other];
+  const save = (list: Insight[], draft: string) => saveResolutionDraft(list, 'edit', opened, draft, () => 'copy', second);
+  for (const draft of [opened.text, ' a ', '', 'synced']) assert.equal(save(remote, draft).list, remote);
+  const copy = { id: 'copy', kind: 'resolve', text: 'mine', createdAt: second };
+  assert.deepEqual(save(remote, 'mine'), { list: [...remote, copy], separate: true });
+  assert.deepEqual(save([other], 'mine').list, [other, copy]);
+  const converted = [{ ...opened, kind: 'insight' as const }, other];
+  assert.deepEqual(save(converted, 'mine').list, [...converted, copy]);
+});
+
+test('Today drafts stay bound to the original ID and never replace a synced selection or clear', () => {
+  const marked = selectResolution(resolutions, 'a', first);
+  for (const selection of ['b', null]) {
+    const current = selectResolution(marked, selection, second);
+    const save = (mode: 'edit' | 'replace') => saveResolutionDraft(current, mode, marked[0], 'mine', () => 'new', second);
+    assert.deepEqual(save('edit').list, [{ ...current[0], text: 'mine' }, current[1]]);
+    assert.deepEqual(save('replace'), {
+      list: [...current, { id: 'new', kind: 'resolve', text: 'mine', createdAt: second }], separate: true,
+    });
+  }
 });

@@ -10,6 +10,14 @@ import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts'
 
 export * from '../../../../../packages/shared/diary.ts';
 
+/** Only an omitted review date defaults to the user's logical day. */
+export function diaryLinkDate(params: { date?: string; review?: string; section?: string }, today: string) {
+  const review = params.review === '1' && (!params.section || params.section === 'thought');
+  const date = review && params.date === undefined ? today : params.date;
+  const iso = date && parsePlainDate(date) ? date : null;
+  return { iso, reviewTarget: review && iso && iso <= today ? iso : null };
+}
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const WEEKDAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'] as const;
 
