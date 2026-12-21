@@ -23,7 +23,7 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
   readPage: (key: string, raw: unknown) => Page,
   receivePages: (book: Book<Page>, rows: Incoming[], sent: Map<string, Change<Page>>, blocked?: Set<string>) => Book<Page>) {
   const protection = '.protected';
-  async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>(), inventory?: readonly string[]): Promise<Book<Page>> {
+  async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>(), inventory?: readonly string[], _damaged?: Set<string>): Promise<Book<Page>> {
     const prefix = prefixFor(owner);
     const keys = (inventory ?? await disk.getAllKeys()).filter(key => key.startsWith(prefix));
     const book = new Map<string, ReplicaPage<Page>>();
