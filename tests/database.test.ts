@@ -382,6 +382,10 @@ test("reading books and goals round-trip through the unmodified owner-only accou
     const changed = await exchange([{ key, revision: 1, value: logged }], known);
     assert.deepEqual(changed, [{ record_key: key, revision: 2, payload: logged }]);
     assert.deepEqual(await exchange([{ key, revision: 1, value: first }], known), changed);
+    const stepKeys = ["dayframe-habit-step-checks-v1/2026-12-21", "dayframe-habit-steps-v1"];
+    const stepRows = await exchange(stepKeys.map(key => ({ key, revision: 0, value: { v: 1, ops: {} } })), { ...known, [key]: 2 });
+    assert.deepEqual(stepRows.map(r => r.record_key), stepKeys);
+    assert.deepEqual(await exchange([{ key: stepKeys[0], revision: 0, value: null }], { ...known, [key]: 2 }), stepRows);
     await as("authenticated", bob);
     assert.deepEqual(await exchange([]), []);
   } finally {
