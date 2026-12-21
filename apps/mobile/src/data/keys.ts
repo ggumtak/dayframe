@@ -47,6 +47,7 @@ export const writes = {
   createHabit: ['write', 'habit', 'create'] as const,
   updateHabit: ['write', 'habit', 'update'] as const,
   deleteHabit: ['write', 'habit', 'delete'] as const,
+  stepLog: ['write', 'habit', 'step-log'] as const,
   setHabitLog: ['write', 'habit', 'log'] as const,
   startFocus: ['write', 'focus', 'start'] as const,
   finishFocus: ['write', 'focus', 'finish'] as const,

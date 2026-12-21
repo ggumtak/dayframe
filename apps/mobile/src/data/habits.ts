@@ -12,7 +12,11 @@ import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
 import type { Habit, HabitInput, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 
-import { hold, queryClient, settle } from './client';
+import { stepCopy } from '@/features/habitSteps/copy';
+import { showHabitUndoToast } from '@/features/habits/undo';
+
+import { sendStepLog, type StepLogIntent } from './stepLog';
+import { claimedAccountId, hold, queryClient, settle } from './client';
 import { availableHistory, historyFrom, inheritHistory, markHistory } from './habitHistory';
 import { keys, writes } from './keys';
 import { applyOptimisticHabitLog, applyOptimisticHabitStats } from './optimistic';
@@ -94,6 +98,49 @@ queryClient.setMutationDefaults(writes.deleteHabit, {
   },
   onSettled: () => settle(keys.habits),
 });
+
+// Conditional writes use the serialized offline queue and their own key. A downgraded
+// client cannot mistake an insert or a guarded undo for an ordinary manual edit.
+queryClient.setMutationDefaults(writes.stepLog, {
+  scope,
+  meta: { silentError: true },
+  mutationFn: async (intent: StepLogIntent) => {
+    try { return await sendStepLog(api, intent); }
+    catch (error) {
+      if (error instanceof ApiFailure && (error.status === 404 || error.status === 405)) return null;
+      throw error;
+    }
+  },
+  onSettled: (_data, _error, vars: StepLogIntent) => settle(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId)),
+});
+
+export function queueStepLog(owner: string, habitId: string, date: string, message: string) {
+  if (claimedAccountId() !== owner) return;
+  const cache = queryClient.getMutationCache();
+  const build = () => cache.build<Awaited<ReturnType<typeof sendStepLog>>, Error, StepLogIntent, unknown>(
+    queryClient, { mutationKey: writes.stepLog });
+  const intent: StepLogIntent = { owner, habitId, date, mode: 'insert' };
+  const mutation = build();
+  const result = mutation.execute(intent).catch(() => null);
+  const undo = async () => {
+    if (claimedAccountId() !== owner) return;
+    intent.cancelled = true;
+    if (mutation.state.isPaused) {
+      // Remove the paused intent from persistence. An in-memory retry also sees cancelled.
+      cache.remove(mutation);
+      return;
+    }
+    const receipt = await result;
+    if (claimedAccountId() !== owner) return;
+    const deleted = receipt && typeof receipt === 'object'
+      && await build().execute({ owner, habitId, date, mode: 'undo', receipt }).catch(() => false);
+    if (!deleted && claimedAccountId() === owner) showToast(stepCopy.unchanged);
+  };
+  if (mutation.state.isPaused) showHabitUndoToast(stepCopy.pending, undo);
+  else void result.then(receipt => {
+    if (receipt && claimedAccountId() === owner) showHabitUndoToast(message, undo, true);
+  });
+}
 
 /** Sets one day's total. A null status clears the day. */
 export interface SetHabitLogVars { habitId: string; date: string; status: HabitLogStatus | null; count: number }

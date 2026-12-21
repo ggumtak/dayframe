@@ -212,6 +212,10 @@ export const api = {
   habitLogs: (id: string) => readHabitHistory(id, (offset, limit) =>
     request<Page<HabitLog>>('/habits/' + id + '/logs', { query: { offset, limit } })),
   recentHabitLogs: (id: string, limit = 90) => firstPages<HabitLog>('/habits/' + id + '/logs', {}, limit),
+  insertStepLog: (owner: string, id: string, date: string) =>
+    request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, method: 'PUT' }),
+  undoStepLog: (owner: string, id: string, date: string, receipt: { created_at: string; version: string }) =>
+    request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, method: 'DELETE', query: receipt }),
   setHabitLog: (id: string, date: string, input: HabitLogInput) => json<HabitLog>('/habits/' + id + '/logs/' + date, 'PUT', input),
   deleteHabitLog: (id: string, date: string) => request<void>('/habits/' + id + '/logs/' + date, { method: 'DELETE' }),
   habitStats: (id: string, through?: string) =>
