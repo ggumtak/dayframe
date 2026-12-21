@@ -41,7 +41,7 @@ export function errorMessage(error: unknown): string {
 type Query = Record<string, string | number | undefined>;
 interface Options {
   method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number;
-  owner?: string; insertTable?: BackupTable;
+  owner?: string; insertTable?: BackupTable; retryUnauthorized?: boolean;
 }
 
 function parsePayload(text: string): unknown {
@@ -94,7 +94,7 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
   let token = options.anonymous ? null : await accessToken(options.owner);
   if (!options.anonymous && !token) throw new ApiFailure(401, 'UNAUTHORIZED', 'No session');
   let response = await send(path, options, token);
-  if (response.status === 401 && !options.anonymous) {
+  if (response.status === 401 && !options.anonymous && options.retryUnauthorized !== false) {
     // The token can expire between the local check and the server's; refresh once and retry.
     token = await refreshedToken(options.owner);
     if (token) response = await send(path, options, token);
@@ -213,9 +213,9 @@ export const api = {
     request<Page<HabitLog>>('/habits/' + id + '/logs', { query: { offset, limit } })),
   recentHabitLogs: (id: string, limit = 90) => firstPages<HabitLog>('/habits/' + id + '/logs', {}, limit),
   insertStepLog: (owner: string, id: string, date: string) =>
-    request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, method: 'PUT' }),
+    request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, retryUnauthorized: false, method: 'PUT' }),
   undoStepLog: (owner: string, id: string, date: string, receipt: { created_at: string; version: string }) =>
-    request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, method: 'DELETE', query: receipt }),
+    request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, retryUnauthorized: false, method: 'DELETE', query: receipt }),
   setHabitLog: (id: string, date: string, input: HabitLogInput) => json<HabitLog>('/habits/' + id + '/logs/' + date, 'PUT', input),
   deleteHabitLog: (id: string, date: string) => request<void>('/habits/' + id + '/logs/' + date, { method: 'DELETE' }),
   habitStats: (id: string, through?: string) =>

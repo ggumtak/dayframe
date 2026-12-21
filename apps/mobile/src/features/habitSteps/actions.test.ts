@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { onlineManager } from '@tanstack/react-query';
 
 import { confirmCopy } from '../../components/confirmCopy.ts';
 import { stepCopy } from './copy.ts';
@@ -20,7 +21,7 @@ const source = `
     }
     return state.book;
   };
-  export const queueStepLog = (...args) => state.writes.push(args), habitHistory = () => state.logs,
+  export const checkInFromStep = (...args) => state.writes.push(args), habitHistory = () => state.logs,
     periodProgress = () => 0, checkInMessage = () => '', habitDateLabel = () => '';
 `;
 const url = 'data:text/javascript,' + encodeURIComponent(source);
@@ -28,6 +29,7 @@ const url = 'data:text/javascript,' + encodeURIComponent(source);
 test('only a fresh direct tap logs, retries and assistant changes do not, guards respect draft and confirmation fields', async () => {
   const hooks = registerHooks({ resolve(s, ctx, next) {
     if (!ctx.parentURL?.endsWith('/habitSteps/actions.ts')) return next(s, ctx);
+    if (s === '@tanstack/react-query') return next(s, ctx);
     if (s === '@/lib/dayMath') return next('../../lib/dayMath.ts', ctx);
     if (s.startsWith('@/')) return { shortCircuit: true, url };
     return next(s + '.ts', ctx);
@@ -60,6 +62,13 @@ test('only a fresh direct tap logs, retries and assistant changes do not, guards
     state.lost = false;
     await tapStep(owner, habit, tap, true);
     assert.equal(viewSteps(state.book, habit.id, date)[0].checked, true);
+    assert.deepEqual(state.writes, []);
+    await commitStep(owner, habit, date, { ...check, checked: false });
+    onlineManager.setOnline(false);
+    try {
+      await tapStep(owner, habit, { ...tap, op: id() }, false);
+      assert.equal(viewSteps(state.book, habit.id, date)[0].checked, true);
+    } finally { onlineManager.setOnline(true); }
     assert.deepEqual(state.writes, []);
     await commitStep(owner, habit, date, { ...check, checked: false });
     await tapStep(owner, habit, { ...tap, op: id() }, false);

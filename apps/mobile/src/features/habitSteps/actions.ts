@@ -1,6 +1,9 @@
+import { onlineManager } from '@tanstack/react-query';
+
 import { claimedAccountId, queryClient } from '@/data/client';
-import { habitHistory, periodProgress, queueStepLog } from '@/data/habits';
+import { habitHistory, periodProgress } from '@/data/habits';
 import { keys } from '@/data/keys';
+import { checkInFromStep } from '@/data/stepLog';
 import { checkInMessage, habitDateLabel } from '@/features/habits/checkIn';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { accessSteps, stepProtection } from '@/features/sync/storage';
@@ -49,18 +52,19 @@ export async function commitStep(owner: string, habit: Habit, date: string, acti
 // read-back after an ambiguous disk reply, never synthesizes a parent completion.
 export async function tapStep(owner: string, habit: Habit, tap: Tap, retry: boolean) {
   const { date, op, step, checked } = tap;
+  const onlineAtTap = onlineManager.isOnline();
   const result = await commitStep(owner, habit, date, { kind: 'set', step, checked }, { op })
     .catch(async error => {
       const book = await accessSteps(owner);
       if (!confirmedTap(book, habit.id, tap)) throw error;
       return { last: false };
     });
-  if (retry || !result.last || claimedAccountId() !== owner) return result;
+  if (retry || !onlineAtTap || !result.last || claimedAccountId() !== owner) return result;
   const live = queryClient.getQueryData<Habit[]>(keys.habits)?.find(h => h.id === habit.id);
   const logs = habitHistory(habit.id, date);
   if (live && logs && shouldCheckIn(true, live, logs.find(log => log.log_date === date))) {
     const progress = periodProgress(live, logs, date, getPersonalPrefs().startOfWeek);
-    queueStepLog(owner, habit.id, date, checkInMessage(live, progress, 1, habitDateLabel(date, stepToday(live))));
+    void checkInFromStep(owner, habit.id, date, checkInMessage(live, progress, 1, habitDateLabel(date, stepToday(live))));
   }
   return result;
 }

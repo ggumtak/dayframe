@@ -37,7 +37,6 @@ export const stepCopy = {
   submit: '저장',
   cancel: '취소',
   retry: '다시 시도',
-  pending: '연결되면 빈 날짜에만 습관을 기록해요.',
   unchanged: '습관 기록은 그대로 두었어요.',
   partial: '하위 목록 일부를 제외했어요.',
   asNew: '새 항목으로 추가',
