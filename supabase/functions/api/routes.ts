@@ -314,6 +314,29 @@ export async function authenticatedRoute(
     return { data: onlyResult(await db.rest<HabitStats[]>("rpc/habit_stats", {}, "POST",
       { p_habit: id, p_through: through === null ? null : validate(schema.localDate, through) })) };
   }
+  // Separate path so a pre-checklist server can never interpret these as an upsert or unconditional clear.
+  if (table === "habits" && suffix === "step-logs" && parts.length === 4) {
+    const date = validate(schema.localDate, extra);
+    if (method === "PUT") {
+      const rows = await db.rest<{ created_at: string; xmin: string }[]>("habit_logs", {
+        on_conflict: "user_id,habit_id,log_date", select: "created_at,xmin",
+      }, "POST", { user_id: userId, habit_id: id, log_date: date, status: "completed", count: 1 },
+      "resolution=ignore-duplicates,return=representation");
+      const row = rows[0];
+      return { data: { inserted: !!row, receipt: row ? { created_at: row.created_at, version: String(row.xmin) } : null } };
+    }
+    if (method === "DELETE") {
+      // A manual upsert can leave created_at and even status/count unchanged. Pin the tuple version too.
+      const created = validate(schema.instant, params.get("created_at"));
+      const version = validate(z.string().regex(/^[0-9]{1,10}$/), params.get("version"));
+      const removed = await db.rest<HabitLog[]>("habit_logs", {
+        user_id: uuidFilter(userId), habit_id: uuidFilter(id), log_date: "eq." + date,
+        status: "eq.completed", count: "eq.1", created_at: "eq." + created, xmin: "eq." + version,
+      }, "DELETE", undefined, "return=representation");
+      return { data: { deleted: removed.length === 1 } };
+    }
+    throw unsupported();
+  }
   if (table === "habits" && suffix === "logs") {
     const habitFilter = { habit_id: uuidFilter(id) };
     if (parts.length === 3 && method === "GET") {

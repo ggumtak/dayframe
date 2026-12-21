@@ -1,4 +1,4 @@
-import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, projectSteps, readSteps, shouldCheckIn,
+import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, projectSteps, readSteps,
   type StepAction, stepDate, stepId, stepTitle } from "../../../packages/shared/habitSteps.ts";
 import { areas, type Area, memoChange, personalKey, personalValue, RecordError } from "../../../packages/shared/personalRecords.ts";
 import { DayError, dayKeys, dayTransaction, dayView, equalData, readDayData } from "../../../packages/shared/dayChanges.ts";
@@ -638,17 +638,6 @@ async function habitSteps(api: Context, args: Json, mode: "list" | "edit" | "del
     }
     const result = { habit_id: id, step_id: step, date, saved: true, revision: revision + Number(key === catalogKey),
       day_revision: day_revision + Number(key === dayKey) };
-    if (shouldCheckIn(edit.last, habit, undefined)) {
-      try {
-        const current = await record(db, catalogKey);
-        if (current?.revision === revision && !await logOn(api, id, date)) {
-          await api.call("PUT", "habits/" + id + "/logs/" + date, { status: "completed", count: 1 });
-          return { ...result, checked_in: true };
-        }
-      } catch {
-        return { ...result, warning: "Step saved. Verify the habit log before retrying." };
-      }
-    }
     return result;
   });
 }
@@ -1154,7 +1143,7 @@ export const tools: Tool[] = [
       + "planning_draft: revision, date = tomorrow, day_kind (active ID or null for the calendar) and mit_ids (0–3 candidate task IDs). Saving never accepts the draft, completes planning or logs a habit. "
       + "daily_focus: revision, date = current logical day, mit_ids (0–3) and/or evening_ids of open tasks; omitted lists stay. "
       + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually on the phone (a device setting this cannot read or change). "
-      + "habit_steps: use habit_id, revision and step_id. step_action add (new lowercase UUID and title), rename (title), move (after_id or null for first), set (date, day_revision, checked boolean). Last check also logs a single-count habit if empty. Uncheck leaves logs intact. "
+      + "habit_steps: use habit_id, revision and step_id. step_action add (new lowercase UUID and title), rename (title), move (after_id or null for first), set (date, day_revision, checked boolean). Step changes never write habit logs. Use log_habit separately for an explicit check-in. "
       + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "

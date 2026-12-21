@@ -1700,7 +1700,7 @@ test("planning roles swap in one call and the pair is validated once", async () 
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m })).text, /both planning roles/);
 });
 
-test("habit steps use exact CAS, verified paged replies, a single direct check-in and a bound delete preview", async () => {
+test("habit steps use exact CAS, verified paged replies, no implicit check-in and a bound delete preview", async () => {
   const habit_id = projectId, step_id = taskId;
   const habit = { id: habit_id, name: "Morning", cadence: "daily", target_count: 1,
     timezone: "Asia/Seoul", archived_at: null, start_date: "2020-01-01" };
@@ -1720,10 +1720,10 @@ test("habit steps use exact CAS, verified paged replies, a single direct check-i
   }
   assert.equal(records.size, 1);
   const saved = await edit("set", 3, { date, checked: true, day_revision: 0 });
-  assert.equal(JSON.parse(saved.text).checked_in, true, saved.text);
+  assert.deepEqual(JSON.parse(saved.text), { habit_id, step_id, date, saved: true, revision: 3, day_revision: 1 });
   assert.deepEqual((await read()).steps, [{ id: step_id, title: "B", checked: true }]);
   await edit("set", 3, { date, checked: false, day_revision: 1 });
-  assert.equal(calls.filter(c => c.path.endsWith("/habit_logs") && c.method === "POST").length, 1);
+  assert.equal(calls.filter(c => c.path.endsWith("/habit_logs")).length, 0);
   const remove = (extras: object) => call("remove_habit", { habit_id, step_id, mode: "delete_step", ...extras });
   const preview = JSON.parse((await remove({})).text);
   const confirm = { confirm_token: preview.confirm_token, confirm_delete: true, expected: "B", revision: 3 };
@@ -1767,7 +1767,7 @@ test("step paging, day boundaries, skipped/frozen and multi-count parents, archi
     await session.call("edit_item", { area: "habit_steps", habit_id, step_id: taskId, revision: 1, step_action: "set",
       day_revision: 0, date, checked: true });
     assert.equal(session.calls.filter(c => c.method === "POST" && c.path.endsWith("/habit_logs")).length,
-      Number(status === "weekly"), status);
+      0, status);
   }
   const archived = await backend({ habits: [{ ...base, archived_at: date }] });
   assert.equal((await archived.call("edit_item", args)).isError, true);

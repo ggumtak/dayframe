@@ -154,5 +154,5 @@ Use `list_habits` with `habit_id`, `include_steps: true`, optional logical date 
 Use `edit_item` area `habit_steps` with habit_id, revision, step_id and step_action. Add uses a fresh lowercase UUID and title,
 rename takes title, move takes after_id (null for first), set takes date, day_revision and boolean checked.
 Use `remove_habit` mode `delete_step` with habit_id and step_id. Show the preview before resending with revision,
-expected title, confirm_token and confirm_delete true. Read again on conflict. Checking the last step directly also
-logs an empty single-count day. Undoing a check leaves the habit log alone. Deleted habits retain detached step history.
+expected title, confirm_token and confirm_delete true. Read again on conflict. Only a direct app checkbox tap completing a checklist can log an empty single-count day.
+Assistant and MCP step operations never change parent logs. Undoing a check leaves the habit log alone. Deleted habits retain detached step history.
