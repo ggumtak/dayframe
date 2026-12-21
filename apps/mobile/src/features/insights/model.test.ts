@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Insight, parseInsights, searchInsights, shouldShowInsightSearch, sortInsights } from './model.ts';
+import { mergeRecord, pack, unpack } from '../sync/records.ts';
+import { activeResolution, assistantInsights, type Insight, parseInsights, selectResolution, searchInsights, shouldShowInsightSearch, sortInsights } from './model.ts';
 
 const make = (id: string, createdAt: string, extra: Partial<Insight> = {}): Insight =>
   ({ id, kind: 'insight', text: id, createdAt, ...extra });
@@ -29,4 +30,62 @@ test('search bar stays visible while a query is active even after deleting down 
   assert.equal(shouldShowInsightSearch(5, '행동'), true);
   assert.equal(shouldShowInsightSearch(0, '행동'), true);
   assert.equal(shouldShowInsightSearch(6, ''), true);
+});
+
+const key = 'dayframe-insights-v1';
+const first = '2026-12-01T10:00:00.000Z';
+const second = '2026-12-02T10:00:00.000Z';
+const resolutions = [make('a', first, { kind: 'resolve', pinned: true }), make('b', first, { kind: 'resolve' })];
+const payload = (items: Insight[]) => unpack(key, JSON.stringify(items))[key];
+
+test('v1 filter, spread update and JSON serialization preserve a new marker, including a concurrent offline edit', () => {
+  const marked = selectResolution(resolutions, 'a', first);
+  // Model the pre-marker client, with no knowledge of activeResolutionAt.
+  function legacyWrite(raw: string) {
+    const list = (JSON.parse(raw) as Insight[]).filter(item => item && typeof item.id === 'string'
+      && typeof item.text === 'string' && typeof item.createdAt === 'string'
+      && (item.kind === 'insight' || item.kind === 'resolve'));
+    return list.map(item => {
+      if (item.id !== 'a') return item;
+      const next = { ...item, text: 'edited', pinned: false };
+      if (!next.pinned) delete next.pinned;
+      return next;
+    });
+  }
+  const expected = [{ ...marked[0], text: 'edited' }, marked[1]];
+  delete expected[0].pinned;
+  assert.deepEqual(parseInsights(JSON.stringify(legacyWrite(JSON.stringify(marked)))), expected);
+  const old = payload(legacyWrite(JSON.stringify(resolutions)));
+  for (const [a, b] of [[old, payload(marked)], [payload(marked), old]]) {
+    const merged = mergeRecord(key, payload(resolutions), a, b);
+    assert.deepEqual(parseInsights(pack(key, { [key]: merged })!), expected);
+    // A generic key goes through the exact pre-feature mergeValue implementation.
+    assert.deepEqual(mergeRecord('legacy-array', payload(resolutions), a, b), expected);
+  }
+});
+
+test('two offline choices converge, and clearing or deleting never revives a prior resolution', () => {
+  const a = selectResolution(resolutions, 'a', first);
+  const b = selectResolution(resolutions, 'b', second);
+  for (const pair of [[a, b], [b, a]]) {
+    const merged = mergeRecord(key, payload(resolutions), payload(pair[0]), payload(pair[1]));
+    assert.deepEqual(merged, b);
+    assert.deepEqual(mergeRecord(key, merged, merged, payload(resolutions)), resolutions);
+    assert.equal(activeResolution(parseInsights(JSON.stringify(merged)).slice(0, 1)), undefined);
+  }
+  assert.equal(activeResolution([b[1], { ...a[0], activeResolutionAt: second }])?.id, 'b');
+  assert.deepEqual(selectResolution(a, 'b', second), b);
+  assert.deepEqual(selectResolution(b, null, second), resolutions);
+  assert.equal(selectResolution(a, 'missing', second), a);
+  assert.equal(activeResolution(parseInsights(JSON.stringify([
+    { ...a[0], kind: 'insight' }, { ...b[1], activeResolutionAt: 'bad' },
+  ]))), undefined);
+});
+
+test('the assistant includes an old active entry once despite ten newer pins', () => {
+  const list = selectResolution(resolutions, 'b', second);
+  const visible = assistantInsights([...list, ...Array.from({ length: 12 }, (_, i) => make(String(i), second, { pinned: true }))]);
+  assert.equal(visible.length, 10);
+  assert.equal(visible[0], list[1]);
+  assert.equal(visible.filter(item => item.activeResolutionAt).length, 1);
 });

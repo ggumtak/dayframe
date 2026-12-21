@@ -1,3 +1,4 @@
+import { type Insight, isInsight, normalizeResolutions } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 
@@ -190,6 +191,15 @@ function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
 }
 
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
+  // Keep the v1 id/field merge (including edits by unaware clients). Resolve
+  // simultaneous selections before writing back, so deleting the winner cannot revive a loser.
+  if (key === 'dayframe-insights-v1' && Array.isArray(local) && Array.isArray(remote)) {
+    const rows = mergeValue(base ?? undefined, local, remote);
+    if (Array.isArray(rows) && rows.every((row): row is Json & Insight => isInsight(row))) {
+      return normalizeResolutions(rows);
+    }
+    return rows ?? null;
+  }
   if (key.startsWith(weeklyMemoKey + '/')) {
     const week = key.slice(weeklyMemoKey.length + 1);
     const here = parseWeeklyMemo(week, local);

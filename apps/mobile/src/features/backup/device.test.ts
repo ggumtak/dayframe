@@ -295,3 +295,13 @@ test('evening drafts travel in device backups additively, and an unreadable one 
   // A draft already on this phone is kept.
   assert.deepEqual(mergeDevice({ [key]: JSON.stringify({ ...draft, mitIds: [], occurrences: [] }) }, clean), {});
 });
+
+test('insight backups preserve the resolution marker and still exclude unknown properties', () => {
+  const key = 'dayframe-insights-v1';
+  const row = { id: 'r', kind: 'resolve', text: 'read', createdAt: day, activeResolutionAt: '2026-12-12T09:00:00.000Z' };
+  const restored = mergeDevice({}, { [key]: json([{ ...row, secret: true }]) });
+  assert.deepEqual(JSON.parse(restored[key]), [row]);
+  const local = { ...row, id: 'local', activeResolutionAt: '2026-12-01T09:00:00.000Z' };
+  const merged = mergeDevice({ [key]: json([local]) }, restored);
+  assert.deepEqual(JSON.parse(merged[key]), [local, { id: 'r', kind: 'resolve', text: 'read', createdAt: day }]);
+});

@@ -6,6 +6,7 @@ import { isRoutineRunActive } from '@/features/routineRun/run';
 import { habitModalOpen } from '@/features/taskRun/store';
 import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
+import { normalizeResolutions } from '@/features/insights/model';
 import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
 import { setTabHidden } from '@/features/settings/tabBar';
@@ -120,7 +121,7 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       }
       updateInsight(op.entry.id, op.patch);
       const edited = insights.get().find(item => item.id === op.entry.id);
-      return { undo: () => insights.set(list => list.map(item => item === edited ? op.entry : item)) };
+      return { undo: () => insights.set(list => normalizeResolutions(list.map(item => item === edited ? op.entry : item))) };
     }
     case 'add_mistake':
     case 'update_mistake':

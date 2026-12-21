@@ -54,7 +54,8 @@ export function personalValue(area: Area, date: string | undefined, raw: unknown
     case 'insights': {
       const list = parseInsights(JSON.stringify(raw));
       if (!Array.isArray(raw) || list.length !== raw.length) break;
-      return sortInsights(list).map(({ id, kind, text, createdAt, pinned }) => ({ id, kind, text, createdAt, pinned }));
+      return sortInsights(list).map(({ id, kind, text, createdAt, pinned, activeResolutionAt }) =>
+        ({ id, kind, text, createdAt, pinned, ...(activeResolutionAt ? { active_resolution: true } : {}) }));
     }
     case 'weekly_memo': {
       const memo = parseWeeklyMemo(date!, raw);

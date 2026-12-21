@@ -179,8 +179,8 @@ const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
   'dayframe-routine-durations-v1': normalizeDurations,
   'dayframe-pomodoro-rotations-v1': v => normalizeRotationGroups(v).map(g => ({ ...g, items: g.items.map(subject) })),
   'dayframe-saved-filters-v1': (_, raw) => parseSavedFilters(raw),
-  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned }) =>
-    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}) })),
+  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned, activeResolutionAt }) =>
+    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}), ...(activeResolutionAt ? { activeResolutionAt } : {}) })),
   'dayframe-break-ideas-v1': v => v.filter(object).filter(item => text(item.id) && text(item.text)).map(item => pick(item, ['id', 'text'])),
   'dayframe-checklist-templates': v => v.filter(object).filter(t => text(t.id) && text(t.title) && Array.isArray(t.items)).map(t => ({
     ...pick(t, ['id', 'title', 'icon', 'notes']), items: strings(t.items), tags: Array.isArray(t.tags) ? strings(t.tags) : undefined,
@@ -276,6 +276,15 @@ function append(local: Json[], incoming: Json[], limit = Infinity): Json[] {
 function mergeRows(key: string, local: Json, incoming: Json): Json {
   if (Array.isArray(local) && Array.isArray(incoming)) {
     const limit = key === 'dayframe-recent-searches-v1' ? 10 : key === 'dayframe-dismissed-completions-v1' ? 500 : Infinity;
+    if (key === 'dayframe-insights-v1' && local.some(row => object(row) && row.kind === 'resolve' && row.activeResolutionAt)) {
+      // File imports add history but never displace a standing choice on this device.
+      return append(local, incoming.map(row => {
+        if (!object(row) || !row.activeResolutionAt) return row;
+        const copy = { ...row };
+        delete copy.activeResolutionAt;
+        return copy;
+      }));
+    }
     return append(local, incoming, limit);
   }
   if (!object(local) || !object(incoming) || key === 'dayframe-ai-review-v1') return local;

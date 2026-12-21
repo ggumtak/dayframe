@@ -159,7 +159,7 @@ import { habitOrder } from '@/features/habits/habitOrder';
 import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
-import { sortInsights } from '@/features/insights/model';
+import { assistantInsights } from '@/features/insights/model';
 import { addInsight, insights, removeInsight } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
@@ -3942,11 +3942,12 @@ export default function AskAssistant() {
       ai_auto_reset_days: liveChat.autoResetDays,
     };
 
-    const contextRecentInsights: CommandInsightInput[] = sortInsights(liveInsights)
-      .slice(0, 10)
+    const visibleInsights = assistantInsights(liveInsights);
+    const contextRecentInsights: CommandInsightInput[] = visibleInsights
       .map((item) => ({
         id: item.id,
         kind: item.kind === 'resolve' ? 'commitment' : 'insight',
+        activeResolution: !!item.activeResolutionAt,
         text: item.text,
         pinned: item.pinned,
       }));
@@ -3984,7 +3985,7 @@ export default function AskAssistant() {
         mode: activeFocus.activeMode, minutes: activeFocus.effectiveMinutes, name: activeFocus.targetName,
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
-      insights: sortInsights(liveInsights).slice(0, 10),
+      insights: visibleInsights,
       diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
       mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
       shareWriting,

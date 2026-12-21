@@ -1,7 +1,7 @@
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
-import { type Insight, type InsightKind, MAX_INSIGHT_CHARS, parseInsights } from './model';
+import { type Insight, type InsightKind, MAX_INSIGHT_CHARS, normalizeResolutions, parseInsights, selectResolution } from './model';
 
 export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
@@ -9,7 +9,7 @@ export const INSIGHTS_KEY = 'dayframe-insights-v1';
 export const insights = createLocalStore<Insight[]>({
   key: INSIGHTS_KEY, initial: [], accountScoped: true, parse: parseInsights,
   // Something written before the stored list finished loading is kept beside it, not over it.
-  mergeOnHydrate: (stored, current) => [...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))],
+  mergeOnHydrate: (stored, current) => normalizeResolutions([...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))]),
 });
 
 /** Saves a new entry and returns it, or null for empty text. */
@@ -26,6 +26,7 @@ export function updateInsight(id: string, patch: Partial<Pick<Insight, 'kind' | 
     if (item.id !== id) return item;
     const next = { ...item, ...patch };
     if (patch.text !== undefined) next.text = patch.text.trim().slice(0, MAX_INSIGHT_CHARS) || item.text;
+    if (next.kind !== 'resolve') delete next.activeResolutionAt;
     if (!next.pinned) delete next.pinned;
     return next;
   }));
@@ -39,5 +40,17 @@ export function removeInsight(id: string): Insight | undefined {
 
 /** Puts back an entry taken out by 실행 취소. */
 export function restoreInsight(item: Insight): void {
-  insights.set((list) => (list.some((old) => old.id === item.id) ? list : [...list, item]));
+  insights.set((list) => (list.some((old) => old.id === item.id) ? list : normalizeResolutions([...list, item])));
+}
+
+export function setResolution(id: string | null): void {
+  insights.set(list => selectResolution(list, id, new Date().toISOString()));
+}
+
+/** Replace in one write so a sync never sees an intermediate empty selection. */
+export function createResolution(text: string): void {
+  const body = text.trim().slice(0, MAX_INSIGHT_CHARS);
+  if (!body) return;
+  const item: Insight = { id: uuid(), kind: 'resolve', text: body, createdAt: new Date().toISOString() };
+  insights.set(list => selectResolution([...list, item], item.id, item.createdAt));
 }

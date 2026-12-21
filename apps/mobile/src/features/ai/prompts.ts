@@ -473,6 +473,7 @@ export interface CommandInsightInput {
   kind: string;
   text: string;
   pinned?: boolean;
+  activeResolution?: boolean;
 }
 
 export interface CommandUserContext {
@@ -679,7 +680,7 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
 
   const insightsBlock = context.recentInsights !== undefined
     ? ['<insights>\n' + (context.recentInsights.slice(0, 10).map((ins) =>
-      `${ins.id ? 'id=' + line(ins.id) + ' ' : ''}[${line(ins.kind)}${ins.pinned ? ',pinned' : ''}] ${line(ins.text).slice(0, 160)}`).join('\n') || '(없음)') + '\n</insights>']
+      `${ins.id ? 'id=' + line(ins.id) + ' ' : ''}[${line(ins.kind)}${ins.pinned ? ',pinned' : ''}${ins.activeResolution ? ',active_resolution=하루의 다짐' : ''}] ${line(ins.text).slice(0, 160)}`).join('\n') || '(없음)') + '\n</insights>']
     : [];
 
   const installedAppsBlock = context.installedApps !== undefined
