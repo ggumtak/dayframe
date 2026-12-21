@@ -19,10 +19,42 @@ export const INSIGHT_KIND_LABEL: Record<InsightKind, string> = { insight: 'ê¹¨ë‹
 export function parseInsights(raw: string): Insight[] {
   const value: unknown = JSON.parse(raw);
   if (!Array.isArray(value)) return [];
-  return value.filter((item): item is Insight => !!item && typeof item === 'object'
+  const items = value.filter(isInsight);
+  // Unreleased builds stored the choice inline. Drop it in memory so the
+  // next ordinary edit cleans the disk without a migration write.
+  for (const item of items) {
+    if ('activeResolutionAt' in item) delete item.activeResolutionAt;
+  }
+  return items;
+}
+
+export function isInsight(item: unknown): item is Insight {
+  return !!item && typeof item === 'object'
     && typeof (item as Insight).id === 'string' && typeof (item as Insight).text === 'string'
     && typeof (item as Insight).createdAt === 'string'
-    && ((item as Insight).kind === 'insight' || (item as Insight).kind === 'resolve'));
+    && ((item as Insight).kind === 'insight' || (item as Insight).kind === 'resolve');
+}
+
+export const activeResolutionKey = 'dayframe-active-resolution-v1';
+export type ResolutionSelection = { id: string | null; at: string };
+
+export function parseSelection(value: unknown): ResolutionSelection | null {
+  if (!value || typeof value !== 'object' || !('id' in value) || !('at' in value)) return null;
+  const { id, at } = value;
+  if (id !== null && (typeof id !== 'string' || !id.trim())) return null;
+  if (typeof at !== 'string' || at.length !== 24 || !Number.isFinite(Date.parse(at)) || new Date(at).toISOString() !== at) return null;
+  return { id, at };
+}
+
+export function activeResolution(items: readonly Insight[], selection: ResolutionSelection | null): Insight | undefined {
+  if (!selection?.id) return undefined;
+  return items.find(item => item.id === selection.id && item.kind === 'resolve' && item.text.trim());
+}
+
+/** Reserve one of the assistant's ten slots even for an old unpinned resolution. */
+export function assistantInsights(items: readonly Insight[], active: Insight | undefined): Insight[] {
+  const sorted = sortInsights(items);
+  return active ? [active, ...sorted.filter(item => item !== active).slice(0, 9)] : sorted.slice(0, 10);
 }
 
 /** Pinned first, then newest first. */

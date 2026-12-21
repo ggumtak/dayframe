@@ -1993,6 +1993,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
     kind: idx % 2 === 0 ? 'insight' as const : 'commitment' as const,
     text: `깨달음 ${idx + 1}`,
     pinned: idx === 0,
+    activeResolution: idx === 1,
   }));
   const prompt = commandUser('습관 분석하고 쉬는 날 버전 만들어줘', nowContext(NOW, TZ), {
     listNames: [],
@@ -2035,6 +2036,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
   assert.match(prompt, /<rotations>\nid=rot-1 \| name=저녁 교차 학습 \| 일본어 25m · 독서 25m · 휴식 5m · 2사이클\n<\/rotations>/);
   assert.match(prompt, /<insights>\n\[insight,pinned\] 깨달음 1/);
   assert.ok(prompt.includes('깨달음 10'));
+  assert.match(prompt, /\[commitment,active_resolution=하루의 다짐\] 깨달음 2/);
   assert.ok(!prompt.includes('깨달음 11'), 'recentInsights must be capped at 10 items');
   assert.ok(COMMAND_SYSTEM.includes('알잘딱'), 'COMMAND_SYSTEM should document proactive optimization');
   for (const key of AI_SETTING_KEYS) {

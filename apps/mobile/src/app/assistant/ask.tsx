@@ -164,8 +164,8 @@ import { habitOrder } from '@/features/habits/habitOrder';
 import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
-import { sortInsights } from '@/features/insights/model';
-import { addInsight, insights, removeInsight } from '@/features/insights/store';
+import { activeResolution, assistantInsights } from '@/features/insights/model';
+import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
@@ -1168,7 +1168,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
     const modeLabel = action.diaryMode === 'replace' ? '덮어쓰기' : '이어 쓰기';
     return {
-      title: `${dateLabel} 생각일기`,
+      title: `${dateLabel} 관찰일기`,
       detail: [modeLabel, action.diaryContent].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
@@ -3751,6 +3751,7 @@ export default function AskAssistant() {
     const liveRotations = pomodoroRotations.get();
     const liveDayTypes = dayTypes.get();
     const liveInsights = insights.get();
+    const active = activeResolution(liveInsights, resolutionSelection.get());
     const liveHapticsEnabled = getPreference(HAPTICS_PREF_KEY) !== '0';
 
     const tagNamesByTask = new Map<string, string[]>();
@@ -3977,11 +3978,12 @@ export default function AskAssistant() {
       ai_auto_reset_days: liveChat.autoResetDays,
     };
 
-    const contextRecentInsights: CommandInsightInput[] = sortInsights(liveInsights)
-      .slice(0, 10)
+    const visibleInsights = assistantInsights(liveInsights, active);
+    const contextRecentInsights: CommandInsightInput[] = visibleInsights
       .map((item) => ({
         id: item.id,
         kind: item.kind === 'resolve' ? 'commitment' : 'insight',
+        activeResolution: item === active,
         text: item.text,
         pinned: item.pinned,
       }));
@@ -4019,7 +4021,7 @@ export default function AskAssistant() {
         mode: activeFocus.activeMode, minutes: activeFocus.effectiveMinutes, name: activeFocus.targetName,
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
-      insights: sortInsights(liveInsights).slice(0, 10),
+      insights: visibleInsights,
       diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
       mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
       shareWriting,
@@ -4412,7 +4414,7 @@ export default function AskAssistant() {
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보냅니다.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 생각일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 관찰일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

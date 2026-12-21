@@ -1,6 +1,12 @@
 // Local fake of just the compare-and-set record RPC. The harness blocks external requests.
 export const rpc = `(() => {
   const fetch = window.fetch.bind(window), rows = new Map();
+  window.previewRecord = key => rows.get(key);
+  window.previewRecordChange = (key, payload) => {
+    rows.set(key, { record_key: key, revision: (rows.get(key)?.revision ?? 0) + 1, payload });
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  };
   window.fetch = async (url, args) => {
     if (!String(url).endsWith('/rpc/dayframe_exchange_records')) return fetch(url, args);
     const {known, changes} = JSON.parse(args.body);

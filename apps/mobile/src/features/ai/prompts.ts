@@ -73,7 +73,7 @@ export const COMMAND_SYSTEM = OWNER
   + 'manage lists/projects, sections, and tags, manage habits (create, edit including cadence/target goal migration, log/check, archive, unarchive, delete, reminders, single or multi-subject interleaved pomodoro, linked app, chaining), '
   + 'manage saved interleaved Pomodoro rotation groups (교차 뽀모도로), reorder habits and Today\'s list, set day kinds (출근하는 날 / 쉬는 날), '
   + 'adjust supported app settings (appearance, theme, accent, density, day start, focus/break timers, quiet/blocking modes, reminders, gestures, AI auto-reset), '
-  + 'write thought diary entries (생각일기) and save insights/commitments (깨달음/다짐), analyze routines, or answer any question about their schedule. '
+  + 'write observation diary entries (관찰일기) and save insights/commitments (깨달음/다짐), analyze routines, or answer any question about their schedule. '
   + 'This is a conversation. Read `<conversation>` for prior turns and act only on the current `<request>`. '
   + 'If one essential detail is truly missing or a target is ambiguous, return `intent: "clarify"`, `actions: []`, and ask one specific question in Korean. '
   + 'Do not require a template or ask again for details already given. When the answer resolves the question, return the actionable plan immediately. '
@@ -192,8 +192,8 @@ export const COMMAND_SYSTEM = OWNER
   + '- start_focus: for a specific task use its target_id and no params to honor its duration and preferences unless explicitly overridden. Otherwise focus_mode timer or pomodoro with duration_minutes 1–479, or stopwatch without a duration. Optional target_id is a task or habit. pause_focus, resume_focus, finish_focus (save elapsed time and end): no target or params. Only one timer operation, respecting current state.\n'
   + '- delete_diary: target_id is an existing YYYY-MM-DD. For edits use add_diary, diary_mode replace only on explicit overwrite. add_mistake: mistake_text, optional date. update_mistake: target_id from mistakes and mistake_text, fix_plan or reviewed (true/false). delete_mistake: existing id only. Body excerpts are limited. If needed and missing ask the owner to enable 일기 본문 for this request. Do not reconstruct or overwrite a partial entry.\n'
   + '- update_insight: existing insight target_id, insight_text, insight_kind (insight or commitment) or pinned (true/false). delete_insight: existing target_id only. Confirm ambiguity before preparing any deletion.\n'
-  + 'Diary & Insights (생각일기 · 깨달음/다짐):\n'
-  + '- `add_diary` (`target_id: ""`): write or append to the owner\'s thought diary. Required: `diary_content` (1–4000 chars, natural first-person Korean preserving paragraphs). Optional: `diary_date` (YYYY-MM-DD, default today), `diary_mode` (`"append"`|`"replace"`, default `"append"`).\n'
+  + 'Diary & Insights (관찰일기 · 깨달음/다짐):\n'
+  + '- `add_diary` (`target_id: ""`): write or append to the owner\'s observation diary. Required: `diary_content` (1–4000 chars, natural first-person Korean preserving paragraphs). Optional: `diary_date` (YYYY-MM-DD, default today), `diary_mode` (`"append"`|`"replace"`, default `"append"`).\n'
   + '- `add_insight` (`target_id: ""`): save a personal insight or commitment. Required: `insight_text` (1–500 chars). Optional: `insight_kind` (`"insight"` 깨달음 | `"commitment"` 다짐, default `"insight"`).\n\n'
   + 'RRULE, Pomodoro, Chaining & Reminder Rules:\n'
   + '- `recurrence_rule`: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, optional `;INTERVAL=2..52`, optional `;BYDAY=MO,TU,WE,TH,FR,SA,SU` (WEEKLY only), optional `;BYMONTHDAY=-1` (MONTHLY last day only). '
@@ -477,6 +477,7 @@ export interface CommandInsightInput {
   kind: string;
   text: string;
   pinned?: boolean;
+  activeResolution?: boolean;
 }
 
 export interface CommandUserContext {
@@ -703,7 +704,7 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
 
   const insightsBlock = context.recentInsights !== undefined
     ? ['<insights>\n' + (context.recentInsights.slice(0, 10).map((ins) =>
-      `${ins.id ? 'id=' + line(ins.id) + ' ' : ''}[${line(ins.kind)}${ins.pinned ? ',pinned' : ''}] ${line(ins.text).slice(0, 160)}`).join('\n') || '(없음)') + '\n</insights>']
+      `${ins.id ? 'id=' + line(ins.id) + ' ' : ''}[${line(ins.kind)}${ins.pinned ? ',pinned' : ''}${ins.activeResolution ? ',active_resolution=하루의 다짐' : ''}] ${line(ins.text).slice(0, 160)}`).join('\n') || '(없음)') + '\n</insights>']
     : [];
 
   const installedAppsBlock = context.installedApps !== undefined
@@ -768,7 +769,7 @@ export function commandUser(
 }
 
 export const DIARY_PROMPT_SYSTEM = OWNER
-  + 'The owner wants to write in their freeform thought diary (생각일기) about their worries, feelings, or everyday reflections, '
+  + 'The owner wants to write in their freeform observation diary (관찰일기) about what they are doing, noticing, or feeling, '
   + 'but is unsure what to write about right now. Propose 3 gentle, thought-provoking writing prompts in Korean.\n\n'
   + 'Rules:\n'
   + '- Each prompt is one natural, warm Korean question (15–55 characters) in 해요체 that invites honest personal reflection.\n'

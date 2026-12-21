@@ -10,6 +10,7 @@ import { appInfo } from '@/features/diagnostics/appInfo';
 import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
 import { exportPages, importPage } from '@/features/growth/state';
+import { activeResolutionKey } from '@/features/insights/model';
 import { exportPlanningDrafts, importPlanningDrafts } from '@/features/planning/draft';
 import { exportPlanningExtras, importPlanningExtras, isPlanningDraftKey, isPlanningExtraKey } from '@/features/planning/extras';
 import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
@@ -24,7 +25,7 @@ import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
   accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
-  restoreRecord,
+  recordStorage, restoreRecord,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
@@ -67,8 +68,9 @@ async function serverData(owner: string): Promise<BackupServerData> {
 
 async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
-  const keys = (await recordDisk.getAllKeys()).filter(isDeviceStoreKey);
+  const keys = (await recordDisk.getAllKeys()).filter(key => key !== activeResolutionKey && isDeviceStoreKey(key));
   const pairs = await recordDisk.multiGet(keys, true);
+  pairs.push([activeResolutionKey, await recordStorage.getItem(activeResolutionKey)]);
   const pair = await accessWorkoutPair(owner);
   const workouts = exportWorkouts(pair.workouts);
   const programs = exportPrograms(pair.programs);
@@ -131,7 +133,7 @@ export async function pickBackup(owner: string) {
   const summary = [
     `DayFrame v${file.version} · ${when}${file.partial ? ' · 일부' : ''}`,
     `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
-    `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
+    `관찰일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
     ...(Object.keys(file.device).some(key => isWorkoutKey(key) || isProgramBackupKey(key)) ? ['운동 기록 포함'] : []),
     ...(plan.changes ? [stepCopy.included] : []),

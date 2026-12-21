@@ -1,3 +1,4 @@
+import { activeResolutionKey } from "../../../packages/shared/insights.ts";
 import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, projectSteps, readSteps,
   type StepAction, stepDate, stepId, stepTitle } from "../../../packages/shared/habitSteps.ts";
 import { areas, type Area, memoChange, personalKey, personalValue, RecordError } from "../../../packages/shared/personalRecords.ts";
@@ -669,8 +670,12 @@ export const tools: Tool[] = [
         || ("date" in args && typeof args.date !== "string")) throw new ToolFailure("Invalid area or date");
       const area = args.area as Area, date = args.date as string | undefined;
       const key = personalKey(area, date);
-      const row = await api.records(db => record(db, key));
-      return { area, date, revision: row?.revision ?? 0, value: personalValue(area, date, row?.payload) };
+      return api.records(async db => {
+        const [row, selection] = await Promise.all([
+          record(db, key), area === "insights" ? record(db, activeResolutionKey) : undefined,
+        ]);
+        return { area, date, revision: row?.revision ?? 0, value: personalValue(area, date, row?.payload, selection?.payload) };
+      });
     },
   },
   {
