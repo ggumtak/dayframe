@@ -1,5 +1,6 @@
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
+import { warnLocalWrite } from '@/lib/toast';
 
 import {
   activeResolution, activeResolutionKey, type Insight, type InsightKind, MAX_INSIGHT_CHARS,
@@ -11,7 +12,7 @@ export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
 /** 깨달음과 다짐. Kept on the phone and synced with the account like the diary. */
 export const insights = createLocalStore<Insight[]>({
-  key: INSIGHTS_KEY, initial: [], accountScoped: true, parse: parseInsights,
+  key: INSIGHTS_KEY, initial: [], accountScoped: true, parse: parseInsights, onError: warnLocalWrite,
   // Something written before the stored list finished loading is kept beside it, not over it.
   mergeOnHydrate: (stored, current) => [...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))],
 });
@@ -41,7 +42,7 @@ export function restoreInsight(item: Insight): void {
 }
 
 export const resolutionSelection = createLocalStore<ResolutionSelection | null>({
-  key: activeResolutionKey, initial: null, accountScoped: true, parse: raw => parseSelection(JSON.parse(raw)),
+  key: activeResolutionKey, initial: null, accountScoped: true, parse: raw => parseSelection(JSON.parse(raw)), onError: warnLocalWrite,
 });
 
 /** Marker actions never write the list, including when a sheet has a dirty draft. */
