@@ -166,3 +166,17 @@ export function registerToastHost(id: number): () => void {
     emit({ ...snapshot, hostId: topHost() });
   };
 }
+
+/** The query cache's own warning when the device could not save (data/client.ts). */
+const DISK_WRITE_FAILED = '기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.';
+let lastDiskWarning = Number.NEGATIVE_INFINITY;
+
+/**
+ * `onError` for a local store whose failed save must not go unnoticed (diary, mistake notes, weekly memo,
+ * insights). Writes only, at most one toast every 10 s, so a full disk doesn't flash on every keystroke.
+ */
+export function warnLocalWrite(operation: 'read' | 'write', now = Date.now()): void {
+  if (operation !== 'write' || now - lastDiskWarning < 10_000) return;
+  lastDiskWarning = now;
+  showToast(DISK_WRITE_FAILED, { tone: 'error' });
+}

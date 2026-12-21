@@ -1,6 +1,7 @@
 import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, weeklyMemoKey } from '@/features/sync/records';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
+import { warnLocalWrite } from '@/lib/toast';
 
 import {
   addMistakeEntry,
@@ -40,6 +41,7 @@ const diaryStore = createLocalStore<DiaryMap>({
   serialize: serializeDiaryMap,
   mergeOnHydrate: mergeDiaryMaps,
   accountScoped: true,
+  onError: warnLocalWrite,
 });
 
 // Old builds still own this string. Expose only readers to the weekly editor.
@@ -66,6 +68,7 @@ export const weeklyMemos = createLocalStore<WeeklyMemos>({
   parse: parseWeeklyMemos,
   mergeOnHydrate: hydrateWeeklyMemos,
   accountScoped: true,
+  onError: warnLocalWrite,
 });
 
 export function getWeeklyMemo(week: string): string {
@@ -82,6 +85,7 @@ const mistakeStore = createLocalStore<MistakeStoreState>({
   parse: parseMistakeStoreState,
   mergeOnHydrate: mergeMistakeStates,
   accountScoped: true,
+  onError: warnLocalWrite,
 });
 
 /** Triggers AsyncStorage hydration early during app startup so saved diaries are warm before the tab opens. */

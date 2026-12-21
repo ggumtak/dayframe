@@ -50,6 +50,7 @@ const TAB_STATUS_BANNER_HEIGHT = 24;
 const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
 const getOnlineSnapshot = () => onlineManager.isOnline();
 const getOnlineServerSnapshot = () => true;
+// Also after a failed restore: writes queued since then must still be sent.
 const handlePersistSuccess = () => {
   void resumeWrites();
 };
@@ -253,7 +254,7 @@ export default function RootLayout() {
             <ThemeProvider>
               <PersistQueryClientProvider
                 client={queryClient} persistOptions={persistOptions}
-                onSuccess={handlePersistSuccess}>
+                onSuccess={handlePersistSuccess} onError={handlePersistSuccess}>
                 <SessionProvider>
                   <App />
                 </SessionProvider>

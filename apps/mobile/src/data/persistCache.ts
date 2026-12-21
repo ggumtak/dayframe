@@ -30,6 +30,7 @@ function taskEdits(previous: Query, current: Query): Query | undefined {
 // A crash, missing base or rollback to a v1-only reader can at worst lose refetchable reads.
 export function createCacheStorage(disk: Disk, key: string, newStamp: () => string, threshold = 128 * 1024) {
   const readsKey = key + '/reads';
+  const corruptKey = key + '/corrupt';
   let base: Base | undefined;
   let hasReads = false;
   let lastPending = 0;
@@ -96,10 +97,28 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
     } : undefined;
   }
 
+  // TanStack deletes the row when a restore throws, and with it every write queued offline.
+  // Never throw: a failed read is retried once, and a row that can't be read is copied aside first.
   async function restoreClient() {
-    const raw = await disk.getItem(key);
+    let raw: string | null;
+    try { raw = await disk.getItem(key); } catch {
+      try { raw = await disk.getItem(key); } catch { return undefined; }
+    }
     if (!raw) return;
+    try {
+      return await readClient(raw);
+    } catch {
+      console.warn('[persistCache] Unreadable cache row; kept a copy and starting empty.');
+      await disk.setItem(corruptKey, raw).catch(() => {});
+      return undefined;
+    }
+  }
+
+  async function readClient(raw: string) {
     const client = JSON.parse(raw) as Snapshot;
+    if (!Array.isArray(client?.clientState?.queries) || !Array.isArray(client.clientState.mutations)) {
+      throw new Error('Malformed cache row');
+    }
     const { reuse } = client;
     if (reuse) {
       hasReads = true;
