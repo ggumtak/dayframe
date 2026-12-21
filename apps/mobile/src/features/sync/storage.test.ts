@@ -1247,3 +1247,32 @@ test('step write failure publishes no phantom rows and re-reads an ambiguous com
     assert.equal(calls, 0);
   } finally { hooks.deregister(); }
 });
+
+test('invalid pending catalog stays quarantined across exchanges while independent pages still send', async () => {
+  const hooks = memoryDevices();
+  try {
+    const store = await loadStorage('device=bad-step-text');
+    const owner = 'owner', habit = crypto.randomUUID(), step = crypto.randomUUID(), date = '2026-12-21';
+    const key = stepPrefix(owner) + catalogKey;
+    const bad = JSON.stringify({ version: 1, revision: 0, pending: { v: 1, ops: {
+      [crypto.randomUUID()]: { kind: 'add', step, habit, title: 'x\ud800', name: 'A', counter: 1, date },
+    } } });
+    await store.recordStorage.setItem(key, bad);
+    await store.bindRecords(owner, owner);
+    await store.accessSteps(owner);
+    assert.ok(store.stepProtection(owner)?.has(catalogKey));
+    const other = stepChecks(date);
+    const pending = { v: 1 as const, ops: { [crypto.randomUUID()]: {
+      kind: 'set' as const, step, checked: true, habit, date, counter: 1,
+    } } };
+    await store.accessSteps(owner, book => new Map(book).set(other, { revision: 0, pending }));
+    for (let i = 0; i < 2; i++) {
+      await store.exchangeRecords(owner, async (_, changes) => {
+        assert.ok(changes.some(c => c.key === other));
+        assert.ok(!changes.some(c => c.key === catalogKey));
+        return [{ record_key: catalogKey, revision: 2, payload: { v: 1, ops: {} } }];
+      });
+    }
+    assert.equal(await store.recordStorage.getItem(key), bad);
+  } finally { hooks.deregister(); }
+});

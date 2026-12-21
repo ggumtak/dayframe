@@ -1,3 +1,4 @@
+export const maxStepPageLength = 4_000_000;
 export const catalogKey = 'dayframe-habit-steps-v1';
 const dayPrefix = 'dayframe-habit-step-checks-v1/';
 export const checksKey = (date: string) => dayPrefix + date;
@@ -7,7 +8,10 @@ export const stepId = (value: unknown): value is string => typeof value === 'str
 export const stepDate = (value: unknown): value is string => typeof value === 'string'
   && /^\d{4}-\d\d-\d\d$/.test(value) && Number.isFinite(Date.parse(value))
   && new Date(value).toISOString().slice(0, 10) === value;
-export const stepTitle = (value: unknown): value is string => typeof value === 'string'
+// PostgreSQL JSONB rejects NUL and isolated UTF-16 surrogates, including in saved parent names.
+const storedText = (value: unknown): value is string => typeof value === 'string'
+  && !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value);
+export const stepTitle = (value: unknown): value is string => storedText(value)
   && value.length > 0 && value.length <= 120 && value === value.trim() && !/[\u0000-\u001f\u2028\u2029]/.test(value);
 
 export type StepAction =
@@ -96,7 +100,7 @@ export function stepIndex(page: StepPage): Index {
 export function readSteps(key: string, raw: unknown): StepPage {
   requireValid(key === catalogKey || (key.startsWith(dayPrefix) && stepDate(key.slice(dayPrefix.length))));
   requireValid(object(raw) && raw.v === 1 && object(raw.ops) && Object.keys(raw).length === 2
-    && JSON.stringify(raw).length <= 4_000_000);
+    && JSON.stringify(raw).length <= maxStepPageLength);
   for (const [id, e] of Object.entries(raw.ops)) {
     requireValid(stepId(id) && object(e) && stepId(e.habit) && stepDate(e.date)
       && typeof e.counter === 'number' && Number.isSafeInteger(e.counter) && e.counter > 0);
@@ -108,7 +112,7 @@ export function readSteps(key: string, raw: unknown): StepPage {
     else {
       requireValid(stepId(e.step));
       switch (e.kind) {
-        case 'add': requireValid(n === 7 && stepTitle(e.title) && typeof e.name === 'string' && !!e.name.trim()); break;
+        case 'add': requireValid(n === 7 && stepTitle(e.title) && storedText(e.name) && !!e.name.trim()); break;
         case 'rename': requireValid(n === 6 && stepTitle(e.title)); break;
         case 'delete': requireValid(n === 5); break;
         case 'move': requireValid(n === 6 && (e.after === null || stepId(e.after)) && e.after !== e.step); break;

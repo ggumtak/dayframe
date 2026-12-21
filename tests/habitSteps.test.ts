@@ -80,3 +80,15 @@ test('link connects all dates including late offline edits. Foreign steps and in
   }
   assert.throws(() => readSteps(catalogKey, { v: 2, ops: {} }));
 });
+
+test('every free text field is JSONB-safe on input and decode, including hidden parent names', () => {
+  for (const invalid of ['x\0', '\ud800x', 'x\udfff']) {
+    assert.throws(() => edit(one, { kind: 'rename', step: a, title: invalid }, 90));
+    for (const field of ['title', 'name']) {
+      const add = { kind: 'add' as const, name: 'A', title: 'B', step: b, [field]: invalid };
+      assert.throws(() => edit(one, add, 91));
+      assert.throws(() => readSteps(catalogKey, { v: 1, ops: { [id(91)]: { ...add, habit: h, date, counter: 1 } } }));
+    }
+  }
+  assert.doesNotThrow(() => edit(one, { kind: 'add', name: '🌅', title: '✅🍎', step: b }, 91));
+});
