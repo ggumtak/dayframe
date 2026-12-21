@@ -18,6 +18,7 @@ import { openDrawer } from '@/features/drawer/store';
 import { useKeyHandler } from '@/features/keyboard/manager';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { KEY_PRIORITY } from '@/features/keyboard/types';
+import { SheetLayerContext } from '@/features/keyboard/useSubmitShortcut';
 import { haptic } from '@/lib/haptics';
 import { useLayout, useTopChromeHandlesSafeArea } from '@/lib/layoutContext';
 import {
@@ -697,7 +698,7 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
                 sheetMotion,
               ]}>
               <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.control}>
-                {children}
+                <SheetLayerContext.Provider value>{children}</SheetLayerContext.Provider>
               </FrozenSheetContent>
             </Animated.View>
           </KeyboardAvoidingView>

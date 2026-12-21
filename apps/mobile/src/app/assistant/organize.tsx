@@ -15,6 +15,7 @@ import { ORGANIZE_SYSTEM, organizeUser } from '@/features/ai/prompts';
 import { type OrganizedTask, organizeSchema } from '@/features/ai/schemas';
 import { nowContext, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { finishOrganizedDraft, organizedDraftNotes } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -105,6 +106,7 @@ function EditSheetForm({ draft, lists, now, onClose, onSave }: {
     });
     onClose();
   };
+  useSubmitShortcut(save, { canSubmit: !!title.trim() && !timeBad });
 
   return (
     <>
@@ -317,6 +319,10 @@ export default function Organize() {
   };
 
   const preview = state.status === 'done' && drafts;
+  useSubmitShortcut(organize, {
+    canSubmit: !!memo.trim(),
+    enabled: state.status !== 'loading' && state.status !== 'error' && !preview,
+  });
 
   const footer = state.status === 'loading' || state.status === 'error' ? undefined : preview ? (
     <View style={{ flexDirection: 'row', gap: space.sm }}>

@@ -26,7 +26,7 @@ import { AiScreen } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { useAiChannelStatus } from '@/features/ai/useAiRequest';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { haptic } from '@/lib/haptics';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -89,6 +89,7 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
     hubSubmitSeq += 1;
     router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
   }, [prompt, busy]);
+  useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() });
 
   const [label, example] = contextExample(source);
   return (

@@ -8,6 +8,7 @@ import { claimedAccountId, flushPersistedClient, queryClient } from '@/data/clie
 import { keys } from '@/data/keys';
 import { FOCUS_LIMITS } from '@/features/focus/model';
 import { useFocusStatus } from '@/features/focus/runtime';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { accessGrowth } from '@/features/sync/storage';
 import { uuid } from '@/lib/ids';
 import type { Habit, Task } from '@/lib/shared';
@@ -107,6 +108,7 @@ export function SessionEditor({ owner, practice, today, close, initial, copies }
       } });
     });
   }
+  useSubmitShortcut(save, { canSubmit: valid && !saving });
 
   return (
     <View style={styles.stack}>
