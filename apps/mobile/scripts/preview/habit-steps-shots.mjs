@@ -1,0 +1,133 @@
+import { saveKey } from './ai-shots.mjs';
+import { Temporal } from '@js-temporal/polyfill';
+import { appendStep, catalogKey, checksKey, emptySteps } from '../../../../packages/shared/habitSteps.ts';
+import { ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
+
+const today = Temporal.Now.plainDateISO(TIME_ZONE).toString();
+const prefix = 'local/habit-steps-v1/' + USER_ID + '/';
+const uid = i => '00000000-0000-4000-8030-' + String(i).padStart(12, '0');
+const name = '물 8잔 마시기';
+const titles = ['물병 씻기', '물 채우기', '아침에 한 잔', '외출 전 한 잔', '점심 준비', '점심에 한 잔', '오후 간식', '산책 후 한 잔', '저녁 준비', '저녁에 한 잔', '물병 비우기'];
+const saved = base => JSON.stringify({ version: 1, revision: 1, base });
+function storage(position, count, done) {
+  let catalog = emptySteps, day = emptySteps;
+  for (let i = 0; i < count; ++i) {
+    const step = uid(i);
+    catalog = appendStep(catalog, day, ids.detailHabit, today, { kind: 'add', name, title: titles[i], step }, uid(i + 20)).page;
+    if (i < done) day = appendStep(catalog, day, ids.detailHabit, today, { kind: 'set', step, checked: true }, uid(i + 40)).page;
+  }
+  return { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
+    'dayframe-personal-prefs-v1': JSON.stringify({ todayHabitsPosition: position }),
+    [prefix + catalogKey]: saved(catalog), [prefix + checksKey(today)]: saved(day) };
+}
+const tap = label => ({ click: { label } });
+const center = label => ({ measure: async page => {
+  await page.getByLabel(label, { exact: true }).first().evaluate(el => el.scrollIntoView({ block: 'center' }));
+} });
+const fold = name + ' 하위 목록 펼치기';
+function shot(key, path, steps = [], count = 11, done = 1, position = 'list', width = 360, large = false) {
+  return { name: 'steps-' + key, path, deviceScaleFactor: 1, viewport: { width, height: 800 }, storage: storage(position, count, done),
+    initScript: [rpc, releases, large ? largeText : ''].join('\n'), steps };
+}
+function instrument() {
+  let previous = new Map();
+  window.rowRenders = 0;
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true, inject: () => 1, onCommitFiberUnmount() {},
+    onCommitFiberRoot(_i, root) {
+      const next = new Map();
+      function visit(fiber) {
+        for (let f = fiber; f; f = f.sibling) {
+          const p = f.memoizedProps;
+          if (typeof f.type === 'function' && p?.variant === 'today' && p.task && p.onComplete && 'inlineSubtask' in p) {
+            const id = p.task.id;
+            const prev = previous.get(id);
+            if (!prev || (prev !== f && (f.flags & 1))) window.rowRenders++;
+            next.set(id, f);
+          }
+          if (f.child) visit(f.child);
+        }
+      }
+      visit(root.current);
+      if (next.size) previous = next;
+    },
+  };
+}
+const perf = shot('renders', '/', [center(fold), { measure: async page => {
+  const before = await page.evaluate(() => window.rowRenders);
+  if (before < 100) throw Error('Missing task rows ' + before);
+  await page.getByLabel(today + ' ' + name + ' · 물 채우기', { exact: true }).first().click();
+  await page.waitForTimeout(1200);
+  const after = await page.evaluate(() => window.rowRenders);
+  console.log('Task rows committed on tick and acknowledgement', after - before);
+  if (before !== after) throw Error('Unrelated Today rows committed');
+} }], 3);
+perf.initScript += ';(' + instrument.toString() + ')();';
+perf.prepare = db => {
+  const seed = db.tasks[3];
+  db.tasks = Array.from({ length: 100 }, (_, i) => ({ ...seed, id: uid(100 + i), position: i, title: '작업 ' + i }));
+  db.focusSessions = [];
+};
+const auto = shot('auto', '/habits', [
+  tap(today + ' ' + name + ' · 물 채우기'),
+  { expectText: '실행 취소' }, { snap: 'undo' },
+  tap(fold), tap(today + ' ' + name + ' · 물 채우기'),
+  { measure: async page => {
+    const writes = await page.evaluate(() => window.stepLogs);
+    if (writes.length !== 1 || writes[0].count !== 1 || writes[0].status !== 'completed') throw Error(JSON.stringify(writes));
+  } },
+], 2);
+auto.prepare = db => {
+  db.habits[0].target_count = 1;
+  db.habitLogs = db.habitLogs.filter(row => row.habit_id !== ids.detailHabit || row.log_date !== today);
+};
+auto.initScript += `;(() => {
+  window.stepLogs = [];
+  const prior = window.fetch;
+  window.fetch = (url, args) => {
+    if (String(url).includes('/habits/${ids.detailHabit}/logs/') && args?.method === 'PUT') window.stepLogs.push(JSON.parse(args.body));
+    return prior(url, args);
+  };
+})();`;
+const grouped = shot('grouped', '/', [center(fold)], 4);
+grouped.storage['dayframe-today-group'] = 'priority';
+grouped.storage['dayframe-habit-meta-v1'] = JSON.stringify({ [ids.detailHabit]: { priority: 2 } });
+const chain = shot('chain', '/habits', [center(fold)], 3);
+chain.storage['dayframe-habit-meta-v1'] = JSON.stringify({ [ids.detailHabit]: { after: ids.detailHabit.slice(0, -1) + '2' } });
+const runner = shot('runner', '/habits?remaining=1', [{ measure: async page => {
+  await page.getByLabel(/^남은 습관 .*차례로 시작$/).first().click({ timeout: 5000 });
+  await page.waitForTimeout(550);
+  await page.getByLabel(fold, { exact: true }).last().waitFor({ timeout: 3000 });
+} }], 3);
+runner.prepare = db => { db.habits = [db.habits[0]]; };
+const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async page => {
+  const check = page.getByLabel(today + ' ' + name + ' · 물 채우기', { exact: true });
+  if (!await check.isDisabled()) throw Error('Archived step is writable');
+} }], 3);
+archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); };
+export default [
+  grouped, archived, chain, runner,
+  auto,
+  shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 단계 추가해 줘' } },
+    tap('자유 부탁'), { wait: 600 }, { expectText: '단계 추가' }, { snap: 'proposal' },
+    tap('선택한 1개 적용'), { expectText: '실행 취소' }, { snap: 'applied' }, { click: { text: '실행 취소' } },
+    { measure: async page => {
+      const ops = await page.evaluate(key => {
+        const row = JSON.parse(localStorage.getItem(key));
+        return Object.values((row.pending ?? row.base).ops);
+      }, prefix + catalogKey);
+      const added = ops.find(op => op.title === '물통 정리');
+      if (!added || !ops.some(op => op.kind === 'delete' && op.step === added.step)) throw Error('Undo failed');
+    } }], 3),
+  perf,
+  shot('remaining', '/habits?remaining=1', [center(fold)], 3),
+  shot('partial', '/habits', [center(fold)]),
+  shot('empty', '/habits', [tap(name + ' 단계 추가'), { fill: { label: '단계 이름', value: '물병 씻기' } }], 0, 0),
+  shot('many', '/habits', [tap(fold), center(name + ' 하위 목록 접기')], 11, 1, 'list', 412),
+  shot('settled', '/habits', [tap(today + ' ' + name + ' · 물 채우기'), center(fold), { snap: 'done' }, tap(fold)], 2),
+  shot('delete', '/habit/' + ids.detailHabit, [tap('물 채우기 메뉴'), { click: { text: '단계 삭제' } }], 3),
+  shot('detail', '/habit/' + ids.detailHabit, [], 3),
+  shot('large', '/habits', [center(fold)], 3, 1, 'list', 320, true),
+  ...['list', 'top', 'bottom'].map(pos => shot(pos, '/', [center(fold)], 4, 1, pos)),
+];
