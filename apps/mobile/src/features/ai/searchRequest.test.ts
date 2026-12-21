@@ -71,7 +71,11 @@ test('pause_turn is continued at most twice, then whatever arrived is returned',
   const { calls, client: api } = client([message([use], 'pause_turn'), message([result], 'pause_turn'), message([answer], 'pause_turn')]);
   const reply = await runSearchRequest(api, { system: 'S', user: 'U' });
   assert.equal(calls.length, MAX_CONTINUATIONS + 1);
-  assert.deepEqual(calls[2].body.messages, [{ role: 'user', content: 'U' }, { role: 'assistant', content: [use, result] }]);
+  assert.deepEqual(calls[1].body.messages, [{ role: 'user', content: 'U' }, { role: 'assistant', content: [use] }]);
+  // Each paused response is echoed once, in order, as its own assistant message (never merged).
+  assert.deepEqual(calls[2].body.messages, [
+    { role: 'user', content: 'U' }, { role: 'assistant', content: [use] }, { role: 'assistant', content: [result] },
+  ]);
   assert.deepEqual(reply.blocks, [use, result, answer]);
 });
 

@@ -116,6 +116,10 @@ test('a page count without a matching citation from this response is dropped, th
     ['zero', onePages('0', [cite(KYOBO, '0쪽')])],
     ['too large', onePages('1000000', [cite(KYOBO, '1000000쪽')])],
     ['over the limit', onePages(String(READING_LIMITS.pages + 1), [cite(KYOBO, (READING_LIMITS.pages + 1) + '쪽')])],
+    ['points', onePages('1350', [cite(KYOBO, '정가 15,000원 | 적립 1,350P')])],
+    ['bare p', onePages('1024', [cite(KYOBO, '1,024p')])],
+    ['range end', onePages('352', [cite(KYOBO, '본문 12~352쪽')])],
+    ['spaced range end', onePages('352', [cite(KYOBO, '수록 12 – 352 쪽')])],
   ];
   for (const [name, blocks] of variants) {
     const [item] = ok(parseBookSearch(blocks));
@@ -124,7 +128,7 @@ test('a page count without a matching citation from this response is dropped, th
     assert.equal(item.sourceUrl, KYOBO, name);
   }
   // The same shapes with a proper citation keep the number.
-  for (const [line, cited] of [['352', '쪽수 : 352'], ['352쪽', '352 페이지'], ['1,024', '1,024p'], ['352', '352 pages']]) {
+  for (const [line, cited] of [['352', '쪽수 : 352'], ['352쪽', '352 페이지'], ['1,024', '1,024쪽'], ['352', '352 pages']]) {
     const [item] = ok(parseBookSearch(onePages(line, [cite(KYOBO, cited)])));
     assert.equal(item.totalPages, Number(line.replace(/\D/g, '')), line + ' / ' + cited);
   }
@@ -132,7 +136,12 @@ test('a page count without a matching citation from this response is dropped, th
 
 test('page-count wording in cited text', () => {
   assert.ok(statesPages('쪽수 216쪽', 216));
-  assert.ok(statesPages('216p', 216));
+  assert.ok(!statesPages('216p', 216));
+  assert.ok(!statesPages('적립 216P', 216));
+  assert.ok(!statesPages('12~216쪽', 216));
+  assert.ok(!statesPages('12-216 페이지', 216));
+  assert.ok(statesPages('216쪽', 216));
+  assert.ok(statesPages('| 216쪽 |', 216));
   assert.ok(statesPages('(216 페이지)', 216));
   assert.ok(statesPages('쪽수: 1,216', 1216));
   assert.ok(!statesPages('1216쪽', 216));
@@ -225,7 +234,7 @@ test('line parser: split values, whole cited lines, CRLF, notes and text around 
   assert.equal(first.title, '가');
 });
 
-test('the session cache answers a repeat without a request; errors are not cached', async () => {
+test('the session cache answers a repeat without a request; errors, none and unproven results are not cached', async () => {
   clearBookSearchCache();
   let calls = 0;
   const send: SendSearch = async () => {
@@ -248,5 +257,16 @@ test('the session cache answers a repeat without a request; errors are not cache
   await searchBooks({ title: '혼잡', author: '' }, failing);
   await searchBooks({ title: '혼잡', author: '' }, failing);
   assert.equal(failures, 2);
+  let weak = 0;
+  const none: SendSearch = async () => { weak++; return { blocks: [query(), results([KYOBO]), text('NONE')], usage }; };
+  assert.equal((await searchBooks({ title: '없는 책', author: '' }, none)).status, 'none');
+  assert.equal((await searchBooks({ title: '없는 책', author: '' }, none)).status, 'none');
+  assert.equal(weak, 2);
+  const unproven: SendSearch = async () => { weak++; return { blocks: onePages('352', null), usage }; };
+  const once = await searchBooks({ title: '쪽수 없는 책', author: '' }, unproven);
+  const twice = await searchBooks({ title: '쪽수 없는 책', author: '' }, unproven);
+  assert.equal(once.status === 'ok' && once.candidates[0].totalPages, null);
+  assert.equal(twice.status === 'ok' && twice.cached, undefined);
+  assert.equal(weak, 4);
   clearBookSearchCache();
 });

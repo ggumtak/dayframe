@@ -72,6 +72,10 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
   const [author, setAuthor] = useState(original?.author ?? '');
   const [publisher, setPublisher] = useState(original?.publisher ?? '');
   const [isbn, setIsbn] = useState(original?.isbn13 ?? '');
+  // Only an ISBN she typed in this editor routes 책 찾기 to the free ISBN lookup. A saved or picked ISBN
+  // (hidden under 판본과 시작 정보) never takes the button away from the AI search.
+  const [isbnTyped, setIsbnTyped] = useState(false);
+  const byIsbn = isbnTyped && !!isbn.trim();
   const [pages, setPages] = useState(original?.totalPages?.toString() ?? '');
   const [sourceId, setSourceId] = useState(original?.sourceId ?? null);
   const [initial, setInitial] = useState(book?.start.head.value.initialPage.toString() ?? '');
@@ -157,8 +161,8 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
 
   function find() {
     if (looking) return;
-    if (isbn.trim()) void lookup(catalog.isbn(isbn), choice => ({ choices: [choice] }));
-    else void findBooks(title, author);
+    if (byIsbn) void lookup(catalog.isbn(isbn), choice => ({ choices: [choice] }));
+    else if (title.trim()) void findBooks(title, author);
   }
   const list = (work: CatalogMatch, offset = 0) => lookup(catalog.editions(work.workId, offset),
     ({ choices, nextOffset }) => ({ work, choices, next: nextOffset }));
@@ -168,6 +172,7 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     setAuthor(edition.author ?? search.work?.author ?? author);
     setPublisher(edition.publisher ?? '');
     setIsbn(edition.isbn13 ?? '');
+    setIsbnTyped(false);
     setPages(edition.totalPages?.toString() ?? '');
     setSourceId(edition.sourceId);
     setFound(null);
@@ -179,6 +184,7 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     setAuthor(item.author ?? author);
     setPublisher(item.publisher ?? publisher);
     setIsbn(item.isbn13 ?? '');
+    setIsbnTyped(false);
     if (!keepPages) setPages(item.totalPages?.toString() ?? '');
     setSourceId(null);
     resetSearch();
@@ -237,11 +243,11 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     }} />
     <Field titled label={c.author} value={author} placeholder={c.optional} maxLength={READING_LIMITS.author}
       onChangeText={v => { setAuthor(v); resetSearch(); }} />
-    <Button kind="secondary" icon="search" label={c.findBook} loading={!!looking} disabled={!title.trim() && !isbn.trim()} onPress={find} />
+    <Button kind="secondary" icon="search" label={c.findBook} loading={!!looking} disabled={!title.trim() && !byIsbn} onPress={find} />
     {looking ? <View style={s.between}>
       <Txt variant="small" tone="muted" style={s.flex}>{looking === 'ai' ? c.findBusy : c.lookupBusy}</Txt>
       <Button kind="ghost" label={c.cancel} onPress={resetSearch} />
-    </View> : !isbn.trim() && !search.books ? <Txt variant="small" tone="muted">{c.findCost}</Txt> : null}
+    </View> : !byIsbn && !search.books ? <Txt variant="small" tone="muted">{c.findCost}</Txt> : null}
     <Notice text={search.message} />
     {search.retry || search.settings ? <View style={s.wrap}>
       {search.retry ? <Button kind="ghost" icon="refresh-cw" label={c.retry} onPress={find} /> : null}
@@ -280,7 +286,7 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     <Action label={c.extraFields} open={extra} onPress={() => expand(!extra)} />
     {extra ? <>
       <Field titled label="ISBN" value={isbn} placeholder={c.optional} autoCapitalize="characters" maxLength={24}
-        onChangeText={v => { setIsbn(v); setSourceId(null); resetSearch(); }} />
+        onChangeText={v => { setIsbn(v); setIsbnTyped(true); setSourceId(null); resetSearch(); }} />
       <Field titled label={c.publisher} placeholder={c.optional} value={publisher} maxLength={READING_LIMITS.publisher}
         onChangeText={setPublisher} />
       <Field titled label={c.initial} placeholder="0" value={initial} keyboardType="number-pad" maxLength={6} onChangeText={setInitial} />

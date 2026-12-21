@@ -175,7 +175,7 @@ export async function runAiSearch({ system, user, signal }: {
   }
 }
 
-export type CheckResult ={ ok: true; model: AiModelId } | { ok: false; kind: AiErrorKind; detail: string | null };
+export type CheckResult = { ok: true; model: AiModelId } | { ok: false; kind: AiErrorKind; detail: string | null };
 
 /**
  * The "연결 확인" request: one tiny message to the chosen model, which proves the key is accepted, the

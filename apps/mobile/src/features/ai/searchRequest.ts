@@ -81,17 +81,17 @@ export async function runSearchRequest(client: AnthropicClient, { system, user, 
   system: string; user: string; signal?: AbortSignal;
 }): Promise<SearchReply> {
   const blocks: BetaContentBlock[] = [];
+  // As documented: every paused response stays in `messages`, in order, one assistant message each, unchanged.
+  const messages: BetaMessageParam[] = [{ role: 'user', content: user }];
   let usage: AiUsage = { input: 0, output: 0 };
   try {
     for (let turn = 0; ; turn++) {
       if (signal?.aborted) throw new AiError('cancelled');
-      const messages: BetaMessageParam[] = [{ role: 'user', content: user }];
-      // Consecutive turns of one answer go back as a single assistant message, unchanged.
-      if (blocks.length) messages.push({ role: 'assistant', content: blocks as unknown as BetaContentBlockParam[] });
-      const response = await client.beta.messages.create(searchBody(system, messages),
+      const response = await client.beta.messages.create(searchBody(system, [...messages]),
         { signal, timeout: SEARCH_TIMEOUT_MS, maxRetries: 0 });
       const content = Array.isArray(response.content) ? response.content : [];
       blocks.push(...content);
+      messages.push({ role: 'assistant', content: content as unknown as BetaContentBlockParam[] });
       if (response.usage) usage = addUsage(usage, usageOf(response.usage));
       if (response.stop_reason === 'pause_turn' && turn < MAX_CONTINUATIONS && content.length) continue;
       if (response.stop_reason === 'refusal') {

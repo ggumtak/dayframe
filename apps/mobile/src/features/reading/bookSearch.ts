@@ -54,7 +54,7 @@ export type BookCandidate = {
 };
 export type BookSearchResult =
   | { status: 'ok'; candidates: BookCandidate[]; usage: AiUsage; cached?: boolean }
-  | { status: 'none'; usage: AiUsage; cached?: boolean }
+  | { status: 'none'; usage: AiUsage }
   | { status: 'error'; kind: AiErrorKind; detail: string | null };
 export type ParsedSearch =
   | { status: 'ok'; candidates: BookCandidate[] }
@@ -139,10 +139,14 @@ function pageNumber(value: string): number | null {
   return n <= READING_LIMITS.pages ? n : null;
 }
 
-/** "352쪽", "352 페이지", "352p", "352 pages", "쪽수 : 352" — the number standing as a page count, not inside another one. */
+/**
+ * "352쪽", "352 페이지", "352 pages", "쪽수 : 352" — the number standing as a page count, not inside another
+ * number and not the end of a range ("12~352쪽"). A bare "p"/"P" is not accepted: stores use it for points
+ * ("적립 1,350P").
+ */
 export function statesPages(citedText: string, n: number): boolean {
   const plain = citedText.replace(/,/g, '');
-  return new RegExp('(?:^|\\D)' + n + '\\s*(?:쪽|페이지|p\\b|pages?\\b)|쪽수\\D{0,12}' + n + '(?!\\d)', 'i').test(plain);
+  return new RegExp('(?:^|[^\\d~\\-–—〜∼\\s])\\s*' + n + '\\s*(?:쪽|페이지|pages?\\b)|쪽수\\D{0,12}' + n + '(?!\\d)', 'i').test(plain);
 }
 
 function pagesFrom(field: Raw['pages'], searchUrls: Set<string>): { pages: number; url: string } | null {
@@ -219,12 +223,14 @@ export type SendSearch = (request: { system: string; user: string; signal?: Abor
 /** Exactly what leaves the phone: the title and the author. No owner id, records, other books, locale or date. */
 export const searchUser = (title: string, author: string | null) => '제목: ' + title + '\n지은이: ' + (author ?? '-');
 
-// Session-only, so a second tap on the same book costs nothing. Never persisted; errors are not kept.
-const cache = new Map<string, { expires: number; result: Extract<BookSearchResult, { status: 'ok' | 'none' }> }>();
+// Session-only, so a second tap on the same book costs nothing. Never persisted. Only results with at least
+// one proven page count are kept: a `none`, an error or candidates without counts can be searched again.
+type Cached = Extract<BookSearchResult, { status: 'ok' }>;
+const cache = new Map<string, { expires: number; result: Cached }>();
 const CACHE_SIZE = 12;
 const CACHE_MS = 15 * 60_000;
-const copy = (result: Extract<BookSearchResult, { status: 'ok' | 'none' }>): BookSearchResult =>
-  result.status === 'ok' ? { ...result, candidates: result.candidates.map(item => ({ ...item })), cached: true } : { ...result, cached: true };
+const copy = (result: Cached, cached?: true): BookSearchResult =>
+  ({ ...result, candidates: result.candidates.map(item => ({ ...item })), ...(cached && { cached }) });
 export const clearBookSearchCache = () => cache.clear();
 
 export async function searchBooks(input: { title: string; author: string }, send: SendSearch, signal?: AbortSignal): Promise<BookSearchResult> {
@@ -234,7 +240,7 @@ export async function searchBooks(input: { title: string; author: string }, send
   if (signal?.aborted) return { status: 'error', kind: 'cancelled', detail: null };
   const key = (title + '\u241F' + (author ?? '')).toLowerCase();
   const hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return copy(hit.result);
+  if (hit && hit.expires > Date.now()) return copy(hit.result, true);
   cache.delete(key);
   try {
     const reply = await send({ system: BOOK_SEARCH_SYSTEM, user: searchUser(title, author), signal });
@@ -245,13 +251,14 @@ export async function searchBooks(input: { title: string; author: string }, send
       parsed = { status: 'error', kind: 'invalid', detail: null };
     }
     if (parsed.status === 'error') return parsed;
-    const result = parsed.status === 'ok'
-      ? { status: 'ok' as const, candidates: parsed.candidates, usage: reply.usage }
-      : { status: 'none' as const, usage: reply.usage };
-    if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value!);
-    cache.set(key, { expires: Date.now() + CACHE_MS, result });
+    if (parsed.status === 'none') return signal?.aborted ? { status: 'error', kind: 'cancelled', detail: null } : { status: 'none', usage: reply.usage };
+    const result: Cached = { status: 'ok', candidates: parsed.candidates, usage: reply.usage };
+    if (result.candidates.some(item => item.totalPages !== null)) {
+      if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value!);
+      cache.set(key, { expires: Date.now() + CACHE_MS, result });
+    }
     if (signal?.aborted) return { status: 'error', kind: 'cancelled', detail: null };
-    return result.status === 'ok' ? { ...result, candidates: result.candidates.map(item => ({ ...item })) } : result;
+    return copy(result);
   } catch (error) {
     if (error instanceof AiError) return { status: 'error', kind: error.kind, detail: error.detail };
     return { status: 'error', kind: signal?.aborted ? 'cancelled' : 'server', detail: null };
