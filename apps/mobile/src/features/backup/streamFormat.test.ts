@@ -1,3 +1,5 @@
+import { catalogKey, checksKey } from '../../../../../packages/shared/habitSteps.ts';
+import { editStep, exportSteps } from '../habitSteps/state.ts';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
@@ -208,4 +210,21 @@ test('legacy and multiple rewrites round-trip with drafts, conflicts and deletes
   const recovered = mergeDevice(deleted, device(first));
   assert.equal(JSON.parse(recovered[rewriteKey])[date].draft, first.draft);
   assert.deepEqual(mergeDevice(recovered, device(first)), {});
+});
+
+test('partial v2 JSONL and JSON keep pending step events, explicit false checks and links without transport metadata', async () => {
+  const id = () => crypto.randomUUID(), habit = id(), step = id(), date = '2026-12-01';
+  let book = editStep(new Map(), habit, date, { kind: 'add', name: 'A', title: 'B', step }, id()).next;
+  book = editStep(book, habit, date, { kind: 'set', step, checked: false }, id()).next;
+  book = editStep(book, habit, date, { kind: 'delete', step }, id()).next;
+  book = editStep(book, habit, date, { kind: 'link', to: id() }, id()).next;
+  const device = exportSteps(book);
+  assert.deepEqual(Object.keys(device), [catalogKey, checksKey(date)]);
+  const file = buildBackup(fixture.server, device, fixture.app, now, { owner: profile.id, partial: true, bucket: [], deletedIds: [] });
+  const restored = await decode(Buffer.concat([...encodeBackup(file)]), 7);
+  assert.ok(restored.partial);
+  assert.deepEqual(restored.device, device);
+  assert.deepEqual(mergeDevice(restored.device, device), {});
+  assert.ok(!JSON.stringify(restored.device).includes('pending'));
+  assert.throws(() => buildBackup(fixture.server, { [catalogKey]: '{"v":2}' }, fixture.app, now));
 });

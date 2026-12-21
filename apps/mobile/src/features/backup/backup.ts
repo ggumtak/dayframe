@@ -1,3 +1,8 @@
+import { catalogKey, isStepKey, readSteps } from '../../../../../packages/shared/habitSteps';
+import { stepCopy } from '../habitSteps/copy';
+import { exportSteps, importSteps } from '../habitSteps/state';
+import { drainAccount } from '../sync/assistantSave';
+import { remapBackup } from './stepMigration';
 import { onlineManager } from '@tanstack/react-query';
 
 import { claimedAccountId, invalidateAppQueries } from '@/data/client';
@@ -20,7 +25,7 @@ import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/stat
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
-  accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   restoreRecord,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
@@ -74,16 +79,20 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const planning = exportPlanning(await accessPlanning(owner));
   const planningExtras = exportPlanningExtras(await accessPlanningExtras(owner));
   const planningDrafts = exportPlanningDrafts(await accessPlanningDrafts(owner));
+  const steps = exportSteps(await accessSteps(owner));
+  if (stepProtection(owner)?.size) throw new Error(stepCopy.load);
   const reading = exportReading(await accessReading(owner));
   checkAccount(owner);
   return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading };
+    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...steps };
 }
 
 export async function exportBackup(owner: string) {
   let remote: BackupServerData | null = null;
+  let drained = false;
   if (onlineManager.isOnline()) {
     try {
+      drained = await drainAccount(owner).catch(() => false);
       remote = await serverData(owner);
     } catch (error) {
       checkAccount(owner);
@@ -93,7 +102,8 @@ export async function exportBackup(owner: string) {
   const cached = await offlineSnapshot(owner);
   const [device, list] = await Promise.all([deviceData(owner), exportWishes(owner)]);
   checkAccount(owner);
-  const partial = !remote;
+  const stepBook = await accessSteps(owner);
+  const partial = !remote || !drained || [...stepBook.values()].some(row => row.pending);
   const backup = buildBackup(remote ? mergeSnapshots(remote, cached) : cached, device, appInfo(), new Date(), {
     owner, bucket: list.wishes, deletedIds: list.deletedIds, partial,
   });
@@ -111,8 +121,10 @@ export async function pickBackup(owner: string) {
   checkAccount(owner);
   const known = new Set([...list.deletedIds, ...list.wishes.map(row => row.id)]);
   const newWishes = file.bucket.filter(row => !known.has(row.id)).length;
-  const changes = Object.keys(mergeDevice(device, file.device)).length;
-  const rows = countRows(additions(current, file.server));
+  const merged = mergeDevice(device, file.device);
+  const changes = Object.keys(merged).length;
+  const catalog = merged[catalogKey] ?? device[catalogKey];
+  const rows = countRows(additions(current, remapBackup(current, file.server, catalog ? readSteps(catalogKey, JSON.parse(catalog)) : undefined)));
   const { tasks, habits, habit_logs, projects, task_completions, focus_sessions } = file.server;
   const diary = Object.keys(JSON.parse(file.device[diaryKey] ?? '{}')).length;
   const rewrites = countRewrites(parseRewriteMap(file.device[rewriteKey] ?? '{}'));
@@ -125,6 +137,7 @@ export async function pickBackup(owner: string) {
     `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
     ...(Object.keys(file.device).some(key => isWorkoutKey(key) || isProgramBackupKey(key)) ? ['운동 기록 포함'] : []),
+    ...(Object.keys(file.device).some(isStepKey) ? [stepCopy.included] : []),
     ...(file.device[skinKey] ? ['피부 루틴 포함'] : []),
     ...(practices ? [`연습 기록 ${practices}개`] : []),
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
@@ -179,7 +192,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     await accessReading(owner, book => reading.reduce((next, [key, raw]) => importReading(next, key, raw), book));
   }
   for (const [key, raw] of writes) {
-    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
+    if (isStepKey(key) || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {
@@ -203,10 +216,20 @@ export async function restoreBackup(owner: string, file: BackupFile) {
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);
-  const staged = await stageOffline(owner, file.server);
+  const entries = Object.entries(file.device).filter(([key]) => isStepKey(key));
+  let stepChanges = 0;
+  const book = await accessSteps(owner, book => {
+    if (stepProtection(owner)?.has(catalogKey)) throw new Error(stepCopy.load);
+    const next = importSteps(book, entries);
+    stepChanges = entries.filter(([key]) => next.get(key) !== book.get(key)).length;
+    return stepChanges ? next : book;
+  });
+  const current = await offlineSnapshot(owner);
+  const catalog = book.get(catalogKey);
+  const staged = await stageOffline(owner, remapBackup(current, file.server, catalog?.pending ?? catalog?.base));
   checkAccount(owner);
   const wishes = await importWishes(owner, file.bucket, file.deletedIds);
-  const changes = await restoreDevice(owner, file.device);
+  const changes = await restoreDevice(owner, file.device) + stepChanges;
   return { added: staged.added + wishes.added + changes, changes };
 }
 
@@ -215,7 +238,10 @@ export async function sendPending(owner: string) {
   if (!pending) return { added: 0, failed: 0 };
   if (!onlineManager.isOnline()) throw new Error('offline');
   const current = await serverData(owner);
-  const result = await insertMissing(owner, pending, current, backupApi(owner), () => checkAccount(owner));
+  if (!await drainAccount(owner)) throw new Error(stepCopy.load);
+  const catalog = (await accessSteps(owner)).get(catalogKey);
+  if (stepProtection(owner)?.has(catalogKey)) throw new Error(stepCopy.load);
+  const result = await insertMissing(owner, remapBackup(current, pending, catalog?.pending ?? catalog?.base), current, backupApi(owner), () => checkAccount(owner));
   if (!result.failed) await clearPendingRestore(owner, pending);
   checkAccount(owner);
   void invalidateAppQueries();

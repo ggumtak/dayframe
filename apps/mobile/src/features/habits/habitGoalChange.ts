@@ -1,4 +1,14 @@
-import { queryClient } from '@/data/client';
+import { catalogKey, stepIndex } from '../../../../../packages/shared/habitSteps';
+import { stepCopy } from '../habitSteps/copy';
+import { migrate, type Migration, readMigration } from '../habitSteps/migration';
+import { editStep, migrationPrefix } from '../habitSteps/state';
+import { drainAccount } from '../sync/assistantSave';
+import { recordDisk } from '../sync/disk';
+import { accessSteps, stepProtection } from '../sync/storage';
+import { getPersonalPrefs } from '../settings/prefsStore';
+import { logicalToday } from '../../lib/dayMath';
+import { showToast } from '../../lib/toast';
+import { claimedAccountId, queryClient } from '@/data/client';
 import { markHistory } from '@/data/habitHistory';
 import { keys } from '@/data/keys';
 import { loadReminderOverrides, setHabitReminder } from '@/features/reminders/overrides';
@@ -33,7 +43,7 @@ export interface HabitGoalChangeResult {
   migrated: boolean;
 }
 
-const REPLAY_CONCURRENCY = 5;
+
 const inFlight = new Map<string, Promise<HabitGoalChangeResult>>();
 
 const sameList = <T>(a: readonly T[], b: readonly T[]) =>
@@ -58,77 +68,93 @@ async function runHabitGoalMigration(
 ): Promise<HabitGoalChangeResult> {
   const oldId = habit.id;
 
-  // A cached window may be partial. Never replace the old habit after a failed history read.
-  const existingLogs = await api.habitLogs(oldId);
-
-  const logsByDate = new Map<string, HabitLog>();
-  for (const log of existingLogs) {
-    if (!logsByDate.has(log.log_date)) logsByDate.set(log.log_date, log);
-  }
-  const logsToReplay = [...logsByDate.values()].sort((a, b) => a.log_date.localeCompare(b.log_date));
-
-  // Step 2: Create replacement habit preserving name, timezone, and original start_date.
-  const newId = uuid();
-  const created = await api.createHabit({
-    id: newId,
-    name: habit.name,
-    cadence,
-    target_count: targetCount,
-    timezone: habit.timezone,
-    start_date: habit.start_date,
-  });
-
-  // Step 3: Replay every historical log onto `newId` with bounded concurrency; roll back `newId` on any error.
-  const replayedLogs: HabitLog[] = [];
-  let nextIndex = 0;
-  let failed = false;
-  let replayError: unknown;
-
-  const worker = async () => {
-    while (!failed) {
-      const index = nextIndex;
-      if (index >= logsToReplay.length) return;
-      nextIndex += 1;
-      const log = logsToReplay[index];
-      try {
-        const input = log.status === 'completed'
-          ? { status: 'completed' as const, count: Math.max(1, Math.min(100, Math.round(log.count || 1))) }
-          : { status: log.status, count: 0 };
-        const saved = await api.setHabitLog(newId, log.log_date, input);
-        replayedLogs.push(saved);
-      } catch (error) {
-        if (!failed) {
-          failed = true;
-          replayError = error;
-        }
-        return;
-      }
-    }
+  const owner = claimedAccountId();
+  if (!owner || owner !== habit.user_id) throw new Error(stepCopy.migration);
+  const guard = () => {
+    if (claimedAccountId() !== owner) throw new Error(stepCopy.migration);
   };
-
-  if (logsToReplay.length > 0) {
-    const workerCount = Math.min(REPLAY_CONCURRENCY, logsToReplay.length);
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  }
-
-  if (failed) {
-    await api.deleteHabit(newId).catch(() => {});
-    throw replayError;
-  }
-
-  let finalHabit = created;
-  if (habit.archived_at !== null) {
-    try {
-      finalHabit = await api.updateHabit(newId, { archive: true });
-    } catch (error) {
-      await api.deleteHabit(newId).catch(() => {});
-      throw error;
+  const key = migrationPrefix(owner) + oldId;
+  const raw = await recordDisk.getStrict(key);
+  const row: Migration = raw ? readMigration(raw, owner, oldId) : {
+    v: 1, habit, cadence, target: targetCount, stage: 'create', to: uuid(), op: uuid(),
+    date: logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString(),
+  };
+  if (row.cadence !== cadence || row.target !== targetCount) throw new Error(stepCopy.migration);
+  const newId = row.to;
+  const save = (state: Migration) => recordDisk.setItem(key, JSON.stringify(state));
+  guard();
+  if (!raw) await save(row);
+  guard();
+  const { target: finalHabit, logs: replayedLogs } = await migrate(row, {
+    guard, save, clear: () => recordDisk.removeItem(key),
+    habits: api.habits, logs: api.habitLogs, remove: api.deleteHabit,
+    create: () => api.createHabit({ id: newId, cadence, target_count: targetCount,
+      name: habit.name, timezone: habit.timezone, start_date: habit.start_date }),
+    archive: () => api.updateHabit(newId, { archive: true }),
+    replay: log => api.setHabitLog(newId, log.log_date, { status: log.status,
+      count: log.status === 'completed' ? Math.max(1, Math.min(100, Math.round(log.count || 1))) : 0 }),
+    async link() {
+      await accessSteps(owner, book => editStep(book, oldId, row.date, { kind: 'link', to: newId }, row.op).next);
+      await drainAccount(owner);
+      const base = (await accessSteps(owner)).get(catalogKey)?.base;
+      if (stepProtection(owner)?.has(catalogKey) || !base?.ops[row.op]) throw new Error(stepCopy.migration);
+      if ((stepIndex(base).links.get(oldId)?.size ?? 0) > 1) {
+        void queryClient.invalidateQueries({ queryKey: keys.habits });
+        showToast(stepCopy.multiple, { tone: 'error' });
+        throw new Error(stepCopy.multiple);
+      }
+    },
+    remap: () => remapReferences(oldId, newId, guard),
+  });
+  guard();
+  // Publish the replacement only after cleanup.
+  await queryClient.cancelQueries({ queryKey: keys.habits });
+  guard();
+  queryClient.setQueryData<Habit[]>(keys.habits, (habits) => {
+    const list = (habits ?? []).filter((item) => item.id !== newId);
+    if (list.some((item) => item.id === oldId)) {
+      return list.map((item) => (item.id === oldId ? finalHabit : item));
     }
+    return [finalHabit, ...list];
+  });
+  const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(newId), replayedLogs);
+  if (stored) markHistory(stored, finalHabit.start_date);
+  void queryClient.invalidateQueries({ queryKey: keys.habitLogs(newId) });
+  queryClient.removeQueries({ queryKey: keys.habitLogs(oldId) });
+  queryClient.removeQueries({ queryKey: keys.habitStats(oldId) });
+  void queryClient.invalidateQueries({ queryKey: keys.habits });
+  void queryClient.invalidateQueries({ queryKey: keys.habitStats(newId) });
+
+  return { id: newId, migrated: true };
+}
+
+/**
+ * Resumably migrates a habit to a new `cadence` and/or `target_count` (which Postgres treats as immutable on
+ * existing rows) by creating a replacement habit with the original `start_date`, replaying every historical log
+ * (rolling back the new habit on any failure), remapping all synced local references, deleting the previous habit,
+ * and refreshing React Query caches.
+ */
+export async function changeHabitGoal(
+  habit: Habit,
+  next: HabitGoalChangeInput,
+): Promise<HabitGoalChangeResult> {
+  const clampedTarget = clampTargetForCadence(next.cadence, next.target_count);
+  if (next.cadence === habit.cadence && clampedTarget === habit.target_count) {
+    return { id: habit.id, migrated: false };
   }
 
-  replayedLogs.sort((a, b) => b.log_date.localeCompare(a.log_date));
+  const existing = inFlight.get(habit.id);
+  if (existing) return existing;
 
-  // Step 4: Ensure local synced stores are hydrated, then migrate every reference synchronously.
+  const task = runHabitGoalMigration(habit, next.cadence, clampedTarget).finally(() => {
+    inFlight.delete(habit.id);
+  });
+  inFlight.set(habit.id, task);
+  return task;
+}
+
+async function remapReferences(oldId: string, newId: string, guard: () => void) {
+  // Ensure local synced stores are hydrated, then migrate every reference synchronously.
   // Trigger `habitMeta` hydration first so it completes ahead of the reload calls in `recordStorage`'s FIFO queue.
   getHabitMetaMap();
   const [, , , , reminders] = await Promise.all([
@@ -139,6 +165,7 @@ async function runHabitGoalMigration(
     loadReminderOverrides(),
   ]);
 
+  guard();
   // Snapshot `todayOrder` before mutating `habitMeta`, because `setHabitMeta` repositions `todayOrder` on placement fields.
   const prevTodayOrder = todayOrder.get();
 
@@ -187,57 +214,17 @@ async function runHabitGoalMigration(
     setHabitReminder(newId, reminderTime);
     setHabitReminder(oldId, null);
   }
-
-  // Step 5: Delete old habit on the server (if this fails after `newId` succeeded, warn and still refresh caches).
-  let deletedOld = false;
-  try {
-    await api.deleteHabit(oldId);
-    deletedOld = true;
-  } catch (error) {
-    console.warn('[habitGoalChange] Failed to delete previous habit after migration:', error);
-  }
-
-  // Step 6: Update & invalidate React Query caches.
-  await queryClient.cancelQueries({ queryKey: keys.habits });
-  queryClient.setQueryData<Habit[]>(keys.habits, (habits) => {
-    const list = (habits ?? []).filter((item) => item.id !== newId);
-    if (deletedOld && list.some((item) => item.id === oldId)) {
-      return list.map((item) => (item.id === oldId ? finalHabit : item));
-    }
-    return [finalHabit, ...list];
-  });
-  const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(newId), replayedLogs);
-  if (stored) markHistory(stored, finalHabit.start_date);
-  void queryClient.invalidateQueries({ queryKey: keys.habitLogs(newId) });
-  queryClient.removeQueries({ queryKey: keys.habitLogs(oldId) });
-  queryClient.removeQueries({ queryKey: keys.habitStats(oldId) });
-  void queryClient.invalidateQueries({ queryKey: keys.habits });
-  void queryClient.invalidateQueries({ queryKey: keys.habitStats(newId) });
-
-  return { id: newId, migrated: true };
 }
 
-/**
- * Atomically migrates a habit to a new `cadence` and/or `target_count` (which Postgres treats as immutable on
- * existing rows) by creating a replacement habit with the original `start_date`, replaying every historical log
- * (rolling back the new habit on any failure), remapping all synced local references, deleting the previous habit,
- * and refreshing React Query caches.
- */
-export async function changeHabitGoal(
-  habit: Habit,
-  next: HabitGoalChangeInput,
-): Promise<HabitGoalChangeResult> {
-  const clampedTarget = clampTargetForCadence(next.cadence, next.target_count);
-  if (next.cadence === habit.cadence && clampedTarget === habit.target_count) {
-    return { id: habit.id, migrated: false };
+export async function resumeGoalChanges(owner: string) {
+  const prefix = migrationPrefix(owner);
+  for (const key of await recordDisk.getAllKeys()) {
+    if (!key.startsWith(prefix) || claimedAccountId() !== owner) continue;
+    const raw = await recordDisk.getStrict(key);
+    if (!raw) continue;
+    const row = readMigration(raw, owner, key.slice(prefix.length));
+    if (!inFlight.has(row.habit.id) && claimedAccountId() === owner) {
+      await changeHabitGoal(row.habit, { cadence: row.cadence, target_count: row.target });
+    }
   }
-
-  const existing = inFlight.get(habit.id);
-  if (existing) return existing;
-
-  const task = runHabitGoalMigration(habit, next.cadence, clampedTarget).finally(() => {
-    inFlight.delete(habit.id);
-  });
-  inFlight.set(habit.id, task);
-  return task;
 }
