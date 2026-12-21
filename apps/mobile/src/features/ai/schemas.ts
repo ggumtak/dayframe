@@ -1,3 +1,4 @@
+import { parseStepOperation, type Proposal, type StepContext, stepKinds } from '../habitSteps/assistant.ts';
 // The JSON shape each feature asks for (sent as `output_config.format`) and the code that checks a reply
 // against it before anything else reads it. Structured outputs make a matching reply very likely, not
 // certain (a refusal or a cut-off reply may not match), so every field is checked again here, values out
@@ -259,7 +260,7 @@ export const CORE_COMMAND_KINDS = [
   'add_insight',
 ] as const;
 
-export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS] as const;
+export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS, ...stepKinds] as const;
 export type CommandActionKind = typeof COMMAND_KINDS[number];
 
 export const AI_SETTING_KEYS = [
@@ -309,7 +310,7 @@ export const AI_SETTING_KEYS = [
 export type AiSettingKey = typeof AI_SETTING_KEYS[number];
 
 export const COMMAND_PARAM_KEYS = [
-  ...READING_PARAMS,
+  ...READING_PARAMS, 'step_id', 'after_id', 'checked', 'offset',
   ...programParams,
   'title',
   'parent_task_id',
@@ -400,6 +401,7 @@ export interface CommandInstalledApp { package: string; label: string }
 export interface CommandCustomDayKind { id: string; label: string; shortLabel?: string; builtin?: boolean }
 
 export interface CommandAction {
+  stepProposal?: Proposal;
   operation?: WorkspaceOperation;
   kind: CommandActionKind;
   taskId: string | null;
@@ -506,6 +508,7 @@ export interface CommandReply {
 }
 
 export interface CommandContext {
+  steps?: StepContext;
   workspace?: Workspace;
   listNames: string[];
   taskIds: string[];
@@ -1630,7 +1633,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     const getRaw = (key: CommandParamKey) => input.scalars.get(key);
     const base = emptyCommandAction(kind);
 
-    if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size && context.workspace
+    if ((stepKinds as readonly string[]).includes(kind)) {
+      if (!context.steps || typeof item.target_id !== 'string' || !habitIds.includes(item.target_id)) continue;
+      const op = parseStepOperation(item, context.steps);
+      if (!op) continue;
+      actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });
+    } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
       const operation = parseWorkspaceOperation(kind, input.targetId, input.scalars, context.workspace, todayIso);
       if (!operation) continue;

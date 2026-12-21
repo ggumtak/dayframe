@@ -1,3 +1,4 @@
+import { stepCopy } from '../habitSteps/copy.ts';
 // Safety classification, Korean display labels, and deletion permission copy for AI 자유 부탁 actions.
 // Pure: zero React Native imports so Node can test it directly.
 import { confirmCopy } from '../../components/confirmCopy.ts';
@@ -10,7 +11,7 @@ export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
   'delete_list',
   'delete_section',
   'delete_tag',
-  'delete_habit',
+  'delete_habit', 'delete_habit_step',
   'delete_rotation',
   'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type',
 ];
@@ -62,6 +63,9 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   add_tag: '태그 추가',
   update_tag: '태그 수정',
   delete_tag: '태그 삭제',
+  add_habit_step: stepCopy.add_habit_step, rename_habit_step: stepCopy.rename_habit_step,
+  set_habit_step: stepCopy.set_habit_step, move_habit_step: stepCopy.move_habit_step,
+  delete_habit_step: stepCopy.delete, list_habit_steps: stepCopy.list_habit_steps,
   add_habit: '습관 추가',
   update_habit: '습관 수정',
   log_habit: '습관 기록',
@@ -113,6 +117,7 @@ interface DeleteLine {
 }
 
 function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sameKind: boolean): DeleteLine {
+  if (action.stepProposal) return { label: action.stepProposal.title, detail: stepCopy.retained };
   if (action.operation) return { label: action.operation.title, detail: action.operation.detail };
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
@@ -128,8 +133,8 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
   if (action.kind === 'delete_habit') {
     const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
     const label = `습관 ‘${name}’`;
-    return sameKind ? { label, warning: confirmCopy.habitWarning }
-      : { label, detail: confirmCopy.habitImpact, warning: confirmCopy.permanent };
+    return sameKind ? { label, warning: confirmCopy.habitWarning + ' ' + stepCopy.detached }
+      : { label, detail: confirmCopy.habitImpact + ' · ' + stepCopy.detached, warning: confirmCopy.permanent };
   }
 
   if (action.kind === 'delete_section') {
@@ -161,6 +166,7 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
 }
 
 function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): string {
+  if (action.stepProposal) return stepCopy.confirm(action.stepProposal.title);
   if (action.operation) return '이 항목을 삭제할까요?';
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';

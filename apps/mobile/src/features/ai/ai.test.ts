@@ -1,3 +1,4 @@
+import { stepCopy } from '../habitSteps/copy.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -530,7 +531,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 75);
+  assert.equal(COMMAND_KINDS.length, 81);
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.includes('reading')).sort(),
@@ -1248,7 +1249,7 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
 });
 
 test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
-  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type']);
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type']);
   assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit']);
 
   for (const kind of COMMAND_KINDS) {
@@ -1330,7 +1331,7 @@ test('large habit confirmations preserve every name and state the shared warning
     const copy = buildDeleteConfirmCopy(actions, { habitName });
     assert.equal(copy.confirmLabel, count + '개 삭제');
     assert.deepEqual(copy.items, actions.map(action => '습관 ‘' + habitName(action.habitId!) + '’'));
-    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없어요.');
+    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없어요. ' + stepCopy.detached);
   }
 });
 
