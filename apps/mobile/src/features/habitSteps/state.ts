@@ -88,12 +88,19 @@ export function exportSteps(book: StepBook) {
   return data;
 }
 
-export function importSteps(book: StepBook, entries: [string, string][]): StepBook {
+export function importSteps(book: StepBook, entries: [string, string][], skipped?: Set<string>): StepBook {
   const next = new Map(book);
   for (const [key, raw] of entries) {
+    if (skipped?.has(key)) continue;
     const prior = currentPage(next, key);
-    const pending = unionSteps(key, prior, readSteps(key, JSON.parse(raw)));
-    if (pending !== prior) next.set(key, { revision: 0, ...next.get(key), pending });
+    const incoming = readSteps(key, JSON.parse(raw));
+    try {
+      const pending = unionSteps(key, prior, incoming);
+      if (pending !== prior) next.set(key, { revision: 0, ...next.get(key), pending });
+    } catch (error) {
+      if (!skipped) throw error;
+      skipped.add(key);
+    }
   }
   return next;
 }

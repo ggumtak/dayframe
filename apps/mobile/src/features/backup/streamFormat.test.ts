@@ -228,3 +228,12 @@ test('partial v2 JSONL and JSON keep pending step events, explicit false checks 
   assert.ok(!JSON.stringify(restored.device).includes('pending'));
   assert.throws(() => buildBackup(fixture.server, { [catalogKey]: '{"v":2}' }, fixture.app, now));
 });
+
+test('oversize step catalog marks a file partial without losing unrelated preview data', async () => {
+  const file = { ...fixture, partial: false, device: { ...fixture.device, [catalogKey]: 'x'.repeat(4_000_001) } };
+  const restored = await decode(Buffer.concat([...encodeBackup(file)]));
+  assert.equal(restored.partial, true);
+  assert.deepEqual(restored.skippedSteps, [catalogKey]);
+  assert.deepEqual(restored.device, fixture.device);
+  assert.deepEqual(restored.bucket, fixture.bucket);
+});

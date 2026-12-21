@@ -6,8 +6,10 @@ import { catalogKey, checksKey } from '../../../../../packages/shared/habitSteps
 import type { Habit, HabitLog } from '../../lib/shared.ts';
 import { parseCommandReply } from '../ai/schemas.ts';
 import { mergeDevice } from '../backup/device.ts';
+import { planRestore } from '../backup/format.ts';
+import { insertMissing } from '../backup/serverRestore.ts';
 import { emptyData } from '../backup/offlineData.ts';
-import { remapBackup } from '../backup/stepMigration.ts';
+import { planStepTransfer } from '../backup/stepMigration.ts';
 import { buildDeleteConfirmCopy } from '../ai/commandMeta.ts';
 import { habitDetailsForPrompt, parentLabel, stepInverse, type StepContext, undoBatch } from './assistant.ts';
 import { activeStepHabit, currentPage, editStep, exportSteps, importSteps, receiveSteps, stepPages, viewSteps } from './state.ts';
@@ -28,7 +30,7 @@ test('pre-goal backup remaps dates, pending sets union, reimport is idempotent a
   assert.equal(activeStepHabit(fork, old, live), undefined);
   const current = { ...emptyData(), habits: [{ ...habit, id: to }] };
   const file = { ...emptyData(), habits: [habit], habit_logs: [log] };
-  const remapped = remapBackup(current, file, currentPage(linked, catalogKey));
+  const remapped = planStepTransfer(current, file, linked).server;
   assert.deepEqual(remapped.habits, []);
   assert.equal(remapped.habit_logs[0].habit_id, to);
   const writes = mergeDevice(exportSteps(linked), exportSteps(checked));
@@ -130,4 +132,79 @@ test('mixed assistant batch waits for stale inverse and still reverses deferred 
   }]);
   assert.equal(ok, false);
   assert.deepEqual(results, ['step', 'task']);
+});
+
+test('focus session, log, reminders, chain, orders, rotation and task link all follow one successor', async () => {
+  const live = { ...emptyData(), habits: [{ ...habit, id: to }] };
+  const linked = editStep(first, old, date, { kind: 'link', to }, id()).next;
+  const session = { id: id(), user_id: owner, habit_id: old, status: 'completed' as const, task_id: null,
+    started_at: date, ended_at: date, planned_seconds: 60 };
+  const task = id(), follower = id();
+  const file = { ...emptyData(), habits: [habit], habit_logs: [log], focus_sessions: [session] };
+  const device = {
+    'dayframe-reminder-overrides': JSON.stringify({ habits: { [old]: '08:00' } }),
+    'dayframe-habit-meta-v1': JSON.stringify({ [old]: { emoji: '☀️' },
+      [follower]: { after: old, pomodoro: { subjects: [{ habitId: old }] } } }),
+    'dayframe-task-links-v1': JSON.stringify({ [task]: { kind: 'habit', id: old } }),
+    'dayframe-habit-order-v1': JSON.stringify([old, to]),
+    'dayframe-today-order-v1': JSON.stringify(['habit:' + old]),
+    'dayframe-pomodoro-rotations-v1': JSON.stringify([{ items: [{ name: 'A', habitId: old }] }]),
+    'dayframe-planning-bindings-v1': JSON.stringify({ version: 1, morningHabitId: old, eveningHabitId: null }),
+    'dayframe-pomodoro-progress-v1': JSON.stringify({ habits: { [old]: {} }, groups: { g: { completedByItem: { [old]: 1 } } } }),
+  };
+  const plan = planStepTransfer(live, file, linked, undefined, device);
+  assert.equal(plan.warning, '');
+  for (const raw of Object.values(plan.device)) assert.ok(raw.includes(to) && !raw.includes(old), raw);
+  const key = 'dayframe-reminder-overrides';
+  const writes = mergeDevice({ [key]: JSON.stringify({ habits: { [to]: '09:00' } }) }, { [key]: plan.device[key] });
+  assert.equal(writes[key], undefined);
+  const restore = planRestore(plan.server, live);
+  assert.equal(restore.focusSessions[0].habit_id, to);
+  assert.equal(restore.habitLogs[0].habit_id, to);
+  assert.deepEqual(restore.habits, []);
+  const sent: string[] = [];
+  await insertMissing(owner, plan.server, live, { insert: async (table, rows) => {
+    sent.push(table);
+    assert.equal(rows[0].habit_id, to);
+  } }, () => {});
+  assert.deepEqual(sent, ['habit_logs', 'focus_sessions']);
+});
+
+test('forks arriving after preview retain checks, report affected IDs and isolate only that family from upload', () => {
+  const other = { ...habit, id: id(), name: 'Other' };
+  const live = { ...emptyData(), habits: [{ ...habit, id: to }] };
+  const file = { ...emptyData(), habits: [habit, other], habit_logs: [log],
+    focus_sessions: [{ habit_id: old }, { habit_id: null }] };
+  const linked = editStep(first, old, date, { kind: 'link', to }, id()).next;
+  const fork = editStep(checked, old, date, { kind: 'link', to: id() }, id()).next;
+  assert.equal(planStepTransfer(live, file, linked).server.habit_logs[0].habit_id, to);
+  const plan = planStepTransfer(live, file, linked, undefined, exportSteps(fork));
+  assert.deepEqual(plan.server.habits, [other]);
+  assert.deepEqual(plan.server.habit_logs, []);
+  assert.deepEqual(plan.server.focus_sessions, [{ habit_id: null }]);
+  assert.equal(viewSteps(plan.book, old, date)[0].checked, true);
+  assert.ok(plan.warning.includes(habit.name));
+  assert.ok(plan.unresolved.has(old));
+  assert.ok(planStepTransfer(live, file, plan.book).unresolved.has(old));
+  const cycle = editStep(linked, to, date, { kind: 'link', to: old }, id()).next;
+  assert.ok(planStepTransfer(live, file, cycle).unresolved.has(old));
+});
+
+test('protected and overflowing unions keep valid local inputs, unrelated rows and device settings available', () => {
+  const big = () => editStep(new Map(), old, date,
+    { kind: 'add', name: 'X'.repeat(2_100_000), step: id(), title: 'A' }, id()).next;
+  const a = big(), b = big(), unrelated = { profile: null, ...emptyData(), projects: [{ id: 'ok' }] };
+  const file = { ...exportSteps(b), 'dayframe-theme': 'dark' };
+  for (const blocked of [new Set([catalogKey]), new Set<string>()]) {
+    const plan = planStepTransfer(emptyData(), unrelated, a, blocked, file);
+    assert.equal(plan.book, a);
+    assert.ok(plan.warning);
+    assert.equal(plan.server.projects[0].id, 'ok');
+    assert.equal(plan.device['dayframe-theme'], 'dark');
+    assert.deepEqual(exportSteps(plan.book), exportSteps(a));
+  }
+  const bad = JSON.parse(exportSteps(first)[catalogKey]);
+  Object.values(bad.ops)[0].name = 'A\0';
+  assert.throws(() => mergeDevice({}, { [catalogKey]: JSON.stringify(bad) }));
+  assert.throws(() => importSteps(first, [[catalogKey, JSON.stringify(bad)]]));
 });
