@@ -565,6 +565,9 @@ const FrozenSheetContent = memo(
   (_prev, next) => !next.visible,
 );
 
+const SHEET_OPEN = { open: true };
+const SHEET_CLOSING = { open: false };
+
 function SheetInner({ visible, onClose, onExited, title, children }: {
   visible: boolean; onClose: () => void; onExited: () => void; title?: string; children: ReactNode;
 }) {
@@ -698,7 +701,7 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
                 sheetMotion,
               ]}>
               <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.control}>
-                <SheetLayerContext.Provider value>{children}</SheetLayerContext.Provider>
+                <SheetLayerContext.Provider value={visible ? SHEET_OPEN : SHEET_CLOSING}>{children}</SheetLayerContext.Provider>
               </FrozenSheetContent>
             </Animated.View>
           </KeyboardAvoidingView>

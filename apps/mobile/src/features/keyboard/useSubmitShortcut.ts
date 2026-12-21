@@ -5,8 +5,11 @@ import { useKeyHandler, useScreenFocused } from './manager';
 import { decideSubmitShortcut, type SubmitShortcutLayer } from './submitShortcut';
 import { KEY_PRIORITY } from './types';
 
-/** True inside a `Sheet` (components/ui). Lets a field's shortcut keep working while its sheet is the modal layer. */
-export const SheetLayerContext = createContext(false);
+/**
+ * Set inside a `Sheet` (components/ui). Lets a field's shortcut keep working while its sheet is the modal layer, and
+ * turns it off as soon as the sheet starts closing (its content stays mounted through the exit animation).
+ */
+export const SheetLayerContext = createContext<{ open: boolean } | null>(null);
 
 export interface SubmitShortcutOptions {
   /** The button's guard, the opposite of its `disabled`: text present, not saving. */
@@ -26,8 +29,8 @@ export interface SubmitShortcutOptions {
  * task so an IME composition (Korean) the key just finished reaches `onChangeText` before the text is read.
  */
 export function useSubmitShortcut(onSubmit: () => unknown, options: SubmitShortcutOptions): void {
-  const inSheet = useContext(SheetLayerContext);
-  const layer: SubmitShortcutLayer = options.layer ?? (inSheet ? 'sheet' : 'screen');
+  const sheet = useContext(SheetLayerContext);
+  const layer: SubmitShortcutLayer = options.layer ?? (sheet ? 'sheet' : 'screen');
   const screenFocused = useScreenFocused();
   const latest = useRef({ onSubmit, canSubmit: options.canSubmit, field: options.field });
   const lastFiredAt = useRef(Number.NEGATIVE_INFINITY);
@@ -42,7 +45,8 @@ export function useSubmitShortcut(onSubmit: () => unknown, options: SubmitShortc
     timer.current = null;
   }, []);
 
-  const active = options.enabled !== false && screenFocused;
+  // A closing sheet (Esc or 취소) must not save what was just cancelled.
+  const active = options.enabled !== false && screenFocused && (sheet === null || sheet.open);
   useEffect(() => {
     if (active || timer.current === null) return;
     // Hidden or closed before the deferred send ran: drop it.
