@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AiIconButton } from '@/components/AiIcon';
@@ -10,7 +10,7 @@ import { useTheme } from '@/theme';
 
 /** Date navigation, day type and screen actions share the app bar. */
 export function TodayHeader({
-  date, isToday, dayLabel, onMore, onAi, onSettings, moreActive, dayKind, onToggleDayKind, onDayKindLongPress,
+  date, isToday, dayLabel, onMore, onAi, onSettings, onSettingsHidden, moreActive, dayKind, onToggleDayKind, onDayKindLongPress,
   onPickDate, onToday, routineLauncher,
 }: {
   /** The day shown. */
@@ -26,6 +26,8 @@ export function TodayHeader({
   onAi: () => void;
   routineLauncher?: ReactNode;
   onSettings: () => void;
+  /** Told whether the 설정 gear is hidden for width, so the ⋯ menu can offer 설정 instead. */
+  onSettingsHidden?: (hidden: boolean) => void;
   onPickDate: () => void;
   onToday: () => void;
   /** Tints the button while the menu holds a non-default state (selection, non-default sort/group/view). */
@@ -41,6 +43,7 @@ export function TodayHeader({
   const shortDate = !isToday || effectiveWidth < 365;
   const tight = !isToday && effectiveWidth < 350;
   const numericDate = routineLauncher && effectiveWidth < 310;
+  useEffect(() => { onSettingsHidden?.(narrow); }, [narrow, onSettingsHidden]);
   const subtitle = shortDate ? `${date.month}/${date.day}${numericDate ? '' : ` ${weekday}`}` : `${date.month}월 ${date.day}일 ${weekday}`;
   return (
     <Header
