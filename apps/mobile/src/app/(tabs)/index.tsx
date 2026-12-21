@@ -57,7 +57,7 @@ import { arrangeToday, arrangeTodayEntries, habitKey, leadSchedule, manualRank, 
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createRowContextReuser, createTodayReuser, dayQuickAddDefaults, dayWord, filterTasksByTimeSlot,
-  groupByPriority, groupByTimeOfDay, partitionDailyFocus, splitToday, taskTimeBucket, todayBadge, timeSlotCounts, tomorrowChoices,
+  groupByPriority, groupByTimeOfDay, partitionDailyFocus, splitToday, todayBadge, timeSlotCounts, tomorrowChoices,
   type TodayGrouping, type TodayTimeSlot,
 } from '@/features/tasks/todayList';
 import { weekDays } from '@/features/tasks/weekNav';
@@ -408,21 +408,13 @@ export default function Today() {
   );
 
   const byTime = grouping === 'time';
-  // Keep marks in the already sorted due array. If a mark is waiting, preserve
-  // main's regular-before-marked blocks instead of promoting a waiting task.
+  // Keep marks in the already sorted due array (inside 저녁).
   const waitingEvening = byTime && effectiveEveningIds.some(id => !effectiveMitIds.includes(id) && chain.get(id) === 'waiting');
-  const { mitTasks, eveningTasks: dayEvening, restDue } = useMemo(() => {
-    const focus = partitionDailyFocus([], due, effectiveMitIds, byTime && !waitingEvening ? EMPTY_IDS : effectiveEveningIds);
-    if (!waitingEvening || !focus.eveningTasks.length) return focus;
-    // Leave the original cards intact if moving the block would pass its prerequisite
-    // or replace the day's only starting block (종일) with waiting work.
-    const allDay = new Set(focus.restDue.filter(task => taskTimeBucket(task) === 'allday').map(taskId));
-    if (allDay.size && (allDay.size === focus.restDue.length || focus.eveningTasks.some(({ id }) => {
-      const link = links[id];
-      return link?.kind === 'task' && allDay.has(link.id);
-    }))) return focus;
-    return { ...focus, restDue: focus.restDue.concat(focus.eveningTasks), eveningTasks: EMPTY_TASKS };
-  }, [due, effectiveMitIds, effectiveEveningIds, byTime, waitingEvening, links]);
+  // A waiting mark keeps main's separate trailing card, so it never runs ahead of independent work.
+  const { mitTasks, eveningTasks: dayEvening, restDue } = useMemo(
+    () => partitionDailyFocus([], due, effectiveMitIds, byTime && !waitingEvening ? EMPTY_IDS : effectiveEveningIds),
+    [due, effectiveMitIds, effectiveEveningIds, byTime, waitingEvening],
+  );
   const groupHabits = grouping === 'priority' && !selecting && listHabits.some(habit => habitPriority(habitMeta[habit.id]) < 4);
   const dayGroups = useMemo(() => byTime ? groupByTimeOfDay([], restDue, eveningSet, selecting ? NO_HABITS : listHabits, habitGroupMap)
     : groupHabits ? groupByPriority([], restDue, listHabits, habitMeta)
