@@ -29,7 +29,7 @@ import { analyzeTask, type Habit, movedOccurrenceSlot, nextOccurrence, type Prio
 
 import {
   adjustCalendar, CALENDAR_RANGE, calendarDateLabel, calendarDateRows, calendarGrid,
-  focusState, habitToday, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
+  focusState, habitToday, sendSavedFirst, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
   upcomingRows, widgetCheckAllowed, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange } from './events';
@@ -679,8 +679,7 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
     priority: Number.isFinite(rawPriority) ? rawPriority : null,
     at: new Date().toISOString(),
   };
-  const outcome = await addQuickTask(item, prefs, true);
-  if (outcome === 'retry') await changePendingAdds((items) => [...items.filter((other) => other.id !== item.id), item]);
+  await sendSavedFirst(item, changePendingAdds, () => addQuickTask(item, prefs, true));
 }
 
 let retryingAdds: Promise<void> | null = null;
@@ -788,8 +787,8 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
       ...(matchedProject ? { project_id: matchedProject.id } : {}),
     });
   } catch (error) {
-    // A conflict on this id means an earlier try did reach the server.
-    if (!fresh && error instanceof ApiFailure && error.status === 409) {
+    // A conflict on this id means an earlier try did reach the server (a first try can race a retry of itself).
+    if (error instanceof ApiFailure && error.status === 409) {
       externalChange();
       return 'done';
     }

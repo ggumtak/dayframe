@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { completedFocusEnd, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import {
   adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, focusState, habitToday,
-  snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetCheckAllowed, widgetDate,
+  sendSavedFirst, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetCheckAllowed, widgetDate,
   widgetRows, type WidgetTask,
 } from './items.ts';
 
@@ -283,4 +283,24 @@ test('widget 중단 (stopFocusFinish) honors paused time and never falsely compl
   const stopwatch = { ...run, plannedSeconds: STOPWATCH_MAX_SECONDS };
   assert.deepEqual(stopFocusFinish(stopwatch, { pausedAt: null, pausedMs: 5 * 60_000 }, start + 20 * 60_000),
     { status: 'cancelled', endedAt: start + 15 * 60_000 });
+});
+
+test('a widget quick add is saved before it is sent and kept until the server has it or refuses it', async () => {
+  let saved: { id: string; text: string }[] = [{ id: 'older', text: '이전 줄' }];
+  const change = async (edit: (items: typeof saved) => typeof saved) => { saved = edit(saved); };
+  const item = { id: 'new', text: '우유 사기' };
+  for (const [outcome, kept] of [['done', false], ['dropped', false], ['retry', true]] as const) {
+    let seenWhileSending: string[] = [];
+    const result = await sendSavedFirst(item, change, async () => {
+      seenWhileSending = saved.map((row) => row.id);
+      return outcome;
+    });
+    assert.equal(result, outcome);
+    assert.deepEqual(seenWhileSending, ['older', 'new']);
+    assert.deepEqual(saved.map((row) => row.id), kept ? ['older', 'new'] : ['older']);
+  }
+  // The task ends (or the request throws) mid-send: the text is still there for the next retry.
+  saved = [];
+  await assert.rejects(sendSavedFirst(item, change, async () => { throw new Error('killed'); }));
+  assert.deepEqual(saved, [item]);
 });
