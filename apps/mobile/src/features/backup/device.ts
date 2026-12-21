@@ -1,3 +1,4 @@
+import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
@@ -7,6 +8,7 @@ import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
+import { importSteps, type StepBook } from '../habitSteps/state.ts';
 import { parseInsights } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
@@ -232,6 +234,10 @@ export function sanitizeDevice(device: Device): Device {
       } catch { /* Skip it. */ }
       continue;
     }
+    if (isStepKey(key)) {
+      kept[key] = JSON.stringify(readSteps(key, JSON.parse(raw)));
+      continue;
+    }
     if (isReadingKey(key)) {
       kept[key] = JSON.stringify(readReading(key, JSON.parse(raw)));
       continue;
@@ -360,6 +366,12 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isStepKey(key)) {
+      const prior = current[key] === undefined ? emptySteps : readSteps(key, JSON.parse(current[key]));
+      const next = unionSteps(key, prior, readSteps(key, JSON.parse(raw)));
+      if (next !== prior) writes[key] = JSON.stringify(next);
+      continue;
+    }
     if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
@@ -396,4 +408,15 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     } catch { /* An unreadable local value is still owned by the user. Leave it untouched. */ }
   }
   return writes;
+}
+
+// Only step pages participate in the event union. All other settings keep their original IDs.
+export function planStepImport(book: StepBook, incoming: Device, blocked?: ReadonlySet<string>, omitted: string[] = []) {
+  const entries = Object.entries(incoming);
+  const steps = entries.filter(([key]) => isStepKey(key));
+  const device = Object.fromEntries(entries.filter(([key]) => !isStepKey(key)));
+  const skipped = new Set([...omitted, ...steps.map(([key]) => key).filter(key => blocked?.has(key))]);
+  const next = importSteps(book, steps, skipped);
+  const changes = steps.filter(([key]) => next.get(key) !== book.get(key)).length;
+  return { device, book: changes ? next : book, changes, partial: skipped.size > 0 };
 }

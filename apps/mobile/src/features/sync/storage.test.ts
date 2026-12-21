@@ -1,3 +1,5 @@
+import { catalogKey, checksKey as stepChecks, type StepAction } from '../../../../../packages/shared/habitSteps.ts';
+import { checkboxIntent, confirmedTap, editStep, exportSteps, stepPrefix, viewSteps } from '../habitSteps/state.ts';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
@@ -38,6 +40,12 @@ const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => i
 
 function memoryDevices() {
   return registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '../habitSteps/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
+      const url = next(specifier, context).url;
+      const code = 'import { stepPages as p } from "' + url + '"; export * from "' + url
+        + '"; export const stepPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../planning/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
       const code = 'import { planningPages as p } from "' + next(specifier, context).url
         + '"; export const planningPages = {...p, matches: () => false};';
@@ -79,7 +87,13 @@ function memoryDevices() {
       export default {
         getAllKeys: async () => [...data.keys()],
         multiGet: async keys => keys.map(k => [k, data.get(k) ?? null]),
-        multiSet: async pairs => pairs.forEach(([k,v]) => data.set(k,v)),
+        multiSet: async pairs => {
+          const fault = data.get('simulate-step-write');
+          const step = pairs.some(([k]) => k.startsWith('local/habit-steps-v1/'));
+          if (step && fault === 'before') throw Error('disk full');
+          pairs.forEach(([k,v]) => data.set(k,v));
+          if (step && fault === 'after') throw Error('lost disk reply');
+        },
         multiRemove: async keys => keys.forEach(k => data.delete(k)),
         getItem: async k => data.get(k) ?? null,
         setItem: async (k,v) => { data.set(k,v); },
@@ -1121,5 +1135,144 @@ test('MCP restore uses separate opaque slots and ignores malformed or consumed s
       { ...cleared, name: {} }, { version: 1, tasks: Array(5000).fill(item) }]) {
       for (const kind of ['overdue', 'cleared'] as const) assert.equal(recoveryAction(kind, { revision: 1, payload }), undefined);
     }
+  } finally { hooks.deregister(); }
+});
+
+test('steps survive a lost reply, in-flight correction, two devices, opaque legacy cache, restart and erase', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'steps-owner';
+    const device = async (name: string) => {
+      const api = await loadStorage('device=' + name);
+      await api.bindRecords(owner, owner);
+      return api;
+    };
+    const a = await device('steps-a'), b = await device('steps-b');
+    const server = new Map();
+    const exchange: Parameters<typeof a.exchangeRecords>[1] = async (known, changes) => {
+      assert.ok(changes.length <= 24);
+      for (const { key, revision, value } of changes) {
+        if (revision === (server.get(key)?.revision ?? 0)) server.set(key, { record_key: key, revision: revision + 1, payload: value });
+      }
+      return [...server.values()].filter(r => known[r.record_key] !== r.revision).slice(0, 48);
+    };
+    const sync = async (client: typeof a) => {
+      for (let i = 0; i < 12; ++i) if (!await client.exchangeRecords(owner, exchange)) return;
+      assert.fail('did not drain');
+    };
+    const habit = crypto.randomUUID(), step = crypto.randomUUID(), date = '2025-01-01';
+    const edit = (client: typeof a, action: StepAction, when = date) =>
+      client.accessSteps(owner, book => editStep(book, habit, when, action, crypto.randomUUID()).next);
+    await sync(a);
+    assert.equal([...server.keys()].filter(k => k === catalogKey).length, 0);
+    await edit(a, { kind: 'add', step, title: 'A', name: 'Routine' });
+    await sync(a);
+    await sync(b);
+    await edit(a, { kind: 'set', step, checked: true });
+    await assert.rejects(a.exchangeRecords(owner, async (known, changes) => {
+      await exchange(known, changes);
+      await edit(a, { kind: 'set', step, checked: false });
+      throw new Error('lost reply');
+    }));
+    await a.detachRecords(owner);
+    const restart = await device('steps-a&restart=1');
+    await edit(b, { kind: 'rename', step, title: 'B' });
+    for (let i = 1; i <= 52; ++i) await edit(b, { kind: 'set', step, checked: true },
+      new Date(Date.parse(date) + i * 86400000).toISOString().slice(0, 10));
+    await sync(b);
+    await sync(restart);
+    await sync(b);
+    const merged = await restart.accessSteps(owner);
+    assert.equal(merged.size, 54);
+    assert.deepEqual(viewSteps(merged, habit, date), [{ id: step, title: 'B', checked: false }]);
+    assert.deepEqual(exportSteps(await b.accessSteps(owner)), exportSteps(merged));
+    const legacy = await device('steps-old&legacy=1');
+    const prior = structuredClone(server.get(catalogKey));
+    await sync(legacy);
+    assert.ok(await legacy.recordStorage.getItem('account-sync/base/' + owner + '/' + catalogKey));
+    await legacy.recordStorage.setItem(diaryKey, JSON.stringify({ [date]: { content: 'legacy' } }));
+    await sync(legacy);
+    await legacy.detachRecords(owner);
+    const upgraded = await device('steps-old');
+    assert.equal((await upgraded.accessSteps(owner)).size, 0);
+    await sync(upgraded);
+    assert.deepEqual(exportSteps(await upgraded.accessSteps(owner)), exportSteps(merged));
+    assert.deepEqual(server.get(catalogKey), prior);
+    server.set(stepChecks(date), { record_key: stepChecks(date), revision: 99, payload: { v: 2 } });
+    await sync(upgraded);
+    await assert.rejects(edit(upgraded, { kind: 'set', step, checked: true }));
+    await edit(upgraded, { kind: 'set', step, checked: false }, '2025-01-02');
+    await upgraded.detachRecords(owner);
+    await upgraded.bindRecords('other', null);
+    assert.equal((await upgraded.accessSteps('other')).size, 0);
+    await assert.rejects(upgraded.accessSteps(owner));
+    await upgraded.eraseSteps(owner);
+    assert.equal(await upgraded.recordStorage.getItem(stepPrefix(owner) + catalogKey), null);
+    assert.equal(await upgraded.recordStorage.getItem('account-sync/base/' + owner + '/' + catalogKey), null);
+  } finally { hooks.deregister(); }
+});
+
+test('step write failure publishes no phantom rows and re-reads an ambiguous commit before another edit', async () => {
+  const hooks = memoryDevices();
+  try {
+    const store = await loadStorage('device=steps-fault');
+    const owner = 'owner', habit = crypto.randomUUID(), step = crypto.randomUUID(), op = crypto.randomUUID();
+    const date = '2026-12-21';
+    await store.bindRecords(owner, owner);
+    const save = () => store.accessSteps(owner, book => editStep(book, habit, date,
+      { kind: 'add', step, name: 'routine', title: 'one' }, op).next);
+    for (const fault of ['before', 'after']) {
+      await store.recordStorage.setItem('simulate-step-write', fault);
+      await assert.rejects(save());
+      assert.equal(store.stepSnapshot(owner)?.size, 0);
+      await store.recordStorage.removeItem('simulate-step-write');
+      assert.equal((await store.accessSteps(owner)).size, fault === 'before' ? 0 : 1);
+    }
+    assert.deepEqual(viewSteps(await save(), habit, date), [{ id: step, title: 'one', checked: false }]);
+    let calls = 0;
+    const unsub = store.onRecordChange(stepPrefix(owner), () => calls++);
+    unsub();
+    const row = viewSteps(store.stepSnapshot(owner)!, habit, date)[0];
+    const tap = checkboxIntent(undefined, row, date, () => crypto.randomUUID());
+    const check = () => store.accessSteps(owner, book =>
+      editStep(book, habit, date, { kind: 'set', step, checked: tap.checked }, tap.op).next);
+    await store.recordStorage.setItem('simulate-step-write', 'after');
+    await assert.rejects(check());
+    assert.equal(checkboxIntent(tap, row, date, () => crypto.randomUUID()), tap);
+    await store.recordStorage.removeItem('simulate-step-write');
+    assert.ok(confirmedTap(await store.accessSteps(owner), habit, tap));
+    const retried = await check();
+    assert.ok(viewSteps(retried, habit, date)[0].checked);
+    assert.deepEqual(Object.keys(retried.get(stepChecks(date))!.pending!.ops), [tap.op]);
+    assert.equal(calls, 0);
+  } finally { hooks.deregister(); }
+});
+
+test('invalid pending catalog stays quarantined across exchanges while independent pages still send', async () => {
+  const hooks = memoryDevices();
+  try {
+    const store = await loadStorage('device=bad-step-text');
+    const owner = 'owner', habit = crypto.randomUUID(), step = crypto.randomUUID(), date = '2026-12-21';
+    const key = stepPrefix(owner) + catalogKey;
+    const bad = JSON.stringify({ version: 1, revision: 0, pending: { v: 1, ops: {
+      [crypto.randomUUID()]: { kind: 'add', step, habit, title: 'x\ud800', name: 'A', counter: 1, date },
+    } } });
+    await store.recordStorage.setItem(key, bad);
+    await store.bindRecords(owner, owner);
+    await store.accessSteps(owner);
+    assert.ok(store.stepProtection(owner)?.has(catalogKey));
+    const other = stepChecks(date);
+    const pending = { v: 1 as const, ops: { [crypto.randomUUID()]: {
+      kind: 'set' as const, step, checked: true, habit, date, counter: 1,
+    } } };
+    await store.accessSteps(owner, book => new Map(book).set(other, { revision: 0, pending }));
+    for (let i = 0; i < 2; i++) {
+      await store.exchangeRecords(owner, async (_, changes) => {
+        assert.ok(changes.some(c => c.key === other));
+        assert.ok(!changes.some(c => c.key === catalogKey));
+        return [{ record_key: catalogKey, revision: 2, payload: { v: 1, ops: {} } }];
+      });
+    }
+    assert.equal(await store.recordStorage.getItem(key), bad);
   } finally { hooks.deregister(); }
 });

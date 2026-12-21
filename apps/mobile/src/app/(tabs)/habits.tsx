@@ -1,3 +1,4 @@
+import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Fragment, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -63,7 +64,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { priorityLabel, priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
 import { syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { useLogicalTodayKey } from '@/lib/clock';
+import { useHabitDates, useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -326,9 +327,10 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   useDayTypeFreezes(liveHabits, details, todayKey);
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
 
+  const zoneDates = useHabitDates(habits, prefs.dayStartHour);
   const habitDateFor = useCallback((habit: Habit) => (
-    habit.timezone === localTimeZone ? todayKey : logicalToday(habit.timezone, prefs.dayStartHour).toString()
-  ), [localTimeZone, prefs.dayStartHour, todayKey]);
+    zoneDates.get(habit.timezone) ?? logicalToday(habit.timezone, prefs.dayStartHour).toString()
+  ), [zoneDates, prefs.dayStartHour]);
 
   const remainingOnly = remainingDay === todayKey && kept.length > 0 && !previewFilterKind && !selecting;
   const missingHistory = kept.some(habit => details.get(habit.id)?.logsMissing);
@@ -1051,6 +1053,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)}
                           parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} planningRole={planningRoleOf(habit.id)} />
+                        <HabitSteps habit={habit} date={habitDateFor(habit)} cap={4} header />
                       </Fragment>
                     ))}
                   </SectionCard>
@@ -1138,6 +1141,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                         const nextRow = dragRows[index + 1];
                         const isLastInGroupOrList = !nextRow || nextRow.kind === 'header';
                         return (
+                          <>
+                          <HabitSteps habit={habit} date={habitDateFor(habit)} cap={4} indented={!!entry.parent} header />
                           <HabitCard
                             part="weekStrip"
                             habit={habit}
@@ -1148,6 +1153,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                             focused={cursor.focusedId === habit.id}
                             isLast={isLastInGroupOrList}
                           />
+                          </>
                         );
                       }}
                     />

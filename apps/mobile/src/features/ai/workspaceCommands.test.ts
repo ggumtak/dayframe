@@ -368,7 +368,7 @@ test('shipped deletes still reach confirmation in a workspace with completed tas
   const copy = buildDeleteConfirmCopy(result.actions, { completedTask: id => id === 'done' });
   assert.match(copy.items![4], /완료 기록 삭제는 되돌릴 수 없어요./);
   assert.doesNotMatch(copy.items![5], /되돌릴 수 없어요./);
-  assert.match(copy.items![3], /모든 기록/);
+  assert.match(copy.items![3], /습관 기록.*하위 목록과 체크 기록은 따로 보관해요/);
   assert.equal(copy.confirmLabel, '6개 삭제');
 });
 

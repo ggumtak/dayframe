@@ -382,6 +382,10 @@ test("reading books and goals round-trip through the unmodified owner-only accou
     const changed = await exchange([{ key, revision: 1, value: logged }], known);
     assert.deepEqual(changed, [{ record_key: key, revision: 2, payload: logged }]);
     assert.deepEqual(await exchange([{ key, revision: 1, value: first }], known), changed);
+    const stepKeys = ["dayframe-habit-step-checks-v1/2026-12-21", "dayframe-habit-steps-v1"];
+    const stepRows = await exchange(stepKeys.map(key => ({ key, revision: 0, value: { v: 1, ops: {} } })), { ...known, [key]: 2 });
+    assert.deepEqual(stepRows.map(r => r.record_key), stepKeys);
+    assert.deepEqual(await exchange([{ key: stepKeys[0], revision: 0, value: null }], { ...known, [key]: 2 }), stepRows);
     await as("authenticated", bob);
     assert.deepEqual(await exchange([]), []);
   } finally {
@@ -534,4 +538,28 @@ test("an exceptionally large move stays available without publishing an oversize
   assert.equal(await count("tasks where title='A' and due_at = (current_timestamp at time zone 'UTC')::date + time '09:30'"), 4001);
   assert.equal(await count("dayframe_account_records where record_key='dayframe-overdue-previous-v1' and payload is null"), 1);
   await assert.rejects(db.query("select dayframe_mcp_change('undo_overdue',1)"), { code: "PT409" });
+});
+
+test("step log insert preserves other writers and xmin blocks undo even after same-value manual upsert", async () => {
+  await as("authenticated", alice);
+  const id = crypto.randomUUID();
+  await db.query("insert into habits(id,name,cadence,target_count,timezone,start_date) values ($1,'Test','daily',1,'UTC','2000-01-01')", [id]);
+  const add = async () => (await db.query<{ xmin: string }>(
+    "insert into habit_logs(habit_id,log_date,status,count) values ($1,'2000-01-02','completed',1) " +
+    "on conflict(user_id,habit_id,log_date) do nothing returning created_at,xmin", [id])).rows;
+  // Simulate a deployment where a requested receipt column cannot be resolved.
+  await assert.rejects(db.query(
+    "insert into habit_logs(habit_id,log_date,status,count) values ($1,'2000-01-02','completed',1) " +
+    "on conflict(user_id,habit_id,log_date) do nothing returning created_at,missing_xmin", [id]), { code: "42703" });
+  assert.equal((await db.query("select * from habit_logs where habit_id=$1", [id])).rows.length, 0);
+  const [receipt] = await add();
+  assert.deepEqual(await add(), []);
+  await db.query("update habit_logs set count = 1 where habit_id=$1", [id]);
+  assert.equal((await db.query("delete from habit_logs where habit_id=$1 and xmin=$2 returning *", [id, receipt.xmin])).rows.length, 0);
+  for (const status of ["skipped", "frozen", "completed"]) {
+    const count = status === "completed" ? 3 : 0;
+    await db.query("update habit_logs set status=$2,count=$3 where habit_id=$1", [id, status, count]);
+    assert.deepEqual(await add(), []);
+    assert.deepEqual((await db.query("select status,count from habit_logs where habit_id=$1", [id])).rows, [{ status, count }]);
+  }
 });
