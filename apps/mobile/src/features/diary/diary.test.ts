@@ -69,9 +69,9 @@ import {
   weekReviewProgress,
   weekSaturdayFor,
 } from './model.ts';
-import { isDiarySection, SECTION_OPTIONS } from './sections.ts';
+import { isDiarySection, SECTION_OPTIONS, WRITING_SECTIONS } from './sections.ts';
 
-test('기록 links and remembered choices accept exactly the five section IDs in display order', () => {
+test('기록 links and remembered choices accept exactly the five section IDs in keyboard order', () => {
   assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'mistake', 'insight', 'rewrite', 'bucket']);
   for (const { value, label } of SECTION_OPTIONS) {
     assert.ok(isDiarySection(value));
@@ -478,7 +478,7 @@ test('cached diary encoding follows edits, deletes and alternate text without ch
   }
 });
 
-test('생각일기 list height ignores the keyboard: shrinks only with the keyboard down, grows any time', () => {
+test('관찰일기 list height ignores the keyboard: shrinks only with the keyboard down, grows any time', () => {
   assert.equal(keyboardFreeListHeight(0, 640, false), 640);
   assert.equal(keyboardFreeListHeight(0, 340, true), 340, 'first measure with the keyboard up has nothing better');
   assert.equal(keyboardFreeListHeight(640, 340, true), 640, 'keyboard up: keep the keyboard-free height');
@@ -493,7 +493,7 @@ test('생각일기 list height ignores the keyboard: shrinks only with the keybo
 });
 
 /**
- * Replays one keyboard cycle on the 생각일기 list the way Android lays it out: the frame changes first (KeyboardAvoidingView
+ * Replays one keyboard cycle on the 관찰일기 list the way Android lays it out: the frame changes first (KeyboardAvoidingView
  * padding, applied natively and clamped by ReactScrollView at once), today's block follows a frame later (JS onLayout
  * → state). Returns the scroll offset after the keyboard is gone.
  */
@@ -531,7 +531,7 @@ function replayKeyboardCycle(
   return { start, offset, keyboard, older, viewport, caretWithKeyboard, caretAfter: caretBottom - offset };
 }
 
-test('closing the keyboard leaves 생각일기 where it was instead of pulling the previous days down', () => {
+test('closing the keyboard leaves 관찰일기 where it was instead of pulling the previous days down', () => {
   const followFrame = replayKeyboardCycle((_previous, measured) => measured);
   assert.equal(followFrame.offset, followFrame.start - followFrame.keyboard, 'the old sizing dropped the list by the keyboard');
   const fixed = replayKeyboardCycle(keyboardFreeListHeight);
@@ -714,4 +714,10 @@ test('a comfort scroll that is still running is not started over', () => {
   assert.equal(comfortScrollInFlight(last, 1228, 10_050), false, 'a new line is a new target');
   assert.equal(comfortScrollInFlight(last, 1200, 10_000 + CARET_COMFORT_SCROLL_MS), false, 'finished: correct it if still off');
   assert.equal(comfortScrollInFlight(last, 1200, 9_000), false, 'clock moved back');
+});
+
+test('records strip fits three writing sections while collection links and persisted values remain valid', () => {
+  assert.deepEqual(WRITING_SECTIONS.map(row => row.label), ['관찰일기', '실수노트', '우정잉 일기']);
+  for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket']) assert.ok(isDiarySection(id));
+  assert.equal(isDiarySection('unknown'), false);
 });

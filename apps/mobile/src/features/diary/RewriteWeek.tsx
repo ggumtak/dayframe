@@ -83,7 +83,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
     <Card style={styles.card}>
       <View style={[styles.row, { justifyContent: 'space-between' }]}>
         <Txt variant="smallStrong" tone="muted">최근 7일{count ? ` · ${count}일` : ''}</Txt>
-        <Chip label="모아보기" icon="book-open" accessibilityLabel="다시 쓴 글 모아보기" onPress={onArchive} />
+        <Chip label="다시 쓴 글" icon="book-open" accessibilityLabel="다시 쓴 글 모아보기" onPress={onArchive} />
       </View>
       <View style={styles.week}>
         {week.map(({ date, key, done, pending, count }) => {

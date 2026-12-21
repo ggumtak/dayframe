@@ -128,7 +128,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **AI 비서** opens from all eight tabs, 피부, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
-- **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.
+- **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
+  관찰일기 puts the current time first on its writing toolbar. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
@@ -187,13 +188,13 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Vocabulary (용어)
 
 `할 일` (the first tab; 오늘 is a day, not the tab) · `출근하는 날` / `쉬는 날` · `완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
-(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `성장` (tab) · `기록` (tab) · `생각일기` · `우정잉 일기` · `버킷리스트` · `#목록` · `@태그` · brand `Dayframe`.
+(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `성장` (tab) · `기록` (tab) · `관찰일기` · `우정잉 일기` · `버킷리스트` · `#목록` · `@태그` · brand `Dayframe`.
 
 ## 완료 효과와 하루 동선
 
 - 체크 시 반짝임은 225ms, 실행 취소 안내 안의 에일리는 24프레임을 1초 동안 한 번 표시한다. 안내의 문구와 취소 버튼을 우선하며, 효과가 끝나기 전에도 다음 동작을 받는다. 동작 줄이기와 완료 효과 설정을 따른다. 완료 후 다른 시트를 열면 실행 취소를 시트 위에 표시하고 응원을 다시 재생하지 않는다.
 - 할 일의 진행률에서 하루 한눈에를 연다. 작은 화면과 큰 글자에서는 다음 할 일 아래에 집중 시작을 배치한다. 지난 날과 앞날에는 오늘의 타이머나 남은 습관을 제안하지 않는다.
-- 목록과 예정은 날짜별 막대와 예상 시간 표기를 공유한다. 빈 날, 시간 미입력, 반복 예정을 구분한다. 생각일기의 하루 돌아보기에서는 선택 전까지 본문을 유지한다.
+- 목록과 예정은 날짜별 막대와 예상 시간 표기를 공유한다. 빈 날, 시간 미입력, 반복 예정을 구분한다. 관찰일기의 하루 돌아보기에서는 선택 전까지 본문을 유지한다.
 
 ## Locked in code (코드로 잠금)
 

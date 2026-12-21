@@ -256,7 +256,7 @@ export function parseWorkspaceOperation(
   }
   if (kind === 'delete_diary') {
     const entry = w.diaries.find(row => row.date === id);
-    return only() && entry ? { kind, entry, title: entry.date + ' 생각일기', detail: '이 날짜의 일기와 보관된 다른 버전 모두 삭제' } : null;
+    return only() && entry ? { kind, entry, title: entry.date + ' 관찰일기', detail: '이 날짜의 일기와 보관된 다른 버전 모두 삭제' } : null;
   }
   if (kind === 'update_insight' || kind === 'delete_insight') {
     const entry = w.insights.find(row => row.id === id);

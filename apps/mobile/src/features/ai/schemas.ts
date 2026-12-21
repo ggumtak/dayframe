@@ -254,7 +254,7 @@ export const CORE_COMMAND_KINDS = [
   // Ordering (습관 · 오늘 순서)
   'reorder_habits',
   'reorder_today',
-  // Diary & Insights (생각일기 · 깨달음/다짐)
+  // Diary & Insights (관찰일기 · 깨달음/다짐)
   'add_diary',
   'add_insight',
 ] as const;
@@ -2326,7 +2326,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// 생각일기 주제 추천
+// 관찰일기 주제 추천
 
 export interface DiaryPromptsReply {
   prompts: string[];

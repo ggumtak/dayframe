@@ -113,7 +113,10 @@ export default [
     ...cover, tap('그냥 우기기'), tap('한 줄 남기기'), { expectText: '오늘은 정말 최고로 행복했다!' },
   ] },
   { name: 'rewrite-narrow', path, viewport: narrow, steps: [...cover, tap('고마웠던 건')] },
-  { name: 'rewrite-calendar', path, storage, steps: [tap('더 보기'), tap('날짜 선택')] },
+  { name: 'rewrite-calendar', path, storage, steps: [
+    { measure: page => page.locator('[aria-label$=" 날짜 선택"]').first().click({ timeout: 3000 }) },
+    { expectText: '날짜 선택' },
+  ] },
   { name: 'rewrite-day-review', path: '/diary?section=thought&review=1&date=' + ago(0),
     steps: [{ expectText: '우정잉 일기 쓰기' }, { snap: 'cue' }, tap('우정잉 일기 쓰기'), { expectText: '있는 그대로' }] },
   { name: 'rewrite-recover', path, steps: [

@@ -93,7 +93,7 @@ export function preloadDiaryStores(): void {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// 생각일기 (Thought Diary) store actions
+// 관찰일기 (Thought Diary) store actions
 
 export function useDiaryMap(): DiaryMap {
   return diaryStore.useValue();

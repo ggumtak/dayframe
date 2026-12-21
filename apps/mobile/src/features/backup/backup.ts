@@ -122,7 +122,7 @@ export async function pickBackup(owner: string) {
   const summary = [
     `DayFrame v${file.version} · ${when}${file.partial ? ' · 일부' : ''}`,
     `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
-    `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
+    `관찰일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
     ...(Object.keys(file.device).some(key => isWorkoutKey(key) || isProgramBackupKey(key)) ? ['운동 기록 포함'] : []),
     ...(file.device[skinKey] ? ['피부 루틴 포함'] : []),

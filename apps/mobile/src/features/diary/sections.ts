@@ -1,5 +1,5 @@
 export const SECTION_OPTIONS = [
-  { value: 'thought', label: '생각일기' },
+  { value: 'thought', label: '관찰일기' },
   { value: 'mistake', label: '실수노트' },
   { value: 'insight', label: '깨달음' },
   { value: 'rewrite', label: '우정잉 일기' },
@@ -13,3 +13,7 @@ export function isDiarySection(value: unknown): value is DiarySection {
 }
 
 export const SECTION_LABELS = SECTION_OPTIONS.map(option => option.label).join('·');
+
+// Keep the original five-section order for Tab and [ / ].
+export const WRITING_SECTIONS = SECTION_OPTIONS.filter(option => option.value !== 'insight' && option.value !== 'bucket');
+export type WritingSection = (typeof WRITING_SECTIONS)[number]['value'];

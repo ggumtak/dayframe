@@ -1,12 +1,12 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { BackHandler, Pressable, type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { Divider, Header, IconButton, Row, Screen, Segmented, Sheet } from '@/components/ui';
+import { Divider, Header, IconButton, Loading, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { BucketListBody } from '@/features/bucket/BucketList';
-import { type DiarySection, isDiarySection, SECTION_OPTIONS } from '@/features/diary/sections';
+import { type DiarySection, isDiarySection, SECTION_OPTIONS, type WritingSection, WRITING_SECTIONS } from '@/features/diary/sections';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
@@ -44,6 +44,7 @@ export default function DiaryTab() {
   const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
   const [visibleDateIso, setVisibleDateIso] = useState<string | null>(null);
   const [pinnedWeekSatIso, setPinnedWeekSatIso] = useState<string | null>(null);
+  const [collectionOpen, setCollectionOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -75,13 +76,14 @@ export default function DiaryTab() {
   const reviewTarget = params.review === '1' && (!params.section || params.section === 'thought')
     && initialParamDate && initialParamDate <= todayIso ? initialParamDate : null;
   const [reviewDate, setReviewDate] = useState(reviewTarget);
-  const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}|${params.review ?? ''}`;
+  const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}|${params.review ?? ''}|${params.wish ?? ''}`;
   const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
     isDiarySection(params.section) ? params.section : initialParamDate ? 'thought' : null,
   );
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
     setSeenParamToken(paramToken);
+    setCollectionOpen(false);
     setMenuOpen(false);
     setSearchOpen(false);
     setCalendarOpen(false);
@@ -104,6 +106,12 @@ export default function DiaryTab() {
     }
   }
   const activeSection: DiarySection = sectionOverride ?? section;
+  const collection = activeSection === 'insight' || activeSection === 'bucket';
+  const lastWriting = useRef<WritingSection>(section === 'insight' || section === 'bucket' ? 'thought' : section);
+  useEffect(() => {
+    if (!collection) lastWriting.current = activeSection;
+  }, [activeSection, collection]);
+
   const handleChangeSection = useCallback((next: DiarySection) => {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
@@ -114,22 +122,30 @@ export default function DiaryTab() {
     }
     setInsightSelecting(false);
     setReviewDate(null);
+    setCollectionOpen(false);
+    // Consume a deep link on manual navigation so the same link works again.
+    if (params.section || params.date || params.wish) {
+      router.setParams({ section: undefined, date: undefined, at: undefined, review: undefined, wish: undefined });
+    }
     setSectionOverride(null);
     setSection(next);
-  }, [activeSection, setSection, todayIso, visibleDateIso]);
+  }, [activeSection, params.section, params.date, params.wish, setSection, todayIso, visibleDateIso]);
+
+  const leaveCollection = useCallback(() => handleChangeSection(lastWriting.current), [handleChangeSection]);
 
   const handleExitInsightSelecting = useCallback(() => {
     setInsightSelecting(false);
   }, []);
 
   useFocusEffect(useCallback(() => {
-    if (activeSection !== 'insight' || !insightSelecting) return undefined;
+    if (!collection) return undefined;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      setInsightSelecting(false);
+      if (insightSelecting) setInsightSelecting(false);
+      else leaveCollection();
       return true;
     });
     return () => back.remove();
-  }, [activeSection, insightSelecting]));
+  }, [collection, insightSelecting, leaveCollection]));
   useFocusEffect(useCallback(() => () => setInsightSelecting(false), []));
 
   const thoughtTabScrollRef = useRef<{ scrollTo: () => void }>({
@@ -236,12 +252,16 @@ export default function DiaryTab() {
 
   useKeyHandler(
     (event) => {
-      if (event.modal || reviewDate || menuOpen || calendarOpen || searchOpen || !!deleteTargetDateIso) return false;
+      if (event.modal || collectionOpen || reviewDate || menuOpen || calendarOpen || searchOpen || !!deleteTargetDateIso) return false;
       if (activeSection === 'thought' && (matchesCombo(event, 'ctrl+1') || matchesCombo(event, 'ctrl+2'))) {
         if (!event.repeat) thoughtActionsRef.current?.quickInsert(event.key === '1' ? 'arrow' : 'timestamp');
         return true;
       }
       if (event.editing) return false;
+      if (collection && !insightSelecting && matchesCombo(event, 'escape')) {
+        if (!event.repeat) leaveCollection();
+        return true;
+      }
       if (matchesCombo(event, 'tab') || matchesCombo(event, '[') || matchesCombo(event, ']')) {
         if (!event.repeat) {
           const order = SECTION_OPTIONS.map(option => option.value);
@@ -288,9 +308,19 @@ export default function DiaryTab() {
   return (
     <Screen>
       <Header
-        title={TAB_LABELS.diary}
+        title={activeSection === 'insight' ? '깨달음' : activeSection === 'bucket' ? '버킷리스트' : TAB_LABELS.diary}
+        left={collection ? <IconButton name="arrow-left" label="기록으로 돌아가기" onPress={leaveCollection} /> : undefined}
         right={(
           <View style={styles.headerActions}>
+            {!collection ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="모아보기" onPress={() => {
+                rewriteActionsRef.current?.prepareForSheet();
+                setCollectionOpen(true);
+              }}
+                style={({ pressed }) => [styles.collection, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                <Txt variant="smallStrong" tone="muted">모아보기</Txt>
+              </Pressable>
+            ) : null}
             <AssistantButton onOpen={() => {
               thoughtActionsRef.current?.flush();
               mistakeFlushRef.current?.();
@@ -304,14 +334,23 @@ export default function DiaryTab() {
                 onPress={handleOpenMenu}
               />
             ) : null}
-            <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => router.push('/settings')} />
+            {collection || activeSection === 'mistake' ? (
+              <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => router.push('/settings')} />
+            ) : null}
           </View>
         )}
       />
 
-      <View style={styles.segWrap}>
-        <Segmented fitLabels value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
-      </View>
+      {!collection ? (
+        <View style={styles.segWrap}>
+          <Segmented value={activeSection} options={WRITING_SECTIONS} onChange={handleChangeSection} />
+        </View>
+      ) : null}
+
+      <Sheet visible={collectionOpen} onClose={() => setCollectionOpen(false)} title="모아보기">
+        <Row icon="sun" label="깨달음" onPress={() => handleChangeSection('insight')} />
+        <Row icon="star" label="버킷리스트" onPress={() => handleChangeSection('bucket')} />
+      </Sheet>
 
       {activeSection === 'thought' ? (
         <ThoughtDiaryView
@@ -337,8 +376,8 @@ export default function DiaryTab() {
         <RewriteDiaryView key={rewriteDate + paramToken} today={today} date={rewriteDate}
           onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} jumpRef={rewriteJump} />
       ) : activeSection === 'bucket' ? (
-        account && <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused}
-          wishId={params.wish} at={params.at} />
+        account ? <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused}
+          wishId={params.wish} at={params.at ?? params.wish} /> : <Loading />
       ) : activeSection === 'insight' ? (
         <InsightView
           scrollRef={insightScrollRef}
@@ -360,34 +399,14 @@ export default function DiaryTab() {
         {menuOpen ? (
           activeSection === 'thought' ? (
             <>
-              <Row
-                icon="calendar"
-                label="날짜 선택"
-                onPress={() => {
-                  setMenuOpen(false);
-                  setCalendarOpen(true);
-                }}
-              />
-              <Row
-                icon="search"
-                label="일기 검색"
-                onPress={() => {
-                  setMenuOpen(false);
-                  setSearchOpen(true);
-                }}
-              />
-              {targetDiaryDateIso !== todayIso || !isViewingToday ? (
-                <Row
-                  icon="sun"
-                  label="오늘로 이동"
-                  onPress={() => {
-                    setMenuOpen(false);
-                    thoughtActionsRef.current?.flush();
-                    handleReturnToday();
-                    thoughtActionsRef.current?.scrollToDate(todayIso);
-                  }}
-                />
-              ) : null}
+              <Row icon="feather" label="AI 주제 받기" onPress={() => {
+                setMenuOpen(false);
+                thoughtActionsRef.current?.openPrompt();
+              }} />
+              <Row icon="settings" label="설정" onPress={() => {
+                setMenuOpen(false);
+                router.push('/settings');
+              }} />
               {hasCurrentDiary ? (
                 <Row
                   icon="copy"
@@ -496,6 +515,7 @@ export default function DiaryTab() {
 }
 
 const styles = StyleSheet.create({
+  collection: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   segWrap: {
     paddingHorizontal: space.lg,
