@@ -74,7 +74,7 @@ const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   focus: ['focus', '타이머', '뽀모도로', '스톱워치'],
   workout: ['workout', '운동', '슈퍼세트'],
   growth: ['growth', '성장', '자기계발', '연습 기록', '이번 주 한 가지', '목표'],
-  diary: ['diary', 'journal', '기록', '일기', '생각일기', '실수노트', '깨달음', '복습', '메모'],
+  diary: ['diary', 'journal', '기록', '일기', '관찰일기', '실수노트', '깨달음', '복습', '메모'],
 };
 
 type PaletteGroupId = 'quick' | 'navigate' | 'project' | 'tasks';

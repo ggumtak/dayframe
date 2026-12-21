@@ -132,7 +132,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'data', label: '백업 내보내기', keywords: ['백업', '내보내기', 'export', 'backup'] },
   { screen: 'data', label: '백업 가져오기', keywords: ['복원', '가져오기', 'import', 'restore'] },
   { screen: 'data', label: '마지막 동기화', keywords: ['동기화', 'sync', '서버'] },
-  { screen: 'data', label: '일기 · 개인 기록 동기화', keywords: ['일기 동기화', '개인 기록'] },
+  { screen: 'data', label: '일기 · 개인 기록 동기화', keywords: ['일기 동기화', '개인 기록', '관찰일기'] },
   { screen: 'data', label: '완료한 일', keywords: ['완료 기록', '끝낸 일', 'completed'] },
   { screen: 'data', label: '오류 기록 복사', keywords: ['오류', '버그', '로그', 'error log'] },
 

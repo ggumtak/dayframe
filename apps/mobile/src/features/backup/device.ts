@@ -4,12 +4,13 @@ import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
+import { isDiarySection } from '../diary/sections.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { importSteps, type StepBook } from '../habitSteps/state.ts';
-import { parseInsights } from '../insights/model.ts';
+import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
 import { isReadingKey, readReading } from '../reading/state.ts';
@@ -54,7 +55,7 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-list-done-window': raw => ['today', '3', '7', '30', 'all'].includes(raw),
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
-  'dayframe-diary-section': raw => ['thought', 'mistake', 'insight', 'rewrite'].includes(raw),
+  'dayframe-diary-section': isDiarySection,
   'dayframe-last-tab-v1': raw => !!resumeTab(raw),
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };
@@ -149,6 +150,7 @@ const notes: Record<string, (raw: string) => object | undefined> = {
 };
 
 const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
+  [activeResolutionKey]: v => parseSelection(v) ?? undefined,
   'dayframe-habit-meta-v1': v => keyed(v, habit),
   'dayframe-project-meta-v1': v => keyed(v, item => object(item) ? {
     ...pick(item, ['color', 'icon']),
@@ -400,7 +402,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       writes[key] = raw;
       continue;
     }
-    if (current[key] === raw || plain[key] || key === mistakeMemoKey) continue;
+    if (current[key] === raw || plain[key] || key === mistakeMemoKey || key === activeResolutionKey) continue;
     try {
       const prior: Json = JSON.parse(current[key]);
       const result = mergeRows(key, prior, JSON.parse(raw));

@@ -35,6 +35,7 @@ import {
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { TodayResolution } from '@/features/insights/TodayResolution';
 import { TodayPlans } from '@/features/reading/TodayPlans';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { useRoutineRun } from '@/features/routineRun/run';
@@ -819,6 +820,7 @@ export default function Today() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : space.xl, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
+        {isToday ? <TodayResolution /> : null}
         {isToday && !selecting ? <TodayPlans day={todayIso} /> : null}
         {isError && tasks.length === 0 ? (
           <EmptyState
