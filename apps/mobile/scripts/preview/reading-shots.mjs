@@ -100,7 +100,7 @@ export default [
     text('0/200쪽'), tap('읽은 쪽 기록'), { click: { text: '퍼센트' } }, fill('읽은 비율', '15'),
     text('책갈피 30쪽'), tap('저장'), text('30/200쪽')]),
   shot('book', 'empty', '/reading', [tap('책 추가'), fill('책 제목', '나무와 산책하는 시간')]),
-  shot('editions', 'empty', '/reading', [tap('책 추가'), fill('책 제목', '가을의 우체국'), tap('쪽수 찾기'),
+  shot('editions', 'empty', '/reading', [tap('책 추가'), fill('책 제목', '가을의 우체국'), tap('책 찾기'),
     { click: { text: '테스트 작가' } }, text('가을의 우체국 · 310쪽'), text('가을의 우체국 · 280쪽')]),
   shot('history', 'active', '/reading', [tap('기록 전체 보기'), text(now.toString() + ' · 12쪽 읽음 · 127쪽까지')]),
   shot('corrected', 'active', '/reading', [tap('기록 전체 보기'),

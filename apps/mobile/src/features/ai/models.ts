@@ -33,7 +33,12 @@ export interface AiUsage {
   cacheReadTokens?: number;
   /** Input tokens written into Anthropic prompt cache (billed at 1.25× input rate). */
   cacheCreationTokens?: number;
+  /** Web searches the server ran for this request (billed per search, on top of tokens). */
+  webSearches?: number;
 }
+
+/** US dollars per web search ($10 per 1,000); failed searches are not billed and not counted. */
+export const WEB_SEARCH_USD = 0.01;
 
 export function estimateCostUsd(model: AiModelId, usage: AiUsage): number {
   const price = PRICING[model];
@@ -41,7 +46,8 @@ export function estimateCostUsd(model: AiModelId, usage: AiUsage): number {
   const cacheCreation = Math.max(0, usage.cacheCreationTokens ?? 0);
   const uncachedInput = Math.max(0, usage.input - cacheRead - cacheCreation);
   const effectiveInput = uncachedInput + cacheCreation * 1.25 + cacheRead * 0.1;
-  return (effectiveInput * price.input + usage.output * price.output) / 1_000_000;
+  const searches = Math.max(0, usage.webSearches ?? 0) * WEB_SEARCH_USD;
+  return (effectiveInput * price.input + usage.output * price.output) / 1_000_000 + searches;
 }
 
 export function formatUsd(cost: number): string {
@@ -53,11 +59,12 @@ export function formatUsd(cost: number): string {
 
 const count = (value: number) => Math.round(value).toLocaleString('en-US');
 
-/** "입력 1,234 · 출력 567 토큰 · 약 $0.02" */
+/** "입력 1,234 · 출력 567 토큰 · 약 $0.02", plus " · 검색 3회" when the server searched the web. */
 export function usageLine(model: AiModelId, usage: AiUsage): string {
   const cost = estimateCostUsd(model, usage);
   const price = cost < 0.001 && cost > 0 ? formatUsd(cost) : '약 ' + formatUsd(cost);
-  return `입력 ${count(usage.input)} · 출력 ${count(usage.output)} 토큰 · ${price}`;
+  const searches = Math.round(usage.webSearches ?? 0);
+  return `입력 ${count(usage.input)} · 출력 ${count(usage.output)} 토큰 · ${price}` + (searches > 0 ? ` · 검색 ${searches}회` : '');
 }
 
 /** Pasted keys often carry spaces, line breaks or quotes from a chat or a note; none of those are part of a key. */
