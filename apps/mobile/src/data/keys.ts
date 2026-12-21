@@ -24,18 +24,6 @@ export const keys = {
   connections: ['mcp-connections'] as const,
 };
 
-/**
- * Queries that download a whole history page by page: every completed task, each habit's full log (kept whole
- * on purpose, see readHabitHistory) and every focus session. They refresh on launch, on coming to the front and
- * after writes, but not on the open-app poll, where each one is many requests.
- */
-export function isFullHistoryKey(queryKey: readonly unknown[]): boolean {
-  const [head, second] = queryKey;
-  if (head === keys.focus[0]) return queryKey.length === 1;
-  if (head === 'habit-logs') return queryKey.length === 2;
-  return head === keys.completedTasks[0] && second === keys.completedTasks[1] && queryKey.length === 2;
-}
-
 /** Mutation keys double as the lookup for defaults, so queued writes survive an app restart. */
 export const writes = {
   createTask: ['write', 'task', 'create'] as const,
