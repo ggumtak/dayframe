@@ -1,5 +1,5 @@
-import { assertReadable, commitStep, stepToday } from '@/features/habitSteps/actions';
-import { habitDetailsForPrompt, parentLabel, stepInverse, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
+import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
+import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
 import { stepCopy } from '@/features/habitSteps/copy';
 import { activeStepHabit, viewSteps } from '@/features/habitSteps/state';
 import { uuid } from '@/lib/ids';
@@ -2058,7 +2058,7 @@ export default function AskAssistant() {
       const createdTagsByName = new Map<string, Tag>();
       const createdHabitsByTitle = new Map<string, string>();
       const migratedHabitIds = new Map<string, string>();
-      const stepBatch = new Map<string, ReturnType<typeof viewSteps>>();
+      const stepBatch: StepBatch = new Map();
       const undoSteps: (() => unknown)[] = [];
       const dismissSteps: (() => void)[] = [];
       const completedInBatch = new Set<string>();
@@ -2146,24 +2146,15 @@ export default function AskAssistant() {
         const summary = describeAction(action, describeCtx);
 
         if (action.stepProposal) {
-          const { habit, rows, date, change } = action.stepProposal;
+          const { habit, change } = action.stepProposal;
           if (!account || claimedAccountId() !== account.id || !change || autoChat) {
             staleCount++;
             continue;
           }
-          const batchKey = habit + date;
-          const before = stepBatch.get(batchKey) ?? rows;
           try {
             const target = activeStepHabit(await accessSteps(account.id), resolveActiveHabitId(habit), liveHabitById);
             if (!target || target.archived_at) throw new Error(stepCopy.missing);
-            const expected = action.stepProposal.parentLabel;
-            if (change.kind === 'delete' && (target.id !== habit || JSON.stringify(before) !== JSON.stringify(rows))) {
-              throw new Error(stepCopy.stale);
-            }
-            const saved = await commitStep(account.id, target, date, change, { expected: before, expectedName: expected });
-            stepBatch.set(batchKey, saved.rows);
-            const inverse = stepInverse(change, before, saved.op);
-            undoSteps.push(() => commitStep(account.id, target, date, inverse, { expected: saved.rows, expectedName: expected }));
+            undoSteps.push(await applyStepProposal(account.id, target, action.stepProposal, stepBatch));
             appliedCount++;
           } catch {
             staleCount++;

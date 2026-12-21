@@ -12,7 +12,7 @@ import { uuid } from '@/lib/ids';
 import type { Habit } from '@/lib/shared';
 
 import { catalogKey, checksKey, shouldCheckIn, type Step, type StepAction } from '../../../../../packages/shared/habitSteps';
-import { parentLabel } from './assistant';
+import { parentLabel, type Proposal, stepInverse } from './assistant';
 import { stepCopy as copy } from './copy';
 import { confirmedTap, currentPage, editStep, type Tap, viewSteps } from './state';
 
@@ -46,6 +46,24 @@ export async function commitStep(owner: string, habit: Habit, date: string, acti
     return edit.next;
   });
   return { rows: viewSteps(book, habit.id, date), op, last };
+}
+
+export type StepBatch = Map<string, { preview: Step[]; saved: Step[] }>;
+
+export async function applyStepProposal(owner: string, target: Habit, proposal: Proposal, batch: StepBatch) {
+  const { habit, rows, date, change, parentLabel: expectedName } = proposal;
+  const key = habit + date;
+  const prior = batch.get(key);
+  if (!change || (change.kind === 'delete' && (target.id !== habit
+    || (prior && JSON.stringify(prior.preview) !== JSON.stringify(rows))))) throw new Error(copy.stale);
+
+  // All proposals share the confirmed preview. Under the storage lock compare live rows
+  // with the last accepted result, so only edits from this batch advance the expectation.
+  const before = prior?.saved ?? rows;
+  const saved = await commitStep(owner, target, date, change, { expected: before, expectedName });
+  batch.set(key, { preview: prior?.preview ?? rows, saved: saved.rows });
+  const inverse = stepInverse(change, before, saved.op);
+  return () => commitStep(owner, target, date, inverse, { expected: saved.rows, expectedName });
 }
 
 // Only the checkbox handler can originate an insert. A retry, including a successful
