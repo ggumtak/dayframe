@@ -33,7 +33,6 @@ export function useRecordSync(id?: string) {
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
-    let resumed = false;
     let running = false;
     let again = false;
     let delay: ReturnType<typeof setTimeout>;
@@ -65,12 +64,6 @@ export function useRecordSync(id?: string) {
         } while (again && !controller.signal.aborted && AppState.currentState !== 'background');
         if (!controller.signal.aborted) {
           setStatus('최근 확인 ' + new Date().toLocaleTimeString('ko-KR'));
-          if (!resumed) {
-            resumed = true;
-            void import('../habits/habitGoalChange').then(module => module.resumeGoalChanges(id)).catch(() => {
-              resumed = false;
-            });
-          }
           if (widgetRefreshNeeded) void redrawWidgets().catch(() => {});
         }
       } catch {

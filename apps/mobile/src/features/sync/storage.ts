@@ -8,7 +8,7 @@ import {
 } from '../planning/draft.ts';
 import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
-import { migrationPrefix, stepPages } from '../habitSteps/state.ts';
+import { stepPages } from '../habitSteps/state.ts';
 import { readingPages } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
@@ -337,14 +337,7 @@ export const { snapshot: stepSnapshot, access: accessSteps, retry: retrySteps } 
 export function stepProtection(owner: string): ReadonlySet<string> | undefined {
   return replica?.id === owner ? steps.get(replica).blocked : undefined;
 }
-export async function eraseSteps(owner: string) {
-  await steps.erase(owner);
-  await ordered(async () => {
-    const prefix = migrationPrefix(owner);
-    const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix) || k.startsWith('record-parts/' + prefix));
-    if (keys.length) await recordDisk.multiRemove(keys);
-  });
-}
+export const eraseSteps = steps.erase;
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
 const skin = scopedStore(skinPages);

@@ -6,7 +6,6 @@ import { type Book, type Incoming, pageStore } from '../sync/pages.ts';
 
 export type StepBook = Book<StepPage>;
 export const stepPrefix = (owner: string) => 'local/habit-steps-v1/' + encodeURIComponent(owner) + '/';
-export const migrationPrefix = (owner: string) => 'local/habit-step-migration-v1/' + encodeURIComponent(owner) + '/';
 export const currentPage = (book: StepBook, key: string) => {
   const row = book.get(key);
   return row?.pending ?? row?.base ?? emptySteps;

@@ -9,7 +9,6 @@ import { mergeDevice } from '../backup/device.ts';
 import { emptyData } from '../backup/offlineData.ts';
 import { remapBackup } from '../backup/stepMigration.ts';
 import { stepInverse, type StepContext } from './assistant.ts';
-import { migrate, type Migration, readMigration } from './migration.ts';
 import { activeStepHabit, currentPage, editStep, exportSteps, importSteps, receiveSteps, stepPages, viewSteps } from './state.ts';
 
 const id = () => crypto.randomUUID();
@@ -19,40 +18,6 @@ const habit: Habit = { id: old, name: 'A', cadence: 'daily', target_count: 1, ti
 const log: HabitLog = { habit_id: old, user_id: owner, log_date: date, status: 'completed', count: 1, created_at: date };
 const first = editStep(new Map(), old, date, { kind: 'add', name: habit.name, step, title: 'X' }, id()).next;
 const checked = editStep(first, old, date, { kind: 'set', step, checked: true }, id()).next;
-
-test('goal journal never removes source before acknowledgement, resumes one pair and rolls back only pre-link failures', async () => {
-  for (const fail of ['create', 'replay', 'archive', 'link', 'remap', 'cleanup', 'clear', 'none']) {
-    const archived = { ...habit, archived_at: date };
-    const replacement = { ...habit, id: to, target_count: 2 };
-    let source = true, created = 0, target = false, linked = false, cleared = false, failed = false;
-    const fault = (at: string) => { if (fail === at && !failed) { failed = true; throw new Error(at); } };
-    let journal: Migration = { v: 1, habit: archived, to, op: id(), date, cadence: 'daily', target: 2, stage: 'create' };
-    const run = () => migrate(readMigration(JSON.stringify(journal), owner, old), {
-      save: async row => { journal = row; }, clear: async () => { fault('clear'); cleared = true; },
-      guard: () => {}, habits: async () => [...(source ? [archived] : []), ...(target ? [replacement] : [])],
-      create: async () => { created++; target = true; fault('create'); return replacement; },
-      logs: async h => h === old ? [log] : [],
-      replay: async row => { fault('replay'); return { ...row, habit_id: to }; },
-      archive: async () => { fault('archive'); return { ...replacement, archived_at: date }; },
-      link: async () => { fault('link'); linked = true; },
-      remap: async () => { assert.ok(linked); fault('remap'); },
-      remove: async h => {
-        if (h === old) { assert.ok(linked); fault('cleanup'); source = false; }
-        else { assert.equal(h, to); assert.ok(!linked); target = false; }
-      },
-    });
-    if (fail !== 'none') await assert.rejects(run());
-    if (fail === 'archive' || fail === 'replay') {
-      assert.ok(cleared && source && !target);
-      continue;
-    }
-    if (fail === 'link') assert.ok(source && target);
-    await run();
-    assert.equal(created, 1);
-    assert.ok(cleared && target && !source);
-    assert.throws(() => readMigration(JSON.stringify(journal), 'other', old));
-  }
-});
 
 test('pre-goal backup remaps dates, pending sets union, reimport is idempotent and malformed files fail', () => {
   const linked = editStep(first, old, date, { kind: 'link', to }, id()).next;
