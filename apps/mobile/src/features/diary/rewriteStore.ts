@@ -8,7 +8,7 @@ import { showToast } from '@/lib/toast';
 
 import { serializeDiaryMap } from './model';
 import {
-  deleteRewrite, importRewriteDay, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry,
+  deleteRewrite, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry,
   rewriteEntries, rewriteId, type RewriteMap, rewriteStatus, selectRewriteVersion, writeHappiness, writeRewrite,
 } from './rewrite';
 
@@ -33,24 +33,9 @@ export function useRewriteStatus(date: string) {
 
 export function saveRewrite(date: string, action: RewriteAction, text: string, base: RewriteEntry | null) {
   const id = base ? rewriteId(base) : uuid();
-  const before = rewrites.get()[date];
   rewrites.set(map => writeRewrite(map, date, action, text, new Date().toISOString(), base, id));
   const after = rewrites.get()[date];
-  if (base && !base.original && action === 'draft' && !text.trim() && before !== after) {
-    const owner = claimedAccountId();
-    showToast('초안을 지웠어요.', {
-      actionLabel: '실행 취소',
-      onAction: () => {
-        if (owner !== claimedAccountId()) return;
-        rewrites.set(map => {
-          const day = map[date];
-          if (!day) return map;
-          // Restore this draft only. Other entries may have changed since the toast appeared.
-          return { ...map, [date]: importRewriteDay(day, base) };
-        });
-      },
-    });
-  }
+  // Clearing a draft is quiet: no toast (owner request).
   return rewriteEntries(after).find(entry => rewriteId(entry) === id);
 }
 
