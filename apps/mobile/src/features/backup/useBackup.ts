@@ -67,7 +67,7 @@ export function useBackup() {
         showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.'));
       } else if (action === 'send') {
         const result = await transfer.sendPending(owner);
-        showToast(result.warning || (result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`));
+        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`);
       }
     } catch (error) {
       if (action === 'import') setPending(null);

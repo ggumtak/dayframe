@@ -27,7 +27,6 @@ export const stepCopy = {
   deleted: '항목을 삭제했어요.',
   next: '다음 항목 보기',
   included: '습관 하위 목록 포함',
-  multiple: '다른 기기에서도 목표를 바꿨어요. 습관 목록을 확인해 주세요.',
   detached: '하위 목록과 체크 기록은 따로 보관해요.',
   migration: '목표 변경을 마치지 못했어요. 다시 시도해 주세요.',
   load: '하위 목록을 불러오지 못했어요.',

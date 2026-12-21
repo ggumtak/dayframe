@@ -1,8 +1,6 @@
-import { catalogKey, isStepKey } from '../../../../../packages/shared/habitSteps';
 import { stepCopy } from '../habitSteps/copy';
 import { exportSteps } from '../habitSteps/state';
 import { drainAccount } from '../sync/assistantSave';
-import { planStepTransfer } from './stepMigration';
 import { onlineManager } from '@tanstack/react-query';
 
 import { claimedAccountId, invalidateAppQueries } from '@/data/client';
@@ -34,7 +32,7 @@ import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
 
-import { mergeDevice } from './device';
+import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
 import { clearPendingRestore, mergeSnapshots, offlineSnapshot, pendingRestore, stageOffline } from './offline';
 import { additions, assertOwner, countRows } from './offlineData';
@@ -121,9 +119,9 @@ export async function pickBackup(owner: string) {
   checkAccount(owner);
   const known = new Set([...list.deletedIds, ...list.wishes.map(row => row.id)]);
   const newWishes = file.bucket.filter(row => !known.has(row.id)).length;
-  const plan = planStepTransfer(current, file.server, await accessSteps(owner), stepProtection(owner), file.device, file.skippedSteps);
+  const plan = planStepImport(await accessSteps(owner), file.device, stepProtection(owner), file.skippedSteps);
   const changes = Object.keys(mergeDevice(device, plan.device)).length + plan.changes;
-  const rows = countRows(additions(current, plan.server));
+  const rows = countRows(additions(current, file.server));
   const { tasks, habits, habit_logs, projects, task_completions, focus_sessions } = file.server;
   const diary = Object.keys(JSON.parse(file.device[diaryKey] ?? '{}')).length;
   const rewrites = countRewrites(parseRewriteMap(file.device[rewriteKey] ?? '{}'));
@@ -137,7 +135,7 @@ export async function pickBackup(owner: string) {
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
     ...(Object.keys(file.device).some(key => isWorkoutKey(key) || isProgramBackupKey(key)) ? ['운동 기록 포함'] : []),
     ...(plan.changes ? [stepCopy.included] : []),
-    ...(plan.warning ? [plan.warning] : []),
+    ...(plan.partial ? [stepCopy.partial] : []),
     ...(file.device[skinKey] ? ['피부 루틴 포함'] : []),
     ...(practices ? [`연습 기록 ${practices}개`] : []),
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
@@ -192,7 +190,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     await accessReading(owner, book => reading.reduce((next, [key, raw]) => importReading(next, key, raw), book));
   }
   for (const [key, raw] of writes) {
-    if (isStepKey(key) || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
+    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {
@@ -216,34 +214,26 @@ export async function restoreBackup(owner: string, file: BackupFile) {
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);
-  const current = await offlineSnapshot(owner);
-  // Replan inside the serialized edit in case another device linked a successor since preview.
-  let plan!: ReturnType<typeof planStepTransfer>;
-  await accessSteps(owner, book => {
-    plan = planStepTransfer(current, file.server, book, stepProtection(owner), file.device, file.skippedSteps);
-    return plan.book;
-  });
-  const staged = await stageOffline(owner, plan.server);
+  const staged = await stageOffline(owner, file.server);
   checkAccount(owner);
   const wishes = await importWishes(owner, file.bucket, file.deletedIds);
+  let plan!: ReturnType<typeof planStepImport>;
+  await accessSteps(owner, book => {
+    plan = planStepImport(book, file.device, stepProtection(owner), file.skippedSteps);
+    return plan.book;
+  });
   const changes = await restoreDevice(owner, plan.device) + plan.changes;
-  return { added: staged.added + wishes.added + changes, changes, warning: plan.warning };
+  return { added: staged.added + wishes.added + changes, changes, warning: plan.partial ? stepCopy.partial : '' };
 }
 
 export async function sendPending(owner: string) {
   const pending = await pendingRestore(owner);
-  if (!pending) return { added: 0, failed: 0, warning: '' };
+  if (!pending) return { added: 0, failed: 0 };
   if (!onlineManager.isOnline()) throw new Error('offline');
   const current = await serverData(owner);
-  const drained = await drainAccount(owner);
-  const book = await accessSteps(owner);
-  const blocked = new Set(stepProtection(owner));
-  if (!drained) blocked.add(catalogKey);
-  const plan = planStepTransfer(current, pending, book, blocked);
-  const result = await insertMissing(owner, plan.server, current, backupApi(owner), () => checkAccount(owner));
-  // Keep the original pending snapshot on any ambiguity. Repeating insertMissing skips prior successes.
-  if (!result.failed && !plan.unresolved.size) await clearPendingRestore(owner, pending);
+  const result = await insertMissing(owner, pending, current, backupApi(owner), () => checkAccount(owner));
+  if (!result.failed) await clearPendingRestore(owner, pending);
   checkAccount(owner);
   void invalidateAppQueries();
-  return { ...result, warning: plan.warning, failed: result.failed + plan.unresolved.size };
+  return result;
 }

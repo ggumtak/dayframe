@@ -8,6 +8,7 @@ import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
+import { importSteps, type StepBook } from '../habitSteps/state.ts';
 import { parseInsights } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
@@ -407,4 +408,15 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     } catch { /* An unreadable local value is still owned by the user. Leave it untouched. */ }
   }
   return writes;
+}
+
+// Only step pages participate in the event union. All other settings keep their original IDs.
+export function planStepImport(book: StepBook, incoming: Device, blocked?: ReadonlySet<string>, omitted: string[] = []) {
+  const entries = Object.entries(incoming);
+  const steps = entries.filter(([key]) => isStepKey(key));
+  const device = Object.fromEntries(entries.filter(([key]) => !isStepKey(key)));
+  const skipped = new Set([...omitted, ...steps.map(([key]) => key).filter(key => blocked?.has(key))]);
+  const next = importSteps(book, steps, skipped);
+  const changes = steps.filter(([key]) => next.get(key) !== book.get(key)).length;
+  return { device, book: changes ? next : book, changes, partial: skipped.size > 0 };
 }
