@@ -12,7 +12,8 @@ const items = [
 const key = 'dayframe-insights-v1';
 const storage = { 'account-sync/mirror-owner': USER_ID, [key]: JSON.stringify(items) };
 const marker = 'dayframe-active-resolution-v1';
-const active = { ...storage, [marker]: JSON.stringify({ id: 'r1', at: createdAt }) };
+const localMarker = 'account-sync/local/' + USER_ID + '/' + marker;
+const active = { ...storage, [localMarker]: JSON.stringify({ id: 'r1', at: createdAt }) };
 const tap = label => ({ click: { label } });
 const expect = expectText => ({ expectText });
 const seeResolution = expect('하루의 다짐');
@@ -55,14 +56,14 @@ function instrument() {
 const remote = (rows, record = key) => ({ measure: async page => {
   await page.evaluate(([k, value]) => window.previewRecordChange(k, value), [record, rows]);
   await page.waitForFunction(([k, value]) => localStorage.getItem(k) === JSON.stringify(value),
-    [record, rows], { timeout: 5000 });
+    [record === marker ? localMarker : record, rows], { timeout: 5000 });
 } });
 const input = page => page.getByLabel('다짐 입력', { exact: true });
 const fill = value => ({ fill: { label: '다짐 입력', value } });
 const syncedText = value => [{ ...items[0], text: value }, ...items.slice(1)];
 const switched = { id: 'r2', at: '2026-12-11T02:00:00.000Z' };
 const cleared = { id: null, at: '2026-12-12T02:00:00.000Z' };
-const selectionId = page => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.id, marker);
+const selectionId = page => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.id, localMarker);
 const checkDraft = value => ({ measure: async page => {
   if (await input(page).inputValue({ timeout: 2000 }) !== value) throw Error('Draft lost or stale');
 } });

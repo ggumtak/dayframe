@@ -32,5 +32,5 @@ export function saveInsightDraft(
   }
   if (!dirty) return { list, separate: false };
   const item: Insight = { id: newId(), kind: opened.kind, text, createdAt: now };
-  return { list: [...list, item], separate: true };
+  return { list: [...list, patch ? patchInsight(item, patch) : item], separate: true };
 }

@@ -7,6 +7,7 @@ import { appInfo } from '@/features/diagnostics/appInfo';
 import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
 import { exportPages, importPage } from '@/features/growth/state';
+import { activeResolutionKey } from '@/features/insights/model';
 import { exportPlanningDrafts, importPlanningDrafts } from '@/features/planning/draft';
 import { exportPlanningExtras, importPlanningExtras, isPlanningDraftKey, isPlanningExtraKey } from '@/features/planning/extras';
 import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
@@ -21,7 +22,7 @@ import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
   accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
-  restoreRecord,
+  recordStorage, restoreRecord,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
@@ -64,8 +65,9 @@ async function serverData(owner: string): Promise<BackupServerData> {
 
 async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
-  const keys = (await recordDisk.getAllKeys()).filter(isDeviceStoreKey);
+  const keys = (await recordDisk.getAllKeys()).filter(key => key !== activeResolutionKey && isDeviceStoreKey(key));
   const pairs = await recordDisk.multiGet(keys, true);
+  pairs.push([activeResolutionKey, await recordStorage.getItem(activeResolutionKey)]);
   const pair = await accessWorkoutPair(owner);
   const workouts = exportWorkouts(pair.workouts);
   const programs = exportPrograms(pair.programs);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
@@ -37,16 +38,28 @@ import { diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, w
 // Node loads one isolated module per simulated device or restart.
 const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => import('./storage.ts?' + query);
 
+// Run the released mirror and merger together, including how they handle unknown revisions.
+const legacySources = new Map<string, string>();
+function legacySource(file: string) {
+  if (!legacySources.has(file)) {
+    const revision = '5d5dd7094f51a11d1842fd243e571edc022a3773';
+    legacySources.set(file, execFileSync('git', ['show', revision + ':apps/mobile/src/features/sync/' + file],
+      { cwd: new URL('.', import.meta.url), encoding: 'utf8' }));
+  }
+  return legacySources.get(file)!;
+}
+
 function memoryDevices() {
-  return registerHooks({ resolve(specifier, context, next) {
+  return registerHooks({ load(url, context, next) {
+    const { pathname, searchParams } = new URL(url);
+    if (searchParams.has('legacyInsights') && /\/sync\/(storage|records)\.ts$/.test(pathname)) {
+      return { format: 'module-typescript', shortCircuit: true, source: legacySource(pathname.split('/').at(-1)!) };
+    }
+    return next(url, context);
+  }, resolve(specifier, context, next) {
     if (specifier === './records.ts' && new URL(context.parentURL!).searchParams.has('legacyInsights')) {
-      // 5d5dd70 uses the unchanged generic array merger and only mirrors unknown keys.
-      const url = next(specifier, context).url;
-      const code = `import { recordKeys as keys, mergeRecord as merge } from "${url}"; export * from "${url}";
-        export const recordKeys = keys.filter(k => k !== "${activeResolutionKey}");
-        export const mergeRecord = (key, ...args) =>
-          merge(key === 'dayframe-insights-v1' ? 'legacy-array' : key, ...args);`;
-      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+      const target = next(specifier, context);
+      return { ...target, url: target.url + '?legacyInsights' };
     }
     if (specifier === '../planning/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
       const code = 'import { planningPages as p } from "' + next(specifier, context).url
@@ -153,6 +166,141 @@ test('insights · deleting peer stays deleted across first selection, switch and
       assert.deepEqual(rows.get(activeResolutionKey).payload, choice);
       assert.deepEqual(JSON.parse((await picker.recordStorage.getItem(activeResolutionKey))!), choice);
     }
+  } finally { hooks.deregister(); }
+});
+
+function resolutionServer() {
+  type Phone = typeof import('./storage.ts');
+  type Row = { record_key: string; revision: number; payload: Json };
+  const rows = { A: new Map<string, Row>(), B: new Map<string, Row>() };
+  type Owner = keyof typeof rows;
+  const sent: { owner: Owner; revision: number; value: Json }[] = [];
+  const key = 'dayframe-insights-v1';
+  const sync = async (phone: Phone, owner: Owner) => {
+    const table = rows[owner];
+    for (let i = 0; i < 6; i++) {
+      if (!await phone.exchangeRecords(owner, async (known, changes) => {
+        for (const { key, revision, value } of changes) {
+          if (key === activeResolutionKey) sent.push({ owner, revision, value });
+          if ((table.get(key)?.revision ?? 0) === revision) {
+            table.set(key, { record_key: key, revision: revision + 1, payload: value });
+          }
+        }
+        return [...table.values()].filter(row => known[row.record_key] !== row.revision);
+      })) return;
+    }
+    assert.fail('resolution exchange did not settle');
+  };
+  const seed = async (phone: Phone, owner: Owner, choice: { id: string | null; at: string }) => {
+    await phone.bindRecords(owner, null);
+    const item = { id: owner, text: owner, kind: 'resolve', createdAt: choice.at };
+    await phone.recordStorage.setItem(key, JSON.stringify([item]));
+    await phone.recordStorage.setItem(activeResolutionKey, JSON.stringify(choice));
+    await sync(phone, owner);
+  };
+  const checkPeer = async (device: string, owner: Owner, choice: Json, revision = 1) => {
+    const peer = await loadStorage(device + '-peer-' + owner);
+    await peer.bindRecords(owner, null);
+    await sync(peer, owner);
+    assert.deepEqual(rows[owner].get(activeResolutionKey), { record_key: activeResolutionKey, revision, payload: choice });
+    assert.equal(await peer.recordStorage.getItem(activeResolutionKey), JSON.stringify(choice));
+    assert.equal(JSON.parse((await peer.recordStorage.getItem(key))!)[0].id, owner);
+  };
+  return { seed, sync, sent, checkPeer };
+}
+
+test('insights · a legacy switch from A to B cannot transfer a selection or dated clear, even offline', async () => {
+  const hooks = memoryDevices();
+  try {
+    for (const id of ['A', null]) for (const returning of [false, true]) for (const offline of [false, true]) {
+      const device = 'device=switch-' + [id, returning, offline].join('-');
+      const { seed, sync, sent, checkPeer } = resolutionServer();
+      const a = { id, at: '2026-12-12T00:00:00.000Z' };
+      const b = { id: 'B', at: '2026-12-11T00:00:00.000Z' };
+      const first = await loadStorage(device);
+      await seed(returning ? first : await loadStorage(device + '-seed'), 'B', b);
+      if (returning) await first.detachRecords('B');
+      await seed(first, 'A', offline ? { id: id ? null : 'A', at: b.at } : a);
+      if (offline) await first.recordStorage.setItem(activeResolutionKey, JSON.stringify(a));
+      sent.length = 0;
+
+      const old = await loadStorage(device + '&legacyInsights');
+      await old.bindRecords('A', 'A');
+      await old.detachRecords('A');
+      await old.bindRecords('B', null);
+      await sync(old, 'B');
+      // Also exercise a leftover shared value from the previous, unscoped format.
+      if (!offline) await old.recordStorage.setItem(activeResolutionKey, JSON.stringify(a));
+      const upgraded = await loadStorage(device + '&upgraded');
+      const seen: (string | null)[] = [];
+      const off = upgraded.onRecordChange(activeResolutionKey, raw => seen.push(raw));
+      await upgraded.bindRecords('B', 'B');
+      assert.deepEqual(seen, [returning ? JSON.stringify(b) : null]);
+      assert.equal(await old.recordStorage.getItem(activeResolutionKey), null);
+      await sync(upgraded, 'B');
+      off();
+      assert.equal(seen.at(-1), JSON.stringify(b));
+      await checkPeer(device, 'B', b);
+      assert.deepEqual(sent, []);
+
+      await upgraded.detachRecords('B');
+      await upgraded.bindRecords('A', null);
+      assert.equal(await upgraded.recordStorage.getItem(activeResolutionKey), JSON.stringify(a));
+      await sync(upgraded, 'A');
+      await checkPeer(device, 'A', a, offline ? 2 : 1);
+      assert.deepEqual(sent, offline ? [{ owner: 'A', revision: 1, value: a }] : []);
+    }
+  } finally { hooks.deregister(); }
+});
+
+test('insights · sign out, sign back in on legacy and upgrade recovers the owner shadow before publishing', async () => {
+  const hooks = memoryDevices();
+  try {
+    for (const offline of [false, true]) {
+      const device = 'device=signout-' + offline;
+      const { seed, sync, sent, checkPeer } = resolutionServer();
+      const first = await loadStorage(device);
+      const initial = { id: 'A', at: '2026-12-11T00:00:00.000Z' };
+      const choice = offline ? { id: null, at: '2026-12-12T00:00:00.000Z' } : initial;
+      await seed(first, 'A', initial);
+      sent.length = 0;
+      if (offline) await first.recordStorage.setItem(activeResolutionKey, JSON.stringify(choice));
+      await first.detachRecords('A');
+      await first.recordStorage.removeItem(activeResolutionKey); // account store reset after detach
+      const old = await loadStorage(device + '&legacyInsights');
+      await old.bindRecords('A', null);
+      await sync(old, 'A');
+      if (!offline) {
+        // f5a0925 encoded the raw string once more when it detached.
+        const shadow = 'account-sync/local/A/' + activeResolutionKey;
+        await old.recordStorage.setItem(shadow, JSON.stringify(JSON.stringify(choice)));
+      }
+      const upgraded = await loadStorage(device + '&upgraded');
+      const seen: (string | null)[] = [];
+      upgraded.onRecordChange(activeResolutionKey, raw => seen.push(raw));
+      await upgraded.bindRecords('A', 'A');
+      assert.deepEqual(seen, [JSON.stringify(choice)]);
+      await sync(upgraded, 'A');
+      await checkPeer(device, 'A', choice, offline ? 2 : 1);
+      assert.deepEqual(sent, offline ? [{ owner: 'A', revision: 1, value: choice }] : []);
+    }
+  } finally { hooks.deregister(); }
+});
+
+test('insights · a missing acknowledged marker pulls again without sending a deletion', async () => {
+  const hooks = memoryDevices();
+  try {
+    const { seed, sync, sent, checkPeer } = resolutionServer();
+    const device = 'device=missing-marker';
+    const phone = await loadStorage(device);
+    const choice = { id: 'A', at: '2026-12-11T00:00:00.000Z' };
+    await seed(phone, 'A', choice);
+    sent.length = 0;
+    await phone.recordStorage.removeItem(activeResolutionKey);
+    await sync(phone, 'A');
+    assert.deepEqual(sent, []);
+    assert.equal(await phone.recordStorage.getItem(activeResolutionKey), JSON.stringify(choice));
+    await checkPeer(device, 'A', choice);
   } finally { hooks.deregister(); }
 });
 

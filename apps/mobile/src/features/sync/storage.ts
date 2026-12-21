@@ -1,7 +1,7 @@
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
-import { activeResolutionKey } from '../insights/model.ts';
+import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { growthPages } from '../growth/state.ts';
 import {
   canSendPlanningDraft, draftConflictDate, draftConflictKey, draftConflictPrefix, planningDraftsPages, readDraftConflicts,
@@ -46,12 +46,16 @@ interface Replica {
 }
 
 const allowed = new Set(recordKeys);
-const memoDomains = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey]);
+const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey]);
 const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
 const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + key;
+// Older builds change mirror-owner without moving the resolution. Keep it in
+// its owner's shadow even while signed in, using the normal wire key in memory.
+const mirrorKeys = recordKeys.filter(key => key !== activeResolutionKey);
+const diskKey = (id: string, key: string) => key === activeResolutionKey ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
 const edits = new Set<() => void>();
 let replica: Replica | undefined;
@@ -89,6 +93,8 @@ function remember(r: Replica, key: string, raw: string | null) {
 
 function write(key: string, raw: string | null) {
   const r = replica;
+  // Account store resets run after detach and must leave offline choices intact.
+  if (key === activeResolutionKey && !r) return Promise.resolve();
   if (r && allowed.has(key)) {
     const before = r.raw.get(key) ?? null;
     if (raw === before && !r.pendingDisk.has(key)) return Promise.resolve();
@@ -96,7 +102,8 @@ function write(key: string, raw: string | null) {
     r.pendingDisk.add(key);
     edits.forEach(fn => fn());
   }
-  const persisted = ordered(() => raw === null ? recordDisk.removeItem(key) : recordDisk.setItem(key, raw));
+  const target = r ? diskKey(r.id, key) : key;
+  const persisted = ordered(() => raw === null ? recordDisk.removeItem(target) : recordDisk.setItem(target, raw));
   return persisted.then(() => {
     if (r?.raw.get(key) === raw) r.pendingDisk.delete(key);
   });
@@ -113,7 +120,10 @@ export async function restoreRecord(owner: string, key: string, expected: string
 }
 
 export const recordStorage = {
-  getItem: (key: string) => ordered(() => recordDisk.getItem(key)),
+  getItem: (key: string) => ordered(async () => {
+    if (key === activeResolutionKey && !replica) return null;
+    return recordDisk.getItem(replica ? diskKey(replica.id, key) : key);
+  }),
   setItem: (key: string, raw: string) => write(key, raw),
   removeItem: (key: string) => write(key, null),
 };
@@ -477,7 +487,7 @@ export async function detachRecords(previous: string | null) {
     const marker = await recordDisk.getItem(ownerKey);
     const outgoing = marker ?? previous;
     if (outgoing) {
-      const pairs = await recordDisk.multiGet(recordKeys);
+      const pairs = await recordDisk.multiGet(mirrorKeys);
       const backup: [string,string][] = pairs.map(([k,v]) => [shadow(outgoing,k),JSON.stringify(v)]);
       await recordDisk.multiSet([...backup, [ownerKey, '']]);
     } else {
@@ -488,33 +498,54 @@ export async function detachRecords(previous: string | null) {
   });
 }
 
+async function loadResolution(key: string, raw: string | null) {
+  if (raw === null) return null;
+  let choice = null;
+  try {
+    // Previous shadows wrapped the raw JSON in an extra JSON string.
+    const value: unknown = JSON.parse(raw);
+    choice = parseSelection(typeof value === 'string' ? JSON.parse(value) : value);
+  } catch { /* Recover an unreadable marker from the server. */ }
+  if (!choice) {
+    await recordDisk.removeItem(key);
+    return null;
+  }
+  const normalized = JSON.stringify(choice);
+  if (raw !== normalized) await recordDisk.setItem(key, normalized);
+  return normalized;
+}
+
 export async function bindRecords(id: string, previous: string | null) {
   if (replica?.id === id) return;
   await ordered(async () => {
     const raw = new Map(await recordDisk.multiGet(recordKeys));
-    const marker = await recordDisk.getItem(ownerKey);
+    const resolutionKey = diskKey(id, activeResolutionKey);
+    const [[, marker], [, selection]] = await recordDisk.multiGet([ownerKey, resolutionKey]);
+    // An unscoped value left by a previous build has no trustworthy owner.
+    if (raw.get(activeResolutionKey) != null) await recordDisk.removeItem(activeResolutionKey);
     if ((marker ?? previous) !== id) {
       raw.clear();
-      recordKeys.forEach(k => raw.set(k, null));
-      const saved = await recordDisk.multiGet(recordKeys.map(k => shadow(id, k)));
+      mirrorKeys.forEach(k => raw.set(k, null));
+      const saved = await recordDisk.multiGet(mirrorKeys.map(k => shadow(id, k)));
       for (const [i, [, data]] of saved.entries()) {
         if (data !== null) {
           try {
             const parsed: unknown = JSON.parse(data);
-            if (typeof parsed === 'string' || parsed === null) raw.set(recordKeys[i], parsed);
+            if (typeof parsed === 'string' || parsed === null) raw.set(mirrorKeys[i], parsed);
           } catch {
-            console.warn(`[recordStorage] Ignoring corrupt shadow entry for ${recordKeys[i]}`);
+            console.warn(`[recordStorage] Ignoring corrupt shadow entry for ${mirrorKeys[i]}`);
           }
         }
       }
       const restored: [string, string][] = [];
       raw.forEach((v,k) => { if (v !== null) restored.push([k,v]); });
-      const absent = recordKeys.filter(k => raw.get(k) === null);
+      const absent = mirrorKeys.filter(k => raw.get(k) === null);
       if (absent.length) await recordDisk.multiRemove(absent);
       await recordDisk.multiSet([...restored,[ownerKey,id]]);
-      await recordDisk.multiRemove(recordKeys.map(k => shadow(id,k)));
+      await recordDisk.multiRemove(mirrorKeys.map(k => shadow(id,k)));
     }
     if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
+    raw.set(activeResolutionKey, await loadResolution(resolutionKey, selection));
     // Defer loading `account-sync/base/*` until the first `exchangeRecords()` so cold start stays fast.
     replica = {
       id,
@@ -656,8 +687,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     await ordered(async () => {
       for (const [key,raw] of pending) {
         if (r.raw.get(key) !== raw) continue;
-        if (raw === null) await recordDisk.removeItem(key);
-        else await recordDisk.setItem(key,raw);
+        if (raw === null) await recordDisk.removeItem(diskKey(id, key));
+        else await recordDisk.setItem(diskKey(id, key),raw);
         if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
       }
     });
@@ -695,8 +726,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
         delete r.known[key];
         continue;
       }
-      // Clearing a weekly memo writes {content: ''}. Missing maps never imply a delete.
-      if (value === null && memoDomains.has(domainOf(key))) {
+      // Clearing a memo writes empty content. Clearing a selection writes a dated object.
+      if (value === null && preserveIfMissing.has(domainOf(key))) {
         if (row?.payload != null) delete r.known[key];
         continue;
       }
@@ -764,7 +795,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       nextRecords[key] = merged;
       touched.add(domain);
     }
-    if (!same(merged, row.payload) && !(merged === null && memoDomains.has(domain))) {
+    if (!same(merged, row.payload) && !(merged === null && preserveIfMissing.has(domain))) {
       r.dirtyRecords.add(key);
       hasUnpushedMerged = true;
     }
@@ -783,8 +814,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     const pairs: [string,string][] = [];
     const removes: string[] = [];
     for (const [key,raw] of updates) {
-      if (raw === null) removes.push(key);
-      else pairs.push([key,raw]);
+      if (raw === null) removes.push(diskKey(id, key));
+      else pairs.push([diskKey(id, key),raw]);
     }
     if (removes.length) await recordDisk.multiRemove(removes);
     // Commit the visible values and their acknowledged revisions in one

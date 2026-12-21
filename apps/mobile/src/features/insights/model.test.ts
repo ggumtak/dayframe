@@ -93,6 +93,11 @@ test('explicit saves check opening text and preserve both versions after a remot
   assert.deepEqual(save([other], 'mine').list, [other, copy]);
   const converted = [{ ...opened, kind: 'insight' as const }, other];
   assert.deepEqual(save(converted, 'mine').list, [...converted, copy]);
+  const unpinned = [{ ...other, text: 'synced' }];
+  for (const patch of [{ pinned: true }, { kind: 'insight' as const }]) {
+    const result = saveInsightDraft(unpinned, other, 'mine', () => 'copy', second, patch);
+    assert.deepEqual(result, { list: [...unpinned, { ...copy, ...patch }], separate: true });
+  }
 });
 
 test('Today drafts stay bound to the original ID and detect switch, reselect, deletion and clear', () => {
