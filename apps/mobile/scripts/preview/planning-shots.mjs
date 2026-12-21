@@ -2,7 +2,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import * as copy from '../../src/features/planning/copy.ts';
-import * as extra from '../../src/features/planning/copyExtra.ts';
 import { createFixtures, ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
@@ -180,15 +179,15 @@ export default [
     'dayframe-daily-focus-v1': JSON.stringify({ date, mitIds: [ids.detailTask], eveningIds: [] }),
   }, steps: [
     // Two different lists: nothing starts until she picks; keeping hers leaves it untouched.
-    expect(extra.confirmFocusChoose), expect(extra.confirmFocusKeepToday), expect(extra.confirmFocusUseDraft),
-    { snap: 'choose' }, tap(extra.confirmFocusKeepToday), tap(copy.confirmAccept), expect(copy.planningComplete), mineKept,
+    expect(copy.confirmFocusChoose), expect(copy.confirmFocusKeepToday), expect(copy.confirmFocusUseDraft),
+    { snap: 'choose' }, tap(copy.confirmFocusKeepToday), tap(copy.confirmAccept), expect(copy.planningComplete), mineKept,
   ] },
   { name: 'morning-kept', path: '/morning-plan', storage: {
     ...withDraft(storage, draftFor([])),
     'dayframe-daily-focus-v1': JSON.stringify({ date, mitIds: [ids.detailTask], eveningIds: [] }),
   }, steps: [
     // An empty draft never clears what she chose this morning.
-    expect(extra.confirmFocusKept), tap(copy.confirmAccept), expect(copy.planningComplete), mineKept,
+    expect(copy.confirmFocusKept), tap(copy.confirmAccept), expect(copy.planningComplete), mineKept,
   ] },
   { name: 'morning-expanded', path: '/morning-plan', storage: withDraft(storage, draftFor([standup, review])), steps: [
     tap(copy.confirmEdit), expect(copy.planningDone), expect('2 / 3'),
