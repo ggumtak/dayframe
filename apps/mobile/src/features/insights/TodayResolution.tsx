@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 
 import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { useWritingInput } from '@/features/diary/useWritingInput';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
 
@@ -80,6 +81,15 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
     }
   }, [current, change, replaceText]);
 
+  const submit = () => {
+    const separate = editing ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
+    if (separate) {
+      showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.');
+    }
+    close();
+  };
+  useSubmitShortcut(submit, { canSubmit: change === 'dirty' });
+
   return (
     <View style={styles.editor}>
       {editing && !current ? (
@@ -98,13 +108,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
           setChange(unchanged ? 'clean' : text.trim() ? 'dirty' : 'empty');
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
-      <Button label={editing ? '저장' : selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary" disabled={change !== 'dirty'} onPress={() => {
-        const separate = editing ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
-        if (separate) {
-          showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.');
-        }
-        close();
-      }} />
+      <Button label={editing ? '저장' : selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary" disabled={change !== 'dirty'} onPress={submit} />
     </View>
   );
 }

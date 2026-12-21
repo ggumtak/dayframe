@@ -11,6 +11,7 @@ import { keys, writes } from '@/data/keys';
 import { type CompleteTaskVars, type CreateTaskVars, useTasks } from '@/data/tasks';
 import { useAiPrefs } from '@/features/ai/prefs';
 import { useMistakeStore } from '@/features/diary/store';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { accessGrowth } from '@/features/sync/storage';
 import { taskLinks } from '@/features/tasks/taskLinks';
@@ -66,6 +67,7 @@ export function WeekEditor({ owner, draft, close, log, scheduled, today }: Props
       else close();
     });
   }
+  useSubmitShortcut(() => save(), { canSubmit: !!text.trim() && !saving });
   return (
     <View style={styles.stack}>
       {before && !past && alternatives.length ? <>

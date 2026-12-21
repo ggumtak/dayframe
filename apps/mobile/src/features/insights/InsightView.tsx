@@ -1,11 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useWritingInput } from '@/features/diary/useWritingInput';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { haptic } from '@/lib/haptics';
@@ -100,6 +100,7 @@ export function InsightView({
   const active = activeResolution(all, resolutionSelection.useValue());
   const [kind, setKind] = useState<InsightKind>('insight');
   const draftRef = useRef('');
+  const composerInput = useRef<TextInputInstance>(null);
   const [canSave, setCanSave] = useState(false);
   const composer = useWritingInput('');
   const [query, setQuery] = useState('');
@@ -266,6 +267,7 @@ export function InsightView({
     setCanSave(false);
     showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
   };
+  useSubmitShortcut(save, { canSubmit: canSave, field: composerInput });
 
   return (
     // Same keyboard handling as 관찰일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
@@ -281,6 +283,7 @@ export function InsightView({
             ))}
           </View>
           <TextInput
+            ref={composerInput}
             {...composer.inputProps}
             onChangeText={(next) => {
               draftRef.current = next;
@@ -478,6 +481,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
     }
     onClose();
   };
+  useSubmitShortcut(() => handleSave(), { canSubmit: canSave, enabled: !!item, layer: 'sheet' });
 
   return (
     <Sheet visible={!!item} onClose={onClose} title={item ? INSIGHT_KIND_LABEL[item.kind] : ''}>

@@ -4,6 +4,8 @@ export * from './catalog';
 export * from './manager';
 export * from './useListCursor';
 export * from './useTaskShortcuts';
+export * from './submitShortcut';
+export * from './useSubmitShortcut';
 export * from './ShortcutHelpSheet';
 export * from './CommandPalette';
 export * from './GlobalShortcuts';

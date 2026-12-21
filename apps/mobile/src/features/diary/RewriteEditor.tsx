@@ -3,6 +3,7 @@ import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useW
 
 import { Button, Chip, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -122,6 +123,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
     if (covered) Keyboard.dismiss();
     onFinish(action, !covered && base.current?.original === draft.current ? base.current : undefined);
   }
+  useSubmitShortcut(finish, { canSubmit, field: input });
 
   const label = covered ? '다시 쓴 글' : '솔직한 마음';
   return (
