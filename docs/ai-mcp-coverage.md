@@ -146,3 +146,13 @@
 ## 확인한 코드
 
 화면은 앱의 탭·상세 화면, BatchBar, HabitBatchBar, DayKindSettings, settingsIndex와 각 기록 편집기를 확인했습니다. 대화는 assistant/ask의 요청 구성·적용·실행 취소와 features/ai의 prompts, schemas, workspaceCommands, workspaceRuntime, attachments, commandMeta 기준입니다. 외부는 supabase/functions/api/mcp와 workout, 공통 계산은 packages/shared/dayTypes, dayChanges, personalRecords, weeklyMemo, skincare, workout 기준입니다. 일반 앱 API만 있고 도구가 없으면 ×입니다.
+
+## Habit steps
+
+Ailey previews add, rename, move, delete and dated check changes. Deletion needs a second confirmation.
+Use `list_habits` with `habit_id`, `include_steps: true`, optional logical date and offset. Follow nextOffset in pages of 50.
+Use `edit_item` area `habit_steps` with habit_id, revision, step_id and step_action. Add uses a fresh lowercase UUID and title,
+rename takes title, move takes after_id (null for first), set takes date, day_revision and boolean checked.
+Use `remove_habit` mode `delete_step` with habit_id and step_id. Show the preview before resending with revision,
+expected title, confirm_token and confirm_delete true. Read again on conflict. Checking the last step directly also
+logs an empty single-count day. Undoing a check leaves the habit log alone. Deleted habits retain detached step history.
