@@ -114,3 +114,17 @@ test('an unconfirmed pre-ledger delivery cannot recreate a deleted habit check-i
   });
   assert.ok(review);
 });
+
+test('minutes recovered after the app was closed are recorded once and never complete the linked item', async () => {
+  // Reopened a day later: only the minutes on the disk count, not the time until then.
+  let cursor: Receipt = { ...r, outcome: 'save', active: 300000, finished: r.finished + 86400000, elapsed: 86400000 };
+  const rows: string[] = [];
+  let ack = 0;
+  await reconcile(cursor, {
+    current: () => true, checkpoint: async (_, __, patch) => { cursor = { ...cursor, ...patch }; },
+    insert: async row => { rows.push(row.id); assert.equal(Date.parse(row.ended_at!) - r.started, 300000); },
+    read: async () => undefined, missing: async () => false, refresh: async () => {},
+    apply: async () => { throw Error('credited'); }, ack: async () => { ack++; },
+  });
+  assert.deepEqual([rows, ack, cursor.request], [[id], 1, undefined]);
+});
