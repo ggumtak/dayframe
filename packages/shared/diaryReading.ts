@@ -67,11 +67,21 @@ export function readingDays(map: DiaryMap, start: string, from = '', to = '9999-
     .flatMap(date => readingDay(date, map[date], start) ?? []);
 }
 
+/** Dates whose stored row is not a diary entry. A blank or deleted day is not one of them. */
+export function unreadableDays(stored: unknown): string[] {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return [];
+  return Object.entries(stored).filter(([date, row]) => parseRecordDate(date) && row !== null && typeof row?.content !== 'string')
+    .map(([date]) => date).sort();
+}
+
 // Lines 하루 돌아보기 puts in the diary for the owner. Keep in step with features/diary/dayReview.ts (tested there).
 const APP_LINE = /^(?:• (?:완료|습관|집중) · |Q\. |내가 잘한 일은|고마웠던 건|다음에 해 볼 작은 일은)/m;
 export const hasAppLines = (text: string) => APP_LINE.test(text);
 
 const APP_LINE_NOTE = "- '• 완료/습관/집중'은 불러온 기록, 'Q.'는 앱 질문이에요. '내가 잘한 일은·고마웠던 건·다음에 해 볼 작은 일은'은 앞 문구만 앱이 넣었고 뒤는 제가 쓴 말이에요.";
+
+const unreadableNote = (dates: readonly string[]) => dates.length
+  ? [`- 안 쓴 날이 아니라 앱이 읽지 못해서 빠진 날도 있어요: ${dates.slice(0, 20).join(', ')}${dates.length > 20 ? ` 외 ${dates.length - 20}일` : ''}`] : [];
 
 type Scope = 'both' | DiaryKind;
 function scopeOf(kinds: readonly DiaryKind[]): Scope {
@@ -82,7 +92,7 @@ function scopeOf(kinds: readonly DiaryKind[]): Scope {
 
 const changesAtNight = (hour: number) => Number.isInteger(hour) && hour >= 1 && hour <= 5;
 
-function fileNote(days: readonly ReadingDay[], start: string, dayStartHour: number): string[] {
+function fileNote(days: readonly ReadingDay[], start: string, dayStartHour: number, unreadable: readonly string[]): string[] {
   const scope: Record<Scope, string> = {
     both: `- 관찰일기는 ${start}부터예요. 그 앞의 '지난 일기'는 관찰 기록으로 보지 말아 주세요.`,
     observation: `- 관찰일기는 ${start}부터 시작했고, 여기엔 관찰일기만 들어 있어요.`,
@@ -95,6 +105,7 @@ function fileNote(days: readonly ReadingDay[], start: string, dayStartHour: numb
     '',
     scope[scopeOf(days.map(day => day.kind))],
     '- 먼저 실제로 읽은 기간과 맨 끝 표시를 확인했는지 알려 주세요. 빠진 날은 감정이 없었던 게 아니라 안 쓴 날이에요.',
+    ...unreadableNote(unreadable),
     '- 한 번에 다 정리하지 말고 한 부분씩 나눠 이야기해 주세요.',
     '- 패턴을 말할 땐 날짜를 꼭 적고, 제가 쓴 말과 추측을 구분해 주세요. 달랐던 날도 함께 짚어 주세요.',
     '- 진단하듯 단정 짓지 말고 물어보면서 같이 확인해 주세요.',
@@ -125,11 +136,16 @@ function diaryParts(days: readonly ReadingDay[], start: string): Part[] {
 
 export interface DiaryFile { text: string; lastLine: string; first: string; last: string }
 
-/** The whole text for a pasted message or a saved file. `days` is oldest first, never empty. */
-export function buildDiaryFile(days: readonly ReadingDay[], start: string, dayStartHour: number): DiaryFile {
+/**
+ * The whole text for a pasted message or a saved file. `days` is oldest first, never empty.
+ * `unreadable` are the days of the same range that could not be read.
+ */
+export function buildDiaryFile(
+  days: readonly ReadingDay[], start: string, dayStartHour: number, unreadable: readonly string[] = [],
+): DiaryFile {
   const first = days[0].date, last = days[days.length - 1].date;
   const lastLine = `========== 기록 끝 (${first} ~ ${last}, 총 ${days.length}일) · 맨 위 안내대로 읽어 주세요 ==========`;
-  const lines = [...fileNote(days, start, dayStartHour), '', '====================', ''];
+  const lines = [...fileNote(days, start, dayStartHour, unreadable), '', '====================', ''];
   for (const { marker, entries } of diaryParts(days, start)) {
     if (marker) lines.push(marker, '');
     for (const { date, text } of entries) lines.push(`=== ${date} (${recordWeekday(date)}) ===`, text, '');
@@ -143,10 +159,11 @@ export interface RuleFacts {
   appLines: boolean; other: boolean;
   /** False on later pages: only the lines about what that page holds are repeated. */
   opening?: boolean;
+  unreadable?: readonly string[];
 }
 
 /** The short rules sent beside structured entries (에일리 and MCP). */
-export function readingRules({ start, dayStartHour, kinds, appLines, other, opening = true }: RuleFacts): string {
+export function readingRules({ start, dayStartHour, kinds, appLines, other, opening = true, unreadable = [] }: RuleFacts): string {
   const scope: Record<Scope, string> = {
     both: `- 관찰일기는 ${start}부터이고, 그 앞의 '지난 일기'는 관찰 기록으로 보지 말아 주세요.`,
     observation: `- ${start}부터 시작한 관찰일기예요.`,
@@ -162,6 +179,7 @@ export function readingRules({ start, dayStartHour, kinds, appLines, other, open
       ...(changesAtNight(dayStartHour)
         ? [`- 하루가 새벽 ${dayStartHour}시에 바뀌어, 자정~${dayStartHour}시 전 시각은 그 날짜의 늦은 밤이에요.`] : []),
     ] : []),
+    ...unreadableNote(unreadable),
     ...(appLines ? [APP_LINE_NOTE] : []),
     ...(other ? ["- '이 날짜의 다른 기록'은 두 기기에서 같이 쓰거나 에일리가 바꿔 쓰면서 따로 남은 글이니 본문과 겹치는 내용은 중복해 보지 말아 주세요."] : []),
   ].join('\n');

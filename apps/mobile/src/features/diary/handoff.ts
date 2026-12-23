@@ -50,6 +50,13 @@ export function selectDays(map: DiaryMap, start: string, { from, to }: Range): R
   return readingDays(map, start, from, to);
 }
 
+/** The unreadable days of a range: they are named, never counted as days without writing. */
+export function unreadableIn(dates: readonly string[], { from = '', to = '9999-12-31' }: Range): string[] {
+  return dates.filter(date => date >= from && date <= to);
+}
+
+export const unreadableText = (count: number) => `${count}일은 읽지 못해서 복사하거나 저장하는 글에 들어가지 않아요.`;
+
 export function emptyMessage(map: DiaryMap, period: Period, start: string): string {
   if (!readingDays(map, start).length) return '아직 쓴 기록이 없어요.';
   if (period === 'observation') return "시작일 이후 기록이 없어요. 시작일을 바꾸거나 '전체 기록'을 골라 보세요.";
@@ -107,12 +114,14 @@ export async function saveVerified(
 const ATTACHMENT_LIMIT = 16_000;
 
 /** The 자료 record for 에일리: the newest 관찰일기 days that fit whole, oldest first. */
-export function diaryAttachment(map: DiaryMap, start: string, dayStartHour: number) {
+export function diaryAttachment(map: DiaryMap, start: string, dayStartHour: number, unreadable: readonly string[] = []) {
+  const missing = unreadableIn(unreadable, { from: start });
   const all = readingDays(map, start, start);
   const build = (days: readonly ReadingDay[], partial = false) => ({
     rules: readingRules({
       start, dayStartHour, kinds: days.length ? days.map(day => day.kind) : [start ? 'observation' : 'unset'],
       appLines: days.some(day => hasAppLines(day.text)), other: days.some(day => day.other),
+      unreadable: missing,
     }),
     observed_from: start || null,
     from: days[0]?.date ?? null, to: days[days.length - 1]?.date ?? null,

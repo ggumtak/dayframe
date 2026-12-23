@@ -36,9 +36,9 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
     return { area, date: week, record: personalValue('weekly_memo', week, prior), revision: row?.revision ?? 0, prior };
   }
   if (area === '관찰일기') {
-    const map = await readyDiary();
+    const { map, unreadable } = await readyDiary();
     if (claimedAccountId() !== owner) throw new Error('Account changed');
-    record = diaryAttachment(map, readDiaryStart(getPreference(diaryStartPreference)), dayStart);
+    record = diaryAttachment(map, readDiaryStart(getPreference(diaryStartPreference)), dayStart, unreadable);
   }
   if (area === '버킷리스트') record = personalValue('bucket', undefined, currentList(await accessBucket(owner)));
   if (area === '성장') {

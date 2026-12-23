@@ -86,6 +86,6 @@ export async function readDiaryRange(db: Supabase, args: Record<string, unknown>
     total_days: dates.length, entries, ...(unreadable.length ? { unreadable_days: unreadable } : {}),
     returned_from: entries[0]?.date ?? null, returned_to: entries[entries.length - 1]?.date ?? null,
     has_more: !!next, next_from: next?.date ?? null, next_offset: next?.offset ?? null,
-    rules: readingRules({ start, dayStartHour, kinds, appLines, other, opening: offset === undefined }),
+    rules: readingRules({ start, dayStartHour, kinds, appLines, other, unreadable, opening: offset === undefined }),
   };
 }

@@ -1,9 +1,10 @@
-import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, readRecords, weeklyMemoKey } from '@/features/sync/records';
+import { DamagedRecord, diaryKey, legacyMemoCopiesKey, mistakeMemoKey, readRecords, weeklyMemoKey } from '@/features/sync/records';
 import { recordStorage } from '@/features/sync/storage';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 import { warnLocalWrite } from '@/lib/toast';
 
+import { unreadableDays } from './handoff';
 import {
   addMistakeEntry,
   applyOrganizedWeek,
@@ -109,16 +110,21 @@ export function getDiaryMap(): DiaryMap {
   return diaryStore.get();
 }
 
+/** `unreadable`: days that are stored but broken. They must never pass for days without writing. */
+export interface ReadyDiary { map: DiaryMap; unreadable: string[] }
+
 /**
  * The whole diary, for handing it to someone. Waits for the disk and every write before it, and rejects when the stored
- * diary can't be read, so a failed read never looks like an empty diary. Reads only: nothing here is saved again.
+ * diary can't be read (DamagedRecord when it is broken or incomplete), so that never looks like an empty diary.
+ * Reads only: nothing here is saved again.
  */
-export async function readyDiary(): Promise<DiaryMap> {
+export async function readyDiary(): Promise<ReadyDiary> {
   diaryStore.get();
-  const raw = await recordStorage.getItem(DIARY_STORAGE_KEY);
-  if (!readRecords(DIARY_STORAGE_KEY, raw)) throw new Error('Diary unreadable');
+  const raw = await recordStorage.getWhole(DIARY_STORAGE_KEY);
+  if (!readRecords(DIARY_STORAGE_KEY, raw)) throw new DamagedRecord();
   // Memory is never older than the disk: after a failed write it alone holds the newest words.
-  return { ...(raw ? parseDiaryMap(raw) : {}), ...diaryStore.get() };
+  const map = { ...(raw ? parseDiaryMap(raw) : {}), ...diaryStore.get() };
+  return { map, unreadable: raw ? unreadableDays(JSON.parse(raw)).filter(date => !map[date]) : [] };
 }
 
 export function saveDiaryContent(date: string, content: string, promptUsed?: string | null, initialText?: string): void {

@@ -6,6 +6,7 @@ import { Button, Chip, Row, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
 import { useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { DamagedRecord } from '@/features/sync/records';
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
@@ -13,15 +14,20 @@ import { space } from '@/theme';
 
 import {
   buildDiaryFile, COPY_LIMIT, countText, currentPeriod, diaryStartPreference, emptyMessage, handoffFileName, LONG_DIARY,
-  moveRangeEnd, type Period, periodOptions, periodRange, type Range, readDiaryStart, selectDays,
+  moveRangeEnd, type Period, periodOptions, periodRange, type Range, readDiaryStart, selectDays, unreadableIn, unreadableText,
 } from './handoff';
 import { saveDiaryFile } from './handoffFile';
-import { type DiaryMap, parsePlainDate } from './model';
-import { readyDiary } from './store';
+import { parsePlainDate } from './model';
+import { readyDiary, type ReadyDiary } from './store';
 
 type Picking = 'start' | 'from' | 'to';
 const PICK_TITLES: Record<Picking, string> = { start: '관찰일기 시작일', from: '첫날', to: '마지막 날' };
-const UNREADABLE = '일기를 불러오지 못했어요.';
+const UNREADABLE = {
+  failed: '일기를 불러오지 못했어요.',
+  damaged: '저장된 일기 일부를 읽지 못해서 아무것도 넘기지 않았어요. 앱이 지운 글은 없어요.',
+};
+type Unreadable = keyof typeof UNREADABLE;
+const whyUnreadable = (error: unknown): Unreadable => error instanceof DamagedRecord ? 'damaged' : 'failed';
 const dateLabel = (iso: string) => {
   const date = parsePlainDate(iso);
   return date ? `${date.year}년 ${date.month}월 ${date.day}일` : iso;
@@ -29,43 +35,46 @@ const dateLabel = (iso: string) => {
 // The save screen can outlive this sheet. One file at a time.
 let handing = false;
 
-/** Reads the diary again, builds the text once and lets go of it. `map` is what the sheet should now count. */
+/** Reads the diary again, builds the text once and lets go of it. `diary` is what the sheet should now count. */
 async function handOver(action: 'copy' | 'save', { flush, start, range, dayStartHour }: {
   flush: () => void; start: string; range: Range; dayStartHour: number;
-}): Promise<{ done: boolean; map?: DiaryMap | 'failed' }> {
+}): Promise<{ done: boolean; diary?: ReadyDiary | Unreadable }> {
   if (handing) return { done: false };
   handing = true;
   const owner = claimedAccountId();
   const assertCurrent = () => { if (claimedAccountId() !== owner) throw new Error('changed'); };
-  let map: DiaryMap | undefined;
+  let diary: ReadyDiary | undefined;
   try {
     flush();
     try {
-      map = await readyDiary();
+      diary = await readyDiary();
       assertCurrent();
-    } catch {
-      showToast(UNREADABLE, { tone: 'error' });
-      return { done: false, map: 'failed' };
+    } catch (error) {
+      const why = whyUnreadable(error);
+      showToast(UNREADABLE[why], { tone: 'error' });
+      return { done: false, diary: why };
     }
-    const days = selectDays(map, start, range);
-    if (!days.length) return { done: false, map };
-    const file = buildDiaryFile(days, start, dayStartHour);
+    const days = selectDays(diary.map, start, range);
+    if (!days.length) return { done: false, diary };
+    const missing = unreadableIn(diary.unreadable, range);
+    const missed = missing.length ? '\n' + unreadableText(missing.length) : '';
+    const file = buildDiaryFile(days, start, dayStartHour, missing);
     if (action === 'copy') {
       if (file.text.length > COPY_LIMIT) {
         showToast('기록이 길어서 복사할 수 없어요. 파일로 저장해 주세요.');
-        return { done: false, map };
+        return { done: false, diary };
       }
       const Clipboard = await import('expo-clipboard');
       if (!await Clipboard.setStringAsync(file.text, { android: { isSensitive: true } })) throw new Error('clipboard');
-      showToast('복사했어요. AI 채팅에 붙여 넣어 주세요.');
+      showToast('복사했어요. AI 채팅에 붙여 넣어 주세요.' + missed);
     } else {
-      if (!await saveDiaryFile(handoffFileName(days), file, assertCurrent)) return { done: false, map };
-      showToast('파일을 저장했어요. AI 채팅에 첨부해 주세요.');
+      if (!await saveDiaryFile(handoffFileName(days), file, assertCurrent)) return { done: false, diary };
+      showToast('파일을 저장했어요. AI 채팅에 첨부해 주세요.' + missed);
     }
-    return { done: true, map };
+    return { done: true, diary };
   } catch {
     showToast(action === 'copy' ? '복사하지 못했습니다.' : '파일을 저장하지 못했어요. 다시 시도해 주세요.', { tone: 'error' });
-    return { done: false, map };
+    return { done: false, diary };
   } finally {
     handing = false;
   }
@@ -97,30 +106,31 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
   const { dayStartHour } = usePersonalPrefs();
   const [chosen, setChosen] = useState<Period | null>(null);
   const [custom, setCustom] = useState<Required<Range> | null>(null);
-  const [map, setMap] = useState<DiaryMap | 'failed' | null>(null);
+  const [diary, setDiary] = useState<ReadyDiary | Unreadable | null>(null);
   const [busy, setBusy] = useState<'copy' | 'save' | null>(null);
 
   // Read once per opening; each button reads again, so nothing typed meanwhile is missed.
   useEffect(() => {
     let active = true;
     flush();
-    readyDiary().then(value => { if (active) setMap(value); }, () => { if (active) setMap('failed'); });
+    readyDiary().then(value => { if (active) setDiary(value); }, error => { if (active) setDiary(whyUnreadable(error)); });
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const period = currentPeriod(chosen, start);
-  const loaded = map && map !== 'failed' ? map : null;
+  const loaded = diary && typeof diary === 'object' ? diary.map : null;
   const first = loaded ? Object.keys(loaded).sort()[0] : undefined;
   const customRange = custom ?? { from: first && first < todayIso ? first : todayIso, to: todayIso };
   const range = periodRange(period, start, todayIso, customRange);
   const days = loaded ? selectDays(loaded, start, range) : [];
   const chars = countText(days);
+  const missing = diary && typeof diary === 'object' ? unreadableIn(diary.unreadable, range).length : 0;
 
   const hand = async (action: 'copy' | 'save') => {
     setBusy(action);
     const result = await handOver(action, { flush, start, range, dayStartHour });
-    if (result.map) setMap(result.map);
+    if (result.diary) setDiary(result.diary);
     setBusy(null);
     if (result.done) onClose();
   };
@@ -153,7 +163,7 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
     );
   }
 
-  const nothing = !map || (!!loaded && !days.length);
+  const nothing = !diary || (!!loaded && !days.length);
   return (
     <>
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.content}>
@@ -173,9 +183,10 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
           <Row label={PICK_TITLES.start} detail={start ? dateLabel(start) : '정하지 않음'} onPress={() => setPicking('start')} />
         </View>
         <View style={styles.count} accessibilityLiveRegion="polite">
-          {map === 'failed' ? <Txt variant="small">{UNREADABLE}</Txt>
-            : loaded && !days.length ? <Txt variant="small">{emptyMessage(loaded, period, start)}</Txt>
-            : loaded ? <Txt variant="bodyStrong" tabular>{`${days.length}일 · ${chars.toLocaleString('ko-KR')}자`}</Txt> : null}
+          {typeof diary === 'string' ? <Txt variant="small">{UNREADABLE[diary]}</Txt>
+            : loaded && days.length ? <Txt variant="bodyStrong" tabular>{`${days.length}일 · ${chars.toLocaleString('ko-KR')}자`}</Txt>
+            : loaded && !missing ? <Txt variant="small">{emptyMessage(loaded, period, start)}</Txt> : null}
+          {missing ? <Txt variant="small">{unreadableText(missing)}</Txt> : null}
           {chars > LONG_DIARY ? (
             <Txt variant="small">기록이 길어 AI가 일부만 읽을 수 있어요. 기간을 1~2개월로 줄여 보세요.</Txt>
           ) : null}

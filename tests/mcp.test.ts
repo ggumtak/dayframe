@@ -1019,7 +1019,9 @@ test("thought range: permission first, then only written diary days, never 우�
   assert.deepEqual(await read({ date: "2026-12-22" }), { area: "thought", date: "2026-12-22", revision: 3, value: { content: "• 습관 · 물\n기분" } });
 
   records.set(diaryRow("2026-12-23"), { revision: 1, payload: { version: 9 } });
-  assert.deepEqual((await read({})).unreadable_days, ["2026-12-23"]);
+  const damaged = await read({});
+  assert.deepEqual(damaged.unreadable_days, ["2026-12-23"]);
+  assert.match(damaged.rules, /안 쓴 날이 아니라 .*: 2026-12-23\n/);
 });
 
 test("thought range: a cleared start date includes everything and calls nothing observation", async () => {
