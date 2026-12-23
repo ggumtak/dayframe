@@ -158,4 +158,5 @@ The web export runs the same screens and data code, but some things differ or ar
 - Gestures are emulated with touch events: swipe actions and long-press menus may behave differently, and
   keyboard behaviour (Enter, Escape, IME) is a desktop browser's, not Android's.
 - Times depend on the wall clock of the machine running the harness: e.g. "today" tasks timed earlier than
-  now show as past, and the data shifts accordingly from run to run.
+  now show as past, and the data shifts accordingly from run to run. A shot's `now` (epoch ms, e.g. `MORNING` from
+  `fixtures.mjs`) starts its page, its data and the mock at that moment instead: use it for anything timed.

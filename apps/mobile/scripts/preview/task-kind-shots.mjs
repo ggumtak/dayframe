@@ -4,11 +4,12 @@ import { CHECK_ONLY_TAG } from '../../../../packages/shared/taskKind.ts';
 import { unsentCopy } from '../../src/features/settings/signOutCheck.ts';
 import { kindCopy } from '../../src/features/tasks/taskKindCopy.ts';
 import { unclaimedCopy } from '../../src/features/widget/unclaimedCopy.ts';
-import { createFixtures, USER_ID } from './fixtures.mjs';
+import { createFixtures, MORNING, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 import { instrument } from './task-run-shots.mjs';
 
-const base = { path: '/', storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
+const now = MORNING;
+const base = { now, path: '/', storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
   initScript: rpc + releases, viewport: { width: 360, height: 780 } };
 const tap = label => ({ click: { label } });
 const start = tap('위에서부터 시작');
@@ -23,7 +24,7 @@ const setup = (all = false, seconds = 600) => db => {
     .map(t => ({ user_id: USER_ID, tag_id: tag, task_id: t.id }));
   const [meeting, focus, errand, second] = db.tasks;
   Object.assign(meeting, { title: '치과 예약', duration_minutes: null, recurrence_rule: null,
-    due_at: new Date(Date.now() + seconds * 1000).toISOString() });
+    due_at: new Date(now + seconds * 1000).toISOString() });
   Object.assign(focus, { title: '발표 준비', recurrence_rule: null });
   errand.title = '치약 사기';
   Object.assign(second, { title: '독서', parent_task_id: null, due_at: errand.due_at, all_day: true });
@@ -41,7 +42,7 @@ const unclaimed = { ...base.storage, [queueKey]: JSON.stringify(old) };
 // Yesterday's rows: the first `checks` of them 체크만.
 const overdue = checks => db => {
   setup()(db);
-  db.tasks.forEach(task => Object.assign(task, { due_at: new Date(Date.now() - 864e5).toISOString(), all_day: true, parent_task_id: null }));
+  db.tasks.forEach(task => Object.assign(task, { due_at: new Date(now - 864e5).toISOString(), all_day: true, parent_task_id: null }));
   db.taskTags = db.tasks.slice(0, checks).map(t => ({ user_id: USER_ID, tag_id: tag, task_id: t.id }));
 };
 const open = path => ({ measure: page => page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path) });

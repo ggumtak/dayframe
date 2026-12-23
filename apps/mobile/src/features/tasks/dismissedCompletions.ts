@@ -7,11 +7,12 @@ import {
   completionDismissKey,
   parseDismissedCompletions,
   removeDismissedKeys,
+  repeatedOccurrence,
 } from './dismissedCompletionsModel';
 
 const KEY = 'dayframe-dismissed-completions-v1';
 
-export { addDismissedKeys, completionDismissKey, parseDismissedCompletions, removeDismissedKeys };
+export { addDismissedKeys, completionDismissKey, parseDismissedCompletions, removeDismissedKeys, repeatedOccurrence };
 
 const store = createLocalStore<string[]>({
   key: KEY,

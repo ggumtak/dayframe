@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Temporal } from '@js-temporal/polyfill';
 import { runCopy as run } from '../../src/features/taskRun/copy.ts';
 import { pomoCopy as copy } from '../../src/features/tasks/taskPomoCopy.ts';
-import { createFixtures, TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { createFixtures, MORNING, TIME_ZONE, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const plan = { focus: 25, rest: 5, rounds: 3 }, min = 60_000;
@@ -13,11 +13,12 @@ const [a, b] = rows;
 const plansKey = 'account-sync/local/' + USER_ID + '/dayframe-task-pomodoro-v1';
 const titles = ['기획서 초안 쓰기', '책 읽기', '메모 정리'];
 const date = Temporal.Now.plainDateISO(TIME_ZONE).toString();
+const now = MORNING;
 const tap = label => ({ click: { label } });
 const check = measure => ({ measure });
 let db;
 const base = {
-  path: '/', viewport: { width: 360, height: 780 }, initScript: rpc + releases,
+  now, path: '/', viewport: { width: 360, height: 780 }, initScript: rpc + releases,
   storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
     [plansKey]: JSON.stringify({ [a.id]: plan }) },
   prepare(next) {
@@ -32,15 +33,9 @@ const saved = page => stored(page, 'dayframe-task-run-v1');
 const see = (page, text) => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 6000 });
 const press = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
 const rest = ms => new Promise(done => setTimeout(done, ms));
-/** The page's clock, moved by hand: a whole plan in seconds, from the app's own timers. */
-const clockAt = time => check(async page => {
-  await page.clock.install({ time: time() });
-  await page.reload();
-  await rest(2500);
-});
-const clock = clockAt(() => Date.now());
 /** Twenty minutes before the day ends, whatever hour the owner's day starts at (0 in the fixtures). */
-const late = clockAt(() => Date.parse(date + 'T23:40:00+09:00'));
+const late = Date.parse(date + 'T23:40:00+09:00');
+/** The page's clock, moved by hand: a whole plan in seconds, from the app's own timers. */
 const pass = async (page, minutes) => {
   await page.clock.fastForward(minutes * min + 1500);
   await rest(1500);
@@ -73,12 +68,12 @@ const rounds = () => db.focusSessions.map(s => [s.task_id, s.planned_seconds, s.
 const set = [a.id, 1500, 'completed'], on = [a.id, 1500, 'running'];
 const id = n => '00000000-0000-4000-8006-0000000000' + n;
 const session = (n, ago, more = {}) => {
-  const at = new Date(Date.now() - ago * min).toISOString();
+  const at = new Date(now - ago * min).toISOString();
   return { id: id(n), user_id: USER_ID, task_id: a.id, habit_id: null, status: 'running',
     created_at: at, started_at: at, ended_at: null, planned_seconds: 1500, ...more };
 };
 const steps = rows.map(t => ({ id: t.id, due: t.due_at }));
-const during = (shot, sessions, storage) => ({ ...shot,
+const during = (shot, sessions, storage) => ({ now, ...shot,
   prepare(next) {
     base.prepare(next);
     db.focusSessions = sessions();
@@ -86,7 +81,7 @@ const during = (shot, sessions, storage) => ({ ...shot,
 
 const flows = [
   // 집중 tab: every set, both breaks, no break after the last, nothing started after it.
-  { ...base, name: 'pomo-focus-chain', path: '/focus', steps: [clock, link, check(async page => {
+  { ...base, name: 'pomo-focus-chain', path: '/focus', steps: [link, check(async page => {
     await see(page, copy.note);
     await press(page, '집중 시작');
     await rest(1200);
@@ -107,7 +102,7 @@ const flows = [
     assert.equal(new Set(db.focusSessions.map(s => s.id)).size, 3);
   })] },
   // Pausing in a set stops its clock and keeps its number.
-  { ...base, name: 'pomo-focus-pause', path: '/focus', steps: [clock, link, check(async page => {
+  { ...base, name: 'pomo-focus-pause', path: '/focus', steps: [link, check(async page => {
     await press(page, '집중 시작');
     await rest(1000);
     await pass(page, 10);
@@ -121,7 +116,7 @@ const flows = [
     assert.deepEqual(rounds(), [on]);
   })] },
   // A round over the end of the day: the sets go on counting, and three are three.
-  { ...base, name: 'pomo-day-boundary', path: '/focus', steps: [late, link, check(async page => {
+  { ...base, name: 'pomo-day-boundary', now: late, path: '/focus', steps: [link, check(async page => {
     await press(page, '집중 시작');
     await rest(1200);
     for (const n of [2, 3]) {
@@ -134,7 +129,7 @@ const flows = [
     assert.deepEqual(rounds(), [set, set, set]);
   })] },
   // The run belongs to its day. Over midnight it lets go, and the task's own sets still finish by themselves.
-  { ...base, name: 'pomo-run-day-boundary', steps: [late, check(async page => {
+  { ...base, name: 'pomo-run-day-boundary', now: late, steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await pass(page, 25);
@@ -150,7 +145,7 @@ const flows = [
       db.habits = [{ ...habit }];
       db.habitLogs = [];
     },
-    steps: [clock, check(async page => {
+    steps: [check(async page => {
       const sets = () => db.focusSessions.map(s => [s.habit_id, s.planned_seconds, s.status]).reverse();
       const done = [habit.id, 900, 'completed'];
       // A link opened before the records are read only links the habit, so it may take a second try.
@@ -174,7 +169,7 @@ const flows = [
     assert.equal(await page.getByText(copy.set(1, 3)).filter({ visible: true }).count(), 0);
   })] },
   // The run stays on the task through its breaks, over a restart in one, then goes on.
-  { ...base, name: 'pomo-run', steps: [clock, check(async page => {
+  { ...base, name: 'pomo-run', steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await see(page, copy.set(1, 3));
@@ -201,7 +196,7 @@ const flows = [
     await rest(1500);
     assert.deepEqual(rounds().at(-1), [b.id, 3600, 'running']);
   })] },
-  { ...base, name: 'pomo-run-next', steps: [clock, check(async page => {
+  { ...base, name: 'pomo-run-next', steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await pass(page, 25);
@@ -212,7 +207,7 @@ const flows = [
     await pass(page, 6);
     assert.equal(db.focusSessions.length, 2);
   })] },
-  { ...base, name: 'pomo-run-end', steps: [clock, check(async page => {
+  { ...base, name: 'pomo-run-end', steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await pass(page, 25);
@@ -223,7 +218,7 @@ const flows = [
     assert.deepEqual(rounds(), [set]);
   })] },
   // Three minutes, then another task: the minutes are recorded, and the set is still to be done.
-  { ...base, name: 'pomo-switch', steps: [clock, check(async page => {
+  { ...base, name: 'pomo-switch', steps: [check(async page => {
     const go = async title => {
       await page.getByRole('tab', { name: '할 일', exact: true }).last().click({ timeout: 4000 });
       await rest(500);
@@ -248,7 +243,7 @@ const flows = [
     const meta = await stored(page, 'dayframe-focus-meta-v1');
     assert.deepEqual([meta.active.remainingRounds, meta.active.totalRounds], [3, 3], JSON.stringify(meta));
   })] },
-  { ...base, name: 'pomo-run-skip-cut', steps: [clock, check(async page => {
+  { ...base, name: 'pomo-run-skip-cut', steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await pass(page, 3);
@@ -274,7 +269,7 @@ const flows = [
   })] },
   // A second device that knows the session only from the server ends the round with the plan's break, not its own.
   { ...during({ name: 'pomo-second-device' }, () => [session(43, 24.8), session(42, 60, { status: 'completed',
-    ended_at: new Date(Date.now() - 35 * min).toISOString() })],
+    ended_at: new Date(now - 35 * min).toISOString() })],
   { 'dayframe-focus-prefs-v1': JSON.stringify({ mode: 'pomodoro', focusMinutes: 45, shortBreakMinutes: 15 }) }),
   path: '/focus', viewport: base.viewport, initScript: base.initScript, steps: [check(async page => {
     await see(page, copy.set(2, 3));
@@ -336,7 +331,7 @@ const chosen = [
   { ...base, name: 'plain-wait-length', path: '/focus', storage: { ...plain, ...waiting },
     steps: [join, choose('뽀모도로'), choose('50분'), begin, list([[a.id, 3000, 'running']])] },
   { ...base, ...untimed, name: 'plain-wait-rounds', path: '/focus', storage: { ...plain, ...waiting, ...pomodoro },
-    steps: [clock, join, begin, check(page => pass(page, 25)), later,
+    steps: [join, begin, check(page => pass(page, 25)), later,
       check(async () => assert.deepEqual(rounds().slice(0, 4), [set, set, set, set]))] },
   { ...base, name: 'pomo-wait-skip', path: '/focus',
     storage: { ...base.storage, ...waiting, [plansKey]: JSON.stringify({ [a.id]: { focus: 50, rest: 10, rounds: 2 } }) },
@@ -344,7 +339,7 @@ const chosen = [
   { ...base, name: 'pomo-wait-plan', path: '/focus', storage: { ...base.storage, ...waiting },
     steps: [link, begin, list([on]), check(async page => assert.equal((await saved(page)).session, db.focusSessions[0].id))] },
   // A finite chain stays finite, whatever it is linked to on the way.
-  { ...base, ...untimed, name: 'plain-unlink-run', storage: { ...plain, ...pomodoro }, steps: [clock, check(async page => {
+  { ...base, ...untimed, name: 'plain-unlink-run', storage: { ...plain, ...pomodoro }, steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await page.goto(new URL('/focus', page.url()).href);
@@ -352,33 +347,33 @@ const chosen = [
   }), unlink, check(page => pass(page, 25)), later, list([set])] },
   { ...habitShot, name: 'plain-unlink-habit',
     storage: { ...plain, 'dayframe-habit-meta-v1': JSON.stringify({ [habit.id]: { pomodoro: { focus: 15, rest: 3, rounds: 2 } } }) },
-    steps: [clock, openHabit, check(page => pass(page, 15)), unlink, later, check(async () =>
+    steps: [openHabit, check(page => pass(page, 15)), unlink, later, check(async () =>
       assert.deepEqual(db.focusSessions.map(s => [s.habit_id, s.planned_seconds, s.status]).reverse(),
         [[habit.id, 900, 'completed'], [null, 900, 'completed']]))] },
   // Mode 뽀모도로 without a count goes on until it is stopped, as it always did.
   { ...base, ...untimed, name: 'plain-unlink-general', path: '/focus', storage: { ...plain, ...pomodoro },
-    steps: [clock, join, begin, unlink, check(page => pass(page, 25)), later,
+    steps: [join, begin, unlink, check(page => pass(page, 25)), later,
       check(async () => assert.deepEqual(rounds().slice(0, 4), [set, free, free, free]))] },
   { ...base, name: 'pomo-unlink-last', path: '/focus', prepare(next) {
     base.prepare(next);
-    db.focusSessions = [session(42, 31, { status: 'completed', ended_at: new Date(Date.now() - 6 * min).toISOString() }),
-      session(41, 61, { status: 'completed', ended_at: new Date(Date.now() - 36 * min).toISOString() })];
-  }, steps: [clock, link, begin, unlink, check(page => pass(page, 25)), later, list([set, set, set])] },
+    db.focusSessions = [session(42, 31, { status: 'completed', ended_at: new Date(now - 6 * min).toISOString() }),
+      session(41, 61, { status: 'completed', ended_at: new Date(now - 36 * min).toISOString() })];
+  }, steps: [link, begin, unlink, check(page => pass(page, 25)), later, list([set, set, set])] },
   { ...base, name: 'pomo-unlink-first', path: '/focus',
-    steps: [clock, link, begin, unlink, check(page => pass(page, 25)), later, list([set, free, free])] },
+    steps: [link, begin, unlink, check(page => pass(page, 25)), later, list([set, free, free])] },
   { ...base, name: 'pomo-unlink-break', path: '/focus',
-    steps: [clock, link, begin, check(page => pass(page, 25)), unlink, later, list([set, free, free])] },
+    steps: [link, begin, check(page => pass(page, 25)), unlink, later, list([set, free, free])] },
   // Linked to a task with a plan of its own: its sets, then unlinked, still a count.
   { ...base, name: 'pomo-relink-break', path: '/focus',
     storage: { ...base.storage, [plansKey]: JSON.stringify({ [a.id]: plan, [b.id]: { focus: 15, rest: 3, rounds: 2 } }) },
-    steps: [clock, link, begin, check(page => pass(page, 25)), unlink, check(page => join.measure(page, titles[1])),
+    steps: [link, begin, check(page => pass(page, 25)), unlink, check(page => join.measure(page, titles[1])),
       later, list([set, [b.id, 900, 'completed'], [b.id, 900, 'completed']])] },
   { ...base, name: 'pomo-relink-round', path: '/focus',
     storage: { ...base.storage, [plansKey]: JSON.stringify({ [a.id]: plan, [b.id]: { focus: 15, rest: 3, rounds: 2 } }) },
-    steps: [clock, link, begin, unlink, check(page => join.measure(page, titles[1])), check(page => pass(page, 25)), unlink,
+    steps: [link, begin, unlink, check(page => join.measure(page, titles[1])), check(page => pass(page, 25)), unlink,
       later, list([set, [null, 900, 'completed'], [null, 900, 'completed']])] },
   // The plan removed in the run's break: its next set is still the one the bar offers, and the run keeps it.
-  { ...base, name: 'pomo-run-removed', steps: [clock, check(async page => {
+  { ...base, name: 'pomo-run-removed', steps: [check(async page => {
     await press(page, run.start);
     await rest(1500);
     await pass(page, 25);
@@ -401,7 +396,7 @@ const chosen = [
     await see(page, copy.set(2, 3));
   })] },
   // Made 체크만 in a set: that set is recorded, but no break follows and none is announced, as nothing starts after it.
-  { ...base, name: 'pomo-run-check-only', initScript: base.initScript + banners, steps: [clock, check(async page => {
+  { ...base, name: 'pomo-run-check-only', initScript: base.initScript + banners, steps: [check(async page => {
     const told = () => page.evaluate(() => window.banners.length);
     await press(page, run.start);
     await rest(1500);
@@ -427,21 +422,27 @@ const chosen = [
     assert.deepEqual(rounds(), [set]);
   })] },
   // The running task deleted, in its set or in the break: no set of it is offered or counted, and undo brings all of it back.
-  ...['set', 'break'].map(part => ({ ...base, name: 'pomo-run-deleted-' + part, steps: [clock, check(async page => {
+  ...['set', 'break'].map(part => ({ ...base, name: 'pomo-run-deleted-' + part, initScript: base.initScript + banners, steps: [check(async page => {
     const inBreak = part === 'break', line = inBreak ? copy.resting(2, 3) : copy.set(1, 3);
+    // In the set, no break is announced for a task that is gone; undo announces it again.
+    const told = async count => { if (!inBreak) assert.equal(await page.evaluate(() => window.banners.length), count); };
     await press(page, run.start);
     await rest(1500);
     if (inBreak) await pass(page, 25);
     await see(page, line);
+    await told(2);
     const before = await saved(page);
     await erase(page);
+    await told(0);
     assert.deepEqual([await shown(page, line), await shown(page, copy.startNow), await shown(page, inBreak ? '휴식 중' : '집중 중') > 0], [0, 0, true]);
     await page.getByText('실행 취소').click({ timeout: 3000 });
     await rest(1200);
     await see(page, line);
     if (inBreak) await see(page, copy.startNow);
     assert.deepEqual(await saved(page), before);
+    await told(2);
     await erase(page);
+    await told(0);
   }), { snap: 'deleted' }, check(async page => {
     await pass(page, 0.3);
     await pass(page, part === 'break' ? 5 : 25);
@@ -451,24 +452,18 @@ const chosen = [
     await see(page, run.next);
   })] })),
   // A second device opened after midnight counts the sets from before it.
-  { ...base, name: 'pomo-second-midnight', path: '/focus', steps: [check(async page => {
-    const at = (n, ago, more) => session(n, ago + (Date.now() - night) / min, more);
+  { ...base, name: 'pomo-second-midnight', now: night, path: '/focus', prepare(next) {
+    base.prepare(next);
+    const at = (n, ago, more) => session(n, ago + (now - night) / min, more);
     const ended = ago => ({ status: 'completed', ended_at: new Date(night - ago * min).toISOString() });
-    await page.clock.install({ time: night });
     db.focusSessions = [at(43, 1), at(42, 31, ended(6)), at(41, 61, ended(36))];
-    await page.reload();
-    await rest(3500);
-    await see(page, copy.set(3, 3));
-  }), check(page => pass(page, 25)), later, list([set, set, set])] },
+  }, steps: [check(page => see(page, copy.set(3, 3))), check(page => pass(page, 25)), later, list([set, set, set])] },
   // The phone slept through the end of a break: hours later nothing starts by itself, half an hour later it does.
   { ...base, ...untimed, name: 'late-break-general', path: '/focus', storage: { ...plain, ...pomodoro },
-    steps: [clock, join, begin, check(page => pass(page, 25)), check(page => pass(page, 300)), list([set])] },
+    steps: [join, begin, check(page => pass(page, 25)), check(page => pass(page, 300)), list([set])] },
   { ...base, ...untimed, name: 'late-break-soon', path: '/focus', storage: { ...plain, ...pomodoro },
-    steps: [clock, join, begin, check(page => pass(page, 25)), check(page => pass(page, 30)), list([set, on])] },
+    steps: [join, begin, check(page => pass(page, 25)), check(page => pass(page, 30)), list([set, on])] },
   { ...base, name: 'late-break-run', steps: [check(async page => {
-    await page.clock.install({ time: Date.parse(date + 'T10:00:00+09:00') });
-    await page.reload();
-    await rest(2500);
     await press(page, run.start);
     await rest(1500);
     await pass(page, 25);
@@ -486,8 +481,8 @@ const chosen = [
     await rest(1500);
     const now = await saved(page);
     assert.deepEqual([now?.index, now?.session], [0, id(43)]);
-  })] }, () => [session(43, 1), session(42, 31, { status: 'completed', ended_at: new Date(Date.now() - 6 * min).toISOString() }),
-    session(41, 61, { status: 'completed', ended_at: new Date(Date.now() - 36 * min).toISOString() })],
+  })] }, () => [session(43, 1), session(42, 31, { status: 'completed', ended_at: new Date(now - 6 * min).toISOString() }),
+    session(41, 61, { status: 'completed', ended_at: new Date(now - 36 * min).toISOString() })],
   { 'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date, session: id(41), index: 0, steps }) }) },
 ];
 
@@ -518,11 +513,10 @@ const looks = [360, 320].flatMap(width => {
         await row.waitFor({ timeout: 6000 });
       }),
     ] },
-    { ...at, name: name('today'), storage: { ...at.storage, [plansKey]: JSON.stringify({ [rows[2].id]: plan }) },
-      steps: [check(page => see(page, copy.short(plan)))] },
+    { ...at, name: name('today'), steps: [check(page => see(page, copy.short(plan)))] },
     { ...at, name: name('focus'), path: '/focus', steps: [link, { expectText: copy.note }] },
     { ...at, name: name('running'), path: '/focus', steps: [link, tap('집중 시작'), { expectText: copy.set(1, 3) }] },
-    { ...at, name: name('runbar'), steps: [clock, check(async page => {
+    { ...at, name: name('runbar'), steps: [check(async page => {
       await press(page, run.start);
       await rest(1500);
       await see(page, copy.set(1, 3));
