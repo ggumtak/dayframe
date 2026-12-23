@@ -194,4 +194,8 @@ test('applyOptimisticHabitLog and applyOptimisticHabitStats handle rapid multi-c
   assert.equal(logsCleared.length, 0);
   assert.equal(statsCleared.current_period_count, 0);
   assert.equal(statsCleared.current_streak, 4);
+  assert.equal(statsCleared.longest_streak, 4);
+  // A longest streak that really was as long stays when today's check is cleared.
+  const tied = applyOptimisticHabitStats({ ...stats0, current_streak: 5, longest_streak: 5 }, habit, logs3, logsCleared, '2026-11-20', '2026-11-20')!;
+  assert.deepEqual([tied.current_streak, tied.longest_streak], [4, 5]);
 });
