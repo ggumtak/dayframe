@@ -29,6 +29,30 @@ export function promotedSubtaskInput(
   };
 }
 
+/**
+ * The open tasks as a copied tree has to show them: one under a finished subtask stands under its nearest open ancestor.
+ * The originals are deleted with everything below them, so a copy made without it would lose that task.
+ * Null when a parent is in neither list: the finished ones are not loaded, or older than the open ones.
+ */
+export function openTree(open: readonly Task[], completed: readonly Task[] | undefined): Task[] | null {
+  const openIds = new Set(open.map((task) => task.id));
+  const parents = new Map((completed ?? []).map((task) => [task.id, task.parent_task_id]));
+  const tree: Task[] = [];
+  for (const task of open) {
+    let parent = task.parent_task_id;
+    if (parent && !openIds.has(parent)) {
+      const seen = new Set<string>();
+      while (parent && !openIds.has(parent) && !seen.has(parent)) {
+        if (!parents.has(parent)) return null;
+        seen.add(parent);
+        parent = parents.get(parent) ?? null;
+      }
+    }
+    tree.push(parent && parent !== task.parent_task_id && parent !== task.id ? { ...task, parent_task_id: parent } : task);
+  }
+  return tree;
+}
+
 /** The open top-level tasks a promoted subtask joins (same list, not nested), for its position. */
 export function rootSiblingsIn<T extends Pick<Task, 'parent_task_id' | 'project_id'>>(
   openTasks: readonly T[], projectId: string | null,

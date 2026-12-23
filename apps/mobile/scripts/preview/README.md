@@ -39,6 +39,7 @@ node scripts/preview/run.mjs --shots scripts/preview/diary-handoff-shots.mjs  # 
 node scripts/preview/run.mjs --shots scripts/preview/back-exit-shots.mjs  # Android Back stand-in: what closes first, the message before closing
 node scripts/preview/run.mjs --shots scripts/preview/app-link-shots.mjs  # apps linked to tasks and habits, with a stand-in for the Android modules
 node scripts/preview/run.mjs --shots scripts/preview/task-pomo-shots.mjs  # a task's own 뽀모도로: every set and break on a moved clock, the task run, a killed app, a second device
+node scripts/preview/run.mjs --shots scripts/preview/ai-routine-shots.mjs  # 에일리: break ideas, run lengths and an app per subject, applied and undone
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 

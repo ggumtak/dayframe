@@ -2,8 +2,11 @@ import { router } from 'expo-router';
 
 import { createMistake, editMistake, getDiaryMap, getMistakeStore, removeDiaryEntry, removeMistake,
   restoreDeletedDiary, restoreMistakeChange, saveMistakeFixPlan, toggleMistakeDone } from '@/features/diary/store';
+import { addBreakIdea, breakIdeas, removeBreakIdea, restoreBreakIdea } from '@/features/breakIdeas/store';
 import { applyDayTypeEdit } from '@/features/dayType/store';
+import { addDuration, removeDuration } from '@/features/routineRun/durations';
 import { isRoutineRunActive } from '@/features/routineRun/run';
+import { routineDurations } from '@/features/routineRun/store';
 import { habitModalOpen } from '@/features/taskRun/store';
 import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
@@ -16,6 +19,8 @@ import { setTabHidden } from '@/features/settings/tabBar';
 import { getTabBarConfig, setTabBarConfig } from '@/features/settings/tabBarStore';
 
 import { samePomo } from '../../../../../packages/shared/taskPomodoro.ts';
+import { sameIdea } from '../../../../../packages/shared/breakIdeas.ts';
+
 import { guideRoute } from './appGuide';
 import { type ItemOrder, orderChange } from './itemCommands';
 import type { WorkspaceOperation } from './workspaceCommands';
@@ -87,6 +92,24 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       if (!template || template !== op.template) return null;
       deleteCustomTemplate(template.id);
       return { undo: () => restoreCustomTemplate(template, index) };
+    }
+    case 'add_break_idea': {
+      if (breakIdeas.get().some(item => sameIdea(item.text, op.text))) return null;
+      const added = addBreakIdea(op.text);
+      return added && { undo: () => removeBreakIdea(added.id) };
+    }
+    case 'delete_break_idea': {
+      const index = breakIdeas.get().findIndex(item => item.id === op.idea.id && item.text === op.idea.text);
+      const removed = index < 0 ? undefined : removeBreakIdea(op.idea.id);
+      return removed ? { undo: () => restoreBreakIdea(removed, index) } : null;
+    }
+    case 'add_run_length':
+    case 'remove_run_length': {
+      const adding = op.kind === 'add_run_length', list = routineDurations.get();
+      if (list.includes(op.minutes) === adding) return null;
+      const [change, back] = adding ? [addDuration, removeDuration] : [removeDuration, addDuration];
+      routineDurations.set(now => change(now, op.minutes));
+      return { undo: () => routineDurations.set(now => back(now, op.minutes)) };
     }
     case 'search_tasks':
       return { navigate: () => router.push({ pathname: '/search', params: { q: op.query } }) };
