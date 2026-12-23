@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
@@ -18,7 +18,7 @@ import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 import {
   activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
 } from './model';
-import { addInsight, insights, removeInsight, resolutionSelection, restoreInsight, saveInsightText, setResolution, updateInsight } from './store';
+import { addInsight, insights, removeInsight, removeInsights, resolutionSelection, restoreInsight, restoreInsights, saveInsightText, setResolution, updateInsights } from './store';
 
 const KINDS: InsightKind[] = ['insight', 'resolve'];
 
@@ -47,10 +47,11 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
   );
 }
 
-function InsightRow({
+/** Drawn again only when it changes itself: the list can hold years of entries. */
+const InsightRow = memo(function InsightRow({
   item, active, isLast, selectable, selected, onPress,
 }: {
-  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
+  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: (item: Insight) => void;
 }) {
   const { colors } = useTheme();
   const label = active ? '하루의 다짐' : INSIGHT_KIND_LABEL[item.kind];
@@ -59,7 +60,7 @@ function InsightRow({
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
       accessibilityLabel={`${label}: ${item.text}`}
-      onPress={onPress}
+      onPress={() => onPress(item)}
       style={({ pressed }) => [styles.item, selectable && styles.itemSelectable, {
         borderBottomColor: colors.border,
         borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
@@ -82,7 +83,7 @@ function InsightRow({
       </View>
     </Pressable>
   );
-}
+});
 
 /**
  * 기록 > 모아보기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
@@ -106,7 +107,7 @@ export function InsightView({
   const composerInput = useRef<TextInputInstance>(null);
   const [canSave, setCanSave] = useState(false);
   const composer = useWritingInput('');
-  const keepDraft = useBoxDraft(() => ({ insight: '', resolve: '', [kind]: draftRef.current }), (drafts) => {
+  const { keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ insight: '', resolve: '', [kind]: draftRef.current }), (drafts) => {
     const text = drafts.insight ?? drafts.resolve;
     if (!text || draftRef.current) return;
     draftRef.current = text;
@@ -167,6 +168,12 @@ export function InsightView({
     setSelectedIds((prev) => toggleSelected(prev, id));
   }, []);
 
+  const pressRow = useCallback((item: Insight) => {
+    if (selecting) return toggleSelect(item.id);
+    haptic.tap();
+    setOpen(item);
+  }, [selecting, toggleSelect]);
+
   const toggleAll = useCallback(() => {
     haptic.tap();
     setSelectedIds((prev) => toggleSelectAll(prev, shown.map((item) => item.id)));
@@ -193,9 +200,7 @@ export function InsightView({
     haptic.tap();
     const nextPinned = !allSelectedPinned;
     const snapshot = selectedItems.map((item) => ({ id: item.id, pinned: !!item.pinned }));
-    for (const item of selectedItems) {
-      updateInsight(item.id, { pinned: nextPinned });
-    }
+    updateInsights(snapshot.map(({ id }) => ({ id, pinned: nextPinned })));
     showToast(
       nextPinned
         ? (count === 1 ? '맨 위에 고정했어요.' : `${count}개 고정했어요.`)
@@ -204,7 +209,7 @@ export function InsightView({
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
-          for (const entry of snapshot) updateInsight(entry.id, { pinned: entry.pinned });
+          updateInsights(snapshot);
         },
       },
     );
@@ -215,9 +220,7 @@ export function InsightView({
     if (!count) return;
     haptic.tap();
     const snapshot = selectedItems.map((item) => ({ id: item.id, kind: item.kind }));
-    for (const item of selectedItems) {
-      updateInsight(item.id, { kind: nextKind });
-    }
+    updateInsights(snapshot.map(({ id }) => ({ id, kind: nextKind })));
     setKindSheetOpen(false);
     const label = INSIGHT_KIND_LABEL[nextKind];
     showToast(
@@ -226,7 +229,7 @@ export function InsightView({
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
-          for (const entry of snapshot) updateInsight(entry.id, { kind: entry.kind });
+          updateInsights(snapshot);
         },
       },
     );
@@ -249,11 +252,7 @@ export function InsightView({
   const batchDelete = () => {
     if (!count) return;
     haptic.warning();
-    const removed: Insight[] = [];
-    for (const item of selectedItems) {
-      const deleted = removeInsight(item.id);
-      if (deleted) removed.push(deleted);
-    }
+    const removed = removeInsights(selectedItems.map((item) => item.id));
     exitSelecting();
     if (removed.length > 0) {
       showToast(
@@ -262,7 +261,7 @@ export function InsightView({
           actionLabel: '실행 취소',
           onAction: () => {
             haptic.light();
-            for (const entry of removed) restoreInsight(entry);
+            restoreInsights(removed);
           },
         },
       );
@@ -296,7 +295,7 @@ export function InsightView({
         <View style={{ gap: space.sm }}>
           <View style={styles.row}>
             {KINDS.map((value) => (
-              <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={kind === value} onPress={() => setKind(value)} />
+              <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={kind === value} onPress={() => { setKind(value); typedDraft(); }} />
             ))}
           </View>
           <TextInput
@@ -304,6 +303,7 @@ export function InsightView({
             {...composer.inputProps}
             onChangeText={(next) => {
               draftRef.current = next;
+              typedDraft();
               composer.typedText(next);
               setCanSave(Boolean(next.trim()));
             }}
@@ -354,14 +354,7 @@ export function InsightView({
                   isLast={index === pinned.length - 1}
                   selectable={selecting}
                   selected={selecting && selectedIds.has(item.id)}
-                  onPress={() => {
-                    if (selecting) {
-                      toggleSelect(item.id);
-                    } else {
-                      haptic.tap();
-                      setOpen(item);
-                    }
-                  }}
+                  onPress={pressRow}
                 />
               ))}
             </SectionCard>
@@ -376,14 +369,7 @@ export function InsightView({
                   isLast={index === regular.length - 1}
                   selectable={selecting}
                   selected={selecting && selectedIds.has(item.id)}
-                  onPress={() => {
-                    if (selecting) {
-                      toggleSelect(item.id);
-                    } else {
-                      haptic.tap();
-                      setOpen(item);
-                    }
-                  }}
+                  onPress={pressRow}
                 />
               ))}
             </SectionCard>

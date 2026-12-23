@@ -20,6 +20,7 @@ import {
   mergeDiaryMaps,
   mergeMistakeStates,
   linkMistakeTask,
+  type MistakeEntry,
   type MistakeStoreState,
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
@@ -28,6 +29,7 @@ import {
   serializeDiaryMap,
   setWeeklyCommitment,
   toggleMistakeReviewed,
+  saveMistakeEdit,
   updateMistakeFixPlan,
   updateMistakeRawText,
   upsertDiaryEntry,
@@ -242,6 +244,12 @@ export function createMistake(date: string, rawText: string): string {
 export function editMistake(id: string, rawText: string): void {
   const nowIso = new Date().toISOString();
   mistakeStore.set((prev) => updateMistakeRawText(prev, id, rawText, nowIso));
+}
+
+/** From the edit sheet: `opened` is the note as the sheet showed it. */
+export function saveOpenedMistake(opened: MistakeEntry, rawText: string): void {
+  const id = uuid(), nowIso = new Date().toISOString();
+  mistakeStore.set(prev => saveMistakeEdit(prev, opened, rawText, id, nowIso));
 }
 
 export function saveMistakeTask(id: string, taskId: string | undefined, expected?: string): void {

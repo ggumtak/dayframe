@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn, routineCompletion } from './checkIn.ts';
+import { checkInLabel, checkInMessage, doneCount, habitDateLabel, nextCheckIn, routineCompletion } from './checkIn.ts';
 
 test('a tap counts a daily habit up to its goal, then clears the day; a weekly habit ticks once a day', () => {
   const water = { cadence: 'daily' as const, target_count: 3 };
@@ -20,6 +20,12 @@ test('routine completion names the exact daily total it writes and weekly stays 
   assert.deepEqual(nextCheckIn(water, 5, 5).count, 6);
   assert.deepEqual(routineCompletion({ cadence: 'weekly', target_count: 3 }, 0, false), { count: 1, label: '완료하고 다음' });
   assert.deepEqual(routineCompletion({ ...water, target_count: 1 }, 0, true), { count: 1, label: '완료하기' });
+});
+
+test('marking a selection done never takes check-ins away', () => {
+  const water = { cadence: 'daily' as const, target_count: 8 };
+  assert.deepEqual([0, 3, 8, 10].map(count => doneCount(water, count)), [8, 8, 8, 10]);
+  assert.deepEqual([0, 1].map(count => doneCount({ cadence: 'weekly', target_count: 3 }, count)), [1, 1]);
 });
 
 test('first weekly goal, extra check-in and undo each keep their meaning', () => {
