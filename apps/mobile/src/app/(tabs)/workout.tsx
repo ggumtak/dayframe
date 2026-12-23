@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pressable, FlatList, View } from 'react-native';
+import { BackHandler, Pressable, FlatList, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
@@ -8,7 +8,7 @@ import { restoreRotation, workoutBackupKey, routinesKey, readWorkout } from '../
 import { Button, Card, Header, Icon, Loading, Screen, Segmented, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
-import { useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { useAddShortcut, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { accessWorkouts, onRecordChange, retryWorkouts, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
 import { Action, Link, Option, SortPanel, styles } from '@/features/workout/Controls';
 import type { PlanItem, SessionLog } from '../../../../../packages/shared/workoutProgram';
@@ -118,6 +118,13 @@ function Workout({ owner }: { owner: string }) {
     if (hero && !all) return hero.day?.items ?? [];
     return plans;
   }, [past, logs, view.logs, plans, hero, all]);
+  // 루틴 순서 fills the screen and saves each move, so Back closes it like 완료. A workout open over it takes Back itself.
+  const ordering = focused && sort && !active && !edit;
+  useEffect(() => {
+    if (!ordering) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { sorting(false); return true; });
+    return () => back.remove();
+  }, [ordering]);
   const change = useCallback((fn: (before: WorkoutBook) => WorkoutBook) => {
     return accessWorkouts(owner, fn).then(() => {});
   }, [owner]);
@@ -131,6 +138,8 @@ function Workout({ owner }: { owner: string }) {
       });
     }).catch(error);
   }, [change, past]);
+  const create = () => { selectLog(undefined); open(openDraft(null, false, [])); };
+  useAddShortcut(book && !pending && !active && !edit && !sort && showRoutines ? create : undefined);
   if (!book) return <Screen><Header title="운동" />{book === null || failed ? <Card style={styles.stack}>
     <Txt accessibilityRole="alert">운동 기록을 읽을 수 없어 원본을 보호하고 있어요.</Txt>
     <Option label="다시 시도" run={() => { fail(false); retryWorkouts(owner); retry(n => n + 1); }} />
@@ -152,7 +161,6 @@ function Workout({ owner }: { owner: string }) {
 
   const next = nextRoutine(plans, logs);
   const exercises = next?.blocks.flat() ?? [];
-  const create = () => { selectLog(undefined); open(openDraft(null, false, [])); };
   return <Screen>
     <Header title="운동" right={<View style={styles.row}>
       <AssistantButton />

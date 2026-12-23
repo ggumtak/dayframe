@@ -197,13 +197,25 @@ let allowWired = false;
 export function followAllowedApps(): void {
   if (allowWired) return;
   allowWired = true;
-  routineApps.subscribe(() => {
-    try {
-      guard?.routineAllow?.(allowedPackages());
-    } catch {
-      // An older APK keeps the list the run began with.
-    }
-  });
+  routineApps.subscribe(() => sendAllowed());
+  // The engine keeps its list on disk. A linked app lent to a run (below) is still on it if Dayframe was closed meanwhile.
+  routineApps.getWhenReady().then(() => sendAllowed(), () => {});
+}
+
+function sendAllowed(lent?: string): void {
+  try {
+    guard?.routineAllow?.(lent ? [...allowedPackages(), lent] : allowedPackages());
+  } catch {
+    // An older APK keeps the list the run began with.
+  }
+}
+
+/**
+ * Lets one linked app stay open during the run in progress without adding it to 허용 앱; with none, the list alone.
+ * Taking it back never depends on a run: the run may have ended while the app was in front.
+ */
+export function lendAppToRun(app?: string): void {
+  if (!app || isRoutineRunActive()) sendAllowed(app);
 }
 
 let wired = false;

@@ -15,7 +15,6 @@ import { fontFamily, radius, space, useTheme } from '@/theme';
 
 import {
   allDayKinds,
-  CUSTOM_DAY_KIND_ICONS,
   type CustomDayKind,
   type DayKind,
   dayKindCellBadge,
@@ -37,6 +36,7 @@ import {
   DayKindCleanupConfirm, DayKindCleanupNotices, DayKindCleanupPanel, DayKindFlowStatus, DayKindUndo, DayKindUsageRow,
   useDayCleanupFlow, useDayCleanupSource,
 } from './DayKindCleanup';
+import { DayKindIconPicker } from './DayKindEditor';
 import { addCustomDayKind, dayTypes, restoreBuiltinDayKind, setDayKind, setWeekdayKind } from './store';
 
 /**
@@ -249,31 +249,7 @@ function DayKindManageSheetInner({
                 style={styles.addBtn}
               />
             </View>
-            <View style={styles.iconRow}>
-              {CUSTOM_DAY_KIND_ICONS.map((candidate) => {
-                const selected = candidate === icon;
-                return (
-                  <Pressable
-                    key={candidate}
-                    accessibilityRole="button"
-                    accessibilityLabel={`아이콘 ${candidate}`}
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      haptic.tap();
-                      setIcon(candidate);
-                    }}
-                    style={[
-                      styles.iconChoice,
-                      {
-                        backgroundColor: selected ? colors.accentSoft : colors.surfaceMuted,
-                        borderColor: selected ? colors.accent : colors.surfaceMuted,
-                      },
-                    ]}>
-                    <Icon name={candidate} size={15} color={selected ? colors.accentText : colors.textMuted} />
-                  </Pressable>
-                );
-              })}
-            </View>
+            <DayKindIconPicker value={icon} onChange={setIcon} />
           </View>
           </>
         )}
@@ -539,8 +515,4 @@ const styles = StyleSheet.create({
     flex: 1, fontFamily, fontSize: 15, minHeight: 42, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm,
   },
   addBtn: { minHeight: 42, paddingHorizontal: space.md },
-  iconRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  iconChoice: {
-    width: 34, height: 34, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center',
-  },
 });

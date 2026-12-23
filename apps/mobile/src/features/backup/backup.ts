@@ -14,6 +14,7 @@ import { activeResolutionKey } from '@/features/insights/model';
 import { exportPlanningDrafts, importPlanningDrafts } from '@/features/planning/draft';
 import { exportPlanningExtras, importPlanningExtras, isPlanningDraftKey, isPlanningExtraKey } from '@/features/planning/extras';
 import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
+import { exportEbooks, importEbook, isEbookKey } from '@/features/reading/ebook';
 import { exportReading, importReading, isReadingKey } from '@/features/reading/state';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
@@ -24,7 +25,7 @@ import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/stat
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
-  accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   recordStorage, restoreRecord, saveRecordEdits,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
@@ -89,9 +90,10 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const planningDrafts = exportPlanningDrafts(await accessPlanningDrafts(owner));
   const steps = exportSteps(await accessSteps(owner));
   const reading = exportReading(await accessReading(owner));
+  const ebooks = exportEbooks(await accessEbooks(owner));
   checkAccount(owner);
   return { ...Object.fromEntries([...new Map(pairs)].filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...steps };
+    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...steps };
 }
 
 export async function exportBackup(owner: string) {
@@ -201,8 +203,13 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     checkAccount(owner);
     await accessReading(owner, book => reading.reduce((next, [key, raw]) => importReading(next, key, raw), book));
   }
+  const ebooks = writes.filter(([key]) => isEbookKey(key) && !ebookProtection(owner)?.has(key));
+  if (ebooks.length) {
+    checkAccount(owner);
+    await accessEbooks(owner, book => ebooks.reduce((next, [key, raw]) => importEbook(next, key, raw), book));
+  }
   for (const [key, raw] of writes) {
-    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
+    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {

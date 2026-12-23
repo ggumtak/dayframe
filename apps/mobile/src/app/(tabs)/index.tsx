@@ -35,7 +35,7 @@ import { habitDayStatus, habitsCheckableOn, showsToday } from '@/features/habits
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
-  useScreenContext, useScreenFocused, useTaskShortcuts,
+  useAddShortcut, useScreenContext, useScreenFocused, useTaskShortcuts, viewStep,
 } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { TodayResolution } from '@/features/insights/TodayResolution';
@@ -666,8 +666,7 @@ export default function Today() {
       return true;
     }
 
-    const step = matchesCombo(event, 'tab') || matchesCombo(event, ']') ? 1
-      : matchesCombo(event, 'shift+tab') || matchesCombo(event, '[') ? -1 : 0;
+    const step = viewStep(event);
     if (step !== 0) {
       if (!event.repeat) {
         const currentIndex = Math.max(0, views.indexOf(mainView));
@@ -828,9 +827,14 @@ export default function Today() {
             ? '오늘 할 일 없음'
             : '할 일 없음';
 
+  // The visible view's add button, also pressed by Ctrl+N.
+  const addTask = mainView === 'list' ? selecting ? undefined : () => quickAdd.open(slotDefaults)
+    : mainView === 'matrix' && quickAdd.fabHidden ? undefined : () => quickAdd.open();
+  useAddShortcut(addTask, { typing: 'any' });
+
   const timeline = (
     <Timeline
-      onQuickAdd={mainView === 'timeline' ? () => quickAdd.open() : undefined} onQuickMenu={quickAdd.openQuickMenu}
+      onQuickAdd={mainView === 'timeline' ? addTask : undefined} onQuickMenu={quickAdd.openQuickMenu}
       tasks={due} sessions={sessions ?? []} timeZone={timeZone} day={day} overdueCount={0}
       completedToday={done} repeatPreviews={repeatPreviews}
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
@@ -840,6 +844,11 @@ export default function Today() {
   );
 
   const unavailable = isError && !tasks.length;
+  const failed = unavailable ? (
+    <EmptyState
+      icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+      action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
+  ) : null;
   const list = (
     <TaskElapsedContext.Provider value={elapsed}>
     <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><KeyboardAvoidingView behavior="padding" style={styles.single}>
@@ -862,11 +871,7 @@ export default function Today() {
         <Animated.View
           key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
           entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
-          {isLoading ? <Loading /> : unavailable ? (
-            <EmptyState
-              icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
-              action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
-          ) : <>
+          {isLoading ? <Loading /> : failed ? failed : <>
             <CheckOnlyCard style={taskSectionStyle} model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
               onToggleSelect={toggleSelect} onStartSelect={startSelect} focusedTaskId={cursor.focusedId} />
             {top}
@@ -972,7 +977,7 @@ export default function Today() {
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
           {mainView === 'list' ? (
             <TodayTimeTabs condensed={condensed} value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
-              onAdd={selecting ? undefined : () => quickAdd.open(slotDefaults)} onQuickMenu={quickAdd.openQuickMenu} />
+              onAdd={addTask} onQuickMenu={quickAdd.openQuickMenu} />
           ) : null}
           {!selecting && mainView === 'list' ? (
             <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
@@ -985,8 +990,8 @@ export default function Today() {
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           <PlanningEntry today={isToday && !selecting} focused={isFocused} />
-          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleFocus} /> : null}
-          {mainView === 'list' ? list : isLoading ? <Loading /> : (
+          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleFocus} byId={byId} /> : null}
+          {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
               {top}
               <Suspense fallback={<Loading />}>
@@ -1004,7 +1009,7 @@ export default function Today() {
         </View>
         {twoPane ? (
           <View style={[styles.side, { borderLeftColor: colors.border }]}>
-            {isLoading ? null : <Suspense fallback={<Loading />}>{timeline}</Suspense>}
+            {isLoading || unavailable ? null : <Suspense fallback={<Loading />}>{timeline}</Suspense>}
           </View>
         ) : null}
       </View>
@@ -1082,7 +1087,7 @@ export default function Today() {
         pasteDetail={hasClipboard ? (pasteLoc || undefined) : undefined}
         onPaste={hasClipboard ? handlePaste : undefined}
         onShare={shareToday} dayLabel={dayLabel} estimatedMinutes={estimatedMinutes}
-        onSettings={settingsHidden ? openSettings : undefined} />
+        onSettings={settingsHidden ? openSettings : undefined} showsResolution={isToday && mainView === 'list'} />
     </Screen></TaskSelectionContext.Provider>
   );
 }

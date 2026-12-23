@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { accountDiaryStart } from '../../../../../packages/shared/diaryReading.ts';
 import { acceptPreferences, joinPreference, preferencePatch, type PreferenceState, safeFields, splitPreference } from './preferenceFields.ts';
 
 const personal = (value: object) => splitPreference('dayframe-personal-prefs-v1', JSON.stringify(value));
@@ -39,6 +40,24 @@ test('only allowed preference fields cross the account boundary', () => {
   assert.deepEqual(splitPreference('dayframe-auth', 'secret'), {});
   assert.deepEqual(splitPreference('dayframe-ai-prefs-v1', '{"key":"secret","model":"x"}'), { df1_ai_prefs_v1_model: '"x"' });
   assert.deepEqual(safeFields({ email: 'x', df1_theme: 'system', df1_unknown: 'x' }), theme('system'));
+});
+
+test('the diary start date syncs, can be cleared, and the server reads what the app sent', () => {
+  const key = 'dayframe-diary-observed-from';
+  const set = splitPreference(key, '2026-11-02');
+  const sent = preferencePatch({ ...fresh(), values: set, pending: set, migrating: false }, {}, 'aaaaaaaa');
+  assert.equal(accountDiaryStart(sent), '2026-11-02');
+  const other = acceptPreferences(fresh(), sent, {});
+  assert.equal(joinPreference(key, other.values), '2026-11-02');
+  const cleared = splitPreference(key, '');
+  assert.deepEqual(cleared, { df1_diary_observed_from: '' });
+  const patch = preferencePatch({ ...other, values: cleared, pending: cleared }, sent, 'bbbbbbbb');
+  const server = { ...sent, ...patch };
+  assert.equal(accountDiaryStart(server), '');
+  assert.equal(joinPreference(key, acceptPreferences(other, server, {}).values), '');
+  assert.equal(joinPreference(key, acceptPreferences(fresh(), {}, {}).values), null);
+  // An older app drops the field it does not know, and sends nothing for it.
+  assert.deepEqual(preferencePatch({ ...fresh(), migrating: false }, server, 'cccccccc'), {});
 });
 
 test('the next focus toggle travels as a preference, without a running timer or permission state', () => {

@@ -1,27 +1,34 @@
+import { claimedAccountId } from '@/data/client';
+
 import { currentList } from '../bucket/state';
 import { weekSaturdayFor, parsePlainDate } from '../diary/model';
-import { weeklyMemos } from '../diary/store';
+import { diaryAttachment, diaryStartPreference, readDiaryStart } from '../diary/handoff';
+import { readyDiary, weeklyMemos } from '../diary/store';
 import { weekOf } from '../growth/journal';
 import { current } from '../growth/state';
 import { practicesKey } from '../growth/model';
 import { logicalToday } from '../../lib/dayMath';
 import { readingAttachment } from '../reading/assistant';
 import { reading } from '../reading/copy';
+import { getPreference } from '../settings/accountPreferences';
 import type { StartOfWeek } from '../settings/prefs';
 import { checksOf, fileOf } from '../skin/state';
-import { accessBucket, accessGrowth, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '../sync/storage';
+import { accessBucket, accessEbooks, accessGrowth, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '../sync/storage';
 import { programAi } from '../workout/program/copy';
 import { programAttachment } from './programWriting';
 import { workoutAttachment } from './workoutWriting';
 import { personalKey, personalValue } from '../../../../../packages/shared/personalRecords';
 import type { Workspace } from './workspaceCommands';
 
-export const attachments = ['주간 메모', '버킷리스트', '성장', '피부', '운동', programAi.area, reading] as const;
+export const attachments = ['주간 메모', '관찰일기', '버킷리스트', '성장', '피부', '운동', programAi.area, reading] as const;
 export type Attachment = typeof attachments[number];
 
 export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number, request = ''): Promise<Workspace['attachment']> {
   let record: unknown;
-  if (area === reading) return readingAttachment(await accessReading(owner), owner, logicalToday(zone, dayStart).toString(), request);
+  if (area === reading) {
+    return readingAttachment(await accessReading(owner), owner, logicalToday(zone, dayStart).toString(), request,
+      await accessEbooks(owner).catch(() => undefined));
+  }
   if (area === programAi.area) {
     return programAttachment(await accessWorkoutPair(owner), owner, date, zone, dayStart, start, programProtection(owner));
   }
@@ -30,6 +37,11 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
     const prior = weeklyMemos.get()[week];
     const row = recoveryRow(owner, personalKey('weekly_memo', week));
     return { area, date: week, record: personalValue('weekly_memo', week, prior), revision: row?.revision ?? 0, prior };
+  }
+  if (area === '관찰일기') {
+    const { map, unreadable } = await readyDiary();
+    if (claimedAccountId() !== owner) throw new Error('Account changed');
+    record = diaryAttachment(map, readDiaryStart(getPreference(diaryStartPreference)), dayStart, unreadable);
   }
   if (area === '버킷리스트') record = personalValue('bucket', undefined, currentList(await accessBucket(owner)));
   if (area === '성장') {

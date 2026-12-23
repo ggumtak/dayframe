@@ -16,43 +16,13 @@
  * - a loop (A after B, B after A, which the editor does not allow but a merge of two devices could make): each keeps its
  *   own time of day and every habit is still listed once.
  */
-import { WAKE } from './chain.ts';
-import type { HabitTimeOfDay } from './habitMeta.ts';
+import {
+  type HabitPlacementInfo, type HabitTimeOfDay, habitTimeGroup, TIME_GROUP_ORDER, WAKE,
+} from '../../../../../packages/shared/habitLinks.ts';
 
-/** The time groups in the order they are listed. */
-export const TIME_GROUP_ORDER: readonly HabitTimeOfDay[] = ['morning', 'afternoon', 'evening', 'anytime'];
-
-/** What placing a habit reads from its HabitMeta. */
-export interface HabitPlacementInfo {
-  timeOfDay?: HabitTimeOfDay;
-  after?: string;
-}
+export { type HabitPlacementInfo, habitTimeGroup, TIME_GROUP_ORDER };
 
 type InfoOf = (id: string) => HabitPlacementInfo | undefined;
-
-const groupOf = (value: unknown): HabitTimeOfDay =>
-  (TIME_GROUP_ORDER as readonly unknown[]).includes(value) ? (value as HabitTimeOfDay) : 'anytime';
-
-/**
- * The time group a habit is listed in (see the file comment). `known` holds the ids of habits that exist (archived or
- * not); a link to anything else that has nothing stored either is a dangling link.
- */
-export function habitTimeGroup(id: string, infoOf: InfoOf, known: ReadonlySet<string>): HabitTimeOfDay {
-  const seen = new Set([id]);
-  let cursor = id;
-  for (;;) {
-    const info = infoOf(cursor);
-    const parent = info?.after;
-    if (!parent) return groupOf(info?.timeOfDay);
-    if (parent === WAKE) return 'morning';
-    // A loop: a habit in it keeps its own setting; one that leads into it takes the setting of the habit it enters at.
-    if (seen.has(parent)) return groupOf(infoOf(parent)?.timeOfDay);
-    // Linked to a habit that is gone: its own setting (the group it was linked into).
-    if (!known.has(parent) && !infoOf(parent)) return groupOf(info?.timeOfDay);
-    seen.add(parent);
-    cursor = parent;
-  }
-}
 
 export interface PlacedHabit<H> {
   habit: H;

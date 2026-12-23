@@ -1,3 +1,4 @@
+import { TaskAppMenuRow } from '@/features/appLink/AppLink';
 import { useTaskKinds } from './useTaskKinds';
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -327,6 +328,7 @@ function TaskMenuContent({
           </View>
         ) : null}
         {moreRow('addSubtask')}
+        <TaskAppMenuRow taskId={task.id} run={run} />
         <Row icon="maximize-2" label="자세히 보기" onPress={() => run(() => router.push({ pathname: '/task/[id]', params: { id: task.id } }))} />
 
         <Row

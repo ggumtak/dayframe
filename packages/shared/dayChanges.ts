@@ -98,8 +98,8 @@ export function dayView({ calendar: c, meta }: DayData, habits: readonly DayHabi
       days, orphaned: days.filter(k => !activeIds.has(k)),
     };
   });
-  const types = active.map(({ id, label, builtin }) => ({
-    id, label, builtin,
+  const types = active.map(({ id, label, icon, builtin }) => ({
+    id, label, icon, builtin,
     weekdays: weekdays.flatMap((k, i) => k === id ? [i + 1] : []),
     dates: [] as string[], habits: [] as typeof entries,
   }));

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { joinPreference, splitPreference } from './preferenceFields.ts';
 import { STARTUP_LABELS } from './labels.ts';
 import {
-  DEFAULT_TAB_BAR, fitTabs, hiddenTabs, isDefaultTabBar, isTabName, moveTab, normalizeTabBar, parseStoredBar, parseTabBar, resumeTab, setTabHidden, tabBarPatch, TAB_LABELS, visibleTabs,
+  DEFAULT_TAB_BAR, fitTabs, hiddenTabs, isDefaultTabBar, isTabName, moveTab, normalizeTabBar, parseStoredBar, parseTabBar, resumeTab, setTabHidden, stepTab, tabBarPatch, TAB_LABELS, visibleTabs,
 } from './tabBar.ts';
 
 test('stock six-tab order inserts 성장, custom order appends once, hidden survives a missing order field', () => {
@@ -30,6 +30,27 @@ test('old six-tab hidden-field edits cannot undo an explicit choice about 성장
   assert.deepEqual(updated.hidden, ['inbox', 'growth']);
   const show = splitPreference(key, JSON.stringify(tabBarPatch(updated, setTabHidden(updated, 'growth', false))));
   assert.deepEqual(parseTabBar(joinPreference(key, { ...hide, ...show })).hidden, ['inbox']);
+});
+
+test('Tab steps through her own order, skips hidden tabs and wraps at both ends', () => {
+  const config = normalizeTabBar({ order: ['diary', 'habits', 'inbox', 'focus', 'upcoming', 'growth', 'workout'], hidden: ['inbox', 'growth'] });
+  const walk = (from: string, step: -1 | 1) => {
+    const seen = [from];
+    for (let at = stepTab(config, from, step); at && !seen.includes(at); at = stepTab(config, at, step)) seen.push(at);
+    return seen;
+  };
+  assert.deepEqual(walk('index', 1), ['index', 'diary', 'habits', 'focus', 'upcoming', 'workout']);
+  assert.deepEqual(walk('index', -1), ['index', 'workout', 'upcoming', 'focus', 'habits', 'diary']);
+  assert.equal(stepTab(config, 'workout', 1), 'index');
+  // Tabs that do not fit the bar sit under 더 and are still stepped through.
+  assert.ok(fitTabs(visibleTabs(DEFAULT_TAB_BAR), 320).more.includes('diary'));
+  assert.equal(stepTab(DEFAULT_TAB_BAR, 'index', -1), 'diary');
+  // A hidden tab opened from 설정, and a bar with 할 일 alone.
+  assert.equal(stepTab(config, 'inbox', 1), 'index');
+  assert.equal(stepTab(config, 'inbox', -1), 'workout');
+  const alone = normalizeTabBar({ hidden: [...DEFAULT_TAB_BAR.order] });
+  assert.equal(stepTab(alone, 'index', 1), undefined);
+  assert.equal(stepTab(alone, 'habits', 1), 'index');
 });
 
 test('bar preserves 44dp, custom order and hidden flags through compact layouts', () => {

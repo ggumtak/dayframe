@@ -8,7 +8,8 @@ import { exerciseInfo, openDraft } from '../../../../../packages/shared/workout.
 import { book as readingBook } from '../../../../../tests/readingFixtures.ts';
 import { readingAttachment } from '../reading/assistant.ts';
 import { saveReading } from '../reading/state.ts';
-import { addMistakeEntry, EMPTY_MISTAKE_STATE, upsertDiaryEntry } from '../diary/model.ts';
+import { diaryAttachment } from '../diary/handoff.ts';
+import { addMistakeEntry, EMPTY_MISTAKE_STATE, parseDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
 import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
@@ -39,6 +40,8 @@ const workspace: Workspace = {
   dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [{ id: 'x', label: 'X' }] }, meta: {} },
   shareWriting: false,
 };
+const hiddenWork = { ...workspace, dayData: { ...workspace.dayData!, calendar: { ...workspace.dayData!.calendar, hiddenBuiltins: ['work' as const] } } };
+const twoTypes = { ...workspace, dayData: { ...workspace.dayData!, calendar: { ...workspace.dayData!.calendar, custom: [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }] } } };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
 const startable = { ...workspace, taskRun: { key: 'snapshot', current: 'A', next: 'A', count: 2, active: false, canStart: true } };
 const inRun = { ...running, taskRun: { ...startable.taskRun, active: true, next: 'B' } };
@@ -124,6 +127,26 @@ test('screen snapshot represents the selected IDs and guides, excludes free text
   assert.match(shared, /개인 실수 원문/);
 });
 
+test('an attached 관찰일기 is sent once: the same days leave 일기 본문, and mistakes stay', () => {
+  const map = parseDiaryMap(JSON.stringify({ [diary.date]: diary }));
+  const attachment = { area: '관찰일기', date, record: diaryAttachment(map, '', 0) };
+  const prompt = workspacePrompt({ ...workspace, shareWriting: true, attachment });
+  assert.equal(prompt.split('개인 일기 원문').length - 1, 1);
+  assert.match(prompt, /개인 실수 원문/);
+  assert.match(prompt, /"truncated":false/);
+  // The largest record still reaches the model whole.
+  const full = parseDiaryMap(JSON.stringify(Object.fromEntries(Array.from({ length: 28 }, (_, i) =>
+    ['2026-11-' + String(i + 1).padStart(2, '0'), { ...diary, content: '줄 "바꿈"\n'.repeat(120) }]))));
+  assert.equal(attachmentExcerpt({ ...attachment, record: diaryAttachment(full, '', 0) }).truncated, false);
+});
+
+test('에일리 can open AI랑 읽기, which hands nothing over by itself', () => {
+  const op = parse([make('open_screen', 'handoff')]).actions[0]?.operation;
+  assert.ok(op?.kind === 'open_screen');
+  assert.match(guideRoute(op.screen, date), /^\/diary\?section=thought&handoff=1&at=\d+$/);
+  assert.equal(guideMatches(workspace.guide, 'AI랑 읽기')[0].id, 'handoff');
+});
+
 test('기록 guide destinations and source labels stay available with a hidden tab', () => {
   const { guide } = workspace;
   assert.equal(screenTitle('diary', guide), '기록');
@@ -205,6 +228,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     set_workout_memo: ['memo-0', { diary_content: '세 번째 별이 선명했다', date }, attached],
     set_workout_tip: ['tip-0', { diary_content: '종이 끝을 맞추기' }, attached],
     merge_day_type: ['work', { day_kind: 'rest' }], delete_day_type: ['x'],
+    add_day_type: ['', { title: '휴가', day_icon: 'sun' }], update_day_type: ['x', { title: '휴가' }], restore_day_type: ['work', {}, hiddenWork],
+    reorder_day_types: ['', { ordered_ids: 'y' }, twoTypes],
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],

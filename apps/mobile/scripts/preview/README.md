@@ -34,6 +34,10 @@ node scripts/preview/run.mjs --skip-build --shots scripts/preview/skin-shots.mjs
 node scripts/preview/run.mjs --shots scripts/preview/growth-shots.mjs     # 성장, linked records, weekly slots and the responsive bar
 node scripts/preview/run.mjs --shots scripts/preview/reading-shots.mjs --out scripts/preview/out/reading/light
 node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/reading-shots.mjs --out scripts/preview/out/reading/dark
+node scripts/preview/run.mjs --shots scripts/preview/keyboard-nav-shots.mjs  # Tab between tabs, Ctrl+N on every add button
+node scripts/preview/run.mjs --shots scripts/preview/diary-handoff-shots.mjs  # AI랑 읽기 pill at 320/360/390 dp, sheet states, saved file
+node scripts/preview/run.mjs --shots scripts/preview/back-exit-shots.mjs  # Android Back stand-in: what closes first, the message before closing
+node scripts/preview/run.mjs --shots scripts/preview/app-link-shots.mjs  # apps linked to tasks and habits, with a stand-in for the Android modules
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 

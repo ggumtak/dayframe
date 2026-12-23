@@ -6,17 +6,20 @@ import type { IconName } from '@/components/ui';
 import { type HabitDays } from '@/features/dayType/model';
 import { setHabitReminder } from '@/features/reminders/overrides';
 import type { PomodoroStep } from '@/features/routineRun/durations';
-import type { TaskLink } from '@/features/tasks/taskChain';
 import { taskLinks } from '@/features/tasks/taskLinks';
 import { habitKey, repositionInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
 
 import { WAKE } from './chain';
-import { descendantIds, planHabitDelete, planUnarchiveHabit } from './deletePlan';
+import { planHabitDelete } from './deletePlan';
 import { habitOrder } from './habitOrder';
-import { habitTimeGroup } from './layout';
 
-export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+import type { HabitTimeOfDay } from '../../../../../packages/shared/habitLinks';
+import {
+  patchHabitMeta, restoredHabitMeta, withoutHabitMeta, withoutKeys, withoutLinks,
+} from '../../../../../packages/shared/recordCleanup';
+
+export type { HabitTimeOfDay };
 
 /**
  * What this device remembers about a habit beyond what the server stores: when in the day it belongs, and
@@ -94,45 +97,11 @@ function save() {
   recordStorage.setItem(KEY, JSON.stringify(cache)).catch(() => {});
 }
 
-function applyPatchToCache(habitId: string, patch: Partial<HabitMeta>): {
-  prevMeta: HabitMeta | undefined;
-  prevGroup: HabitTimeOfDay;
-  nextGroup: HabitTimeOfDay;
-  descendants: string[];
-  touchesPlacement: boolean;
-} {
-  const prevMeta = cache[habitId];
-  const touchesPlacement = 'after' in patch || 'timeOfDay' in patch;
-  const prevGroup = touchesPlacement
-    ? habitTimeGroup(habitId, (id) => cache[id], new Set(Object.keys(cache)))
-    : 'anytime';
-
-  const merged: Record<string, unknown> = { ...prevMeta };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) delete merged[key];
-    else merged[key] = value;
-  }
-
-  const nextCache: Record<string, HabitMeta> = { ...cache, [habitId]: merged as HabitMeta };
-  let descendants: string[] = [];
-  let nextGroup: HabitTimeOfDay = prevGroup;
-
-  if (touchesPlacement) {
-    nextGroup = habitTimeGroup(habitId, (id) => nextCache[id], new Set(Object.keys(nextCache)));
-    if (merged.after) {
-      nextCache[habitId] = { ...(merged as HabitMeta), timeOfDay: nextGroup };
-    }
-    descendants = descendantIds(habitId, nextCache);
-    for (const descId of descendants) {
-      const current = nextCache[descId];
-      if (current && current.timeOfDay !== nextGroup) {
-        nextCache[descId] = { ...current, timeOfDay: nextGroup };
-      }
-    }
-  }
-
-  cache = nextCache;
-  return { prevMeta, prevGroup, nextGroup, descendants, touchesPlacement };
+function applyPatchToCache(habitId: string, patch: Partial<HabitMeta>) {
+  const prevMeta: HabitMeta | undefined = cache[habitId];
+  const { map, ...result } = patchHabitMeta(cache, habitId, patch);
+  cache = map;
+  return { prevMeta, ...result };
 }
 
 function applyDeleteToCache(habitId: string): boolean {
@@ -143,28 +112,14 @@ function applyDeleteToCache(habitId: string): boolean {
   return true;
 }
 
-function applyCleanupDeletedToCache(habitId: string, knownIds?: Iterable<string>): void {
-  const knownList = knownIds ? [...knownIds] : undefined;
-  const updates = planHabitDelete(habitId, cache, knownList);
-  for (const [followerId, patch] of Object.entries(updates)) {
-    applyPatchToCache(followerId, patch);
-  }
-  applyDeleteToCache(habitId);
-  // Sweep any remaining dangling `after` reference still pointing at the deleted habit (or another missing id).
-  const liveAfterDelete = knownList ? new Set(knownList.filter((id) => id !== habitId)) : null;
-  for (const [id, meta] of Object.entries(cache)) {
-    if (!meta?.after || meta.after === WAKE) continue;
-    if (meta.after === habitId || (liveAfterDelete && !liveAfterDelete.has(meta.after) && !(meta.after in cache))) {
-      const fallbackGroup = habitTimeGroup(id, (key) => cache[key], liveAfterDelete ?? new Set(Object.keys(cache)));
-      applyPatchToCache(id, { after: undefined, timeOfDay: fallbackGroup });
-    }
-  }
+function applyCleanupDeletedToCache(habitId: string, knownIds?: readonly string[]): void {
+  cache = withoutHabitMeta(cache, habitId, knownIds);
 }
 
 function applyRelinkUnarchivedToCache(habitId: string, liveIds: ReadonlySet<string>): boolean {
-  const patch = planUnarchiveHabit(habitId, cache, liveIds);
-  if (!patch) return false;
-  applyPatchToCache(habitId, patch);
+  const next = restoredHabitMeta(cache, habitId, liveIds);
+  if (next === cache) return false;
+  cache = next;
   return true;
 }
 
@@ -277,21 +232,10 @@ export function cleanupDeletedHabit(habitId: string, knownIds?: Iterable<string>
   notify();
   save();
   setHabitReminder(habitId, null);
-  habitOrder.set((order) => (order.includes(habitId) ? order.filter((id) => id !== habitId) : order));
-  const key = habitKey(habitId);
-  todayOrder.set((order) => (order.includes(key) ? order.filter((item) => item !== key) : order));
-  taskLinks.set((links) => {
-    let changed = false;
-    const next: Record<string, TaskLink> = {};
-    for (const [taskId, link] of Object.entries(links)) {
-      if (link.kind === 'habit' && link.id === habitId) {
-        changed = true;
-        continue;
-      }
-      next[taskId] = link;
-    }
-    return changed ? next : links;
-  });
+  const ids = new Set([habitId]);
+  habitOrder.set((order) => withoutKeys(order, ids));
+  todayOrder.set((order) => withoutKeys(order, new Set([habitKey(habitId)])));
+  taskLinks.set((links) => withoutLinks(links, 'habit', ids));
 }
 
 /**
@@ -328,7 +272,7 @@ export function getHabitMetaMap(): Record<string, HabitMeta> {
   return cache;
 }
 
-const subscribeHabitMeta = (listener: () => void) => {
+export const subscribeHabitMeta = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };

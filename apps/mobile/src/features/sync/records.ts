@@ -1,3 +1,4 @@
+import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
 import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
@@ -11,6 +12,7 @@ export const mistakeMemoKey = 'dayframe-mistake-memo-v1';
 export const weeklyMemoKey = 'dayframe-mistake-weekly-memos-v1';
 export const legacyMemoCopiesKey = 'dayframe-mistake-memo-copies-v1';
 export const askChatKey = 'dayframe-ask-chat-v1';
+export const taskAppsKey = 'dayframe-task-apps-v1';
 export const recordKeys = [
   diaryKey, rewriteKey, mistakeMemoKey, weeklyMemoKey, legacyMemoCopiesKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
@@ -20,7 +22,7 @@ export const recordKeys = [
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', activeResolutionKey, 'dayframe-break-ideas-v1',
   'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1', 'dayframe-pomodoro-progress-v1',
-  feedbackDomain,
+  taskAppsKey, feedbackDomain,
 ];
 /**
  * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and
@@ -52,6 +54,9 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
   return readRecords(key, raw) ?? {};
 }
 
+/** What is stored under a key is broken or incomplete. It must not pass for an empty record. */
+export class DamagedRecord extends Error {}
+
 /** Like `unpack`, but `undefined` when the stored text can't be read, which is not the same as a cleared record. */
 export function readRecords(key: string, raw: string | null): Record<string, Json> | undefined {
   if (raw === null) return {};
@@ -79,6 +84,10 @@ export function readRecords(key: string, raw: string | null): Record<string, Jso
       .map(([date, entry]) => [key + '/' + date, entry]),
   );
 }
+
+/** A stored diary day that is not a diary entry. Kept as it is, never sent, never taken for a deletion. */
+export const brokenDay = (key: string, value: Json | undefined) => key.startsWith(diaryKey + '/') && value != null
+  && !(obj(value) && typeof value.content === 'string');
 
 export function pack(key: string, records: Record<string, Json>): string | null {
   if (isDailyRecord(key)) {
@@ -136,6 +145,14 @@ function reviewTimestamp(value: Obj): string | null {
  * modern side so an outdated phone can never wipe another device's custom day kinds.
  */
 function mergeDayTypeRecord(base: Json, local: Obj, remote: Obj): Obj {
+  const merged = joinDayTypeRecords(base, local, remote);
+  const custom = merged.custom;
+  const named = (item: Json): item is Obj & { id: string; label: string } => obj(item) && typeof item.id === 'string' && typeof item.label === 'string';
+  if (!Array.isArray(custom) || !custom.every(named)) return merged;
+  return { ...merged, custom: withFreeLabels(custom, parseHiddenBuiltins(merged.hiddenBuiltins)) };
+}
+
+function joinDayTypeRecords(base: Json, local: Obj, remote: Obj): Obj {
   const localModern = Object.hasOwn(local, 'custom');
   const remoteModern = Object.hasOwn(remote, 'custom');
   if (localModern && !remoteModern) {
@@ -234,6 +251,14 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     // Only old clients edit this string. The exchange archives any displaced value separately.
     return typeof remote === 'string' ? remote : typeof local === 'string' ? local : null;
   }
+  if (key === taskAppsKey && obj(local) && obj(remote)) {
+    // A link is one choice: the package and its name travel together.
+    const here = local, there = remote, prior = obj(base) ? base : {};
+    return Object.fromEntries(Object.keys({ ...there, ...here }).flatMap((id) => {
+      const link = same(here[id], prior[id]) ? there[id] : same(there[id], prior[id]) ? here[id] : here[id] ?? there[id];
+      return link === undefined ? [] : [[id, link]];
+    }));
+  }
   if (key === 'dayframe-reminder-overrides' && obj(local) && obj(remote)) {
     // Old clients only write tasks and habits. Only an explicit null turns off the diary cue.
     if (Object.hasOwn(local, 'rewriteTime') && !Object.hasOwn(remote, 'rewriteTime')) {
@@ -286,7 +311,8 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;
     const versions = new Set([...(Array.isArray(remote.otherTexts) ? remote.otherTexts : []),
       ...(Array.isArray(local.otherTexts) ? local.otherTexts : [])]);
-    if (local.content !== remote.content && (!obj(base) || (local.content !== base.content && remote.content !== base.content))) {
+    if (typeof remote.content !== 'string') merged.content = local.content;
+    else if (local.content !== remote.content && (!obj(base) || (local.content !== base.content && remote.content !== base.content))) {
       versions.add(remote.content);
     }
     versions.delete(merged.content);

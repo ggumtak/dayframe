@@ -540,7 +540,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 82);
+  assert.equal(COMMAND_KINDS.length, 86);
   assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
@@ -1405,6 +1405,22 @@ test('diary prompts and review notes retain text up to their stored field length
   ] }, ['a']);
   assert.equal(week?.weeklyInsight, prompt);
   assert.equal(week?.items[0]?.repeatNote, note);
+});
+
+test('a diary or 깨달음 text from 에일리 is never cut: it is kept whole or left out with a word about it', () => {
+  const ctx = { today: TODAY, listNames: [], taskIds: [], habitIds: [] };
+  const ask = (key: 'diary_content' | 'insight_text', value: string, reply = '적어 둘게요.') => parseCommandReply({
+    intent: 'apply', reply, actions: [{ kind: key === 'diary_content' ? 'add_diary' : 'add_insight', target_id: '', params: [{ key, value }] }],
+  }, ctx)!;
+  assert.equal(ask('diary_content', '가'.repeat(5000)).actions[0].diaryContent, '가'.repeat(5000));
+  assert.equal(ask('insight_text', '가'.repeat(2000)).actions[0].insightText, '가'.repeat(2000));
+  const diary = ask('diary_content', '가'.repeat(50_001));
+  assert.deepEqual(diary.actions, []);
+  assert.match(diary.reply, /^적어 둘게요\.\n.*일기.*길어/);
+  assert.match(ask('diary_content', '가'.repeat(50_001), '').reply, /^에일리.*일기.*길어/);
+  const insight = ask('insight_text', '가'.repeat(2001));
+  assert.deepEqual(insight.actions, []);
+  assert.match(insight.reply, /깨달음.*길어/);
 });
 
 test('mistake memo organize schema condenses duplicate lines to plain bullets and rejects empty replies', () => {
@@ -2317,4 +2333,12 @@ test('step prompt keeps habit metadata, whole rows, total and a usable continuat
   assert.equal(page.total, 20);
   assert.ok(page.nextOffset > 0 && page.nextOffset < 20);
   assert.deepEqual(page.rows, rows.slice(0, page.nextOffset));
+});
+
+test('add_insight keeps as much text as the app and update_insight do', () => {
+  const text = '가'.repeat(1999) + '끝';
+  const reply = parseCommandReply({ reply: '', actions: [
+    { kind: 'add_insight', target_id: '', params: [{ key: 'insight_text', value: text }] },
+  ] }, { listNames: [], taskIds: [], habitIds: [], today: TODAY });
+  assert.equal(reply?.actions[0].insightText, text);
 });

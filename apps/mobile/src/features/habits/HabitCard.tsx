@@ -1,3 +1,6 @@
+import { HabitAppRows, OpenAppLine } from '@/features/appLink/AppLink';
+import { appLinksAvailable, openHabitApp } from '@/features/appLink/launch';
+import { habitApp } from '@/features/appLink/model';
 import { confirmCopy } from '@/components/confirmCopy';
 import { StepDraft } from '@/features/habitSteps/HabitSteps';
 import { stepCopy } from '@/features/habitSteps/copy';
@@ -276,6 +279,7 @@ function HabitAdjustSheetBody({
               });
             }}
           />
+          <HabitAppRows habitId={habit.id} linkable onLeave={onClose} />
           <Row
             icon="maximize-2"
             label="자세히 보기"
@@ -701,6 +705,8 @@ const HabitCardMain = memo(function HabitCardMain({
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
+  const app = appLinksAvailable && !selectable ? habitApp(meta) : undefined;
+  const openApp = () => { if (app && !pressBlocked()) openHabitApp(habit.id, app); };
   const quietMeta = [
     planningRole ?? '',
     chainText,
@@ -864,6 +870,7 @@ const HabitCardMain = memo(function HabitCardMain({
               </View>
             )}
           </View>
+          {app ? <OpenAppLine link={app} onPress={openApp} /> : null}
           {part === 'all' && !missing ? (
             <View style={selectable ? styles.weekStripSelectIndent : undefined}>
               <HabitWeekStrip

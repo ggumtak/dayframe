@@ -7,6 +7,7 @@ import {
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt } from '@/components/ui';
+import { useAddShortcut } from '@/features/keyboard';
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
@@ -153,6 +154,9 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     setAutoFocus(true);
   }
 
+  const another = loaded && saved.length && !activeEdit && !draft && !adding ? () => begin() : undefined;
+  useAddShortcut(another);
+
   function finish(action: 'cover' | 'save', coveredEntry?: RewriteEntry) {
     setAutoFocus(action === 'cover');
     if (coveredEntry) cover(coveredEntry);
@@ -285,7 +289,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
                 </Card>
               </View>
             ) : !activeEdit ? (
-              <Button kind="secondary" icon="plus" label="하나 더 쓰기" onPress={() => begin()} />
+              <Button kind="secondary" icon="plus" label="하나 더 쓰기" onPress={another} />
             ) : null}
             <RewriteHappiness date={date} stored={line} actions={happiness} endSweep={endSweep} />
             <RewriteWeek map={map} today={today} selected={date} onSelect={select} onArchive={() => open('archive')} />

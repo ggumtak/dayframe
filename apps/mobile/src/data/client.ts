@@ -18,7 +18,7 @@ import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
 import {
-  eraseGrowth, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReading, eraseSteps, eraseSkin, eraseWorkouts,
+  eraseGrowth, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReadingData, eraseSteps, eraseSkin, eraseWorkouts,
 } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
@@ -134,7 +134,8 @@ const cacheStorage = createCacheStorage(AsyncStorage, CACHE_KEY, uuid);
 const cacheWrites = createPersistQueue(
   snapshot => cacheStorage.write(snapshot, new Date().toISOString().slice(0, 10)),
   cacheStorage.removeClient,
-  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
+  // Not about the undo on screen, which still works.
+  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error', why: 'blocked' }),
 );
 
 export const flushPersistedClient = cacheWrites.flush;
@@ -317,7 +318,7 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
   await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
     eraseAccount ? Promise.all([
       eraseGrowth(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
-      eraseReading(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
+      eraseReadingData(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
       import('../features/planning/native').then(m => m.detachPlanning(eraseAccount, true)),
     ]) : undefined]);
 }

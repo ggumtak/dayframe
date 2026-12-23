@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Chip, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
+import { ResolutionPicker, ResolutionRow } from '@/features/insights/TodayResolution';
 import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
 import type { TodayGrouping } from '@/features/tasks/todayList';
 import type { Task } from '@/lib/shared';
@@ -66,13 +67,13 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 
 /**
  * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 오늘 정리,
- * 남은 일 내일로 (anytime while open tasks remain on today), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유.
+ * 하루의 다짐 정하기 (today's list, while none is shown), 남은 일 내일로 (anytime while open tasks remain on today), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유.
  * 설정 is the header's own icon; it is listed here only while the header hides it. Each action closes the sheet first.
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
   onSearch, onPlan, deferChoices, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
-  pasteLabel, pasteDetail, onPaste, onSettings,
+  pasteLabel, pasteDetail, onPaste, onSettings, showsResolution = false,
 }: {
   /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유 and duration summary. */
   dayLabel?: string;
@@ -107,10 +108,13 @@ export function TodayMenu({
   onPaste?: () => void;
   /** 설정: given only while the header's 설정 gear is hidden for width. */
   onSettings?: () => void;
+  /** Today's list is in front, where the 하루의 다짐 card appears. */
+  showsResolution?: boolean;
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
   const [choosingScope, setChoosingScope] = useState(false);
+  const [pickingResolution, setPickingResolution] = useState(false);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
@@ -128,6 +132,7 @@ export function TodayMenu({
     : `${sortLabels[sort]} · ${groupLabels[grouping]}`;
 
   return (
+    <>
     <Sheet visible={visible} onClose={onClose}>
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.view}>
@@ -152,6 +157,7 @@ export function TodayMenu({
           <Row icon="clipboard" label={pasteLabel} detail={pasteDetail} onPress={run(onPaste)} />
         ) : null}
         <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
+        {showsResolution ? <ResolutionRow onPress={run(() => setPickingResolution(true))} /> : null}
         {deferChoices.length > 1 && !choosingScope ? (
           <Row icon="moon" label="남은 일 내일로" onPress={() => setChoosingScope(true)}
             trailing={<Icon name="chevron-down" size={18} color={colors.textFaint} />} />
@@ -196,6 +202,8 @@ export function TodayMenu({
         {onSettings ? <Row icon="settings" label="설정" onPress={run(onSettings)} /> : null}
       </ScrollView>
     </Sheet>
+    {pickingResolution ? <ResolutionPicker onExited={() => setPickingResolution(false)} /> : null}
+    </>
   );
 }
 

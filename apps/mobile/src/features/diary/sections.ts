@@ -14,6 +14,6 @@ export function isDiarySection(value: unknown): value is DiarySection {
 
 export const SECTION_LABELS = SECTION_OPTIONS.map(option => option.label).join('·');
 
-// Keep the original five-section order for Tab and [ / ].
+// Keep the original five-section order for [ / ].
 export const WRITING_SECTIONS = SECTION_OPTIONS.filter(option => option.value !== 'insight' && option.value !== 'bucket');
 export type WritingSection = (typeof WRITING_SECTIONS)[number]['value'];

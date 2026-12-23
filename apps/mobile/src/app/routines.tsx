@@ -8,7 +8,7 @@ import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
 import { galleryCategories, type Routine, routineGroups, routineKey, routineLabel } from '@/features/habits/routines';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { deviceTimeZone } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
@@ -179,6 +179,8 @@ export default function Routines() {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
+  const create = () => router.push('/habit/new');
+  useAddShortcut(create);
   useKeyHandler(
     (event) => {
       if (event.editing) return false;
@@ -205,10 +207,6 @@ export default function Routines() {
         }
         return false;
       }
-      if (matchesCombo(event, 'n')) {
-        if (!event.repeat) router.push('/habit/new');
-        return true;
-      }
       if (matchesCombo(event, 'escape') || matchesCombo(event, 'backspace')) {
         if (!event.repeat) safeBack();
         return true;
@@ -223,7 +221,7 @@ export default function Routines() {
       <Header
         title="습관 갤러리"
         left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />}
-        right={<IconButton name="plus" label="직접 만들기" onPress={() => router.push('/habit/new')} color={colors.textMuted} />} />
+        right={<IconButton name="plus" label="직접 만들기" onPress={create} color={colors.textMuted} />} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0, flexShrink: 0 }}>
         {galleryCategories.map((item) => (
           <Chip key={item.title} icon={item.icon} label={item.title} selected={category === item.title} onPress={() => setCategory(item.title)} />

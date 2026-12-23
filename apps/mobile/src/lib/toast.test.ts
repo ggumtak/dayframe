@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -358,7 +359,7 @@ test('an error covered before it could be read comes back, a read one does not',
   assert.equal(getToastSnapshot().toast, null);
 
   refused();
-  showToast('복사했어요.');
+  showToast('최대 3개까지예요.', { why: 'blocked' });
   dismissToast();
   assert.equal(getToastSnapshot().toast?.tone, 'error');
   t.mock.timers.tick(3000);
@@ -399,6 +400,65 @@ test('ending the undo sends what it held back once, on screen or stepped aside, 
   assert.equal(sent, 2);
   assert.equal(triggerActiveToastAction(), false);
   root.unregister();
+});
+
+test('a covered error comes back once, and never after the same thing worked', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const host = mountHost();
+  const done = (title: string) => showToast(title + ' 완료', { actionLabel: '실행 취소', onAction: () => {} });
+  const refused = () => showToast('요청을 처리하지 못했습니다.', { tone: 'error' });
+  const message = () => getToastSnapshot().toast?.message ?? null;
+
+  // Every check-off within the first seconds of the error on screen must not start it over.
+  refused();
+  done('빨래');
+  dismissToast();
+  assert.equal(message(), '요청을 처리하지 못했습니다.');
+  t.mock.timers.tick(500);
+  done('청소');
+  dismissToast();
+  assert.equal(message(), null, 'it came back once already');
+
+  // The refused action done again.
+  done('우유');
+  refused();
+  t.mock.timers.tick(500);
+  done('우유');
+  dismissToast();
+  assert.equal(message(), null);
+
+  // The same, refused only after another action, and after something else had covered the error.
+  done('우유');
+  done('창문');
+  refused();
+  done('분리수거');
+  done('우유');
+  dismissToast();
+  assert.equal(message(), null);
+
+  // A plain success, at once or while the error waits behind an undo.
+  refused();
+  showToast('동기화를 완료했습니다.', { why: 'unseen' });
+  dismissToast();
+  assert.equal(message(), null);
+  refused();
+  done('화분');
+  showToast('동기화를 완료했습니다.');
+  dismissToast();
+  assert.equal(message(), null);
+
+  // A newer refusal is a new error and gets its own turn.
+  refused();
+  done('설거지');
+  dismissToast();
+  assert.equal(message(), '요청을 처리하지 못했습니다.');
+  dismissToast();
+  host.unregister();
+});
+
+test('no copy of the full disk warning ends the undo on screen', () => {
+  const source = readFileSync(new URL('../data/client.ts', import.meta.url), 'utf8');
+  assert.match(source, /기기에 저장하지 못했어요[^\n]*tone: 'error', why: 'blocked' \}/);
 });
 
 test('a full disk leaves the undo on screen usable', () => {

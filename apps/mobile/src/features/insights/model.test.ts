@@ -111,6 +111,17 @@ test('Today drafts stay bound to the original ID and detect switch, reselect, de
   assert.deepEqual(saved.list, [{ ...resolutions[0], text: 'mine' }, resolutions[1]]);
 });
 
+test('choosing while none is active stays bound to that empty selection', () => {
+  const cleared = { id: null, at: first };
+  assert.ok(sameSelection(resolutions, null, { selection: null }));
+  assert.ok(sameSelection(resolutions, cleared, { selection: cleared }));
+  assert.ok(!sameSelection(resolutions, selected, { selection: null }));
+  assert.ok(!sameSelection(resolutions, { id: 'b', at: second }, { selection: cleared }));
+  // A marker whose 다짐 was deleted shows nothing either.
+  assert.ok(sameSelection(resolutions.slice(1), selected, { selection: selected }));
+  assert.ok(!sameSelection(resolutions, selected, { selection: selected }));
+});
+
 test('표시 해제 실행 취소 runs only for the same account while the cleared marker is current', () => {
   const previous = { id: 'a', at: '2026-12-22T01:00:00.000Z' };
   const marker = { id: null, at: '2026-12-22T01:00:05.000Z' };
