@@ -7,10 +7,11 @@ import { radius, space, useTheme } from '@/theme';
 import type { AppliedChange } from './useLaterUndo';
 
 /** Under the message of the newest change: 실행 취소, and the tasks and habits it made or changed. */
-export function AppliedRow({ change, onUndo }: { change: AppliedChange; onUndo: () => void }) {
+export function AppliedRow({ change, busy, onUndo }: { change: AppliedChange; busy: boolean; onUndo: () => void }) {
   const { colors } = useTheme();
   if (!change.undo && !change.places.length) return null;
-  const look = ({ pressed }: { pressed: boolean }) => [styles.chip, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }];
+  const chip = (dimmed: boolean) => [styles.chip, { borderColor: colors.border, opacity: dimmed ? 0.6 : 1 }];
+  const look = ({ pressed }: { pressed: boolean }) => chip(pressed);
   return (
     <View style={styles.row}>
       {change.places.map(({ kind, id, title }) => (
@@ -22,7 +23,8 @@ export function AppliedRow({ change, onUndo }: { change: AppliedChange; onUndo: 
         </Pressable>
       ))}
       {change.undo ? (
-        <Pressable accessibilityRole="button" onPress={onUndo} style={look}>
+        <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={onUndo}
+          style={({ pressed }) => chip(busy || pressed)}>
           <Icon name="rotate-ccw" size={15} color={colors.textMuted} />
           <Txt variant="smallStrong" tone="muted">실행 취소</Txt>
         </Pressable>

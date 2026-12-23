@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Habit, HabitLog, Task } from '../../lib/shared.ts';
-import { type AppliedItem, appliedPlaces, laterUndo, runLaterUndo, type UndoWorld } from './laterUndo.ts';
+import { type AppliedItem, appliedPlaces, laterUndo, runLaterUndo, undoDeletes, type UndoWorld } from './laterUndo.ts';
 import type { CommandAction } from './schemas.ts';
 
 const task = (id: string, more: Partial<Task> = {}): Task => ({
@@ -16,7 +16,7 @@ const habit = (id: string, more: Partial<Habit> = {}): Habit => ({
 const log = (habit_id: string, log_date: string, count = 1): HabitLog => ({ user_id: 'me', habit_id, log_date, status: 'completed', count, created_at: '' });
 
 const empty: UndoWorld = {
-  tasks: [], projects: [], tags: [], taskTags: [], kinds: new Map(), taskExtras: () => null,
+  completed: [], checkedAt: () => undefined, hidden: () => false, sections: [], focus: [], tasks: [], projects: [], tags: [], taskTags: [], kinds: new Map(), taskExtras: () => null,
   habits: [], habitLogs: () => [], habitExtras: () => null, habitSteps: () => [],
 };
 const world = (more: Partial<UndoWorld>): UndoWorld => ({ ...empty, ...more });
@@ -27,8 +27,12 @@ const item = (kind: string, id: string, more: Partial<CommandAction> = {}): Appl
 });
 /** Which changes the undo touches when `before` has become `after`. */
 async function undo(before: UndoWorld, after: UndoWorld, ...items: AppliedItem[]) {
+  return undoFrom(new Map(), before, after, ...items);
+}
+/** The same, for a change made when `were` were the open tasks. */
+async function undoFrom(were: ReadonlyMap<string, Task>, before: UndoWorld, after: UndoWorld, ...items: AppliedItem[]) {
   ran.length = 0;
-  const kept = laterUndo(before, items);
+  const kept = laterUndo(before, items, were);
   assert.ok(kept);
   const { undone, left } = await runLaterUndo(after, kept);
   assert.deepEqual([...ran].sort(), undone.map(({ id }) => id).sort(), 'only what is reported as undone has run');
@@ -58,9 +62,89 @@ test('a task finished or deleted since is not brought back or overwritten', asyn
   assert.deepEqual(await undo(world({ tasks: [task('a')] }), empty, item('update_task', 'a')), { undone: [], left: ['a'] });
 });
 
-test('a completed task undone in the list since is left open as it is', async () => {
-  assert.deepEqual(await undo(empty, world({ tasks: [task('a')] }), item('complete_task', 'a')), { undone: [], left: ['a'] });
-  assert.deepEqual(await undo(empty, empty, item('complete_task', 'a')), { undone: ['a'], left: [] });
+const done = (id: string, completed_at = '2026-03-02T05:00:00.000Z', more: Partial<Task> = {}) => task(id, { completed_at, ...more });
+const open = (...tasks: Task[]) => new Map(tasks.map((row) => [row.id, row]));
+
+test('a finished task is opened again only while it is still that completion', async () => {
+  const were = open(task('a')), before = world({ completed: [done('a')] }), change = item('complete_task', 'a');
+  assert.deepEqual((await undoFrom(were, before, before, change)).undone, ['a']);
+  assert.deepEqual((await undoFrom(were, before, world({ completed: [done('a', '2026-03-02T05:00:00+00:00')] }), change)).undone, ['a'], 'as the server writes it');
+  for (const [why, after] of [
+    ['opened again', world({ tasks: [task('a')] })], ['deleted', empty], ['finished again', world({ completed: [done('a', '2026-03-02T06:00:00Z')] })],
+    ['being deleted', { ...before, hidden: () => true }], ['edited', world({ completed: [done('a', undefined, { notes: '메모' })] })],
+  ] as const) assert.deepEqual((await undoFrom(were, before, after, change)).left, ['a'], why);
+});
+
+test('a completion compares the steps it took along', async () => {
+  const step = { parent_task_id: 'a' }, were = open(task('a'), task('a1', step)), change = item('complete_task', 'a');
+  const before = world({ completed: [done('a'), done('a1', undefined, step)] });
+  assert.deepEqual((await undoFrom(were, before, before, change)).undone, ['a']);
+  assert.deepEqual((await undoFrom(were, before, world({ completed: [done('a')] }), change)).left, ['a'], 'its step was deleted');
+});
+
+test('a completion is known without the list of finished tasks', async () => {
+  const at = '2026-03-02T05:00:00.000Z', were = open(task('a')), change = item('complete_task', 'a');
+  const before = world({ completed: undefined, checkedAt: () => at });
+  assert.deepEqual((await undoFrom(were, before, world({ completed: [done('a', at)] }), change)).undone, ['a']);
+  assert.deepEqual((await undoFrom(were, before, empty, change)).left, ['a']);
+  assert.deepEqual((await undoFrom(were, before, world({ completed: [done('a', '2026-03-02T06:00:00Z')] }), change)).left, ['a']);
+  assert.equal(laterUndo(world({ completed: undefined }), [change], were), null, 'nothing to compare with');
+});
+
+test('a repeating task moved on since keeps its place', async () => {
+  const daily = (due_at: string) => task('r', { recurrence_rule: 'FREQ=DAILY', due_at });
+  const were = open(daily('2026-03-02T01:00:00Z')), before = world({ tasks: [daily('2026-03-03T01:00:00Z')] });
+  assert.deepEqual((await undoFrom(were, before, before, item('complete_task', 'r'))).undone, ['r']);
+  assert.deepEqual((await undoFrom(were, before, world({ tasks: [daily('2026-03-04T01:00:00Z')] }), item('complete_task', 'r'))).left, ['r']);
+});
+
+test('a new task with a finished step is not deleted, whatever the step was', async () => {
+  const a = task('a'), a1 = task('a1', { parent_task_id: 'a' });
+  const before = world({ tasks: [a, a1] }), change = item('add_task', 'a');
+  assert.deepEqual((await undo(before, world({ tasks: [a], completed: [{ ...a1, completed_at: '2026-03-02T05:00:00Z' }] }), change)).left, ['a'], 'its own step');
+  const other = done('b', undefined, { parent_task_id: 'a' });
+  assert.deepEqual((await undo(before, { ...before, completed: [other] }, change)).left, ['a'], 'added and finished since');
+  assert.deepEqual((await undo(world({ tasks: [a], completed: undefined }), world({ tasks: [a], completed: [other] }), change)).left, ['a'], 'not read before');
+  assert.deepEqual((await undo(before, { ...before, completed: undefined }, change)).left, ['a'], 'finished steps are not known');
+});
+
+test('an open step under a finished step keeps the new task', async () => {
+  const a = task('a'), before = world({ tasks: [a] });
+  const after = world({ tasks: [a, task('b1', { parent_task_id: 'b' })], completed: [done('b', undefined, { parent_task_id: 'a' })] });
+  assert.deepEqual((await undo(before, after, item('add_task', 'a'))).left, ['a']);
+});
+
+test('steps added to an older task are compared, its own steps are not the undo\'s business', async () => {
+  const old = task('a'), own = task('own', { parent_task_id: 'a' }), step = task('new', { parent_task_id: 'a' });
+  const were = open(old, own), before = world({ tasks: [old, own, step] }), change = item('update_task', 'a', { subtasks: ['new'] });
+  assert.deepEqual((await undoFrom(were, before, world({ tasks: [old, step], completed: [done('own', undefined, { parent_task_id: 'a' })] }), change)).undone, ['a']);
+  assert.deepEqual((await undoFrom(were, before, world({ tasks: [old, own], completed: [{ ...step, completed_at: '2026-03-02T05:00:00Z' }] }), change)).left, ['a']);
+  assert.deepEqual((await undoFrom(were, before, { ...before, completed: [done('x', undefined, { parent_task_id: 'new' })] }, change)).left, ['a']);
+  assert.equal(undoDeletes(laterUndo(before, [change], were)!), true);
+});
+
+test('a list, section or tag the undo needs may not be gone', async () => {
+  const was = task('a', { project_id: 'p', section_id: 's' }), tag = { id: 't', user_id: 'me', name: '집', created_at: '' };
+  const before = world({ tasks: [task('a')], projects: [{ id: 'p', name: '집안일' }], sections: [{ id: 's' }], tags: [tag] });
+  const moved = item('update_task', 'a', { list: 'inbox', removeTags: ['집'] });
+  assert.deepEqual((await undoFrom(open(was), before, before, moved)).undone, ['a']);
+  for (const gone of [{ projects: [] }, { sections: [] }, { tags: [] }]) {
+    assert.deepEqual((await undoFrom(open(was), before, { ...before, ...gone }, moved)).left, ['a'], JSON.stringify(gone));
+  }
+  assert.deepEqual((await undoFrom(open(was), before, { ...before, projects: [], sections: [] }, item('update_task', 'a'))).undone, ['a'], 'not moved, not needed');
+});
+
+test('a focus record keeps the new task or habit it belongs to', async () => {
+  const before = world({ tasks: [task('a'), task('a1', { parent_task_id: 'a' })], habits: [habit('h')] });
+  assert.deepEqual((await undo(before, { ...before, focus: [{ task_id: 'a1', habit_id: null }] }, item('add_task', 'a'))).left, ['a']);
+  assert.deepEqual((await undo(before, { ...before, focus: [{ task_id: null, habit_id: 'h' }] }, item('add_habit', 'h'))).left, ['h']);
+  assert.deepEqual((await undo(before, { ...before, focus: [{ task_id: 'a', habit_id: 'h' }] }, item('update_task', 'a'), item('update_habit', 'h'))).left, []);
+});
+
+test('only an addition deletes, so only that needs the server', () => {
+  const now = world({ tasks: [task('a')], habits: [habit('h')] });
+  const deletes = (kind: string, id: string) => undoDeletes(laterUndo(now, [item(kind, id)])!);
+  assert.deepEqual([deletes('add_task', 'a'), deletes('add_habit', 'h'), deletes('update_task', 'a'), deletes('log_habit', 'h')], [true, true, false, false]);
 });
 
 test('a step added below a new task keeps the task', async () => {
@@ -128,10 +212,10 @@ test('a change that cannot be compared keeps the undo in the toast', () => {
   assert.equal(laterUndo(now, []), null);
 });
 
-test('a step that fails is reported', async () => {
-  const now = world({ tasks: [task('a')] });
-  const kept = laterUndo(now, [{ ...item('add_task', 'a'), steps: [() => { throw new Error('offline'); }] }])!;
-  assert.equal((await runLaterUndo(now, kept)).failed, true);
+test('a step that fails is not reported as undone', async () => {
+  const now = world({ tasks: [task('a'), task('b')] });
+  const result = await runLaterUndo(now, laterUndo(now, [{ ...item('add_task', 'a'), steps: [() => { throw new Error('offline'); }] }, item('add_task', 'b')])!);
+  assert.deepEqual([result.undone, result.failed, result.left].map((items) => items.map(({ id }) => id)), [['b'], ['a'], []]);
 });
 
 test('the chat opens each open task and habit once, three at most', () => {

@@ -3946,17 +3946,17 @@ export default function AskAssistant() {
         return { appliedCount, showedToast: true };
       }
       if (flowHandledToast) return { appliedCount, showedToast: true };
-      // While the chat is in front its newest message offers the undo, so no toast has to cover the composer.
-      if (!navigate && requestScope.current && activeRoomIdRef.current === targetRoomId
-        && await later.keep(targetRoomId, appliedItems.map((item, index) => ({ ...item, line: applied[index] })), allUndoable)) {
-        allUndoable = false;
-      }
 
       const onlyDeletes = appliedCommands.every(isDeleteAction);
       const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
       const madeMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
       const toastMessage = mitRefused.size ? madeMessage + ' ' + MIT_FULL : madeMessage;
-      if (allUndoable && undoSteps.length > 0) {
+      // While the chat is in front its newest message offers the undo, so no toast has to cover the composer.
+      const undoInChat = await later.keep(targetRoomId, appliedItems.map((item, index) => ({ ...item, line: applied[index] })), {
+        undoable: allUndoable, before: liveTaskById, toast: toastMessage,
+        inFront: () => !navigate && !!requestScope.current && activeRoomIdRef.current === targetRoomId,
+      });
+      if (allUndoable && undoSteps.length > 0 && !undoInChat) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
           onAction: async () => {
@@ -4715,7 +4715,7 @@ export default function AskAssistant() {
     [messages, visibleCount],
   );
 
-  const { change: appliedChange, run: undoApplied } = later;
+  const { change: appliedChange, busy: undoing, run: undoApplied } = later;
   const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (<>
     <ChatBubble
       message={item}
@@ -4723,8 +4723,8 @@ export default function AskAssistant() {
       stamp={formatMessageTime(item.at, zone, now, todayIso, timeFormat, dayStartHour)}
       onCopy={handleCopyMessage}
     />
-    {item.id === appliedChange?.messageId ? <AppliedRow change={appliedChange} onUndo={() => void undoApplied()} /> : null}
-  </>), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages, appliedChange, undoApplied]);
+    {item.id === appliedChange?.messageId ? <AppliedRow change={appliedChange} busy={undoing} onUndo={() => void undoApplied()} /> : null}
+  </>), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages, appliedChange, undoing, undoApplied]);
 
   const handleChatScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
     followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
