@@ -12,6 +12,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['Ctrl+K'], label: '커맨드 팔레트' },
       { keys: ['/', 'Ctrl+F'], label: '검색' },
       { keys: ['1~7'], label: '탭 전환', detail: '입력 중엔 Alt+1~7' },
+      { keys: ['Tab', 'Shift+Tab'], label: '다음·이전 탭' },
       { keys: ['Shift+N'], label: '새 습관' },
       { keys: ['Ctrl+,', ','], label: '설정' },
       { keys: ['U', 'Ctrl+Z'], label: '실행 취소' },
@@ -65,7 +66,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '할 일 화면',
     context: 'today',
     items: [
-      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: '목록·타임라인·매트릭스' },
+      { keys: ['[', ']'], label: '보기 전환', detail: '목록·타임라인·매트릭스' },
       { keys: ['←', '→'], label: '날짜 이동' },
       { keys: ['T'], label: '오늘로 돌아가기' },
       { keys: ['P'], label: '오늘 정리' },
@@ -91,7 +92,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '예정 화면',
     context: 'upcoming',
     items: [
-      { keys: ['Tab'], label: '보기 전환', detail: '주·월·연' },
+      { keys: ['Shift+[', 'Shift+]'], label: '보기 전환', detail: '주·월·연' },
       { keys: ['←', '→'], label: '날짜 이동' },
       { keys: ['[', ']'], label: '주·월·연 이동' },
       { keys: ['T'], label: '오늘로 돌아가기' },
@@ -122,7 +123,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     context: 'focus',
     items: [
       { keys: ['Space', 'Enter'], label: '시작·일시정지·이어하기' },
-      { keys: ['Tab', '[', ']'], label: '모드 전환' },
+      { keys: ['[', ']'], label: '모드 전환' },
       { keys: ['+', '-'], label: '시간 ±5분', detail: '실행 중 +는 5분 연장' },
       { keys: ['X'], label: '바로 완료' },
       { keys: ['P'], label: '할 일·습관 연결' },
@@ -134,7 +135,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '기록 화면',
     context: 'diary',
     items: [
-      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: SECTION_LABELS },
+      { keys: ['[', ']'], label: '보기 전환', detail: SECTION_LABELS },
       { keys: ['D'], label: '날짜 선택' },
       { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
       { keys: ['Ctrl+1'], label: '관찰일기에 화살표 넣기' },

@@ -412,9 +412,9 @@ export function UpcomingScreen({ view, setStoredView }: {
   useKeyHandler(
     (event) => {
       if (event.editing) return false;
-      if (matchesCombo(event, 'tab') || matchesCombo(event, 'shift+tab')) {
+      if (matchesCombo(event, 'shift+]') || matchesCombo(event, 'shift+[')) {
         if (!event.repeat) {
-          const dir = matchesCombo(event, 'shift+tab') ? -1 : 1;
+          const dir = matchesCombo(event, 'shift+[') ? -1 : 1;
           const idx = VIEW_ORDER.indexOf(view);
           const next = VIEW_ORDER[(idx + dir + VIEW_ORDER.length) % VIEW_ORDER.length];
           haptic.tap();

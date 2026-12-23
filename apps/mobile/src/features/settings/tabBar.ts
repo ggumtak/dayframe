@@ -117,6 +117,15 @@ export function visibleTabs(config: TabBarConfig): TabName[] {
   return [FIXED_TAB, ...config.order.filter((tab) => !config.hidden.includes(tab))];
 }
 
+/** The tab one step after (or before) `current` in the bar, tabs under 더 included, wrapping at the ends. A tab opened
+ * while hidden from the bar steps to its first or last tab. Undefined when there is nowhere else to go. */
+export function stepTab(config: TabBarConfig, current: string, step: -1 | 1): TabName | undefined {
+  const names = visibleTabs(config);
+  const at = names.indexOf(current as TabName);
+  const next = names[at < 0 ? (step > 0 ? 0 : names.length - 1) : (at + step + names.length) % names.length];
+  return next === current ? undefined : next;
+}
+
 /** Layout only. Neither overflow nor the currently open screen edits the saved bar.
  * At 320dp the default keeps 할 일, 예정, 습관, 집중, 성장, 운동 and 더. */
 export function fitTabs(names: TabName[], width: number, fontScale = 1, measuredLabel = 0) {

@@ -260,7 +260,7 @@ export default function DiaryTab() {
         if (!event.repeat) leaveCollection();
         return true;
       }
-      if (matchesCombo(event, 'tab') || matchesCombo(event, '[') || matchesCombo(event, ']')) {
+      if (matchesCombo(event, '[') || matchesCombo(event, ']')) {
         if (!event.repeat) {
           const order = SECTION_OPTIONS.map(option => option.value);
           const step = matchesCombo(event, '[') ? -1 : 1;

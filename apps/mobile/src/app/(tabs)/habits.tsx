@@ -193,7 +193,7 @@ export default function Habits() {
   useAssistantSource(focused && skin, { screen: 'skin' });
   useKeyHandler(event => {
     if (event.editing || event.modal || (skin && edit)) return false;
-    if (!['tab', '[', ']'].some(key => matchesCombo(event, key))) return false;
+    if (!['[', ']'].some(key => matchesCombo(event, key))) return false;
     if (!event.repeat) select(!skin);
     return true;
   }, { priority: KEY_PRIORITY.screen, enabled: focused });

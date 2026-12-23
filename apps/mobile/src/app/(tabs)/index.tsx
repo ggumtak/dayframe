@@ -645,8 +645,7 @@ export default function Today() {
       return true;
     }
 
-    const step = matchesCombo(event, 'tab') || matchesCombo(event, ']') ? 1
-      : matchesCombo(event, 'shift+tab') || matchesCombo(event, '[') ? -1 : 0;
+    const step = matchesCombo(event, ']') ? 1 : matchesCombo(event, '[') ? -1 : 0;
     if (step !== 0) {
       if (!event.repeat) {
         const currentIndex = Math.max(0, views.indexOf(mainView));

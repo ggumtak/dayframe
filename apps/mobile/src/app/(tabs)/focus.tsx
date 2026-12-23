@@ -725,9 +725,9 @@ export default function Focus() {
         }
         return true;
       }
-      if (!running && (matchesCombo(event, 'tab') || matchesCombo(event, 'shift+tab') || matchesCombo(event, ']') || matchesCombo(event, '['))) {
+      if (!running && (matchesCombo(event, ']') || matchesCombo(event, '['))) {
         if (!event.repeat) {
-          const step = matchesCombo(event, 'shift+tab') || matchesCombo(event, '[') ? -1 : 1;
+          const step = matchesCombo(event, '[') ? -1 : 1;
           const nextMode = FOCUS_MODES[(FOCUS_MODES.indexOf(prefs.mode) + step + FOCUS_MODES.length) % FOCUS_MODES.length];
           if (nextMode !== 'pomodoro' && onBreak) endRest();
           setFocusPrefs({ mode: nextMode });

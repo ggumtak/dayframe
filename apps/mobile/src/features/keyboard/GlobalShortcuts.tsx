@@ -13,6 +13,7 @@ import { showToast, triggerActiveToastAction } from '@/lib/toast';
 
 import { useCurrentScreenContext, useKeyboard, useKeyHandler } from './manager';
 import { matchesCombo } from './normalize';
+import { tabKey } from './tabKey';
 import { type HardwareKeyEvent, KEY_PRIORITY } from './types';
 
 function tabRoute(name: TabName): Href {
@@ -108,6 +109,16 @@ export function GlobalShortcuts() {
         return false;
       }
 
+      // Tab / Shift+Tab: the next or previous bottom tab, while a tab screen is in front.
+      const tab = tabKey(event, segments, tabConfig);
+      if (tab) {
+        if (tab.to) {
+          haptic.tap();
+          router.navigate(tabRoute(tab.to));
+        }
+        return true;
+      }
+
       // Always active outside text inputs: help (?), modifier undo (Ctrl/Cmd+Z), and back (Escape).
       if (matchesCombo(event, '?')) {
         if (!event.repeat) toggleHelp();
@@ -184,7 +195,7 @@ export function GlobalShortcuts() {
 
       return false;
     },
-    [blurActiveInput, drawerOpen, inSkin, navigateToTab, quickAdd, segments, singleKeyShortcuts, toggleHelp, togglePalette],
+    [blurActiveInput, drawerOpen, inSkin, navigateToTab, quickAdd, segments, singleKeyShortcuts, tabConfig, toggleHelp, togglePalette],
   );
 
   useKeyHandler(handleKey, { priority: KEY_PRIORITY.global });
