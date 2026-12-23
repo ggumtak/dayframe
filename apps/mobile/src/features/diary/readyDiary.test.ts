@@ -102,6 +102,10 @@ test('본문에 붙이기 lets the other text go only when all of it fits the en
   assert.equal(moveOtherTextIntoDiary('2026-12-23', '짧은 글'), true);
   assert.equal(getDiaryMap()['2026-12-23'].content, long + '\n\n짧은 글');
   assert.deepEqual(getDiaryMap()['2026-12-23'].otherTexts, [other]);
+  // A second tap before the list is redrawn adds nothing.
+  assert.equal(moveOtherTextIntoDiary('2026-12-23', '짧은 글', () => assert.fail('pasted twice')), true);
+  assert.equal(moveOtherTextIntoDiary('2026-12-23', '짧은 글'), true);
+  assert.equal(getDiaryMap()['2026-12-23'].content, long + '\n\n짧은 글');
 });
 
 const other = { promptUsed: null, createdAt: at, updatedAt: at };

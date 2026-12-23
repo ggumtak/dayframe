@@ -187,6 +187,8 @@ export function restoreMistakeChange(before: MistakeStoreState, after: MistakeSt
  * `append` is the open editor, which holds words that are not saved yet.
  */
 export function moveOtherTextIntoDiary(date: string, text: string, append?: ((text: string) => boolean) | null): boolean {
+  // Already moved: a second tap came before the list was redrawn.
+  if (!getDiaryMap()[date]?.otherTexts?.includes(text)) return true;
   if (append) {
     if (!append(text)) return false;
   } else {
