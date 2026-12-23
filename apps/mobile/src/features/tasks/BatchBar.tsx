@@ -57,6 +57,7 @@ import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
+import { restoredSchedule } from './scheduleUndo';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
 import type { TaskSelection } from './useTaskSelection';
 
@@ -448,17 +449,7 @@ export function BatchBar({
             });
             patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at ?? null, entry.previous.due_at);
           } else {
-            const revertPatch: TaskPatch = {
-              due_at: entry.previous.due_at,
-              all_day: entry.previous.all_day,
-              recurrence_rule: entry.previous.recurrence_rule,
-              recurrence_mode: entry.previous.recurrence_mode,
-              recurrence_local_time: entry.previous.recurrence_local_time,
-            };
-            actions.update(entry.id, revertPatch);
-            if (entry.previous.occurrence_at) {
-              patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at, entry.previous.due_at);
-            }
+            for (const patch of restoredSchedule(entry.previous)) actions.update(entry.id, patch);
           }
         }
       },
@@ -560,16 +551,7 @@ export function BatchBar({
         actionLabel: '실행 취소',
         onAction: () => {
           for (const entry of entries) {
-            actions.update(entry.id, {
-              due_at: entry.previous.due_at,
-              all_day: entry.previous.all_day,
-              recurrence_rule: entry.previous.recurrence_rule,
-              recurrence_mode: entry.previous.recurrence_mode,
-              recurrence_local_time: entry.previous.recurrence_local_time,
-            });
-            if (entry.previous.occurrence_at) {
-              patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at, entry.previous.due_at);
-            }
+            for (const patch of restoredSchedule(entry.previous)) actions.update(entry.id, patch);
           }
         },
       },
