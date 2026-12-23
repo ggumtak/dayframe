@@ -58,6 +58,7 @@ const other: GuideEntry[] = [
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
   { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 이번 주 달성률 옆', description: '미완료 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
+  { id: 'handoff', title: 'AI랑 읽기', icon: 'share', location: '기록 → 관찰일기', description: '관찰일기를 복사하거나 파일로 저장해 다른 AI와 함께 읽어요.', route: '/diary?section=thought&handoff=1' },
   { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
   { id: 'timeline', title: '타임라인', icon: 'clock', location: '할 일 → 타임라인', description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
   { id: 'matrix', title: '매트릭스', icon: 'grid', location: '할 일 → 매트릭스', description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },

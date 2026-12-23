@@ -8,7 +8,8 @@ import { exerciseInfo, openDraft } from '../../../../../packages/shared/workout.
 import { book as readingBook } from '../../../../../tests/readingFixtures.ts';
 import { readingAttachment } from '../reading/assistant.ts';
 import { saveReading } from '../reading/state.ts';
-import { addMistakeEntry, EMPTY_MISTAKE_STATE, upsertDiaryEntry } from '../diary/model.ts';
+import { diaryAttachment } from '../diary/handoff.ts';
+import { addMistakeEntry, EMPTY_MISTAKE_STATE, parseDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
 import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
@@ -119,6 +120,26 @@ test('screen snapshot represents the selected IDs and guides, excludes free text
   const shared = workspacePrompt({ ...workspace, shareWriting: true, diaries: Array(10).fill(diary) });
   assert.equal(shared.split('개인 일기 원문').length - 1, 7);
   assert.match(shared, /개인 실수 원문/);
+});
+
+test('an attached 관찰일기 is sent once: the same days leave 일기 본문, and mistakes stay', () => {
+  const map = parseDiaryMap(JSON.stringify({ [diary.date]: diary }));
+  const attachment = { area: '관찰일기', date, record: diaryAttachment(map, '', 0) };
+  const prompt = workspacePrompt({ ...workspace, shareWriting: true, attachment });
+  assert.equal(prompt.split('개인 일기 원문').length - 1, 1);
+  assert.match(prompt, /개인 실수 원문/);
+  assert.match(prompt, /"truncated":false/);
+  // The largest record still reaches the model whole.
+  const full = parseDiaryMap(JSON.stringify(Object.fromEntries(Array.from({ length: 28 }, (_, i) =>
+    ['2026-11-' + String(i + 1).padStart(2, '0'), { ...diary, content: '줄 "바꿈"\n'.repeat(120) }]))));
+  assert.equal(attachmentExcerpt({ ...attachment, record: diaryAttachment(full, '', 0) }).truncated, false);
+});
+
+test('에일리 can open AI랑 읽기, which hands nothing over by itself', () => {
+  const op = parse([make('open_screen', 'handoff')]).actions[0]?.operation;
+  assert.ok(op?.kind === 'open_screen');
+  assert.match(guideRoute(op.screen, date), /^\/diary\?section=thought&handoff=1&at=\d+$/);
+  assert.equal(guideMatches(workspace.guide, 'AI랑 읽기')[0].id, 'handoff');
 });
 
 test('기록 guide destinations and source labels stay available with a hidden tab', () => {

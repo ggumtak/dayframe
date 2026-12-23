@@ -380,7 +380,8 @@ export function workspacePrompt(w: Workspace): string {
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
-    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
+    // An attached 관찰일기 already holds these days.
+    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
       ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),
   };
