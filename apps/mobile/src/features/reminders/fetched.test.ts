@@ -255,3 +255,14 @@ test('a morning summary Android is holding back a few minutes is not withdrawn e
   await refresh();
   assert.ok(!state.alerts.has(late));
 });
+
+test('15분 뒤 on such an alert outlives opening the app with an older saved list', async () => {
+  const milk = task(1, soon(-60_000)), snoozed = 'snooze-' + alertOf(milk).slice(5);
+  await state.button({ data: { actionIdentifier: 'snooze', notification: { request: { identifier: alertOf(milk), content: { title: 'task1' } } } } });
+  await app([], { list: { at: 0, known: new Set() } });
+  assert.deepEqual([[...state.alerts.keys()], notify.alertsHeldForFetch()], [[snoozed], true]);
+  await app([milk], { list: { at: Date.now() + 1, known: new Set([milk.id]) } });
+  assert.deepEqual([...state.alerts.keys()], [snoozed]);
+  await app([], { list: { at: Date.now() + 1, known: new Set([milk.id]) } });
+  assert.deepEqual([...state.alerts.keys()], []);
+});

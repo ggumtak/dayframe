@@ -445,7 +445,8 @@ export async function handleReminderAction(response: Response): Promise<void> {
       identifier: SNOOZE_PREFIX + id.replace(/^(task|snooze)-/, ''),
       content: {
         title: content.title ?? '할 일', body: content.body ?? '', sound: true, priority: 'high', color: NOTIFICATION_COLOR,
-        categoryIdentifier: CATEGORY, data: { url: 'dayframe:///task/' + parsed.taskId },
+        // Its task may be newer than the list the app opens with.
+        categoryIdentifier: CATEGORY, data: { url: 'dayframe:///task/' + parsed.taskId, fetchedAt: Date.now() },
       },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: Date.now() + SNOOZE_MINUTES * 60_000, channelId: CHANNEL },
     }).catch(() => {});
