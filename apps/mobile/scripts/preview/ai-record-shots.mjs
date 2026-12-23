@@ -12,7 +12,7 @@ const at = Date.now() - 3_600_000;
 const document = { title: '구름섬의 하루', week: Array(7).fill(['a', 'c']), routines: [
   { id: 'a', title: '🌤 구름섬', blocks: [{ steps: [{ id: 's1', text: '솜별 워터' }, { id: 's2', text: '구름콩 젤' }] }, { bullets: ['다 쓴 통은 바구니로'] }] },
   { id: 'c', title: '🌷 꽃구름', blocks: [{ steps: [{ id: 's3', text: '솜별 워터' }, { id: 's4', text: '꽃구름 밤' }] }] },
-] };
+], exercise: { title: '운동하는 날', before: [{ steps: [{ id: 's5', text: '폼' }] }], after: [{ steps: [{ id: 's6', text: '폼' }] }] } };
 const skin = 'local/skin-v1/' + USER_ID + '/dayframe-skin-v1';
 const stored = (key) => (page) => page.evaluate((k) => { const row = JSON.parse(localStorage.getItem(k)); return row.pending ?? row.base; }, key);
 const views = [[360, 780], [320, 720]];
@@ -22,11 +22,11 @@ const start = (area) => [...saveKey(), { click: { label: '자유 부탁' } }, ..
 const undo = [{ click: { text: '실행 취소' } }, { wait: 800 }];
 
 export default views.flatMap(([width, height]) => [
-  { name: 'ai-focus-delete-' + width, path: '/assistant', viewport: { width, height }, steps: [...start(), { expectText: '이 집중 기록은 완전히 삭제돼 되돌릴 수 없고, 할 일과 습관 기록은 그대로 남아요.' }, { snap: 'card' },
+  { name: 'ai-focus-delete-' + width, path: '/assistant', viewport: { width, height }, steps: [...start(), { expectText: '삭제하면 완전히 지워져 되돌릴 수 없고, 이 시간도 그날과 그 주의 집중 합계에서 빠져요. 할 일과 습관 기록은 그대로 남아요.' }, { snap: 'card' },
     { click: { label: '선택한 1개 삭제 확인' } }, { wait: 500 }, { snap: 'confirm' }, { click: { label: '삭제' } }, { wait: 700 }, { rejectText: '실행 취소' }, { snap: 'done' }] },
   { name: 'ai-skin-edit-' + width, path: '/assistant', viewport: { width, height }, initScript: rpc + releases,
     storage: { ...account, [skin]: row({ version: 1, document, copies: [] }) }, steps: [...start('피부'), { snap: 'card' },
-      { click: { label: '선택한 4개 적용' } }, { wait: 700 }, { snap: 'done' },
+      { click: { label: '선택한 6개 적용' } }, { wait: 700 }, { snap: 'done' },
       { measure: async (page) => { const { document: d } = await stored(skin)(page); assert.deepEqual(d.week[2], ['c', 'c']); assert.equal(d.routines[1].blocks[0].steps.length, 1); } },
       ...undo, { measure: async (page) => assert.deepEqual((await stored(skin)(page)).document, document) }, { snap: 'undone' }] },
   { name: 'ai-workout-edit-' + width, path: '/assistant', viewport: { width, height }, initScript: rpc + releases,

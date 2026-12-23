@@ -217,6 +217,8 @@ function command(user) {
       commandAction('edit_skin_routine', line('다 쓴 통은 바구니로'), [['skin_action', 'add_after'], ['skin_text', '새 통은 두 번째 서랍 맨 앞줄에']]),
       commandAction('edit_skin_routine', line('꽃구름 밤'), [['skin_action', 'remove']]),
       commandAction('edit_skin_routine', 'skin-week', [['skin_action', 'week'], ['skin_day', '3'], ['skin_half', 'morning'], ['skin_routine', 'c']]),
+      ...link.sections.filter((section) => section.in.startsWith('운동하는 날 · ')).map((section) =>
+        commandAction('edit_skin_routine', section.lines[0].id, [['skin_action', 'replace'], ['skin_text', '순한 폼']])),
     ] : [
       commandAction('edit_workout_routine', 'plan-0-0-0', [['exercise_sets', '12.5x10, 12.5x8'], ['exercise_note', '천천히']]),
       commandAction('add_workout_routine', '', [['title', '저녁별'], ['exercise_lines', '별 앉기 | 80x5, 80x5 | 180\n구름 들기 | x12 | 60 | 가볍게']]),
@@ -246,6 +248,7 @@ function command(user) {
       : [commandAction('log_practice', id, [['did', '두 번째 문단까지 말하기'], ['next', '세 번째 문단'], ['duration_minutes', '15'], ['measured', '95']]),
         commandAction('set_practice_pledge', id, [['pledge_text', '발표 첫 이 분을 원고 없이 녹음하기']]),
         commandAction('update_practice', id, [['goal', '영어로 십 분 발표하기'], ['target_date', '2099-05-01']])] };
+  }
   if (requestText === '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘') {
     const idea = JSON.parse(/"breakIdeas":(\[.*?\])/.exec(user)?.[1] ?? '[]')[0];
     return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
