@@ -96,6 +96,8 @@ interface FocusMetaStoreState {
 
 /** A task's own plan has one break length (see `nextBreak`). */
 const noLongBreak = { roundsBeforeLongBreak: 0 };
+/** A break between two sets of a task's own plan, whose lengths no other setting changes. */
+const holdsPlan = (rest: FocusRestState) => rest.remainingRounds !== undefined && !!rest.taskId && !!taskPomos.get()[rest.taskId];
 const EMPTY_META: FocusMetaStoreState = { active: null, modes: {} };
 const MAX_RECORDED_MODES = 200;
 /** The Do Not Disturb permission hint is shown once per app launch. */
@@ -586,7 +588,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     prevFocusMinutesRef.current = prefs.focusMinutes;
     if (onBreak && durationOverride === null) {
       // The next set of a plan keeps the plan's own length.
-      restStore.set((prev) => (prev && prev.remainingRounds === undefined ? { ...prev, nextFocusMinutes: prefs.focusMinutes } : prev));
+      restStore.set((prev) => (prev && !holdsPlan(prev) ? { ...prev, nextFocusMinutes: prefs.focusMinutes } : prev));
     }
   }, [onBreak, durationOverride, prefs.focusMinutes]);
 
@@ -887,7 +889,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const clamped = clampDurationMinutes(minutes);
     setDurationOverrideState(clamped);
     if (!running) {
-      restStore.set((prev) => (!prev || (clamped === null && prev.remainingRounds !== undefined) ? prev
+      restStore.set((prev) => (!prev || (clamped === null && holdsPlan(prev)) ? prev
         : { ...prev, nextFocusMinutes: clamped ?? prefs.focusMinutes }));
     }
   }, [running, prefs.focusMinutes]);
@@ -974,7 +976,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...prefs,
       mode: useMode,
       ...(customShortBreak !== null ? { shortBreakMinutes: customShortBreak } : {}),
-      ...(useTarget?.kind === 'task' && override?.targetRounds ? noLongBreak : {}),
+      ...(useTarget?.kind === 'task' && override?.targetRounds && taskPomos.get()[useTarget.id] ? noLongBreak : {}),
     };
     const remainingRounds = useMode === 'pomodoro'
       && typeof override?.targetRounds === 'number'
