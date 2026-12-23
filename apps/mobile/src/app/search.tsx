@@ -463,7 +463,9 @@ export default function Search() {
 
   const projectCounts = useMemo(() => {
     const map = new Map<string, number>();
+    const listOf = new Map(tasks.map((task) => [task.id, task.project_id]));
     for (const task of tasks) {
+      if (task.parent_task_id && listOf.get(task.parent_task_id) === task.project_id) continue;
       if (task.project_id) map.set(task.project_id, (map.get(task.project_id) ?? 0) + 1);
     }
     return map;
