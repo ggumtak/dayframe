@@ -9,13 +9,14 @@ import { claimedAccountId } from '@/data/client';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { accessSteps, onRecordChange, retrySteps, stepProtection, stepSnapshot } from '@/features/sync/storage';
+import { haptic } from '@/lib/haptics';
 import { uuid } from '@/lib/ids';
 import type { Habit } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
 import { catalogKey, checksKey, projectSteps, type Step, type StepAction, stepTitle } from '../../../../../packages/shared/habitSteps';
-import { commitStep, stepToday, tapStep } from './actions';
+import { commitStep, stepToday, tapStep, undoDelete } from './actions';
 import { stepCopy as c } from './copy';
 import { checkboxIntent, currentPage, stepPrefix, type Tap } from './state';
 
@@ -159,8 +160,11 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
     if (pressBlocked() || applying.current) return;
     applying.current = true;
     try {
-      await commitStep(owner, habit, date, action, { expected });
-      if (action.kind === 'delete') showToast(c.deleted);
+      const { op } = await commitStep(owner, habit, date, action, { expected });
+      if (action.kind === 'delete') {
+        const undo = undoDelete(owner, habit, op);
+        showToast(c.deleted, { actionLabel: c.undo, onAction: () => { haptic.light(); void undo().catch(notify); } });
+      }
       // The menu is keyed by step id, so it follows a moved row for the next 위로/아래로 tap.
       if (action.kind !== 'move') setMenu('');
       remove(null);

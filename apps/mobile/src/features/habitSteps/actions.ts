@@ -48,6 +48,12 @@ export async function commitStep(owner: string, habit: Habit, date: string, acti
   return { rows: viewSteps(book, habit.id, date), op, last };
 }
 
+/** 실행 취소 for one deletion. The op id is fixed, so running it again changes nothing. */
+export function undoDelete(owner: string, habit: Habit, deletion: string) {
+  const op = uuid();
+  return () => commitStep(owner, habit, stepToday(habit), { kind: 'restore', deletion }, { op });
+}
+
 export type StepBatch = Map<string, { preview: Step[]; saved: Step[] }>;
 
 export async function applyStepProposal(owner: string, target: Habit, proposal: Proposal, batch: StepBatch) {

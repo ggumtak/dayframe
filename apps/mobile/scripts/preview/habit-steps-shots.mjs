@@ -121,6 +121,16 @@ const runner = shot('runner', '/habits?remaining=1', [{ measure: async page => {
   await page.getByLabel(fold, { exact: true }).last().waitFor({ timeout: 3000 });
 } }], 3);
 runner.prepare = db => { db.habits = [db.habits[0]]; };
+const restore = shot('delete-undo', '/habit/' + ids.detailHabit, [
+  tap('물 채우기 항목 메뉴'), { click: { text: '항목 삭제' } },
+  { measure: page => page.getByText('삭제', { exact: true }).last().click({ timeout: 3000 }) },
+  { expectText: '항목을 삭제했어요.' }, { snap: 'toast' }, { click: { text: '실행 취소' } },
+  { measure: async page => {
+    const labels = () => page.getByLabel(/ 항목 메뉴$/).evaluateAll(rows => rows.map(row => row.getAttribute('aria-label')).join());
+    const expected = titles.slice(0, 3).map(title => title + ' 항목 메뉴').join();
+    for (let i = 0; i < 20 && await labels() !== expected; i++) await page.waitForTimeout(100);
+    if (await labels() !== expected) throw Error('Not restored in place: ' + await labels());
+  } }], 3);
 const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async page => {
   const check = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true });
   if (!await check.isDisabled()) throw Error('Archived step is writable');
@@ -128,6 +138,7 @@ const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async 
 archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); };
 export default [
   grouped, archived, chain, runner,
+  restore,
   auto, undo, draft,
   shot('adjust-row', '/habit/' + ids.detailHabit, [center('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { snap: 'row' },
     tap('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { expectText: '건너뛰기' }], 3),

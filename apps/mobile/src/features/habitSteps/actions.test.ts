@@ -108,6 +108,30 @@ test('confirmed duplicate deletions use the preceding saved rows but reject an e
   assert.deepEqual(viewSteps(state.book, habit.id, date), [{ ...rows[0], checked: true }]);
 });
 
+test('undoing a deleted step restores its title, place and check once, and never for another account', async () => {
+  const { state } = await import(url);
+  const { commitStep, stepToday, undoDelete } = await loadActions();
+  const habit = { id: id(), name: 'A', start_date: '2000-01-01', timezone: 'Asia/Seoul', cadence: 'daily', target_count: 1 };
+  const owner = 'owner', date = stepToday(habit), steps = [id(), id(), id()];
+  state.habits = [habit];
+  state.book = new Map();
+  for (const step of steps) await commitStep(owner, habit, date, { kind: 'add', step, name: habit.name, title: step });
+  await commitStep(owner, habit, date, { kind: 'set', step: steps[1], checked: true });
+  const rows = viewSteps(state.book, habit.id, date);
+  const { op } = await commitStep(owner, habit, date, { kind: 'delete', step: steps[1] }, { expected: rows });
+  assert.equal(viewSteps(state.book, habit.id, date).length, 2);
+  await assert.rejects(undoDelete('other', habit, op)());
+  // An edit made after the deletion stays.
+  await commitStep(owner, habit, date, { kind: 'rename', step: steps[0], title: 'later' });
+  const undo = undoDelete(owner, habit, op);
+  await undo();
+  const restored = [{ ...rows[0], title: 'later' }, rows[1], rows[2]];
+  assert.deepEqual(viewSteps(state.book, habit.id, date), restored);
+  const book = state.book;
+  await undo();
+  assert.equal(state.book, book);
+});
+
 test('foreground wake refreshes a foreign 04:00 day while device day stays fixed', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-20T18:59:00Z') });
   const react = `
