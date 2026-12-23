@@ -37,6 +37,7 @@ import { hydrateWeeklyMemos, memoCopies, parseWeeklyMemos, type WeeklyMemos, wri
 export const DIARY_STORAGE_KEY = diaryKey;
 export const MISTAKE_STORAGE_KEY = 'dayframe-mistake-notes-v1';
 
+let diaryReadFailed = false;
 const diaryStore = createLocalStore<DiaryMap>({
   key: DIARY_STORAGE_KEY,
   initial: {},
@@ -44,7 +45,10 @@ const diaryStore = createLocalStore<DiaryMap>({
   serialize: serializeDiaryMap,
   mergeOnHydrate: mergeDiaryMaps,
   accountScoped: true,
-  onError: warnLocalWrite,
+  onError: operation => {
+    diaryReadFailed ||= operation === 'read';
+    warnLocalWrite(operation);
+  },
 });
 
 // Old builds still own this string. Expose only readers to the weekly editor.
@@ -122,8 +126,9 @@ export async function readyDiary(): Promise<ReadyDiary> {
   diaryStore.get();
   const raw = await recordStorage.getWhole(DIARY_STORAGE_KEY);
   if (!readRecords(DIARY_STORAGE_KEY, raw)) throw new DamagedRecord();
-  // Memory is never older than the disk: after a failed write it alone holds the newest words.
-  const map = { ...(raw ? parseDiaryMap(raw) : {}), ...diaryStore.get() };
+  // The store read the disk before this did, so memory is the newest: after a failed write it alone holds new words, and
+  // the disk still holds a deleted day. Only a store that could not read needs the disk's days.
+  const map = diaryReadFailed ? { ...(raw ? parseDiaryMap(raw) : {}), ...diaryStore.get() } : diaryStore.get();
   return { map, unreadable: raw ? unreadableDays(JSON.parse(raw)).filter(date => !map[date]) : [] };
 }
 

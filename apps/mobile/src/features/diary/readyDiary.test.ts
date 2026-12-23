@@ -37,7 +37,7 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
     return next(specifier, context);
   } });
   t.after(() => hooks.deregister());
-  const { readyDiary, saveDiaryContent, getDiaryMap } = await import('./store.ts');
+  const { readyDiary, removeDiaryEntry, saveDiaryContent, getDiaryMap } = await import('./store.ts');
   const { DamagedRecord } = await import('../sync/records.ts');
   const { disk, state } = await import('@/features/sync/storage' as string);
 
@@ -60,6 +60,13 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
   state.failWrite = true;
   saveDiaryContent('2026-12-22', '저장 실패한 글');
   assert.equal((await readyDiary()).map['2026-12-22'].content, '저장 실패한 글');
+  state.failWrite = false;
+
+  // A day deleted while the disk refuses writes stays deleted.
+  removeDiaryEntry('2026-12-21');
+  state.failWrite = true;
+  removeDiaryEntry('2026-12-20');
+  assert.deepEqual(Object.keys((await readyDiary()).map), ['2026-12-22']);
   state.failWrite = false;
 
   const before = state.writes;
