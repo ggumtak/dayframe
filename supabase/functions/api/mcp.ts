@@ -999,8 +999,9 @@ export const tools: Tool[] = [
         listDefault: !!project && !override && projectMeta((await listDefaults(api))[project.id]).checkOnlyDefault === true });
       const siblings = (await api.all<Task>("tasks?state=open&parent_task_id=" + (parent ?? "root")))
         .filter((task) => parent || task.project_id === (project?.id ?? null));
+      const id = crypto.randomUUID();
       const created = await api.call<Task>("POST", "tasks", {
-        id: crypto.randomUUID(), kind, title: parsed.title, priority: parsed.priority, timezone,
+        id, kind, title: parsed.title, priority: parsed.priority, timezone,
         position: siblings.reduce((max, task) => Math.max(max, task.position), 0) + 1024,
         ...(parsed.due_at ? { due_at: parsed.due_at, all_day: parsed.all_day } : {}),
         ...(parsed.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
@@ -1009,6 +1010,12 @@ export const tools: Tool[] = [
         ...(notes ? { notes } : {}),
         ...(parent ? { parent_task_id: parent } : project ? { project_id: project.id } : {}),
         ...(details.patch.section_id ? { section_id: details.patch.section_id } : {}),
+      }).catch(async error => {
+        // Its reply may be all that was lost.
+        return await api.call<Task>("GET", "tasks/" + id + "?include_kind=true").catch(check => {
+          if (check?.status === 404) throw error;
+          throw new ToolFailure("The task may already exist. Look for it with list_tasks before adding it again.");
+        });
       });
       const missing = await details.finish(created.id);
       const unsaved = missing.length ? "Task saved without " + missing.join(" and ") + ". Set it with update_task. Do not add again." : undefined;

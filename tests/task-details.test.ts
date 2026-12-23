@@ -164,3 +164,18 @@ test("notes that do not fit are refused, not saved cut", async () => {
   await b.ok("update_task", { task_id, notes: "" });
   assert.equal(b.tables.tasks[0].notes, null);
 });
+
+test("add_task whose reply was lost answers with the task instead of asking for a second one", async () => {
+  const b = await parityBackend();
+  const post = (call: { method: string; path: string }) => call.method === "POST" && /create_tasks_with_kind$/.test(call.path);
+  b.hooks.lose = post;
+  const { added } = await b.ok("add_task", { text: "우유 사기", duration_minutes: 10 });
+  assert.deepEqual(b.tables.tasks.map(row => [row.id, row.title]), [[added.id, "우유 사기"]]);
+  b.hooks.lose = call => post(call) || (call.method === "GET" && /tasks/.test(call.path) && call.query.has("id"));
+  assert.match(await b.refused("add_task", { text: "빵 사기" }), /may already exist.*list_tasks before adding/);
+  // The check answers that it is not there, so it may be added again.
+  b.hooks.lose = undefined;
+  b.hooks.before = call => { if (post(call)) throw new TypeError("offline"); };
+  assert.doesNotMatch(await b.refused("add_task", { text: "계란 사기" }), /may already exist/);
+  assert.equal(b.tables.tasks.length, 2);
+});
