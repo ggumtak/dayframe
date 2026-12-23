@@ -741,7 +741,7 @@ export default function Today() {
       showToast('공유할 할 일이 없습니다.');
       return;
     }
-    Share.share({ message }).catch(() => showToast('공유하지 못했습니다.'));
+    Share.share({ message }).catch(() => showToast('공유하지 못했습니다.', { tone: 'error' }));
   };
 
   const addAt = (minutes: number) => {

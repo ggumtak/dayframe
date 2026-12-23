@@ -33,10 +33,14 @@ const lightBase = {
   background: '#F3F4F6',
   /** Section and list cards, the tab bar. */
   surface: '#FDFDFE',
-  /** Drawers, bottom sheets, modals, toasts. */
+  /** Drawers, bottom sheets, modals. */
   surfaceElevated: '#FEFEFF',
   /** Inputs, the search bar, neutral chips and secondary buttons, pressed rows, empty progress cells. */
   surfaceMuted: '#EBEDF2',
+  /** The bottom toast: a plain grey a step past the cards and the canvas, with no shadow. */
+  toast: '#DDE1E9',
+  /** Its hairline keeps the pill apart from rows scrolling under it. In dark mode the fill does that alone. */
+  toastBorder: '#C3C9D5',
   /** The opaque cover in 우정잉 일기. Writing over it stays light in both modes. */
   redaction: '#090A0D',
   onRedaction: '#F2F4F8',
@@ -87,6 +91,8 @@ const darkBase: BaseColors = {
   surface: '#1C1D22',
   surfaceElevated: '#25272E',
   surfaceMuted: '#2C2F38',
+  toast: '#363A45',
+  toastBorder: '#363A45',
   redaction: '#030406',
   onRedaction: '#F2F4F8',
   border: '#323540',
