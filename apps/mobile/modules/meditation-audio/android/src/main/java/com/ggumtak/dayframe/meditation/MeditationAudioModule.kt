@@ -35,7 +35,9 @@ class MeditationAudioModule : Module() {
     }
     AsyncFunction("stopPreview") { Transport.stopPreview() }
     AsyncFunction("pick") { p: Promise ->
-      check(picking == null)
+      // A result lost with a recreated activity must not disable the picker until the next restart.
+      picking?.reject("E_PICK","Cancelled",null)
+      picking = null
       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       appContext.throwingActivity.startActivityForResult(intent,42371)

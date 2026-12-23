@@ -100,9 +100,13 @@ internal object Transport {
   private fun detach(erase: Boolean) {
     clearPreview()
     cancel()
-    retry()
-    if (live != null) finish("cancel")
-    if (erase && j.dir.exists()) check(j.dir.deleteRecursively())
+    // Leaving the account always silences playback. A receipt that cannot be written now waits for retry().
+    runCatching { retry() }
+    if (live != null && pendingWrite == null) runCatching { finish(if (erase) "cancel" else "save") }
+    if (erase) {
+      pendingWrite = null
+      if (j.dir.exists()) check(j.dir.deleteRecursively())
+    }
     journal = null
     lease = null
     commands.clear()
@@ -111,6 +115,7 @@ internal object Transport {
   private fun attach(owner: String) {
     if (journal?.owner == owner) return
     if (journal != null) detach(false)
+    retry()
     journal = Journal(ctx,owner)
     j.clean()
     if (live?.getString("phase") != null && live?.getString("phase") != "paused") finish("interrupted")
@@ -119,7 +124,9 @@ internal object Transport {
   private fun expire() {
     retry()
     live?.let {
-      if (it.getString("phase") == "paused" && !canResume(it.getInt("boot"),boot,it.getLong("expires"),now())) finish("interrupted")
+      if (it.getString("phase") == "paused" && !canResume(it.getInt("boot"),boot,it.getLong("expires"),now()))
+        // The minutes before an abandoned pause were real. Keep them without completing the linked item.
+        finish(if (it.getLong("active") >= 60000) "save" else "interrupted")
     }
   }
   private fun warning(row: JSONObject) = needsWarning(row.optString("reason"),row.optInt("route",-1)) { id ->
@@ -185,7 +192,8 @@ internal object Transport {
       submit {
         if (preview == result) clearPreview()
         if (engine == result) {
-          if (reason == "focus" || reason == "route") pause(reason) else finish(reason)
+          // A stalled output or decoder keeps the elapsed minutes, to resume or save.
+          if (reason == "natural") finish(reason) else pause(if (reason == "route") reason else "focus")
         }
       }
     }
@@ -193,8 +201,8 @@ internal object Transport {
   }
   fun ready(s: MeditationAudioService, id: Int, token: String?, promoted: Boolean) {
     if (token == null || token != launch || live == null) {
-      if (engine == null) { s.stopForeground(Service.STOP_FOREGROUND_REMOVE); s.stopSelfResult(id) }
-      else { startId = id; show() }
+      if (engine == null && launch == null) { s.stopForeground(Service.STOP_FOREGROUND_REMOVE); s.stopSelfResult(id) }
+      else { service = s; startId = id; if (engine != null) show() }
       return
     }
     service = s
@@ -228,11 +236,14 @@ internal object Transport {
       failLaunch(resume)
     }
   }
-  fun destroyed(s: MeditationAudioService) { if (service === s) finish("interrupted") }
+  fun destroyed(s: MeditationAudioService) {
+    if (service === s) { if (engine != null && launch == null) pause("focus") else finish("interrupted") }
+  }
   private fun pause(reason: String) {
     val output = checkNotNull(engine)
     output.silence()
-    if (output.active() >= output.total) { finish("interrupted"); return }
+    // Interrupted during the closing silence: the whole time was already played.
+    if (output.active() >= output.total) { finish("natural"); return }
     engine = null
     output.close()
     try {
@@ -263,6 +274,7 @@ internal object Transport {
     ctx = context
     if (journal == null) attach(String(pointer().readFully()))
     expire()
+    if (live == null) { release(); return }
     key(id,generation)
     when (action) {
       "pause" -> pause("user")

@@ -3,8 +3,21 @@ package com.ggumtak.dayframe.meditation
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
+// Android lowers the volume itself for a message sound (-3). Calls and other players stop playback.
 internal inline fun focusChanged(change: Int, interrupt: (String) -> Unit) {
-  if (change < 0) interrupt("focus")
+  if (change == -1 || change == -2) interrupt("focus")
+}
+
+// Credit a stalled output only up to the last moment the writer could still feed it.
+internal fun stalledAt(saved: Long, anchor: Long, heartbeat: Long, active: Long) =
+  if (anchor == 0L) saved else (saved + heartbeat - anchor).coerceIn(minOf(saved,active),active)
+
+internal enum class Tick { WAIT, NATURAL, STALLED }
+// Output latency (Bluetooth: 0.2 s or more) must neither cut the closing bell nor cost a finished session.
+internal fun tail(over: Long, written: Boolean, lag: Long) = when {
+  over < 0 || (lag > 100 && over <= 1500) -> Tick.WAIT
+  written -> Tick.NATURAL
+  else -> Tick.STALLED
 }
 
 // A single writer advances this cursor. Focus and route callbacks cancel from other threads.

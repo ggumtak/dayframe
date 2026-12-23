@@ -27,7 +27,7 @@ internal class PcmRenderer(
     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
   private val lost = AudioManager.OnAudioFocusChangeListener { focusChanged(it,::finish) }
   private val request = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-    .setAudioAttributes(attrs).setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(lost).build() else null
+    .setAudioAttributes(attrs).setWillPauseWhenDucked(false).setOnAudioFocusChangeListener(lost).build() else null
   private val noisy = object : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) { if (i.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) finish("route") }
   }
@@ -43,7 +43,7 @@ internal class PcmRenderer(
   }
   private val routing = AudioRouting.OnRoutingChangedListener { r ->
     synchronized(this) {
-      if (!playback.running() || anchor == 0L) return@synchronized
+      if (!playback.running() || !settled) return@synchronized
       val id = runCatching { outputRoute(r) }.getOrDefault(-1)
       if (route >= 0 && route != id) finish("route") else route = id
     }
@@ -79,6 +79,8 @@ internal class PcmRenderer(
   private var writer: Thread? = null
   private val stamp = AudioTimestamp()
   private var previousUnderruns = 0
+  private var late = 0
+  @Volatile private var settled = false
   @Volatile private var driftFrames = 0L
   private var correction = 0L
   fun active() = if (frozen >= 0) frozen else if (anchor == 0L) saved else min(total,saved+now()-anchor)
@@ -111,13 +113,7 @@ internal class PcmRenderer(
       // Available devices aren't necessarily the active route. Never probe with audible audio.
       if (requiredRoute > 0) check(output.setVolume(0f) == AudioTrack.SUCCESS)
       output.play()
-      anchor = now()
-      heartbeat = anchor
-      route = outputRoute(output)
-      if (requiredRoute > 0) {
-        if (route != requiredRoute) throw RouteChanged()
-        check(output.setVolume(1f) == AudioTrack.SUCCESS)
-      }
+      heartbeat = now()
     }
     writer = kotlin.concurrent.thread(name="meditation-pcm") {
       Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -134,26 +130,67 @@ internal class PcmRenderer(
           }
           write(output,block.size,false)
         }
-      } catch (_: Throwable) { finish("interrupted") }
+      } catch (_: Throwable) { finish("stalled") }
     }
+    anchor = heard(output)
+    settle(output,requiredRoute)
     guard.scheduleWithFixedDelay({
       try {
         val elapsed = active()
-        val presented = if (output.getTimestamp(stamp)) {
-          val age = (System.nanoTime()-stamp.nanoTime).coerceIn(-200000000L,200000000L)
-          stamp.framePosition + age*rate/1000000000
-        } else output.playbackHeadPosition.toLong()
-        val lag = elapsed - saved - presented*1000/rate
+        val lag = elapsed - saved - (presented(output) ?: output.playbackHeadPosition.toLong())*1000/rate
+        val underruns = output.underrunCount
         if (elapsed-saved > 500 && elapsed < total-1000) {
-          val underruns = output.underrunCount
-          if (underruns-previousUnderruns > 2) finish("interrupted")
-          previousUnderruns = underruns
+          if (underruns-previousUnderruns > 2) finish("stalled")
           driftFrames = lag.coerceIn(-100L,100L)*rate/1000
         }
-        if (now()-heartbeat > 500 || abs(lag) > 450) finish("interrupted")
-        else if (elapsed >= total) finish(if (cursor >= total*rate/1000 && lag <= 200) "natural" else "interrupted")
-      } catch (_: Throwable) { finish("interrupted") }
-    },10,10,TimeUnit.MILLISECONDS)
+        previousUnderruns = underruns
+        if (route < 0 && elapsed-saved < 5000) synchronized(this) { if (playback.running()) route = outputRoute(output) }
+        late = if (elapsed < total && abs(lag) > 450) late+1 else 0
+        if (now()-heartbeat > 500 || late > 10) finish("stalled")
+        else when (tail(saved+now()-anchor-total,cursor >= total*rate/1000,lag)) {
+          Tick.NATURAL -> finish("natural")
+          Tick.STALLED -> finish("stalled")
+          Tick.WAIT -> Unit
+        }
+      } catch (_: Throwable) { finish("stalled") }
+    },50,50,TimeUnit.MILLISECONDS)
+  }
+
+  private fun presented(output: AudioTrack): Long? {
+    if (!output.getTimestamp(stamp) || stamp.framePosition <= 0) return null
+    val age = (System.nanoTime()-stamp.nanoTime).coerceIn(-200000000L,200000000L)
+    return stamp.framePosition + age*rate/1000000000
+  }
+
+  // Session time starts with the first frame that reaches the output, however long the output takes to wake.
+  private fun heard(output: AudioTrack): Long {
+    val from = now()
+    while (true) {
+      check(playback.running() && now()-from < 3000)
+      val frames = presented(output) ?: output.playbackHeadPosition.toLong().takeIf { it > 0 && now()-from > 1000 }
+      if (frames != null) return now() - frames*1000/rate
+      Thread.sleep(10)
+    }
+  }
+
+  // Resuming on private output stays muted until Android reports that same device.
+  private fun settle(output: AudioTrack, required: Int) {
+    val until = now()+500
+    var device = outputRoute(output)
+    while (required > 0 && device != required && now() < until) {
+      check(playback.running())
+      Thread.sleep(10)
+      device = outputRoute(output)
+    }
+    synchronized(this) {
+      check(playback.running())
+      if (required > 0) {
+        if (device != required) throw RouteChanged()
+        check(output.setVolume(1f) == AudioTrack.SUCCESS)
+      }
+      route = device
+      settled = true
+    }
   }
 
   private fun write(out: AudioTrack, maxFrames: Int, prime: Boolean) {
@@ -175,11 +212,11 @@ internal class PcmRenderer(
     }
   }
 
-  private fun finish(reason: String) { if (silence()) event(reason) }
+  private fun finish(reason: String) { if (silence(reason == "stalled")) event(reason) }
 
-  @Synchronized fun silence(): Boolean {
+  @Synchronized fun silence(stalled: Boolean = false): Boolean {
     if (!playback.stop()) return false
-    frozen = active()
+    frozen = if (stalled) stalledAt(saved,anchor,heartbeat,active()) else active()
     route = pausedRoute(route,runCatching { track?.let(::outputRoute) ?: -1 }.getOrDefault(-1))
     runCatching { track?.pause() }
     runCatching { track?.flush() }

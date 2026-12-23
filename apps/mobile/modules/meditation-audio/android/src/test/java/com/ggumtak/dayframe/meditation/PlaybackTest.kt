@@ -32,6 +32,28 @@ class PlaybackTest {
     assertEquals(3L,playback.cursor)
   }
 
+  @Test fun messageSoundsKeepPlayingButCallsAndOtherPlayersStop() {
+    val stops = mutableListOf<Int>()
+    for (change in listOf(1,-3,-2,-1)) focusChanged(change) { stops.add(change) }
+    assertEquals(listOf(-2,-1),stops)
+  }
+
+  @Test fun bluetoothLatencyDoesNotCostAFinishedSession() {
+    assertEquals(Tick.WAIT,tail(-1,true,0))
+    assertEquals(Tick.NATURAL,tail(0,true,60))
+    assertEquals(Tick.WAIT,tail(0,true,350))
+    assertEquals(Tick.NATURAL,tail(300,true,50))
+    assertEquals(Tick.NATURAL,tail(1501,true,900))
+    assertEquals(Tick.STALLED,tail(1501,false,900))
+  }
+
+  @Test fun stallCreditsOnlyTimeTheWriterWasAlive() {
+    assertEquals(600000L,stalledAt(600000,0,50,600000))
+    assertEquals(660000L,stalledAt(600000,1000,61000,7200000))
+    assertEquals(600000L,stalledAt(600000,1000,900,600000))
+    assertEquals(661000L,stalledAt(600000,1000,99000,661000))
+  }
+
   @Test(timeout = 1000) fun noProgressAbortsAndPartialWritesAdvance() {
     val p = Playback(0)
     assertThrows(IllegalStateException::class.java) { p.prime(5) {} }
