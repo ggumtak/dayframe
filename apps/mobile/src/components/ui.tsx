@@ -214,7 +214,7 @@ export function Chip({ label, icon, selected, radio, tone, color, onPress, style
   const content = (
     <>
       {icon ? <Icon name={icon} size={13} color={iconColor} /> : null}
-      <Text style={[type.smallStrong as TextStyle, { color: foreground }]} numberOfLines={1}>{label}</Text>
+      <Text style={[type.smallStrong as TextStyle, { color: foreground, flexShrink: 1 }]} numberOfLines={1}>{label}</Text>
     </>
   );
   const base = [styles.chip, { backgroundColor: selected ? colors.accentSoft : 'transparent', borderColor: selected ? colors.accent : colors.border }, style];
@@ -473,6 +473,8 @@ type SegmentProps<T extends string> = {
 export function Segmented<T extends string>({ fitLabels, ...props }: SegmentProps<T> & {
   /** Use natural label widths and scroll when they exceed the viewport. */
   fitLabels?: boolean;
+  /** Use natural label widths and go on a second line when they exceed the width, for a page of settings. */
+  wrap?: boolean;
 }) {
   return fitLabels ? <FittedSegments {...props} /> : <SegmentStrip {...props} />;
 }
@@ -487,23 +489,24 @@ function FittedSegments<T extends string>(props: SegmentProps<T>) {
   );
 }
 
-function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout }: SegmentProps<T> & {
+function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout, wrap = false }: SegmentProps<T> & {
+  wrap?: boolean;
   onItemLayout?: ReturnType<typeof useChoiceRail>['onItemLayout'];
 }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.segmented, onItemLayout && styles.fittedStrip, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
+    <View style={[styles.segmented, onItemLayout && styles.fittedStrip, wrap && styles.wrappedStrip, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
       {options.map((option, index) => (
         <SegmentOption
-          key={option.value} label={option.label} icon={option.icon} active={option.value === value}
+          key={option.value} label={option.label} icon={option.icon} active={option.value === value} natural={!!onItemLayout || wrap}
           onLayout={onItemLayout && (event => onItemLayout(index, event))} onPress={() => onChange(option.value)} />
       ))}
     </View>
   );
 }
 
-function SegmentOption({ label, icon, active, onLayout, onPress }: {
-  label: string; icon?: IconName; active: boolean; onLayout?: PressableProps['onLayout']; onPress: () => void;
+function SegmentOption({ label, icon, active, natural, onLayout, onPress }: {
+  label: string; icon?: IconName; active: boolean; natural: boolean; onLayout?: PressableProps['onLayout']; onPress: () => void;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -516,13 +519,13 @@ function SegmentOption({ label, icon, active, onLayout, onPress }: {
         if (!active) haptic.tap();
         onPress();
       }}
-      style={({ pressed }) => [styles.segment, onLayout ? styles.fittedSegment : styles.equalSegment,
+      style={({ pressed }) => [styles.segment, natural ? styles.fittedSegment : styles.equalSegment,
         pressed && !active && { opacity: 0.6 }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.segmentFill,
         { backgroundColor: colors.surface, borderColor: colors.border }, highlight]} />
       {icon ? <Icon name={icon} size={15} color={active ? colors.accentText : colors.textMuted} /> : null}
       <Txt variant="smallStrong" tone={active ? 'accent' : 'muted'} numberOfLines={1}
-        adjustsFontSizeToFit={!onLayout} style={{ flexShrink: onLayout ? 0 : 1, fontWeight: active ? '700' : '500' }}>{label}</Txt>
+        adjustsFontSizeToFit={!natural} style={{ flexShrink: natural ? 0 : 1, fontWeight: active ? '700' : '500' }}>{label}</Txt>
     </Pressable>
   );
 }
@@ -889,6 +892,7 @@ const styles = StyleSheet.create({
   },
   equalSegment: { flex: 1, paddingHorizontal: 4 },
   fittedStrip: { flexGrow: 1, flexShrink: 0 },
+  wrappedStrip: { flexWrap: 'wrap' },
   fittedSegment: { flexGrow: 1, flexShrink: 0, paddingHorizontal: space.md / 2 },
   segmentFill: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   sheet: {

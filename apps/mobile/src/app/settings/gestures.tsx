@@ -9,6 +9,7 @@ import { SWIPE_BUTTON_1_OPTIONS, SWIPE_BUTTON_2_OPTIONS, SWIPE_RIGHT_OPTIONS } f
 import { DEFAULT_QUICK_ADD_PRESETS, groupDefaults, groupIsDefault, MAX_QUICK_ADD_PRESETS } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, ResetDefaults, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
+import { Spot } from '@/features/settings/Spot';
 import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
 import type { NewTaskDate } from '@/lib/shared';
@@ -81,37 +82,39 @@ export default function GestureSettings() {
           label="연속 추가" description="켜 두면 할 일을 추가한 뒤에도 입력창이 열려 있어요."
           value={prefs.quickAddKeepOpen} onValueChange={(quickAddKeepOpen) => setPersonalPrefs({ quickAddKeepOpen })} />
         <Divider />
-        <View style={styles.presetBlock}>
-          <View style={styles.labelRow}>
-            <Txt variant="body">빠른 입력 버튼</Txt>
-            <Txt variant="caption" tone="faint" tabular>{prefs.quickAddPresets.length}/{MAX_QUICK_ADD_PRESETS}</Txt>
-          </View>
-          {prefs.quickAddPresets.length > 0 ? (
-            <View style={styles.chips}>
-              {prefs.quickAddPresets.map((token) => (
-                <Chip
-                  key={token} icon="x" label={token} tone="set" accessibilityLabel={`${token} 버튼 빼기`}
-                  onPress={() => setPersonalPrefs({ quickAddPresets: prefs.quickAddPresets.filter((item) => item !== token) })} />
-              ))}
+        <Spot name="빠른 입력 버튼">
+          <View style={styles.presetBlock}>
+            <View style={styles.labelRow}>
+              <Txt variant="body">빠른 입력 버튼</Txt>
+              <Txt variant="caption" tone="faint" tabular>{prefs.quickAddPresets.length}/{MAX_QUICK_ADD_PRESETS}</Txt>
             </View>
-          ) : (
-            <Txt variant="small" tone="faint">등록된 버튼 없음</Txt>
-          )}
-          <View style={styles.presetInputRow}>
-            <TextInput
-              value={presetInput} onChangeText={setPresetInput} onSubmitEditing={addPreset} returnKeyType="done" maxLength={40}
-              accessibilityLabel="빠른 입력 버튼 추가" placeholder="#업무, 오후 2시, 15분간" placeholderTextColor={colors.textFaint}
-              style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily }]} />
-            <Button
-              label="추가" kind="secondary" style={styles.addBtn} onPress={addPreset}
-              disabled={!presetInput.trim() || prefs.quickAddPresets.length >= MAX_QUICK_ADD_PRESETS} />
+            {prefs.quickAddPresets.length > 0 ? (
+              <View style={styles.chips}>
+                {prefs.quickAddPresets.map((token) => (
+                  <Chip
+                    key={token} icon="x" label={token} tone="set" accessibilityLabel={`${token} 버튼 빼기`}
+                    onPress={() => setPersonalPrefs({ quickAddPresets: prefs.quickAddPresets.filter((item) => item !== token) })} />
+                ))}
+              </View>
+            ) : (
+              <Txt variant="small" tone="faint">등록된 버튼 없음</Txt>
+            )}
+            <View style={styles.presetInputRow}>
+              <TextInput
+                value={presetInput} onChangeText={setPresetInput} onSubmitEditing={addPreset} returnKeyType="done" maxLength={40}
+                accessibilityLabel="빠른 입력 버튼 추가" placeholder="#업무, 오후 2시, 15분간" placeholderTextColor={colors.textFaint}
+                style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily }]} />
+              <Button
+                label="추가" kind="secondary" style={styles.addBtn} onPress={addPreset}
+                disabled={!presetInput.trim() || prefs.quickAddPresets.length >= MAX_QUICK_ADD_PRESETS} />
+            </View>
+            {!presetsAreDefault ? (
+              <Button
+                label="기본 버튼 복원" kind="ghost" icon="rotate-ccw" style={styles.resetPresets}
+                onPress={() => setPersonalPrefs({ quickAddPresets: [...DEFAULT_QUICK_ADD_PRESETS] })} />
+            ) : null}
           </View>
-          {!presetsAreDefault ? (
-            <Button
-              label="기본 버튼 복원" kind="ghost" icon="rotate-ccw" style={styles.resetPresets}
-              onPress={() => setPersonalPrefs({ quickAddPresets: [...DEFAULT_QUICK_ADD_PRESETS] })} />
-          ) : null}
-        </View>
+        </Spot>
       </SettingsGroup>
 
       <SettingsGroup title="할 일 스와이프" list>

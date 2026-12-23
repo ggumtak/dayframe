@@ -12,7 +12,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, w
 import Svg, { Circle } from 'react-native-svg';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { useSortableRow } from '@/components/SortableList';
+import { useHoldBlock, useSortableRow } from '@/components/SortableList';
 import { leftHold } from '@/components/sortableLogic';
 import { Button, Divider, Icon, IconButton, Row, SelectBox, Sheet, Txt, useOnCard } from '@/components/ui';
 import { requireHabitDay, useHabitActions } from '@/data/habits';
@@ -436,13 +436,15 @@ export function HabitAdjustSheet({
 }
 
 /** The check-in button: a ring that fills toward the goal and pops when it is reached. */
-const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, excused, onPress, label }: {
+const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, excused, onPress, onLongPress, label }: {
   priority: Priority; progress: number; target: number; missing?: boolean; done: boolean;
   /** 건너뜀 or 쉬어감 today: the week strip's own mark, so it does not look still to do. */
   excused?: 'skipped' | 'frozen';
-  onPress: () => void; label: string;
+  onPress: () => void; onLongPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
+  const blockHold = useHoldBlock();
+  useEffect(() => () => blockHold(false), [blockHold]);
   const tone = priorityTone(colors, priority);
   const scale = useSharedValue(1);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -453,7 +455,11 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
   return (
     <Pressable
       accessibilityRole="checkbox" aria-checked={done || (progress > 0 ? 'mixed' : false)}
-      accessibilityLabel={label} hitSlop={6}
+      accessibilityLabel={label} accessibilityHint="길게 눌러 기록 조절이나 건너뛰기를 선택할 수 있습니다" hitSlop={6}
+      delayLongPress={350}
+      onPressIn={() => blockHold(true)}
+      onPressOut={() => blockHold(false)}
+      onLongPress={onLongPress}
       onPress={() => {
         scale.set(withSequence(withTiming(0.86, { duration: 80 }), withSpring(1, { damping: 8, stiffness: 300 })));
         onPress();
@@ -958,7 +964,7 @@ const HabitCardMain = memo(function HabitCardMain({
                 </View>
                 <CheckIn
                   priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
-                  excused={excused}
+                  excused={excused} onLongPress={openMenu}
                   label={taskA11yLabel(excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 지우기` : checkInLabel(habit, done, weeklyGoalMet), priority)} />
               </View>
             )}

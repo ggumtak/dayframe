@@ -243,7 +243,7 @@ function DayKindManageSheetInner({
                 value={name}
                 onChangeText={setName}
                 maxLength={MAX_DAY_KIND_LABEL_CHARS}
-                placeholder="예: 짱, 주간, 비번"
+                placeholder="예: 재택근무, 주간, 비번"
                 placeholderTextColor={colors.textFaint}
                 accessibilityLabel="새 하루 유형 이름"
                 returnKeyType="done"

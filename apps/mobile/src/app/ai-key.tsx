@@ -11,6 +11,7 @@ import { AI_ERROR_TEXT } from '@/features/ai/errors';
 import { deleteKey, saveKey, useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_MODELS, cleanKey, looksLikeKey, PRICING } from '@/features/ai/models';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
+import { Spot } from '@/features/settings/Spot';
 import { showCopied } from '@/lib/copiedToast';
 import { say } from '@/lib/say';
 import { showToast } from '@/lib/toast';
@@ -20,13 +21,15 @@ const CONSOLE_URL = 'https://console.anthropic.com/settings/keys';
 
 function Section({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
   return (
-    <View style={{ gap: space.sm, marginTop: space.md }}>
-      <View style={styles.sectionHead}>
-        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
-        {detail ? <Txt variant="caption" tone="faint">{detail}</Txt> : null}
+    <Spot name={title}>
+      <View style={{ gap: space.sm, marginTop: space.md }}>
+        <View style={styles.sectionHead}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
+          {detail ? <Txt variant="caption" tone="faint">{detail}</Txt> : null}
+        </View>
+        {children}
       </View>
-      {children}
-    </View>
+    </Spot>
   );
 }
 
@@ -191,6 +194,20 @@ export default function AiKeySettings() {
     }
   };
 
+  const consoleRow = (
+    <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel="Anthropic 콘솔 열기"
+        onPress={() => void openConsole()}
+        style={({ pressed }) => [styles.consoleLink, pressed && { opacity: 0.65 }]}>
+        <Icon name="external-link" size={16} color={colors.accentText} />
+        <Txt variant="smallStrong" tone="accent" style={{ flex: 1 }}>Anthropic 콘솔 열기</Txt>
+      </Pressable>
+      <IconButton name="copy" label="콘솔 주소 복사" size={16} color={colors.textMuted} onPress={() => void copyConsole()} />
+    </View>
+  );
+
   return (
     <AiScreen title="AI 비서 설정">
       <Section title="API 키">
@@ -225,6 +242,8 @@ export default function AiKeySettings() {
                 abortCheck();
                 setEditing(false);
               }} />
+            {/* The key is made there, so without one the way there is right under the field. */}
+            {!hasKey ? consoleRow : null}
           </Card>
         )}
       </Section>
@@ -290,17 +309,7 @@ export default function AiKeySettings() {
           <Icon name="credit-card" size={16} color={colors.textMuted} />
           <Txt variant="small" style={{ flex: 1 }}>사용량만큼 과금 (100만 토큰당 요금 기준)</Txt>
         </View>
-        <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel="Anthropic 콘솔 열기"
-            onPress={() => void openConsole()}
-            style={({ pressed }) => [styles.consoleLink, pressed && { opacity: 0.65 }]}>
-            <Icon name="external-link" size={16} color={colors.accentText} />
-            <Txt variant="smallStrong" tone="accent" style={{ flex: 1 }}>Anthropic 콘솔 열기</Txt>
-          </Pressable>
-          <IconButton name="copy" label="콘솔 주소 복사" size={16} color={colors.textMuted} onPress={() => void copyConsole()} />
-        </View>
+        {hasKey ? consoleRow : null}
       </Card>
 
       <ConfirmSheet
@@ -315,7 +324,7 @@ export default function AiKeySettings() {
 }
 
 const styles = StyleSheet.create({
-  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.sm },
+  sectionHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: space.sm },
   // With large text 붙여넣기 goes under the field, which would otherwise have no room left.
   field: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', borderRadius: radius.md, borderWidth: 1, paddingLeft: space.md, minHeight: 48 },
   input: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0, fontSize: 16, paddingVertical: space.sm },

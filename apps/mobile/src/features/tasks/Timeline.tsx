@@ -2,7 +2,8 @@ import { useTaskKinds } from './useTaskKinds';
 import { router } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  type NativeScrollEvent, type NativeSyntheticEvent, Pressable, StyleSheet, Text, type TextStyle, View,
+  type NativeScrollEvent, type NativeSyntheticEvent, Pressable, ScrollView as PlainScroll, StyleSheet, Text, type TextStyle,
+  View,
 } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -38,6 +39,7 @@ import { OverdueBar } from './OverdueBar';
 import { placementFits } from './placement';
 import { priorityMark } from './priority';
 import { PriorityPicker } from './PriorityPicker';
+import { ScheduleSheet } from './ScheduleSheet';
 import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
@@ -712,6 +714,8 @@ export function Timeline({
   const [confirmFocusDelete, setConfirmFocusDelete] = useState<FocusBlock | null>(null);
   const [confirmAllDayRepeat, setConfirmAllDayRepeat] = useState<Task | null>(null);
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
+  // A task without a time, on its way to the first free slot.
+  const [placing, setPlacing] = useState<{ task: Task; minutes: number } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const selectedSlotRef = useRef<number | null>(null);
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
@@ -1019,7 +1023,7 @@ export function Timeline({
   }, [nowMinutes, onAddAt, scrollToMinutes, updateSlot]);
 
   useKeyHandler(handleKey, {
-    enabled: keyboardActive && !pickedFocus && !pickedTask && !confirmFocusDelete && !confirmAllDayRepeat,
+    enabled: keyboardActive && !pickedFocus && !pickedTask && !placing && !confirmFocusDelete && !confirmAllDayRepeat,
     priority: KEY_PRIORITY.screen,
   });
 
@@ -1137,7 +1141,7 @@ export function Timeline({
                 ) : null}
                 {onRescheduleTime ? (
                   <IconButton
-                    name="clock" label={task.title + ' 빈 시간에 자동 배치'} size={14} color={colors.textMuted}
+                    name="clock" label={task.title + ' 시간 정하기'} size={14} color={colors.textMuted}
                     onPress={() => {
                       if (!mayPlace(task, logicalDay)) {
                         showToast('먼저 할 일을 마친 뒤 배치해 주세요.', { why: 'blocked' });
@@ -1155,8 +1159,8 @@ export function Timeline({
                         offerAnotherDay(task);
                         return;
                       }
-                      haptic.success();
-                      onRescheduleTime(task, slot);
+                      haptic.tap();
+                      setPlacing({ task, minutes: slot });
                     }}
                     style={{ width: 28, height: 28 }} />
                 ) : null}
@@ -1430,7 +1434,7 @@ export function Timeline({
 
       <Sheet visible={!!pickedTask} onClose={() => setPickedTaskId(null)} title={pickedTask?.title}>
         {pickedTask ? (
-          <View style={{ gap: space.md }}>
+          <PlainScroll style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space.md }} showsVerticalScrollIndicator={false}>
             {pickedStart !== null ? (
               <Txt variant="small" tone="muted" tabular>
                 {formatRangeLabel(pickedStart, pickedDuration, timeFormat)}
@@ -1482,7 +1486,14 @@ export function Timeline({
                   onComplete(target);
                 }} />
               <Row
-                icon="calendar" label="종일로 빼기"
+                icon="calendar" label="일정 변경"
+                onPress={() => {
+                  const target = pickedTask;
+                  setPickedTaskId(null);
+                  onSchedule(target);
+                }} />
+              <Row
+                icon="slash" label="종일로 빼기"
                 detail={pickedTask.recurrence_rule ? '반복 전체' : undefined}
                 onPress={movePickedToAllDay} />
               <Row
@@ -1500,10 +1511,16 @@ export function Timeline({
                   flow.remove(target);
                 }} />
             </View>
-          </View>
+          </PlainScroll>
         ) : null}
       </Sheet>
 
+      <ScheduleSheet
+        task={placing?.task ?? null} startAt={placing?.minutes} onClose={() => setPlacing(null)}
+        onPick={(task, date, minutes, options) => {
+          flow.reschedule(task, date, minutes, options);
+          if (typeof minutes === 'number' && date?.equals(logicalDay)) scrollToMinutes(minutes);
+        }} />
       <ConfirmSheet
         visible={!!confirmAllDayRepeat && !pickedTask}
         title="반복 일정의 시간을 비울까요?"

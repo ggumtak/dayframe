@@ -22,10 +22,15 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { MAX_MIT_COUNT } from '@/features/tasks/mit';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { deviceTimeZone, dueMinutes, formatTime, logicalDayStart, Temporal } from '@/lib/dates';
+import { deviceTimeZone, dueMinutes, formatTime, logicalDayStart, Temporal, weekdayName } from '@/lib/dates';
 import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, space, useTheme } from '@/theme';
+
+/** 12/25 금 */
+function dayLabel(date: Temporal.PlainDate): string {
+  return `${date.month}/${date.day} ${weekdayName(date)}`;
+}
 
 const openSettings = () => router.push('/settings/planning');
 
@@ -46,7 +51,7 @@ function EveningScreen({ owner, liveDate }: { owner?: string; liveDate: string }
   const date = editingDay ?? liveDate;
   return (
     <Screen>
-      <Header title={copy.eveningTitle} subtitle={Temporal.PlainDate.from(date).add({ days: 1 }).toString()}
+      <Header title={copy.eveningTitle} subtitle={dayLabel(Temporal.PlainDate.from(date).add({ days: 1 }))}
         left={<IconButton name="arrow-left" label={copy.planningBack} onPress={safeBack} />} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {owner ? <EveningReview owner={owner} source={date} onEditingDay={setEditingDay} /> : <Txt>{copy.planningLoad}</Txt>}
@@ -122,7 +127,7 @@ function MorningPlan() {
   }
   return (
     <Screen>
-      <Header title={copy.planningShort} subtitle={date}
+      <Header title={copy.planningShort} subtitle={dayLabel(Temporal.PlainDate.from(date))}
         left={<IconButton name="arrow-left" label={copy.planningBack} onPress={safeBack} />}
         right={<IconButton name="settings" label={copy.planningSettingsTitle} onPress={openSettings} />} />
       <ScrollView contentContainerStyle={styles.content}>
@@ -131,7 +136,7 @@ function MorningPlan() {
           <Button label={copy.planningRetry} onPress={retry} />
         </> : !settings ? <Txt>{copy.planningLoad}</Txt> : !settings.enabled && !habit ? <>
           <Txt>{copy.planningOff}</Txt>
-          <Button label={copy.planningSettingsTitle} onPress={openSettings} />
+          <Button label={copy.planningGoSettings} onPress={openSettings} />
         </> : <>
           {habit && morning.name ? <Txt variant="bodyStrong">{morning.name}</Txt> : null}
           {waiting ? <>
@@ -241,7 +246,7 @@ function Review({ date }: { date: string }) {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: CARD_INSET, paddingVertical: space.sm, gap: space.md, paddingBottom: space.xxl },
+  content: { paddingHorizontal: CARD_INSET, paddingVertical: space.sm, gap: space.md, paddingBottom: 96 },
   card: { gap: space.sm, padding: space.md },
   row: { flexDirection: 'row', gap: space.md, alignItems: 'center', justifyContent: 'space-between' },
   kinds: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, justifyContent: 'flex-end' },

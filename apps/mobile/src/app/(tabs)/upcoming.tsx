@@ -129,7 +129,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     dueDate: canAddFocusDay ? focusDay : undefined,
   });
   const addOn = useCallback((date: Temporal.PlainDate) => {
-    quickAdd.open({ dueToday: true, dueDate: date.toString() });
+    quickAdd.open({ dueToday: true, dueDate: date.toString(), shownDay: date.toString() });
   }, [quickAdd]);
 
   // The calendar widget opens a day here; `at` differs on every tap, so the same day can be opened twice.
@@ -218,6 +218,8 @@ export function UpcomingScreen({ view, setStoredView }: {
   const selected = picked && week.some((date) => date.toString() === picked) ? picked : null;
 
   const showToday = weekOffset !== 0 || (selected !== null && selected !== todayKey);
+  // At large text the range and 주간 비교 do not fit side by side.
+  const compareBelow = width / Math.max(1, fontScale) < 260;
   const compactWeek = width / Math.max(1, fontScale) < (showToday ? 385 : 345);
   const weekLabel = weekRangeLabel(week, now);
   const shortWeek = `${weekStartDay.month}/${weekStartDay.day}–${weekLastDay.month}/${weekLastDay.day}`;
@@ -509,6 +511,16 @@ export function UpcomingScreen({ view, setStoredView }: {
     <PasteBanner accept="tasks" inView={view === 'week'} locationLabel={pasteLoc} onPaste={handlePaste} />
   ) : null;
 
+  const compareButton = !selecting && !isLoading ? (
+    <Pressable accessibilityRole="button" accessibilityLabel="주간 비교" hitSlop={{ top: 6, bottom: 6 }}
+      accessibilityHint="요일별 남은 일정과 예상 시간을 비교하고 원하는 날짜로 이동합니다."
+      onPress={() => { haptic.tap(); setComparing(true); }}
+      style={({ pressed }) => [styles.compare, compareBelow && styles.compareBelow, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
+      <Icon name="bar-chart-2" color={colors.accentText} size={14} />
+      <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>주간 비교</Txt>
+    </Pressable>
+  ) : null;
+
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
@@ -566,15 +578,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                 ? `${weekStartDay.year}. ${shortWeek}`
                 : compactWeek ? shortWeek : weekLabel}
             </Txt>
-            {!selecting && !isLoading ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="주간 비교" hitSlop={{ top: 6, bottom: 6 }}
-                accessibilityHint="요일별 남은 일정과 예상 시간을 비교하고 원하는 날짜로 이동합니다."
-                onPress={() => { haptic.tap(); setComparing(true); }}
-                style={({ pressed }) => [styles.compare, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
-                <Icon name="bar-chart-2" color={colors.accentText} size={14} />
-                <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>주간 비교</Txt>
-              </Pressable>
-            ) : null}
+            {compareBelow ? null : compareButton}
             {showToday ? (
               <Pressable
                 accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
@@ -597,6 +601,7 @@ export function UpcomingScreen({ view, setStoredView }: {
               style={{ width: 40, height: 44 }} />
           </View>
 
+          {compareBelow ? compareButton : null}
           <GestureDetector gesture={swipeWeek}>
             <View collapsable={false} style={styles.week}>
               <DateStrip days={week} selected={selected} today={todayKey} dots={weekDots}
@@ -771,7 +776,7 @@ export function UpcomingScreen({ view, setStoredView }: {
 
       <TaskListSheets sheets={sheets} />
       <PlanDaySheet
-        visible={showPlanDay} onClose={() => setShowPlanDay(false)}
+        visible={showPlanDay} onClose={() => setShowPlanDay(false)} initialTab="overdue"
         overdue={overdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
     </Screen></TaskSelectionContext.Provider>
   );
@@ -818,6 +823,7 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   clearDay: { justifyContent: 'center', minHeight: 44 },
   weekNav: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingBottom: 2 },
+  compareBelow: { alignSelf: 'center', marginBottom: space.xs },
   compare: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.md,
     paddingHorizontal: space.sm, minHeight: 32 },
   todayPill: { minWidth: 44, minHeight: 32, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xs, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },

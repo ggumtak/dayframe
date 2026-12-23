@@ -74,13 +74,13 @@ type ListFilter = 'all' | 'due' | 'undated' | 'priority' | 'checklist';
 const VIEW_PREFIX = 'view:';
 const SAVED_FILTER_ICONS: IconName[] = ['filter', 'star', 'flag', 'calendar', 'clock', 'zap', 'bookmark', 'inbox'];
 const QUICK_FILTER_LABELS: Record<string, string> = {
-  overdue: '기한 지남',
+  overdue: '지난 일',
   today: '오늘',
   week: '이번 주',
   p1: '우선순위 높음',
   repeating: '반복',
-  checklist: '체크리스트',
-  stale: '미룬 일',
+  checklist: '하위 작업',
+  stale: '오래 미룬 일',
   unscheduled: '날짜 없음',
 };
 
@@ -926,6 +926,23 @@ export default function Inbox() {
     || listFilter !== 'all'
     || (activeSavedFilter ? sort !== 'manual' && sort !== 'schedule' : sort !== 'manual');
 
+  // Inside a list it stands on the progress line, so the filters below keep the whole width.
+  const tidyButton = !selecting && (offerTriage || offerDates) ? (
+    <Pressable accessibilityRole="button" accessibilityLabel={offerTriage ? '미분류 하나씩 정리' : '날짜 정리'} hitSlop={{ top: 3, bottom: 3 }}
+      accessibilityHint={offerTriage ? '한 번에 한 항목씩 목록과 우선순위, 날짜를 정합니다.' : '날짜 없는 일을 우선순위순으로 하나씩 보고 앞으로 7일 중 날짜를 정합니다.'}
+      onPress={() => {
+        if (offerTriage) openTriage();
+        else {
+          haptic.tap();
+          setDateQueue(unscheduledIds(tasks));
+        }
+      }}
+      style={({ pressed }) => [styles.planButton, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
+      {offerTriage ? null : <Icon name="calendar" color={colors.accentText} size={14} />}
+      <Txt variant="smallStrong" tone="accent">{offerTriage ? '하나씩 정리' : '날짜 정리'}</Txt>
+    </Pressable>
+  ) : null;
+
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
@@ -1010,7 +1027,7 @@ export default function Inbox() {
       </View>
 
       {activeSavedFilter ? (
-        <View style={styles.progressRow}>
+        <View style={[styles.progressRow, { paddingRight: space.lg }]}>
           <Icon name={savedFilterIcon(activeSavedFilter.icon)} size={13} color={colors.textFaint} />
           <Txt variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
             {activeSavedFilterCriteria || '조건 없음'}
@@ -1020,14 +1037,16 @@ export default function Inbox() {
       ) : null}
 
       {projectProgress ? (
-        <View style={styles.progressRow} accessibilityLabel={`진행 ${projectProgress.done}/${projectProgress.total}`}>
+        <View style={[styles.progressRow, offerDates && { minHeight: 44 }]} accessibilityLabel={`${projectProgress.done}/${projectProgress.total} 완료`}>
           <ProjectPie value={projectProgress.done / projectProgress.total} size={16} />
           <Txt variant="smallStrong" tone="muted" tabular>
-            {projectProgress.done}/{projectProgress.total}
+            {projectProgress.done}/{projectProgress.total} 완료
           </Txt>
           {isChecklistProject ? (
             <Txt variant="caption" tone="faint">체크리스트</Txt>
           ) : null}
+          <View style={{ flex: 1 }} />
+          {tidyButton}
         </View>
       ) : null}
 
@@ -1042,21 +1061,7 @@ export default function Inbox() {
                 onPress={() => selectFilter(option.value)} />
             ))}
           </ChoiceRail>
-          {!selecting && (offerTriage || offerDates) ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={offerTriage ? '미분류 정리' : '날짜 정리'} hitSlop={{ top: 3, bottom: 3 }}
-              accessibilityHint={offerTriage ? '한 번에 한 항목씩 목록과 우선순위, 날짜를 정합니다.' : '날짜 없는 일을 우선순위순으로 하나씩 보고 앞으로 7일 중 날짜를 정합니다.'}
-              onPress={() => {
-                if (offerTriage) openTriage();
-                else {
-                  haptic.tap();
-                  setDateQueue(unscheduledIds(tasks));
-                }
-              }}
-              style={({ pressed }) => [styles.planButton, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
-              <Icon name={offerTriage ? 'zap' : 'calendar'} color={colors.accentText} size={14} />
-              <Txt variant="smallStrong" tone="accent">{offerTriage ? '정리' : '날짜 정리'}</Txt>
-            </Pressable>
-          ) : null}
+          {projectProgress ? null : tidyButton}
         </View>
       ) : null}
 
@@ -1929,7 +1934,7 @@ const styles = StyleSheet.create({
   addListWrap: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: space.sm, paddingLeft: space.xs, paddingRight: space.md },
   chipStripDivider: { width: StyleSheet.hairlineWidth, height: 18 },
   projectChipWrap: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.xs },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.lg, paddingTop: 2, paddingBottom: space.xs },
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   listScroll: { flex: 1 },
   listRail: { paddingLeft: CARD_INSET, paddingRight: space.md, gap: space.sm, alignItems: 'center', minHeight: 42 },

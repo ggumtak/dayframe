@@ -12,7 +12,7 @@ import { type TodayView, VIEW_LABELS } from './TodayMenu';
 const CIRCUMFERENCE = 2 * Math.PI * 18;
 
 /** A whole-day total stays stable while filtering time slots. The matrix has its own multi-day scope. */
-export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, onChooseView, overdue }: {
+export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, narrow, overdue }: {
   view: TodayView;
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
@@ -22,8 +22,10 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   estimatedMinutes: number;
   previews: number;
   onOverview?: () => void;
-  onChooseView?: () => void;
-  overdue?: { count: number; expand: () => void };
+  /** Phones: one line, the views as icons at its end. */
+  narrow?: boolean;
+  /** 지난 일 beside the count. In the list it unfolds the rows; the timeline and matrix have none, so there it opens their planning. */
+  overdue?: { count: number; onPress: () => void; opensSheet?: boolean };
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -37,8 +39,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   const detail = progress === null ? dayLabel : `${done}개 완료` + estimate;
   const summaryLabel = progress === null ? `${dayLabel}, ${title}` : `${dayLabel} 진행, ${title}, ${detail}`;
   const summaryValue = progress === null ? undefined : { min: 0, max: 100, now: percent };
-  if (onChooseView) {
-    const { icon, label } = VIEW_LABELS[view];
+  if (narrow) {
     return (
       <View style={styles.compactRow}>
         {view === 'matrix' ? <View style={styles.compactSummary} /> : (
@@ -47,10 +48,10 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
             accessibilityLabel={summaryLabel} accessibilityValue={summaryValue}
             style={({ pressed }) => [styles.compactSummary, pressed && styles.pressed]}>
             <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit tabular style={styles.compactText}>
-              {progress === null ? title : `${done}/${remaining + done} 완료`}
+              {progress === null ? title : `${done}/${remaining + done}${small && overdue ? '' : ' 완료'}`}
             </Txt>
-            {onOverview ? <Icon name="chevron-down" size={14} color={colors.textMuted} /> : null}
-            {progress !== null && !(small && overdue) ? (
+            {onOverview && !small ? <Icon name="chevron-down" size={14} color={colors.textMuted} /> : null}
+            {progress !== null && !small ? (
               <View accessible={false} importantForAccessibility="no"
                 style={[styles.progressTrack, { backgroundColor: colors.border }]}>
                 <View style={[styles.progressFill, { width: `${progress * 100}%`, backgroundColor: colors.accent }]} />
@@ -59,22 +60,33 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
           </Pressable>
         )}
         {overdue ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${overdue.count}개 펼치기`}
-            aria-expanded={false} onPress={() => { haptic.tap(); overdue.expand(); }}
+          <Pressable accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${overdue.count}개 ${overdue.opensSheet ? '정리' : '펼치기'}`}
+            aria-expanded={overdue.opensSheet ? undefined : false} onPress={() => { haptic.tap(); overdue.onPress(); }}
             style={({ pressed }) => [styles.viewPicker, styles.past, pressed && styles.pressed]}>
             <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit tone="danger" tabular style={styles.compactText}>
               지난 일 {overdue.count}
             </Txt>
-            <Icon name="chevron-down" size={14} color={colors.textMuted} />
+            {small ? null : <Icon name={overdue.opensSheet ? 'chevron-right' : 'chevron-down'} size={14} color={colors.textMuted} />}
           </Pressable>
         ) : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="할 일 보기 변경"
-          accessibilityHint={`현재 ${label} 보기`} onPress={onChooseView}
-          style={({ pressed }) => [styles.viewPicker, pressed && styles.pressed]}>
-          <Icon name={icon} size={15} color={colors.textMuted} />
-          <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit style={styles.compactText}>{label}</Txt>
-          <Icon name="chevron-down" size={14} color={colors.textMuted} />
-        </Pressable>
+        <View accessibilityRole="tablist" accessibilityLabel="할 일 보기" style={styles.compactViews}>
+          {views.map((key) => {
+            const active = key === view;
+            return (
+              <Pressable key={key} accessibilityRole="tab" accessibilityLabel={VIEW_LABELS[key].label + ' 보기'} aria-selected={active}
+                onPress={() => {
+                  if (active) return;
+                  haptic.tap();
+                  onView(key);
+                }}
+                style={({ pressed }) => [styles.compactView, pressed && styles.pressed]}>
+                <View style={[styles.compactIcon, active && { backgroundColor: colors.accentSoft }]}>
+                  <Icon name={VIEW_LABELS[key].icon} size={17} color={active ? colors.accentText : colors.textMuted} />
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     );
   }
@@ -154,6 +166,9 @@ const styles = StyleSheet.create({
   // Give the count first claim on space when the text is large.
   progressTrack: { flex: 1, maxWidth: 48, height: 3, marginLeft: 3, borderRadius: 2, overflow: 'hidden' },
   progressFill: { height: 3, borderRadius: 2 },
+  compactViews: { flexDirection: 'row' },
+  compactView: { width: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  compactIcon: { width: 36, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
   viewPicker: { flexDirection: 'row', alignItems: 'center', minHeight: 44, maxWidth: '50%', paddingHorizontal: 4, gap: 5 },
   pressed: { opacity: 0.65 },
   title: { flexDirection: 'row', alignItems: 'center', gap: 3 },

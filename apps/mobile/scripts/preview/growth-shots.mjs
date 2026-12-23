@@ -77,6 +77,6 @@ export default [
   shot('linked-undo', data(5, { linked: true }), [tap('이불 빨래 기록'), { expectText: '연습 기록 보기' },
     { snap: 'checked' }, { click: { text: '실행 취소' } }, { expectText: '이불 커버 씌우기' }], { path: '/habit/' + ids.weeklyHabit }),
   shot('unlinked', data(5), [tap('이불 빨래 기록')], { path: '/habit/' + ids.weeklyHabit }),
-  shot('wish', data(5, { year: true }), [tap('해외 학회에서 발표하기 성장으로 이어가기')], { path: '/diary?section=bucket&at=1' }),
+  shot('wish', data(5, { year: true }), [tap('해외 학회에서 발표하기 성장에서 연습하기')], { path: '/diary?section=bucket&at=1' }),
   shot('protected', { ...keys, [prefix + 'dayframe-practices-v1']: '{"version":2}' }),
 ];

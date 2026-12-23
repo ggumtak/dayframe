@@ -342,6 +342,22 @@ test('the v1 memo journal can be newer than a matched regular draft, a different
   assert.equal(supportsGroups(newer), false);
 });
 
+test('a workout that takes ratings can always be finished with the names it has', () => {
+  const long = '달'.repeat(161);
+  for (const [name, exercise] of [['별빛', '구름'], [long, '구름'], ['별빛', long], ['별\n빛', '구름'], ['별빛', '구\n름']]) {
+    const draft = { ...openDraft(null, true, [], now), name };
+    draft.blocks = [[{ id: 'new', name: exercise, sets: [{ ...lift(), done: true, reps: '8' }] }]];
+    const meta = initialGroups(draft);
+    const finishes = () => finishRegular(saveRegularDraft({ workouts: new Map(), programs: new Map() },
+      { version: 1, date, draft, exercises: updateResult(meta, meta[0].sets[0].id, 8) }), draft.id, false, now + 60000);
+    if (supportsGroups(draft)) assert.equal(history(finishes().workouts).length, 1);
+    else assert.throws(finishes);
+    assert.equal(supportsGroups(draft), draft.name === '별빛' && exercise === '구름');
+  }
+  // Clearing the name to type another is not refused.
+  assert.equal(supportsGroups({ ...openDraft(null, true, [], now), name: '' }), true);
+});
+
 test('explicit downgrade recovery matches an exact legacy archive or resumes separately without replacing it', () => {
   const draft = openDraft(null, true, [], now);
   draft.blocks = [[{ id: 'q', name: '종이달', sets: [{ ...lift(), done: true, reps: '8' }] }]];

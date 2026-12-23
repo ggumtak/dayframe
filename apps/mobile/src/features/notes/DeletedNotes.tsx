@@ -1,3 +1,4 @@
+import { useNavigation } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 
@@ -19,14 +20,19 @@ export function DeletedNotes({ owner }: { owner: string }) {
   const pages = useMemo(() => book && removedNotes(book), [book]);
   const [now] = useState(() => Date.now());
   const [asking, ask] = useState<string>();
+  const navigation = useNavigation();
+  const last = pages?.length === 1;
   const row = useCallback(({ item: page }: { item: NotePage }) => (
     <NoteRow page={page} detail={c.daysLeft(noteDaysLeft(page.removed.value!, now))} onOpen={openNote}>
       <View style={styles.actions}>
-        <Button kind="secondary" label={c.restore} onPress={() => { void restoreById(owner, page.id); }} />
+        <Button kind="secondary" label={c.restore} onPress={() => {
+          // Nothing is left to do here after the last one: back to the list it returned to.
+          void restoreById(owner, page.id).then(done => { if (done && last && navigation.isFocused()) safeBack(); });
+        }} />
         <Button kind="danger" label={c.purge} onPress={() => ask(page.id)} />
       </View>
     </NoteRow>
-  ), [owner, now]);
+  ), [owner, now, last, navigation]);
   return (
     <Screen>
       <Header title={c.trash} left={<IconButton name="arrow-left" label={c.back} onPress={safeBack} />} />

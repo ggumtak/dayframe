@@ -407,9 +407,11 @@ export const TaskRow = memo(function TaskRow({
   const pomo = useTaskPomo(task.id);
   const app = appLinksAvailable && today && !selectable && !inlineSubtask && !task.completed_at ? linked : undefined;
   const side = showStart || !!app;
+  // Selecting takes the buttons away but keeps the row's lines, so the rows below do not move.
+  const keepsLines = side || (!!selectable && today && !hideStart && !isSubtask && !task.completed_at);
   // Two buttons side by side leave a small screen or large text too little room for the title.
   const stackSide = showStart && !!app && column.width / Math.max(1, PixelRatio.getFontScale()) < 340;
-  const stackDetails = today && ((side && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
+  const stackDetails = today && ((keepsLines && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".
@@ -428,11 +430,21 @@ export const TaskRow = memo(function TaskRow({
     : task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
   const trail = todayTrail && (elapsed ? '시간 지남 · ' + todayTrail.text
     : duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
+  // Without a time to tap, a small calendar opens the same sheet: on the details line, or before ▶ when there is none.
+  const pickDate = today && !!onSchedule && !selectable && !inlineSubtask && !checked && !todayTrail?.canSchedule;
+  const pickBeside = pickDate && !hasTodayEnd;
   // Move 2 dp from each outer inset between the title and its controls. This keeps the row
   // height while preventing a tap on the title's lower edge from hitting progress or time.
-  const stackedControls = phoneToday && stackDetails && !inlineSubtask && (subtaskCount > 0 || !!todayTrail?.canSchedule);
+  const stackedControls = phoneToday && stackDetails && !inlineSubtask
+    && (subtaskCount > 0 || !!todayTrail?.canSchedule || (pickDate && !pickBeside));
   const trimRow = (phoneToday && prefs.density === 'default' ? 3 : 0) + (stackedControls ? 2 : 0);
   const alignTime = lead || stackedControls;
+  const openSchedule = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (sortable.pressBlocked() || finishing.current || checked) return;
+    haptic.tap();
+    onSchedule?.(task);
+  };
   const details = today && hasTodayEnd ? (
     <View style={[styles.todayEnd, stackDetails && styles.stackedEnd, alignTime && styles.leadEnd]}>
       {badge || isMit || isEvening ? (
@@ -475,12 +487,7 @@ export const TaskRow = memo(function TaskRow({
             accessibilityRole="button"
             accessibilityLabel="일정 변경"
             hitSlop={{ top: 9, bottom: 9, left: 3, right: 8 }}
-            onPress={(event) => {
-              event.stopPropagation();
-              if (sortable.pressBlocked() || finishing.current || checked) return;
-              haptic.tap();
-              onSchedule(task);
-            }}
+            onPress={openSchedule}
             style={({ pressed }) => [styles.todayTrailPress, alignTime && styles.leadTime, { opacity: pressed ? 0.6 : 1 }]}>
             <Text numberOfLines={1} style={[(lead ? type.smallStrong : type.small) as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
               {trail}
@@ -497,6 +504,13 @@ export const TaskRow = memo(function TaskRow({
           {duration}
         </Text>
       ) : null}
+      {pickDate ? (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel="일정 변경" hitSlop={{ top: 11, bottom: 11, left: 16, right: 6 }}
+          onPress={openSchedule} style={({ pressed }) => [alignTime && styles.leadTime, side && styles.pickInline, { opacity: pressed ? 0.6 : 1 }]}>
+          <Feather name="calendar" size={14} color={colors.textFaint} />
+        </Pressable>
+      ) : null}
     </View>
   ) : null;
 
@@ -509,6 +523,7 @@ export const TaskRow = memo(function TaskRow({
         lead && styles.lead,
         phoneToday && styles.phoneTodayBody,
         side && { paddingRight: 8 },
+        pickBeside && (!side ? styles.besidePick : column.width / Math.max(1, PixelRatio.getFontScale()) >= 340 && styles.besideStart),
         {
           paddingVertical: metrics.paddingVertical + (lead ? 4 : 1) - trimRow,
           minHeight: Math.max(metrics.minHeight + 2 - trimRow, stackSide ? 96 : app ? 48 : 0),
@@ -733,6 +748,15 @@ export const TaskRow = memo(function TaskRow({
           {content}
         </Pressable>
       )}
+      {pickBeside ? (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel="일정 변경"
+          onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+          onPress={(event) => { if (!swipeActionLock.current) openSchedule(event); }}
+          style={({ pressed }) => [styles.pick, { right: !side ? 0 : app && !stackSide ? 82 : 34, opacity: pressed ? 0.6 : 1 }]}>
+          <Feather name="calendar" size={14} color={colors.textFaint} />
+        </Pressable>
+      ) : null}
       {side ? (
         <View style={[stackSide ? styles.stackedSide : styles.side, sideStyle]}>
           {app ? (
@@ -855,6 +879,12 @@ const styles = StyleSheet.create({
   phoneTodayCheck: { paddingRight: 8 },
   phoneTodayBody: { paddingRight: 12 },
   phoneStackTitle: { width: '100%' },
+  // The calendar stands in the gap before ▶, so a short row keeps its one line and the title its width.
+  pick: { position: 'absolute', top: 0, bottom: 0, width: 34, paddingRight: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
+  // In line with the calendar of the rows without details.
+  pickInline: { marginRight: -7 },
+  besideStart: { paddingRight: 13 },
+  besidePick: { paddingRight: 34 },
   todayBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   todayStack: { gap: 4, alignItems: 'flex-start' },
   phoneControlStack: { gap: 8 },

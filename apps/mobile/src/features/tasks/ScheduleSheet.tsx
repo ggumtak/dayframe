@@ -24,7 +24,7 @@ import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
-import { parseTimeInput, timeInputText } from './timeInput';
+import { parseTypedTime, timeInputText } from './timeInput';
 import { localTimeString, type RescheduleOptions, schedulePatch } from './useTaskFlow';
 
 const PLACEHOLDER = '⁣';
@@ -69,8 +69,10 @@ export type SchedulePickHandler = (
  * Date, time, duration, alert and repeat in one clean sheet. Keeps `<Sheet>` mounted while closing so the
  * slide-down animation completes smoothly, and resets cleanly whenever opened for a task.
  */
-export function ScheduleSheet({ task, onClose, onPick }: {
+export function ScheduleSheet({ task, startAt, onClose, onPick }: {
   task: Task | null; onClose: () => void; onPick: SchedulePickHandler;
+  /** Opens on the time, with this one already chosen; nothing is saved before 적용. */
+  startAt?: number;
 }) {
   const [lastTask, setLastTask] = useState<Task | null>(task);
   const [openId, setOpenId] = useState(0);
@@ -86,7 +88,7 @@ export function ScheduleSheet({ task, onClose, onPick }: {
     setLastTask(task);
   }
   if (!lastTask) return null;
-  return <ScheduleContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} onClose={onClose} onPick={onPick} />;
+  return <ScheduleContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} startAt={startAt} onClose={onClose} onPick={onPick} />;
 }
 
 function QuickDateTile({
@@ -133,8 +135,8 @@ function QuickDateTile({
   );
 }
 
-function ScheduleContent({ visible, task: opened, onClose, onPick }: {
-  visible: boolean; task: Task; onClose: () => void; onPick: SchedulePickHandler;
+function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
+  visible: boolean; task: Task; startAt?: number; onClose: () => void; onPick: SchedulePickHandler;
 }) {
   const { colors } = useTheme();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
@@ -149,7 +151,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const current = useMemo(() => dueDate({ due_at: task.due_at, timezone: task.timezone }), [task.due_at, task.timezone]);
   const initialMinutes = dueMinutes(task);
   const initialDuration = task.duration_minutes ?? null;
-  const [minutes, setMinutes] = useState<number | null>(initialMinutes);
+  const [minutes, setMinutes] = useState<number | null>(startAt ?? initialMinutes);
   const [duration, setDuration] = useState<number | null>(initialDuration);
   // Sync staged values when the underlying task changes externally without clobbering unsaved edits.
   const [trackedInitial, setTrackedInitial] = useState({ minutes: initialMinutes, duration: initialDuration });
@@ -159,11 +161,12 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     if (minutes === prev.minutes) setMinutes(initialMinutes);
     if (duration === prev.duration) setDuration(initialDuration);
   }
-  const [pane, setPane] = useState<Pane>('main');
+  const [pane, setPane] = useState<Pane>(startAt === undefined ? 'main' : 'time');
   const [typing, setTyping] = useState(false);
   const [when, setWhen] = useState('');
   // For repeating tasks: edit only this occurrence ("이번만") or shift the whole series ("이후 반복도").
-  const [repeatScope, setRepeatScope] = useState<'occurrence' | 'series'>('occurrence');
+  const [repeatScope, setRepeatScope] = useState<'occurrence' | 'series'>(
+    startAt !== undefined && task.recurrence_rule && task.all_day ? 'series' : 'occurrence');
   // The exact-time field's text while it is open inside the time pane.
   const [timeText, setTimeText] = useState<string | null>(null);
   const [timeError, setTimeError] = useState(false);
@@ -413,7 +416,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     onClose();
   };
 
-  const typedMinutes = timeText === null ? null : parseTimeInput(timeText);
+  const typedMinutes = timeText === null ? null : parseTypedTime(timeText, minutes, timeFormat);
 
   const back = useCallback(() => {
     if (timeText !== null && typedMinutes !== null) {
@@ -519,20 +522,9 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     stageMinutes(pm ? minutes + 12 * 60 : minutes - 12 * 60);
   };
 
-  const applyTypedTime = () => {
-    if (typedMinutes === null) {
-      haptic.warning();
-      setTimeError(true);
-      return;
-    }
-    haptic.tap();
-    stageMinutes(typedMinutes);
-    setTimeText(null);
-    setTimeError(false);
-  };
-
+  /** 적용, or Enter in the field. A typed time that can't be read saves nothing and leaves the sheet open. */
   const commitTimePane = () => {
-    if (timeText !== null && timeText.trim() !== '' && typedMinutes === null) {
+    if (timeText !== null && typedMinutes === null) {
       haptic.warning();
       setTimeError(true);
       return;
@@ -621,7 +613,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
           return true;
         }
         if (timeText !== null && typedMinutes !== null) {
-          applyTypedTime();
+          commitTimePane();
           return true;
         }
       }
@@ -683,7 +675,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   );
 
   return (
-    <Sheet visible={visible} onClose={pane === 'main' ? onClose : back} title={paneTitles[pane]}>
+    <Sheet visible={visible} onClose={pane === 'main' || (pane === 'time' && startAt !== undefined) ? onClose : back} title={paneTitles[pane]}>
       {/* The main pane stays mounted while another is shown, so coming back keeps the calendar's month and the chosen time. */}
       <ScrollView
         style={[{ maxHeight: height * 0.76 }, pane !== 'main' && styles.hidden]}
@@ -869,7 +861,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
 
             {timeText !== null ? (
               <View style={{ gap: space.xs }}>
-                <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row' }}>
                   <TextInput
                     value={timeText}
                     onChangeText={(next) => {
@@ -878,7 +870,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
                     }}
                     autoFocus selectTextOnFocus keyboardType="default" maxLength={16}
                     autoCapitalize="none" autoCorrect={false}
-                    placeholder="17:30, 오후 5시 반, 정오" placeholderTextColor={colors.textFaint} returnKeyType="done" onSubmitEditing={applyTypedTime}
+                    placeholder="17:30, 오후 5시 반, 정오" placeholderTextColor={colors.textFaint} returnKeyType="done" onSubmitEditing={commitTimePane}
                     accessibilityLabel="시간 입력 (예: 17:30, 오후 5시 반, 정오)"
                     style={[
                       type.bodyStrong,
@@ -891,7 +883,6 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
                         flex: 1,
                       },
                     ]} />
-                  <Button label="확인" kind="secondary" onPress={applyTypedTime} disabled={typedMinutes === null} style={{ minHeight: 44, paddingHorizontal: space.md }} />
                 </View>
                 <Txt
                   variant="caption" tone={typedMinutes !== null ? 'accent' : (timeError || timeText.trim() ? 'danger' : 'muted')}

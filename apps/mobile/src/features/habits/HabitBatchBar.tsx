@@ -27,6 +27,7 @@ import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
 import { canFollow, WAKE } from './chain';
+import { doneCount } from './checkIn';
 import {
   getHabitMetaMap, HABIT_TIME_GROUPS, type HabitMeta, type HabitTimeOfDay, relinkUnarchivedHabit, setHabitMeta,
   useHabitMetaMap,
@@ -189,7 +190,7 @@ export function HabitBatchBar({
       const prevLog = logs?.find((log) => log.log_date === date);
       const prevStatus: HabitLogStatus | null = prevLog?.status ?? null;
       const prevCount = prevLog?.count ?? 0;
-      const nextCount = status === 'completed' ? (habit.cadence === 'daily' ? habit.target_count : 1) : 0;
+      const nextCount = status === 'completed' ? doneCount(habit, prevStatus === 'completed' ? prevCount : 0) : 0;
       habitActions.setLog({ habitId: habit.id, date, status, count: nextCount }, false);
       return { habitId: habit.id, date, prevStatus, prevCount };
     });

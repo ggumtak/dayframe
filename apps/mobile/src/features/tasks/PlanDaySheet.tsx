@@ -45,7 +45,8 @@ interface PlanDaySheetProps {
  */
 export function PlanDaySheet(props: PlanDaySheetProps) {
   return (
-    <Sheet visible={props.visible} onClose={props.onClose} title="오늘 정리">
+    <Sheet visible={props.visible} onClose={props.onClose}
+      title={props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
       {props.visible ? <PlanDaySheetInner {...props} /> : null}
     </Sheet>
   );
@@ -317,7 +318,7 @@ function PlanDaySheetInner({
           <Segmented<'overdue' | 'suggest'>
             value={activeTab} onChange={setTab}
             options={[
-              { value: 'overdue', label: `기한 지남 ${overdue.length}`, icon: 'alert-circle' },
+              { value: 'overdue', label: `지난 일 ${overdue.length}`, icon: 'alert-circle' },
               { value: 'suggest', label: `추천 ${suggestions.length}`, icon: 'star' },
             ]} />
         </View>
@@ -330,11 +331,10 @@ function PlanDaySheetInner({
               <View style={styles.bannerHeader}>
                 <Icon name="zap" size={14} color={colors.textMuted} />
                 <Txt variant="smallStrong" style={{ flex: 1 }}>자동 분산</Txt>
-                <Txt variant="caption" tone="faint" tabular>{balanced.size}개</Txt>
               </View>
               <View style={styles.bannerActions}>
-                <Button label="적용" icon="zap" disabled={!balanced.size} onPress={applyBalanced} style={{ flex: 1, minHeight: 38 }} />
-                <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={{ minHeight: 38 }} />
+                <Button label={`${balanced.size}개 날짜 옮기기`} disabled={!balanced.size} onPress={applyBalanced} style={{ flexGrow: 1, minHeight: 44 }} />
+                <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={{ flexGrow: 1, minHeight: 44 }} />
               </View>
             </View>
 
@@ -360,7 +360,7 @@ function PlanDaySheetInner({
                       <PriorityMark priority={task.priority} />
                       {task.title}
                     </Txt>
-                    <Txt variant="smallStrong" tone="muted">
+                    <Txt variant="smallStrong" tone={targetDate ? 'default' : 'muted'}>
                       → {targetLabel}
                     </Txt>
                   </Pressable>
@@ -382,7 +382,7 @@ function PlanDaySheetInner({
                         onPress={() => rescheduleWithUndo(task, nextMonday, '다음 주')} />
                     ) : null}
                     <Chip
-                      icon="inbox" label="보류"
+                      icon="inbox" label="날짜 없음"
                       onPress={() => {
                         haptic.tap();
                         flow.reschedule(task, null);
@@ -515,7 +515,7 @@ const styles = StyleSheet.create({
   },
   banner: { borderRadius: radius.md, padding: space.md, gap: space.sm },
   bannerHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  bannerActions: { flexDirection: 'row', gap: space.sm },
+  bannerActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   slotPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   item: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.xs, paddingTop: space.xs, paddingBottom: space.md, gap: space.sm },
   itemHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
