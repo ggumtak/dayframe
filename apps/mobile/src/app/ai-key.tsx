@@ -269,7 +269,7 @@ export default function AiKeySettings() {
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="send" size={16} color={colors.textMuted} />
           <Txt variant="small" style={{ flex: 1 }}>
-            대화할 때 화면 정보와 선택 항목, 할 일·습관, 저장 필터, 설정, 최근 깨달음·다짐 등을 Anthropic에 보냅니다.
+            대화할 때 화면 정보와 선택 항목, 할 일·습관, 저장 필터, 설정, 최근 깨달음·다짐 등을 Anthropic에 보냅니다. ‘일기·피드백’을 켠 대화 요청에만 관찰일기와 실수노트를 Anthropic에 보내요. 그중 일정 관련 요청일 때만 스케줄 피드백도 보내요. AI 하루 계획에서도 요청마다 피드백을 보낼지 선택해요. 키를 저장하면 자동 요약을 위해 실수노트 본문을 Anthropic에 별도로 보냅니다.
           </Txt>
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border, alignItems: 'flex-start', paddingVertical: space.md }]}>

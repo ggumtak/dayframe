@@ -148,6 +148,13 @@ export function importPlanningDrafts(book: PlanningDraftsBook, key: string, raw:
   return new Map(book).set(key, { revision: 0, ...book.get(key), pending: value });
 }
 
+/**
+ * Whether the open tasks are known well enough to judge or save a draft. A first fetch paused offline (empty cache)
+ * is not loading and not an error: without this its empty list reads as "every priority is gone".
+ */
+export const draftTasksReady = ({ tasks, isPending, isError }: { tasks: readonly unknown[]; isPending: boolean; isError: boolean }) =>
+  !isPending && (!isError || tasks.length > 0);
+
 // ---- Morning reconciliation ------------------------------------------------------------------------------------
 
 /**

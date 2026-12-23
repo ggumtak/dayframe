@@ -1655,7 +1655,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);
       if (planningStep(kind) && actions.some(a => planningStep(a.kind))) continue;
       if ((kind === 'undo_day_type_change' || kind === 'accept_planning_draft') && raw.actions.length !== 1) continue;
-      if (kind === 'save_planning_draft' && actions.some(a => a.kind === kind)) continue;
+      if ((kind === 'save_planning_draft' || kind === 'set_schedule_feedback') && actions.some(a => a.kind === kind)) continue;
       // Each binding is previewed against the roles as they are now: one change per role, never a swap in one step.
       if (operation.kind === 'bind_planning_habit' && actions.some(a => a.operation?.kind === 'bind_planning_habit'
         && (a.operation.role === operation.role || (!!operation.habitId && a.operation.habitId === operation.habitId)))) continue;
@@ -2341,6 +2341,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
   // STRICT SAFETY INVARIANT: autoAdd is ONLY allowed for unambiguous add_task / add_habit actions
   // when every raw action was accepted with all provided parameters valid.
   const readyToAdd = raw.intent === 'apply'
+    && !context.workspace?.planningAssist?.feedback?.some(day => day.text)
     && actions.length > 0
     && actions.length === raw.actions.length
     && allAutoAddActionsValid

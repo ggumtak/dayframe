@@ -7,15 +7,18 @@ test('commit resolves only on disk and puts the stored value back when the write
     ['@/features/sync/storage', `
       export const disk = new Map([['k', '1']]);
       export const fail = { next: 0, gate: null };
+      // Like the record replica: the latest value handed over, whether or not its write worked.
+      export const replica = new Map();
       export const recordStorage = {
         getItem: async key => disk.get(key) ?? null,
         setItem: async (key, value) => {
+          replica.set(key, value);
           await null;
           if (fail.gate) await fail.gate;
           if (fail.next) { fail.next -= 1; throw new Error('disk full'); }
           disk.set(key, value);
         },
-        removeItem: async key => { disk.delete(key); },
+        removeItem: async key => { replica.set(key, null); disk.delete(key); },
       };
       export const onRecordChange = () => {};
     `],
@@ -27,7 +30,7 @@ test('commit resolves only on disk and puts the stored value back when the write
   } });
   t.after(() => hooks.deregister());
   const { createLocalStore } = await import('./localStore.ts');
-  const storage = await import('@/features/sync/storage') as unknown as { disk: Map<string, string>; fail: { next: number; gate: Promise<void> | null } };
+  const storage = await import('@/features/sync/storage') as unknown as { disk: Map<string, string>; replica: Map<string, string | null>; fail: { next: number; gate: Promise<void> | null } };
   const store = createLocalStore<number>({ key: 'k', initial: 0, parse: Number });
   let heard = 0;
   store.subscribe(() => { heard += 1; });
@@ -41,6 +44,12 @@ test('commit resolves only on disk and puts the stored value back when the write
   await assert.rejects(store.commit(5), /disk full/);
   assert.deepEqual([store.get(), storage.disk.get('k')], [2, '2']);
   assert.ok(heard >= before + 2);
+  // The replica syncs what it was last given: never the value the owner was told failed.
+  assert.equal(storage.replica.get('k'), '2');
+  const fresh = createLocalStore<number>({ key: 'new', initial: 0, parse: Number });
+  storage.fail.next = 1;
+  await assert.rejects(fresh.commit(3), /disk full/);
+  assert.equal(storage.replica.get('new'), null);
   // The retry writes again instead of trusting memory.
   await store.commit(5);
   assert.deepEqual([store.get(), storage.disk.get('k')], [5, '5']);

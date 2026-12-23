@@ -123,6 +123,7 @@ export function parseWorkspaceOperation(
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
     if (typeof value !== 'string') return undefined;
+    if (kind === 'set_schedule_feedback' && key === 'diary_content') return value.trim() ? value : undefined;
     const trimmed = value.trim();
     return trimmed && trimmed.length <= max ? trimmed : undefined;
   };
@@ -376,7 +377,7 @@ export function workspacePrompt(w: Workspace): string {
     focus: { ...focus, running: !!id },
     taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count },
     planning: w.planning,
-    ...planningPrompt(w.planningAssist, w.dayUndo),
+    ...planningPrompt(w.planningAssist, w.dayUndo, w.shareWriting),
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),

@@ -23,13 +23,16 @@ export function runSteps(rows: readonly Row[]): Step[] {
   return rows.flatMap(t => t.due_at && !t.completed_at && !t.parent_task_id ? [{ id: t.id, due: t.due_at }] : []);
 }
 
+/** By moment: a task added on this phone keeps its own `…Z` text until the server's `…+00:00` row replaces it. */
+export const sameDue = (due: string | null, step: string) => !!due && (due === step || Date.parse(due) === Date.parse(step));
+
 /** A future occurrence of a repeating task shares its ID. Never pull it into this run. */
 export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>): TaskRun {
   let index = run.index;
   while (index < run.steps.length) {
     const step = run.steps[index];
     const task = tasks.get(step.id);
-    if (task && !task.completed_at && !task.parent_task_id && task.due_at === step.due) break;
+    if (task && !task.completed_at && !task.parent_task_id && sameDue(task.due_at, step.due)) break;
     index++;
   }
   return index === run.index ? run : { ...run, index };

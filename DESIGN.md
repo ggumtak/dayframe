@@ -91,7 +91,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   reducing title type or removing controls. Wider tablet panes, the timeline, and the matrix keep their own layouts.
   The list starts with the routine bar · (today only) 지난 일 card (a 40 dp folding header with 일정 분산 and 모두 오늘로) · one
   sortable list card (habit rows share the same drag order) · 습관 card (above or
-  below, by setting) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
+  below, by setting) · 스케줄 피드백 card (today and past days, autosaves) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow

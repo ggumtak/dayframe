@@ -1,3 +1,4 @@
+import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
@@ -19,6 +20,7 @@ export const recordKeys = [
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', activeResolutionKey, 'dayframe-break-ideas-v1',
   'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1', 'dayframe-pomodoro-progress-v1',
+  feedbackDomain,
 ];
 /**
  * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and
@@ -35,7 +37,8 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 type Obj = { [key: string]: Json };
 const obj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
 const plain = new Set(['dayframe-last-tab-v1', 'dayframe-onboarding-dismissed-v1']);
-export const isDailyRecord = (key: string) => key === diaryKey || key === rewriteKey || key === weeklyMemoKey;
+export const isDailyRecord = (key: string) => key === diaryKey || key === rewriteKey || key === weeklyMemoKey
+  || key === feedbackDomain;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BUILTIN_DAY_KINDS = new Set(['work', 'rest']);
 export function domainOf(key: string): string {
@@ -74,7 +77,7 @@ export function readRecords(key: string, raw: string | null): Record<string, Jso
     return undefined;
   }
   return Object.fromEntries(
-    Object.entries(value)
+    Object.entries(key === feedbackDomain ? parseFeedbacks(value) : value)
       .filter(([date]) => ISO_DATE_RE.test(date))
       .map(([date, entry]) => [key + '/' + date, entry]),
   );
@@ -217,6 +220,14 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     // Adopt the server's copy order after a merge, so replicas cannot trade reorders forever.
     if (same(here, prior)) return mergeWeeklyMemo(there, here, prior);
     return mergeWeeklyMemo(here, there, prior);
+  }
+  if (domainOf(key) === feedbackDomain) {
+    const date = key.slice(feedbackDomain.length + 1);
+    const here = parseFeedback(date, local), there = parseFeedback(date, remote), prior = parseFeedback(date, base);
+    // Clearing writes empty content. A missing row is never a deletion.
+    if (!here || !there) return here ?? there ?? prior;
+    // As with the weekly memo, adopt the server's copy order when nothing changed here.
+    return same(here, prior) ? mergeFeedback(there, here, prior) : mergeFeedback(here, there, prior);
   }
   if (key === legacyMemoCopiesKey) {
     const copies = memoCopies(remote, local, base);

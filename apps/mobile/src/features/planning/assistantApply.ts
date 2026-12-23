@@ -28,6 +28,7 @@ import { AcceptChanged, acceptPlanningDraft } from './applyDraft';
 import { bindPlanningHabit } from './bindings';
 import { DraftChanged, makePlanningDraft, planningDraft, putPlanningDraft, reconcileDraft, tomorrowOf } from './draft';
 import { boundHabitId, planningBindings, planningBindingsKey, planningDraftKey, unboundPlanning } from './extras';
+import { applyFeedback, feedbackContext } from './feedbackContext';
 import { finishPlanning } from './native';
 import { buildPlanningReview } from './review';
 import { finishPlanningRole, resolveMorningSettlement, resolvePlanningRole } from './settlement';
@@ -49,13 +50,15 @@ function bindingsOf(owner: string) {
  * The planning snapshot for one request. Reads the companion books from disk (already loaded on most phones) and
  * the cached habit history; no query, timer or listener is started.
  */
-export async function buildPlanningAssist(owner: string, { habits, tasks, kinds, schedules }: {
+export async function buildPlanningAssist(owner: string, { habits, tasks, kinds, schedules, feedbackDate }: {
+  feedbackDate?: string;
   habits: readonly Habit[] | undefined; tasks: readonly Task[]; kinds: readonly Kind[]; schedules: Schedules;
 }): Promise<PlanningAssist | undefined> {
   const date = today();
   const tomorrow = tomorrowOf(date);
   const hour = getPersonalPrefs().dayStartHour;
-  const [extras, drafts, plan] = await Promise.all([
+  const [feedback, extras, drafts, plan] = await Promise.all([
+    feedbackDate ? feedbackContext(owner, date, feedbackDate).catch(() => []) : undefined,
     accessPlanningExtras(owner).catch(() => null), accessPlanningDrafts(owner).catch(() => null), accessPlanning(owner).catch(() => null),
   ]);
   const bindings = extras === null ? null : bindingsOf(owner);
@@ -73,7 +76,7 @@ export async function buildPlanningAssist(owner: string, { habits, tasks, kinds,
       kindLabel: kinds.find(k => k.id === review.kind.draft)?.label };
   }
   return planningAssist({
-    date, tomorrow, bindings, habits, schedules, history,
+    date, tomorrow, bindings, habits, schedules, history, feedback,
     draft: {
       ready: !blocked(tomorrow),
       ...next && { current: { dayKind: next.dayKind, mitIds: next.mitIds, writeId: next.writeId } },
@@ -139,6 +142,11 @@ export function useAssistantPlanning() {
               || boundHabitId(planningBindings(book), op.role) !== op.expected) throw new DraftChanged();
             return bindPlanningHabit(book, op.role, op.habitId, live.habits, live.schedules, op.date);
           });
+          return 'ok';
+        }
+        case 'set_schedule_feedback': {
+          if (op.owner !== owner || op.date > today()) return 'stale';
+          await applyFeedback(owner, op);
           return 'ok';
         }
         case 'save_planning_draft': {
