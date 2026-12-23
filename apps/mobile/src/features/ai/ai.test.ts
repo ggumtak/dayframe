@@ -13,7 +13,7 @@ import { AiError, classifyStatus, describeHttpFailure, describeInvalid, isRetrya
 import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback, isModelId, looksLikeKey, maskKey, usageLine } from './models.ts';
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
-  BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandUser,
+  BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandTaskNotes, commandUser,
   commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser, MAX_ARCHIVED_HABITS_IN_PROMPT,
   MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM, mistakeMemoOrganizeUser, mistakeOrganizeUser,
   needsInstalledApps, needsScheduleFeedback, ORGANIZE_SYSTEM, organizeUser, pickAskEffort, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
@@ -21,7 +21,7 @@ import {
 import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
   AI_SETTING_KEYS, breakdownSchema, COMMAND_KINDS, COMMAND_PARAM_KEYS, type CommandAction, CORE_COMMAND_KINDS, commandSchema,
-  diaryPromptSchema, MAX_COMMAND_ACTIONS, mistakeMemoOrganizeSchema, mistakeOrganizeSchema, organizeSchema,
+  diaryPromptSchema, MAX_COMMAND_ACTIONS, mistakeMemoOrganizeSchema, mistakeOrganizeSchema, notesMoved, organizeSchema,
   parseBreakdown, parseCommandReply, parseDiaryPrompts, parseOrganized, parseOrganizedMistakeMemo,
   parseOrganizedMistakeWeek, parseRawPlan, parseReview, parseSubjectsParam, planSchema,
 } from './schemas.ts';
@@ -941,7 +941,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
   assert.equal(addTask.recurrenceRule, 'FREQ=WEEKLY;BYDAY=MO,WE,FR');
   assert.equal(addTask.recurrenceMode, 'completion');
   assert.equal(addTask.sectionId, secUuid);
-  assert.deepEqual(addTask.subtasks, ['데이터 수집', '요약 정리']);
+  assert.deepEqual(addTask.subtasks, [], 'a subtask is saved without subtasks of its own');
   assert.deepEqual(addTask.addTags, ['긴급', '리포트']);
   assert.equal(addTask.isMit, true);
   assert.equal(addTask.isEvening, false);
@@ -2403,4 +2403,54 @@ test('add_insight keeps as much text as the app and update_insight do', () => {
     { kind: 'add_insight', target_id: '', params: [{ key: 'insight_text', value: text }] },
   ] }, { listNames: [], taskIds: [], habitIds: [], today: TODAY });
   assert.equal(reply?.actions[0].insightText, text);
+});
+
+test('update_task replaces notes only when the assistant saw all of them and they are still the same', () => {
+  const now = nowContext(NOW, TZ);
+  const row = { title: '연습', dueDate: null, dueMinutes: null, durationMinutes: null, priority: 4 as const, list: null, reminder: null };
+  const long = '가'.repeat(121), mistake = '준비물\n실수노트: 하늘연필';
+  const tasks = [{ ...row, id: 'short', notes: '준비물\n물감', subtasks: [{ ...row, id: 'child', notes: long }] },
+    { ...row, id: 'mistake', notes: mistake }, { ...row, id: 'none', notes: null }];
+  const ask = (id: string, value: string, shareWriting = false, more: { key: string; value: string }[] = []) => parseCommandReply(
+    { reply: '정리했어요.', actions: [{ kind: 'update_task', target_id: id, params: [{ key: 'notes', value }, ...more] }] },
+    { listNames: [], taskIds: collectCommandTaskIds(tasks), habitIds: [], today: TODAY, taskNotes: commandTaskNotes(tasks, shareWriting) })!;
+  // What the request holds is what the check goes by.
+  assert.match(commandUserParts('지금', now, { listNames: [], tasks, habits: [] }).prefix, /…\(cut\)/);
+  for (const [id, share] of [['child', false], ['child', true], ['mistake', false]] as const) {
+    const reply = ask(id, '새 메모', share, [{ key: 'priority', value: '1' }]);
+    assert.equal(reply.actions.length, 0, id);
+    assert.match(reply.reply, /할 일 메모를 끝까지 보지 못해서/);
+  }
+  assert.equal(ask('mistake', '새 메모', true).actions[0].notesBefore, mistake);
+  assert.equal(ask('child', 'clear').actions[0].notes, 'clear');
+  const [short] = ask('short', '새 메모').actions, [none] = ask('none', '새 메모').actions;
+  assert.equal(notesMoved(short, '준비물\n물감'), false);
+  assert.equal(notesMoved(short, '준비물\n물감\n붓'), true);
+  assert.equal(notesMoved(none, null), false);
+  assert.equal(notesMoved(none, '다른 기기에서 쓴 글'), true);
+  assert.equal(notesMoved({ ...short, notes: null }, '다른 글'), false);
+});
+
+test('notes written by the assistant are kept whole, and a habit quote is shown whole', () => {
+  const text = '가'.repeat(2999) + '끝';
+  const reply = parseCommandReply({ reply: '', actions: [
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '요리' }, { key: 'notes', value: text }] },
+  ] }, { listNames: [], taskIds: [], habitIds: [], today: TODAY });
+  assert.equal(reply?.actions[0].notes, text);
+  const quote = '나'.repeat(199) + '끝';
+  const { prefix } = commandUserParts('지금', nowContext(NOW, TZ), { listNames: [], tasks: [], habits: [
+    { id: 'h', name: '물', cadence: 'daily', target: 1, priority: 4, quote }] } as never);
+  assert.ok(prefix.includes('quote=' + quote));
+});
+
+test('a new subtask with its own subtasks shows only what is saved and waits for approval', () => {
+  const ask = (params: { key: string; value: string }[]) => parseCommandReply({ intent: 'apply', reply: '추가했어요.', actions: [
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '자료 모으기' }, ...params] },
+  ] }, { listNames: [], taskIds: ['parent'], habitIds: [], today: TODAY })!;
+  const parent = { key: 'parent_task_id', value: 'parent' }, own = { key: 'subtask', value: '표 만들기' };
+  assert.equal(ask([parent]).autoAdd, true);
+  assert.deepEqual(ask([own]).actions[0].subtasks, ['표 만들기']);
+  assert.equal(ask([own]).autoAdd, true);
+  assert.deepEqual(ask([parent, own]).actions[0].subtasks, []);
+  assert.equal(ask([parent, own]).autoAdd, undefined);
 });

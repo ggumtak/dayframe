@@ -454,6 +454,8 @@ export interface CommandAction {
   list: string | 'inbox' | null;
   /** Notes text, 'clear' (update_task only), or null. */
   notes: string | 'clear' | null;
+  /** update_task: the notes this change was written for. Newer ones are never replaced unseen. */
+  notesBefore?: string;
   subtasks: string[];
   addTags: string[];
   removeTags: string[];
@@ -542,7 +544,11 @@ export interface CommandReply {
   actions: CommandAction[];
 }
 
+/** A task's stored notes at the request. `whole`: the assistant was shown all of them. */
+export interface SeenNotes { text: string; whole: boolean }
+
 export interface CommandContext {
+  taskNotes?: ReadonlyMap<string, SeenNotes>;
   steps?: StepContext;
   stepHabitIds?: ReadonlySet<string>;
   workspace?: Workspace;
@@ -563,7 +569,13 @@ export interface CommandContext {
   hiddenBuiltins?: readonly BuiltinDayKind[];
 }
 
+/** True when the notes were edited after the assistant proposed to change them. */
+export const notesMoved = (action: Pick<CommandAction, 'notes' | 'notesBefore'>, now: string | null | undefined) =>
+  action.notes !== null && action.notesBefore !== undefined && action.notesBefore !== (now ?? '');
+
 export const MAX_COMMAND_ACTIONS = 40;
+/** The same as the notes field of the task screen and the server. */
+const MAX_TASK_NOTES = 10_000;
 const MAX_REMINDER_MINUTES = 43_200;
 
 const COMMAND_KIND_SET = new Set<string>(COMMAND_KINDS);
@@ -659,7 +671,7 @@ function parseCommandNotes(value: unknown, allowClear: boolean): string | 'clear
   const trimmed = value.trim();
   if (!trimmed) return null;
   if (trimmed.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
-  return trimmed.slice(0, 1000);
+  return trimmed.slice(0, MAX_TASK_NOTES);
 }
 
 function parseCommandDate(value: unknown, allowClear: boolean): string | 'clear' | null {
@@ -1380,6 +1392,7 @@ const UNREAD = {
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const LEFT_OUT = {
   ...unseenCopy,
+  taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 메모 고치는 제안은 뺐어요. 할 일 화면에서 직접 고쳐 보세요.',
   note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   longInsight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
@@ -1846,7 +1859,10 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const notes = parseCommandNotes(rawNotes, false);
       if (hasNonEmptyValue(rawNotes) && notes === null) paramsValid = false;
 
-      const subtasks = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+      // A subtask is saved without its own subtasks, so the proposal must not show them.
+      const wanted = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+      const subtasks = parentTaskId ? [] : wanted;
+      if (wanted.length > subtasks.length) paramsValid = false;
       const { tags: addTags, hadInvalid: badAddTags } = parseTagValues(input.addTags, canonicalTags);
       if (badAddTags) paramsValid = false;
 
@@ -1924,6 +1940,11 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
 
       const notes = parseCommandNotes(getRaw('notes'), true);
+      const seenNotes = notes === null ? undefined : context.taskNotes?.get(taskId);
+      if (seenNotes && !seenNotes.whole && notes !== 'clear') {
+        leftOut.add('taskNotes');
+        continue;
+      }
       const subtasks = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
       const { tags: addTags } = parseTagValues(input.addTags, canonicalTags);
       const { tags: removeTags } = parseTagValues(input.removeTags, canonicalTags);
@@ -1964,6 +1985,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         projectId,
         sectionId,
         notes,
+        ...(seenNotes ? { notesBefore: seenNotes.text } : {}),
         subtasks,
         addTags,
         removeTags,
