@@ -23,7 +23,7 @@ const shots = [
     { click: { label: '목록' }, noSettle: true }, { wait: 40, noSettle: true }, { snap: 'a' }, { wait: 80, noSettle: true }, { snap: 'b' }, { wait: 300 },
   ] },
   { name: 'today-from-lists', path: '/inbox', steps: [
-    { click: { label: '오늘' }, noSettle: true }, { wait: 40, noSettle: true }, { snap: 'a' }, { wait: 80, noSettle: true }, { snap: 'b' }, { wait: 300 },
+    { click: { label: '할 일' }, noSettle: true }, { wait: 40, noSettle: true }, { snap: 'a' }, { wait: 80, noSettle: true }, { snap: 'b' }, { wait: 300 },
   ] },
   { name: 'today', path: '/' },
   { name: 'today-swipe-right', path: '/', steps: [{ drag: { text: todayRow, dx: 150 } }] },
