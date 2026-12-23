@@ -129,7 +129,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     dueDate: canAddFocusDay ? focusDay : undefined,
   });
   const addOn = useCallback((date: Temporal.PlainDate) => {
-    quickAdd.open({ dueToday: true, dueDate: date.toString() });
+    quickAdd.open({ dueToday: true, dueDate: date.toString(), shownDay: date.toString() });
   }, [quickAdd]);
 
   // The calendar widget opens a day here; `at` differs on every tap, so the same day can be opened twice.

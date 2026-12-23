@@ -126,6 +126,8 @@ export interface QuickAddDefaults {
   dueToday?: boolean;
   /** With `dueToday`: that date instead of today (할 일 showing another day), as `YYYY-MM-DD`. */
   dueDate?: string;
+  /** The day whose whole list is in front: a task added to it needs no toast, its row says so (`YYYY-MM-DD`). */
+  shownDay?: string;
   /** Text to start from, such as a time picked on the timeline. */
   initialText?: string;
   /** Opens directly in multi-line checklist capture mode when `'checklist'`. */
@@ -866,7 +868,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     if (validAfterChoice && !parent) setTaskLink(createdId, validAfterChoice);
     const when = due_at ? formatDue({ due_at, timezone, all_day: allDay }, personalPrefs.timeFormat, personalPrefs.dayStartHour) : null;
-    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : (when ? when + ' · ' + title : title + ' 추가됨')));
+    const seen = !parent && !!due_at && defaults.shownDay === dueDate({ due_at, timezone })?.toString();
+    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn || seen ? undefined : (when ? when + ' · ' + title : title + ' 추가됨')));
   };
 
   const effectiveCursor = cursor === null ? text.length : Math.min(cursor, text.length);

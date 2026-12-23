@@ -839,8 +839,10 @@ export default function Today() {
             ? '오늘 할 일 없음'
             : '할 일 없음';
 
+  // Only while the whole day fits a phone screen: in a longer list the new row may land below it.
+  const listDefaults = { ...slotDefaults, shownDay: timeTab === 'all' && !grouped && remaining < 6 ? dayIso : undefined };
   // The visible view's add button, also pressed by Ctrl+N.
-  const addTask = mainView === 'list' ? selecting ? undefined : () => quickAdd.open(slotDefaults)
+  const addTask = mainView === 'list' ? selecting ? undefined : () => quickAdd.open(listDefaults)
     : mainView === 'matrix' && quickAdd.fabHidden ? undefined : () => quickAdd.open();
   useAddShortcut(addTask, { typing: 'any' });
 
@@ -921,7 +923,7 @@ export default function Today() {
               <EmptyTaskCard title={emptyLine} action={phone && !selecting ? undefined : {
                 label: slotTitle ? `${slotTitle}에 추가` : '할 일 추가',
                 accessibilityLabel: slotTitle ? `${dayLabel} ${slotTitle} 할 일 추가` : `${dayLabel} 할 일 추가`,
-                icon: 'plus', onPress: () => quickAdd.open(slotDefaults),
+                icon: 'plus', onPress: () => quickAdd.open(listDefaults),
               }} />
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
