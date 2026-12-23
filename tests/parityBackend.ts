@@ -20,6 +20,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
   const records = new Map<string, { revision: number; payload: any }>();
   const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], ...options.tables };
   const metadata: Record<string, any> = { ...options.metadata };
+  const profile = { id: owner, timezone: "Asia/Seoul", new_task_date: "today" };
   const calls: Call[] = [];
   const hooks: { before?(call: Call): void; lose?(call: Call): boolean } = {};
 
@@ -46,7 +47,10 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
       for (const u of updates) records.set(u.key, { revision: u.revision + 1, payload: structuredClone(u.value) });
       return Response.json(true);
     }
-    if (path === "/rest/v1/users") return Response.json([{ id: owner, timezone: "Asia/Seoul", new_task_date: "today" }]);
+    if (path === "/rest/v1/users") {
+      if (method === "PATCH") Object.assign(profile, body);
+      return Response.json([profile]);
+    }
     const name = path.split("/").at(-1) === "tasks_with_kind" ? "tasks" : path.split("/").at(-1) as keyof Tables;
     const table = tables[name];
     if (!table) return Response.json([]);
