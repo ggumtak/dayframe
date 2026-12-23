@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { newNote, noteKey, removeNote } from '../../../../packages/shared/notes.ts';
 import { readingKey } from '../../../../packages/shared/reading.ts';
 import { newReadingBook } from '../../../../packages/shared/readingEdits.ts';
+import { saveKey } from './ai-shots.mjs';
 import { USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
@@ -80,4 +81,13 @@ export default [
   { ...base, name: 'notes-review', path: '/reading', steps: [tap('여름의 작은 도서관 관리하기'), see('이 책의 독후감'), { snap: 'sheet' }, { click: { text: '독후감 쓰기' } },
     { fill: { label: '글 본문', value: '책을 덮고도 한참 앉아 있었다.' } }, { wait: 700 }, see('연결한 책: ' + book.title)] },
   { ...base, ...size(320), ...large, name: 'notes-review-320-large', path: '/reading', steps: [tap('여름의 작은 도서관 관리하기'), see('이 책의 독후감'), fits] },
+  { ...base, name: 'notes-ai', steps: [tap('에일리 AI 비서 열기'), ...saveKey(), tap('자유 부탁'), tap('자료'), see('자유노트'), { snap: 'pick' },
+    tap('자유노트'), { fill: { label: '자유 부탁 메시지', value: '자유노트에 써 줘: 여행 준비에 우산을 더 챙기기로 했다.' } }, tap('보내기'),
+    see('‘여행 준비’ 글을 읽었어요.'), { snap: 'proposal' }, tap('선택한 1개 적용'), { wait: 600 }, { measure: async page => {
+      const stored = await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('notes-v1')).map(key => localStorage[key])
+        .filter(value => value.includes('에일리가 적은 글') && value.includes('둘째 문단이에요.')).length);
+      assert.equal(stored, 1);
+      // The chat keeps that a note was added, never its text.
+      assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('ask-chat') && /반영했어요[^"]*둘째 문단/.test(localStorage[key])).length), 0);
+    } }, { click: { text: '실행 취소' } }, { wait: 600 }, tap('뒤로'), tap('뒤로'), see('최근 지운 글 3개')] },
 ];

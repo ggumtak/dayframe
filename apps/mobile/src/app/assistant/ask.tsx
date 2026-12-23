@@ -1219,8 +1219,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
 
   if (action.kind === 'add_free_note') {
     return {
-      title: COMMAND_KIND_LABEL.add_free_note,
-      detail: [action.noteTitle, action.noteText].filter(Boolean).join('\n'),
+      title: action.noteTitle ?? COMMAND_KIND_LABEL.add_free_note,
+      detail: action.noteText,
       priority: null,
       subtasks: [],
       danger: false,

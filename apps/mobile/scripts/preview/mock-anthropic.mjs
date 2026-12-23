@@ -205,6 +205,15 @@ function command(user) {
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };
 
+  // The note that fits the question is the first one attached, and a new note comes back as a proposal.
+  const note = /^자유노트에 써 줘: (.+)$/.exec(requestText);
+  if (note) {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    const found = state.attachment && JSON.parse(state.attachment.excerpt).notes[0].title;
+    return { intent: 'apply', reply: found ? `‘${found}’ 글을 읽었어요.` : '새 글을 확인해 주세요.',
+      actions: [commandAction('add_free_note', '', [['note_title', '에일리가 적은 글'], ['note_text', note[1] + '\n\n둘째 문단이에요.']])] };
+  }
+
   const writing = /^(?:오늘 )?종이별 돌리기 (메모|팁): (.+)$/.exec(requestText);
   if (writing) {
     const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
