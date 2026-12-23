@@ -27,6 +27,16 @@ export function nextRoundId(id: string): string {
   return id.slice(0, -8) + tail.toString(16).padStart(8, '0');
 }
 
+/** The first round of the unbroken chain `round` belongs to, over midnight too. */
+export function chainStart<T extends { id: string; task_id: string | null; status: string }>(round: T, sessions: readonly T[]): T {
+  let first = round;
+  for (let before: T | undefined = round; before;) {
+    first = before;
+    before = sessions.find(s => s.status === 'completed' && s.task_id === round.task_id && nextRoundId(s.id) === first.id);
+  }
+  return first;
+}
+
 /** Returns the earned break after completing a round, or `null` in single-timer or stopwatch mode. */
 export function nextBreak(prefs: FocusPrefs, completedTodayBefore: number, finalRound = false): { minutes: number; seconds: number; long: boolean } | null {
   if (finalRound || prefs.mode !== 'pomodoro') return null;

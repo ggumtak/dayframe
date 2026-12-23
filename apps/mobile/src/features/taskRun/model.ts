@@ -86,25 +86,25 @@ export function begin(run: TaskRun, session: string | null): TaskRun {
 
 /** The run goes on with the next set of the task it is on. Its session exists once the break is over. */
 export function reserve(run: TaskRun, finished: string): TaskRun {
-  return { ...run, session: nextRoundId(finished), reserved: true };
+  return { ...begin(run, nextRoundId(finished)), reserved: true };
 }
 
 /** Waits at the same task: sets are left, but nothing starts until the owner asks. */
 export function park(run: TaskRun): TaskRun {
-  const { reserved: _reserved, parked: _parked, ...rest } = run;
-  return { ...rest, session: null, ...(run.session ? { parked: run.reserved ? run.session : nextRoundId(run.session) } : {}) };
+  return { ...begin(run, null), ...(run.session ? { parked: run.reserved ? run.session : nextRoundId(run.session) } : {}) };
 }
 
 /**
- * Another device went on with this task's plan: its break or its next set carries the one ID that can only come after
- * ours. The task alone proves nothing.
+ * Another device went on with this task's plan: its break or its set carries an ID that can only come after ours, at
+ * most the plan's `rounds` ahead. The task alone proves nothing.
  */
 export function follow(run: TaskRun, running: Pick<FocusSession, 'id' | 'task_id'> | undefined,
-  rest: { taskId?: string; nextSessionId?: string } | null): TaskRun {
-  const id = run.steps[run.index]?.id;
-  const next = run.session ? nextRoundId(run.session) : run.parked;
-  if (!id || !next || !(running ? running.id === next && running.task_id === id : rest?.nextSessionId === next && rest.taskId === id)) return run;
-  return { ...begin(run, next), reserved: true };
+  rest: { taskId?: string; nextSessionId?: string } | null, rounds: number): TaskRun {
+  const seen = running?.id ?? rest?.nextSessionId;
+  if (!seen || (running ? running.task_id : rest?.taskId) !== run.steps[run.index]?.id) return run;
+  let next = run.session ? nextRoundId(run.session) : run.parked;
+  for (let ahead = 1; next && ahead < rounds && next !== seen; ahead++) next = nextRoundId(next);
+  return next === seen ? { ...begin(run, next), reserved: true } : run;
 }
 
 /** Never infer ownership from a task ID, or launch anything during hydration. */

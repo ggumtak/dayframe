@@ -230,6 +230,161 @@ const flows = [
   })] },
 ];
 
+// People without a plan: the `plain-` flows hold on the version before plans existed, word for word.
+const { [plansKey]: _plans, ...plain } = base.storage;
+const waiting = { 'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date, session: null, index: 0, steps }) };
+const pomodoro = { 'dayframe-focus-prefs-v1': JSON.stringify({ mode: 'pomodoro' }) };
+const choose = text => check(async page => {
+  await page.getByText(text, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
+  await rest(500);
+});
+const join = check(async (page, title = titles[0]) => {
+  await press(page, '할 일이나 습관 연결');
+  await page.getByText(title).filter({ visible: true }).last().click({ timeout: 4000 });
+  await rest(500);
+});
+const begin = check(async page => {
+  await press(page, '집중 시작');
+  await rest(1500);
+});
+const unlink = check(async page => {
+  await press(page, '해제');
+  await rest(500);
+});
+/** Two breaks and two rounds with nothing touched: anything endless shows itself. */
+const later = check(async page => {
+  for (const minutes of [5, 25, 5, 25, 5, 25, 5]) await pass(page, minutes);
+});
+const list = expected => check(async () => assert.deepEqual(rounds(), expected, JSON.stringify(rounds())));
+const free = [null, 1500, 'completed'];
+const nextId = (from, k) => from.slice(0, -8) + ((parseInt(from.slice(-8), 16) + k) >>> 0).toString(16).padStart(8, '0');
+const habitShot = { ...base, path: '/habits', prepare(next) {
+  base.prepare(next);
+  db.habits = [{ ...habit }];
+  db.habitLogs = [];
+} };
+const openHabit = check(async page => {
+  for (let i = 0; i < 4 && !db.focusSessions.length; i++) {
+    await page.goto(new URL('/focus?autostart=1&habitId=' + habit.id, page.url()).href);
+    await rest(3000);
+  }
+});
+const night = Date.parse(date + 'T00:21:00+09:00');
+const untimed = { prepare(next) {
+  base.prepare(next);
+  for (const t of db.tasks) t.duration_minutes = null;
+} };
+
+const chosen = [
+  // The mode and the length on the screen start, whatever a waiting run would have started.
+  { ...base, name: 'plain-wait-stopwatch', path: '/focus', storage: { ...plain, ...waiting },
+    steps: [join, choose('스톱워치'), begin, list([[a.id, 28800, 'running']])] },
+  { ...base, name: 'plain-wait-length', path: '/focus',
+    storage: { ...plain, ...waiting, 'dayframe-focus-prefs-v1': JSON.stringify({ mode: 'timer', timerMinutes: 10 }) },
+    steps: [join, begin, list([[a.id, 600, 'running']])] },
+  { ...base, name: 'pomo-wait-skip', path: '/focus',
+    storage: { ...base.storage, ...waiting, [plansKey]: JSON.stringify({ [a.id]: { focus: 50, rest: 10, rounds: 2 } }) },
+    steps: [link, tap(copy.skip), begin, list([on])] },
+  { ...base, name: 'pomo-wait-plan', path: '/focus', storage: { ...base.storage, ...waiting },
+    steps: [link, begin, list([on]), check(async page => assert.equal((await saved(page)).session, db.focusSessions[0].id))] },
+  // A finite chain stays finite, whatever it is linked to on the way.
+  { ...base, ...untimed, name: 'plain-unlink-run', storage: { ...plain, ...pomodoro }, steps: [clock, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await page.goto(new URL('/focus', page.url()).href);
+    await rest(3000);
+  }), unlink, check(page => pass(page, 25)), later, list([set])] },
+  { ...habitShot, name: 'plain-unlink-habit',
+    storage: { ...plain, 'dayframe-habit-meta-v1': JSON.stringify({ [habit.id]: { pomodoro: { focus: 15, rest: 3, rounds: 2 } } }) },
+    steps: [clock, openHabit, check(page => pass(page, 15)), unlink, later, check(async () =>
+      assert.deepEqual(db.focusSessions.map(s => [s.habit_id, s.planned_seconds, s.status]).reverse(),
+        [[habit.id, 900, 'completed'], [null, 900, 'completed']]))] },
+  // Mode 뽀모도로 without a count goes on until it is stopped, as it always did.
+  { ...base, ...untimed, name: 'plain-unlink-general', path: '/focus', storage: { ...plain, ...pomodoro },
+    steps: [clock, join, begin, unlink, check(page => pass(page, 25)), later,
+      check(async () => assert.deepEqual(rounds().slice(0, 4), [set, free, free, free]))] },
+  { ...base, name: 'pomo-unlink-last', path: '/focus', prepare(next) {
+    base.prepare(next);
+    db.focusSessions = [session(42, 31, { status: 'completed', ended_at: new Date(Date.now() - 6 * min).toISOString() }),
+      session(41, 61, { status: 'completed', ended_at: new Date(Date.now() - 36 * min).toISOString() })];
+  }, steps: [clock, link, begin, unlink, check(page => pass(page, 25)), later, list([set, set, set])] },
+  { ...base, name: 'pomo-unlink-first', path: '/focus',
+    steps: [clock, link, begin, unlink, check(page => pass(page, 25)), later, list([set, free, free])] },
+  { ...base, name: 'pomo-unlink-break', path: '/focus',
+    steps: [clock, link, begin, check(page => pass(page, 25)), unlink, later, list([set, free, free])] },
+  // Linked to a task with a plan of its own: its sets, then unlinked, still a count.
+  { ...base, name: 'pomo-relink-break', path: '/focus',
+    storage: { ...base.storage, [plansKey]: JSON.stringify({ [a.id]: plan, [b.id]: { focus: 15, rest: 3, rounds: 2 } }) },
+    steps: [clock, link, begin, check(page => pass(page, 25)), unlink, check(page => join.measure(page, titles[1])),
+      later, list([set, [b.id, 900, 'completed'], [b.id, 900, 'completed']])] },
+  { ...base, name: 'pomo-relink-round', path: '/focus',
+    storage: { ...base.storage, [plansKey]: JSON.stringify({ [a.id]: plan, [b.id]: { focus: 15, rest: 3, rounds: 2 } }) },
+    steps: [clock, link, begin, unlink, check(page => join.measure(page, titles[1])), check(page => pass(page, 25)), unlink,
+      later, list([set, [null, 900, 'completed'], [null, 900, 'completed']])] },
+  // The plan removed in the run's break: its next set is still the one the bar offers, and the run keeps it.
+  { ...base, name: 'pomo-run-removed', steps: [clock, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await pass(page, 25);
+    const before = await saved(page);
+    await page.evaluate(key => localStorage.setItem(key, '{}'), plansKey);
+    await page.reload();
+    await rest(3000);
+    await press(page, copy.startNow);
+    await rest(1500);
+    assert.deepEqual(rounds(), [set, on]);
+    assert.equal(db.focusSessions[0].id, before.session);
+    assert.equal((await saved(page)).session, before.session);
+    await see(page, copy.set(2, 3));
+  })] },
+  // A second device opened after midnight counts the sets from before it.
+  { ...base, name: 'pomo-second-midnight', path: '/focus', steps: [check(async page => {
+    const at = (n, ago, more) => session(n, ago + (Date.now() - night) / min, more);
+    const ended = ago => ({ status: 'completed', ended_at: new Date(night - ago * min).toISOString() });
+    await page.clock.install({ time: night });
+    db.focusSessions = [at(43, 1), at(42, 31, ended(6)), at(41, 61, ended(36))];
+    await page.reload();
+    await rest(3500);
+    await see(page, copy.set(3, 3));
+  }), check(page => pass(page, 25)), later, list([set, set, set])] },
+  // The phone slept through the end of a break: hours later nothing starts by itself, half an hour later it does.
+  { ...base, ...untimed, name: 'late-break-general', path: '/focus', storage: { ...plain, ...pomodoro },
+    steps: [clock, join, begin, check(page => pass(page, 25)), check(page => pass(page, 300)), list([set])] },
+  { ...base, ...untimed, name: 'late-break-soon', path: '/focus', storage: { ...plain, ...pomodoro },
+    steps: [clock, join, begin, check(page => pass(page, 25)), check(page => pass(page, 30)), list([set, on])] },
+  { ...base, name: 'late-break-run', steps: [check(async page => {
+    await page.clock.install({ time: Date.parse(date + 'T10:00:00+09:00') });
+    await page.reload();
+    await rest(2500);
+    await press(page, run.start);
+    await rest(1500);
+    await pass(page, 25);
+    const { session: reserved } = await saved(page);
+    await pass(page, 180);
+    assert.deepEqual(rounds(), [set]);
+    assert.equal((await saved(page)).parked, reserved);
+    await press(page, run.next);
+    await rest(1500);
+    assert.deepEqual(rounds(), [set, on]);
+  })] },
+  // Another device did a set and began the next while this one was closed.
+  { ...base, name: 'pomo-run-other-device', steps: [check(async page => {
+    await page.clock.install({ time: Date.parse(date + 'T10:00:00+09:00') });
+    await page.reload();
+    await rest(2500);
+    await press(page, run.start);
+    await rest(1500);
+    const s = db.focusSessions[0];
+    const at = k => new Date(Date.parse(s.started_at) + k * min).toISOString();
+    db.focusSessions = [{ ...s, id: nextId(s.id, 2), started_at: at(60) },
+      { ...s, id: nextId(s.id, 1), started_at: at(30), ended_at: at(55), status: 'completed' }, { ...s, status: 'completed', ended_at: at(25) }];
+    await page.clock.fastForward(66 * min);
+    await rest(4000);
+    const now = await saved(page);
+    assert.deepEqual([now?.index, now?.session], [0, nextId(s.id, 2)]);
+  })] },
+];
+
 const looks = [360, 320].flatMap(width => {
   const at = { ...base, viewport: { width, height: 780 }, initScript: base.initScript + (width === 320 ? largeText : '') };
   const name = what => 'pomo-' + what + '-' + width;
@@ -275,4 +430,4 @@ const looks = [360, 320].flatMap(width => {
     })] },
   ];
 });
-export default [...flows, ...looks];
+export default [...flows, ...chosen, ...looks];

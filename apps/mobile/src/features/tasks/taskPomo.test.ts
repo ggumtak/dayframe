@@ -5,7 +5,7 @@ import type { Task } from '../../lib/shared.ts';
 import { finishedRounds, parseTaskPomo, parseTaskPomos, type Round, samePomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { snapshotTask } from '../clipboard/itemClipboardModel.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
-import { defaultFocusPrefs, nextBreak, nextRoundId, parseFocusRestState } from '../focus/model.ts';
+import { chainStart, defaultFocusPrefs, nextBreak, nextRoundId, parseFocusRestState } from '../focus/model.ts';
 import { mergeRecord, recordKeys, taskPomosKey } from '../sync/records.ts';
 import { advance, begin, follow, park, parseRun, reconcile, reserve, runSteps, type TaskRun, waitingStep } from '../taskRun/model.ts';
 
@@ -118,17 +118,36 @@ test('an unrelated session never passes for the next set, even on the same task'
 
 test('another device going on with the plan is followed by its ID alone', () => {
   const rest = { taskId: 'a', nextSessionId: second };
-  assert.deepEqual(follow(run, undefined, rest), reserve(run, first));
-  assert.deepEqual(follow(run, session(second, 'running'), null), reserve(run, first));
-  assert.deepEqual(follow(reserve(run, first), session(third, 'running'), null), reserve(run, second));
+  assert.deepEqual(follow(run, undefined, rest, 3), reserve(run, first));
+  assert.deepEqual(follow(run, session(second, 'running'), null, 3), reserve(run, first));
+  assert.deepEqual(follow(reserve(run, first), session(third, 'running'), null, 3), reserve(run, second));
+  // It did a set or two while this one was closed.
+  assert.deepEqual(follow(run, session(third, 'running'), null, 3), reserve(run, second));
+  assert.deepEqual(follow(run, undefined, { taskId: 'a', nextSessionId: third }, 3), reserve(run, second));
   // Its records arrived before its break did: the run waited, and picks the break up.
   const waiting = settle(run, [session(first, 'completed')])!;
   assert.equal(waiting.parked, second);
-  assert.deepEqual(follow(waiting, undefined, rest), reserve(run, first));
-  for (const [running, resting] of [[undefined, null], [undefined, { ...rest, taskId: 'b' }], [undefined, { taskId: 'a', nextSessionId: third }],
+  assert.deepEqual(follow(waiting, undefined, rest, 3), reserve(run, first));
+  for (const [running, resting] of [[undefined, null], [undefined, { ...rest, taskId: 'b' }], [undefined, { taskId: 'a', nextSessionId: nextRoundId(nextRoundId(third)) }],
     [session(first, 'running'), rest], [session(second, 'running', 'b'), null], [session('other', 'running'), rest]] as const) {
-    assert.equal(follow(run, running, resting), run);
+    assert.equal(follow(run, running, resting, 3), run);
   }
+});
+
+test('an appointment that paused one set is not carried into the next', () => {
+  const met = { ...run, appointment: { id: 'c', due: '2026-12-23T05:00:00Z' }, observed: { session: first, keys: ['c'] }, pausedAlerts: ['c'] };
+  assert.deepEqual(reserve(met, first), { ...run, session: second, reserved: true, pausedAlerts: ['c'] });
+  assert.deepEqual(park(met), { ...run, session: null, parked: second, pausedAlerts: ['c'] });
+});
+
+test('a pass that began before midnight is counted from its first set, not from the new day', () => {
+  const at = (id: string, started_at: string, more = {}) => ({ ...round(started_at, more), id });
+  const now = at(third, '2026-12-24T04:20:00+09:00', { status: 'running' });
+  const chain = [now, at(second, '2026-12-24T03:20:00+09:00'), at(first, '2026-12-24T02:20:00+09:00')];
+  assert.equal(chainStart(now, chain), chain[2]);
+  assert.equal(chainStart(now, [now, { ...chain[1], task_id: 'b' }, chain[2]]), now);
+  assert.equal(chainStart(now, [now, { ...chain[1], status: 'cancelled' }, chain[2]]), now);
+  assert.equal(chainStart(now, []), now);
 });
 
 test('damaged run markers are dropped without losing the run', () => {

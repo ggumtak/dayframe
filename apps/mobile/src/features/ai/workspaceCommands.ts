@@ -1,7 +1,7 @@
 import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
-import type { TaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
+import { samePomo, type TaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { pomoCopy } from '../tasks/taskPomoCopy.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
@@ -115,6 +115,10 @@ type Operation =
   | { kind: 'add_mistake'; date: string; text: string }
   | { kind: 'update_mistake'; entry: MistakeEntry; text?: string; plan?: string; reviewed?: boolean }
   | { kind: 'delete_mistake'; entry: MistakeEntry };
+
+/** A card that starts a task the task's own way is out of date once that plan changed. A named mode or length is not. */
+export const planChanged = (op: Extract<WorkspaceOperation, { kind: 'start_focus' }>, plan: TaskPomo | undefined) =>
+  op.target?.kind === 'task' && op.mode === undefined && op.minutes === null && !samePomo(op.plan, plan);
 
 export type WorkspaceOperation = Operation & { title: string; detail: string };
 const modeNames = { timer: '타이머', stopwatch: '스톱워치', pomodoro: '뽀모도로' };
