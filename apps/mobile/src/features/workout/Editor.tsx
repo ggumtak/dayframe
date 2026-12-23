@@ -24,7 +24,7 @@ import type { Issue } from './review';
 import { isPart, members as roundMembers } from './rounds';
 import { Live } from './Live';
 import { NumberInput, NumberPad, PadContext, useNumberPad } from './NumberPad';
-import { type Field, nextField, type Target } from './keypad';
+import { type Field, nextField, recordTarget, type Target } from './keypad';
 import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
@@ -341,7 +341,12 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     edit(undoRemaining(d, bulk));
     setBulk(undefined);
   }
+  const recording = live && pad ? recordTarget(d.blocks, pad) : undefined;
   function nextInput() {
+    if (recording) {
+      if (recording.ready) check(recording.id);
+      return;
+    }
     const next = pad && nextField(d.blocks, pad, past, warmups);
     if (!next) return hidePad();
     if (next.id !== pad?.id) {
@@ -656,7 +661,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         {/* Keep the default-change undo clear of the live action bar. */}
         {live && focused && inList && !typing && <ToastHost bottomOffset={54 + 2 * space.sm} />}
       </View>
-      {pad && <NumberPad field={pad.field} scale={scale} next={advance} hide={hidePad} />}
+      {pad && <NumberPad field={pad.field} scale={scale} record={!!recording} ready={recording?.ready} next={advance} hide={hidePad} />}
     </ExerciseOverlay>
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {

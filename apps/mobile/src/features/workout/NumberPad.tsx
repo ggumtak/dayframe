@@ -92,10 +92,12 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
 const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '00']];
 const wideRows = [['1', '2', '3', '4', '5', '.', 'backspace', 'hide'], ['6', '7', '8', '9', '0', '00', 'next']];
 const shortRows = [['1', '2', '3', '.', 'backspace'], ['4', '5', '6', '00', 'hide'], ['7', '8', '9', '0', 'next']];
-const labels: Record<string, string> = { '.': '소수점', backspace: '한 자리 지우기', hide: '숫자판 닫기', next: '다음 입력칸' };
+const labels: Record<string, string> = { '.': '소수점', backspace: '한 자리 지우기', hide: '숫자판 닫기', next: '다음 입력칸', record: '이 세트 기록' };
 
-export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
+export const NumberPad = memo(function NumberPad({ field, scale, record, ready = true, next, hide }: {
   field: Field; scale: number; next: () => void; hide: () => void;
+  /** The big key records the set instead of moving on. */
+  record?: boolean; ready?: boolean;
 }) {
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
@@ -105,10 +107,10 @@ export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
   const wide = width - insets.left - insets.right >= 480;
   const keyHeight = height < 700 ? 48 : 50;
   function key(k: string) {
-    const disabled = k === '.' && field !== 'kg';
     const primary = k === 'next';
+    const disabled = primary ? !ready : k === '.' && field !== 'kg';
     const color = primary ? colors.onAccent : colors.text;
-    return <Pressable key={k} accessibilityRole="button" accessibilityLabel={labels[k] ?? k}
+    return <Pressable key={k} accessibilityRole="button" accessibilityLabel={labels[primary && record ? 'record' : k] ?? k}
       disabled={disabled} accessibilityState={{ disabled }}
       onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
       onPress={primary ? next : k === 'hide' ? hide : () => pad.send(k)}
@@ -117,9 +119,10 @@ export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
         backgroundColor: primary ? colors.accent : pressed ? colors.border : colors.surface,
         opacity: disabled ? 0.35 : pressed && primary ? 0.8 : 1 }]}>
       {k === 'backspace' || k === 'hide' ? <Icon name={k === 'hide' ? 'chevrons-down' : 'delete'} color={color} size={22} /> :
-        <Txt variant={primary ? 'bodyStrong' : 'heading'} tabular numberOfLines={1}
-          style={{ color, fontSize: Math.min(primary ? 17 : 22, (primary ? 24 : 30) / scale), lineHeight: Math.min(28, 36 / scale) }}>
-          {primary ? '다음' : k}
+        <Txt variant={primary ? 'bodyStrong' : 'heading'} tabular numberOfLines={primary && record && !condensed ? 2 : 1}
+          adjustsFontSizeToFit={primary && record}
+          style={{ color, textAlign: 'center', fontSize: Math.min(primary ? 17 : 22, (primary ? 24 : 30) / scale), lineHeight: Math.min(28, 36 / scale) }}>
+          {!primary ? k : !record ? '다음' : condensed ? '세트 기록' : '세트\n기록'}
         </Txt>}
     </Pressable>;
   }
