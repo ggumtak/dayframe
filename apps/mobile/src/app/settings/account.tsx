@@ -10,7 +10,7 @@ import type { RejectedLine } from '@/data/quickBatch';
 import { useProfile, useSession } from '@/data/session';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
-import { exceeds, type Left, leftAtSignOut, NOTHING_LEFT, unsentCopy, withTimeout } from '@/features/settings/signOutCheck';
+import { exceeds, type Left, leftAtSignOut, NOTHING_LEFT, unsentCopy } from '@/features/settings/signOutCheck';
 import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { SyncGroup } from '@/features/sync/SyncGroup';
 import { retryPendingQuickAdds } from '@/features/widget/render';
