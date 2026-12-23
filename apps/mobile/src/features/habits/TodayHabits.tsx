@@ -1,3 +1,6 @@
+import { OpenAppButton, useRoomForAppButton } from '@/features/appLink/AppLink';
+import { appLinksAvailable, openHabitApp } from '@/features/appLink/launch';
+import { habitApp, type LinkedApp } from '@/features/appLink/model';
 import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router } from 'expo-router';
 import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -204,6 +207,8 @@ export interface HabitDay {
   skip: () => void;
   /** A day ahead (할 일 on a later date): shown, not checked in. */
   readOnly: boolean;
+  /** The one app the row's own button opens. */
+  app?: LinkedApp;
 }
 
 /**
@@ -327,6 +332,7 @@ export function useHabitDays(
         metaLabel, essentialMeta: [extraSetMeta, twinPart].filter(Boolean).join(' · '),
         countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
         weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, skip, readOnly,
+        app: appLinksAvailable ? habitApp(meta) : undefined,
       });
     }
     return map;
@@ -375,7 +381,8 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
     focusPrefs.roundsBeforeLongBreak,
   ]);
   const { dragging, pressBlocked } = useSortableRow();
-  const { habit, settled, todayCount, ratio, readOnly, goalLabel } = day;
+  const roomForApp = useRoomForAppButton();
+  const { app, habit, settled, todayCount, ratio, readOnly, goalLabel } = day;
   const tone = priorityTone(colors, day.priority);
   const metaLabel = compact && (settled || cue === '진행 중') ? day.essentialMeta : day.metaLabel;
   const showPartial = !settled && !readOnly && ratio > 0;
@@ -557,30 +564,37 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
           </View>
         </Pressable>
         {!readOnly && !inRun ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${habit.name} 단일 시작`}
-            hitSlop={compact ? 0 : 6}
-            onPressIn={() => closeOtherOpenSwipe(swipeToken)}
-            onPress={() => {
-              if (pressBlocked()) return;
-              if (routineRunsAvailable()) {
-                if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
-              } else {
-                haptic.tap();
-                startHabitFocus(habit);
-              }
-            }}
-            style={({ pressed }) => [
-              styles.singleStartBtn,
-              compact && styles.compactStart,
-              {
-                borderColor: colors.border,
-                backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
-              },
-            ]}>
-            <Icon name="play" size={compact ? 14 : 11} color={settled ? colors.textFaint : compact && !cue ? colors.textMuted : colors.accentText} />
-          </Pressable>
+          <View style={roomForApp ? styles.listSide : styles.listSideStacked}>
+            {app ? (
+              <OpenAppButton
+                link={app} muted={settled} onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+                onPress={() => { if (!pressBlocked() && !swipeActionLock.current) openHabitApp(habit.id, app); }} />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${habit.name} 단일 시작`}
+              hitSlop={compact ? 0 : 6}
+              onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+              onPress={() => {
+                if (pressBlocked()) return;
+                if (routineRunsAvailable()) {
+                  if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
+                } else {
+                  haptic.tap();
+                  startHabitFocus(habit);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.singleStartBtn,
+                compact && styles.compactStart,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+                },
+              ]}>
+              <Icon name="play" size={compact ? 14 : 11} color={settled ? colors.textFaint : compact && !cue ? colors.textMuted : colors.accentText} />
+            </Pressable>
+          </View>
         ) : null}
       </View>
     </View>
@@ -741,6 +755,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   listCheckFill: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  listSide: { flexDirection: 'row', alignItems: 'center' },
+  listSideStacked: { alignItems: 'center' },
   listBodyWrap: {
     flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,

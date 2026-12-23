@@ -1,3 +1,4 @@
+import { copyTaskApps } from '@/features/appLink/taskApps';
 import { kindReader } from '@/features/tasks/useTaskKinds';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -70,6 +71,7 @@ export function usePromoteSubtask() {
       }
     };
     cloneDescendants(task.id, copyId);
+    copyTaskApps(idMap);
 
     // Carry over per-task reminder overrides onto each cloned task.
     const copiedReminders: string[] = [];

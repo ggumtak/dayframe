@@ -36,12 +36,13 @@ import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
 import { eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, startableSessions } from './model';
+import { useGuardChoices, useOpenAppOnStart } from '@/features/appLink/useFocusApps';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
 import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
 import { quietDeadline } from '@/features/focusGuard/quietDeadline';
 import { guardDeadline } from '@/features/focusGuard/deadline';
-import { guard, guardSettings } from '@/features/focusGuard/settings';
+import { guard } from '@/features/focusGuard/settings';
 import { useRoutineLockSync } from '@/features/focusGuard/useRoutineLockSync';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { isLongBreakStepId } from '@/features/routineRun/plan';
@@ -645,10 +646,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     };
   }, [sessions, timeZone, personalPrefs.dayStartHour, day, meta.modes, prefs.focusMinutes]);
 
-  const guardChoices = guardSettings.useValue();
-  useEffect(() => {
-    guard?.configure(guardChoices.apps, guardChoices.scopes);
-  }, [guardChoices]);
+  useGuardChoices(running ? activeTarget
+    : rest?.taskId ? { kind: 'task', id: rest.taskId } : rest?.habitId ? { kind: 'habit', id: rest.habitId } : null);
   const isFinalFiniteRound = !!running && (savedRun?.session === running.id
     || (meta.active?.id === running.id && meta.active.remainingRounds === 1));
   const earnedBreak = useMemo(() => nextBreak(activeSessionPrefs, pomodoroRoundsToday, isFinalFiniteRound),
@@ -942,6 +941,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     }
     return true;
   }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, restoring, scheduleRunningAlert, target]);
+  // The owner's own starts. Breaks ending and rounds caught up later call `start`, which opens no app.
+  const startByHand = useOpenAppOnStart(start, target, running);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((
@@ -1374,7 +1375,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     setTarget(nextTarget);
     setDurationOverride(clampedMinutes);
     if (autoStart) {
-      start({
+      startByHand({
         target: nextTarget,
         mode: options.mode,
         minutes: clampedMinutes,
@@ -1383,7 +1384,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         totalRounds: options.totalRounds,
       });
     }
-  }, [activeTarget, prefs.mode, running, setDurationOverride, setTarget, start]);
+  }, [activeTarget, prefs.mode, running, setDurationOverride, setTarget, startByHand]);
 
   const startForRef = useRef(startFor);
   useEffect(() => {
@@ -1605,7 +1606,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     setTargetState(next.nextTarget);
     setDurationOverrideState(nextMinutes);
     if (next.autoStart) {
-      start({
+      startByHand({
         target: next.nextTarget,
         mode: next.mode,
         minutes: nextMinutes,
@@ -1615,7 +1616,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         roundsBefore: pomodoroRoundsToday + (completedPomodoro ? 1 : 0),
       });
     }
-  }, [activeMod, activeMode, activePendingSwitch, isRunningStopwatch, pomodoroRoundsToday, prefs.mode, running, start, stop]);
+  }, [activeMod, activeMode, activePendingSwitch, isRunningStopwatch, pomodoroRoundsToday, prefs.mode, running, startByHand, stop]);
 
   const statusValue = useMemo<FocusStatusValue>(() => ({
     running,
@@ -1640,7 +1641,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     nameOf,
     setTarget,
     setDurationOverride,
-    start,
+    start: startByHand,
     startFor,
     togglePause,
     extendFiveMin,
@@ -1652,7 +1653,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }), [
     running, activeMod, isActive, isPaused, isRunningStopwatch, activeMode, rest, onBreak, target, activeTarget,
     durationOverride, effectiveMinutes, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
-    pickTargetPending, clearPickTargetPending, nameOf, setTarget, setDurationOverride, start, startFor,
+    pickTargetPending, clearPickTargetPending, nameOf, setTarget, setDurationOverride, startByHand, startFor,
     togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop, completeFromPill, endRest,
   ]);
 

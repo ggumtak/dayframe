@@ -1,3 +1,6 @@
+import { OpenAppButton } from '@/features/appLink/AppLink';
+import { appLinksAvailable, openTaskApp } from '@/features/appLink/launch';
+import { useTaskApp } from '@/features/appLink/taskApps';
 import Feather from '@expo/vector-icons/Feather';
 import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
@@ -398,7 +401,12 @@ export const TaskRow = memo(function TaskRow({
   const cue = phoneToday && !!badge;
   const lead = today && !phoneToday && !!badge;
   const showStart = !hideStart && today && !selectable && !isSubtask && !task.completed_at;
-  const stackDetails = today && ((showStart && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
+  const linked = useTaskApp(task.id);
+  const app = appLinksAvailable && today && !selectable && !inlineSubtask && !task.completed_at ? linked : undefined;
+  const side = showStart || !!app;
+  // Two buttons side by side leave a small screen or large text too little room for the title.
+  const stackSide = showStart && !!app && column.width / Math.max(1, PixelRatio.getFontScale()) < 340;
+  const stackDetails = today && ((side && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".
@@ -496,10 +504,10 @@ export const TaskRow = memo(function TaskRow({
         stackedControls && styles.phoneControlStack,
         lead && styles.lead,
         phoneToday && styles.phoneTodayBody,
-        showStart && { paddingRight: 8 },
+        side && { paddingRight: 8 },
         {
           paddingVertical: metrics.paddingVertical + (lead ? 4 : 1) - trimRow,
-          minHeight: metrics.minHeight + 2 - trimRow,
+          minHeight: Math.max(metrics.minHeight + 2 - trimRow, stackSide ? 96 : app ? 48 : 0),
           borderBottomColor: colors.border,
           borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
         },
@@ -668,8 +676,12 @@ export const TaskRow = memo(function TaskRow({
       )}
     </>
   );
+  const sideStyle = {
+    backgroundColor: focused || cue ? colors.accentSoft : onCard ? colors.surface : colors.background,
+    borderBottomColor: colors.border, borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
+  };
   const row = (
-    <Animated.View style={[settleStyle, showStart && styles.withStart]}>
+    <Animated.View style={[settleStyle, side && styles.withStart]}>
       {inlineSubtask && onLongPress ? (
         <SubtaskCheck
           label={taskA11yLabel(task.title, task.priority) + ' 완료'} checked={checked}
@@ -713,22 +725,30 @@ export const TaskRow = memo(function TaskRow({
             onLongPress(task);
           } : undefined}
           delayLongPress={350}
-          style={state => [rowStyle(state), showStart && { flex: 1, minWidth: 0 }]}>
+          style={state => [rowStyle(state), side && { flex: 1, minWidth: 0 }]}>
           {content}
         </Pressable>
       )}
-      {showStart ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={runCopy.focus(task.title)}
-          onPressIn={() => closeOtherOpenSwipe(swipeToken)}
-          onPress={() => {
-            if (!pressBlocked() && !finishing.current && !checked && !swipeActionLock.current) runFocus();
-          }}
-          style={({ pressed }) => [styles.start, {
-            backgroundColor: pressed ? colors.surfaceMuted : focused || cue ? colors.accentSoft : onCard ? colors.surface : colors.background,
-            borderBottomColor: colors.border, borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
-          }]}>
-          <Feather name="play" size={17} color={colors.accentText} />
-        </Pressable>
+      {side ? (
+        <View style={[stackSide ? styles.stackedSide : styles.side, sideStyle]}>
+          {app ? (
+            <OpenAppButton
+              link={app} style={styles.openApp} onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+              onPress={() => {
+                if (!pressBlocked() && !finishing.current && !checked && !swipeActionLock.current) openTaskApp(task.id);
+              }} />
+          ) : null}
+          {showStart ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={runCopy.focus(task.title)}
+              onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+              onPress={() => {
+                if (!pressBlocked() && !finishing.current && !checked && !swipeActionLock.current) runFocus();
+              }}
+              style={({ pressed }) => [styles.start, app && styles.startBesideApp, pressed && { backgroundColor: colors.surfaceMuted }]}>
+              <Feather name="play" size={17} color={colors.accentText} />
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
     </Animated.View>
   );
@@ -803,7 +823,12 @@ function sameRow(a: TaskRowProps, b: TaskRowProps) {
 
 const styles = StyleSheet.create({
   withStart: { flexDirection: 'row', minHeight: 44 },
+  side: { flexDirection: 'row' },
+  stackedSide: { justifyContent: 'center' },
+  openApp: { borderRadius: 0 },
   start: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  // The same distance from the edge as ▶ on a row without an app.
+  startBesideApp: { width: 48, minHeight: 48, paddingLeft: 4 },
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   check: { paddingTop: 11, paddingRight: space.md },

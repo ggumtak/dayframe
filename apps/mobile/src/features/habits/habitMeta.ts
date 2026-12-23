@@ -328,7 +328,7 @@ export function getHabitMetaMap(): Record<string, HabitMeta> {
   return cache;
 }
 
-const subscribeHabitMeta = (listener: () => void) => {
+export const subscribeHabitMeta = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };

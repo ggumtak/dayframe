@@ -332,6 +332,7 @@ export const COMMAND_PARAM_KEYS = [
   'is_mit',
   'is_evening',
   'task_kind',
+  'task_app',
   'task_after',
   'reminder_minutes',
   'list_color',
@@ -435,6 +436,7 @@ export interface CommandAction {
   isMit: boolean | null;
   isEvening: boolean | null;
   taskKind?: TaskKind;
+  taskApp?: CommandHabitApp | 'clear';
   listCheckOnlyDefault?: boolean;
   /** Task dependency: { kind: 'task' | 'habit', id }, 'none' (update_task only), or null. */
   taskAfter: CommandTaskAfter | null;
@@ -549,7 +551,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ADD_TASK_ALLOWED_PARAMS = new Set<CommandParamKey>([
   'title', 'parent_task_id', 'date', 'time', 'recurrence_rule', 'recurrence_mode',
   'duration_minutes', 'priority', 'list', 'project_id', 'section_id', 'notes',
-  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_kind', 'task_after', 'reminder_minutes',
+  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_kind', 'task_app', 'task_after', 'reminder_minutes',
 ]);
 
 const ADD_HABIT_ALLOWED_PARAMS = new Set<CommandParamKey>([
@@ -1649,6 +1651,9 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const value = getRaw('task_kind');
       if (value === 'focus' || value === 'check') base.taskKind = value;
       else if (hasNonEmptyValue(value)) continue;
+      const app = parseHabitApp(getRaw('task_app'), installedApps, kind === 'update_task');
+      if (app) base.taskApp = app;
+      else if (kind === 'add_task' && hasNonEmptyValue(getRaw('task_app'))) allAutoAddActionsValid = false;
     }
     if (kind === 'add_list' || kind === 'update_list') {
       const value = getRaw('list_check_only_default');
@@ -1851,7 +1856,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         || recurrenceMode !== null || durationMinutes !== null || priority !== null || listName !== null
         || projectId !== null || sectionId !== null || notes !== null || subtasks.length > 0
         || addTags.length > 0 || removeTags.length > 0 || isMit !== null || isEvening !== null
-        || taskAfter !== null || reminderMinutes !== null || base.taskKind !== undefined;
+        || taskAfter !== null || reminderMinutes !== null || base.taskKind !== undefined
+        || base.taskApp !== undefined;
       if (!hasChange) continue;
 
       if (taskAfter === 'none') delete workingTaskLinks[taskId];

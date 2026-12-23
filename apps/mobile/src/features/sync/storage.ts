@@ -26,7 +26,7 @@ import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
 import {
   brokenDay, DamagedRecord, diaryKey, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
-  pack, readRecords, recordKeys, rewriteKey, same, unpack, weeklyMemoKey,
+  pack, readRecords, recordKeys, rewriteKey, same, taskAppsKey, unpack, weeklyMemoKey,
 } from './records.ts';
 
 const CHANGE_BATCH = 24;
@@ -70,7 +70,7 @@ interface Replica {
 
 const allowed = new Set(recordKeys);
 const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain]);
-const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain].filter(key => allowed.has(key)));
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, taskAppsKey].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
@@ -79,8 +79,9 @@ const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
 const quarantinePrefix = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/';
 const sentKey = (id: string) => 'account-sync/sent/' + id;
 // Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
-// feedback in their owner's shadow even while signed in, using the normal wire key in memory.
-const ownerKeys = new Set([activeResolutionKey, feedbackDomain]);
+// feedback, and the apps tasks open, in their owner's shadow even while signed in, using the normal wire key in memory.
+const scopedKeys = [feedbackDomain, taskAppsKey];
+const ownerKeys = new Set([activeResolutionKey, ...scopedKeys]);
 const mirrorKeys = recordKeys.filter(key => !ownerKeys.has(key));
 const diskKey = (id: string, key: string) => ownerKeys.has(key) ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
@@ -711,10 +712,9 @@ export async function bindRecords(id: string, previous: string | null) {
     let damaged = new Map<string, string>();
     const raw = new Map(await recordDisk.multiGet(recordKeys, false, damaged));
     const resolutionKey = diskKey(id, activeResolutionKey);
-    const feedbackShadow = diskKey(id, feedbackDomain);
-    const lostFeedback = new Map<string, string>();
-    const [[, marker], [, selection], [, flagged], [, feedback]] = await recordDisk.multiGet(
-      [ownerKey, resolutionKey, unreadableKey(id), feedbackShadow], false, lostFeedback);
+    const lostScoped = new Map<string, string>();
+    const [[, marker], [, selection], [, flagged], ...scoped] = await recordDisk.multiGet(
+      [ownerKey, resolutionKey, unreadableKey(id), ...scopedKeys.map(key => diskKey(id, key))], false, lostScoped);
     const unreadable = new Set<string>();
     try {
       const listed: unknown = flagged === null ? [] : JSON.parse(flagged);
@@ -744,9 +744,12 @@ export async function bindRecords(id: string, previous: string | null) {
       }
     }
     // Whatever is under the unscoped key has no trustworthy owner either.
-    raw.set(feedbackDomain, feedback);
-    damaged.delete(feedbackDomain);
-    if (lostFeedback.has(feedbackShadow)) damaged.set(feedbackDomain, lostFeedback.get(feedbackShadow)!);
+    for (const [i, key] of scopedKeys.entries()) {
+      const [shadowKey, value] = scoped[i];
+      raw.set(key, value);
+      damaged.delete(key);
+      if (lostScoped.has(shadowKey)) damaged.set(key, lostScoped.get(shadowKey)!);
+    }
     // Keep what could not be read before the shadows are removed or a store saves over the row.
     for (const [key, text] of damaged) {
       if (!allowed.has(key)) continue;
