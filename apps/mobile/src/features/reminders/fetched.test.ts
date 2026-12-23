@@ -278,3 +278,13 @@ test('a task checked off on a widget while the alerts are planned keeps none, an
   assert.deepEqual(planned(), [alertOf(first)]);
   assert.deepEqual(state.drawn, [first.id]);
 });
+
+test('an answer about the sign-in that never comes holds up no other plan and no sign-out', async () => {
+  const milk = task(1, soon(HOUR));
+  state.session = new Promise(() => {});
+  list = [milk];
+  void refresh();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await Promise.race([app([milk]), new Promise((_, reject) => setTimeout(() => reject(new Error('stuck')), 1000))]);
+  assert.deepEqual(planned(), [alertOf(milk)]);
+});
