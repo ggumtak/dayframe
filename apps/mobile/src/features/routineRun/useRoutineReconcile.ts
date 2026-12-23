@@ -156,7 +156,7 @@ export function useRoutineReconcile(): void {
           }
           if (!entry.checked) {
             let matchedStep: ActiveRunStepMeta | undefined;
-            if (activeMeta) {
+            if (activeMeta && !entry.counted) {
               const matchIdx = activeMeta.focusSteps.findIndex(
                 (step, idx) => idx >= activeMeta!.consumedFocusSteps && step.stepId === entry.id,
               );
@@ -186,7 +186,7 @@ export function useRoutineReconcile(): void {
               const habitTotalSets = matchedStep?.totalSetsForHabit
                 ?? habitPlannedTotalSets(metaMap[habit.id]?.pomodoro);
               let completedHabitSets: number | null = null;
-              if (habitTotalSets && habitTotalSets > 1) {
+              if (habitTotalSets && habitTotalSets > 1 && !entry.counted) {
                 const updated = recordHabitSetDone({ date, habitId: habit.id, totalSets: habitTotalSets });
                 completedHabitSets = updated.habits[habit.id]?.completedSets ?? null;
               }
@@ -202,6 +202,11 @@ export function useRoutineReconcile(): void {
                 // Keep the habit open with its partial set count (e.g. 1/3세트) until the remaining sets finish.
                 entry = { ...entry, checked: true };
               } else {
+                // Kept before the wait: the entry may be tried again, by this process or the next.
+                if (!entry.counted) {
+                  entry = { ...entry, counted: true };
+                  await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
+                }
                 const logs = await loadHabitHistory(habit.id, date);
                 if (logs) {
                   const log = logs.find((item) => item.log_date === date);
@@ -219,6 +224,8 @@ export function useRoutineReconcile(): void {
           // Written as one finished session, straight to the server: put through the focus timer's own queue it
           // would show up as a running session for a moment, and the timer would take it for its own.
           if (!entry.focusDone && entry.focusId) {
+            // The answer can take a while. The check-in is on the disk first, so a process killed now does not repeat it.
+            await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
             const sent = await sendFocus(entry);
             if (sent.focusDone && !entry.focusDone) focusWritten = true;
             entry = sent;
