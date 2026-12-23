@@ -700,7 +700,9 @@ export function MistakeNoteView({
 
   const showComposer = !reviewFocusMode || composerOpenOnReview;
   useSubmitShortcut(handleAddMistake, { canSubmit: canAdd, enabled: showComposer, field: composerInput });
-  useAddShortcut(!showComposer ? () => setComposerOpenOnReview(true) : canAdd ? handleAddMistake : undefined, { typing: composerInput });
+  // With nothing to save yet, the key puts the cursor where the text goes.
+  useAddShortcut(!showComposer ? () => setComposerOpenOnReview(true) : canAdd ? handleAddMistake : () => composerInput.current?.focus(),
+    { typing: composerInput });
   useSubmitShortcut(handleSaveEdit, { canSubmit: canSaveEdit, enabled: !!editingEntry, layer: 'sheet' });
   const progressRatio = progress.total > 0 ? progress.reviewed / progress.total : 0;
 

@@ -267,7 +267,8 @@ export function InsightView({
     setCanSave(false);
     showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
   };
-  useAddShortcut(canSave ? save : undefined, { typing: composerInput });
+  // Nothing to save yet: the key puts the cursor where the text goes.
+  useAddShortcut(canSave ? save : () => composerInput.current?.focus(), { typing: composerInput });
   useSubmitShortcut(save, { canSubmit: canSave, field: composerInput });
 
   return (
