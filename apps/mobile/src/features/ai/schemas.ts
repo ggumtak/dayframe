@@ -18,6 +18,7 @@ import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { isViewSetting, parsePresets, parseViewSetting, VIEW_SETTING_KEYS, windowOf, windowText } from './moreSettings.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
+import { WRITING_PARAMS } from './writingCommands.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 import { MAX_INSIGHT_CHARS } from '../../../../../packages/shared/insights.ts';
@@ -385,6 +386,7 @@ export const COMMAND_PARAM_KEYS = [
   'focus_mode', 'pinned', 'mistake_text', 'fix_plan', 'reviewed', 'query', 'quick_filters',
   // E: planning roles
   'planning_role', 'clear_binding',
+  ...WRITING_PARAMS,
 ] as const;
 
 export type CommandParamKey = typeof COMMAND_PARAM_KEYS[number];

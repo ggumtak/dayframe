@@ -41,6 +41,24 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'undo_day_type_change':
       // The asynchronous native release, habit logs and durable account writes run in ask.tsx.
       return null;
+    case 'choose_resolution':
+    case 'clear_resolution':
+    case 'set_week_commitment':
+    case 'link_mistake_task':
+    case 'add_wish':
+    case 'update_wish':
+    case 'reorder_wishes':
+    case 'delete_wish':
+    case 'add_practice':
+    case 'update_practice':
+    case 'log_practice':
+    case 'update_practice_log':
+    case 'delete_practice_log':
+    case 'set_practice_pledge':
+    case 'delete_practice_pledge':
+    case 'check_skin':
+      // Kept per account: writingRuntime.ts applies them.
+      return null;
     case 'set_reading_goal':
     case 'add_reading_book':
     case 'log_reading':

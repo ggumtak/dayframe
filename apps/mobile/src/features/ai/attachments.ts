@@ -6,7 +6,7 @@ import { diaryAttachment, diaryStartPreference, readDiaryStart } from '../diary/
 import { readyDiary, weeklyMemos } from '../diary/store';
 import { weekOf } from '../growth/journal';
 import { current } from '../growth/state';
-import { practicesKey } from '../growth/model';
+import { type Commitment, type Entry, type Practice, practicesKey } from '../growth/model';
 import { logicalToday } from '../../lib/dayMath';
 import { readingAttachment } from '../reading/assistant';
 import { reading } from '../reading/copy';
@@ -17,6 +17,7 @@ import { accessBucket, accessEbooks, accessGrowth, accessReading, accessSkin, ac
 import { programAi } from '../workout/program/copy';
 import { programAttachment } from './programWriting';
 import { workoutAttachment } from './workoutWriting';
+import type { WritingTargets } from './writingCommands';
 import { personalKey, personalValue } from '../../../../../packages/shared/personalRecords';
 import type { Workspace } from './workspaceCommands';
 
@@ -25,6 +26,7 @@ export type Attachment = typeof attachments[number];
 
 export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number, request = ''): Promise<Workspace['attachment']> {
   let record: unknown;
+  let writing: WritingTargets | undefined;
   if (area === reading) {
     return readingAttachment(await accessReading(owner), owner, logicalToday(zone, dayStart).toString(), request,
       await accessEbooks(owner).catch(() => undefined));
@@ -43,10 +45,23 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
     if (claimedAccountId() !== owner) throw new Error('Account changed');
     record = diaryAttachment(map, readDiaryStart(getPreference(diaryStartPreference)), dayStart, unreadable);
   }
-  if (area === '버킷리스트') record = personalValue('bucket', undefined, currentList(await accessBucket(owner)));
+  if (area === '버킷리스트') {
+    const list = currentList(await accessBucket(owner));
+    record = personalValue('bucket', undefined, list);
+    writing = { wishes: list.wishes };
+  }
   if (area === '성장') {
     const book = await accessGrowth(owner);
     const week = weekOf(date, start);
+    const pages = [current(book.get(personalKey('practice_day', date))), current(book.get(personalKey('practice_week', week)))];
+    writing = {
+      practices: current(book.get(practicesKey)).items.filter((item): item is Practice => item.kind === 'practice'),
+      sessions: pages[0].items.filter((item): item is Entry => item.kind === 'entry'),
+      week, pledge: pages[1].items.find((item): item is Commitment => item.kind === 'week'),
+      versions: id => pages.flatMap(page => page.copies ?? []).filter(item => item.id === id).length,
+      // Only to name the wish a practice belongs to. Not part of what is shared.
+      wishes: await accessBucket(owner).then(state => currentList(state).wishes, () => undefined),
+    };
     record = {
       practices: personalValue('practices', undefined, current(book.get(practicesKey))),
       day: personalValue('practice_day', date, current(book.get(personalKey('practice_day', date)))),
@@ -55,10 +70,12 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
   }
   if (area === '피부') {
     const book = await accessSkin(owner);
-    record = { document: fileOf(book)?.document, checks: checksOf(book, date) };
+    const document = fileOf(book)?.document, checks = checksOf(book, date);
+    record = { document, checks };
+    if (document) writing = { skin: { document, checks } };
   }
   if (area === '운동') {
     return workoutAttachment(await accessWorkouts(owner), owner, date, zone, dayStart);
   }
-  return { area, date, record };
+  return { area, date, record, writing };
 }

@@ -23,13 +23,16 @@ import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
 import { programAi } from '../workout/program/copy.ts';
 import { previewProgram, type ProgramEdit, type ProgramTargets } from './programWriting.ts';
 
+import { writingLabels } from './writingCopy.ts';
+import { isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
+
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
 import type { ChecklistTemplate } from '../../../../../packages/shared/templates.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
-  ...readingLabels, ...runLabels, ...itemLabels,
+  ...readingLabels, ...runLabels, ...itemLabels, ...writingLabels,
   complete_planning: planningAiFinish,
   ...planningLabels,
   set_workout_program: programAi.label,
@@ -64,7 +67,7 @@ export interface Workspace {
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
   attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets;
-    program?: ProgramTargets; reading?: ReadingTargets };
+    program?: ProgramTargets; reading?: ReadingTargets; writing?: WritingTargets };
   lists: Named[];
   /** What 순서 변경 may move, and within what. */
   order?: ItemOrder;
@@ -76,6 +79,10 @@ export interface Workspace {
   diaries: DiaryEntry[];
   mistakes: MistakeEntry[];
   insights: Insight[];
+  /** 하루의 다짐 and 다음 주 한 가지 다짐 as they are now. Absent: neither can be changed. */
+  resolution?: WritingContext['resolution'];
+  commitments?: WritingContext['commitments'];
+  newId?: () => string;
   shareWriting: boolean;
 }
 
@@ -86,6 +93,7 @@ export type DayOperation = {
 type Operation =
   | ReadingEdit
   | ItemOperation
+  | WritingOperation
   | PlanningOperation
   | ProgramEdit
   | WorkoutEdit
@@ -135,6 +143,12 @@ export function parseWorkspaceOperation(
   }
   if (isItemKind(kind)) {
     return parseItemOperation(kind, id, fields, { ...w, templates: kind === 'delete_template' ? w.templates?.filter(item => !item.builtin) : w.templates });
+  }
+  if (isWritingKind(kind)) {
+    const newId = w.newId, link = w.attachment;
+    if (!newId) return null;
+    const excerpt = link?.writing ? attachmentExcerpt(link).excerpt : '';
+    return parseWritingOperation(kind, id, fields, { ...w, newId, shown: item => excerpt.includes(JSON.stringify(item)) }, today);
   }
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
@@ -402,6 +416,7 @@ export function workspacePrompt(w: Workspace): string {
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
+    weekCommitments: w.shareWriting && w.commitments ? Object.fromEntries(Object.entries(w.commitments).sort().slice(-3).map(([week, text]) => [week, text.slice(0, 500)])) : undefined,
     // An attached 관찰일기 already holds these days.
     diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,

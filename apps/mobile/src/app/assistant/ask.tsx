@@ -157,6 +157,8 @@ import { accessPlanning, accessWorkoutPair, accessWorkouts, accessSteps, program
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
+import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
+import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
@@ -705,6 +707,7 @@ function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
   if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
+  if (isWritingKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
   }
@@ -2279,6 +2282,18 @@ export default function AskAssistant() {
             staleCount += 1;
             continue;
           }
+        } else if (action.operation && isWritingOperation(action.operation)) {
+          const undo = account && !autoChat
+            ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
+          if (!undo) {
+            staleCount += 1;
+            continue;
+          }
+          if (undo === 'permanent') {
+            allUndoable = false;
+            hadPermanentDelete = true;
+          } else undoSteps.push(undo);
+          appliedCount += 1;
         } else if (action.operation) {
           const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
             run: runRef.current, tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
@@ -4199,6 +4214,9 @@ export default function AskAssistant() {
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
       insights: visibleInsights,
+      resolution: resolutionSelection.get(),
+      commitments: Object.fromEntries(Object.entries(getMistakeStore().reviews).flatMap(([week, review]) => review.weeklyCommitment ? [[week, review.weeklyCommitment]] : [])),
+      newId: uuid,
       diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
       mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
       shareWriting,
