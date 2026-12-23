@@ -640,17 +640,18 @@ export default function Today() {
     setView(next);
   }, [setView, clearSelection]);
 
-  // The drawer's 매트릭스 opens this tab on the matrix (`view`); `at` differs on every tap. Applied while rendering (as
-  // 예정 does with its links), then cleared.
-  const params = useLocalSearchParams<{ view?: string; at?: string; overview?: string }>();
+  // The drawer's 매트릭스 opens this tab on the matrix (`view`), AI 하루 계획 on the day it planned (`day`);
+  // `at` differs on every tap. Applied while rendering (as 예정 does with its links), then cleared.
+  const params = useLocalSearchParams<{ view?: string; at?: string; overview?: string; day?: string }>();
   const [appliedLink, setAppliedLink] = useState('');
   if (params.at && params.at !== appliedLink) {
     setAppliedLink(params.at);
     if (params.overview === '1') setOverview(true);
     if (params.view && isTodayView(params.view)) switchView(params.view);
+    if (params.day && /^\d{4}-\d{2}-\d{2}$/.test(params.day) && params.day !== dayIso) showDay(Temporal.PlainDate.from(params.day));
   }
   useEffect(() => {
-    if (params.at && params.at === appliedLink) router.setParams({ view: undefined, overview: undefined, at: undefined });
+    if (params.at && params.at === appliedLink) router.setParams({ view: undefined, overview: undefined, day: undefined, at: undefined });
   }, [params.at, appliedLink]);
 
   const handleTodayKey = useCallback((event: HardwareKeyEvent): boolean => {

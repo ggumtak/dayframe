@@ -49,10 +49,10 @@ registerAccountStoreReset(() => {
 
 /**
  * 큰 일 쪼개기 for one task: asks as soon as it mounts, shows the steps to tick and rename, and adds the
- * chosen ones as subtasks. Used by AiBreakdownSheet and the /assistant/breakdown screen.
+ * chosen ones as subtasks (`onDone(true)`). Used by AiBreakdownSheet and the /assistant/breakdown screen.
  */
 export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }: {
-  task: Task; onDone: () => void; maxHeight?: number; inSheet?: boolean; channelKey?: string;
+  task: Task; onDone: (added?: boolean) => void; maxHeight?: number; inSheet?: boolean; channelKey?: string;
 }) {
   const { colors } = useTheme();
   const taskActions = useTaskActions();
@@ -180,7 +180,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       cachedBreakdownDrafts.delete(channelKey);
       request.reset();
     }
-    onDone();
+    onDone(true);
   };
 
   const activeError = state.status === 'error'

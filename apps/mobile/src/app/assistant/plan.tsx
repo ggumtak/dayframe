@@ -1,8 +1,9 @@
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, Chip, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
+import { Button, Chip, EmptyState, Icon, Loading, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
 import { useTasks } from '@/data/tasks';
 import { type AiResult, runAi } from '@/features/ai/client';
@@ -258,7 +259,7 @@ export default function Plan() {
     });
     cachedPlanContext = null;
     request.reset();
-    safeBack();
+    router.dismissTo({ pathname: '/', params: { day: date.toString(), at: String(Date.now()) } });
   };
 
   const postponeLeftOut = () => {
