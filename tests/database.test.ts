@@ -583,6 +583,104 @@ test("meditation habit credit is atomic, scoped and survives deletion and change
   await assert.rejects(settle(0), { code: "42501" });
 });
 
+test("meditation settlement only ever adds one, and every other row and column stays as it was", async () => {
+  const day = "2025-12-10";
+  const make = async (user: string, cadence = "daily", target = 3, start = day) => {
+    await as("authenticated", user);
+    const id = crypto.randomUUID();
+    await db.query("insert into habits(id,name,cadence,target_count,timezone,start_date) values ($1,'M',$2,$3,'UTC',$4)", [id, cadence, target, start]);
+    return id;
+  };
+  const sit = async (habit: string | null, status = "completed", at = day) => {
+    const id = "4d454400-0000-8000-" + crypto.randomUUID().slice(19);
+    await db.query("insert into focus_sessions(id,habit_id,started_at,ended_at,status) values ($1,$2,$3::timestamptz,$3::timestamptz + interval '10 minutes',$4)",
+      [id, habit, at + " 08:00Z", status]);
+    return id;
+  };
+  // Everything the function can reach, for both owners, exactly as stored.
+  const everything = async () => {
+    await db.exec("reset role");
+    const rows: Record<string, string> = {};
+    for (const table of ["habits", "habit_logs", "focus_sessions", "tasks", "task_completions", "users", "dayframe_account_records"]) {
+      for (const { row } of (await db.query<{ row: string }>(`select to_jsonb(t)::text as row from ${table} t`)).rows) rows[table + row] = row;
+    }
+    return rows;
+  };
+  const settle = async (user: string, session: string, habit: string, options: { observed?: number; created?: string | null; ok?: boolean; date?: string } = {}) => {
+    const before = await everything();
+    await as("authenticated", user);
+    let result: string;
+    try {
+      result = (await db.query<{ result: string }>("select settle_meditation_habit($1,$2,$3,0,'UTC',$4,$5,$6) as result",
+        [session, habit, options.date ?? day, options.observed ?? 0, options.created ?? null, options.ok ?? true])).rows[0].result;
+    } catch (error) { result = (error as { code: string }).code; }
+    const after = await everything();
+    const gone = Object.keys(before).filter(k => !(k in after)).map(k => JSON.parse(before[k]));
+    const added = Object.keys(after).filter(k => !(k in before)).map(k => JSON.parse(after[k]));
+    await as("authenticated", user);
+    if (result !== "applied") assert.deepEqual([gone, added], [[], []], result);
+    else if (!added.length) assert.deepEqual(gone, []); // A replay.
+    else {
+      assert.equal(added.length, 1);
+      const { count, created_at, ...row } = added[0];
+      assert.deepEqual(row, { user_id: user, habit_id: habit, log_date: day, status: "completed" });
+      if (!gone.length) assert.equal(count, 1);
+      else assert.deepEqual(gone, [{ ...row, created_at, count: count - 1 }]);
+    }
+    return result;
+  };
+  const log = async (habit: string, status: string, count: number) => (await db.query<{ created: string }>(
+    "insert into habit_logs(habit_id,log_date,status,count) values ($1,$2,$3,$4) returning created_at::text as created", [habit, day, status, count])).rows[0].created;
+
+  const other = await make(bob);
+  await log(other, "completed", 2);
+  const theirs = await sit(other);
+  const mine = await make(alice);
+  // Unseen manual counts, another owner's session or habit, a running or unlinked session: nothing moves.
+  assert.equal(await settle(alice, theirs, other), "review");
+  assert.equal(await settle(alice, theirs, mine), "review");
+  assert.equal(await settle(alice, await sit(mine), other), "review");
+  assert.equal(await settle(alice, await sit(null), mine), "review");
+  assert.equal(await settle(alice, await sit(mine, "cancelled"), mine), "review");
+  assert.equal(await settle(alice, await sit(mine), mine, { ok: false }), "skipped");
+  const created = await log(mine, "completed", 1);
+  assert.equal(await settle(alice, await sit(mine), mine), "review");
+  const seen = await sit(mine);
+  assert.equal(await settle(alice, seen, mine, { observed: 1, created }), "applied");
+  assert.equal(await settle(alice, seen, mine, { observed: 2, created }), "applied");
+  // The owner lowers it by hand afterwards. A late session never restores or overwrites that.
+  await as("authenticated", alice);
+  await db.query("update habit_logs set count=1 where habit_id=$1", [mine]);
+  assert.equal(await settle(alice, await sit(mine), mine, { observed: 2, created }), "review");
+  for (const [status, count] of [["skipped", 0], ["frozen", 0], ["completed", 3], ["completed", 9]] as const) {
+    await db.query("update habit_logs set status=$2,count=$3 where habit_id=$1", [mine, status, count]);
+    assert.equal(await settle(alice, await sit(mine), mine, { observed: 1, created }), "skipped", status + count);
+  }
+  // Weekly habits take one per day. Archived and not yet started habits take none.
+  const weekly = await make(alice, "weekly", 5);
+  assert.equal(await settle(alice, await sit(weekly), weekly), "applied");
+  assert.equal(await settle(alice, await sit(weekly), weekly), "skipped");
+  const old = await make(alice);
+  await db.query("update habits set archived_at=now() where id=$1", [old]);
+  assert.equal(await settle(alice, await sit(old), old), "skipped");
+  const later = await make(alice, "daily", 1, "2025-12-11");
+  assert.equal(await settle(alice, await sit(later), later), "skipped");
+  // The existing habit_logs trigger still rules: a refused date rolls back the outcome with the log.
+  const future = await make(alice), ahead = await sit(future, "completed", "2090-01-01");
+  assert.equal(await settle(alice, ahead, future, { date: "2090-01-01" }), "23514");
+  await db.exec("reset role");
+  assert.equal(await count(`meditation_habit_outcomes where session_id='${ahead}'`), 0);
+
+  // The migration and its documented rollback leave every existing row byte for byte the same.
+  const sql = await readFile(new URL("../supabase/migrations/20261223010000_meditation_habit_outcomes.sql", import.meta.url), "utf8");
+  const before = await everything();
+  await db.exec(sql.split("-- Rollback")[1].split("\n").slice(1).map(line => line.replace(/^-- /, "")).join("\n"));
+  assert.deepEqual((await db.query("select to_regclass('meditation_habit_outcomes') as t, to_regproc('settle_meditation_habit') as f")).rows, [{ t: null, f: null }]);
+  assert.deepEqual(await everything(), before);
+  await db.exec(sql);
+  assert.deepEqual(await everything(), before);
+});
+
 test("step log insert preserves other writers and xmin blocks undo even after same-value manual upsert", async () => {
   await as("authenticated", alice);
   const id = crypto.randomUUID();
