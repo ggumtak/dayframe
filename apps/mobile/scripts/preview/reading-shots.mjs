@@ -1,9 +1,12 @@
 // Local-only fixtures. Use the real v1 validators and a fresh account per shot.
 import { Temporal } from '@js-temporal/polyfill';
+import { ebookKey, editEbook } from '../../../../packages/shared/ebook.ts';
 import { readingKey } from '../../../../packages/shared/reading.ts';
 import { editReadingBook, editReadingPlan, newReadingBook } from '../../../../packages/shared/readingEdits.ts';
 import { TIME_ZONE, USER_ID } from './fixtures.mjs';
-import { rpc, releases } from './record-preview.mjs';
+import { largeText, rpc, releases } from './record-preview.mjs';
+// The app's own words, so a rewording never leaves this script behind.
+import * as c from '../../src/features/reading/copy.ts';
 
 const now = Temporal.Now.plainDateISO(TIME_ZONE);
 const viewport = { width: 360, height: 760 };
@@ -28,7 +31,7 @@ const init = rpc + '\n' + releases + '\n' + `(() => {
 })();`;
 
 const checkStrip = { measure: async page => {
-  const strip = await page.getByLabel('오늘 독서 기록하기', { exact: true }).boundingBox();
+  const strip = await page.getByLabel(c.todayOpen, { exact: true }).boundingBox();
   const task = await page.getByText('팀 스탠드업').first().boundingBox();
   if (!strip || strip.height < 44 || strip.height > 48 || !task || task.y < strip.y + strip.height - 1
     || task.y + task.height > viewport.height) throw Error('Reading strip displaced the first task');
@@ -57,6 +60,17 @@ function data(mode, date = now) {
     put(large);
     return storage;
   }
+  const reader = value => {
+    storage['local/ebook-v1/' + USER_ID + '/' + ebookKey(uid(1))] = saved(editEbook(undefined, uid(1), uid(60), value));
+  };
+  if (mode.startsWith('ebook')) {
+    const b = add(1, '여름의 작은 도서관', mode === 'ebook-unknown' ? null : 100, 10);
+    put(mode === 'ebook-saved' ? editReadingBook(b, stamp(today, 42), { mark: { day: today, through: 20 } }) : b);
+    if (mode !== 'ebook-new') {
+      reader({ total: 200, format: 'ebook', ...(mode === 'ebook-saved' && { mark: { day: today, page: 40, total: 200, through: 20 } }) });
+    }
+    return storage;
+  }
   if (mode === 'unknown') {
     put(add(1, '별자리 정원', null));
     return storage;
@@ -77,46 +91,84 @@ function data(mode, date = now) {
   return storage;
 }
 
-function shot(name, mode, path, steps) {
+function shot(name, mode, path, steps, view = {}) {
   const date = mode === 'new' ? now.with({ day: 25 }) : mode === 'behind' ? now.with({ day: 19 }) : now;
   const shift = date.since(now).days * 86400000;
   const clock = shift ? 'const baseDate = Date.now.bind(Date); Date.now = () => baseDate() + ' + shift + ';' : '';
-  return { name: 'reading-' + name, storage: data(mode, date), path, steps, viewport, deviceScaleFactor: 1, initScript: init + '\n' + clock };
+  return { name: 'reading-' + name, storage: data(mode, date), path, steps,
+    viewport: { ...viewport, width: view.width ?? viewport.width }, deviceScaleFactor: 1,
+    initScript: init + '\n' + clock + (view.large ? '\n' + largeText : '') };
 }
 
+// The first label in the page also matches a button behind the sheet. Take the one on top.
+const last = label => ({ measure: page => page.getByLabel(label, { exact: true }).last().click({ timeout: 3000 }) });
+const log = tap(c.log);
+const book = '여름의 작은 도서관';
+const todayLog = [c.recordLabel(book, now.toString()), now.toString() + ' · ' + c.logDelta(12, 127)];
+// Every way label and box title must be fully visible at any width and text size.
+const fits = { measure: async page => {
+  const clipped = await page.evaluate(() => [...document.querySelectorAll('[role=radio], [role=radio] *, input')].filter(el => {
+    const box = el.getBoundingClientRect();
+    return box.left < 0 || box.right > innerWidth || (el.tagName !== 'INPUT' && el.scrollWidth > el.clientWidth + 1);
+  }).map(el => el.textContent || el.getAttribute('aria-label')));
+  if (clipped.length) throw Error('Clipped: ' + clipped.join(', '));
+} };
+// At normal text size a button label stays on one line.
+const oneLine = { measure: async page => {
+  const wrapped = await page.evaluate(() => [...document.querySelectorAll('[role=button] [dir], [role=radio] [dir]')]
+    .filter(el => el.offsetParent && el.textContent && el.getBoundingClientRect().height > 30).map(el => el.textContent));
+  if (wrapped.length) throw Error('Wrapped: ' + wrapped.join(', '));
+} };
+const sizes = [320, 360].flatMap(width => [false, true].map(large => ({ width, large })));
+
 export default [
-  shot('growth', 'active', '/growth', [text('계획'), text('수채화 그리기')]),
-  shot('on-track', 'active', '/reading', [text('좋은 흐름이에요')]),
-  shot('behind', 'behind', '/reading', [text('계획 조정')]),
-  shot('empty', 'empty', '/reading', [text('읽을 책을 골라 보세요')]),
-  shot('unknown', 'unknown', '/reading', [text('전체 쪽수 미정')]),
-  shot('today', 'active', '/', [text('12/30쪽'), checkStrip]),
-  shot('progress', 'active', '/', [tap('오늘 독서 기록하기'), text('오늘 분량 완료')]),
-  shot('logged', 'active', '/', [tap('오늘 독서 기록하기'), tap('오늘 분량 완료'), text('30/30쪽')]),
-  shot('today-link', 'active', '/', [tap('오늘 독서 기록하기'), text('독서 계획 열기'), { snap: 'sheet' }, tap('독서 계획 열기'), text('오늘 읽을 분량')]),
-  shot('finish-early', 'active', '/', [tap('오늘 독서 기록하기'), tap('완독으로 기록'), text('아직 마지막 쪽이 아니에요. 완독으로 기록할까요?'),
-    { snap: 'ask' }, { click: { text: '취소' } }, text('오늘 분량 완료'), tap('완독으로 기록'),
-    tap('완독으로 기록'), text('『여름의 작은 도서관』 마지막 장까지 다 읽었어요.')]),
-  shot('keyboard-done', 'active', '/', [tap('오늘 독서 기록하기'), fill('읽은 쪽', '130'), { press: 'Enter' }, text('15/30쪽')]),
-  shot('new-goal', 'new', '/reading', [tap('독서 목표 정하기'), fill('한 달에 읽을 책', '4'), text('이번 달 1권 · 다음 달부터 4권')]),
-  shot('setup', 'new', '/reading', [tap('독서 목표 정하기'), fill('한 달에 읽을 책', '4'), tap('이번 달 1권 · 다음 달부터 4권'),
-    text('0 / 1권'), tap('책 추가'), fill('책 제목', '하늘 정원'), fill('전체 쪽수', '200'),
-    { measure: page => page.getByLabel('책 추가', { exact: true }).last().click({ timeout: 3000 }) },
-    text('0/200쪽'), tap('읽은 쪽 기록'), { click: { text: '퍼센트' } }, fill('읽은 비율', '15'),
-    text('책갈피 30쪽'), tap('저장'), text('30/200쪽')]),
-  shot('book', 'empty', '/reading', [tap('책 추가'), fill('책 제목', '나무와 산책하는 시간')]),
-  shot('editions', 'empty', '/reading', [tap('책 추가'), fill('책 제목', '가을의 우체국'), tap('책 찾기'),
-    { click: { text: '테스트 작가' } }, text('가을의 우체국 · 310쪽'), text('가을의 우체국 · 280쪽')]),
-  shot('history', 'active', '/reading', [tap('기록 전체 보기'), text(now.toString() + ' · 12쪽 읽음 · 127쪽까지')]),
-  shot('corrected', 'active', '/reading', [tap('기록 전체 보기'),
-    tap('여름의 작은 도서관 ' + now.month + '월 ' + now.day + '일 기록 수정, ' + now.toString() + ' · 12쪽 읽음 · 127쪽까지'),
-    fill('읽은 쪽', '121'), tap('저장'), text('6/30쪽')]),
-  shot('reorder', 'active', '/reading', [tap('순서 바꾸기'), tap('오늘도 맑은 바다 위로'), text('순서 저장')]),
-  shot('finish', 'unknown', '/reading', [tap('읽은 쪽 기록'), tap('완독으로 기록'), text('이번 달 목표를 채웠어요')]),
-  shot('conflict', 'conflict', '/reading', [{ click: { text: '두 기록 확인' } }, text('이 기록 사용')]),
-  shot('resolved', 'conflict', '/reading', [{ click: { text: '두 기록 확인' } }, { click: { text: '123쪽' } },
-    tap('이 기록 사용'), text('8/30쪽'), { rejectText: '두 기록 확인' }]),
-  shot('protected', 'protected', '/reading', [text('독서 기록을 보호하고 있어요')]),
-  shot('oversized', 'oversized', '/reading', [tap('다시 시도'), text('이 버전에서 열기에는 기록이 너무 커요. 원본은 그대로 보관하고 있어요.')]),
-  shot('journal-error', 'broken', '/growth', [text('연습 기록을 열 수 없어요.'), tap('독서 계획 열기'), text('오늘 읽을 분량')]),
+  shot('growth', 'active', '/growth', [text(c.plans), text('수채화 그리기')]),
+  shot('on-track', 'active', '/reading', [text(c.status.onTrack)]),
+  shot('behind', 'behind', '/reading', [text(c.replan), oneLine]),
+  shot('empty', 'empty', '/reading', [text(c.status.chooseBook)]),
+  shot('unknown', 'unknown', '/reading', [text(c.unknownPages)]),
+  shot('today', 'active', '/', [text(c.amountShort(12, 30)), checkStrip]),
+  shot('progress', 'active', '/', [tap(c.todayOpen), text(c.todayComplete(145))]),
+  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), text(c.amountShort(30, 30))]),
+  shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.todayPages)]),
+  shot('finish-early', 'active', '/', [tap(c.todayOpen), tap(c.finish), text(c.finishCheck),
+    { snap: 'ask' }, { click: { text: c.cancel } }, text(c.todayComplete(145)), tap(c.finish), tap(c.finish), text(c.finishToast(book))]),
+  shot('keyboard-done', 'active', '/', [tap(c.todayOpen), fill(c.inputPage, '130'), { press: 'Enter' }, text(c.amountShort(15, 30))]),
+  shot('new-goal', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), text(c.goalChoice(1, 4))]),
+  shot('setup', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), tap(c.goalChoice(1, 4)),
+    text(c.quota(0, 1)), tap(c.addBook), fill(c.bookTitle, '하늘 정원'), fill(c.total, '200'), last(c.addBook),
+    text(c.amount(0, 200)), log, tap(c.ways.percent), fill(c.inputPercent, '15'),
+    text(c.converted(30)), tap(c.save), text(c.amount(30, 200))]),
+  shot('book', 'empty', '/reading', [tap(c.addBook), fill(c.bookTitle, '나무와 산책하는 시간')]),
+  shot('editions', 'empty', '/reading', [tap(c.addBook), fill(c.bookTitle, '가을의 우체국'), tap(c.findBook),
+    { click: { text: '테스트 작가' } }, text(c.bookLine('가을의 우체국', 310)), text(c.bookLine('가을의 우체국', 280))]),
+  shot('history', 'active', '/reading', [tap(c.allHistory), text(todayLog[1])]),
+  shot('corrected', 'active', '/reading', [tap(c.allHistory), tap(todayLog.join(', ')),
+    fill(c.inputPage, '121'), tap(c.save), text(c.amount(6, 30))]),
+  shot('ebook-first', 'ebook-new', '/reading', [log, { snap: 'before' }, tap(c.ways.ebook), text(c.ebookSetup), { snap: 'switched' },
+    fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'), text(c.ebookConverted(20)), { snap: 'typed' }, tap(c.save),
+    text(c.amount(20, 100)), log, text(c.amount(20, 100) + ' · ' + c.ebookAt(40, 200)), text(c.todayCompleteEbook(80))]),
+  shot('ebook-over', 'ebook-saved', '/reading', [log, fill(c.ebookInput, '240'), text(c.ebookOver(200))]),
+  shot('ebook-resized', 'ebook-saved', '/reading', [log, fill(c.ebookTotalShort, '400'), text(c.ebookConverted(10)), { snap: 'typed' },
+    fill(c.ebookInput, '120'), tap(c.save), text(c.amount(30, 100))]),
+  shot('ebook-paper', 'ebook-saved', '/reading', [log, tap(c.ways.through), fill(c.inputPage, '30'), tap(c.save), text(c.amount(30, 100))]),
+  shot('ebook-unknown', 'ebook-unknown', '/reading', [log, tap(c.ways.ebook), text(c.ebookUnknown), { snap: 'asked' }, tap(c.fillTotal), text(c.ebookTotalHelp)]),
+  shot('ebook-edit', 'ebook-saved', '/reading', [tap(c.manageBook(book)), tap(c.editBook), { snap: 'saved' }, fill(c.ebookTotal, '0'), tap(c.save), text(c.ebookTotalError)]),
+  ...sizes.flatMap(size => {
+    const name = size.width + (size.large ? '-large' : '');
+    return [
+      shot('ways-' + name, 'ebook-new', '/reading', [log, text(c.wayTitle), fits, { snap: 'paper' }, tap(c.ways.more), fits, { snap: 'more' },
+        tap(c.ways.percent), fits, { snap: 'percent' }, tap(c.ways.ebook), fits], size),
+      shot('ways-ebook-' + name, 'ebook-saved', '/reading', [log, text(c.ebookConverted(20)), fits, ...(size.large ? [] : [oneLine])], size),
+      shot('form-' + name, 'ebook-saved', '/reading', [tap(c.manageBook(book)), tap(c.editBook), fits], size),
+    ];
+  }),
+  shot('reorder', 'active', '/reading', [tap(c.reorder), tap(c.up('오늘도 맑은 바다')), text(c.reorderDone)]),
+  shot('finish', 'unknown', '/reading', [log, tap(c.finish), text(c.status.complete)]),
+  shot('conflict', 'conflict', '/reading', [{ click: { text: c.review } }, text(c.keep)]),
+  shot('resolved', 'conflict', '/reading', [{ click: { text: c.review } }, { click: { text: c.marks(123) } },
+    tap(c.keep), text(c.amount(8, 30)), { rejectText: c.review }]),
+  shot('protected', 'protected', '/reading', [text(c.protectedTitle)]),
+  shot('oversized', 'oversized', '/reading', [tap(c.retry), text(c.tooLarge)]),
+  shot('journal-error', 'broken', '/growth', [text('연습 기록을 열 수 없어요.'), tap(c.open), text(c.todayPages)]),
 ];
