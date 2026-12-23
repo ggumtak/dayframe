@@ -1,6 +1,6 @@
-import { SECTION_OPTIONS } from '../diary/sections';
-import { TAB_LABELS } from '../settings/tabBar';
-import type { RecordKind } from './find';
+import { SECTION_OPTIONS } from '../diary/sections.ts';
+import { TAB_LABELS } from '../settings/tabBar.ts';
+import type { RecordKind } from './find.ts';
 
 export const title = '모든 기록 검색';
 /** On the task search, which looks through 할 일 only. */

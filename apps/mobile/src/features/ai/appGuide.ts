@@ -4,6 +4,7 @@ import { SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../s
 import { SECTION_LABELS } from '../diary/sections.ts';
 import * as reading from '../reading/copy.ts';
 import * as noteCopy from '../notes/copy.ts';
+import * as recordsCopy from '../records/copy.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
@@ -49,6 +50,7 @@ const other: GuideEntry[] = [
   { id: 'reading', title: reading.title, icon: 'book-open', location: reading.guideLocation, description: reading.guideDescription, search: reading.guideSearch, route: '/reading' },
   { id: 'settings', title: '설정', icon: 'settings', location: '서랍 · 오른쪽 위 톱니바퀴', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
   { id: 'search', title: '검색', icon: 'search', location: '왼쪽 위 서랍 · 목록 · 예정', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
+  { id: 'recordsSearch', title: recordsCopy.title, icon: 'search', location: '기록 → 모아보기 → ' + recordsCopy.title, description: recordsCopy.about, route: '/records-search' },
   { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
   { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: SKIN_KEYWORDS.join(' '), route: '/habits?section=skin' },
   { id: 'routines', title: '루틴', icon: 'play', location: '습관', description: '습관을 정해 둔 순서로 실행해요.', route: '/routines' },
@@ -124,9 +126,9 @@ export function guideMatches(guide: readonly GuideEntry[], query: string): Guide
  */
 export function screensForSearch(guide: readonly GuideEntry[], query: string, found: boolean): GuideEntry[] {
   const q = query.toLowerCase().replace(/\s/g, '');
-  // #목록, @태그 and "-" words filter tasks.
+  // The page itself and its own row for the records are there already. #목록, @태그 and "-" words filter tasks.
   if (q.length < 2 || /(^|\s)-?[#@]/.test(query)) return [];
-  const others = guideMatches(guide, query).filter(entry => entry.id !== 'search');
+  const others = guideMatches(guide, query).filter(entry => entry.id !== 'search' && entry.id !== 'recordsSearch');
   return found ? others.filter(entry => entry.title.toLowerCase().replace(/\s/g, '').startsWith(q)).slice(0, 2) : others.slice(0, 5);
 }
 

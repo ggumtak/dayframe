@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { DEFAULT_TAB_BAR } from '../settings/tabBar.ts';
-import { appGuide, screensForSearch } from './appGuide.ts';
+import { appGuide, guideMatches, screensForSearch } from './appGuide.ts';
 
 const guide = appGuide(DEFAULT_TAB_BAR, true);
 const found = (query: string, tasks: boolean) => screensForSearch(guide, query, tasks).map((entry) => entry.title);
@@ -25,4 +25,9 @@ test('with no task found it offers what 화면 찾기 finds', () => {
 
 test('a filter, one letter or the search page itself is no screen', () => {
   for (const query of ['#설정', '@집 설정', '-#설정', '설', '', '  ', '검색']) assert.deepEqual(found(query, true), [], query);
+});
+
+test('화면 찾기 leads to the search over all records, and the task search does not repeat its own row for it', () => {
+  assert.equal(guideMatches(guide, '모든 기록 검색')[0]?.route, '/records-search');
+  assert.ok(!found('모든 기록', false).includes('모든 기록 검색'));
 });
