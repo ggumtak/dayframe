@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-n
 import { Card, EmptyState, Header, Icon, IconButton, Loading, safeBack, Screen, Segmented, Txt } from '@/components/ui';
 import { requireHabitHistory, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
-import { type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
+import { DAY_STATE_LABEL, type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { habitPriority } from '@/features/habits/priority';
 import { taskA11yLabel } from '@/features/tasks/priority';
@@ -24,7 +24,6 @@ import { type Colors, radius, space, useTheme } from '@/theme';
 
 type Mode = 'week' | 'month';
 const NO_LOGS: HabitLog[] = [];
-const stateLabel: Record<DayState, string> = { met: '달성', partial: '일부 달성', skipped: '건너뜀', frozen: '쉬어감', empty: '기록 없음' };
 
 /** Builds a month grid padded to whole weeks respecting `startOfWeek`. */
 function overviewMonthCells(month: Temporal.PlainYearMonth, startOfWeek: StartOfWeek): (PlainDate | null)[] {
@@ -108,7 +107,7 @@ const WeekRow = memo(function WeekRow({ habit, logs, days, todayKey, onToggle }:
               accessibilityState={{ selected: state === 'met', disabled: outside }}
               accessibilityLabel={outside
                 ? `${date.month}월 ${date.day}일`
-                : `${habit.name} ${date.month}월 ${date.day}일 ${stateLabel[state]}, ${state === 'met' ? '기록 지우기' : '기록하기'}`}
+                : `${habit.name} ${date.month}월 ${date.day}일 ${DAY_STATE_LABEL[state]}, ${state === 'met' ? '기록 지우기' : '기록하기'}`}
               onPress={() => onToggle(habit, date, log, state)}
               style={({ pressed }) => [
                 styles.weekCell,

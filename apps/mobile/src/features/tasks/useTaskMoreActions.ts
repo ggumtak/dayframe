@@ -64,6 +64,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
       list.push({
         key: 'mit', icon: 'star', label: isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정', active: isMit, stays: true,
         run: () => {
+          const undo = dailyFocus.undoOf('mitIds', [task.id]);
           const result = dailyFocus.toggleMit(task.id);
           if (result.full) {
             haptic.warning();
@@ -73,18 +74,19 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
           haptic.tap();
           showToast(isMit ? '오늘의 핵심에서 해제했습니다.' : '오늘의 핵심으로 고정했습니다.', {
             actionLabel: '실행 취소',
-            onAction: () => dailyFocus.toggleMit(task.id),
+            onAction: undo,
           });
         },
       });
       list.push({
         key: 'evening', icon: 'moon', label: isEvening ? '오늘 저녁 해제' : '오늘 저녁으로', active: isEvening, stays: true,
         run: () => {
+          const undo = dailyFocus.undoOf('eveningIds', [task.id]);
           dailyFocus.toggleEvening(task.id);
           haptic.tap();
           showToast(isEvening ? '오늘 저녁에서 해제했습니다.' : '오늘 저녁으로 옮겼습니다.', {
             actionLabel: '실행 취소',
-            onAction: () => dailyFocus.toggleEvening(task.id),
+            onAction: undo,
           });
         },
       });

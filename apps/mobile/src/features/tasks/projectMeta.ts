@@ -1,4 +1,5 @@
 import type { IconName } from '@/components/ui';
+import { takeBackFields, takeBackIn } from '@/features/ai/takeBack';
 import { createLocalStore } from '@/lib/localStore';
 
 import { LIST_COLORS, LIST_ICONS } from './listColors';
@@ -36,6 +37,8 @@ export const resolvedListChecks = async (id: string) => (await store.getWhenRead
 
 export const listChecks = (id?: string | null) => !!id && store.get()[id]?.checkOnlyDefault === true;
 
+export const getProjectMeta = (id: string): ProjectMeta | undefined => store.get()[id];
+
 export function setProjectMeta(projectId: string, meta: ProjectMeta): void {
   store.set((prev) => ({ ...prev, [projectId]: meta }));
 }
@@ -47,6 +50,13 @@ export function patchProjectMeta(projectId: string, patch: Partial<ProjectMeta>)
     return { ...prev, [projectId]: { ...base, ...patch } };
   });
 }
+
+/** 실행 취소 of a change from `before` to `after`. False when something newer stays. */
+export const undoProjectMeta = (id: string, before: ProjectMeta | undefined, after: ProjectMeta) => takeBackIn(store, (all) => {
+  const { value, whole } = takeBackFields(all[id], before, after);
+  const { [id]: _, ...rest } = all;
+  return { value: value ? { ...rest, [id]: value } : rest, whole };
+});
 
 export function deleteProjectMeta(projectId: string): void {
   store.set((prev) => {

@@ -1,5 +1,6 @@
 import { type CaptureOutcome, captureTask, checkpointCapture, drainCaptures, repairCheck, repairNotice, retryable } from './capture';
 import { MutationAbortedError } from '@/lib/apiErrors';
+import { repeatedOccurrence } from '@/features/tasks/dismissedCompletionsModel';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -381,10 +382,12 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
 
     const openById = new Map(tasks.map((task) => [task.id, task]));
     const seen = new Set<string>();
+    const met = new Set<string>();
     let doneCount = 0;
     for (const completion of completions) {
       const open = openById.get(completion.task.id);
       const repeats = !!completion.task.recurrence_rule;
+      if (repeats && repeatedOccurrence(met, completion)) continue;
       if (repeats ? !open || sameInstant(open.due_at, completion.occurrence_due_at) : !!open) continue;
       if (!repeats && seen.has(completion.task.id)) continue;
       seen.add(completion.task.id);

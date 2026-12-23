@@ -10,11 +10,11 @@ import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
-import { Button, Header, Icon, IconButton, Loading, Screen, Txt } from '@/components/ui';
+import { Button, Header, Icon, IconButton, type IconName, Loading, Screen, Txt } from '@/components/ui';
 import { useKeyHandler } from '@/features/keyboard/manager';
 import { useAddShortcut } from '@/features/keyboard/useAddShortcut';
 import { matchesCombo } from '@/features/keyboard/normalize';
-import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
+import { SYNC_OFFLINE, SYNC_RETRY, useRecordSyncStatus } from '@/features/sync/useRecordSync';
 import { uuid } from '@/lib/ids';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -136,6 +136,9 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   // With nothing to save yet, the key puts the cursor where the text goes.
   useAddShortcut(!rows || editing ? undefined : text.trim() ? save : () => input.current?.focus(), { typing: 'any' });
 
+  const note = editing?.alternatives?.length ? '저장하면 지금 편집 중인 제목만 남아요.'
+    : owner.startsWith('self-check-') ? '이 기기에만 저장'
+      : syncStatus === SYNC_OFFLINE || syncStatus === SYNC_RETRY ? syncStatus : '';
   const completed = rows?.filter(row => row.done).length ?? 0;
   const editingId = editing?.id;
   // Kept between keystrokes: drawing hundreds of rows for every letter makes typing lag.
@@ -178,13 +181,10 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
               {editing ? <IconButton name="x" label="수정 취소" onPress={cancelEdit} /> : null}
               <Button label={editing ? '저장' : '추가'} disabled={!text.trim()} onPress={save} style={styles.add} />
             </View>
-            <View style={styles.note}>
+            {note ? <View style={styles.note}>
               <Icon name={editing?.alternatives?.length ? 'info' : 'cloud'} size={15} color={colors.textMuted} />
-              <Txt variant="small" tone="muted" style={styles.flex}>
-                {editing?.alternatives?.length ? '저장하면 지금 편집 중인 제목만 남아요.'
-                  : owner.startsWith('self-check-') ? '이 기기에만 저장' : '같은 계정과 동기화 · ' + syncStatus}
-              </Txt>
-            </View>
+              <Txt variant="small" tone="muted" style={styles.flex}>{note}</Txt>
+            </View> : null}
             {rows.length > 0 && (
               <View style={styles.summary}>
                 <Txt variant="smallStrong" tone="muted">소망 {rows.length}개</Txt>
@@ -227,12 +227,11 @@ function WishRow({ item, editing, onToggle, onEdit, onDelete, linked }: {
       <Checkbox checked={item.done} size={22} label={item.title + (item.done ? ' 완료 해제' : ' 완료')}
         canPress={() => !pressBlocked()} onPress={onToggle} />
       <View style={styles.flex}>
-        <Pressable accessibilityRole="button" accessibilityLabel={item.title + ' 수정'}
+        <Pressable accessibilityRole="button" accessibilityLabel={item.title + ' 제목 수정'}
           onPress={() => { if (!pressBlocked()) onEdit(item.title); }}
           style={({ pressed }) => [styles.title, pressed && styles.pressed]}>
           <Txt textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word"
             style={[styles.wish, item.done && styles.done]} tone={item.done ? 'muted' : 'default'}>{item.title}</Txt>
-          <Icon name="edit-2" color={colors.textMuted} size={16} />
         </Pressable>
         {item.alternatives?.map(title => (
           <Pressable key={title} accessibilityRole="button" onPress={() => { if (!pressBlocked()) onEdit(title); }}
@@ -241,14 +240,28 @@ function WishRow({ item, editing, onToggle, onEdit, onDelete, linked }: {
             <Txt variant="small">{title}</Txt>
           </Pressable>
         ))}
+        <View style={styles.actions}>
+          <WishAction icon="edit-2" label="수정" wish={item.title} color={colors.textMuted}
+            onPress={() => { if (!pressBlocked()) onEdit(item.title); }} />
+          <WishAction icon="trending-up" label="성장에서 연습하기" wish={item.title} color={linked ? colors.accentText : colors.textMuted}
+            onPress={() => {
+              if (!pressBlocked()) router.navigate({ pathname: '/growth', params: { wish: item.id, at: String(Date.now()) } });
+            }} />
+        </View>
       </View>
-      <IconButton name="trending-up" size={18} color={linked ? colors.accentText : colors.textMuted} label={item.title + ' 성장으로 이어가기'}
-        onPress={() => {
-          if (!pressBlocked()) router.navigate({ pathname: '/growth', params: { wish: item.id, at: String(Date.now()) } });
-        }} />
       <IconButton name="trash-2" size={18} color={colors.textMuted} label={item.title + ' 삭제'}
         onPress={() => { if (!pressBlocked()) onDelete(); }} />
     </View>
+  );
+}
+
+function WishAction({ icon, label, wish, color, onPress }: { icon: IconName; label: string; wish: string; color: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={wish + ' ' + label} onPress={onPress}
+      style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+      <Icon name={icon} size={14} color={color} />
+      <Txt variant="smallStrong" style={{ color }}>{label}</Txt>
+    </Pressable>
   );
 }
 
@@ -263,7 +276,9 @@ const styles = StyleSheet.create({
   list: { paddingBottom: space.xl },
   row: { marginBottom: space.sm, flexDirection: 'row', alignItems: 'center', paddingLeft: space.md, paddingRight: space.xs, gap: space.sm, borderRadius: radius.card },
   alternative: { paddingBottom: space.md, minHeight: 44 },
-  title: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.lg, minHeight: 56 },
+  title: { flexDirection: 'row', alignItems: 'center', paddingTop: space.md, minHeight: 44 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
+  action: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44 },
   wish: {
     flex: 1,
     ...Platform.select({ web: { wordBreak: 'keep-all', overflowWrap: 'anywhere' } }),

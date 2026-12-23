@@ -30,7 +30,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     pendingRestore = () => state.pending, clearPendingRestore = () => { state.pending = null; }, mergeSnapshots = none;
   export const recordDisk = { getAllKeys: () => Object.keys(state.stored ?? {}), multiGet: () => Object.entries(state.stored ?? {}), getStrict: () => null, setItem: (k,v) => state.device[k] = v },
     restoreRecord = (_,k,prev,v) => state.device[k] = v, restorePreference = restoreRecord,
-    preferenceKeys = [], recordKeys = [], diaryKey = 'diary', rewriteKey = 'rewrite';
+    preferenceKeys = [], recordKeys = [], diaryKey = 'diary', rewriteKey = 'rewrite',
+    mistakeMemoKey = 'mistake memo', weeklyMemoKey = 'weekly memo', feedbackDomain = 'feedback';
   export const backupApi = () => ({ me: () => null, habits: () => state.live.habits, projects: empty, sections: empty,
     tasks: empty, taskTags: empty, tags: empty, completionsSince: empty, focusSessions: empty, habitLogs: empty,
     insert: (table, rows) => state.sent[table] = rows });
@@ -47,7 +48,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
     drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; return { saved: true }; };
-  export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], recordStorage = { getItem: key => state.scoped?.[key] ?? null },
+  export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], recordStorage = { getItem: key => state.scoped?.[key] ?? null,
+    getWhole: async key => { if (state.torn === key) throw Error('damaged'); return state.stored?.[key] ?? null; } },
     ownerKeys = new Set(['dayframe-active-resolution-v1', 'dayframe-schedule-feedback-v1', 'dayframe-task-apps-v1', 'dayframe-task-pomodoro-v1']);
 `);
 
@@ -152,6 +154,13 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
       Object.assign(state, { unwritten: false, ...lost });
       const result = await exportBackup(owner);
       assert.deepEqual([result.incompleteNotes, result.partial], [true, true]);
+    }
+    // Nor the rest of the writing, broken or with a part missing.
+    Object.assign(state, { diaryLost: false, badDays: [] });
+    assert.equal((await exportBackup(owner)).incompleteNotes, false);
+    for (const lost of [{ stored: { 'dayframe-insights-v1': '[{"id":' } }, { stored: {}, torn: 'weekly memo' }]) {
+      Object.assign(state, lost);
+      assert.equal((await exportBackup(owner)).incompleteNotes, true);
     }
   } finally { hooks.deregister(); }
 });

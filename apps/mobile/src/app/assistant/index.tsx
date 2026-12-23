@@ -131,12 +131,14 @@ const ToolRow = memo(function ToolRow({
   name,
   tag,
   running,
+  needsKey,
   onPress,
 }: {
   icon: IconName;
   name: string;
   tag: string;
   running: boolean;
+  needsKey: boolean;
   onPress: () => void;
 }) {
   const { colors } = useTheme();
@@ -144,7 +146,7 @@ const ToolRow = memo(function ToolRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={name}
-      accessibilityHint={running ? '진행 중' : tag}
+      accessibilityHint={running ? '진행 중' : needsKey ? tag + ', 키 필요' : tag}
       onPress={onPress}
       style={({ pressed }) => [styles.tool, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
       <View style={styles.roomTitleLine}>
@@ -160,6 +162,12 @@ const ToolRow = memo(function ToolRow({
       ) : (
         <Txt variant="small" tone="muted">{tag}</Txt>
       )}
+      {needsKey ? (
+        <View style={styles.runningBadge}>
+          <Icon name="key" size={13} color={colors.textMuted} />
+          <Txt variant="small" tone="muted">키 필요</Txt>
+        </View>
+      ) : null}
     </Pressable>
   );
 });
@@ -412,7 +420,8 @@ export default function AssistantHub() {
             name={tool.name}
             tag={tool.tag}
             running={toolStatusByChannel[tool.channel]}
-            onPress={() => router.push(tool.route as never)}
+            needsKey={ready && !hasKey}
+            onPress={() => router.push((ready && !hasKey ? AI_ROUTES.key : tool.route) as never)}
           />
         ))}
       </View>

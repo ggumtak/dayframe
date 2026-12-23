@@ -178,23 +178,26 @@ export function applyOptimisticHabitLog(
 
 /** Optimistically nudges habit streak and current-period count using logical today (`dayStartHour`-aware). */
 export function applyOptimisticHabitStats(
-  stats: HabitStats | undefined,
+  stats: (HabitStats & { longest_before?: number }) | undefined,
   habit: Habit,
   before: HabitLog[],
   after: HabitLog[],
   date: string,
   logicalTodayDate: string,
-): HabitStats | undefined {
+): (HabitStats & { longest_before?: number }) | undefined {
   if (!stats) return stats;
   const current = periodStart(habit, date) === periodStart(habit, logicalTodayDate);
   if (!current) return stats;
   const was = periodProgress(habit, before, date) >= habit.target_count;
   const now = periodProgress(habit, after, date) >= habit.target_count;
   const streak = Math.max(0, stats.current_streak + (now === was ? 0 : now ? 1 : -1));
+  // The record before today's check raised it, so clearing the check takes it back; the server's figures carry none.
+  const longest = stats.longest_before ?? stats.longest_streak;
   return {
     ...stats,
     current_streak: streak,
-    longest_streak: Math.max(stats.longest_streak, streak),
+    longest_streak: Math.max(longest, streak),
+    ...(streak > longest || stats.longest_before !== undefined ? { longest_before: longest } : {}),
     current_period_count: periodProgress(habit, after, date),
   };
 }

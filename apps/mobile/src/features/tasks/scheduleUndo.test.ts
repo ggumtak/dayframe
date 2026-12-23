@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { nextOccurrence, occurrenceFloor, movedOccurrenceSlot } from '../../../../../supabase/functions/api/schedule.ts';
 import { applyOptimisticTaskPatch } from '../../data/optimistic.ts';
 import type { Task, TaskPatch } from '../../lib/shared.ts';
-import { postponeTarget, restoredSchedule, scheduleUndo, timeChangeScope } from './scheduleUndo.ts';
+import { postponeTarget, restoredSchedule, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo.ts';
 
 const oneOff = {
   due_at: '2026-11-30T00:00:00Z', all_day: true, recurrence_rule: null, recurrence_mode: 'schedule' as const,
@@ -65,6 +65,29 @@ test('undoing a change of the series keeps the weekday of a repeat whose occurre
   // On its own slot, or without a repeat, one patch does it.
   assert.equal(restoredSchedule({ ...moved, occurrence_at: null }).length, 1);
   assert.equal(restoredSchedule(oneOff).length, 1);
+});
+
+test('a new time for a whole series keeps its day when the current occurrence had been moved', () => {
+  // Every Monday 10:00, this week's put off to Tuesday.
+  const moved = {
+    ...weekly, id: 't', timezone: 'Asia/Seoul', recurrence_rule: 'FREQ=WEEKLY', recurrence_anchor_at: '2026-11-02T01:00:00Z',
+    due_at: '2026-12-01T01:00:00Z', occurrence_at: '2026-11-30T01:00:00Z',
+  } as Task;
+  const apply = (task: Task, patch: TaskPatch) => applyOptimisticTaskPatch(task, patch, movedOccurrenceSlot);
+  const after = (task: Task) => nextOccurrence(task.recurrence_rule!, task.timezone, task.recurrence_anchor_at!,
+    occurrenceFloor(task, Temporal.Instant.from('2026-12-01T02:00:00Z')), task.all_day, task.recurrence_local_time);
+  const retimed = seriesPatches(moved, { due_at: '2026-12-01T05:00:00Z', all_day: false, recurrence_local_time: '14:00:00' }).reduce(apply, moved);
+  assert.equal(retimed.due_at, '2026-12-01T05:00:00Z');
+  assert.equal(after(retimed), '2026-12-07T05:00:00Z');
+  const allDay = seriesPatches(moved, { due_at: '2026-11-30T15:00:00Z', all_day: true, recurrence_local_time: null }).reduce(apply, moved);
+  assert.deepEqual([allDay.due_at, allDay.all_day], ['2026-11-30T15:00:00Z', true]);
+  assert.equal(after(allDay), '2026-12-06T15:00:00Z');
+  // A new day, a new rule, an occurrence on its own day and a one-off stay one patch.
+  const time = { due_at: '2026-12-01T05:00:00Z', all_day: false };
+  assert.equal(seriesPatches(moved, { ...time, due_at: '2026-12-02T05:00:00Z' }).length, 1);
+  assert.equal(seriesPatches(moved, { ...time, recurrence_rule: 'FREQ=DAILY' }).length, 1);
+  assert.equal(seriesPatches({ ...moved, occurrence_at: null }, time).length, 1);
+  assert.equal(seriesPatches({ ...moved, recurrence_rule: null }, time).length, 1);
 });
 
 test('a task gone from the open list still gets a full patch', () => {

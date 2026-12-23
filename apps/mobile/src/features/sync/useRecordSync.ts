@@ -29,6 +29,8 @@ function setStatus(value: string) {
 }
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const getStatus = () => status;
+/** The two states in which records are not going out. Everything else needs no word. */
+export const SYNC_OFFLINE = '연결되면 동기화', SYNC_RETRY = '동기화 대기 · 자동 재시도';
 export const useRecordSyncStatus = () => useSyncExternalStore(subscribe, getStatus, getStatus);
 
 export function useRecordSync(id?: string) {
@@ -46,7 +48,7 @@ export function useRecordSync(id?: string) {
       clearTimeout(delay);
       delay = undefined;
       if (controller.signal.aborted || AppState.currentState === 'background') return;
-      if (!onlineManager.isOnline()) { setStatus('연결되면 동기화'); return; }
+      if (!onlineManager.isOnline()) { setStatus(SYNC_OFFLINE); return; }
       if (running) { again = true; return; }
       running = true;
       widgetRefreshNeeded = false;
@@ -71,7 +73,7 @@ export function useRecordSync(id?: string) {
           if (widgetRefreshNeeded) void redrawWidgets().catch(() => {});
         }
       } catch {
-        if (!controller.signal.aborted) setStatus('동기화 대기 · 자동 재시도');
+        if (!controller.signal.aborted) setStatus(SYNC_RETRY);
       } finally { running = false; }
     };
     const edit = onRecordEdit(slow => {

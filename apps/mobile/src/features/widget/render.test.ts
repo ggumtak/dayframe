@@ -148,6 +148,17 @@ function server() {
 }
 const openIds = () => snapshot().tasks.map((task: Task) => task.id);
 
+test('a repeat checked off, undone and checked off again is one finished task on the widget', async () => {
+  const phone = server();
+  const repeat = { ...row('r'), recurrence_rule: 'FREQ=DAILY' };
+  const now = Date.now();
+  state.api.openTasks = async () => [{ ...repeat, due_at: new Date(now + 86_400_000).toISOString() }];
+  state.api.completionsSince = async () => [now, now - 1000].map(at => (
+    { task: repeat, completed_at: new Date(at).toISOString(), occurrence_due_at: repeat.due_at }));
+  await phone.finish(click('REFRESH'));
+  assert.equal(snapshot().doneToday.count, 1);
+});
+
 test('a list the server sent before a tap never brings the finished task back', async () => {
   const phone = server();
   const refresh = click('REFRESH');

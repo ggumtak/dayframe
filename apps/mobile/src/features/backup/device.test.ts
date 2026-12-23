@@ -26,7 +26,7 @@ test('only reviewed record and preference keys are transferable, even from old f
   ]);
   const excluded = [
     'dayframe-auth', 'dayframe-auth-code-verifier', 'dayframe-future-credentials', 'dayframe-backup-folder',
-    'dayframe-notification-permission-asked', 'dayframe-notification-actions', 'dayframe-widget', 'dayframe-query-cache',
+    'dayframe-notification-permission-asked', 'dayframe-notification-actions', 'dayframe-widget', 'dayframe-query-cache', 'dayframe-last-backup/account-a',
     'dayframe-routine-active-meta-v1', 'dayframe-pending-deletes-v1', 'dayframe-account', 'dayframe-focus-rest-v1',
     'dayframe-routine-apps-v1', 'account-sync/local/account-b/' + diaryKey, 'record-parts/' + diaryKey + '/0',
     'local/bucket-v2/account-b', 'dayframe-bucket-v1',

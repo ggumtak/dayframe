@@ -9,6 +9,7 @@ import {
   parseDailyFocus,
   pruneMitState,
   replaceMitIds,
+  restoreDailyMarks,
   toggleEvening as toggleEveningState,
   toggleMit as toggleMitState,
 } from './mit';
@@ -37,6 +38,12 @@ export function toggleMitTask(logicalDate: string, taskId: string): { full?: boo
 
 export function toggleEveningTask(logicalDate: string, taskId: string): void {
   store.set((prev) => toggleEveningState(prev, logicalDate, taskId));
+}
+
+/** Call before changing `ids` in one of the day's lists: returns the undo that puts just those back as they are now. */
+export function dailyMarksUndo(logicalDate: string, list: 'mitIds' | 'eveningIds', ids: readonly string[]): () => void {
+  const before = getDailyFocus(logicalDate)[list];
+  return () => store.set((prev) => restoreDailyMarks(prev, logicalDate, list, ids, before));
 }
 
 export function pruneDailyFocus(logicalDate: string, validIds: ReadonlySet<string> | readonly string[]): void {
@@ -74,6 +81,8 @@ export interface DailyFocusHandle {
   isEvening: (taskId: string) => boolean;
   toggleMit: (taskId: string) => { full?: boolean };
   toggleEvening: (taskId: string) => void;
+  /** See `dailyMarksUndo`. */
+  undoOf: (list: 'mitIds' | 'eveningIds', ids: readonly string[]) => () => void;
 }
 
 export function useDailyFocus(logicalDate: string): DailyFocusHandle {
@@ -86,6 +95,7 @@ export function useDailyFocus(logicalDate: string): DailyFocusHandle {
   const isEvening = useCallback((taskId: string) => eveningSet.has(taskId), [eveningSet]);
   const toggleMit = useCallback((taskId: string) => toggleMitTask(logicalDate, taskId), [logicalDate]);
   const toggleEvening = useCallback((taskId: string) => toggleEveningTask(logicalDate, taskId), [logicalDate]);
+  const undoOf = useCallback<DailyFocusHandle['undoOf']>((list, ids) => dailyMarksUndo(logicalDate, list, ids), [logicalDate]);
 
   return useMemo(
     () => ({
@@ -95,7 +105,8 @@ export function useDailyFocus(logicalDate: string): DailyFocusHandle {
       isEvening,
       toggleMit,
       toggleEvening,
+      undoOf,
     }),
-    [active.mitIds, active.eveningIds, isMit, isEvening, toggleMit, toggleEvening],
+    [active.mitIds, active.eveningIds, isMit, isEvening, toggleMit, toggleEvening, undoOf],
   );
 }

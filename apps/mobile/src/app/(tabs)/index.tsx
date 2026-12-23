@@ -5,14 +5,14 @@ import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, type ScrollViewInstance, Share, StyleSheet, View,
+  KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInLeft, SlideInRight } from 'react-native-reanimated';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
-import { Button, EmptyState, Icon, Loading, Row, Screen, SectionCard, Sheet } from '@/components/ui';
+import { Button, EmptyState, Loading, Screen, SectionCard, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
@@ -49,7 +49,8 @@ import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { PlanningEntry, PlanningEveningEntry } from '@/features/planning/PlanningEntry';
+import { planningUntimed } from '@/features/planning/copy';
+import { EveningPlanEntry, PlanningEntry, PlanningEveningEntry } from '@/features/planning/PlanningEntry';
 import { ScheduleFeedbackCard } from '@/features/planning/ScheduleFeedbackCard';
 import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
@@ -73,11 +74,13 @@ import { DateStrip, DaySwipe } from '@/features/today/DateStrip';
 import { habitRemaining } from '@/features/habits/remaining';
 import { DayPanel } from '@/features/today/DayPanel';
 import { DayOverview } from '@/features/today/DayOverview';
+import { useFocusStatus } from '@/features/focus/runtime';
+import { taskRun } from '@/features/taskRun/store';
 import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
-  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView, VIEW_LABELS,
+  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
 } from '@/features/today/TodayMenu';
 import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { listCue } from '@/features/today/listCue';
@@ -162,7 +165,6 @@ export default function Today() {
   const [timeTab, setTimeTab] = useState<TodayTimeSlot>('all');
   const [overview, setOverview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [viewPickerOpen, setViewPickerOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
   const selection = useTaskSelection();
@@ -239,7 +241,14 @@ export default function Today() {
   const [dayKindManageOpen, setDayKindManageOpen] = useState(false);
   const done = useDoneOn(dayIso);
   const run = useRoutineRun();
+  const { isActive: focusing, activeTarget } = useFocusStatus();
+  const taskSteps = taskRun.useValue();
+  const workingId = !isToday ? undefined : focusing ? (activeTarget?.kind === 'task' ? activeTarget.id : undefined)
+    : taskSteps?.date === todayIso ? taskSteps.steps[taskSteps.index]?.id : undefined;
+  const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
   const now = useMinute() * 60_000;
+  const clockHour = new Date(now).getHours();
+  const inEvening = clockHour >= 18 || clockHour < prefs.dayStartHour;
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const [expandedPast, setExpandedPast] = useState('');
@@ -413,6 +422,10 @@ export default function Today() {
     listHabits.length ? pendingHabits.map(habit => habitGroupMap.get(habit.id) ?? 'anytime') : [],
   ), [overdue.length, due, eveningSet, resolveLinkedBucket, listHabits.length, pendingHabits, habitGroupMap]);
 
+  // What 전체 counts beyond the three slots: past tasks, and tasks and habits without a time.
+  const untimed = timeCounts.all - timeCounts.morning - timeCounts.afternoon - timeCounts.evening - overdue.length;
+  const outsideSlots = [overdue.length ? '지난 일 ' + overdue.length : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
+
   const slotDue = useMemo(
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
     [due, timeTab, eveningSet, resolveLinkedBucket],
@@ -459,11 +472,12 @@ export default function Today() {
   const nextTask = useMemo(() => isToday ? nextTasks(focusDue, {
     now, chain, evening: eveningSet, mitIds: effectiveMitIds, manualOrder: manual ? savedOrder : null, dayStartHour,
   })[0] ?? null : null, [isToday, focusDue, now, chain, eveningSet, effectiveMitIds, manual, savedOrder, dayStartHour]);
-  // While a routine runs it is the thing to do now, so no row is marked.
-  const nowTask = run.active ? null : nextTask;
-  const badge = useMemo(() => todayBadge(nowTask, now,
+  // While a routine runs it is the thing to do now, so no row is marked. A task in 집중 or the step of a task run is 지금
+  // itself, and nothing else is 다음.
+  const nowTask = run.active ? null : workId ? byId.get(workId) ?? null : nextTask;
+  const badge = useMemo(() => workId ? nowTask && { id: nowTask.id, label: '지금' as const } : todayBadge(nowTask, now,
     !!nowTask && (effectiveMitIds.includes(nowTask.id) || chain.get(nowTask.id) === 'ready')),
-    [nowTask, now, effectiveMitIds, chain]);
+    [workId, nowTask, now, effectiveMitIds, chain]);
 
   // Change presentation only. Cursor, AI screen context, drag and multi-select all use the same visible order.
   const defaultSchedule = !phone && isToday && !grouped && sort === 'schedule';
@@ -496,12 +510,12 @@ export default function Today() {
     const entries = arrangeTodayEntries(dayList, selecting ? NO_HABITS : listHabits, arrangement.manualIds, arrangement.links);
     return sort === 'priority' ? priorityEntries(entries, habitMeta, arrangement) : entries;
   }, [grouped, dayList, selecting, listHabits, arrangement, sort, habitMeta]);
-  const cue = useMemo(() => isToday && !grouped ? listCue(dayEntries, {
+  const cue = useMemo(() => isToday && !grouped && !workId ? listCue(dayEntries, {
     preferred, manual, run, now, dayStartHour, chain, evening: eveningSet, statuses: habitStatus,
     groups: habitGroupMap, meta: habitMeta, dates: habitDates, details: habitDetails, startOfWeek: prefs.startOfWeek,
-  }) : null, [dayStartHour, isToday, grouped, dayEntries, preferred, manual, run, now, chain,
+  }) : null, [dayStartHour, isToday, grouped, workId, dayEntries, preferred, manual, run, now, chain,
     eveningSet, habitStatus, habitGroupMap, habitMeta, habitDates, habitDetails, prefs.startOfWeek]);
-  const leadBadge = cue?.kind === 'task' ? cue : null;
+  const leadBadge = cue?.kind === 'task' ? cue : workId ? preferred : null;
 
   // Filter after arranging and choosing the cue so a hidden row keeps its place and its badge.
   const { mitList, displayGroups, eveningTasks, todayList, todayEntries } = useMemo(() => {
@@ -733,7 +747,7 @@ export default function Today() {
     return false;
   }, [views, mainView, switchView, openPlanning, openMenu, overdue.length, moveOverdue, refresh, stepDay, cursor.focusedId, isToday, showDay, date]);
 
-  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !viewPickerOpen && !listSheets.scheduling && !listSheets.menu;
+  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
 
   useTaskShortcuts(cursor, {
     enabled: todayShortcutsEnabled && mainView === 'list',
@@ -828,7 +842,7 @@ export default function Today() {
             onToggle={(selecting && overdueOpen) || (!slotOverdue.length && !condensed) ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
         )}>
-        {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today"
+        {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={workId ? preferred : null}
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
       </SectionCard>
     ) : (
@@ -877,7 +891,7 @@ export default function Today() {
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
-      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen && !viewPickerOpen} />
+      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen} />
   );
 
   const unavailable = isError && !tasks.length;
@@ -977,6 +991,13 @@ export default function Today() {
               </SectionCard>
             ) : null}
             {habitsPosition === 'bottom' && !selecting ? <TodayHabits dated={!isToday} habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
+            {slotTitle && outsideSlots && !selecting ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={outsideSlots + ', 전체 보기'} onPress={() => { haptic.tap(); selectTimeTab('all'); }}
+                style={({ pressed }) => [styles.unslotted, { opacity: pressed ? 0.6 : 1 }]}>
+                <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>{outsideSlots}</Txt>
+                <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
+              </Pressable>
+            ) : null}
             <PlanningEveningEntry today={isToday && !selecting} />
           </>}
           {!selecting && dayOffset <= 0 ? (
@@ -1014,7 +1035,7 @@ export default function Today() {
             overdue={!compactPast ? undefined : mainView === 'list' ? { count: pastCount, onPress: togglePast }
               : { count: overdue.length, onPress: () => openPlanning('overdue'), opensSheet: true }}
             onOverview={selecting || isLoading || unavailable ? undefined : () => { haptic.tap(); setOverview(true); }}
-            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} onChooseView={phone ? () => { haptic.tap(); setViewPickerOpen(true); } : undefined}
+            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} narrow={phone}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
           {mainView === 'list' ? (
@@ -1031,7 +1052,10 @@ export default function Today() {
       )} />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
-          <Aside off={selecting}><PlanningEntry today={isToday} focused={isFocused} /></Aside>
+          <Aside off={selecting}>
+            <PlanningEntry today={isToday} focused={isFocused} />
+            {isToday && inEvening ? <EveningPlanEntry /> : null}
+          </Aside>
           {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={visibleFocus} byId={byId} /></Aside> : null}
           {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
@@ -1041,7 +1065,7 @@ export default function Today() {
                   <EisenhowerView
                     roots={roots} subtaskProgress={subtaskProgress} refreshing={refreshing} onRefresh={refresh}
                     selection={selection}
-                    keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen && !viewPickerOpen} />
+                    keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen} />
                 )}
               </Suspense>
             </>
@@ -1056,17 +1080,6 @@ export default function Today() {
         ) : null}
       </View>
 
-      <Sheet visible={viewPickerOpen} title="할 일 보기" onClose={() => setViewPickerOpen(false)}>
-        {viewPickerOpen ? views.map((key) => (
-          <Row key={key} icon={VIEW_LABELS[key].icon} label={VIEW_LABELS[key].label + ' 보기'}
-            radioChecked={key === mainView}
-            trailing={key === mainView ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-            onPress={() => {
-              setViewPickerOpen(false);
-              if (key !== mainView) switchView(key);
-            }} />
-        )) : null}
-      </Sheet>
       <Sheet visible={overview} title="하루 한눈에" onClose={() => setOverview(false)}>
         {overview ? (
           <DayPanel day={day} offset={dayOffset} done={doneTopLevel.length} remaining={allVisibleToday.length}
@@ -1143,5 +1156,6 @@ const styles = StyleSheet.create({
   phoneCards: { gap: 6 },
   phoneListCard: { marginHorizontal: space.sm, paddingBottom: 6 },
   aside: { opacity: 0.4 },
+  unslotted: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, paddingHorizontal: space.lg },
   overdueAbove: { marginBottom: CARD_GAP },
 });
