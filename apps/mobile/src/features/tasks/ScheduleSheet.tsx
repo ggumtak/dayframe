@@ -24,7 +24,7 @@ import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
-import { parseTimeInput, timeInputText } from './timeInput';
+import { parseTypedTime, timeInputText } from './timeInput';
 import { localTimeString, type RescheduleOptions, schedulePatch } from './useTaskFlow';
 
 const PLACEHOLDER = '⁣';
@@ -413,7 +413,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     onClose();
   };
 
-  const typedMinutes = timeText === null ? null : parseTimeInput(timeText);
+  const typedMinutes = timeText === null ? null : parseTypedTime(timeText, minutes, timeFormat);
 
   const back = useCallback(() => {
     if (timeText !== null && typedMinutes !== null) {

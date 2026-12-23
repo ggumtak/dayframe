@@ -43,7 +43,7 @@ import { useStartChoices } from '@/features/tasks/StartAfter';
 import type { TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
-import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { parseTypedTime, timeInputText } from '@/features/tasks/timeInput';
 import {
   describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, Temporal,
@@ -912,7 +912,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
   };
 
-  const parsedCustomTime = customTimeOpen ? parseTimeInput(customTimeText) : null;
+  const parsedCustomTime = customTimeOpen ? parseTypedTime(customTimeText, draftMinutes, personalPrefs.timeFormat) : null;
   const applyCustomTime = () => {
     if (parsedCustomTime === null) {
       haptic.warning();
