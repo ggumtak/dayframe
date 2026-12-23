@@ -636,6 +636,7 @@ export default function Today() {
   });
   const openAssistant = () => router.push(AI_ROUTES.hub);
   const openSettings = () => router.push('/settings');
+  const openSearch = () => router.push('/search');
   const [settingsHidden, setSettingsHidden] = useState(false);
   const openMenu = useCallback(() => {
     haptic.tap();
@@ -973,7 +974,7 @@ export default function Today() {
           {/* Swiping the app bar steps ±1 day; swiping the week strip steps ±1 week. Rows below keep their own swipes. */}
           <DaySwipe onStep={stepDay}>
             <TodayHeader
-              date={day} isToday={isToday} dayLabel={dayLabel} onMore={openMenu} onAi={openAssistant}
+              date={day} isToday={isToday} dayLabel={dayLabel} onMore={openMenu} onAi={openAssistant} onSearch={openSearch}
               routineLauncher={launcher} onSettings={openSettings} onSettingsHidden={setSettingsHidden} moreActive={selecting || sort !== 'schedule' || grouping !== 'none' || mainView !== 'list'}
               dayKind={dayKind} onToggleDayKind={toggleDayKind}
               onDayKindLongPress={() => setDayKindsOpen(true)} onPickDate={openDatePicker} onToday={() => showDay(date)} />
@@ -1086,7 +1087,7 @@ export default function Today() {
         onResetManualOrder={sort === 'manual' ? resetManualOrder : undefined}
         habitsPosition={prefs.todayHabitsPosition} onHabitsPosition={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
         hasHabits={hasHabits}
-        onSearch={() => router.push('/search')}
+        onSearch={openSearch}
         onPlan={() => openPlanning()}
         deferChoices={isToday && remaining > 0
           ? tomorrowChoices(allVisibleToday, slotDue, mainView === 'list' ? slotTitle : undefined)
