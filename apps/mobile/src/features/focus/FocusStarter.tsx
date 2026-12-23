@@ -19,7 +19,11 @@ import { radius, space, useTheme } from '@/theme';
 import { useFocusStatus } from './runtime';
 import { focusSuggestions } from './suggestions';
 
-export function FocusStarter({ tasks, habits }: { tasks: Task[]; habits: Habit[] }) {
+export function FocusStarter({ tasks, habits, onLink }: {
+  tasks: Task[]; habits: Habit[];
+  /** Puts it on the timer above without starting anything. */
+  onLink: (kind: 'task' | 'habit', id: string) => void;
+}) {
   const { colors } = useTheme();
   const { day, start } = useFocusStatus();
   const { dayStartHour, startOfWeek } = usePersonalPrefs();
@@ -53,14 +57,22 @@ export function FocusStarter({ tasks, habits }: { tasks: Task[]; habits: Habit[]
           <Chip label="다른 추천" icon="refresh-cw" onPress={() => setChosen(suggestions[(index + 1) % suggestions.length].id)} />
         ) : null}
       </View>
-      <View style={styles.row}>
-        <View style={styles.item} accessibilityLiveRegion="polite">
-          <View style={styles.kind}>
-            <Icon name={item.kind === 'habit' ? 'repeat' : 'check-square'} size={13} color={colors.textMuted} />
-            <Txt variant="meta" tone="muted">{item.label}</Txt>
-          </View>
-          <Txt variant="bodyStrong" numberOfLines={2}>{item.title}</Txt>
+      <View style={styles.item} accessibilityLiveRegion="polite">
+        <View style={styles.kind}>
+          <Icon name={item.kind === 'habit' ? 'repeat' : 'check-square'} size={13} color={colors.textMuted} />
+          <Txt variant="meta" tone="muted">{item.label}</Txt>
         </View>
+        <Txt variant="bodyStrong" numberOfLines={2}>{item.title}</Txt>
+      </View>
+      <View style={styles.row}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${item.title}, 타이머에 연결`}
+          onPress={() => onLink(item.kind, item.id)}
+          style={({ pressed }) => [styles.action, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
+          <Icon name="link" size={14} color={colors.textMuted} />
+          <Txt variant="smallStrong">타이머에 연결</Txt>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${item.title}, ${item.minutes}분 집중 시작`}
@@ -77,8 +89,8 @@ export function FocusStarter({ tasks, habits }: { tasks: Task[]; habits: Habit[]
 const styles = StyleSheet.create({
   card: { alignSelf: 'stretch', gap: space.sm, paddingVertical: space.md },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.xs },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
-  item: { flex: 1, minWidth: 110, gap: space.xs },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap' },
+  item: { gap: space.xs },
   kind: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   action: {
     flexDirection: 'row', alignItems: 'center', gap: space.xs, borderWidth: 1, borderRadius: radius.pill,

@@ -1314,7 +1314,12 @@ export default function Focus() {
           ?? (!activeTarget && sessions?.[0]?.status === 'completed' ? sessions[0].id : undefined)} />
 
         {isFocused && sessions && habits && !running && !onBreak && !activeTarget && !showDone && !selectingRecords ? (
-          <FocusStarter tasks={tasks} habits={habits} />
+          <FocusStarter tasks={tasks} habits={habits} onLink={(kind, id) => {
+            const task = kind === 'task' ? byId.get(id) : undefined;
+            const habit = kind === 'habit' ? habits.find(item => item.id === id) : undefined;
+            if (task) selectPickerItem({ key: 'task:' + id, kind: 'task', task });
+            else if (habit) selectPickerItem({ key: 'habit:' + id, kind: 'habit', habit });
+          }} />
         ) : null}
 
         </>}
