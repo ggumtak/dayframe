@@ -9,7 +9,9 @@ import { useWritingInput } from '@/features/diary/useWritingInput';
 import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
+import { showCopied } from '@/lib/copiedToast';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 
@@ -239,7 +241,7 @@ export function InsightView({
       : selectedItems.map((item) => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
     const doneMessage = count === 1 ? '복사했어요.' : `${count}개 복사했어요.`;
     void Clipboard.setStringAsync(text)
-      .then(() => showToast(doneMessage))
+      .then(() => showCopied(doneMessage))
       .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
     exitSelecting();
   };
@@ -275,7 +277,10 @@ export function InsightView({
     keepDraft();
     composer.replaceText('');
     setCanSave(false);
-    showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
+    const message = `${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`;
+    // A search or the other kind's filter leaves the new note out of the list below.
+    if ((filter && filter !== kind) || !searchInsights([item], query).length) showToast(message, { why: 'unseen' });
+    else sayDone(message);
   };
   // Nothing to save yet: the key puts the cursor where the text goes.
   useAddShortcut(canSave ? save : () => composerInput.current?.focus(), { typing: composerInput });
@@ -489,7 +494,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
 
   const handleSave = (patch?: Partial<Pick<Insight, 'pinned' | 'kind'>>) => {
     if (item && saveInsightText(item, draftRef.current, patch)) {
-      showToast('작성한 글을 깨달음에 따로 저장했어요.');
+      showToast('작성한 글을 깨달음에 따로 저장했어요.', { why: 'unseen' });
     }
     onClose();
   };
@@ -529,7 +534,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                 icon="copy" label="복사"
                 onPress={() => {
                   const textToCopy = draftRef.current.trim() || item.text;
-                  void Clipboard.setStringAsync(textToCopy).then(() => showToast('복사했어요.')).catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
+                  void Clipboard.setStringAsync(textToCopy).then(() => showCopied('복사했어요.')).catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
                 }} />
               <Chip
                 icon="trash-2" label="삭제" tone="danger"

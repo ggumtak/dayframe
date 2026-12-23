@@ -126,6 +126,16 @@ export function clearDiaryOtherTexts(map: DiaryMap, date: string, index?: number
   };
 }
 
+/** Undoes a dismissal: the dismissed copies come back, next to whatever the day holds by now. */
+export function restoreDiaryOtherTexts(map: DiaryMap, before: DiaryEntry, texts: readonly string[]): DiaryMap {
+  // A day that held only copies left the map with the last of them.
+  const entry = map[before.date] ?? { ...before, content: '', otherTexts: [] };
+  const kept = entry.otherTexts ?? [];
+  // Copies in their old order first, then any that arrived since.
+  const old = (before.otherTexts ?? []).filter((text) => kept.includes(text) || texts.includes(text));
+  return { ...map, [before.date]: { ...entry, otherTexts: [...new Set([...old, ...kept])] } };
+}
+
 /** All non-empty entries sorted newest date first. */
 export function sortedDiaryEntries(map: DiaryMap): DiaryEntry[] {
   return Object.values(map)

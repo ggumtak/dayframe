@@ -17,6 +17,7 @@ import {
   recordHabitSet,
   resetGroupProgressInState,
   resetHabitProgressInState,
+  restoreGroupProgressInState,
   rotationItemKey,
 } from './pomodoroProgressModel.ts';
 import type { PomodoroRotationGroup } from './rotationsModel.ts';
@@ -146,4 +147,24 @@ test('normalizePomodoroProgress drops stale dates and malformed entries, and res
   const cleared = resetGroupProgressInState(parsedSameDay, date, group.id, ['h-en', 'h-jp']);
   assert.equal(cleared.groups[group.id], undefined);
   assert.equal(cleared.habits['h-en'], undefined);
+});
+
+test('undoing a reset restores the group and its habits, but not over sets recorded since', () => {
+  const date = '2026-12-05';
+  let before = recordGroupSlot(EMPTY_POMODORO_PROGRESS, { date, groupId: group.id, itemKey: 'h-en', totalSlots: 6, totalByItem: { 'h-en': 3, 'h-jp': 3 } });
+  before = recordHabitSet(before, { date, habitId: 'h-en', totalSets: 3 });
+  before = recordHabitSet(before, { date, habitId: 'h-en', totalSets: 3 });
+  before = recordHabitSet(before, { date, habitId: 'other', totalSets: 2 });
+  const linked = ['h-en', 'h-jp'];
+  const reset = resetGroupProgressInState(before, date, group.id, linked);
+  assert.deepEqual(restoreGroupProgressInState(reset, before, group.id, linked), before);
+
+  const since = recordHabitSet(reset, { date, habitId: 'h-en', totalSets: 3 });
+  const restored = restoreGroupProgressInState(since, before, group.id, linked);
+  assert.equal(restored.habits['h-en']?.completedSets, 1);
+  assert.deepEqual(restored.groups, before.groups);
+
+  // Undone after the day changed: yesterday's sets do not belong to today.
+  const tomorrow = { date: '2026-12-06', groups: {}, habits: {} };
+  assert.equal(restoreGroupProgressInState(tomorrow, before, group.id, linked), tomorrow);
 });

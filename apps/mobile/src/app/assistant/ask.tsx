@@ -3,11 +3,12 @@ import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
 import { breakIdeas } from '@/features/breakIdeas/store';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
+import { copySources, kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
 import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
 import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
 import { stepCopy } from '@/features/habitSteps/copy';
 import { activeStepHabit, viewSteps } from '@/features/habitSteps/state';
+import { showCopied } from '@/lib/copiedToast';
 import { uuid } from '@/lib/ids';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
@@ -282,6 +283,7 @@ import {
 import { COMPLETION_LABELS } from '@/features/settings/prefs';
 import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
+import { say, sayDone } from '@/lib/say';
 import {
   type Habit,
   type HabitLog,
@@ -1888,7 +1890,7 @@ export default function AskAssistant() {
     if (autoResetCheckedRef.current || paramRoomId) return;
     autoResetCheckedRef.current = true;
     if (checkAndApplyAutoReset()) {
-      showToast('자동 초기화 주기가 지나 새 대화를 시작했습니다.');
+      showToast('자동 초기화 주기가 지나 새 대화를 시작했습니다.', { why: 'background' });
     }
   }, [isFocused, paramRoomId]);
 
@@ -2081,7 +2083,7 @@ export default function AskAssistant() {
           });
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
-          showToast(programAi.saved);
+          showToast(programAi.saved, { why: 'unseen' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast(programAi.stale, { tone: 'error' });
@@ -2091,7 +2093,7 @@ export default function AskAssistant() {
       const writing = ordered.find(a => a.kind === 'set_workout_memo' || a.kind === 'set_workout_tip')?.operation;
       if (writing?.kind === 'set_workout_memo' || writing?.kind === 'set_workout_tip') {
         if (!account || ordered.length !== 1 || claimedAccountId() !== account.id) {
-          showToast('운동 메모나 팁 하나만 선택해 주세요.');
+          showToast('운동 메모나 팁 하나만 선택해 주세요.', { why: 'blocked' });
           return { appliedCount: 0, showedToast: true };
         }
         try {
@@ -2099,7 +2101,7 @@ export default function AskAssistant() {
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: writing.title + ' 저장 완료' });
-          showToast(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
+          say(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast('최신 운동 자료를 다시 확인해 주세요.', { tone: 'error' });
@@ -2109,14 +2111,15 @@ export default function AskAssistant() {
       const memo = ordered.find(a => a.kind === 'set_weekly_memo')?.operation;
       if (memo?.kind === 'set_weekly_memo') {
         if (!account || ordered.length !== 1 || weeklyMemos.get()[memo.key.split('/')[1]] !== memo.prior) {
-          showToast('최신 주간 메모만 따로 선택해 주세요.');
+          showToast('최신 주간 메모만 따로 선택해 주세요.', { why: 'blocked' });
           return { appliedCount: 0, showedToast: true };
         }
         try {
           const pulled = await saveMemo(account.id, memo);
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', text: memo.title + '를 저장했어요.' });
-          showToast(pulled ? '주간 메모를 저장했어요.' : '저장했어요. 동기화를 기다리고 있어요.');
+          if (pulled) sayDone('주간 메모를 저장했어요.');
+          else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast('동기화 후 주간 메모를 다시 확인해 주세요.', { tone: 'error' });
@@ -2126,7 +2129,7 @@ export default function AskAssistant() {
       const dayOps = ordered.flatMap(({ operation: op }) => op && 'change' in op ? [op] : []);
       if (dayOps.length) {
         if (dayOps.length !== ordered.length || !account) {
-          showToast('하루 유형 변경만 따로 선택해 주세요.');
+          showToast('하루 유형 변경만 따로 선택해 주세요.', { why: 'blocked' });
           return { appliedCount: 0, showedToast: true };
         }
         try {
@@ -2137,7 +2140,8 @@ export default function AskAssistant() {
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied',
             text: '반영했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
-          showToast(pulled ? '하루 유형을 변경했어요.' : '저장했어요. 동기화를 기다리고 있어요.');
+          if (pulled) sayDone('하루 유형을 변경했어요.');
+          else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: ordered.length, showedToast: true };
         } catch {
           showToast('동기화 후 하루 유형과 연결을 다시 확인해 주세요.', { tone: 'error' });
@@ -2869,7 +2873,7 @@ export default function AskAssistant() {
         } else if (action.kind === 'promote_subtask' && action.taskId) {
           const existing = liveTaskById.get(action.taskId);
           if (!existing || !existing.parent_task_id || deletedInBatch.has(existing.id)) continue;
-          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
+          const openSnapshot = copySources() ?? [];
           const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
@@ -3784,7 +3788,7 @@ export default function AskAssistant() {
           );
           return { appliedCount: 0, showedToast: false };
         }
-        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.');
+        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
 
@@ -3805,7 +3809,7 @@ export default function AskAssistant() {
       navigate?.();
       if (releasePending) {
         dismissSteps.forEach(step => step());
-        showToast(planningCopy.planningPending);
+        showToast(planningCopy.planningPending, { why: 'background' });
         return { appliedCount, showedToast: true };
       }
       if (flowHandledToast) return { appliedCount, showedToast: true };
@@ -3827,7 +3831,9 @@ export default function AskAssistant() {
         });
       } else {
         dismissSteps.forEach((step) => step());
-        showToast(toastMessage);
+        // The chat lists what was done. Not what was left out, nor once another screen covers it.
+        if (staleCount || navigate || diaryKept) showToast(toastMessage, { why: 'unseen' });
+        else sayDone(toastMessage);
       }
       return { appliedCount, showedToast: true };
     } finally {
@@ -3852,14 +3858,14 @@ export default function AskAssistant() {
     if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
 
     if (!typesReady || !metaReady || !allHabits) {
-      showToast('습관과 하루 유형을 불러온 뒤 다시 시도해 주세요.');
+      showToast('습관과 하루 유형을 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     const shareWriting = attachWriting && !targetRoomOverride;
     const included = !targetRoomOverride && attachment;
     let extra: Workspace['attachment'];
     if (included === '주간 메모' && !memoReady) {
-      showToast('주간 메모를 불러온 뒤 다시 시도해 주세요.');
+      showToast('주간 메모를 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     if (included) {
@@ -4239,7 +4245,7 @@ export default function AskAssistant() {
 
     if (promptParts.prefix.length + promptParts.dynamic.length > 180000) {
       composerRef.current?.restoreIfEmpty(text);
-      showToast('요청 자료가 너무 커요. 자료를 줄여 다시 시도해 주세요.');
+      showToast('요청 자료가 너무 커요. 자료를 줄여 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     await runAskInBackground({
@@ -4425,7 +4431,7 @@ export default function AskAssistant() {
   const handleNewRoom = () => {
     haptic.tap();
     if (activeRoom.messages.length === 0 && isAskRoomBusy(roomId)) {
-      showToast('현재 대화가 시작되는 중입니다. 잠시 후 새 대화를 만들어 주세요.');
+      showToast('현재 대화가 시작되는 중입니다. 잠시 후 새 대화를 만들어 주세요.', { why: 'blocked' });
       return;
     }
     setAttachWriting(false);
@@ -4450,20 +4456,20 @@ export default function AskAssistant() {
   const handleClearCurrentRoom = () => {
     clearChatRoom(roomId);
     setVisibleCount(40);
-    showToast('현재 대화를 초기화했습니다.');
+    sayDone('현재 대화를 초기화했습니다.');
   };
 
   const handleDeleteRoom = (target: ChatRoom) => {
     deleteChatRoom(target.id);
     setVisibleCount(40);
-    showToast('대화방을 삭제했습니다.');
+    sayDone('대화방을 삭제했습니다.');
   };
 
   const copyMessage = useCallback(async (text: string) => {
     try {
       await Clipboard.setStringAsync(text);
       haptic.tap();
-      showToast('답변을 복사했습니다.');
+      showCopied('답변을 복사했습니다.');
     } catch {
       showToast('답변을 복사하지 못했습니다.', { tone: 'error' });
     }
@@ -4866,7 +4872,7 @@ export default function AskAssistant() {
                     selected={chatState.autoResetDays === option.days}
                     onPress={() => {
                       setAutoResetDays(option.days);
-                      showToast(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
+                      say(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
                     }} />
                 ))}
               </View>

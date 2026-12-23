@@ -11,6 +11,8 @@ import { AI_ERROR_TEXT } from '@/features/ai/errors';
 import { deleteKey, saveKey, useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_MODELS, cleanKey, looksLikeKey, PRICING } from '@/features/ai/models';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
+import { showCopied } from '@/lib/copiedToast';
+import { say } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -41,7 +43,7 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
         onEdit?.();
         setText(value);
         setProblem(null);
-      } else showToast('복사된 내용이 없습니다.');
+      } else showToast('복사된 내용이 없습니다.', { why: 'blocked' });
     } catch {
       showToast('붙여넣기에 실패했습니다. 입력란을 길게 눌러 직접 붙여 넣어 주세요.', { tone: 'error' });
     }
@@ -58,7 +60,7 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
     try {
       await saveKey(key);
       setText('');
-      showToast('API 키를 저장했습니다.');
+      say('API 키를 저장했습니다.');
       onDone();
     } catch {
       setProblem('API 키를 저장하지 못했습니다.');
@@ -166,7 +168,7 @@ export default function AiKeySettings() {
     abortCheck();
     try {
       await deleteKey();
-      showToast('API 키를 삭제했습니다.');
+      say('API 키를 삭제했습니다.');
     } catch {
       showToast('API 키를 삭제하지 못했습니다.', { tone: 'error' });
     }
@@ -175,7 +177,7 @@ export default function AiKeySettings() {
   const copyConsole = async () => {
     try {
       await Clipboard.setStringAsync(CONSOLE_URL);
-      showToast('콘솔 주소를 복사했습니다.');
+      showCopied('콘솔 주소를 복사했습니다.');
     } catch {
       showToast('복사에 실패했습니다.', { tone: 'error' });
     }
@@ -314,8 +316,9 @@ export default function AiKeySettings() {
 
 const styles = StyleSheet.create({
   sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.sm },
-  field: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, borderWidth: 1, paddingLeft: space.md, minHeight: 48 },
-  input: { flex: 1, fontSize: 16, paddingVertical: space.sm },
+  // With large text 붙여넣기 goes under the field, which would otherwise have no room left.
+  field: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', borderRadius: radius.md, borderWidth: 1, paddingLeft: space.md, minHeight: 48 },
+  input: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0, fontSize: 16, paddingVertical: space.sm },
   paste: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.md, minHeight: 44 },
   check: { flexDirection: 'row', gap: space.sm, alignItems: 'center' },
   model: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md },

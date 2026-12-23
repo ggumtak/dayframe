@@ -35,6 +35,7 @@ import { addInsight, removeInsight } from '@/features/insights/store';
 import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -551,9 +552,9 @@ export function MistakeNoteView({
     const result = appendWrittenPlans(previous, entries);
     if (result.added) {
       saveWeeklyMemo(selectedSaturdayIso, result.memo, previous);
-      showToast(`개선 방법 ${result.added}개를 메모에 옮겼어요.`);
+      showToast(`개선 방법 ${result.added}개를 메모에 옮겼어요.`, { why: 'unseen' });
     } else {
-      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.');
+      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.', { why: 'blocked' });
     }
   };
 
@@ -571,7 +572,7 @@ export function MistakeNoteView({
         },
       });
     } else if (result.reason === 'empty') {
-      showToast('정리할 개선 방법이나 메모가 아직 없어요.');
+      showToast('정리할 개선 방법이나 메모가 아직 없어요.', { why: 'blocked' });
     } else if (result.reason === 'tooLong') {
       showToast("주간 메모가 너무 길어 'AI로 정리'를 할 수 없어요. 아무것도 바뀌지 않았어요.", { why: 'blocked' });
     }
@@ -705,7 +706,7 @@ export function MistakeNoteView({
     const targetWeek = confirmDelete.weekSaturday;
     removeMistake(confirmDelete.id);
     setConfirmDelete(null);
-    showToast('실수 기록을 삭제했습니다.');
+    sayDone('실수 기록을 삭제했습니다.');
     const remaining = mistakesForWeek(getMistakeStore(), targetWeek);
     // Deleting a mistake must never re-trigger AI organization/splitting; only cancel if the week became empty.
     if (remaining.length === 0) {
@@ -1306,7 +1307,7 @@ export function MistakeNoteView({
                   <Row icon="link" label="할 일 연결 해제" onPress={() => {
                     saveMistakeTask(menuEntry.id, undefined, menuEntry.taskId);
                     setMenuEntry(null);
-                    showToast('연결을 해제했어요. 할 일은 그대로 남아요.');
+                    sayDone('연결을 해제했어요. 할 일은 그대로 남아요.');
                   }} />
                 ) : null}
                 <Row

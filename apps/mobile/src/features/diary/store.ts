@@ -24,6 +24,7 @@ import {
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
   parseMistakeStoreState,
+  restoreDiaryOtherTexts,
   serializeDiaryMap,
   setWeeklyCommitment,
   toggleMistakeReviewed,
@@ -204,6 +205,15 @@ export function moveOtherTextIntoDiary(date: string, text: string, append?: ((te
 
 export function clearDiaryOtherTexts(date: string, index?: number): void {
   diaryStore.set((prev) => clearDiaryOtherTextsInMap(prev, date, index));
+}
+
+/** 지우기 of one copy (by its text: a sync may have moved the list since it was drawn) or of all. Returns the undo. */
+export function dismissOtherTexts(date: string, text?: string): (() => void) | null {
+  const before = getDiaryMap()[date];
+  const texts = (before?.otherTexts ?? []).filter((item) => text === undefined || item === text);
+  if (!before || !texts.length) return null;
+  clearDiaryOtherTexts(date, text === undefined ? undefined : before.otherTexts?.indexOf(text));
+  return () => diaryStore.set((prev) => restoreDiaryOtherTexts(prev, before, texts));
 }
 
 // ---------------------------------------------------------------------------------------------------------

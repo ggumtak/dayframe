@@ -114,7 +114,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   const submit = () => {
     const separate = opening.current ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
     if (separate) {
-      showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.');
+      showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.', { why: 'unseen' });
     }
     close();
   };

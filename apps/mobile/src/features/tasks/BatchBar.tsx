@@ -1,7 +1,7 @@
 import { copyTaskApps } from '@/features/appLink/taskApps';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { kindReader, useTaskKinds } from '@/features/tasks/useTaskKinds';
+import { copySources, kindReader, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import * as Clipboard from 'expo-clipboard';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,7 +14,7 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
   hideTasks, nextPosition, unhideTasks, useProjectActions, useProjects, useSectionActions, useSections,
-  useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags, withDescendants,
+  useCompletedTasks, useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags, withDescendants,
 } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
@@ -24,6 +24,7 @@ import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { showCopied } from '@/lib/copiedToast';
 import {
   describeRecurrence, deviceTimeZone, dueBucket, dueDate, dueMinutes, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, sameInstant, Temporal, weekdayName,
@@ -147,6 +148,7 @@ export function BatchBar({
   const { focusable } = useTaskKinds();
   const startTaskFocus = useStartTaskFocus();
   const { tasks: allOpenTasks, children } = useTaskIndex();
+  const { data: completedTasks } = useCompletedTasks();
   const { completedChildren } = useSubtaskProgress();
   const tagNames = useTagNames();
   const reminderOverrides = useReminderOverrides();
@@ -219,8 +221,8 @@ export function BatchBar({
   const subject = single ? `‘${single.title}’` : `할 일 ${count}개`;
 
   const groupTargets = useMemo(
-    () => batchGroupTargets(selected, allOpenTasks),
-    [selected, allOpenTasks],
+    () => batchGroupTargets(selected, allOpenTasks, completedTasks),
+    [selected, allOpenTasks, completedTasks],
   );
   const parentDefaults = useMemo(
     () => sharedParentDefaults(groupTargets.roots),
@@ -624,7 +626,7 @@ export function BatchBar({
     createdParentId: string | null,
     baseToastMessage: string,
   ) => {
-    const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const open = copySources() ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const idMap = new Map<string, string>();
     const clonedTopIds: string[] = [];
@@ -889,7 +891,7 @@ export function BatchBar({
       const coverage = batchTagCoverage(selectedIds, taskTags ?? [], existing.id);
       if (coverage.missingIds.length === 0) {
         haptic.tap();
-        showToast(`이미 @${existing.name} 태그가 붙어 있습니다.`);
+        showToast(`이미 @${existing.name} 태그가 붙어 있습니다.`, { why: 'blocked' });
         return;
       }
       haptic.tap();
@@ -937,7 +939,7 @@ export function BatchBar({
     const remaining = MAX_MIT_COUNT - dailyFocus.mitIds.length;
     if (remaining <= 0) {
       haptic.warning();
-      showToast(`오늘의 핵심은 최대 ${MAX_MIT_COUNT}개까지 고정할 수 있습니다.`);
+      showToast(`오늘의 핵심은 최대 ${MAX_MIT_COUNT}개까지 고정할 수 있습니다.`, { why: 'blocked' });
       return;
     }
     const pinned = toPin.slice(0, remaining).map((task) => task.id);
@@ -1037,10 +1039,10 @@ export function BatchBar({
     const kindOf = kindReader(selectedSubtasks, 'open');
     if (!kindOf) return;
     if (!selectedSubtasks.length) return;
-    const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const open = copySources() ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     // If nested subtasks are both selected, promote only the top-most selected subtask so descendants follow it.
-    const toPromote = batchGroupTargets(selectedSubtasks, open).roots;
+    const toPromote = batchGroupTargets(selectedSubtasks, open, completed).roots;
     if (!toPromote.length) return;
 
     haptic.success();
@@ -1169,11 +1171,12 @@ export function BatchBar({
   };
 
   const batchDuplicate = () => {
-    const kindOf = kindReader(groupTargets.roots, id => [
+    // The copy below stops at finished subtasks, so an open one under them is a task of its own here.
+    const targets = batchGroupTargets(selected, allOpenTasks).roots;
+    const kindOf = kindReader(targets, id => [
       ...(children.get(id) ?? []), ...(completedChildren.get(id) ?? []),
     ]);
     if (!kindOf) return;
-    const targets = groupTargets.roots;
     if (!targets.length) return;
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -1272,8 +1275,8 @@ export function BatchBar({
     setSheet(null);
     haptic.tap();
     void Clipboard.setStringAsync(payload)
-      .then(() => showToast('체크리스트를 복사했습니다.'))
-      .catch(() => {});
+      .then(() => showCopied('체크리스트를 복사했습니다.'))
+      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
     onCancel();
   };
 

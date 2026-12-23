@@ -100,6 +100,7 @@ export interface BatchGroupTargets {
 export function batchGroupTargets(
   selected: readonly Task[],
   allOpenTasks: readonly Task[],
+  completedTasks: readonly Task[] = [],
 ): BatchGroupTargets {
   const uniqueSelected: Task[] = [];
   const selectedIds = new Set<string>();
@@ -110,6 +111,8 @@ export function batchGroupTargets(
   }
 
   const byId = new Map<string, Task>();
+  // A finished subtask between two selected ones still makes the lower one part of the upper one.
+  for (const task of completedTasks) byId.set(task.id, task);
   for (const task of allOpenTasks) byId.set(task.id, task);
   for (const task of uniqueSelected) byId.set(task.id, task);
 

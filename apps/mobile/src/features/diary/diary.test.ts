@@ -20,6 +20,7 @@ import {
   DIARY_EDITOR_LINE_HEIGHT,
   diaryEditorMinHeight,
   clearDiaryOtherTexts,
+  restoreDiaryOtherTexts,
   collectWrittenPlansForMemo,
   daysBetweenDates,
   deleteDiaryEntry,
@@ -626,6 +627,26 @@ test('clearing a conflicted diary preserves otherTexts until explicitly dismisse
   const dismissed = clearDiaryOtherTexts(roundTripped, '2026-11-29');
   assert.equal('2026-11-29' in dismissed, false);
   assert.equal(diaryDatesSet(dismissed).size, 0);
+});
+
+test('undoing a dismissed copy brings it back beside what the day holds by now', () => {
+  const date = '2026-11-29';
+  const base = upsertDiaryEntry({}, date, '원래 글', NOW_ISO);
+  const before = { ...base[date]!, otherTexts: ['가', '나', '다'] };
+  const one = clearDiaryOtherTexts({ [date]: before }, date, 1);
+  assert.deepEqual(restoreDiaryOtherTexts(one, before, ['나'])[date], before);
+
+  // Written on and synced in the meantime: neither the new text nor the newly arrived copy is touched.
+  const later = { [date]: { ...upsertDiaryEntry(one, date, '고친 글', LATER_ISO)[date]!, otherTexts: ['다', '라'] } };
+  const restored = restoreDiaryOtherTexts(later, before, ['나'])[date]!;
+  assert.equal(restored.content, '고친 글');
+  assert.deepEqual(restored.otherTexts, ['나', '다', '라']);
+
+  // A day of copies only left the map with them; its deleted text does not return.
+  const onlyCopies = { ...before, content: '' };
+  const gone = clearDiaryOtherTexts({ [date]: onlyCopies }, date);
+  assert.equal(date in gone, false);
+  assert.deepEqual(restoreDiaryOtherTexts(gone, onlyCopies, onlyCopies.otherTexts)[date], onlyCopies);
 });
 
 test('diary date jump planning, scroll index recovery, search snippet, and bullet quick-insert', () => {

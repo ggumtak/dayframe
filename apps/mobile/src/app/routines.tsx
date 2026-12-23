@@ -135,7 +135,7 @@ export default function Routines() {
     if (ownedByKey.has(key) || added.current.has(key)) {
       const existingId = ownedByKey.get(key);
       if (existingId) router.push({ pathname: '/habit/[id]', params: { id: existingId } });
-      else showToast('이미 추가된 습관입니다.');
+      else showToast('이미 추가된 습관입니다.', { why: 'blocked' });
       return;
     }
     added.current.add(key);

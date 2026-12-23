@@ -143,7 +143,7 @@ export function TemplatesSheet({
       });
       haptic.success();
       onClose();
-      showToast(`‘${draftTitle.trim() || selected.title}’ 항목 ${selectedItems.length}개를 추가했습니다.`);
+      showToast(`‘${draftTitle.trim() || selected.title}’ 항목 ${selectedItems.length}개를 추가했습니다.`, { why: 'unseen' });
       return;
     }
 
