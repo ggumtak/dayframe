@@ -62,7 +62,7 @@ async function drain(owner: string, current: () => boolean) {
               queryClient.invalidateQueries({ queryKey, refetchType: defer ? 'none' : 'active' }, { throwOnError: true })));
             if (!current() || announced.has(receipt.id)) return;
             announced.add(receipt.id);
-            showToast(resultMessage(receipt));
+            showToast(resultMessage(receipt), { why: 'background' });
           },
           ack: async id => { await invoke(owner, 'ack', { id }); },
         });
@@ -95,7 +95,7 @@ export function MeditationBridge() {
   }, [owner, restoring, meta, runs, day, rest]);
   useEffect(() => {
     if (!owner || restoring) return;
-    const off = onSettingConflict(() => showToast(copy.conflict));
+    const off = onSettingConflict(() => showToast(copy.conflict, { why: 'background' }));
     void accessMeditation(owner).catch(() => {});
     if (!audio.available) return off;
     let active = true;
@@ -116,7 +116,7 @@ export function MeditationBridge() {
         const left = await invoke(owner, 'snapshot');
         if (!valid() || !waiting(left.pending, await audio.pending(owner))) return;
       } catch {
-        if (!bound && !warned && valid()) { warned = true; showToast(copy.error); }
+        if (!bound && !warned && valid()) { warned = true; showToast(copy.error, { tone: 'error' }); }
       }
       if (!valid()) return;
       clearTimeout(retry);

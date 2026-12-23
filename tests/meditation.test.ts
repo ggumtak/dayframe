@@ -36,7 +36,7 @@ test("UUIDv8 accepted, delayed schedule replay uses finish and original revision
     assert.equal(table, "rpc/complete_task");
     const args = data as Record<string, string>;
     assert.equal(args.p_revision, started_at);
-    assert.equal(args.p_completed_at, finished);
+    assert.equal(Date.parse(args.p_completed_at), Date.parse(finished)); // The server drops trailing zeros: .32Z is .320Z.
     assert.equal(args.p_request, session);
     assert.equal(Date.parse(args.p_next_due), Date.parse(started_at) + 86400000);
     wrote = true;

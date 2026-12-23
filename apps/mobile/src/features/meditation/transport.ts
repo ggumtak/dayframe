@@ -29,7 +29,7 @@ const liveId = () => current?.live?.id;
 export const useLiveId = () => useSyncExternalStore(listen, liveId, liveId);
 export function blockMeditation() {
   if (!occupied()) return false;
-  showToast(copy.busy);
+  showToast(copy.busy, { why: 'blocked' });
   return true;
 }
 
@@ -97,4 +97,4 @@ export async function widgetStart(account: () => Promise<string | undefined>, st
   try { await reserve(owner, () => { started = true; return start(); }, true); }
   catch (error) { if (started) throw error; return 'busy'; }
 }
-export const report = (job: Promise<unknown>) => { void job.catch(() => showToast(copy.error)); };
+export const report = (job: Promise<unknown>) => { void job.catch(() => showToast(copy.error, { tone: 'error' })); };
