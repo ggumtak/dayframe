@@ -946,7 +946,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
     if (endsAt <= nowMs) {
       if (runPrefs.autoNextFocus && !taskMissing && nowMs - endsAt <= 30 * 60_000) {
-        start({
+        return start({
           mode: 'pomodoro',
           target: resolvedTarget,
           minutes: nextFocusMinutes,
@@ -955,8 +955,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           totalRounds: roundsMeta?.totalRounds ?? null,
           sessionId: nextSessionId,
           roundsBefore: roundsBefore + 1,
-        });
-        return 'restarted';
+        }) ? 'restarted' : 'skipped';
       }
       return 'skipped';
     }
@@ -1188,7 +1187,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               : finishedRest?.habitId
                 ? { kind: 'habit', id: finishedRest.habitId }
                 : state.target;
-            state.start({
+            const started = state.start({
               sessionId: finishedRest?.nextSessionId,
               mode: 'pomodoro',
               target: nextTarget,
@@ -1197,6 +1196,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               targetRounds: finishedRest?.remainingRounds ?? null,
               totalRounds: finishedRest?.totalRounds ?? null,
             });
+            // A routine run or another session can refuse it, and has said why.
+            if (!started) {
+              showBreakPopup({ event: 'end', long: wasLong });
+              return;
+            }
             showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작합니다' });
             showToast(
               wasLong
