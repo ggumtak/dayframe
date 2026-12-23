@@ -113,6 +113,27 @@ test("에일리's edit of a repeat whose occurrence is moved keeps the series on
   }
 });
 
+test("에일리's move of a repeat to another day moves this occurrence only, as the date sheet does", () => {
+  const task = {
+    ...weekly, id: 't', title: '청소', timezone: 'Asia/Seoul', recurrence_rule: 'FREQ=WEEKLY', recurrence_anchor_at: '2026-11-02T01:00:00Z',
+  } as Task;
+  const apply = (from: Task, patch: TaskPatch) => applyOptimisticTaskPatch(from, patch, movedOccurrenceSlot);
+  const after = (from: Task) => nextOccurrence(from.recurrence_rule!, from.timezone, from.recurrence_anchor_at!,
+    occurrenceFloor(from, Temporal.Instant.from('2026-11-30T00:00:00Z')), from.all_day, from.recurrence_local_time);
+  const tomorrow = { due_at: '2026-12-01T01:00:00Z', all_day: false, recurrence_local_time: '10:00:00' };
+  for (const [patch, revert] of [[tomorrow, {}], [{ title: '대청소', ...tomorrow }, { title: '청소' }]] as [TaskPatch, TaskPatch][]) {
+    const { patches, back } = scheduleEdit(task, patch, revert);
+    const edited = patches.reduce(apply, task);
+    assert.deepEqual([edited.title, edited.due_at, after(edited)], [patch.title ?? '청소', '2026-12-01T01:00:00Z', '2026-12-07T01:00:00Z']);
+    const undone = back.reduce(apply, edited);
+    assert.deepEqual([undone.title, undone.due_at, undone.occurrence_at, after(undone)], ['청소', task.due_at, null, '2026-12-07T01:00:00Z']);
+  }
+  // With a new rule or a new time the whole repeat is meant.
+  for (const change of [{ ...tomorrow, recurrence_rule: 'FREQ=WEEKLY' }, { ...tomorrow, due_at: '2026-12-01T05:00:00Z' }]) {
+    assert.equal(scheduleEdit(task, change, {}).patches[0].preserve_recurrence, undefined);
+  }
+});
+
 test('a task gone from the open list still gets a full patch', () => {
   assert.equal(scheduleUndo(weekly, undefined).patch.recurrence_rule, weekly.recurrence_rule);
 });
