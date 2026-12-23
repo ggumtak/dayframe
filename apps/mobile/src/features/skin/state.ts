@@ -44,6 +44,9 @@ export function save(book: SkinBook, expected: Routine | undefined, draft: Routi
   return put(book, skinKey, next);
 }
 
+/** Puts a whole stored file back, its older copies too. The caller has checked that nothing newer is there. */
+export const restoreSkin = (book: SkinBook, file: File) => put(book, skinKey, file);
+
 export function toggle(book: SkinBook, date: string, step?: string) {
   const day = checksOf(book, date);
   if (!step) return put(book, checksKey(date), { ...day, exercise: !day.exercise });

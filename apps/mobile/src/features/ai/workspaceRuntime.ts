@@ -21,18 +21,21 @@ import { sameIdea } from '../../../../../packages/shared/breakIdeas.ts';
 
 import { guideRoute } from './appGuide';
 import { type ItemOrder, orderChange } from './itemCommands';
+import type { FocusRecord } from './recordCommands';
 import type { WorkspaceOperation } from './workspaceCommands';
 
 interface Applied {
   undo?: () => void;
   navigate?: () => void;
   timer?: boolean;
+  /** Gone for good: nothing can bring it back. */
+  permanent?: boolean;
   /** Not kept on this device first: false when the server did not take it. */
   saved?: Promise<boolean>;
 }
 
 type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown>;
-  order: () => ItemOrder; duplicate: (id: string) => Promise<(() => void) | null>; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
+  order: () => ItemOrder; deleteFocus: (record: FocusRecord) => boolean; duplicate: (id: string) => Promise<(() => void) | null>; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
 export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null | Promise<Applied | null> {
@@ -49,6 +52,14 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'set_reading_goal':
     case 'add_reading_book':
     case 'log_reading':
+    case 'remove_reading_book':
+    case 'delete_workout_record':
+    case 'edit_workout_routine':
+    case 'add_workout_routine':
+    case 'delete_workout_routine':
+    case 'reorder_workout_routines':
+    case 'restore_workout_routines':
+    case 'edit_skin_routine':
     case 'update_reading_book':
     case 'set_workout_memo':
     case 'set_workout_program':
@@ -65,6 +76,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       const applied = applyDayTypeEdit(op.edit);
       return applied && 'undo' in applied ? applied : null;
     }
+    case 'delete_focus_record':
+      return current.deleteFocus(op.record) ? { permanent: true } : null;
     case 'duplicate_task':
       return current.duplicate(op.target.id).then((undo) => undo && { undo });
     case 'reorder_tasks':

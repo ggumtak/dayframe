@@ -141,7 +141,7 @@ export const OPERATIONS: readonly Operation[] = [
   device('focus.blocked_apps', none('phone-only: the list of installed apps stays on the device'), none('phone-only: an outside assistant must not weaken the guard')),
   write('break_idea.edit', ai('add_break_idea'), at('edit_item', 'break_ideas', undefined, 'ideas')),
   remove('break_idea.delete', ai('delete_break_idea'), at('delete_task', 'break_ideas', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
-  remove('focus.delete_record', later, at('delete_task', 'focus_sessions', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
+  remove('focus.delete_record', ai('delete_focus_record'), at('delete_task', 'focus_sessions', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Settings
   read('settings.read', INCLUDED, at('get_personal_record', 'settings'), personal),
@@ -208,14 +208,14 @@ export const OPERATIONS: readonly Operation[] = [
 
   // Skin, workout, reading
   read('skin.read', INCLUDED, by('get_skincare_routine')),
-  write('skin.edit', later, by('set_skincare_routine', 'document', 'section')),
+  write('skin.edit', ai('edit_skin_routine'), by('set_skincare_routine', 'document', 'section')),
   read('skin.read_checks', INCLUDED, at('get_personal_record', 'skin_checks'), personal),
   write('skin.check', writing, writing, personal),
   read('workout.read', INCLUDED, by('get_workout_routines')),
   read('workout.read_programs', INCLUDED, at('get_workout_routines', undefined, 'programs')),
   read('workout.read_program_day', INCLUDED, at('get_workout_routines', undefined, 'day')),
-  write('workout.edit', later, by('set_workout_routines', 'routines')),
-  write('workout.restore_previous', later, by('set_workout_routines', 'restore_previous')),
+  write('workout.edit', ai('edit_workout_routine', 'add_workout_routine', 'delete_workout_routine', 'reorder_workout_routines'), by('set_workout_routines', 'routines')),
+  write('workout.restore_previous', ai('restore_workout_routines'), by('set_workout_routines', 'restore_previous')),
   read('workout.read_month', INCLUDED, at('get_personal_record', 'workout_month'), personal),
   read('workout.read_memos', INCLUDED, at('get_personal_record', 'workout_memos'), personal),
   read('workout.read_tips', INCLUDED, at('get_personal_record', 'workout_tips'), personal),
@@ -226,7 +226,7 @@ export const OPERATIONS: readonly Operation[] = [
   read('workout.read_1rm', INCLUDED, at('get_personal_record', 'workout_1rm'), personal),
   read('workout.read_sets', INCLUDED, at('get_personal_record', 'workout_sets'), personal),
   write('workout.program', ai('set_workout_program'), by('set_workout_routines', 'program'), personal),
-  remove('workout.delete_record', later, at('delete_task', 'workouts', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
+  remove('workout.delete_record', ai('delete_workout_record'), at('delete_task', 'workouts', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   device('workout.live', SCREEN, PHONE),
   read('reading.read', INCLUDED, at('get_personal_record', 'reading'), personal),
   read('reading.history', INCLUDED, at('list_history', 'reading'), personal),
@@ -237,9 +237,9 @@ export const OPERATIONS: readonly Operation[] = [
   write('reading.finish', ai('log_reading'), at('edit_item', 'reading', 'finish'), personal),
   write('reading.pause', ai('update_reading_book'), at('edit_item', 'reading', 'pause'), personal),
   write('reading.resume', ai('update_reading_book'), at('edit_item', 'reading', 'resume'), personal),
-  write('reading.reopen', later, at('edit_item', 'reading', 'reopen'), personal),
+  write('reading.reopen', ai('update_reading_book'), at('edit_item', 'reading', 'reopen'), personal),
   write('reading.order', ai('set_reading_goal'), at('edit_item', 'reading', 'reorder'), personal),
-  remove('reading.remove', later, at('delete_task', 'reading', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
+  remove('reading.remove', ai('remove_reading_book'), at('delete_task', 'reading', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
 
   // History
   read('history.completions', INCLUDED, at('list_history', 'completions')),

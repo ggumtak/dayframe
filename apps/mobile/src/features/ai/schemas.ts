@@ -17,6 +17,9 @@ import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { isViewSetting, parsePresets, parseViewSetting, VIEW_SETTING_KEYS, windowOf, windowText } from './moreSettings.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
+import { isRecordKind, recordCopy } from './recordCopy.ts';
+import { ROUTINE_PARAMS } from './routineEditing.ts';
+import { SKIN_PARAMS } from './skinEditing.ts';
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
@@ -385,6 +388,7 @@ export const COMMAND_PARAM_KEYS = [
   'focus_mode', 'pinned', 'mistake_text', 'fix_plan', 'reviewed', 'query', 'quick_filters',
   // E: planning roles
   'planning_role', 'clear_binding',
+  ...ROUTINE_PARAMS, ...SKIN_PARAMS,
 ] as const;
 
 export type CommandParamKey = typeof COMMAND_PARAM_KEYS[number];
@@ -1715,7 +1719,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
       const operation = parseWorkspaceOperation(kind, input.targetId,
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
-      if (!operation) continue;
+      if (!operation) {
+        // The reply may already speak of it as prepared.
+        if (isRecordKind(kind) && !unread.includes(recordCopy.leftOut)) unread.push(recordCopy.leftOut);
+        continue;
+      }
+      if (kind === 'restore_workout_routines' && raw.actions.length !== 1) continue;
       if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;
       // E: one planning transition per request, and a day-type undo is submitted alone like a merge.
       const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);

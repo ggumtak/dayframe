@@ -1,9 +1,11 @@
 import { claimedAccountId } from '@/data/client';
 import type { CommandAction } from '@/features/ai/schemas';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
 
-import { readingBatch } from './assistant';
+import { readingBatch, returnBooks } from './assistant';
 import * as c from './copy';
 import { newStamp, persistReading } from './useReading';
 
@@ -26,7 +28,16 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
   try {
     const celebrated = await persistReading(owner, today, batch.writes, batch.guard, batch.notes);
     if (claimedAccountId() !== owner) return false;
-    if (!celebrated) showToast(c.readingSaved, { why: 'unseen' });
+    // Offered only when removing was all that was done, so the undo leaves nothing behind.
+    if (edits.every(op => op.kind === 'remove_reading_book')) {
+      showToast(c.readingSaved, { actionLabel: '실행 취소', onAction: () => {
+        const day = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();
+        void (async () => {
+          if (claimedAccountId() !== owner) throw new Error('Account changed');
+          await persistReading(owner, day, returnBooks(batch.writes, newStamp(day)));
+        })().catch(() => showToast(c.removeUndoFailed, { tone: 'error' }));
+      } });
+    } else if (!celebrated) showToast(c.readingSaved, { why: 'unseen' });
     return true;
   } catch {
     if (claimedAccountId() === owner) showToast(c.refreshReading, { tone: 'error' });

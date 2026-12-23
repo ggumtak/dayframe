@@ -4,6 +4,7 @@ import { logicalDateForInstant, parsedDue } from '../../lib/dayMath.ts';
 import { same } from '../sync/records.ts';
 import { history, monthKey, routines, saveEntry, saveTip, tipsOf, type WorkoutBook } from '../workout/state.ts';
 import { formatHHMM } from './time.ts';
+import { type Previous, previousView, routineViews, type RoutineTargets } from './routineEditing.ts';
 
 type Slot = {
   view: { target_id: string; date: string; time: string; workout: string; position: number; name: string; memo: string };
@@ -17,8 +18,8 @@ export type WorkoutEdit = { owner: string; text: string } & (
 
 // Keep the exact records for the apply guard on the phone. Only the
 // explicitly attached excerpt goes to the model, never the live draft.
-export function workoutAttachment(book: WorkoutBook, owner: string, date: string, zone: string, dayStart: number) {
-  const recent = history(book).slice(0, 3);
+export function workoutAttachment(book: WorkoutBook, owner: string, date: string, zone: string, dayStart: number, previous?: Previous) {
+  const all = history(book), recent = all.slice(0, 3);
   const plans = routines(book);
   const tips = tipsOf(book);
   const names = new Map<string, string>();
@@ -50,7 +51,17 @@ export function workoutAttachment(book: WorkoutBook, owner: string, date: string
     cues.push({ prior, view: { target_id: 'tip-' + cues.length, name, tip: prior[0]?.text ?? '' } });
   }
   const writing = [...slots, ...cues].map(target => target.view);
-  return { area: '운동', date, record: { writing, recent, routines: plans }, workout: { owner, slots, cues } };
+  const { views, targets } = routineViews(plans);
+  const logs: RoutineTargets['logs'] = new Map();
+  for (const [i, entry] of all.slice(0, 30).entries()) {
+    const iso = new Date(entry.start).toISOString(), day = logicalDateForInstant(iso, zone, dayStart), clock = parsedDue({ due_at: iso, timezone: zone });
+    const target_id = 'log-' + i;
+    if (day && clock) logs.set(target_id, { entry, view: { target_id, date: day.toString(), time: formatHHMM(clock.minutes), workout: entry.name } });
+  }
+  // What can be changed comes first, so a long history is what a cut leaves out.
+  return { area: '운동', date, workout: { owner, slots, cues }, routine: { owner, plans, logs, targets, previous } satisfies RoutineTargets,
+    record: { writing, routines: views, ...(previous && { previous: previousView(previous) }), records: [...logs.values()].map(log => log.view),
+      moreRecords: all.length > logs.size, recent } };
 }
 
 export function applyWorkoutEdit(book: WorkoutBook, owner: string, edit: WorkoutEdit) {

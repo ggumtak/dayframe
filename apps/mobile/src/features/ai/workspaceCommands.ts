@@ -23,6 +23,11 @@ import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
 import { programAi } from '../workout/program/copy.ts';
 import { previewProgram, type ProgramEdit, type ProgramTargets } from './programWriting.ts';
 
+import { type FocusRecord, focusRecordView } from './recordCommands.ts';
+import { isRecordKind, recordCopy, recordLabels } from './recordCopy.ts';
+import { parseRoutineEdit, type RoutineEdit, type RoutineTargets } from './routineEditing.ts';
+import { parseSkinEdit, type SkinEdit, type SkinTargets } from './skinEditing.ts';
+
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
 import type { BreakIdea } from '../../../../../packages/shared/breakIdeas.ts';
@@ -30,7 +35,7 @@ import type { ChecklistTemplate } from '../../../../../packages/shared/templates
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
-  ...readingLabels, ...runLabels, ...itemLabels,
+  ...readingLabels, ...runLabels, ...itemLabels, ...recordLabels,
   complete_planning: planningAiFinish,
   ...planningLabels,
   set_workout_program: programAi.label,
@@ -65,7 +70,7 @@ export interface Workspace {
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
   attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets;
-    program?: ProgramTargets; reading?: ReadingTargets };
+    program?: ProgramTargets; reading?: ReadingTargets; routine?: RoutineTargets; skin?: SkinTargets };
   lists: Named[];
   /** What 순서 변경 may move, and within what. */
   order?: ItemOrder;
@@ -73,6 +78,8 @@ export interface Workspace {
   /** The owner's own first, then the ones the app brings. Only the first kind can be deleted. */
   templates?: readonly ChecklistTemplate[];
   breakIdeas?: readonly BreakIdea[];
+  /** The newest finished ones, newest first. */
+  focusRecords?: readonly FocusRecord[];
   /** 루틴 실행 lengths the owner added, in minutes. 25 is always there besides. */
   runLengths?: readonly number[];
   filters: SavedFilter[];
@@ -90,6 +97,9 @@ export type DayOperation = {
 type Operation =
   | ReadingEdit
   | ItemOperation
+  | RoutineEdit
+  | SkinEdit
+  | { kind: 'delete_focus_record'; record: FocusRecord }
   | PlanningOperation
   | ProgramEdit
   | WorkoutEdit
@@ -139,6 +149,16 @@ export function parseWorkspaceOperation(
   }
   if (isItemKind(kind)) {
     return parseItemOperation(kind, id, fields, { ...w, templates: kind === 'delete_template' ? w.templates?.filter(item => !item.builtin) : w.templates });
+  }
+  if (isRecordKind(kind)) {
+    if (kind === 'delete_focus_record') {
+      const record = w.focusRecords?.find(row => row.id === id);
+      return record && !fields.size ? { kind, record, title: focusRecordView(record), detail: recordCopy.focusForever } : null;
+    }
+    // A long attachment is cut. Only what was shown whole can be named, and the rest is never part of the change.
+    const link = w.attachment, shown = (view: unknown) => attachmentExcerpt(link!).excerpt.includes(JSON.stringify(view));
+    if (kind === 'edit_skin_routine') return link?.skin ? parseSkinEdit(id, fields, link.skin, shown) : null;
+    return link?.routine ? parseRoutineEdit(kind, id, fields, link.routine, shown) : null;
   }
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
@@ -398,6 +418,7 @@ export function workspacePrompt(w: Workspace): string {
     templates: w.templates?.slice(0, 40).map(({ id, title, items, tags, builtin }) => ({ id, title, tags, builtin,
       items: items.slice(0, 20).map(item => item.slice(0, 80)), itemCount: items.length })),
     breakIdeas: w.breakIdeas?.slice(0, 60).map(({ id, text }) => ({ id, text })), runLengths: w.runLengths,
+    focusRecords: w.focusRecords?.map(({ id, date, time, minutes, name }) => ({ id, date, time, minutes, name })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
     taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count,
