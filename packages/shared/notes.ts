@@ -233,9 +233,9 @@ export function addFileNote(page: NotePage, file: NotePage, now = Date.now()): {
   if (file.purged || noteBlank(file)) return { page, left: 0 };
   if (page.purged) {
     const at = Math.max(now, newest(page) + 1);
-    const cell = <T>(value: T) => ({ op: file.text.op, at, value });
-    return { left: 0, page: { version: 1, id: page.id, createdAt: file.createdAt, title: cell(file.title.value), text: cell(file.text.value),
-      book: cell(file.book.value), removed: cell(at), copies: file.copies } };
+    // With its own times, so a later save in another file is not taken for an earlier one.
+    return { left: 0, page: { version: 1, id: page.id, createdAt: file.createdAt, title: file.title, text: file.text,
+      book: file.book, removed: { op: file.text.op, at, value: at }, copies: file.copies } };
   }
   const had = (copy: NoteCopy) => page.copies.some(c => c.op === copy.op && c.at === copy.at);
   const own: NoteCopy[] = [

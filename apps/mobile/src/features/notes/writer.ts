@@ -26,6 +26,8 @@ const said = (fields: Pick<NoteFields, Words>) => !!(fields.title.trim() || fiel
 const longer = (a: string, b: string) => b.trim().length > a.trim().length ? b : a;
 /** The same writing, whatever order the database returned its keys in. */
 const sameCell = (a: NoteCell<unknown>, b: NoteCell<unknown>) => a.op === b.op && a.at === b.at && equal(a.value, b.value);
+/** A shorter text cleared from a titled note is not worth a copy. */
+const WORTH_KEEPING = 20;
 const without = <T extends object>(all: T, name: keyof T): T => { const rest = { ...all }; delete rest[name]; return rest; };
 /** How much of `text` one change could have left from `from`: what is the same at both ends. */
 function common(text: string, from: string) {
@@ -56,6 +58,10 @@ export class NoteWriter {
   /** The next save has not seen the text that is stored, so that text is kept as a copy. */
   private doubt: Partial<Record<Words, NoteCell<string>>> = {};
   private missed = false;
+  /** Left with everything cleared, and that is not settled on disk yet. */
+  leaving = false;
+  /** Copies made here of a text that was cleared under a title. Pasted back, the copy goes again. */
+  private readonly cleared = new Set<string>();
   /** Whether this writer changed anything on disk. */
   wrote = false;
   private readonly store: NoteStore;
@@ -66,7 +72,7 @@ export class NoteWriter {
   private retry = RETRY_MS;
   /** Screens showing this note. With none, the writer goes away as soon as everything is saved. */
   users = 0;
-  enter() { this.users++; }
+  enter() { this.users++; this.leaving = false; }
   leave() { this.users--; }
   onSaved?: () => void;
   private readonly listeners = new Set<() => void>();
@@ -123,7 +129,7 @@ export class NoteWriter {
     delete this.replaced[name];
     const old = replaced.find(({ value }) => {
       const kept = common(typed, value);
-      return kept >= common(typed, shown) || Math.max(typed.length, value.length) - kept <= 2;
+      return (typed.startsWith(value) && !typed.startsWith(shown)) || kept >= common(typed, shown) || Math.max(typed.length, value.length) - kept <= 2;
     });
     if (!old) return;
     this.doubt = { ...this.doubt, [name]: { op: old.op, at: old.at, value: shown } };
@@ -155,14 +161,19 @@ export class NoteWriter {
     return this.running;
   };
   private async save(): Promise<boolean> {
-    while (this.unsaved) {
+    while (this.unsaved || this.leaving) {
       const { draft, op, doubt } = this;
       const seen = this.seen && { ...this.seen, ...doubt };
       let written: NotePage | undefined;
       try {
+        if (!this.unsaved) {
+          await this.settle();
+          this.leaving = false;
+          continue;
+        }
         const book = await this.store.access(book => {
           const now = this.now();
-          written = seen ? editNote(seen, op, now, draft, notePage(book, this.id)) : newNote(this.id, op, now, draft);
+          written = seen ? this.keepCleared(seen, editNote(seen, op, now, draft, notePage(book, this.id)), now) : newNote(this.id, op, now, draft);
           return saveNote(book, seen, written);
         });
         this.seen = written;
@@ -178,8 +189,26 @@ export class NoteWriter {
       }
     }
     this.retry = RETRY_MS;
+    this.show({ failed: false });
     this.onSaved?.();
     return true;
+  }
+
+  /** Clearing the text of a note that keeps its title looks like any edit, so what was there stays as a copy. */
+  private keepCleared(seen: NotePage, next: NotePage, now: number): NotePage {
+    let page = next;
+    if (!next.text.value.trim()) {
+      for (const text of [this.best.text, seen.text.value]) {
+        if (text.trim().length < WORTH_KEEPING || page.copies.some(copy => copy.text?.includes(text))) continue;
+        const op = this.store.uuid();
+        page = addFileNote(page, newNote(page.id, op, now, { text })).page;
+        this.cleared.add(op);
+      }
+    } else if (this.cleared.size) {
+      const back = (copy: NoteCopy) => this.cleared.has(copy.op) && copy.text !== null && next.text.value.includes(copy.text);
+      if (page.copies.some(back)) page = { ...page, copies: page.copies.filter(copy => !back(copy)) };
+    }
+    return page;
   }
 
   /** Another device, the assistant or a restore wrote this note. What is being typed here stays as it is. */
@@ -198,7 +227,7 @@ export class NoteWriter {
     const next = { ...page }, draft = { ...this.draft };
     let replaced = false, foreign = false;
     for (const name of fields) {
-      if (sameCell(page[name], this.seen[name])) continue;
+      if (!cleared && sameCell(page[name], this.seen[name])) continue;
       const same = equal(draft[name], page[name].value);
       if (same || cleared || (equal(draft[name], this.seen[name].value) && (asked || name !== this.focused))) {
         foreign = true;
@@ -241,28 +270,42 @@ export class NoteWriter {
   }
 
   /**
-   * Leaving the screen. A note emptied here goes to the trash with the most that was written in it, and with what other
-   * devices wrote meanwhile. Resolves to whether nothing is left to save.
+   * Leaving the screen. A note emptied here goes to the trash with the most that was written in it, with what it said
+   * last, and with what other devices wrote meanwhile. Resolves to whether nothing is left to save.
    */
   async close(): Promise<boolean> {
     if (!await this.flush()) return false;
     if (!this.seen || this.view.removed || said(this.draft)) return true;
+    this.leaving = true;
+    return this.flush();
+  }
+  private async settle() {
     const { best, seen, heard } = this;
-    await this.act((page, op, now) => {
+    if (!seen || said(this.draft)) return;
+    const change = (page: NotePage, op: string, now: number) => {
       if (page.removed.value !== null) return page;
       const unseen = !sameCell(page.title, seen.title) || !sameCell(page.text, seen.text);
       if (unseen || page.copies.length) {
         // There is writing here that was not emptied. The note stays with it, and with what was emptied as a copy.
         const next = unseen ? page : editNote(page, op, now, { title: '', text: '' });
-        const kept = addFileNote(next, newNote(page.id, this.store.uuid(), now, best));
-        return kept.left ? page : kept.page;
+        let kept = addFileNote(next, newNote(page.id, this.store.uuid(), now, best));
+        if (!kept.left && !unseen) kept = addFileNote(kept.page, page);
+        if (kept.left) return page;
+        for (const other of heard.values()) kept = addFileNote(kept.page, other);
+        return kept.page;
       }
       if (!said(best)) return emptied(page, op, now);
       let next = editNote(page, op, now, best);
-      for (const other of heard.values()) next = addFileNote(next, other).page;
+      for (const other of [page, ...heard.values()]) next = addFileNote(next, other).page;
       return removeNote(next, op, now);
-    }).catch(() => {});
-    return true;
+    };
+    const book = await this.store.access(book => {
+      const page = notePage(book, this.id);
+      const next = page ? saveNote(book, page, change(page, this.store.uuid(), this.now())) : book;
+      this.wrote ||= next !== book;
+      return next;
+    });
+    this.adopt(notePage(book, this.id), true);
   }
 
   /** Only after the person chose to throw the unsaved text away. */
@@ -271,6 +314,7 @@ export class NoteWriter {
     this.timer = undefined;
     this.draft = values(this.seen);
     this.doubt = {};
+    this.leaving = false;
     this.show({ failed: false });
   }
 }
@@ -302,4 +346,4 @@ export async function flushWriters(owner: string): Promise<boolean> {
   return (await Promise.all(mine.map(([, writer]) => writer.flush()))).every(Boolean);
 }
 export const unsavedNotes = (owner: string) =>
-  [...open].filter(([key, writer]) => key.startsWith(owner + '/') && !writer.users && writer.unsaved).map(([, writer]) => writer);
+  [...open].filter(([key, writer]) => key.startsWith(owner + '/') && !writer.users && (writer.unsaved || writer.leaving)).map(([, writer]) => writer);

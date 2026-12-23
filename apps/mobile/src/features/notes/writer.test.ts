@@ -219,6 +219,88 @@ test('a short text from another device goes to the trash too, beside the longer 
   for (const text of ['이 기기에서 길게 쓴 글', '짧은 글', '더']) assert.ok(all.includes(text), text);
 });
 
+test('emptying a note keeps its newest text beside a longer older one, also when the note has copies', async () => {
+  for (const copies of [false, true]) for (const from of ['here', 'assistant']) {
+    let note = newNote(id(1), uuid(), start, { title: '제목', text: '오래전에 길게 써 둔 첫 번째 글이에요' });
+    if (copies) note = { ...note, copies: [{ op: uuid(), at: start, title: '', text: '남아 있던 다른 글' }] };
+    const store = memoryStore(note);
+    const writer = new NoteWriter(store, note.id, note);
+    if (from === 'here') { writer.change({ text: '새로 쓴 짧은 글' }); await writer.flush(); }
+    else {
+      store.book = saveNote(store.book, note, editNote(note, uuid(), Date.now(), { text: '새로 쓴 짧은 글' }));
+      writer.receive(notePage(store.book, note.id));
+    }
+    writer.change({ title: '', text: '' });
+    assert.equal(await writer.close(), true);
+    const page = notePage(store.book, note.id)!;
+    const all = [page.text.value, ...page.copies.map(c => c.text)];
+    for (const text of ['새로 쓴 짧은 글', '오래전에 길게 써 둔 첫 번째 글이에요', ...(copies ? ['남아 있던 다른 글'] : [])]) {
+      assert.ok(all.includes(text), JSON.stringify([copies, from, text, all]));
+    }
+    assert.equal(page.removed.value !== null, !copies);
+  }
+});
+
+test('clearing only the text of a titled note keeps it as a copy, until it is pasted back', async () => {
+  const long = '한 시간 동안 쓴 글이라서 실수로 지우면 정말 아까운 글';
+  const note = newNote(id(1), uuid(), start, { title: '제목', text: long });
+  const store = memoryStore(note);
+  const writer = new NoteWriter(store, note.id, note);
+  writer.change({ text: '' });
+  await writer.flush();
+  assert.equal(text(store), '');
+  assert.deepEqual(notePage(store.book, note.id)!.copies.map(c => c.text), [long]);
+  assert.equal(writer.view.copies.length, 1);
+  writer.change({ text: '앞에 ' + long });
+  await writer.flush();
+  assert.deepEqual(notePage(store.book, note.id)!.copies, []);
+  writer.change({ text: '' });
+  await writer.close();
+  assert.deepEqual(notePage(store.book, note.id)!.copies.map(c => c.text), ['앞에 ' + long]);
+
+  const few = newNote(id(2), uuid(), start, { title: '제목', text: '짧은 말' });
+  const other = memoryStore(few);
+  const brief = new NoteWriter(other, few.id, few);
+  brief.change({ text: '' });
+  await brief.close();
+  assert.deepEqual(notePage(other.book, few.id)!.copies, []);
+});
+
+test('an emptied note the disk refuses is not called saved, and is settled later', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = memoryStore();
+  const writer = noteWriter(owner, store, id(7));
+  writer.change({ text: '저장된 글' });
+  await writer.flush();
+  store.broken = true;
+  writer.change({ text: '저장된 글 뒤에 더 쓴 글' });
+  writer.change({ text: '' });
+  assert.equal(await releaseWriter(owner, writer), false);
+  assert.equal(writer.view.failed, true);
+  assert.deepEqual(unsavedNotes(owner), [writer]);
+  store.broken = false;
+  t.mock.timers.tick(10_000);
+  await writer.flush();
+  const page = notePage(store.book, id(7))!;
+  assert.equal(page.text.value, '저장된 글 뒤에 더 쓴 글');
+  assert.ok(page.removed.value !== null);
+  assert.deepEqual(unsavedNotes(owner), []);
+  assert.notEqual(noteWriter(owner, store, id(7), page), writer);
+});
+
+test('a paste that lands before the field shows an arriving text keeps that text as a copy', async () => {
+  const note = newNote(id(1), uuid(), start, { text: '가' });
+  const store = memoryStore(note);
+  const writer = new NoteWriter(store, note.id, note);
+  store.book = saveNote(store.book, note, editNote(note, uuid(), Date.now(), { text: '가 태블릿에서 쓴 글' }));
+  writer.receive(notePage(store.book, note.id));
+  writer.change({ text: '가 태블릿 말고 붙여 넣은 글' });
+  await writer.flush();
+  const page = notePage(store.book, note.id)!;
+  assert.equal(page.text.value, '가 태블릿 말고 붙여 넣은 글');
+  assert.deepEqual(page.copies.map(c => c.text), ['가 태블릿에서 쓴 글']);
+});
+
 test('reading a note writes nothing, so leaving it has nothing to send', async () => {
   const note = newNote(id(1), uuid(), start, { text: '본문' });
   const writer = new NoteWriter(memoryStore(note), note.id, note);
