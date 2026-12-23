@@ -52,6 +52,8 @@ const SIZE = 52;
 const STROKE = 4;
 const THIN = 1.5;
 const ADJUST_HIT_SLOP = { top: 8, bottom: 8, left: 2, right: 6 } as const;
+const ADD_STEP_HIT_SLOP = { top: 12, bottom: 2, left: 10, right: 6 } as const;
+const PLAY_HIT_SLOP = { top: 2, bottom: 8, left: 4, right: 6 } as const;
 const DAY_CELL_HIT_SLOP = { top: 6, bottom: 6, left: 1, right: 1 } as const;
 
 function HabitAdjustSheetBody({
@@ -629,7 +631,7 @@ export interface HabitCardProps {
    * conflicting with row drag-reorder).
    */
   part?: 'all' | 'header' | 'weekStrip';
-  /** A header with no 7-day strip below it (오늘 남은 습관): 조절 goes under the ring instead. */
+  /** A header with no 7-day strip below it (오늘 남은 습관): 조절 stands beside the ring instead, in the row's own height. */
   noStrip?: boolean;
 }
 
@@ -923,38 +925,41 @@ const HabitCardMain = memo(function HabitCardMain({
             </View>
             {selectable ? null : (
               <View style={styles.cardActions}>
-                {part === 'header' && !habit.archived_at ? (
-                  <Pressable accessibilityRole="button" accessibilityLabel={stepCopy.addFor(habit.name)}
-                    style={{ width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}
-                    onPress={event => { event.stopPropagation(); if (!pressBlocked()) setAdding(true); }}>
-                    <Icon name="list" size={17} color={colors.textMuted} />
-                    <View style={{ position: 'absolute', right: 4, bottom: 9 }}><Icon name="plus" size={11} color={colors.textMuted} /></View>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${habit.name} 단일 시작`}
-                  hitSlop={6}
-                  onPress={(event) => {
-                    event.stopPropagation();
-                    startSingle();
-                  }}
-                  style={({ pressed }) => [
-                    styles.singleStartBtn,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
-                    },
-                  ]}>
-                  <Icon name="play" size={12} color={done ? colors.textFaint : colors.accentText} />
-                </Pressable>
-                <View style={styles.ring}>
-                  <CheckIn
-                    priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
-                    excused={excused}
-                    label={taskA11yLabel(excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 지우기` : checkInLabel(habit, done, weeklyGoalMet), priority)} />
-                  {noStrip && !missing ? <AdjustButton name={habit.name} onPress={openMenu} style={styles.adjustUnderRing} /> : null}
+                <View style={styles.sideActions}>
+                  {part === 'header' && !habit.archived_at ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={stepCopy.addFor(habit.name)}
+                      hitSlop={ADD_STEP_HIT_SLOP}
+                      style={({ pressed }) => [styles.addStep, pressed && { opacity: 0.6 }]}
+                      onPress={event => { event.stopPropagation(); if (!pressBlocked()) setAdding(true); }}>
+                      <Icon name="plus" size={12} color={colors.textMuted} />
+                      <Txt variant="meta" tone="muted" numberOfLines={1}>{stepCopy.addShort}</Txt>
+                    </Pressable>
+                  ) : null}
+                  <View style={styles.sideRow}>
+                    {noStrip && !missing ? <AdjustButton name={habit.name} onPress={openMenu} style={styles.adjustInline} /> : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${habit.name} 단일 시작`}
+                      hitSlop={PLAY_HIT_SLOP}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        startSingle();
+                      }}
+                      style={({ pressed }) => [
+                        styles.singleStartBtn,
+                        {
+                          borderColor: colors.border,
+                          backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+                        },
+                      ]}>
+                      <Icon name="play" size={12} color={done ? colors.textFaint : colors.accentText} />
+                    </Pressable>
+                  </View>
                 </View>
+                <CheckIn
+                  priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+                  excused={excused}
+                  label={taskA11yLabel(excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 지우기` : checkInLabel(habit, done, weeklyGoalMet), priority)} />
               </View>
             )}
           </View>
@@ -1049,10 +1054,13 @@ const styles = StyleSheet.create({
     minWidth: SIZE, minHeight: 30, marginLeft: 'auto', paddingHorizontal: space.sm,
     borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
   },
-  adjustUnderRing: { marginLeft: 0 },
+  adjustInline: { minWidth: 44, marginLeft: 0 },
+  // Two short lines beside the ring, together no taller than it.
+  sideActions: { alignItems: 'flex-end', gap: 2 },
+  sideRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  addStep: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 20 },
   weekStrip: { flexDirection: 'row', gap: 4, maxWidth: 280 },
   weekStripSlot: { flexGrow: 1, flexBasis: 196, maxWidth: 280 },
-  ring: { alignItems: 'center', gap: space.xs },
   dayCell: { flex: 1, alignItems: 'center', gap: 3 },
   dot: { width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   stepperBox: {
