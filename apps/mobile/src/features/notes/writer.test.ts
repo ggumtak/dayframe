@@ -64,7 +64,9 @@ test('a new note exists only once something is written, and an emptied one can b
   await typedAndCleared.flush();
   typedAndCleared.change({ text: '' });
   await typedAndCleared.close();
-  assert.equal(notePage(store.book, id(1))?.purged, true);
+  const cleared = notePage(store.book, id(1))!;
+  assert.ok(cleared.removed.value !== null && !cleared.purged);
+  assert.equal(cleared.text.value, '잠깐', 'what was saved once goes to the trash');
 
   const note = newNote(id(2), uuid(), start, { title: '제목', text: '본문' });
   const kept = memoryStore(note);
@@ -126,6 +128,76 @@ test('an idle editor shows what arrives; a field being typed in keeps her text a
   assert.equal(writer.view.copies.length, 1);
 });
 
+test('a key pressed before the field shows an arriving text never replaces that text without a copy', async () => {
+  for (const typed of ['본문.', '본문', '분문', '']) for (const focused of [true, false]) {
+    const note = newNote(id(1), uuid(), start, { title: '제목', text: '본문' });
+    const store = memoryStore(note);
+    const writer = new NoteWriter(store, note.id, note);
+    if (focused) writer.focus('text');
+    const other = editNote(note, uuid(), Date.now(), { text: '다른 기기에서 쓴 긴 글' });
+    store.book = saveNote(store.book, note, other);
+    writer.receive(other);
+    assert.equal(writer.draft.text, focused ? '본문' : '다른 기기에서 쓴 긴 글');
+    // The field still showed the old text. No blur ever comes: the app is killed after this save.
+    writer.change({ text: typed });
+    await writer.flush();
+    const page = notePage(store.book, note.id)!;
+    const all = [page.text.value, ...page.copies.map(c => c.text)];
+    assert.ok(all.includes('다른 기기에서 쓴 긴 글'), typed + focused);
+    if (typed.length > 2) assert.ok(all.includes(typed), typed + focused);
+  }
+});
+
+test('the field with the cursor takes an arriving text when the cursor leaves, also one that came during a save', async () => {
+  const note = newNote(id(1), uuid(), start, { text: '본문' });
+  const store = memoryStore(note);
+  const writer = new NoteWriter(store, note.id, note);
+  writer.focus('text');
+  writer.change({ text: '본문 하나' });
+  const saving = writer.flush();
+  const other = editNote(note, uuid(), Date.now() + 60_000, { text: '다른 기기' });
+  store.book = saveNote(store.book, note, other);
+  writer.receive(notePage(store.book, note.id));
+  await saving;
+  assert.equal(writer.draft.text, '본문 하나');
+  await writer.blur('text');
+  const page = notePage(store.book, note.id)!;
+  assert.equal(writer.draft.text, page.text.value);
+  assert.deepEqual([page.text.value, ...page.copies.map(c => c.text)].sort(), ['다른 기기', '본문 하나']);
+});
+
+test('emptying a note puts what another device wrote meanwhile in the trash as well', async () => {
+  for (const focused of [true, false]) for (const fresh of [true, false]) {
+    const store = memoryStore();
+    let note: NotePage | undefined;
+    if (!fresh) store.book = saveNote(store.book, undefined, note = newNote(id(1), uuid(), start, { text: '처음' }));
+    const writer = new NoteWriter(store, id(1), note);
+    if (fresh) { writer.change({ text: '처음' }); await writer.flush(); }
+    if (focused) writer.focus('text');
+    const now = notePage(store.book, id(1))!;
+    store.book = saveNote(store.book, now, editNote(now, uuid(), Date.now(), { text: '다른 기기에서 쓴 긴 글' }));
+    writer.receive(notePage(store.book, id(1)));
+    writer.change({ text: '' });
+    await writer.close();
+    const page = notePage(store.book, id(1))!;
+    assert.ok(!page.purged);
+    const all = [page.text.value, ...page.copies.map(c => c.text)];
+    assert.ok(all.includes('다른 기기에서 쓴 긴 글'), JSON.stringify([focused, fresh, all]));
+  }
+});
+
+test('reading a note writes nothing, so leaving it has nothing to send', async () => {
+  const note = newNote(id(1), uuid(), start, { text: '본문' });
+  const writer = new NoteWriter(memoryStore(note), note.id, note);
+  writer.focus('text');
+  await writer.blur('text');
+  await writer.close();
+  assert.equal(writer.wrote, false);
+  writer.change({ text: '본문 더' });
+  await writer.flush();
+  assert.equal(writer.wrote, true);
+});
+
 test('a note deleted elsewhere while open says so, and writing in it brings it back', async () => {
   const note = newNote(id(1), uuid(), start, { text: '본문' });
   const store = memoryStore(note);
@@ -180,6 +252,8 @@ test('two open editors on two devices, random typing, syncs and restarts: no sav
     const names = ['write-a-' + round, 'write-b-' + round];
     const devices: Device[] = [await device(names[0]), await device(names[1])];
     const writers: (NoteWriter | undefined)[] = [];
+    // What each field still shows: it is redrawn some time after a text arrives.
+    const shows: ({ title: string; text: string } | undefined)[] = [];
     const typed = new Set<string>(), given = new Set<string>();
     let count = 0;
     const flaky: Exchange = async (known, changes) => {
@@ -197,6 +271,7 @@ test('two open editors on two devices, random typing, syncs and restarts: no sav
       if (!writers[n]) {
         const page = pick(noteValues(await d.read()).filter(p => !p.purged));
         writers[n] = new NoteWriter({ access: change => d.accessNotes(owner, change), uuid, now: () => now + n * 7000 }, page?.id ?? uuid(), page);
+        shows[n] = undefined;
       }
       const writer = writers[n]!;
       const kind = random();
@@ -204,7 +279,10 @@ test('two open editors on two devices, random typing, syncs and restarts: no sav
         const word = 'w' + count++ + 'w';
         loose[n].add(word);
         const field = chance(0.85) ? 'text' as const : 'title' as const;
-        const shown = writer.draft[field].split(' ').filter(Boolean);
+        if (chance(0.3)) writer.focus(field);
+        const late = chance(0.5) ? shows[n]?.[field] : undefined;
+        shows[n] = undefined;
+        const shown = (late ?? writer.draft[field]).split(' ').filter(Boolean);
         if (shown.length > 2 && chance(0.3)) given.add(shown.shift()!);
         writer.change({ [field]: [...shown, word].join(' ') });
         if (chance(0.4) && await writer.flush()) saved(n);
@@ -213,8 +291,11 @@ test('two open editors on two devices, random typing, syncs and restarts: no sav
         await writer.flush();
         d.disk.rows.delete('fault');
       } else if (kind < 0.8) {
+        const { title, text } = writer.draft;
         await d.sync(flaky).catch(error => assert.match(String(error), /no line|lost reply/));
         writer.receive(notePage(await d.read(), writer.id));
+        shows[n] = { title, text };
+        if (chance(0.3)) { await writer.blur(chance(0.5) ? 'text' : 'title'); shows[n] = undefined; }
       } else if (kind < 0.88) {
         if (await writer.close()) { saved(n); writers[n] = undefined; }
       } else if (kind < 0.94) {

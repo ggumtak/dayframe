@@ -30,6 +30,35 @@ test('starting the app reads no note, and a device without notes pays nothing', 
   assert.ok(!recordKeys.includes(key));
 });
 
+test('a note edited while an exchange is on its way waits for its own turn; one left behind does not', async () => {
+  const server = account();
+  const d = await device('pace');
+  await save(d, undefined, first);
+  const typed = editNote(first, id(2), start + 5, { text: '처음부터 더' });
+  const more = await d.exchangeRecords(owner, async (known, changes) => {
+    const rows = await server.exchange(known, changes);
+    await save(d, first, typed);
+    return rows;
+  });
+  assert.equal(more, false, 'its edit has set the five second timer');
+  assert.equal((await get(d)).text.value, '처음부터 더');
+  await d.sync(server.exchange);
+  assert.equal((server.rows.get(key)!.payload as unknown as NotePage).text.value, '처음부터 더');
+  for (let n = 10; n < 40; n++) await save(d, undefined, newNote(id(n), id(200 + n), start, { text: '글 ' + n }));
+  assert.equal(await d.exchangeRecords(owner, server.exchange), true, 'thirty notes do not fit in one request');
+});
+
+test('a copy that moves out joins a note already made from the same writing instead of being dropped', () => {
+  const copies = Array.from({ length: NOTE_LIMITS.copies }, (_, n) => ({ op: id(300 + n), at: start + 50 + n, title: '', text: '다른 글 ' + n }));
+  const mine = editNote(first, id(2), start + 5, { text: '이 기기의 긴 글' });
+  const theirs = { ...editNote(first, id(3), start + 9, { text: '다른 기기의 글' }), copies };
+  const there = newNote(id(2), id(2), start + 3, { text: '전에 나온 글' });
+  const base = new Map([[key, { revision: 1, base: theirs }], [noteKey(there.id), { revision: 1, base: there }]]);
+  const book = saveNote(base, first, mine);
+  const words = noteValues(book).flatMap(page => [page.text.value, ...page.copies.map(c => c.text)]);
+  for (const text of ['이 기기의 긴 글', '다른 기기의 글', '전에 나온 글', ...copies.map(c => c.text)]) assert.ok(words.includes(text), text);
+});
+
 test('two devices typing in the same note offline keep both writings and end up equal', async () => {
   const server = account();
   const a = await device('two-a'), b = await device('two-b');

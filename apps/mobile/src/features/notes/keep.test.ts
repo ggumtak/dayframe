@@ -10,7 +10,9 @@ import { emptyData } from '../backup/offlineData.ts';
 import { decodeBackup, encodeBackup } from '../backup/streamFormat.ts';
 
 import { bookNotes, findNotes, liveNotes, removedNotes, searchWords } from './list.ts';
-import { exportNotes, importNotes, notePage, notePrefix, purgeExpired, saveNote } from './state.ts';
+import { heardServerTime } from '../sync/serverTime.ts';
+
+import { exportNotes, importNotes, notePage, notePrefix, purgeExpired, saveNote, trashSeen } from './state.ts';
 import { account, device, type Device, memoryDisks, owner } from './testDevices.ts';
 
 after(memoryDisks());
@@ -58,7 +60,8 @@ test('after 30 days the writing goes, only where nothing is waiting, and a resto
   await save(a, undefined, first);
   const removed = removeNote(first, id(2), start + 1);
   await save(a, first, removed);
-  const expire = (d: Device, now: number) => d.accessNotes(owner, all => purgeExpired(all, uuid, now));
+  // Seen when it was deleted, so only the note's own date counts here.
+  const expire = (d: Device, now: number) => d.accessNotes(owner, all => purgeExpired(all, uuid, now, trashSeen(all, {}, 0)));
   await expire(a, start + 40 * day);
   assert.equal((await get(a)).text.value, '기차표와 숙소', 'not sent yet, so it stays');
   await a.sync(server.exchange);
@@ -120,14 +123,66 @@ test('restoring never replaces writing: a changed note gets the old text as a co
   assert.deepEqual(mergeDevice(file(page), file(first)), {}, 'once is enough');
   assert.deepEqual(mergeDevice(file(editNote(first, id(2), start + 5, { text: '기차표와 숙소, 우산' })), file(first)), {}, 'already in the text');
   const removed = removeNote(now, id(3), start + 9);
-  assert.deepEqual(mergeDevice(file(removed), file(first)), {});
-  assert.deepEqual(mergeDevice(file(emptied(removed, id(4), start + 10)), file(first)), {});
+  const trashed = readNote(key, JSON.parse(mergeDevice(file(removed), file(first))[key]));
+  assert.deepEqual([trashed.text.value, trashed.removed, trashed.copies.length], ['버스표', removed.removed, 1]);
+  assert.deepEqual(mergeDevice(file(trashed), file(first)), {});
 
   // Full: what has no room is reported, and every copy that was here is still here.
   const copies = Array.from({ length: NOTE_LIMITS.copies }, (_, n) => ({ op: id(200 + n), at: start, title: '', text: '다른 글 ' + n }));
   const full = importNotes(bookOf({ ...now, copies }), Object.entries(file(first)));
   assert.equal(full.left, 1);
   assert.deepEqual(notePage(full.book, first.id)!.copies, copies);
+});
+
+test('a file brings the writing of a note removed for good back to the trash, from today, and never to the list', async () => {
+  const server = account();
+  const a = await device('file-a'), b = await device('file-b');
+  const gone = emptied(removeNote(first, id(2), start + 1), id(3), start + 40 * day);
+  await save(a, undefined, gone);
+  await a.sync(server.exchange);
+  await b.sync(server.exchange);
+  const before = Date.now();
+  const restore = () => a.accessNotes(owner, all => importNotes(all, Object.entries(file(first))).book);
+  await restore();
+  const back = await get(a);
+  assert.deepEqual([back.title.value, back.text.value, back.purged], ['여행 준비', '기차표와 숙소', undefined]);
+  assert.ok(back.removed.value! >= before, 'thirty days from now');
+  assert.deepEqual(liveNotes(await a.read()), []);
+  await restore();
+  assert.deepEqual(await get(a), back, 'once is enough');
+  await a.sync(server.exchange);
+  await b.sync(server.exchange);
+  assert.deepEqual(await get(b), back);
+});
+
+test('nothing is removed for good by the clock of a phone, only 30 days of the server after it was seen deleted', async () => {
+  const server = account();
+  const a = await device('clock-a');
+  const removed = removeNote(first, id(2), start + 1);
+  await save(a, undefined, removed);
+  await a.sync(server.exchange);
+  const visit = async (at?: number) => { if (at) heardServerTime(new Date(at).toUTCString()); await a.cleanNotes(owner, uuid); return !!(await get(a)).purged; };
+  assert.equal(await visit(), false, 'no server time');
+  heardServerTime('nonsense');
+  assert.equal(await visit(), false);
+  // Deleted on a phone whose clock was 100 days behind.
+  assert.equal(await visit(start + 100 * day), false);
+  assert.equal(await visit(start + 130 * day), false);
+  assert.equal(await visit(start + 129 * day), false, 'the time never goes back');
+  // Restored and deleted again: from the start.
+  await save(a, await get(a), restoreNote(await get(a), id(4), start));
+  await save(a, await get(a), removeNote(await get(a), id(5), start));
+  await a.sync(server.exchange);
+  assert.equal(await visit(start + 131 * day), false);
+  assert.equal(await visit(start + 160 * day), false);
+  assert.equal(await visit(start + 162 * day), true);
+  await a.eraseNotes(owner);
+  assert.deepEqual([...a.disk.rows.keys()].filter(name => name.includes('notes')), []);
+});
+
+test('the 30 days never start before the writing itself, on a phone whose clock is behind', () => {
+  const removed = removeNote(first, id(2), start - 40 * day);
+  assert.ok(removed.removed.value! > start);
 });
 
 test('a broken or newer note in a file is left out and reported, and the rest comes back', () => {

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
-import { accessNotes, notesProtection, notesSnapshot, onRecordChange, retryNotes } from '@/features/sync/storage';
+import { accessNotes, cleanNotes, notesProtection, notesSnapshot, onRecordChange, retryNotes } from '@/features/sync/storage';
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
 
 import { emptied, newNote, type NoteFields, type NotePage, removeNote, restoreNote } from '../../../../../packages/shared/notes';
 import * as c from './copy';
-import { notePage, notePrefix, purgeExpired, saveNote } from './state';
+import { notePage, notePrefix, saveNote } from './state';
 import type { NoteStore } from './writer';
 
 export const noteStore = (owner: string): NoteStore => ({ access: change => accessNotes(owner, change), uuid });
@@ -47,7 +47,7 @@ export async function addNote(owner: string, fields: Partial<NoteFields>) {
 /** Once each time the list is opened. Nothing runs for people who never open it. */
 export function usePurge(owner: string, ready: boolean) {
   useEffect(() => {
-    if (ready) void accessNotes(owner, book => purgeExpired(book, uuid, Date.now())).catch(() => { /* The next visit. */ });
+    if (ready) void cleanNotes(owner, uuid).catch(() => { /* The next visit. */ });
   }, [owner, ready]);
 }
 /** Only after the person confirmed it. Writing from another device that this one has not seen yet still brings the note back. */

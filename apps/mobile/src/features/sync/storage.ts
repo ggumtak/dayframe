@@ -13,7 +13,7 @@ import {
 import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
 import { stepPages } from '../habitSteps/state.ts';
-import { notePages } from '../notes/state.ts';
+import { notePages, purgeExpired, type TrashSeen, trashSeen } from '../notes/state.ts';
 import { ebookPages, type EbookReplica } from '../reading/ebook.ts';
 import { readingPages, type ReadingReplica } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
@@ -25,6 +25,7 @@ import { skinPages } from '../skin/state.ts';
 
 import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
+import { lastServerTime } from './serverTime.ts';
 import {
   brokenDay, DamagedRecord, diaryKey, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
   pack, readRecords, recordKeys, rewriteKey, same, taskAppsKey, unpack, weeklyMemoKey,
@@ -296,13 +297,15 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
     damaged?: Set<string>;
     needsRead?: boolean;
     erased?: boolean;
+    /** Edited since the last exchange began. */
+    fresh: Set<string>;
     sent: Map<string, PageChange<P>>;
   };
   const states = new WeakMap<Replica, State>();
   function get(r: Replica): State {
     let state = states.get(r);
     if (!state) {
-      state = { sent: new Map() };
+      state = { sent: new Map(), fresh: new Set() };
       states.set(r, state);
     }
     return state;
@@ -364,6 +367,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
         for (const key of state.blocked ?? []) if (before.get(key) !== next.get(key)) throw new Error('Record unavailable');
         await persist(r, before, next);
         if (replica !== r || state.erased) throw new Error('Record account changed');
+        if (slow) for (const [key, row] of next) if (row !== before.get(key)) state.fresh.add(key);
         if (!deviceOnly || [...next].some(([k, v]) => k !== deviceOnly && before.get(k) !== v)) edits.forEach(fn => fn(slow));
       }
       if (state.book !== next) {
@@ -412,6 +416,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
   function collect(r: Replica, changes: Change[], known: Record<string, number>) {
     const state = get(r);
     state.sent.clear();
+    state.fresh.clear();
     let room = CHANGE_WEIGHT;
     for (const [key, { revision, pending }] of state.book ?? []) {
       if (key === deviceOnly) continue;
@@ -428,9 +433,11 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
     }
   }
 
+  // A slow page edited during the exchange has set its own timer. Sending it at once would send a text being typed back
+  // to back wherever an exchange takes longer than a pause.
   function pending(r: Replica) {
     const state = get(r);
-    return state.book && [...state.book].some(([key, row]) => row.pending && sendable(state, key));
+    return state.book && [...state.book].some(([key, row]) => row.pending && !state.fresh.has(key) && sendable(state, key));
   }
 
   async function receive(r: Replica, rows: Row[]) {
@@ -490,7 +497,25 @@ export const eraseSteps = steps.erase;
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
 const notes = scopedStore(notePages, undefined, () => true);
-export const { snapshot: notesSnapshot, access: accessNotes, retry: retryNotes, erase: eraseNotes } = notes;
+export const { snapshot: notesSnapshot, access: accessNotes, retry: retryNotes } = notes;
+const trashKey = (owner: string) => 'local/notes-trash-v1/' + encodeURIComponent(owner);
+export async function eraseNotes(owner: string) {
+  await notes.erase(owner);
+  await ordered(() => recordDisk.multiRemove([trashKey(owner)]));
+}
+/** Removes for good what has been in the trash for 30 days. Without the server's time it does nothing: the next visit will. */
+export async function cleanNotes(owner: string, uuid: () => string) {
+  // In this order: every deletion the server is known to have is older than its last answer.
+  const book = await accessNotes(owner), now = lastServerTime(), key = trashKey(owner);
+  if (now === undefined) return;
+  const raw = await ordered(() => recordDisk.getItem(key));
+  let before: TrashSeen = {};
+  // An unreadable list starts the 30 days again.
+  try { before = (JSON.parse(raw ?? '{}') ?? {}) as TrashSeen; } catch { /* Later is fine. */ }
+  const seen = trashSeen(book, before, now), next = JSON.stringify(seen);
+  if (next !== (raw ?? '{}')) await ordered(() => recordDisk.setItem(key, next));
+  if (Object.keys(seen).length) await accessNotes(owner, current => purgeExpired(current, uuid, now, seen));
+}
 /** Keys of notes this version could not read. They stay as they are and nothing is written over them. */
 export function notesProtection(owner: string): ReadonlySet<string> | undefined {
   return replica?.id === owner ? notes.get(replica).blocked : undefined;

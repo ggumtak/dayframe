@@ -50,7 +50,7 @@ export function memoryDisks() {
     // An app from before 자유노트: the key means nothing to it.
     if (specifier === '../notes/state.ts' && source.searchParams.has('legacy')) {
       const url = next(specifier, context).url;
-      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent('import { notePages as p } from "' + url +
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent('export * from "' + url + '"; import { notePages as p } from "' + url +
         '"; export const notePages = { ...p, matches: () => false, loadBook: async () => new Map() };') };
     }
     return next(specifier, context);

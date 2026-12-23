@@ -52,7 +52,7 @@ const summary = (page: NotePage, revision: number) => ({
 
 async function list(db: Supabase, book: string | undefined, offset: number) {
   const found: (ReturnType<typeof summary> & { starts_with: string })[] = [];
-  let unreadable = 0, inTrash = 0;
+  let unreadable = 0, inTrash = 0, size = 0;
   const prefix = noteKey("");
   for (let cursor = "";;) {
     const rows = await db.rest<Row[]>(table, { select, record_key: "like." + prefix + "*", payload: "not.is.null",
@@ -62,6 +62,8 @@ async function list(db: Supabase, book: string | undefined, offset: number) {
     cursor = rows[rows.length - 1].record_key;
     for (const row of rows) {
       if (!isNoteKey(row.record_key)) continue;
+      size += JSON.stringify(row.payload).length;
+      check(size <= 8_000_000, "Too many notes to list at once. Read one by its note_id, or search in the app.");
       let page: NotePage;
       try { page = readNote(row.record_key, row.payload); } catch { unreadable++; continue; }
       if (page.purged) continue;
