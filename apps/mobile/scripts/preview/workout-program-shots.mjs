@@ -113,10 +113,10 @@ export default [
     { click: { text: '5일차 · 선택' }, noSettle: true }, tap('이 일차로 선택'), wait(), snap('optional'),
     tap('선택 운동 건너뛰기'), expect('프로그램 1 · 4주차 · 1일차')]),
   shot('library', [tap('루틴 · 프로그램 전환'), wait(), snap('switch'), tap('구름 지도'),
-    expect('프로그램 1 · 1주차 · 1일차'), tap('1RM'), wait(), snap('max'),
-    fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('1RM'), wait(), snap('new-max'),
+    expect('프로그램 1 · 1주차 · 1일차'), tap('최고 무게 기록'), wait(), snap('max'),
+    fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('최고 무게 기록'), wait(), snap('new-max'),
     tap('2026-01-02 1RM 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
-    wait(), tap('1RM'), wait(), check(async page => {
+    wait(), tap('최고 무게 기록'), wait(), check(async page => {
       assert.equal(await page.getByText('2026-01-02', { exact: true }).count(), 1);
       assert.ok((await page.locator('body').innerText()).includes('스쿼트 15 kg'));
     })]),

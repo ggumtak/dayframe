@@ -118,11 +118,12 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.
   종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
   이대로 저장 to keep the log as entered.
-  Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if available.
+  Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if its numbers differ.
   Empty fields use small regular `textFaint`, suggestions use medium `textMuted`, and entries use bold `text`.
   All three meet 4.5:1 on both row backgrounds. Controls have 48 dp targets. Large text stacks the fields.
   The number pad takes the action bar's place
-  while editing. 다음 changes fields and 다음 세트 기록 records a set. Rest keeps counting after the alert.
+  while editing. 다음 changes fields. On the last field of an open set the same key says 세트 기록 and does what its box does;
+  it stays dim until a count is typed. 다음 세트 기록 on the bar records the current set. Rest keeps counting after the alert.
   The sheet marks the current exercise and
   routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
   Reorder views have drag and labelled arrows.

@@ -32,6 +32,8 @@ export const history = '독서 기록';
 export const noHistory = '아직 독서 기록이 없어요';
 export const finished = '완독';
 export const paused = '잠시 쉬는 책';
+/** Beside the month's name, all books together. */
+export const monthPages = (n: number) => '총 ' + n + '쪽 읽음';
 export const moreHistory = '이전 기록 더 보기';
 export const moreBooks = '책 더 보기';
 export const allHistory = '독서 기록 모두 보기';
@@ -52,7 +54,6 @@ export const status = {
   complete, chooseBook: firstBook, unknownTotal: unknown, confirmFinish: '마지막 쪽까지 읽었어요',
 } as const;
 export const gentleStart = '오늘부터 가볍게 시작해요';
-export const replan = '계획 조정하기';
 export const log = '읽은 곳 기록하기';
 export const editLog = '그날 독서 기록 고치기';
 export const progress = '읽은 곳 기록하기';

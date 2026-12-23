@@ -20,6 +20,16 @@ export function pressKey(field: Field, value: string, key: string, selection: Ra
   if (validNumber(field, next)) return { value: next, cursor: start + key.length };
 }
 
+/** On an open set's last field the big key records the set, as its box does. Not ready: nothing usable is typed. */
+export function recordTarget(blocks: Block[], { id, field }: Target): { id: string; ready: boolean } | undefined {
+  if (field !== 'reps') return;
+  for (const block of blocks) for (const { sets } of block) {
+    const set = sets.find(s => s.id === id);
+    // An empty weight is a bodyweight set. A lone decimal point is no weight.
+    if (set) return set.done ? undefined : { id, ready: /\d/.test(set.reps) && set.kg !== '.' };
+  }
+}
+
 // Follow the same interleaved rounds as the live timer. Find the next eligible
 // round per member without constructing a sequence for the whole workout.
 export function nextField(blocks: Block[], target: Target, past = false, warmups?: ReadonlySet<string>): Target | undefined {

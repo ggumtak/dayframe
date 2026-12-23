@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Field, nextField, pressKey, validNumber } from './keypad.ts';
+import { type Field, nextField, pressKey, recordTarget, validNumber } from './keypad.ts';
 import { completeRemaining, current, type Entry, mark, openDraft, undoRemaining } from './model.ts';
 import { liveKey, saveLive, workoutPages } from './state.ts';
 
@@ -89,4 +89,50 @@ test('모두 waits for an unfinished partner and supports all done, zero rest an
   assert.equal(completeRemaining(last.next), undefined);
   assert.deepEqual(undoRemaining(last.next, last.before), bench.next);
   assert.equal(completeRemaining(openDraft(null, true, [])), undefined);
+});
+
+test('the last field of an open set records it, exactly like its box: rest, next set, supersets', () => {
+  const d = openDraft(plan, true, [], 100);
+  const [a, b] = d.blocks[0][0].sets, [p] = d.blocks[0][1].sets;
+  for (const set of [a, b, p]) set.reps = '8';
+  assert.equal(recordTarget(d.blocks, { id: a.id, field: 'kg' }), undefined);
+  assert.deepEqual(recordTarget(d.blocks, { id: a.id, field: 'reps' }), { id: a.id, ready: true });
+  // The partner of the round comes first, without a rest. The round's last set starts the rest and the next round.
+  const one = mark(d, a.id, 200);
+  assert.equal(one.rest, null);
+  assert.equal(current(one)?.set.id, p.id);
+  const two = mark(one, p.id, 300);
+  assert.deepEqual(two.rest, { from: p.id, start: 300, end: 60300 });
+  assert.equal(current(two)?.set.id, b.id);
+  // A recorded set keeps 다음, so the key can never untick it.
+  assert.equal(recordTarget(two.blocks, { id: a.id, field: 'reps' }), undefined);
+  assert.equal(recordTarget(d.blocks, { id: 'gone', field: 'reps' }), undefined);
+  assert.equal(recordTarget(d.blocks, { id: '', field: 'seconds' }), undefined);
+});
+
+test('an empty count or a lone decimal point does not record, a bodyweight or timed set does', () => {
+  const { blocks } = openDraft(plan, true, []);
+  const [set] = blocks[1][0].sets;
+  const ready = (kg: string, reps: string) => {
+    Object.assign(set, { kg, reps });
+    return recordTarget(blocks, { id: set.id, field: 'reps' })?.ready;
+  };
+  assert.equal(ready('40', ''), false);
+  assert.equal(ready('.', '8'), false);
+  assert.equal(ready('', '12'), true);
+  assert.equal(ready('', '45'), true);
+  assert.equal(ready('2.', '8'), true);
+  assert.equal(ready('.5', '0'), true);
+});
+
+test('a warm-up recorded from the pad starts no rest and hands over to the working sets', () => {
+  const d = openDraft(plan, true, [], 100);
+  const [warm, work] = d.blocks[0][0].sets;
+  warm.reps = '10';
+  d.selected = warm.id;
+  assert.deepEqual(recordTarget(d.blocks, { id: warm.id, field: 'reps' }), { id: warm.id, ready: true });
+  const next = mark(d, warm.id, 200, new Set([warm.id]));
+  assert.equal(next.rest, null);
+  assert.equal(next.selected, null);
+  assert.equal(current(next, new Set([warm.id]))?.set.id, work.id);
 });
