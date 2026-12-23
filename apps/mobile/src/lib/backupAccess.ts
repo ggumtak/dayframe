@@ -1,3 +1,4 @@
+import { canonicalTagName } from '../features/tasks/taskKind.ts';
 import { checkedServer, validId } from '../features/backup/serverRows.ts';
 import type { BackupServerData } from '../features/backup/format.ts';
 import { ApiFailure } from './apiErrors.ts';
@@ -41,5 +42,6 @@ export function prepareInsert<K extends BackupTable>(
     habits: [], habit_logs: [], focus_sessions: [], [table]: rows,
   }, owner)[table];
   if (checked.length !== rows.length) throw new ApiFailure(400, 'INVALID_INPUT', 'Invalid row');
+  if (table === 'tags') for (const row of checked as BackupRows['tags'][]) row.name = canonicalTagName(row.name);
   return checked;
 }

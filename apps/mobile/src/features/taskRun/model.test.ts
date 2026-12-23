@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { arrangeToday } from '../tasks/todayOrder.ts';
-import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, sameDue, type TaskRun, waitingStep } from './model.ts';
+import { arrangeToday, partitionKinds } from '../tasks/todayOrder.ts';
+import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
 
 const row = (id: string) => ({ id, due_at: '2026-12-20T00:00:00Z', parent_task_id: null, completed_at: null });
 const rows = ['a', 'b', 'c', 'd'].map(row);
@@ -36,9 +36,10 @@ test('a task added offline stays the next step once the server writes its time i
   const synced = new Map(tasks);
   synced.set('b', { ...row('b'), due_at: '2026-12-20T00:00:00+00:00' });
   assert.equal(advance(run, synced).index, 1);
-  assert.equal(sameDue('2026-12-20T09:00:00+09:00', run.steps[1].due), true);
-  assert.equal(sameDue('2026-12-20T00:01:00+00:00', run.steps[1].due), false);
-  assert.equal(sameDue(null, run.steps[1].due), false);
+  const at = (due_at: string | null) => advance(run, new Map(tasks).set('b', { ...row('b'), due_at } as ReturnType<typeof row>)).index;
+  assert.equal(at('2026-12-20T09:00:00+09:00'), 1);
+  assert.equal(at('2026-12-20T00:01:00+00:00'), 2);
+  assert.equal(at(null), 2);
 });
 
 test('restart retains only a matching session and never adopts another session on the same task', () => {
@@ -89,4 +90,27 @@ test('a failed or quarantined planning book does not hold the run in loading', (
   assert.equal(planningBlock({ enabled: true }, false, false, false), 'loading');
   assert.equal(planningBlock({ enabled: true }, true, false, true), undefined);
   assert.equal(planningBlock({ enabled: false }, false, false, false), undefined);
+});
+
+test('checks sort by clock then position and never enter the visible focus queue', () => {
+  const list = rows.map((t, i) => ({ ...t, all_day: i !== 1, position: 4 - i, priority: i + 1 }));
+  const checks = new Set(['a', 'b', 'd']);
+  assert.deepEqual(partitionKinds(list, checks).checks.map(t => t.id), ['b', 'd', 'a']);
+  assert.deepEqual(runSteps(list, checks), [run.steps[2]]);
+  assert.equal(partitionKinds(list, new Set()).focus, list);
+});
+
+test('reclassification skips the next step and detaches the current session without adopting a replacement', () => {
+  assert.equal(advance(run, tasks, new Set(['b'])).index, 2);
+  assert.equal(reconcile(run, tasks, [session], 'a', false, new Set(['a'])), null);
+  assert.equal(reconcile(run, tasks, [], undefined, false, new Set(), true), run);
+  assert.equal(reconcile(run, tasks, [{ ...session, id: 'other' }], 'a', false, new Set(), true), null);
+});
+
+test('the cursor accepts a synced representation of the same instant only for that occurrence', () => {
+  const synced = new Map(tasks);
+  synced.set('b', { ...row('b'), due_at: '2026-12-20T09:00:00+09:00' });
+  assert.equal(advance(run, synced).index, 1);
+  synced.set('b', { ...row('b'), due_at: '2026-12-20T00:00:00.000001+00:00' });
+  assert.equal(advance(run, synced).index, 2);
 });

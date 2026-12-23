@@ -529,6 +529,14 @@ test('E: day-type undo previews the exact latest change and runs alone', () => {
   assert.doesNotMatch(prompt, /draft-w/, 'write ids stay on the phone');
 });
 
+test('task kind and list defaults are structured edits, hidden tags and check-only starts are refused', () => {
+  const result = parse([make('add_task', '', { title: 'shop', task_kind: 'check' }), make('update_task', 't', { task_kind: 'focus' }),
+    make('add_list', '', { title: 'shopping', list_check_only_default: 'true' }), make('update_list', 'p', { list_check_only_default: 'false' })]);
+  assert.deepEqual(result.actions.map(a => a.taskKind ?? a.listCheckOnlyDefault), ['check', 'focus', true, false]);
+  assert.equal(parse([make('start_focus', 't')], { ...workspace, tasks: [{ ...workspace.tasks[0], checkOnly: true }] }).actions.length, 0);
+  assert.equal(parse([make('add_tag', '', { title: '@__df_checkonly' }), make('update_task', 't', { add_tag: '__DF_CHECKONLY' })]).actions.length, 0);
+});
+
 test('private feedback requires preview even for an otherwise automatic task or habit addition', () => {
   const state = { ...planned, shareWriting: true, planningAssist: assist({ feedback: [
     { date, owner: 'paper', text: '' },

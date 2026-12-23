@@ -43,7 +43,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
     drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; };
-  export const saveRecordEdits = () => state.unsaved ?? [], feedbackDomain = 'feedback', activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
+  export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], feedbackDomain = 'feedback', activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
 `);
 
 test('v2 restore and later send preserve old habit IDs and practice writing whether the goal link arrives early or late', async () => {

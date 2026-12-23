@@ -1,3 +1,5 @@
+import { isHiddenTag } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
@@ -52,6 +54,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
 
   const saveRename = (target: Tag) => {
     const name = normalizeTagDraft(draft);
+    if (isHiddenTag(name)) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!name) return;
     if (name === target.name) {
       stepBack();

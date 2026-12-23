@@ -42,9 +42,28 @@ const layout = check(async page => {
 });
 
 // Same React commit probe as workout-render-shots. Count TaskRow work, excluding memo bailouts.
-function instrument() {
+export function instrument() {
   let previous = new Map();
   window.rowRenders = 0;
+  window.runCommits = 0;
+  window.queueBuilds = 0;
+  const timeouts = new Set(), intervals = new Set();
+  const schedule = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
+  const start = window.setInterval.bind(window), stop = window.clearInterval.bind(window);
+  window.probe = () => [window.rowRenders, window.runCommits, timeouts.size, intervals.size, window.queueBuilds];
+  window.setTimeout = (fn, ms, ...args) => {
+    if (typeof fn !== 'function' || !fn.toString().includes('2147483647')) return schedule(fn, ms, ...args);
+    const id = schedule(() => { timeouts.delete(id); fn(...args); }, ms);
+    timeouts.add(id);
+    return id;
+  };
+  window.clearTimeout = id => { timeouts.delete(id); cancel(id); };
+  window.setInterval = (fn, ms, ...args) => {
+    const id = start(fn, ms, ...args);
+    if (ms === 1000) intervals.add(id);
+    return id;
+  };
+  window.clearInterval = id => { intervals.delete(id); stop(id); };
   window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
     supportsFiber: true, inject: () => 1, onCommitFiberUnmount() {},
     onCommitFiberRoot(_i, root) {
@@ -52,6 +71,18 @@ function instrument() {
       function visit(fiber) {
         for (let f = fiber; f; f = f.sibling) {
           const p = f.memoizedProps;
+          if (p?.focus && p.tasks && p.sessions && typeof f.type === 'function') {
+            if (previous.get('provider') !== f && (f.flags & 1)) window.runCommits++;
+            next.set('provider', f);
+            // Track runSteps' memoized Step[] identity, independent of minute updates to the caption.
+            for (let hook = f.memoizedState; hook; hook = hook.next) {
+              const memo = hook.memoizedState;
+              if (Array.isArray(memo?.[0]) && memo[0][0]?.due && memo[1]?.[1] instanceof Set) {
+                if (previous.get('steps') !== memo[0]) window.queueBuilds++;
+                next.set('steps', memo[0]);
+              }
+            }
+          }
           if (typeof f.type === 'function' && p?.variant === 'today' && p.task && p.onComplete && 'inlineSubtask' in p) {
             const id = p.task.id;
             const prev = previous.get(id);

@@ -14,6 +14,7 @@ export const ACTIONS = {
   calendarSelect: 'CALENDAR_SELECT',
   refresh: 'REFRESH',
   quickAdd: 'QUICK_ADD',
+  repairKind: 'REPAIR_KIND',
   quickAddHabit: 'QUICK_ADD_HABIT',
   postpone: 'POSTPONE',
   rescheduleOverdue: 'RESCHEDULE_OVERDUE',

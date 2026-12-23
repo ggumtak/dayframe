@@ -1,3 +1,4 @@
+import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
@@ -51,7 +52,7 @@ export interface Workspace {
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
-  tasks: (Named & { duration_minutes?: number | null })[];
+  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null })[];
   taskRun?: RunPreview;
   habits: (Named & { archived?: boolean })[];
   dayData?: DayData;
@@ -229,13 +230,14 @@ export function parseWorkspaceOperation(
     const title = stop ? run.current : run.next;
     const detail = stop ? (w.focus.id ? runCopy.stopDetail : runCopy.end)
       : !run.active ? runCopy.count(run.count) : w.focus.id ? runCopy.skipDetail : runCopy.next;
-    return { kind, key: run.key, title: title || runLabels[kind], detail };
+    return { kind, key: run.key, title: title || runLabels[kind],
+        detail: [detail, run.appointment, run.errands ? kindCopy.errands(run.errands) : null].filter(Boolean).join(' · ') };
   }
   if (kind === 'start_focus') {
     if (w.focus.id || w.focus.rest || !only('focus_mode', 'duration_minutes')) return null;
     const task = w.tasks.find(item => item.id === id);
     const habit = w.habits.find(item => item.id === id);
-    if (id && (!!task === !!habit)) return null;
+    if (task?.checkOnly || (id && (!!task === !!habit))) return null;
     if (task && !fields.size) {
       const launch = resolveTaskFocusLaunch(task);
       return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
@@ -375,7 +377,8 @@ export function workspacePrompt(w: Workspace): string {
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
-    taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count },
+    taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count,
+      appointment: w.taskRun.appointment, errands: w.taskRun.errands },
     planning: w.planning,
     ...planningPrompt(w.planningAssist, w.dayUndo, w.shareWriting),
     writingAttached: w.shareWriting,

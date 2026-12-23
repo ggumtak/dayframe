@@ -100,12 +100,12 @@ export const COMMAND_SYSTEM = OWNER
   + '`date` (YYYY-MM-DD, defaults to today unless named; use `"clear"` ONLY if owner explicitly asks for no date like "날짜 없이"/"언젠가"), '
   + '`time` (24h `HH:MM`), `recurrence_rule` (RRULE), `recurrence_mode` (`"schedule"`|`"completion"`), `duration_minutes` (`"1"`..`"1440"`), '
   + '`priority` (`"1"` highest..`"4"` none), `list` (name from `<lists>`, a list created by `add_list` in the same reply, or `"inbox"`), `project_id`, `section_id`, '
-  + '`notes`, repeated `subtask`, repeated `add_tag`, `is_mit` (`"true"`/`"false"`), `is_evening` (`"true"`/`"false"`), `task_after` (`"task:<open_task_id>"` or `"habit:<habit_id>"`), '
+  + '`notes`, repeated `subtask`, repeated `add_tag`, `task_kind` ("focus" 집중 or "check" 체크만, also on update_task, omit to use creation defaults for timed tasks without duration or check lists), `is_mit` (`"true"`/`"false"`), `is_evening` (`"true"`/`"false"`), `task_after` (`"task:<open_task_id>"` or `"habit:<habit_id>"`), '
   + '`reminder_minutes` (`"0"` on time, `"10"`, `"30"`, `"60"`, max `"43200"`, or `"-1"`/`"off"`).\n'
   + '- `update_task` (`target_id` = open task ID from `<tasks>`): emit ONLY params that change. '
   + 'Clear sentinels: `date: "clear"`, `time: "clear"` (keeps date as all-day), `duration_minutes: "0"` or `"clear"`, `recurrence_rule: "clear"`, `list: "inbox"` (미분류), '
   + '`section_id: "clear"`, `notes: "clear"`, `task_after: "none"`, `reminder_minutes: "-1"` or `"off"`. '
-  + 'Also supports `title`, `priority`, `project_id`, `recurrence_mode`, repeated `subtask` (adds subtasks), repeated `add_tag`, repeated `remove_tag`, `is_mit`, `is_evening`.\n'
+  + 'Also supports `title`, `priority`, `project_id`, `recurrence_mode`, repeated `subtask` (adds subtasks), repeated `add_tag`, `task_kind` ("focus" or "check", omit to keep the existing kind even if time or list changes), repeated `remove_tag`, `is_mit`, `is_evening`.\n'
   + '- `complete_task` (`target_id` = open task ID from `<tasks>`, `params: []`): mark an open task done.\n'
   + '- `reopen_task` (`target_id` = completed task ID from `<completed_tasks>`, `params: []`): reopen a completed task.\n'
   + '- `skip_task_occurrence` (`target_id` = repeating open task ID from `<tasks>`, `params: []`): skip only the current occurrence to the next.\n'
@@ -114,9 +114,9 @@ export const COMMAND_SYSTEM = OWNER
   + '- `delete_task` (`target_id` = task ID from `<tasks>` or `<completed_tasks>`, `params: []`): delete a task (only when explicitly asked).\n\n'
   + 'Lists (Projects), Sections & Tags:\n'
   + '- `add_list` (`target_id: ""`): create a list. Required: `title`. Optional: `list_color` (`"blue"`|`"green"`|`"orange"`|`"brown"`|`"purple"`|`"teal"`|`"pink"`|`"slate"`), '
-  + '`list_icon` (`"hash"`|`"briefcase"`|`"home"`|`"heart"`|`"book"`|`"shopping-bag"`|`"code"`|`"compass"`|`"star"`|`"zap"`), `list_checklist_mode`, `list_pinned`, `list_show_progress` (`"true"`/`"false"`). '
+  + '`list_icon` (`"hash"`|`"briefcase"`|`"home"`|`"heart"`|`"book"`|`"shopping-bag"`|`"code"`|`"compass"`|`"star"`|`"zap"`), `list_check_only_default`, `list_checklist_mode`, `list_pinned`, `list_show_progress` (`"true"`/`"false"`). '
   + 'Other actions in the same reply (`add_task`, `update_task`, `add_section`, `update_setting` with `quick_add_default_project`) may reference this new list by its `title`.\n'
-  + '- `update_list` (`target_id` = list ID from `<lists>`): emit ONLY changing params (`title`, `list_color`, `list_icon`, `list_checklist_mode`, `list_pinned`, `list_show_progress`).\n'
+  + '- `update_list` (`target_id` = list ID from `<lists>`): emit ONLY changing params (`title`, `list_color`, `list_icon`, `list_check_only_default`, `list_checklist_mode`, `list_pinned`, `list_show_progress`).\n'
   + '- `delete_list` (`target_id` = list ID from `<lists>`, `params: []`): permanently deletes the list along with all its tasks and sections.\n'
   + '- `add_section` (`target_id` = list ID from `<lists>`, or `""` with `list` param naming an existing or same-batch `add_list` list, or `project_id`): required `title`.\n'
   + '- `update_section` (`target_id` = section ID from `<sections>`): required `title` (new name).\n'
@@ -193,7 +193,7 @@ export const COMMAND_SYSTEM = OWNER
   + '- search_tasks: query opens search. add_filter: title and query or quick_filters, optional pinned (default true). quick_filters is a comma-separated subset of overdue,today,week,p1,repeating,checklist,stale,unscheduled. update_filter: target_id from filters, supply only changed properties; use clear to remove a query or quick_filters. open_filter and delete_filter: existing filter ID, no params.\n'
   + '- hide_tab or show_tab: target_id is inbox, upcoming, habits, focus, growth, workout or diary. reorder_tabs: ordered_ids must list ALL seven comma-separated IDs once, including hidden ones. index stays first.\n'
   + '- start_run_focus runs the displayed Today tasks from the top when taskRun.canStart and not active. advance_run_focus saves the current focus and skips to the next task or starts the offered next task. stop_run_focus saves and stops the run. Both require taskRun.active. No params or target. Never bypass pending morning planning. These count as timer operations.\n'
-  + '- start_focus: for a specific task use its target_id and no params to honor its duration and preferences unless explicitly overridden. Otherwise focus_mode timer or pomodoro with duration_minutes 1–479, or stopwatch without a duration. Optional target_id is a task or habit. pause_focus, resume_focus, finish_focus (save elapsed time and end): no target or params. Only one timer operation, respecting current state.\n'
+  + '- start_focus: never start a kind=check task. For a specific task use its target_id and no params to honor its duration and preferences unless explicitly overridden. Otherwise focus_mode timer or pomodoro with duration_minutes 1–479, or stopwatch without a duration. Optional target_id is a task or habit. pause_focus, resume_focus, finish_focus (save elapsed time and end): no target or params. Only one timer operation, respecting current state.\n'
   + '- delete_diary: target_id is an existing YYYY-MM-DD. For edits use add_diary, diary_mode replace only on explicit overwrite. add_mistake: mistake_text, optional date. update_mistake: target_id from mistakes and mistake_text, fix_plan or reviewed (true/false). delete_mistake: existing id only. Body excerpts are limited. If needed and missing ask the owner to enable 일기·피드백 for this request. Do not reconstruct or overwrite a partial entry.\n'
   + '- update_insight: existing insight target_id, insight_text, insight_kind (insight or commitment) or pinned (true/false). delete_insight: existing target_id only. Confirm ambiguity before preparing any deletion.\n'
   + 'Diary & Insights (관찰일기 · 깨달음/다짐):\n'
@@ -301,6 +301,7 @@ export function reviewUser(now: NowContext, facts: WeekFacts): string {
 }
 
 export interface CommandTaskInput {
+  checkOnly?: boolean;
   id: string;
   title: string;
   dueDate: string | null;
@@ -436,6 +437,7 @@ export interface CommandListInput {
   checklistMode?: boolean;
   pinned?: boolean;
   showProgress?: boolean;
+  checkOnlyDefault?: boolean;
 }
 
 export interface CommandSectionInput {
@@ -583,6 +585,7 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], shareWriting:
       task.list ? `list=${line(task.list)}` : null,
       task.sectionName ? `section=${line(task.sectionName)}` : task.sectionId ? `section_id=${task.sectionId}` : null,
       task.recurrenceRule ? `repeat=${task.recurrenceRule}${task.recurrenceMode === 'completion' ? '(completion)' : ''}` : null,
+      task.checkOnly ? 'kind=check' : null,
       task.tags?.length ? `tags=${task.tags.map((tag) => '@' + line(tag)).join(',')}` : null,
       task.isMit ? 'mit=true' : null,
       task.isEvening ? 'evening=true' : null,
@@ -664,6 +667,7 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
       item.icon ? `icon=${line(item.icon)}` : null,
       item.checklistMode ? 'checklist=true' : null,
       item.pinned ? 'pinned=true' : null,
+      item.checkOnlyDefault ? 'check_only_default=true' : null,
       item.showProgress ? 'progress=true' : null,
     ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</lists>'
     : '<lists>' + (context.listNames.length ? context.listNames.map(line).join(', ') : '(없음)') + '</lists>';

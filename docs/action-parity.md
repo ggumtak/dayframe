@@ -19,8 +19,8 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 
 |ID|Phone entry|Mobile mutation|에일리|MCP|Permission|Preview|Confirmation|Undo|Offline|Test|Status|
 |---|---|---|---|---|---|---|---|---|---|---|---|
-|T1 add task|Quick add|task queue|`add_task`|`add_task`|none|yes (unambiguous adds may auto-apply)|no|app toast|queued|ai.test, mcp.test|implemented|
-|T2 edit task|Task detail|task queue|`update_task`|`update_task`|none|yes|no|app toast|queued|ai.test, mcp.test|implemented|
+|T1 add task|Quick add|task queue|`add_task` with `task_kind`|`add_task` with `kind`|none|yes (unambiguous adds may auto-apply)|no|app toast|queued|ai.test, mcp.test|implemented|
+|T2 edit task|Task detail|task queue|`update_task` with `task_kind`|`update_task` with `kind`|none|yes|no|app toast|queued|ai.test, mcp.test|implemented|
 |T3 task tags|Task detail tags|task tag queue|`update_task` add_tag/remove_tag|`update_task` add_tags/remove_tags (E)|none|yes|no|app toast|queued|mcp.test "tag only update works"|implemented|
 |T4 complete or reopen|Checkbox, completed list|task queue|`complete_task`, `reopen_task`|`complete_task`, `reopen_task`|none|yes|no|app toast|queued|mcp.test|implemented|
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|none yet|none|yes|no|app toast|queued|ai.test|next|
@@ -37,7 +37,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T16 task run|Today run bar|focus runtime|`start_run_focus`, `advance_run_focus`, `stop_run_focus`|queue preparation only: `edit_item` daily_focus/today_order (E); the timer itself is phone-only|personal|yes|no|no (timer)|local timer|workspaceCommands.test|implemented|
 |T17 hidden completions|Completed list|`dayframe-dismissed-completions-v1`|none|none|—|—|—|—|record sync|—|excluded: display preference for the completed list, no meaning outside it|
 |T18 folded Today groups|Today|`dayframe-today-folded`|none|none|—|—|—|—|record sync|—|excluded: view state of one screen|
-|L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`|`list_projects`, `edit_item` projects (create, rename)|none|yes|delete confirms|app toast; delete none|queued|ai.test, mcp.test|next|
+|L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`|`list_projects`, `edit_item` projects (create, rename), `project_meta` (check_only_default)|none|yes|delete confirms|app toast; delete none|queued|ai.test, mcp.test|next|
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`|`edit_item` sections (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
 |H1 habit create and edit|Habit tab|habit queue, `dayframe-habit-meta-v1`|`add_habit`, `update_habit`|`add_habit`, `list_habits`, `edit_item` habits (rename)|none|yes|cadence/target change warns|app toast|queued|ai.test, mcp.test|implemented|
@@ -164,7 +164,7 @@ Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, 
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
 `workout_sets`, `reading`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
 `schedule_feedback`, `daily_focus` (E), `today_order` (E); history areas `focus`, `completions`, `completed`, `habit`; edit areas
-`projects`, `sections`, `tags`, `habits`.
+`projects`, `project_meta`, `sections`, `tags`, `habits`.
 
 ## Synced record inventory
 
@@ -230,4 +230,4 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 
 Later: occurrence skip and subtask promotion over MCP (T5, T6), start conditions and reminders over MCP (T11, T12,
 H5), habit schedule writes over MCP (H7), checklist templates (T13), list/section/tag deletion over MCP (L1–L3) with
-the same hard confirmation, break ideas (F5). Task kinds (집중 / 체크만) are not part of this batch.
+the same hard confirmation, break ideas (F5).

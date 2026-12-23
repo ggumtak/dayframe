@@ -1,3 +1,4 @@
+import { isHiddenTag } from './taskKind';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
@@ -118,7 +119,7 @@ export function TemplatesSheet({
     const siblings = tasks.filter((task) => !task.parent_task_id && task.project_id === effectiveProjectId);
     const basePos = nextPosition(siblings);
     const durationPatch = selected.defaultDurationMinutes ? { duration_minutes: selected.defaultDurationMinutes } : {};
-    const tagNames = selected.tags ?? [];
+    const tagNames = (selected.tags ?? []).filter(name => !isHiddenTag(name));
 
     if (applyMode === 'expand') {
       if (selectedItems.length === 0) {
@@ -418,7 +419,7 @@ export function TemplatesSheet({
                 {applyMode === 'checklist' && selected.defaultDurationMinutes ? (
                   <Chip icon="clock" label={formatDurationMinutes(selected.defaultDurationMinutes)} tone="set" />
                 ) : null}
-                {(selected.tags ?? []).map((tag) => (
+                {(selected.tags ?? []).filter(tag => !isHiddenTag(tag)).map((tag) => (
                   <Chip key={tag} icon="tag" label={tag} tone="set" />
                 ))}
               </View>

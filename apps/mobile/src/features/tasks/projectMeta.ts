@@ -9,6 +9,7 @@ export interface ProjectMeta {
   checklistMode?: boolean;
   pinned?: boolean;
   showProgress?: boolean;
+  checkOnlyDefault?: boolean;
 }
 
 /** The values a list's colour is stored as (see listColors.ts for how they are drawn). */
@@ -32,6 +33,10 @@ const store = createLocalStore<Record<string, ProjectMeta>>({
   parse: parseProjectMetaMap,
   accountScoped: true,
 });
+
+export const resolvedListChecks = async (id: string) => (await store.getWhenReady())[id]?.checkOnlyDefault === true;
+
+export const listChecks = (id?: string | null) => !!id && store.get()[id]?.checkOnlyDefault === true;
 
 export function setProjectMeta(projectId: string, meta: ProjectMeta): void {
   store.set((prev) => ({ ...prev, [projectId]: meta }));

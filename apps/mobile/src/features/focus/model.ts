@@ -71,8 +71,8 @@ export function normalizeFocusPrefs(raw: Partial<FocusPrefs> | null | undefined)
 }
 
 /** Returns the earned break after completing a round, or `null` in single-timer or stopwatch mode. */
-export function nextBreak(prefs: FocusPrefs, completedTodayBefore: number): { minutes: number; seconds: number; long: boolean } | null {
-  if (prefs.mode !== 'pomodoro') return null;
+export function nextBreak(prefs: FocusPrefs, completedTodayBefore: number, finalRound = false): { minutes: number; seconds: number; long: boolean } | null {
+  if (finalRound || prefs.mode !== 'pomodoro') return null;
   const long = (completedTodayBefore + 1) % prefs.roundsBeforeLongBreak === 0;
   const minutes = long ? prefs.longBreakMinutes : prefs.shortBreakMinutes;
   return { minutes, seconds: minutes * 60, long };
@@ -234,4 +234,10 @@ export function startableSessions<T>(
 ): T[] | undefined {
   if (state?.data) return state.data;
   return restoring || state?.fetchStatus === 'fetching' ? undefined : [];
+}
+
+/** Evaluate against the current open cache again when a delayed switch is confirmed. */
+export function eligibleTaskTarget(id: string, tasks: readonly { id: string; completed_at: string | null }[] | undefined,
+  focusable: ReadonlySet<string>, hidden: (id: string) => boolean) {
+  return focusable.has(id) && !hidden(id) && !!tasks?.some(t => t.id === id && !t.completed_at);
 }

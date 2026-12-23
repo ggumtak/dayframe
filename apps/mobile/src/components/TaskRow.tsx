@@ -57,6 +57,7 @@ export interface TaskRowProps {
   /** Toggles inline subtasks when tapping the subtask counter. */
   onToggleSubtasks?: (task: Task) => void;
   /** Hides the date when the surrounding section already states it. */
+  hideStart?: boolean;
   hideDate?: boolean;
   /** Omits the bottom hairline border so sections and cards end cleanly. */
   isLast?: boolean;
@@ -172,7 +173,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 }
 
 export const TaskRow = memo(function TaskRow({
-  task, elapsed, waitLabel, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
+  task, elapsed, waitLabel, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate, hideStart,
   isLast, isMit, isEvening, badge, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
   variant = 'default', isSubtask = !!task.parent_task_id, inlineSubtask,
@@ -330,7 +331,7 @@ export const TaskRow = memo(function TaskRow({
       if (!onSchedule) return null;
       return { key: kind, icon: 'clock', label: '일정', color: colors.textMuted, foreground: colors.background };
     }
-    if (kind === 'focus') return { key: kind, icon: 'play', label: '집중', color: colors.accent, foreground: colors.onAccent };
+    if (kind === 'focus') return hideStart ? null : { key: kind, icon: 'play', label: '집중', color: colors.accent, foreground: colors.onAccent };
     if (kind === 'delete') {
       if (!onDelete) return null;
       return { key: kind, icon: 'trash-2', label: '삭제', color: colors.danger, foreground: colors.onDanger };
@@ -396,7 +397,7 @@ export const TaskRow = memo(function TaskRow({
   // Keep a whole title line on small screens when the trailing controls would take most of it.
   const cue = phoneToday && !!badge;
   const lead = today && !phoneToday && !!badge;
-  const showStart = today && !selectable && !isSubtask && !task.completed_at;
+  const showStart = !hideStart && today && !selectable && !isSubtask && !task.completed_at;
   const stackDetails = today && ((showStart && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.

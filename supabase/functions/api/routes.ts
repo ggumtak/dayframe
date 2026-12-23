@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import { canonicalTagName } from "../../../packages/shared/taskKind.ts";
 import { z } from "zod";
 import type {
   AppVersion, FocusSession, Habit, HabitLog, HabitStats, McpConnection, NewMcpConnection, Page, Project, RescheduleResult,
@@ -77,6 +78,10 @@ function filters(table: Resource, params: URLSearchParams): Record<string, strin
 }
 
 async function createResource(request: Request, db: Supabase, table: Exclude<Resource, "subtasks">, userId: string) {
+  if (table === "tags") {
+    const { name } = await readJson(request, schema.tag);
+    return { status: 201, data: await insert<Tag>(db, table, { name: canonicalTagName(name) }) };
+  }
   if (table === "habits") {
     const input = await readJson(request, schema.habit);
     const start_date = input.start_date ?? Temporal.Now.zonedDateTimeISO(input.timezone).toPlainDate().toString();
@@ -85,6 +90,12 @@ async function createResource(request: Request, db: Supabase, table: Exclude<Res
   if (table === "tasks") {
     const input = await readJson(request, schema.task);
     const tz = input.timezone ?? onlyResult(await db.rest<User[]>("users", { id: uuidFilter(userId), select: "timezone" })).timezone;
+    if (input.kind) {
+      const task = onlyResult(await db.rest<Task[]>("rpc/create_tasks_with_kind", {}, "POST", {
+        p_tasks: [{ ...input, timezone: tz }],
+      }));
+      return { status: 201, data: { ...task, kind: input.kind } };
+    }
     return { status: 201, data: await insert<Task>(db, table, { ...input, timezone: tz }) };
   }
   const input = await readJson(request, createSchemas[table] as z.ZodType<object>);
@@ -95,7 +106,10 @@ async function editResource(request: Request, db: Supabase, table: Resource, fil
   switch (table) {
     case "projects": return update<Project>(db, table, filter, requireChanges(await readJson(request, schema.project.partial())));
     case "sections": return update<Section>(db, table, filter, requireChanges(await readJson(request, schema.project.partial())));
-    case "tags": return update<Tag>(db, table, filter, await readJson(request, schema.tag));
+    case "tags": {
+      const { name } = await readJson(request, schema.tag);
+      return update<Tag>(db, table, filter, { name: canonicalTagName(name) });
+    }
     case "tasks": {
       const patch = requireChanges(await readJson(request, schema.taskPatch));
       if ("preserve_recurrence" in patch) {
@@ -279,15 +293,16 @@ export async function authenticatedRoute(
 
   if (!Object.hasOwn(resourceNames, resource) || parts.length > 4) throw notFound();
   const table = resourceNames[resource];
+  const source = table === "tasks" && params.get("include_kind") === "true" ? "tasks_with_kind" : table;
   if (parts.length === 1) {
-    if (method === "GET") return { data: await list<Row>(db, table, params, filters(table, params)) };
+    if (method === "GET") return { data: await list<Row>(db, source, params, filters(table, params)) };
     if (method === "POST" && table !== "subtasks") return createResource(request, db, table, userId);
     throw unsupported();
   }
   const id = validate(schema.uuid, key);
   const filter = { id: uuidFilter(id) };
   if (parts.length === 2) {
-    if (method === "GET") return { data: onlyResult(await db.rest<Row[]>(table, filter)) };
+    if (method === "GET") return { data: onlyResult(await db.rest<Row[]>(source, filter)) };
     if (method === "PATCH" && table !== "subtasks" && table !== "focus_sessions") {
       return { data: await editResource(request, db, table, filter) };
     }
