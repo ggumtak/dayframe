@@ -36,10 +36,10 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const pickFile = () => state.file, exportWishes = () => ({ wishes: [], deletedIds: [] }), importWishes = () => ({ added: 0 });
   export const accessPlanning = none, accessPlanningExtras = none, accessPlanningDrafts = none, accessReading = none,
     accessSkin = none, accessWorkoutPair = none, accessWorkouts = none, exportPlanning = none, exportPlanningExtras = none,
-    exportPlanningDrafts = none, exportReading = none, exportSkin = none, exportWorkouts = none, exportPrograms = none,
+    exportPlanningDrafts = none, exportReading = none, accessEbooks = none, ebookProtection = none, exportEbooks = none, importEbook = none, exportSkin = none, exportWorkouts = none, exportPrograms = none,
     importPlanning = none, importPlanningExtras = none, importPlanningDrafts = none, importReading = none, importSkin = none,
     importWorkout = none, restoreProgramBackup = none, skinKey = 'skin', isSkinKey = () => false, isPlanningKey = isSkinKey,
-    isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isWorkoutKey = isSkinKey,
+    isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isEbookKey = isSkinKey, isWorkoutKey = isSkinKey,
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
     drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; };

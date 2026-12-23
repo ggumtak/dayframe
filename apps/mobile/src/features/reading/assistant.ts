@@ -6,10 +6,11 @@ import {
   type ReadingView, type ReadingWrite, READING_LIMITS, readingBook, readingGoalEdits, readingView, toReadingPage,
   validReadingEdition,
 } from './model.ts';
+import { type EbookEdit, ebookMark, type EbookNote, ebookPage, type EbookReplica, ebookTotal, toOriginalPage } from './ebook.ts';
 import { ReadingChanged, type ReadingReplica } from './state.ts';
 
 export const READING_PARAMS = [
-  'reading_target', 'reading_minimum', 'reading_first', 'reading_author', 'reading_total',
+  'reading_target', 'reading_minimum', 'reading_first', 'reading_author', 'reading_total', 'reading_ebook_total',
   'reading_mode', 'reading_value', 'reading_finish', 'reading_shelf',
 ] as const;
 type Kind = keyof typeof c.readingLabels;
@@ -22,16 +23,36 @@ export type ReadingTargets = {
   view: ReadingView;
   books: Map<string, ReadingBookPage>;
   explicitTotal?: number;
+  ebooks?: EbookReplica;
+  explicitEbookTotal?: number;
 };
 export type ReadingEdit = {
-  reading: ReadingTargets; title: string; detail: string;
+  reading: ReadingTargets; title: string; detail: string; ebook?: EbookEdit;
 } & (
   | { kind: 'set_reading_goal'; edit: ReadingPlanEdit; prorate: boolean }
   | { kind: 'add_reading_book'; edition: ReadingEdition }
   | { kind: 'log_reading' | 'update_reading_book'; book: ReadingBookPage; edit: ReadingBookEdit }
 );
 
-export function readingAttachment(book: ReadingReplica, owner: string, date: string, request: string) {
+/** The one paper and the one e-book total the owner stated. Unclear ones are left out, so Ailey has to ask. */
+function statedTotals(request: string) {
+  const text = request.replace(c.notEbook, '종이책 ');
+  const ebook = [...text.matchAll(c.explicitEbookTotal)];
+  const rest = text.replace(c.explicitEbookTotal, ' ');
+  const other = [...rest.matchAll(c.explicitTotal)];
+  const only = (found: RegExpExecArray[]) => found.length === 1 ? Number(found[0].slice(1).find(Boolean)) : undefined;
+  const total = only(other);
+  if (total && !ebook.length && c.mentionsEbook.test(rest)) {
+    const { index, 0: words } = other[0];
+    const before = rest.slice(0, index);
+    if (!c.paperBefore.test(before) && !c.paperAfter.test(rest.slice(index + words.length))) {
+      return { ebook: c.ebookBefore.test(before) ? total : undefined };
+    }
+  }
+  return { paper: total, ebook: only(ebook) };
+}
+
+export function readingAttachment(book: ReadingReplica, owner: string, date: string, request: string, ebooks?: EbookReplica) {
   const view = readingView(book, date);
   const { summary, active, paused, conflicts } = view;
   const books = new Map<string, ReadingBookPage>();
@@ -39,11 +60,14 @@ export function readingAttachment(book: ReadingReplica, owner: string, date: str
     const target_id = 'reading-' + i;
     books.set(target_id, page);
     const { title, author, status, totalPages, currentPage, startedOn } = readingBook(page);
+    const ebook = ebooks && ebookPage(ebooks, page.id);
+    const ebookTotalPages = ebookTotal(ebook) ?? undefined;
     return { target_id, title, author, status, totalPages, currentPage, startedOn,
+      ebookTotalPages, ebookPage: ebookTotalPages && ebookMark(ebook, date, currentPage)?.page,
       inPlan: summary?.queue.includes(page.id), recent: page === view.recent };
   });
-  const totals = [...request.matchAll(c.explicitTotal)];
-  const reading: ReadingTargets = { owner, view, books, explicitTotal: totals.length === 1 ? Number(totals[0][1]) : undefined };
+  const stated = statedTotals(request);
+  const reading: ReadingTargets = { owner, view, books, explicitTotal: stated.paper, ebooks, explicitEbookTotal: stated.ebook };
   const month = date.slice(0, 7) + '-01';
   const scheduled = view.plans.filter(p => p.month > month && p.target).at(-1);
   const record = {
@@ -107,15 +131,17 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
 
   const total = integer(get('reading_total'), READING_LIMITS.pages);
   if (fields.has('reading_total') && (!total || total !== reading.explicitTotal)) return null;
+  const ebookPages = integer(get('reading_ebook_total'), READING_LIMITS.pages);
+  if (fields.has('reading_ebook_total') && (!ebookPages || !reading.ebooks || ebookPages !== reading.explicitEbookTotal)) return null;
   if (kind === 'add_reading_book') {
-    if (id !== planId || !only('title', 'reading_author', 'reading_total')) return null;
+    if (id !== planId || !only('title', 'reading_author', 'reading_total', 'reading_ebook_total')) return null;
     const edition: ReadingEdition = {
       title: get('title'), author: get('reading_author') || null, totalPages: total ?? null,
       pageSource: total ? 'manual' : null, sourceId: null, publisher: null, isbn13: null,
     };
     if (!validReadingEdition(edition)) return null;
-    return { kind, reading, edition, title: edition.title,
-      detail: [edition.author, total ? c.aiCount(total) : c.unknownPages].filter(Boolean).join(' · ') };
+    return { kind, reading, edition, title: edition.title, ...(ebookPages && { ebook: { total: ebookPages } }),
+      detail: [edition.author, total ? c.aiCount(total) : c.unknownPages, ebookPages && c.aiEbookCount(ebookPages)].filter(Boolean).join(' · ') };
   }
 
   const book = books.get(id);
@@ -123,12 +149,18 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
   const info = readingBook(book);
   const edit: ReadingBookEdit = {};
   const lines: string[] = [];
+  let ebook: EbookEdit | undefined;
   if (kind === 'update_reading_book') {
-    if (!only('reading_total', 'reading_shelf')) return null;
+    if (!only('reading_total', 'reading_ebook_total', 'reading_shelf')) return null;
     if (total) {
       if (total < info.currentPage || total === info.totalPages) return null;
       edit.edition = { ...book.edition.head.value, totalPages: total, pageSource: 'manual', sourceId: null };
       lines.push((info.totalPages ? c.marks(info.totalPages) : c.unknownPages) + ' → ' + c.aiCount(total));
+    }
+    if (ebookPages) {
+      if (ebookPages === ebookTotal(ebookPage(reading.ebooks!, book.id))) return null;
+      ebook = { total: ebookPages };
+      lines.push(c.aiEbookCount(ebookPages));
     }
     const shelf = get('reading_shelf');
     if (shelf) {
@@ -137,20 +169,31 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
       lines.push(shelf === 'paused' ? c.pause : c.resume);
     }
   } else {
-    if (!only('date', 'reading_mode', 'reading_value', 'reading_finish') || info.status === 'paused') return null;
+    if (!only('date', 'reading_mode', 'reading_value', 'reading_finish', 'reading_ebook_total') || info.status === 'paused') return null;
     const day = get('date');
     if (!parseRecordDate(day) || day > today || day < (book.start.head.value.startedOn ?? day)) return null;
     const { atDate, lower, upper, next } = bookProgress(book, day);
     const mode = get('reading_mode');
+    if (ebookPages && mode !== 'ebook') return null;
     lines.push(day);
     if (mode || fields.has('reading_value')) {
-      if (mode !== 'through' && mode !== 'more' && mode !== 'percent') return null;
-      const through = toReadingPage(mode, get('reading_value'), atDate, info.totalPages);
+      let through: number | null;
+      if (mode === 'ebook') {
+        // Converted here from the page she named. Both pages show in the preview.
+        const total = ebookPages ?? (reading.ebooks && ebookTotal(ebookPage(reading.ebooks, book.id)));
+        const page = /^\d{1,6}$/.test(get('reading_value')) ? Number(get('reading_value')) : -1;
+        through = total && info.totalPages ? toOriginalPage(page, total, info.totalPages) : null;
+        if (!total || through === null) return null;
+        ebook = { ...(ebookPages && { total }), format: 'ebook', mark: { day, page, total, through } };
+        lines.push(c.ebookToPaper(page, total, through));
+      } else if (mode === 'through' || mode === 'more' || mode === 'percent') {
+        through = toReadingPage(mode, get('reading_value'), atDate, info.totalPages);
+      } else return null;
       if (through === null || through < lower || through > (upper ?? READING_LIMITS.pages)) return null;
       if (through !== atDate) {
         if (!book.marks[day] && Object.keys(book.marks).length >= READING_LIMITS.marks) return null;
         edit.mark = { day, through };
-        lines.push(c.span(atDate, through));
+        lines.push(c.aiMove(atDate, through));
         if (through < atDate) lines.push(c.correction);
         if (next) lines.push(c.laterLog);
       }
@@ -160,9 +203,9 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
       edit.finishedOn = day;
       lines.push(c.finished);
     }
-    if (!edit.mark && !edit.finishedOn) return null;
+    if (!edit.mark && !edit.finishedOn && !ebook) return null;
   }
-  return { kind, reading, book, edit, title: info.title, detail: lines.join(' · ') };
+  return { kind, reading, book, edit, title: info.title, ...(ebook && { ebook }), detail: lines.join(' · ') };
 }
 
 // All selected changes must come from the same request. Duplicate targets
@@ -173,23 +216,28 @@ export function readingBatch(owner: string, edits: ReadingEdit[], stamp: Reading
     || edits.some(op => op.reading !== targets)) throw new ReadingChanged();
   const { view } = targets;
   const writes: ReadingWrite[] = [];
+  const notes: EbookNote[] = [];
   const seen = new Set<string>();
-  let suppliedTotal = false;
+  let suppliedTotal = false, suppliedEbook = false;
   for (const op of edits) {
     const key = op.kind === 'set_reading_goal' ? planId
       : op.kind === 'add_reading_book' ? 'new:' + op.edition.title : op.book.id;
     const total = op.kind === 'add_reading_book' ? op.edition.totalPages
       : op.kind === 'update_reading_book' ? op.edit.edition?.totalPages : null;
-    if (seen.has(key) || (total && suppliedTotal)) throw new ReadingChanged();
+    if (seen.has(key) || (total && suppliedTotal) || (op.ebook?.total && suppliedEbook)) throw new ReadingChanged();
     seen.add(key);
     if (total) suppliedTotal = true;
+    if (op.ebook?.total) suppliedEbook = true;
     if (op.kind === 'set_reading_goal') {
       writes.push(...changesForPlans(view, readingGoalEdits(view.plans, stamp, op.edit, op.prorate)));
     } else if (op.kind === 'add_reading_book') {
-      writes.push({ after: newReadingBook(uuid(), stamp, now + writes.length, op.edition) });
+      const id = uuid();
+      writes.push({ after: newReadingBook(id, stamp, now + writes.length, op.edition) });
+      if (op.ebook) notes.push({ id, edit: op.ebook });
     } else {
-      writes.push({ before: op.book, after: editReadingBook(op.book, stamp, op.edit) });
+      if (op.ebook) notes.push({ id: op.book.id, edit: op.ebook });
+      if (Object.keys(op.edit).length) writes.push({ before: op.book, after: editReadingBook(op.book, stamp, op.edit) });
     }
   }
-  return { writes, guard: view.pages };
+  return { writes, notes, guard: view.pages };
 }

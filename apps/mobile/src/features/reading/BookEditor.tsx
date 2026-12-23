@@ -15,12 +15,13 @@ import { radius, useTheme } from '@/theme';
 
 import { type BookCandidate, type BookSearchResult, type BookStore, isStoreUrl, searchBooks } from './bookSearch';
 import * as c from './copy';
+import { ebookTotal, validEbookTotal } from './ebook';
 import {
   editReadingBook, newReadingBook, type ReadingBookPage, type ReadingEdition, readingIsbn, readingLog, READING_LIMITS,
 } from './model';
 import { type CatalogEdition, type CatalogMatch, type CatalogResult, createOpenLibrary } from './openLibrary';
 import { type EditorProps, Notice, s } from './parts';
-import { newStamp, useReadingSave } from './useReading';
+import { ebookFor, newStamp, useReadingSave } from './useReading';
 
 type Search = {
   matches?: CatalogMatch[]; choices?: CatalogEdition[]; work?: CatalogMatch; next?: number | null; message?: string;
@@ -67,7 +68,7 @@ function Cover({ uri }: { uri: string | null }) {
     accessible={false} accessibilityIgnoresInvertColors onError={() => setFailed(true)} />;
 }
 
-export function BookEditor({ owner, view, close, book }: EditorProps & { book?: ReadingBookPage }) {
+export function BookEditor({ owner, view, close, book, ebooks }: EditorProps & { book?: ReadingBookPage }) {
   const original = book?.edition.head.value;
   const [title, setTitle] = useState(original?.title ?? '');
   const [author, setAuthor] = useState(original?.author ?? '');
@@ -78,6 +79,10 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
   const [isbnTyped, setIsbnTyped] = useState(false);
   const byIsbn = isbnTyped && !!isbn.trim();
   const [pages, setPages] = useState(original?.totalPages?.toString() ?? '');
+  // The e-reader's own count, kept in a separate note. Null hides the field when that note can't be read here.
+  const ebook = book ? ebookFor(owner, ebooks, book.id) : ebooks && undefined;
+  const savedEbook = ebookTotal(ebook ?? undefined);
+  const [ebookPages, setEbookPages] = useState(savedEbook?.toString() ?? '');
   const [sourceId, setSourceId] = useState(original?.sourceId ?? null);
   const [initial, setInitial] = useState(book?.start.head.value.initialPage.toString() ?? '');
   const [startedOn, setStartedOn] = useState(book?.start.head.value.startedOn ?? undefined);
@@ -221,6 +226,8 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     }
     if ((pages && (!/^\d+$/.test(pages) || !totalPages || totalPages > READING_LIMITS.pages))
       || (initial && (!/^\d+$/.test(initial) || initialPage > READING_LIMITS.pages))) return setError(c.pagesError);
+    const ebookCount = ebookPages.trim() ? Number(ebookPages) : null;
+    if (ebookCount !== null && (!/^\d+$/.test(ebookPages.trim()) || !validEbookTotal(ebookCount))) return setError(c.ebookTotalError);
     const history = book ? readingLog(book) : [];
     if (totalPages && (initialPage > totalPages || (history.at(-1)?.throughPage ?? 0) > totalPages)) {
       return setError(c.smallerTotal);
@@ -233,13 +240,13 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
       expand(true);
       return setError(c.initialError);
     }
-    const stamp = newStamp(view.day);
+    const stamp = newStamp(view.day), id = book?.id ?? uuid();
     void save(() => {
-      if (!book) return [{ after: newReadingBook(uuid(), stamp, Date.now(), edition, start) }];
+      if (!book) return [{ after: newReadingBook(id, stamp, Date.now(), edition, start) }];
       const old = book.start.head.value;
       const changeStart = old.initialPage !== initialPage || old.startedOn !== start.startedOn;
       return [{ before: book, after: editReadingBook(book, stamp, { edition, ...(changeStart && { start }) }) }];
-    });
+    }, undefined, ebookCount === savedEbook ? undefined : [{ id, edit: { total: ebookCount } }]);
   }
 
   return <>
@@ -288,6 +295,11 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     </Txt>
     {found?.kind === 'store' && found.url ? <Button kind="ghost" icon="external-link" label={c.openStore}
       onPress={() => openStore(found.url!)} /> : null}
+    {ebook !== null ? <>
+      <Field titled label={c.ebookTotal} value={ebookPages} placeholder={c.optional} maxLength={6} keyboardType="number-pad"
+        onChangeText={v => { setEbookPages(v); setError(''); }} />
+      <Txt tone="muted" variant="small">{c.ebookTotalHelp}</Txt>
+    </> : null}
     <Action label={c.extraFields} open={extra} onPress={() => expand(!extra)} />
     {extra ? <>
       <Field titled label="ISBN" value={isbn} placeholder={c.optional} autoCapitalize="characters" maxLength={24}
