@@ -322,3 +322,11 @@ test('모두 오늘로 sent a day late leaves what was due on the day of the tap
   await run(writes.rescheduleOverdue, { at: tapped });
   assert.deepEqual(calls.map(call => call.request), ['GET /tasks', 'PATCH /tasks/late']);
 });
+
+test('taking back 다시 열기 keeps the time a task was done', async () => {
+  const { completionVars } = await import('./tasks.ts');
+  const doneAt = '2026-12-01T03:00:00Z';
+  assert.equal(completionVars(row('t', { completed_at: doneAt })).completed_at, doneAt);
+  assert.equal(completionVars(row('t'), doneAt).completed_at, doneAt);
+  assert.ok(Date.now() - Date.parse(completionVars(row('t')).completed_at!) < 5000);
+});

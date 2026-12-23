@@ -1052,6 +1052,12 @@ export function nextPosition(siblings: Task[]): number {
   return siblings.reduce((max, task) => Math.max(max, task.position), 0) + 1024;
 }
 
+/** `doneAt`, or a task still holding its `completed_at`, checks off again what was just reopened: it keeps its own time. */
+export const completionVars = (task: Task, doneAt = task.completed_at): CompleteTaskVars => ({
+  id: task.id, request_id: uuid(), expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
+  completed_at: doneAt ?? new Date().toISOString(),
+});
+
 export function useTaskActions() {
   // `mutate` keeps its identity across renders, so the returned actions do too and memoized rows stay put.
   const { mutate: create } = useMutation<Task, Error, CreateTaskVars>({ mutationKey: writes.createTask });
@@ -1075,10 +1081,7 @@ export function useTaskActions() {
       return id;
     },
     update: (id: string, patch: TaskPatch) => update({ id, patch }),
-    complete: (task: Task) => complete({
-      id: task.id, request_id: uuid(), expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
-      completed_at: new Date().toISOString(),
-    }),
+    complete: (task: Task, doneAt?: string | null) => complete(completionVars(task, doneAt)),
     reopen: (task: Task) => reopen(task),
     remove: (id: string) => remove(id),
     reorder: (vars: ReorderVars) => reorder(vars),

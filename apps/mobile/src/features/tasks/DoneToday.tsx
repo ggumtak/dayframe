@@ -153,7 +153,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const done of restored) {
           const current = openTasks.find((task) => task.id === done.completion.task.id);
-          if (current) actions.complete(current);
+          if (current) actions.complete(current, done.completion.completed_at);
         }
       },
     });

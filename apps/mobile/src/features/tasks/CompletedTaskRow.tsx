@@ -176,7 +176,7 @@ export function useCompletedEntryActions() {
       actionLabel: '실행 취소',
       onAction: () => {
         const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
-        if (current) actions.complete(current);
+        if (current) actions.complete(current, entry.completedAt);
       },
     });
   }, [actions]);
@@ -203,7 +203,7 @@ export function useCompletedEntryActions() {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const task of unique) {
           const current = openTasks.find((item) => item.id === task.id);
-          if (current) actions.complete(current);
+          if (current) actions.complete(current, task.completed_at);
         }
       },
     });

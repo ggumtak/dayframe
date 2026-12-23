@@ -306,7 +306,7 @@ export default function Completed() {
         const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const entry of targets) {
           const current = open.find((item) => item.id === entry.task.id);
-          if (current) taskActions.complete(current);
+          if (current) taskActions.complete(current, entry.completedAt);
         }
       },
     });

@@ -415,7 +415,7 @@ export function useTaskFlow() {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const sub of targets) {
           const current = openTasks.find((item) => item.id === sub.id) ?? { ...sub, completed_at: null };
-          actions.complete(current);
+          actions.complete(current, sub.completed_at);
         }
       },
     });
