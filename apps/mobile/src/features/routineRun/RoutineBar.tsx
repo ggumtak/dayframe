@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { memo, type ReactNode, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
@@ -113,7 +113,7 @@ const openFocusBlock = () => {
 
 /** A compact icon-and-label action of the running routine; `accent` is outlined in the accent, never filled. */
 export function RunAction({ icon, label, a11y, accent = false, onPress }: {
-  icon: IconName; label: string; a11y: string; accent?: boolean; onPress: () => void;
+  icon?: IconName; label: string; a11y: string; accent?: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();
   const tint = accent ? colors.accentText : colors.textMuted;
@@ -124,7 +124,7 @@ export function RunAction({ icon, label, a11y, accent = false, onPress }: {
         styles.action,
         { borderColor: accent ? colors.accent : 'transparent', backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
       ]}>
-      <Icon name={icon} size={13} color={tint} />
+      {icon ? <Icon name={icon} size={13} color={tint} /> : null}
       <Txt variant="smallStrong" style={{ color: tint }}>{label}</Txt>
     </Pressable>
   );
@@ -143,6 +143,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
   renderToday?: (launcher?: ReactNode) => ReactNode;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  // Large text or a narrow phone: the routine's name on a line of its own, above the buttons.
+  const oneLine = width / fontScale >= 350;
   const run = useRoutineRun();
   const { habits, pendingCount, todayKey } = useRoutineBarData();
   const meta = useHabitMetaMap();
@@ -292,6 +295,8 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     const resting = run.phase === 'rest' && !isBreak;
     const phase = paused ? '일시정지' : runPhaseLabel(run);
     const finishPrimary = !compact || (!resume && !resting);
+    const canSkip = !isBreak && hasNextStep;
+    const skipOnLine = compact && canSkip && !resume && !resting;
     // Only disclose what isn't already next to the clock.
     const details = compact ? [
       paused && !isBreak && runPhaseLabel(run),
@@ -313,8 +318,8 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
         <View style={[styles.bar, styles.runBar, condensed && styles.condensedOuter,
           compact && styles.compactRun, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {compact ? (
-            <View style={styles.compactLine}>
-              <View style={styles.headline}>
+            <View style={[styles.compactLine, !oneLine && styles.compactStacked]}>
+              <View style={oneLine ? styles.headline : styles.headlineAbove}>
                 <Txt variant="smallStrong" numberOfLines={2} accessibilityLabel={taskA11yLabel(headline, priority)}>
                   <PriorityMark priority={priority} />{headline}
                 </Txt>
@@ -331,13 +336,14 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               ) : (
                 <>
                   {canPause ? <IconButton name="pause" label="루틴 일시정지" onPress={togglePause} size={17} color={colors.textMuted} /> : null}
+                  {skipOnLine ? <RunAction label="건너뛰기" a11y={`${run.name} 건너뛰기`} onPress={skip} /> : null}
                   {resting ? null : finish}
                 </>
               )}
               <Pressable accessibilityRole="button" accessibilityLabel="루틴 추가 동작" aria-expanded={expanded}
                 onPress={() => { haptic.tap(); setExpandedRun(expanded ? null : run.startedAt); }}
                 style={({ pressed }) => [styles.more, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                <Icon name={expanded ? 'chevron-up' : 'more-horizontal'} size={18} color={colors.textMuted} />
+                <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
               </Pressable>
             </View>
           ) : (
@@ -361,7 +367,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                   <RunAction icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'}
                     a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'} onPress={togglePause} />
                 ) : null}
-                {!isBreak && hasNextStep ? (
+                {canSkip && !skipOnLine ? (
                   <RunAction icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`} onPress={skip} />
                 ) : null}
                 {appRuns && otherOpenHabits.length > 0 ? (
@@ -727,6 +733,8 @@ const styles = StyleSheet.create({
   text: { flex: 1 },
   compactRun: { paddingTop: 6, paddingBottom: 6, paddingRight: space.xs },
   compactLine: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  compactStacked: { flexWrap: 'wrap', justifyContent: 'flex-end' },
+  headlineAbove: { width: '100%', gap: 1 },
   headline: { minWidth: 0, flex: 1, gap: 1 },
   clockLine: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.sm, alignItems: 'center' },
   phase: { flexShrink: 1 },
