@@ -86,6 +86,8 @@ const pomoPresets = [
 ] as const;
 
 const timerPresets = [10, 15, 25, 30, 45, 60, 90] as const;
+const isPomoPreset = (preset: typeof pomoPresets[number], minutes: number, prefs: { shortBreakMinutes: number; longBreakMinutes: number }) =>
+  minutes === preset.focus && prefs.shortBreakMinutes === preset.rest && prefs.longBreakMinutes === preset.longRest;
 const roundChoices = [2, 3, 4, 6] as const;
 
 const sessionSeconds = (session: FocusSession) =>
@@ -260,6 +262,18 @@ function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
   );
 }
 
+/** One dot per 뽀모도로 set, filled up to the last finished one. */
+function SetDots({ done, total }: { done: number; total: number }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.dotsWrap}>
+      {Array.from({ length: total }, (_, index) => (
+        <View key={index} style={[styles.roundDot, { backgroundColor: index < done ? colors.accent : colors.border }]} />
+      ))}
+    </View>
+  );
+}
+
 /** Linked Habit card mirroring the linked Task card: round habit ring for quick check-in and progress bar. */
 const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: number }) {
   const { colors } = useTheme();
@@ -386,16 +400,21 @@ export default function Focus() {
   const { completedChildren } = useSubtaskProgress();
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
-  const prefs = useFocusPrefs();
+  const savedPrefs = useFocusPrefs();
   const personalPrefs = usePersonalPrefs();
 
   const status = useFocusStatus();
   const {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
-    setTarget, setDurationOverride, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
-    endRest, plan, skipPlan, planSet,
+    setTarget, setDurationOverride, targetMode, setTargetMode, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
+    endRest, plan, skipPlan, runningSet,
   } = status;
+  const prefs = targetMode ? { ...savedPrefs, mode: targetMode } : savedPrefs;
+  const pickMode = (mode: FocusMode) => {
+    if (target) setTargetMode(target.id, null);
+    setFocusPrefs({ mode });
+  };
 
   const meditation = useMeditationTab();
   const meditating = !running && !onBreak && (!!meditation.live || meditation.selected);
@@ -594,7 +613,7 @@ export default function Focus() {
       setTarget({ kind: 'task', id: item.task.id });
       if (!running) {
         const launch = resolveTaskFocusLaunch(item.task, !!taskPomos.get()[item.task.id]);
-        if (launch.mode) setFocusPrefs({ mode: launch.mode });
+        setTargetMode(item.task.id, launch.mode ?? null);
         setDurationOverride(launch.minutes);
       }
     } else {
@@ -605,7 +624,7 @@ export default function Focus() {
         const totalSets = habitPlannedTotalSets(info?.pomodoro);
         const completed = getHabitProgressToday(todayDate, item.habit.id, totalSets)?.completedSets ?? 0;
         const launch = resolveHabitFocusLaunch(info, completed);
-        if (launch.mode) setFocusPrefs({ mode: launch.mode });
+        setTargetMode(item.habit.id, launch.mode ?? null);
         setDurationOverride(launch.minutes);
       }
     }
@@ -747,7 +766,7 @@ export default function Focus() {
           const nextMode = FOCUS_MODES[(FOCUS_MODES.indexOf(plan ? 'pomodoro' : prefs.mode) + step + FOCUS_MODES.length) % FOCUS_MODES.length];
           if (nextMode !== 'pomodoro' && onBreak) endRest();
           skipPlan();
-          setFocusPrefs({ mode: nextMode });
+          pickMode(nextMode);
           haptic.tap();
         }
         return true;
@@ -936,21 +955,20 @@ export default function Focus() {
       meditation.select(mode === 'meditation');
       if (mode === 'meditation') return;
       skipPlan();
-      setFocusPrefs({ mode });
+      pickMode(mode);
     }} />
   ) : null;
+
+  /** One of the length chips is this length already, so it is lit and needs no line of its own. */
+  const lengthOnChip = prefs.mode === 'pomodoro'
+    ? pomoPresets.some((preset) => isPomoPreset(preset, effectiveMinutes, prefs))
+    : timerPresets.some((preset) => preset === effectiveMinutes);
 
   const roundDots = (
     <View
       accessible style={styles.roundRow}
       accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${shortBreakMinutes}분`}>
-      <View style={styles.dotsWrap}>
-        {Array.from({ length: rounds }, (_, index) => (
-          <View
-            key={index}
-            style={[styles.roundDot, { backgroundColor: index < completedInCycle ? colors.accent : colors.border }]} />
-        ))}
-      </View>
+      <SetDots done={completedInCycle} total={rounds} />
       <Txt variant="caption" tone="muted" tabular>
         {onBreak
           ? `${completedInCycle}/${rounds}`
@@ -1079,7 +1097,12 @@ export default function Focus() {
                   {activeTarget ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
 
-                {planSet ? <Txt variant="caption" tone="muted" tabular>{pomoCopy.set(planSet.current, planSet.total)}</Txt> : null}
+                {runningSet ? (
+                  <View accessible style={styles.roundRow} accessibilityLabel={pomoCopy.set(runningSet.current, runningSet.total)}>
+                    <SetDots done={runningSet.current - 1} total={runningSet.total} />
+                    <Txt variant="caption" tone="muted" tabular>{pomoCopy.set(runningSet.current, runningSet.total)}</Txt>
+                  </View>
+                ) : null}
 
                 {!isRunningStopwatch ? (
                   <FocusAdjustChips onShorten={shortenFiveMin} onExtend={extendFiveMin} />
@@ -1135,10 +1158,7 @@ export default function Focus() {
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                       {pomoPresets.map((preset) => {
-                        const selected = durationOverride === null
-                          && prefs.focusMinutes === preset.focus
-                          && prefs.shortBreakMinutes === preset.rest
-                          && prefs.longBreakMinutes === preset.longRest;
+                        const selected = isPomoPreset(preset, effectiveMinutes, prefs);
                         return (
                           <Chip
                             key={preset.label} label={preset.label} selected={selected}
@@ -1157,7 +1177,7 @@ export default function Focus() {
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                       {timerPresets.map((preset) => (
                         <Chip
-                          key={preset} label={`${preset}분`} selected={durationOverride === null && prefs.timerMinutes === preset}
+                          key={preset} label={`${preset}분`} selected={effectiveMinutes === preset}
                           onPress={() => {
                             setDurationOverride(null);
                             setFocusPrefs({ timerMinutes: preset });
@@ -1168,12 +1188,16 @@ export default function Focus() {
                   </View>
                 ) : null}
 
-                {durationOverride !== null && prefs.mode !== 'stopwatch' ? (
+                {durationOverride !== null && prefs.mode !== 'stopwatch' && !lengthOnChip ? (
                   <View style={styles.overrideNote}>
                     <Txt variant="caption" tone="muted" tabular>
                       {durationOverride}분 임시 적용
                     </Txt>
-                    <Pressable hitSlop={8} onPress={() => { haptic.tap(); setDurationOverride(null); }}>
+                    <Pressable hitSlop={8} onPress={() => {
+                      haptic.tap();
+                      setDurationOverride(null);
+                      if (target) setTargetMode(target.id, null);
+                    }}>
                       <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>초기화</Txt>
                     </Pressable>
                   </View>

@@ -42,6 +42,14 @@ export function resolveTaskFocusLaunch(task: { duration_minutes?: number | null 
   return { mode: undefined, minutes: null };
 }
 
+/** The mode that came with the task or habit chosen in 집중 (`saved`: the owner's own mode at that moment). */
+export interface TargetMode { id: string; mode: FocusMode; saved: FocusMode }
+
+/** That mode, for as long as the same one is linked and the owner has not picked another mode; else null. */
+export function targetModeFor(chosen: TargetMode | null, targetId: string | undefined, saved: FocusMode): FocusMode | null {
+  return chosen && chosen.id === targetId && chosen.saved === saved && chosen.mode !== saved ? chosen.mode : null;
+}
+
 /**
  * Resolves how Focus should start for a habit given its metadata (`minutes` / `pomodoro`) and how many
  * Pomodoro sets have already been completed today:
