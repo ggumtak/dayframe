@@ -57,7 +57,7 @@ export function toggle(book: SkinBook, date: string, step?: string) {
 /**
  * The one check box over a whole 아침 or 저녁 list. With a step open it ticks the open ones and remembers which it
  * ticked; with all of them ticked it takes those back, so a step ticked by hand before stays ticked. With nothing
- * remembered (another day, the app was closed) it clears the list shown.
+ * remembered (another day, another phone) it clears the list shown.
  */
 export function toggleAll(book: SkinBook, date: string, steps: string[], ticked: readonly string[] = []): { book: SkinBook; ticked: string[] } {
   const day = checksOf(book, date);
@@ -66,6 +66,43 @@ export function toggleAll(book: SkinBook, date: string, steps: string[], ticked:
   const back = own.length ? own : steps;
   const checked = open.length ? day.checked.concat(open) : day.checked.filter(id => !back.includes(id));
   return { book: put(book, checksKey(date), readChecks({ ...day, checked })), ticked: open.length ? own.concat(open) : [] };
+}
+
+/** The steps of one day that box ticked. Only the latest day is kept. */
+export interface Ticked { owner: string; date: string; steps: string[] }
+
+export function parseTicked(value: unknown): Ticked | null {
+  const { owner, date, steps } = (value ?? {}) as Partial<Ticked>;
+  return typeof owner === 'string' && typeof date === 'string' && Array.isArray(steps) && steps.every(s => typeof s === 'string')
+    ? { owner, date, steps } : null;
+}
+
+const tickedOn = (saved: Ticked | null, owner: string, date: string) =>
+  (saved?.owner === owner && saved.date === date ? saved.steps : []);
+
+/**
+ * Saves a change of the day's checks together with what the box ticked. When the save fails the box keeps every step it
+ * may still have ticked, so that trying again never takes back one ticked by hand; a step still open is ignored there.
+ */
+export async function saveTicked(
+  store: { get: () => Ticked | null; set: (next: Ticked) => void }, owner: string, date: string,
+  save: (edit: (book: SkinBook) => SkinBook) => Promise<unknown>,
+  edit: (book: SkinBook, ticked: string[]) => { book: SkinBook; ticked: string[] },
+): Promise<void> {
+  let before: string[] = [];
+  try {
+    await save(book => {
+      before = tickedOn(store.get(), owner, date);
+      const next = edit(book, before);
+      if (!same(next.ticked, before)) store.set({ owner, date, steps: next.ticked });
+      return next.book;
+    });
+  } catch (error) {
+    const now = tickedOn(store.get(), owner, date);
+    const steps = [...new Set([...before, ...now])];
+    if (steps.length > now.length) store.set({ owner, date, steps });
+    throw error;
+  }
 }
 
 function merge(local: Page, remote: Page, base?: Page): Page {

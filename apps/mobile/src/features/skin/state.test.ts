@@ -10,7 +10,8 @@ import { decodeBackup, encodeBackup } from '../backup/streamFormat.ts';
 import { logicalToday } from '../../lib/dayMath.ts';
 
 import {
-  checksKey, checksOf, exportSkin, fileOf, mark, parseRoutine, plan, readFile, save, skinDay, skinKey, toggle, toggleAll,
+  checksKey, checksOf, exportSkin, fileOf, mark, parseRoutine, parseTicked, plan, readFile, save, saveTicked, skinDay, skinKey, type SkinBook, type Ticked,
+  toggle, toggleAll,
 } from './state.ts';
 
 const input = {
@@ -84,6 +85,58 @@ test('skin · one box ticks a whole list and takes back only what it ticked', ()
   assert.deepEqual(checksOf(toggleAll(all.book, day, morning).book, day).checked, [evening]);
   // A remembered step that is no longer in the list is left alone.
   assert.deepEqual(checksOf(toggleAll(all.book, day, morning.slice(1), all.ticked).book, day).checked.includes(morning[0]), true);
+});
+
+/** The box as the screen uses it, over a disk that can refuse a save. */
+function box(steps: string[]) {
+  let book: SkinBook = new Map(), saved: string | null = null, broken = false;
+  // Read back from its stored text every time, as after leaving the screen or closing the app.
+  const store = { get: () => parseTicked(JSON.parse(saved ?? 'null')), set: (next: Ticked) => { saved = JSON.stringify(next); } };
+  const run = (owner: string, date: string, id?: string) => saveTicked(store, owner, date, async edit => {
+    const next = edit(book);
+    if (broken) throw new Error('disk');
+    book = next;
+  }, (current, ticked) => {
+    if (id) return { book: toggle(current, date, id), ticked: ticked.filter(step => step !== id) };
+    const next = toggleAll(current, date, steps, ticked);
+    return { book: next.book, ticked: ticked.filter(step => !steps.includes(step)).concat(next.ticked) };
+  });
+  return { run, store, checked: (date: string) => [...checksOf(book, date).checked].sort(), break: (on: boolean) => { broken = on; } };
+}
+
+test('skin · the box still takes back only its own after the screen was left, and forgets older days', async () => {
+  const [a, b, c] = ['0:a', '0:b', '0:c'], next = '2026-12-15';
+  const one = box([a, b, c]);
+  await one.run('A', day, a);
+  await one.run('A', day);
+  assert.deepEqual(one.checked(day), [a, b, c]);
+  await one.run('A', day);
+  assert.deepEqual(one.checked(day), [a]);
+  await one.run('A', day);
+  await one.run('A', next);
+  assert.deepEqual(one.store.get(), { owner: 'A', date: next, steps: [a, b, c] });
+  // Another account's ticks are never this one's.
+  await one.run('B', next, a);
+  assert.deepEqual(one.store.get()?.owner, 'A');
+  assert.equal(parseTicked({ owner: 'A', date: day, steps: [1] }), null);
+  assert.equal(parseTicked(null), null);
+});
+
+test('skin · a save that fails leaves the box what it ticked, so trying again keeps a step ticked by hand', async () => {
+  const [a, b, c] = ['0:a', '0:b', '0:c'];
+  const one = box([a, b, c]);
+  await one.run('A', day, a);
+  one.break(true);
+  await assert.rejects(one.run('A', day));
+  one.break(false);
+  await one.run('A', day);
+  one.break(true);
+  await assert.rejects(one.run('A', day));
+  await assert.rejects(one.run('A', day, b));
+  assert.deepEqual(one.checked(day), [a, b, c]);
+  one.break(false);
+  await one.run('A', day);
+  assert.deepEqual(one.checked(day), [a]);
 });
 
 test('skin · rectangular tables accept two through six columns including a ten-row, five-column table', () => {

@@ -8,10 +8,11 @@ import { AssistantButton } from '@/features/ai/assistantSource';
 import { weekdayOrder } from '@/features/habits/schedule';
 import { useAddShortcut, useScreenFocused } from '@/features/keyboard';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { allTicked } from '@/features/skin/allTicked';
 import * as copy from '@/features/skin/copy';
 import { blank, Editor } from '@/features/skin/Editor';
 import { DayPicker, days, Fold, Reader, styles, Week } from '@/features/skin/Reader';
-import { checksOf, fileOf, type Routine, type SkinBook, skinDay, skinPrefix, toggle, toggleAll } from '@/features/skin/state';
+import { checksOf, fileOf, type Routine, saveTicked, type SkinBook, skinDay, skinPrefix, toggle, toggleAll } from '@/features/skin/state';
 import { accessSkin, onRecordChange, retrySkin, skinSnapshot } from '@/features/sync/storage';
 import { useLogicalTodayKey, useMinute } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
@@ -65,25 +66,27 @@ function Skin({ owner, switcher, edit: draft, onEdit }: Props & { owner: string 
     return () => sub.remove();
   }, [focused, edit, week, day, now.index]);
 
-  const change = (edit: (current: SkinBook) => SkinBook) => {
+  // With the steps the 모두 완료 box ticked, so the same box can take back those and no others.
+  const change = async (edit: (current: SkinBook, ticked: string[]) => { book: SkinBook; ticked: string[] }) => {
     report('');
-    void accessSkin(owner, current => {
-      if (day !== now.index || date !== logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString()) return current;
-      return edit(current);
-    }).catch(() => report(copy.SAVE_ERROR));
+    try {
+      await allTicked.getWhenReady().catch(() => null);
+      await saveTicked(allTicked, owner, date, write => accessSkin(owner, current => {
+        if (day !== now.index || date !== logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString()) return current;
+        return write(current);
+      }), edit);
+    } catch {
+      report(copy.SAVE_ERROR);
+    }
   };
-  // Steps the 모두 완료 box ticked, so the same box can take back those and no others. One ticked by hand since is not its own.
-  const ticked = useRef<{ date: string; steps: string[] }>({ date, steps: [] });
+  // One ticked by hand is not the box's own.
   function check(id?: string) {
-    if (id) ticked.current = { ...ticked.current, steps: ticked.current.steps.filter(step => step !== id) };
-    change(current => toggle(current, date, id));
+    void change((current, ticked) => ({ book: toggle(current, date, id), ticked: ticked.filter(step => step !== id) }));
   }
   function checkAll(half: number, steps: string[]) {
-    change(current => {
-      const before = ticked.current.date === date ? ticked.current.steps : [];
-      const next = toggleAll(current, date, steps, before);
-      ticked.current = { date, steps: before.filter(id => !steps.includes(id)).concat(next.ticked) };
-      return next.book;
+    void change((current, ticked) => {
+      const next = toggleAll(current, date, steps, ticked);
+      return { book: next.book, ticked: ticked.filter(id => !steps.includes(id)).concat(next.ticked) };
     });
   }
 
