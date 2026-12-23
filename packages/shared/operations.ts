@@ -50,6 +50,7 @@ const NOTE_WRITING = todo('에일리 reads the attached notes and adds new ones,
 const NOTE_DELETE = none('deleting and restoring a note stay in the app, beside its trash');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
+const pomo = todo('a task’s own 뽀모도로 (focus, break, sets), kept in dayframe-task-pomodoro-v1 by task id; refused for a check-only task');
 const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
 export const OPERATIONS: readonly Operation[] = [
@@ -75,6 +76,8 @@ export const OPERATIONS: readonly Operation[] = [
   write('task.position', ai('reorder_tasks'), by('update_task', 'position')),
   write('task.duplicate', ai('duplicate_task'), by('add_task', 'copy_of')),
   write('task.app', ai('add_task', 'update_task'), by('update_task', 'app'), personal),
+  write('task.pomodoro', pomo, pomo),
+  remove('task.pomodoro_clear', pomo, pomo, { confirm: 'undo' }),
   remove('task.delete', ai('delete_task'), by('delete_task', 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Lists, sections, tags, filters, templates

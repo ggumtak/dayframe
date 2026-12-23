@@ -38,6 +38,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T17 hidden completions|Completed list|`dayframe-dismissed-completions-v1`|none|none|—|—|—|—|record sync|—|excluded: display preference for the completed list, no meaning outside it|
 |T18 folded Today groups|Today|`dayframe-today-folded`|none|none|—|—|—|—|record sync|—|excluded: view state of one screen|
 |T19 app a task opens|Detail, task menu, Today row|`dayframe-task-apps-v1`|`add_task`, `update_task` task_app|`add_task`, `update_task` app: only an app the owner's records already link; `list_habits` view run_setup lists them|personal|yes|no|app toast; MCP none|record sync|appLink.test, storage.test, habit-details.test|implemented|
+|T20 a task's own 뽀모도로|Detail, 집중, Today row|`dayframe-task-pomodoro-v1`|none yet|none yet|none|—|no|no|record sync|taskPomo.test, storage.test, appLink.test|next|
 |L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`, `reorder_lists`|`list_projects`, `edit_item` projects (create, rename, position), `project_meta` (colour, icon, pin, checklist mode, progress, check_only_default)|none|yes|delete confirms|app toast; delete none|queued; order online|ai.test, mcp.test, itemCommands.test|next|
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`, `reorder_sections`|`edit_item` sections (create, rename, position), `delete_task` area `sections`|none|yes|delete confirms; MCP exact name + token|delete none|queued; order online|ai.test, mcp.test, items.test, itemCommands.test|implemented|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename), `delete_task` area `tags`|none|yes|delete confirms; MCP exact name + token|delete none|queued|ai.test, mcp.test, items.test|implemented|
@@ -216,6 +217,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 |`dayframe-habit-order-v1`|H6|
 |`dayframe-task-links-v1`|T11|
 |`dayframe-task-apps-v1`|T19 (package names: account sync only, never in a backup file)|
+|`dayframe-task-pomodoro-v1`|T20|
 |`dayframe-day-type-v1`|D1, D2, D4|
 |`dayframe-routine-apps-v1`|H7|
 |`dayframe-insights-v1`|W3|
@@ -243,4 +245,5 @@ The same gaps, one line each, are the `todo` entries of `packages/shared/operati
 
 1. Deleting a whole list through MCP (L1) waits for the owner's answer: it removes every task in it for good.
 2. A habit's goal through MCP (H1): the app moves the logs to a new habit, so it needs a server change.
-3. Changing an existing free note through 에일리, and deleting one through an assistant (W10). 에일리 only adds a new one.
+3. A task's own 뽀모도로 (T20) for 에일리 and MCP.
+4. Changing an existing free note through 에일리, and deleting one through an assistant (W10). 에일리 only adds a new one.

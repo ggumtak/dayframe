@@ -25,7 +25,7 @@ import type { Habit } from '../../lib/shared.ts';
 import { parseRoutine } from '../../../../../packages/shared/skincare.ts';
 import { previousRoutines } from './routineEditing.ts';
 import { skinAttachment } from './skinEditing.ts';
-import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
+import { createDirectoryReader, attachmentExcerpt, planChanged, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
 const date = today.toString();
@@ -496,6 +496,18 @@ test('a task without explicit timer params uses its launch settings after previe
   assert.deepEqual(op.target, { kind: 'task', id: 't' });
   assert.equal(op.mode, 'timer');
   assert.equal(op.minutes, 17);
+  // A task's own 뽀모도로 is what the card names, and it goes along so a plan changed meanwhile is refused.
+  const pomodoro = { focus: 50, rest: 10, rounds: 2 };
+  const planned = parse([make('start_focus', 't')], { ...workspace, tasks: [{ ...workspace.tasks[0], duration_minutes: 30, pomodoro }] }).actions[0]?.operation;
+  assert.ok(planned?.kind === 'start_focus');
+  assert.deepEqual([planned.mode, planned.minutes, planned.plan, planned.detail], [undefined, null, pomodoro, '50분 집중 · 10분 휴식 · 2세트']);
+  assert.equal(planChanged(planned, pomodoro), false);
+  assert.equal(planChanged(planned, { ...pomodoro, rounds: 3 }), true);
+  assert.equal(planChanged(planned, undefined), true);
+  // A mode the owner asked for is not the plan's business.
+  const watch = parse([make('start_focus', 't', { focus_mode: 'stopwatch' })], { ...workspace, tasks: [{ ...workspace.tasks[0], pomodoro }] }).actions[0]?.operation;
+  assert.ok(watch?.kind === 'start_focus' && watch.mode === 'stopwatch');
+  assert.equal(planChanged(watch, pomodoro), false);
   assert.equal(parse([make('start_focus', 'h')]).actions.length, 0);
 });
 

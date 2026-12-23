@@ -14,6 +14,7 @@ import { insights, removeInsight, restoreInsight, updateInsight } from '@/featur
 import { savePositions, type useTaskActions } from '@/data/tasks';
 import { deleteCustomTemplate, getCustomTemplates, restoreCustomTemplate, saveCustomTemplate } from '@/features/tasks/templates';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
+import { taskPomos } from '@/features/tasks/taskPomo';
 import { setTabHidden } from '@/features/settings/tabBar';
 import { getTabBarConfig, setTabBarConfig } from '@/features/settings/tabBarStore';
 
@@ -22,7 +23,7 @@ import { sameIdea } from '../../../../../packages/shared/breakIdeas.ts';
 import { guideRoute } from './appGuide';
 import { type ItemOrder, orderChange } from './itemCommands';
 import type { FocusRecord } from './recordCommands';
-import type { WorkspaceOperation } from './workspaceCommands';
+import { planChanged, type WorkspaceOperation } from './workspaceCommands';
 
 interface Applied {
   undo?: () => void;
@@ -194,6 +195,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'start_focus':
       if (isRoutineRunActive() || habitModalOpen() || focus.running || focus.onBreak || (op.target && !(op.target.kind === 'task'
         ? current.tasks : current.habits).has(op.target.id))) return null;
+      // The task's own 뽀모도로 changed after the card was shown.
+      if (op.target && planChanged(op, taskPomos.get()[op.target.id])) return null;
       return focus.start({ mode: op.mode, minutes: op.minutes, target: op.target }) ? { timer: true } : null;
     case 'pause_focus':
     case 'resume_focus':

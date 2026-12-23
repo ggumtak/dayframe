@@ -1,6 +1,8 @@
 import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
+import { samePomo, type TaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
+import { pomoCopy } from '../tasks/taskPomoCopy.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
@@ -66,7 +68,7 @@ export interface Workspace {
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
-  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null })[];
+  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null; pomodoro?: TaskPomo })[];
   taskRun?: RunPreview;
   habits: (Named & { archived?: boolean })[];
   dayData?: DayData;
@@ -124,7 +126,7 @@ type Operation =
   | { kind: 'hide_tab' | 'show_tab'; tab: MovableTab }
   | { kind: 'reorder_tabs'; order: MovableTab[]; previous: MovableTab[] }
   | { kind: keyof typeof runLabels; key: string }
-  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null }
+  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null; plan?: TaskPomo }
   | { kind: 'pause_focus' | 'resume_focus' | 'finish_focus'; session: string }
   | { kind: 'delete_diary'; entry: DiaryEntry }
   | { kind: 'delete_insight'; entry: Insight }
@@ -132,6 +134,10 @@ type Operation =
   | { kind: 'add_mistake'; date: string; text: string }
   | { kind: 'update_mistake'; entry: MistakeEntry; text?: string; plan?: string; reviewed?: boolean }
   | { kind: 'delete_mistake'; entry: MistakeEntry };
+
+/** A card that starts a task the task's own way is out of date once that plan changed. A named mode or length is not. */
+export const planChanged = (op: Extract<WorkspaceOperation, { kind: 'start_focus' }>, plan: TaskPomo | undefined) =>
+  op.target?.kind === 'task' && op.mode === undefined && op.minutes === null && !samePomo(op.plan, plan);
 
 export type WorkspaceOperation = Operation & { title: string; detail: string };
 const modeNames = { timer: '타이머', stopwatch: '스톱워치', pomodoro: '뽀모도로' };
@@ -317,9 +323,9 @@ export function parseWorkspaceOperation(
     const habit = w.habits.find(item => item.id === id);
     if (task?.checkOnly || (id && (!!task === !!habit))) return null;
     if (task && !fields.size) {
-      const launch = resolveTaskFocusLaunch(task);
-      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
-        detail: launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
+      const launch = resolveTaskFocusLaunch(task, !!task.pomodoro);
+      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name, ...(task.pomodoro ? { plan: task.pomodoro } : {}),
+        detail: task.pomodoro ? pomoCopy.plan(task.pomodoro) : launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
     }
     const mode = get('focus_mode') ?? 'timer';
     if (mode !== 'stopwatch' && mode !== 'pomodoro' && mode !== 'timer') return null;

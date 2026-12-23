@@ -3,6 +3,7 @@ import { useMinute } from '@/lib/clock';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 import { liveKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { getSessionModSnapshot } from '@/features/focus/prefs';
@@ -29,8 +30,8 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
   const { checks } = useTaskKinds();
   const { complete } = useTaskFlow();
   const { colors } = useTheme();
-  const { run, setRows, execute, preview, pending, blocked } = useTaskRun();
-  const { isPaused, togglePause, targetName } = useFocusStatus();
+  const { run, setRows, execute, preview, pending, resting, blocked } = useTaskRun();
+  const { isPaused, togglePause, targetName, rest, planSet, startFor } = useFocusStatus();
   useLayoutEffect(() => {
     setRows(rows);
     return () => setRows([]);
@@ -95,6 +96,9 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
       </View>
     );
   }
+  const total = rest?.totalRounds, left = rest?.remainingRounds;
+  const sets = resting ? (total && left ? pomoCopy.resting(total - left + 1, total) : null)
+    : planSet && run.session ? pomoCopy.set(planSet.current, planSet.total) : null;
   const pause = isPaused ? (alert ? kindCopy.resume : copy.resume) : copy.pause;
   return (
     <View style={[panel, styles.running]}>
@@ -102,9 +106,14 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
         <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(run.index + 1, run.steps.length)}</Txt>
         <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName}</Txt>
       </View>
+      {sets ? <Txt variant="meta" tone="muted" tabular>{sets}</Txt> : null}
       {caption}
       <View style={styles.actions} pointerEvents={pending ? 'none' : 'auto'}>
-        {run.session ? <>
+        {resting ? <>
+          <RunAction icon="play" label={pomoCopy.startNow} a11y={pomoCopy.startNow} accent
+            onPress={() => startFor({ taskId: run.steps[run.index].id, autoStart: true })} />
+          <RunAction icon="skip-forward" label={pomoCopy.nextTask} a11y={pomoCopy.nextTask} onPress={start} />
+        </> : run.session ? <>
           <RunAction icon={isPaused ? 'play' : 'pause'} label={pause} a11y={pause} accent onPress={togglePause} />
           <RunAction icon="skip-forward" label={copy.skip} a11y={copy.skip} onPress={start} />
         </> : <RunAction icon="play" label={copy.next} a11y={copy.next} accent onPress={start} />}

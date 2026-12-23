@@ -13,6 +13,7 @@ export const weeklyMemoKey = 'dayframe-mistake-weekly-memos-v1';
 export const legacyMemoCopiesKey = 'dayframe-mistake-memo-copies-v1';
 export const askChatKey = 'dayframe-ask-chat-v1';
 export const taskAppsKey = 'dayframe-task-apps-v1';
+export const taskPomosKey = 'dayframe-task-pomodoro-v1';
 export const recordKeys = [
   diaryKey, rewriteKey, mistakeMemoKey, weeklyMemoKey, legacyMemoCopiesKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
@@ -22,7 +23,7 @@ export const recordKeys = [
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', activeResolutionKey, 'dayframe-break-ideas-v1',
   'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1', 'dayframe-pomodoro-progress-v1',
-  taskAppsKey, feedbackDomain,
+  taskAppsKey, taskPomosKey, feedbackDomain,
 ];
 /**
  * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and
@@ -251,8 +252,8 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     // Only old clients edit this string. The exchange archives any displaced value separately.
     return typeof remote === 'string' ? remote : typeof local === 'string' ? local : null;
   }
-  if (key === taskAppsKey && obj(local) && obj(remote)) {
-    // A link is one choice: the package and its name travel together.
+  if ((key === taskAppsKey || key === taskPomosKey) && obj(local) && obj(remote)) {
+    // One choice per task: the package and its name, or the lengths of a 뽀모도로, travel together.
     const here = local, there = remote, prior = obj(base) ? base : {};
     return Object.fromEntries(Object.keys({ ...there, ...here }).flatMap((id) => {
       const link = same(here[id], prior[id]) ? there[id] : same(there[id], prior[id]) ? here[id] : here[id] ?? there[id];

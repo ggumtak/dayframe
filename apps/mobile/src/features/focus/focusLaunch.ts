@@ -29,10 +29,12 @@ function clampMinutes(value: number | null | undefined): number | null {
 
 /**
  * Resolves how Focus should start for a task:
+ * - A task with its own 뽀모도로 leaves both unset: the focus runtime fills in the plan and the sets still left today.
  * - If the task has a configured `duration_minutes` (e.g. 25분), always start in `timer` mode for that exact length.
  * - Otherwise leave `mode` undefined so the user's current Focus mode stays in effect.
  */
-export function resolveTaskFocusLaunch(task: { duration_minutes?: number | null } | null | undefined): TaskFocusLaunch {
+export function resolveTaskFocusLaunch(task: { duration_minutes?: number | null } | null | undefined, planned = false): TaskFocusLaunch {
+  if (planned) return { mode: undefined, minutes: null };
   const minutes = clampMinutes(task?.duration_minutes);
   if (minutes !== null) {
     return { mode: 'timer', minutes };
