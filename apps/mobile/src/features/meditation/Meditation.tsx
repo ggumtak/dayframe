@@ -55,7 +55,9 @@ function Action({ label, onPress, selected = false, primary = false, disabled = 
   const { colors } = useTheme();
   return <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled}
     onPress={() => { haptic.tap(); onPress(); }} style={({ pressed }) => ({
-      minHeight: 48, paddingVertical: 10, paddingHorizontal: grow ? 6 : 12, minWidth: 48, justifyContent: 'center', alignItems: 'center',
+      minHeight: 48, paddingVertical: 9, paddingHorizontal: grow ? 5 : 11, minWidth: 48, justifyContent: 'center', alignItems: 'center',
+      // Cards and sheets share the button's own surface, so only the outline shows that it can be pressed.
+      borderWidth: 1, borderColor: primary || selected ? 'transparent' : colors.border,
       borderRadius: 16, flexGrow: grow ? 1 : 0, maxWidth: '100%', opacity: disabled ? .45 : pressed ? .7 : 1,
       backgroundColor: primary ? colors.accent : selected ? colors.accentSoft : colors.surface,
     })}>
