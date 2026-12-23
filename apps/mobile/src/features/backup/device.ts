@@ -1,4 +1,5 @@
 import { meditationKey, readMeditation } from '../meditation/state.ts';
+import { parseTaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import {
   addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
@@ -16,6 +17,7 @@ import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { importSteps, type StepBook } from '../habitSteps/state.ts';
 import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
+import { exportNotes, importNotes, isNoteKey, type NoteBook, readNote } from '../notes/state.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
 import { isEbookKey, readEbook } from '../reading/ebook.ts';
@@ -169,6 +171,7 @@ const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
   } : undefined),
   'dayframe-task-links-v1': v => keyed(v, link => object(link) && (link.kind === 'task' || link.kind === 'habit') && text(link.id)
     ? { kind: link.kind, id: link.id } : undefined),
+  'dayframe-task-pomodoro-v1': v => keyed(v, parseTaskPomo),
   'dayframe-reminder-overrides': v => ({
     tasks: keyed(v.tasks, cleanReminder), habits: keyed(v.habits, t => isReminderTime(t) ? t : undefined),
     rewriteTime: v.rewriteTime === null || isReminderTime(v.rewriteTime) ? v.rewriteTime : undefined,
@@ -262,6 +265,14 @@ export function sanitizeDevice(device: Device): Device {
     if (isEbookKey(key)) {
       // Only a note beside the bookmark. One this version can't read never blocks the file.
       try { kept[key] = JSON.stringify(readEbook(key, JSON.parse(raw))); } catch { /* Skip it. */ }
+      continue;
+    }
+    if (isNoteKey(key)) {
+      // One note this version can't read is left out, never the whole file. `validateBackup` reports it.
+      try {
+        const page = readNote(key, JSON.parse(raw));
+        if (!page.purged) kept[key] = JSON.stringify(page);
+      } catch { /* Skip it. */ }
       continue;
     }
     if (isProgramBackupKey(key)) continue;
@@ -359,7 +370,7 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       if (otherTexts.size) merged[id] = { ...prior, otherTexts: [...otherTexts] };
     } else if (Array.isArray(prior) && Array.isArray(next)) {
       merged[id] = append(prior, next, id === 'mitIds' ? MAX_MIT_COUNT : Infinity);
-    } else if (object(prior) && object(next) && key !== 'dayframe-task-links-v1') {
+    } else if (object(prior) && object(next) && key !== 'dayframe-task-links-v1' && key !== 'dayframe-task-pomodoro-v1') {
       // Keys such as reminders store their ID maps one level deeper (tasks, habits).
       const fields = { ...next, ...prior };
       if (key === 'dayframe-habit-meta-v1') {
@@ -400,6 +411,12 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
     if (key === meditationKey || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
+      continue;
+    }
+    if (isNoteKey(key)) {
+      const book: NoteBook = current[key] ? new Map([[key, { revision: 0, pending: readNote(key, JSON.parse(current[key])) }]]) : new Map();
+      const updated = importNotes(book, [[key, raw]]).book;
+      if (updated !== book) writes[key] = exportNotes(updated)[key];
       continue;
     }
     if (isProgramBackupKey(key)) continue;

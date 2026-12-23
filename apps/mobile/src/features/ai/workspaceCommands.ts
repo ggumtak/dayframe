@@ -2,6 +2,8 @@ import { type MeditationContext, parseMeditation, safeMeditation } from '../medi
 import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
+import { samePomo, type TaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
+import { pomoCopy } from '../tasks/taskPomoCopy.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
@@ -24,14 +26,22 @@ import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
 import { programAi } from '../workout/program/copy.ts';
 import { previewProgram, type ProgramEdit, type ProgramTargets } from './programWriting.ts';
 
+import { type FocusRecord, focusRecordView } from './recordCommands.ts';
+import { isRecordKind, recordCopy, recordLabels } from './recordCopy.ts';
+import { parseRoutineEdit, type RoutineEdit, type RoutineTargets } from './routineEditing.ts';
+import { parseSkinEdit, type SkinEdit, type SkinTargets } from './skinEditing.ts';
+import { type unseenCopy, writingLabels } from './writingCopy.ts';
+import { cutText, isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
+
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
 import type { BreakIdea } from '../../../../../packages/shared/breakIdeas.ts';
 import type { ChecklistTemplate } from '../../../../../packages/shared/templates.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
-  ...readingLabels, ...runLabels, ...itemLabels,
+  ...readingLabels, ...runLabels, ...itemLabels, ...recordLabels, ...writingLabels,
   complete_planning: planningAiFinish,
   ...planningLabels,
   set_workout_program: programAi.label,
@@ -60,14 +70,15 @@ export interface Workspace {
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
-  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null })[];
+  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null; pomodoro?: TaskPomo })[];
   taskRun?: RunPreview;
   habits: (Named & { archived?: boolean })[];
   dayData?: DayData;
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
   attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets;
-    program?: ProgramTargets; reading?: ReadingTargets };
+    program?: ProgramTargets; reading?: ReadingTargets; routine?: RoutineTargets; skin?: SkinTargets;
+    writing?: WritingTargets };
   lists: Named[];
   /** What 순서 변경 may move, and within what. */
   order?: ItemOrder;
@@ -75,6 +86,8 @@ export interface Workspace {
   /** The owner's own first, then the ones the app brings. Only the first kind can be deleted. */
   templates?: readonly ChecklistTemplate[];
   breakIdeas?: readonly BreakIdea[];
+  /** The newest finished ones, newest first. */
+  focusRecords?: readonly FocusRecord[];
   /** 루틴 실행 lengths the owner added, in minutes. 25 is always there besides. */
   runLengths?: readonly number[];
   filters: SavedFilter[];
@@ -82,6 +95,10 @@ export interface Workspace {
   diaries: DiaryEntry[];
   mistakes: MistakeEntry[];
   insights: Insight[];
+  /** 하루의 다짐 and 다음 주 한 가지 다짐 as they are now. Absent: neither can be changed. */
+  resolution?: WritingContext['resolution'];
+  commitments?: WritingContext['commitments'];
+  newId?: () => string;
   shareWriting: boolean;
 }
 
@@ -93,6 +110,10 @@ type Operation =
   | import('../meditation/assistant.ts').MeditationApproval
   | ReadingEdit
   | ItemOperation
+  | RoutineEdit
+  | SkinEdit
+  | { kind: 'delete_focus_record'; record: FocusRecord }
+  | WritingOperation
   | PlanningOperation
   | ProgramEdit
   | WorkoutEdit
@@ -108,7 +129,7 @@ type Operation =
   | { kind: 'hide_tab' | 'show_tab'; tab: MovableTab }
   | { kind: 'reorder_tabs'; order: MovableTab[]; previous: MovableTab[] }
   | { kind: keyof typeof runLabels; key: string }
-  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null }
+  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null; plan?: TaskPomo }
   | { kind: 'pause_focus' | 'resume_focus' | 'finish_focus'; session: string }
   | { kind: 'delete_diary'; entry: DiaryEntry }
   | { kind: 'delete_insight'; entry: Insight }
@@ -117,9 +138,36 @@ type Operation =
   | { kind: 'update_mistake'; entry: MistakeEntry; text?: string; plan?: string; reviewed?: boolean }
   | { kind: 'delete_mistake'; entry: MistakeEntry };
 
+/** A card that starts a task the task's own way is out of date once that plan changed. A named mode or length is not. */
+export const planChanged = (op: Extract<WorkspaceOperation, { kind: 'start_focus' }>, plan: TaskPomo | undefined) =>
+  op.target?.kind === 'task' && op.mode === undefined && op.minutes === null && !samePomo(op.plan, plan);
+
 export type WorkspaceOperation = Operation & { title: string; detail: string };
 const modeNames = { timer: '타이머', stopwatch: '스톱워치', pomodoro: '뽀모도로' };
 const snippet = (s: string) => s.replace(/\s+/g, ' ').slice(0, 60);
+
+// What a request holds of the owner's own words. The prompt and the check below have to agree.
+const SHARED_MISTAKES = 7;
+export const INSIGHTS_IN_PROMPT = { count: 10, chars: 160 };
+const sharedCommitments = (w: Workspace) => w.shareWriting && w.commitments ? Object.fromEntries(Object.entries(w.commitments).sort().slice(-3)) : undefined;
+
+/** The kind of text a change would replace although the assistant was not shown all of it. Null when there is none. */
+export function unseenText(kind: string, id: unknown, fields: ReadonlyMap<string, unknown>, w: Workspace, today: string): keyof typeof unseenCopy | null {
+  if (kind === 'set_week_commitment') {
+    const day = parseRecordDate(String(fields.get('date') ?? today).trim()), week = day && reviewSaturdayKey(day);
+    return week && w.commitments?.[week] && !sharedCommitments(w)?.[week] ? 'commitment' : null;
+  }
+  if (kind === 'update_mistake') {
+    const index = w.mistakes.findIndex(row => row.id === id), row = w.mistakes[index];
+    const replaced = row && ((fields.has('mistake_text') && row.rawText) || (fields.has('fix_plan') && row.fixPlan));
+    return replaced && !(w.shareWriting && index < SHARED_MISTAKES) ? 'mistake' : null;
+  }
+  if (kind === 'update_insight' && fields.has('insight_text')) {
+    const index = w.insights.findIndex(row => row.id === id);
+    return index >= 0 && (index >= INSIGHTS_IN_PROMPT.count || w.insights[index].text.length > INSIGHTS_IN_PROMPT.chars) ? 'insight' : null;
+  }
+  return null;
+}
 const labels = (tabs: MovableTab[]) => [TAB_LABELS.index, ...tabs.map(t => TAB_LABELS[t])].join(' → ');
 
 /** IDs, routes, and the exact objects being edited come from the app, never from a generated URL or patch. */
@@ -142,6 +190,22 @@ export function parseWorkspaceOperation(
   }
   if (isItemKind(kind)) {
     return parseItemOperation(kind, id, fields, { ...w, templates: kind === 'delete_template' ? w.templates?.filter(item => !item.builtin) : w.templates });
+  }
+  if (isRecordKind(kind)) {
+    if (kind === 'delete_focus_record') {
+      const record = w.focusRecords?.find(row => row.id === id);
+      return record && !fields.size ? { kind, record, title: focusRecordView(record), detail: record.counted ? recordCopy.focusDone : recordCopy.focusStopped } : null;
+    }
+    // A long attachment is cut. Only what was shown whole can be named, and the rest is never part of the change.
+    const link = w.attachment, shown = (view: unknown) => attachmentExcerpt(link!).excerpt.includes(JSON.stringify(view));
+    if (kind === 'edit_skin_routine') return link?.skin ? parseSkinEdit(id, fields, link.skin, shown) : null;
+    return link?.routine ? parseRoutineEdit(kind, id, fields, link.routine, shown) : null;
+  }
+  if (isWritingKind(kind)) {
+    const newId = w.newId, link = w.attachment;
+    if (!newId) return null;
+    const excerpt = link?.writing ? attachmentExcerpt(link).excerpt : '';
+    return parseWritingOperation(kind, id, fields, { ...w, newId, shown: item => excerpt.includes(JSON.stringify(item)) }, today);
   }
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
@@ -267,9 +331,9 @@ export function parseWorkspaceOperation(
     const habit = w.habits.find(item => item.id === id);
     if (task?.checkOnly || (id && (!!task === !!habit))) return null;
     if (task && !fields.size) {
-      const launch = resolveTaskFocusLaunch(task);
-      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
-        detail: launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
+      const launch = resolveTaskFocusLaunch(task, !!task.pomodoro);
+      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name, ...(task.pomodoro ? { plan: task.pomodoro } : {}),
+        detail: task.pomodoro ? pomoCopy.plan(task.pomodoro) : launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
     }
     const mode = get('focus_mode') ?? 'timer';
     if (mode !== 'stopwatch' && mode !== 'pomodoro' && mode !== 'timer') return null;
@@ -401,11 +465,12 @@ export function workspacePrompt(w: Workspace): string {
   const { id, ...focus } = w.focus;
   // The snapshot used to validate drafts is never serialized wholesale. Body sharing is per request.
   const data = {
-    origin: ['rewrite', 'bucket', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
+    origin: ['rewrite', 'bucket', 'note', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     templates: w.templates?.slice(0, 40).map(({ id, title, items, tags, builtin }) => ({ id, title, tags, builtin,
-      items: items.slice(0, 20).map(item => item.slice(0, 80)), itemCount: items.length })),
+      items: items.slice(0, 20).map(item => cutText(item, 80)), itemCount: items.length })),
     breakIdeas: w.breakIdeas?.slice(0, 60).map(({ id, text }) => ({ id, text })), runLengths: w.runLengths,
+    focusRecords: w.focusRecords?.map(({ id, date, time, minutes, name }) => ({ id, date, time, minutes, name })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     meditation: safeMeditation(w.meditation),
     focus: { ...focus, running: !!id },
@@ -416,10 +481,12 @@ export function workspacePrompt(w: Workspace): string {
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
+    weekCommitments: sharedCommitments(w),
     // An attached 관찰일기 already holds these days.
-    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
+    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: cutText(content, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
-      ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),
+      // Whole: update_mistake writes them back.
+      ...(w.shareWriting && index < SHARED_MISTAKES ? { text: rawText, plan: fixPlan } : {}) })),
   };
   return ['<screen_guide>', guidePrompt(w.guide), '</screen_guide>', '<screen_state>',
     JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'), '</screen_state>'].join('\n');

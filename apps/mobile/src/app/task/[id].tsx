@@ -3,6 +3,8 @@ import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { TaskKindToggle } from '@/features/tasks/TaskKindToggle';
 import { useTaskKinds } from '@/features/tasks/useTaskKinds';
+import { taskPomos } from '@/features/tasks/taskPomo';
+import { TaskPomoRow } from '@/features/tasks/TaskPomoRow';
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -796,7 +798,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         taskId: latest.id,
         title: latest.title,
         at: String(Date.now()),
-        ...(latest.duration_minutes ? { duration: String(latest.duration_minutes), minutes: String(latest.duration_minutes) } : {}),
+        ...(latest.duration_minutes && !taskPomos.get()[latest.id] ? { duration: String(latest.duration_minutes), minutes: String(latest.duration_minutes) } : {}),
         ...(autostart ? { autostart: '1' } : {}),
       },
     });
@@ -1097,6 +1099,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
             <PracticeRow day={todayIso} target={{ kind: 'task', id: task.id }} />
             {kindsReady && <TaskKindToggle value={checkOnly ? 'check' : 'focus'}
               onChange={kind => setTaskKind(task.id, kind)} />}
+            {kindsReady && !checkOnly && <TaskPomoRow taskId={task.id} />}
             <TaskAppRow taskId={task.id} checkOnly={checkOnly} />
             {/* What is set beyond the meta line and the toolbar: a subtask's way out, 핵심, 저녁, an own alert, tags. */}
             {parent || isMit || isEvening || showReminderChip || attachedTags.length ? (

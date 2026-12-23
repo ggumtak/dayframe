@@ -2,6 +2,7 @@ import { stepCopy } from '../habitSteps/copy.ts';
 // Safety classification, Korean display labels, and deletion permission copy for AI 자유 부탁 actions.
 // Pure: zero React Native imports so Node can test it directly.
 import { confirmCopy } from '../../components/confirmCopy.ts';
+import { isPlanningOperation } from './planningCommands.ts';
 import { WORKSPACE_LABELS } from './workspaceCommands.ts';
 import type { CommandAction, CommandActionKind } from './schemas.ts';
 
@@ -14,14 +15,18 @@ export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
   'delete_habit', 'delete_habit_step',
   'delete_rotation',
   'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type',
+  'delete_focus_record', 'delete_workout_record', 'delete_workout_routine', 'remove_reading_book',
+  'delete_wish', 'delete_practice_log', 'delete_practice_pledge',
 ];
 
-/** Delete kinds that permanently destroy data on the server and cannot be undone via toast undo. */
+/** Delete kinds that destroy data for good and cannot be undone via toast undo. */
 export const IRREVERSIBLE_DELETE_KINDS: readonly CommandActionKind[] = [
   'delete_list',
   'delete_section',
   'delete_tag',
   'delete_habit',
+  'delete_focus_record',
+  'delete_wish', 'delete_practice_log', 'delete_practice_pledge',
 ];
 
 const DELETE_KIND_SET = new Set<CommandActionKind>(DELETE_ACTION_KINDS);
@@ -38,6 +43,13 @@ function clearsFeedback(input: CommandAction | CommandActionKind) {
 export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {
   return clearsFeedback(input) || DELETE_KIND_SET.has(kindOf(input));
 }
+
+/** Applied with others, this leaves the whole batch without an undo. */
+export const blocksBatchUndo = (action: CommandAction, completed?: (id: string) => unknown) =>
+  isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') || isPlanningOperation(action) ||
+  (action.kind === 'update_setting' && !!action.settingKey?.startsWith('planning_')) ||
+  (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
+  (action.kind === 'delete_task' && !!action.taskId && !!completed?.(action.taskId));
 
 export function isIrreversibleDeleteAction(input: CommandAction | CommandActionKind): boolean {
   return IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
@@ -87,6 +99,7 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   reorder_today: '오늘 순서 변경',
   add_diary: '일기 기록',
   add_insight: '깨달음 기록',
+  add_free_note: '새 자유노트 추가',
 };
 
 export interface DeleteConfirmLookup {
@@ -213,10 +226,7 @@ export function buildDeleteConfirmCopy(
 
   const sameKind = deletes.every(action => action.kind === deletes[0].kind);
   const lines = deletes.map(action => formatDeleteLine(action, lookup, sameKind));
-  const mayLoseUndo = actions.length > 1 && actions.some(action =>
-    isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') ||
-    (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
-    (action.kind === 'delete_task' && action.taskId && lookup.completedTask?.(action.taskId)));
+  const mayLoseUndo = actions.length > 1 && actions.some(action => blocksBatchUndo(action, lookup.completedTask));
   // Compare fields, never delimiters inside user-entered names. Keep distinct impacts on their rows.
   const commonWarning = lines.length > 1 && lines.every(row => row.warning === lines[0].warning) ? lines[0].warning : undefined;
   const commonDetail = lines.length > 1 && lines.every(row => row.detail === lines[0].detail) ? lines[0].detail : undefined;

@@ -21,10 +21,27 @@ export function completedFocusEnd(
   return Math.max(start + 1000, Math.min(netEnd, limit));
 }
 
+/** The round after `id`. Every device that finishes the same round or break derives the same one. */
+export function nextRoundId(id: string): string {
+  const tail = (parseInt(id.slice(-8), 16) + 1) >>> 0;
+  return id.slice(0, -8) + tail.toString(16).padStart(8, '0');
+}
+
+/** The first round of the unbroken chain `round` belongs to, over midnight too. */
+export function chainStart<T extends { id: string; task_id: string | null; status: string }>(round: T, sessions: readonly T[]): T {
+  let first = round;
+  for (let before: T | undefined = round; before;) {
+    first = before;
+    before = sessions.find(s => s.status === 'completed' && s.task_id === round.task_id && nextRoundId(s.id) === first.id);
+  }
+  return first;
+}
+
 /** Returns the earned break after completing a round, or `null` in single-timer or stopwatch mode. */
 export function nextBreak(prefs: FocusPrefs, completedTodayBefore: number, finalRound = false): { minutes: number; seconds: number; long: boolean } | null {
   if (finalRound || prefs.mode !== 'pomodoro') return null;
-  const long = (completedTodayBefore + 1) % prefs.roundsBeforeLongBreak === 0;
+  // 0 rounds: a task's own plan has one break length and never earns a long one.
+  const long = prefs.roundsBeforeLongBreak > 0 && (completedTodayBefore + 1) % prefs.roundsBeforeLongBreak === 0;
   const minutes = long ? prefs.longBreakMinutes : prefs.shortBreakMinutes;
   return { minutes, seconds: minutes * 60, long };
 }

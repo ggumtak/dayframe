@@ -52,7 +52,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     'schedule-feedback-v1': { [day]: { content: '오늘 일정', otherTexts: ['다른 기록'] } },
     'mistake-memo-v1': json('계획'), 'ask-chat-v1': [{ id: 'm', text: '안녕', at: 1, role: 'user' }],
     'habit-meta-v1': { h: { timeOfDay: 'morning' } }, 'project-meta-v1': { p: { color: 'red', icon: 'hash' } },
-    'task-links-v1': { a: { kind: 'task', id: 'b' } }, 'reminder-overrides': { tasks: { t: 10 }, habits: { h: '18:30' } },
+    'task-links-v1': { a: { kind: 'task', id: 'b' } }, 'task-pomodoro-v1': { a: { focus: 50, rest: 10, rounds: 2 } }, 'reminder-overrides': { tasks: { t: 10 }, habits: { h: '18:30' } },
     'focus-meta-v1': { modes: { m: 'timer' } }, 'daily-focus-v1': { date: day, mitIds: ['t'] },
     'ai-review-v1': { createdAt: day, model: 'claude-haiku-5-5', usage: { input: 1, output: 1 },
       range: { from: day, to: day }, review: { headline: '회고' } },

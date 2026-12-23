@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { requestLog } from '../diagnostics/requestLog.ts';
 import { syncFetchJson } from './http.ts';
+import { lastServerTime } from './serverTime.ts';
 
 const sessionFor = (id: string, token: string) => ({
   data: { session: { access_token: token, user: { id } } },
@@ -90,4 +91,21 @@ test('syncFetchJson rejects if session switches to another account during 401 re
     /Session changed/,
   );
   assert.equal(calls, 1, 'must not retry request with another account token');
+});
+
+test('only an accepted answer tells the server\'s time, and it never goes back', async () => {
+  const session = { access_token: 't', user: { id: 'owner' } };
+  const ask = (response: () => Response) => syncFetchJson({
+    url: 'https://example.com', method: 'POST', apikey: 'k', accountId: 'owner', signal: new AbortController().signal, errorLabel: 'failed',
+    getSession: async () => ({ data: { session } }), refreshSession: async () => ({ data: { session } }), fetchImpl: async () => response(),
+  });
+  const answer = (at: number, status = 200, body = '[]') => () => new Response(body, { status, headers: { date: new Date(at).toUTCString() } });
+  assert.equal(lastServerTime(), undefined);
+  await assert.rejects(ask(answer(9e12, 500)));
+  await assert.rejects(ask(answer(9e12, 200, '<html>')));
+  await ask(() => new Response('[]'));
+  assert.equal(lastServerTime(), undefined);
+  await ask(answer(1_800_000_000_000));
+  await ask(answer(1_700_000_000_000));
+  assert.equal(lastServerTime(), 1_800_000_000_000);
 });

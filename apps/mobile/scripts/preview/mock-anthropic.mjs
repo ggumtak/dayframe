@@ -208,6 +208,24 @@ function command(user) {
       actions: [commandAction('set_schedule_feedback', today.date, [['diary_content', '오전에 산책했어요.']])] };
   }
 
+  if (requestText.startsWith('기록이랑 루틴 고쳐 줘')) {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    const link = state.attachment && JSON.parse(state.attachment.excerpt);
+    const line = (text) => link.sections.flatMap((section) => section.lines).find((item) => item.text === text).id;
+    return { intent: 'apply', reply: '이렇게 고칠게요.', actions: !link ? [commandAction('delete_focus_record', state.focusRecords[0].id, [])] : link.week ? [
+      commandAction('edit_skin_routine', line('구름콩 젤'), [['skin_action', 'replace'], ['skin_text', '구름콩 크림']]),
+      commandAction('edit_skin_routine', line('다 쓴 통은 바구니로'), [['skin_action', 'add_after'], ['skin_text', '새 통은 두 번째 서랍 맨 앞줄에']]),
+      commandAction('edit_skin_routine', line('꽃구름 밤'), [['skin_action', 'remove']]),
+      commandAction('edit_skin_routine', 'skin-week', [['skin_action', 'week'], ['skin_day', '3'], ['skin_half', 'morning'], ['skin_routine', 'c']]),
+      ...link.sections.filter((section) => section.in.startsWith('운동하는 날 · ')).map((section) =>
+        commandAction('edit_skin_routine', section.lines[0].id, [['skin_action', 'replace'], ['skin_text', '순한 폼']])),
+    ] : [
+      commandAction('edit_workout_routine', 'plan-0-0-0', [['exercise_sets', '12.5x10, 12.5x8'], ['exercise_note', '천천히']]),
+      commandAction('add_workout_routine', '', [['title', '저녁별'], ['exercise_lines', '별 앉기 | 80x5, 80x5 | 180\n구름 들기 | x12 | 60 | 가볍게']]),
+      commandAction('delete_workout_record', 'log-0', []),
+    ] };
+  }
+
   if (requestText === '목록이랑 섹션 순서 바꾸고 복제도 해 줘') {
     const ids = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(user)?.[1] ?? '').split('\n')
       .map((row) => /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim());
@@ -219,6 +237,18 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '이번 주 다짐은 그림으로 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_practice_pledge', '00000000-0000-4000-8010-000000000004', [['pledge_text', '하루에 한 장씩 그리기']])] };
+  if (requestText === '다음 주 한 가지 다짐 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_week_commitment', '', [['commitment', '물도 마시기']])] };
+  if (requestText === '오늘 연습이랑 이번 주 다짐 적어 줘' || requestText === '발표는 이뤘고 바다는 지워 줘') {
+    const id = '00000000-0000-4000-8010-000000000001';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: requestText.startsWith('발표')
+      ? [commandAction('update_wish', 'talk', [['wish_done', 'true']]), commandAction('delete_wish', 'sea')]
+      : [commandAction('log_practice', id, [['did', '두 번째 문단까지 말하기'], ['next', '세 번째 문단'], ['duration_minutes', '15'], ['measured', '95']]),
+        commandAction('set_practice_pledge', id, [['pledge_text', '발표 첫 이 분을 원고 없이 녹음하기']]),
+        commandAction('update_practice', id, [['goal', '영어로 십 분 발표하기'], ['target_date', '2099-05-01']])] };
+  }
   if (requestText === '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘') {
     const idea = JSON.parse(/"breakIdeas":(\[.*?\])/.exec(user)?.[1] ?? '[]')[0];
     return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
@@ -241,6 +271,15 @@ function command(user) {
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };
+
+  // The note that fits the question is the first one attached, and a new note comes back as a proposal.
+  const note = /^자유노트에 써 줘: (.+)$/.exec(requestText);
+  if (note) {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    const found = state.attachment && JSON.parse(state.attachment.excerpt).notes[0].title;
+    return { intent: 'apply', reply: found ? `‘${found}’ 글을 읽었어요.` : '새 글을 확인해 주세요.',
+      actions: [commandAction('add_free_note', '', [['note_title', '에일리가 적은 글'], ['note_text', note[1] + '\n\n둘째 문단이에요.']])] };
+  }
 
   const writing = /^(?:오늘 )?종이별 돌리기 (메모|팁): (.+)$/.exec(requestText);
   if (writing) {

@@ -1,6 +1,8 @@
 import { OpenAppButton } from '@/features/appLink/AppLink';
 import { appLinksAvailable, openTaskApp } from '@/features/appLink/launch';
 import { useTaskApp } from '@/features/appLink/taskApps';
+import { useTaskPomo } from '@/features/tasks/taskPomo';
+import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 import Feather from '@expo/vector-icons/Feather';
 import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
@@ -402,6 +404,7 @@ export const TaskRow = memo(function TaskRow({
   const lead = today && !phoneToday && !!badge;
   const showStart = !hideStart && today && !selectable && !isSubtask && !task.completed_at;
   const linked = useTaskApp(task.id);
+  const pomo = useTaskPomo(task.id);
   const app = appLinksAvailable && today && !selectable && !inlineSubtask && !task.completed_at ? linked : undefined;
   const side = showStart || !!app;
   // Two buttons side by side leave a small screen or large text too little room for the title.
@@ -421,7 +424,8 @@ export const TaskRow = memo(function TaskRow({
             : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted, canSchedule: true } : null;
 
   const hasTodayEnd = badge || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
-  const duration = (lead || cue) && task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
+  const duration = !(lead || cue) ? null : showStart && pomo ? pomoCopy.short(pomo)
+    : task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
   const trail = todayTrail && (elapsed ? '시간 지남 · ' + todayTrail.text
     : duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
   // Move 2 dp from each outer inset between the title and its controls. This keeps the row

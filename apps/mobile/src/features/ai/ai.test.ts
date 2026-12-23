@@ -474,6 +474,8 @@ const EMPTY_ACTION: Omit<CommandAction, 'kind'> = {
   diaryMode: null,
   insightKind: null,
   insightText: null,
+  noteTitle: null,
+  noteText: null,
 };
 
 function makeAction(kind: CommandAction['kind'], extra: Partial<CommandAction> = {}): CommandAction {
@@ -540,12 +542,12 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 96);
+  assert.equal(COMMAND_KINDS.length, 122);
   assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.includes('reading')).sort(),
-    ['add_reading_book', 'log_reading', 'set_reading_goal', 'update_reading_book']);
+    ['add_reading_book', 'log_reading', 'remove_reading_book', 'set_reading_goal', 'update_reading_book']);
   assert.ok(COMMAND_KINDS.includes('complete_planning') && COMMAND_KINDS.includes('set_workout_program'));
   assert.ok(COMMAND_KINDS.includes('set_workout_memo') && COMMAND_KINDS.includes('set_workout_tip'));
   assert.equal(AI_SETTING_KEYS.length, 60);
@@ -714,7 +716,7 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
   assert.equal(parsed.actions[6].habitId, 'h2');
 });
 
-test('parseCommandReply parses all 34 core action kinds in key-value params format with canonical UUID matching', () => {
+test('parseCommandReply parses all 35 core action kinds in key-value params format with canonical UUID matching', () => {
   const taskUuid = '550e8400-e29b-41d4-a716-446655440001';
   const subUuid = '550e8400-e29b-41d4-a716-446655440002';
   const doneUuid = '550e8400-e29b-41d4-a716-446655440003';
@@ -919,12 +921,14 @@ test('parseCommandReply parses all 34 core action kinds in key-value params form
       { kind: 'add_diary', target_id: '', params: kv([['diary_content', '오늘 집중이 잘 됐다.'], ['diary_mode', 'append']]) },
       // 34. add_insight
       { kind: 'add_insight', target_id: '', params: kv([['insight_kind', 'commitment'], ['insight_text', '아침 30분은 폰을 멀리 두자.']]) },
+      // 35. add_free_note
+      { kind: 'add_free_note', target_id: '', params: kv([['note_title', '여행 준비'], ['note_text', '기차표, 우산']]) },
     ],
   }, ctx);
 
   assert.ok(parsed);
   assert.equal(parsed.autoAdd, undefined);
-  assert.equal(parsed.actions.length, 36);
+  assert.equal(parsed.actions.length, 37);
 
   // Workspace operations use live screen data and have a separate exhaustive suite.
   const seenKinds = new Set(parsed.actions.map((a) => a.kind));
@@ -1259,8 +1263,10 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
 });
 
 test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
-  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type']);
-  assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit']);
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type', 'delete_focus_record', 'delete_workout_record', 'delete_workout_routine', 'remove_reading_book',
+    'delete_wish', 'delete_practice_log', 'delete_practice_pledge']);
+  assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_focus_record',
+    'delete_wish', 'delete_practice_log', 'delete_practice_pledge']);
 
   for (const kind of COMMAND_KINDS) {
     assert.ok(COMMAND_KIND_LABEL[kind].trim().length > 0, `missing label for ${kind}`);
@@ -2372,6 +2378,23 @@ test('step prompt keeps habit metadata, whole rows, total and a usable continuat
   assert.equal(page.total, 20);
   assert.ok(page.nextOffset > 0 && page.nextOffset < 20);
   assert.deepEqual(page.rows, rows.slice(0, page.nextOffset));
+});
+
+test('add_free_note keeps the whole text, needs some writing and says when it is too long', () => {
+  const ask = (params: Record<string, string>) => parseCommandReply({
+    intent: 'apply', reply: '적어 둘게요.',
+    actions: [{ kind: 'add_free_note', target_id: '', params: Object.entries(params).map(([key, value]) => ({ key, value })) }],
+  }, { today: TODAY, listNames: [], taskIds: [], habitIds: [] })!;
+  const { noteTitle, noteText } = ask({ note_title: ' 여행\n준비 ', note_text: '첫 줄\r\n\r\n둘째 줄 🙂\0' }).actions[0];
+  assert.deepEqual([noteTitle, noteText], ['여행 준비', '첫 줄\n\n둘째 줄 🙂']);
+  assert.equal(ask({ note_text: '가'.repeat(50_000) }).actions[0].noteText!.length, 50_000);
+  assert.equal(ask({ note_title: '제목만' }).actions[0].noteText, null);
+  for (const params of [{ note_text: '가'.repeat(50_001) }, { note_title: '가'.repeat(201), note_text: 'a' }]) {
+    const reply = ask(params);
+    assert.equal(reply.actions.length, 0);
+    assert.match(reply.reply, /50,000자/);
+  }
+  assert.equal(ask({ note_text: '  ' }).actions.length, 0);
 });
 
 test('add_insight keeps as much text as the app and update_insight do', () => {

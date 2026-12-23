@@ -17,11 +17,17 @@ import { planningKeys, validCutoff } from '../planning/assistant.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { isViewSetting, parsePresets, parseViewSetting, VIEW_SETTING_KEYS, windowOf, windowText } from './moreSettings.ts';
-import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
+import { parseWorkspaceOperation, unseenText, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
+import { isRecordKind, recordCopy } from './recordCopy.ts';
+import { ROUTINE_PARAMS } from './routineEditing.ts';
+import { SKIN_PARAMS } from './skinEditing.ts';
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
+import { unseenCopy } from './writingCopy.ts';
+import { WRITING_PARAMS } from './writingCommands.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 import { MAX_INSIGHT_CHARS } from '../../../../../packages/shared/insights.ts';
+import { cleanNoteText, NOTE_LIMITS } from '../../../../../packages/shared/notes.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
 export interface AiSchema<T> {
@@ -262,6 +268,7 @@ export const CORE_COMMAND_KINDS = [
   // Diary & Insights (관찰일기 · 깨달음/다짐)
   'add_diary',
   'add_insight',
+  'add_free_note',
 ] as const;
 
 export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS, ...stepKinds] as const;
@@ -386,9 +393,13 @@ export const COMMAND_PARAM_KEYS = [
   'diary_mode',
   'insight_kind',
   'insight_text',
+  'note_title',
+  'note_text',
   'focus_mode', 'pinned', 'mistake_text', 'fix_plan', 'reviewed', 'query', 'quick_filters',
   // E: planning roles
   'planning_role', 'clear_binding',
+  ...ROUTINE_PARAMS, ...SKIN_PARAMS,
+  ...WRITING_PARAMS,
 ] as const;
 
 export type CommandParamKey = typeof COMMAND_PARAM_KEYS[number];
@@ -520,6 +531,9 @@ export interface CommandAction {
   insightKind: CommandInsightKind | null;
   /** Insight/commitment text (1..MAX_INSIGHT_CHARS) for add_insight. */
   insightText: string | null;
+  /** One line and the whole text for add_free_note. One of them can be empty, never both. */
+  noteTitle: string | null;
+  noteText: string | null;
 }
 
 export interface CommandReply {
@@ -1364,9 +1378,11 @@ const UNREAD = {
 };
 
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
-const TOO_LONG = {
+const LEFT_OUT = {
+  ...unseenCopy,
+  note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
-  insight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
+  longInsight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
 };
 
 function parseDiaryMode(value: unknown): CommandDiaryMode | null {
@@ -1543,6 +1559,8 @@ function emptyCommandAction(kind: CommandActionKind): CommandAction {
     diaryMode: null,
     insightKind: null,
     insightText: null,
+    noteTitle: null,
+    noteText: null,
   };
 }
 
@@ -1674,7 +1692,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
   const actions: CommandAction[] = [];
   let allAutoAddActionsValid = true;
-  const tooLong = new Set<keyof typeof TOO_LONG>();
+  const leftOut = new Set<keyof typeof LEFT_OUT>();
   // A change with a part that cannot be read is left out whole, and the reply says which part.
   const unread: string[] = [];
   const leaveOut = (what: keyof typeof UNREAD, value: unknown) => {
@@ -1726,9 +1744,20 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });
     } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size + (kind === 'add_template' ? repeated.length : 0) && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
+      const unseen = unseenText(kind, input.targetId, input.scalars, context.workspace, todayIso);
+      if (unseen) {
+        leftOut.add(unseen);
+        continue;
+      }
       const operation = parseWorkspaceOperation(kind, input.targetId,
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
-      if (!operation || ('meditation' in operation && !meditation)) continue;
+      if (operation && 'meditation' in operation && !meditation) continue;
+      if (!operation) {
+        // The reply may already speak of it as prepared.
+        const left = kind === 'delete_focus_record' ? recordCopy.focusMissing : recordCopy.leftOut;
+        if (isRecordKind(kind) && !unread.includes(left)) unread.push(left);
+        continue;
+      }
       if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;
       // E: one planning transition per request, and a day-type undo is submitted alone like a merge.
       const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);
@@ -2398,7 +2427,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const diaryContent = parseMultilineText(getRaw('diary_content'));
       if (!diaryContent) continue;
       if (diaryContent.length > MAX_DIARY_CHARS) {
-        tooLong.add('diary');
+        leftOut.add('diary');
         continue;
       }
       const rawDiaryDate = hasNonEmptyValue(getRaw('diary_date')) ? getRaw('diary_date') : getRaw('date');
@@ -2417,7 +2446,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const insightText = parseMultilineText(getRaw('insight_text'));
       if (!insightText) continue;
       if (insightText.length > MAX_INSIGHT_CHARS) {
-        tooLong.add('insight');
+        leftOut.add('longInsight');
         continue;
       }
       const rawKind = getRaw('insight_kind');
@@ -2425,12 +2454,21 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (hasNonEmptyValue(rawKind) && parsedKind === null) continue;
       const insightKind: CommandInsightKind = parsedKind ?? 'insight';
       actions.push({ ...base, insightKind, insightText });
+    } else if (kind === 'add_free_note') {
+      const noteText = parseMultilineText(getRaw('note_text')), title = parseMultilineText(getRaw('note_title'));
+      const noteTitle = title && (cleanNoteText(title).replace(/\s+/g, ' ').trim() || null);
+      if (!noteText && !noteTitle) continue;
+      if ((noteText?.length ?? 0) > NOTE_LIMITS.text || (noteTitle?.length ?? 0) > NOTE_LIMITS.title) {
+        leftOut.add('note');
+        continue;
+      }
+      actions.push({ ...base, noteTitle, noteText: noteText && cleanNoteText(noteText) });
     }
 
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = [prose(raw.reply), ...[...tooLong].map(kind => TOO_LONG[kind]), ...unread].filter(Boolean).join('\n') || null;
+  const reply = [prose(raw.reply), ...[...leftOut].map(kind => LEFT_OUT[kind]), ...unread].filter(Boolean).join('\n') || null;
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 

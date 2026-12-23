@@ -8,6 +8,7 @@ import { dismissToast, getToastSnapshot, showToast } from '@/lib/toast';
 
 import { stepCopy } from '../habitSteps/copy';
 import { copy as meditationCopy } from '../meditation/copy';
+import * as noteCopy from '../notes/copy';
 import type { BackupFile } from './format';
 import { transferKey } from './offlineHistory';
 
@@ -59,7 +60,7 @@ export function useBackup() {
       const transfer = await import('./backup');
       if (action === 'export') {
         const result = await transfer.exportBackup(owner);
-        if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.', { why: 'unseen' });
+        if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.incompleteNotes ? noteCopy.backupPartial : result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.', { why: 'unseen' });
       } else if (action === 'pick') {
         const preview = await transfer.pickBackup(owner);
         if (preview && getToastSnapshot().toast?.tone === 'error') dismissToast();

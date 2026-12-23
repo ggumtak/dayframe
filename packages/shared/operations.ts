@@ -46,10 +46,11 @@ const remove = (id: string, aiSide: AiSide, mcpSide: McpSide, options: Options =
 
 const personal: Options = { personal: true };
 const INCLUDED = none('에일리 receives this with every request');
+const NOTE_WRITING = todo('에일리 reads the attached notes and adds new ones, and cannot change one yet');
+const NOTE_DELETE = none('deleting and restoring a note stay in the app, beside its trash');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
-const writing = todo('batch 5: writing, growth and skin checks');
-const later = todo('batch 6: remaining records');
+const pomo = todo('a task’s own 뽀모도로 (focus, break, sets), kept in dayframe-task-pomodoro-v1 by task id; refused for a check-only task');
 const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
 export const OPERATIONS: readonly Operation[] = [
@@ -75,6 +76,8 @@ export const OPERATIONS: readonly Operation[] = [
   write('task.position', ai('reorder_tasks'), by('update_task', 'position')),
   write('task.duplicate', ai('duplicate_task'), by('add_task', 'copy_of')),
   write('task.app', ai('add_task', 'update_task'), by('update_task', 'app'), personal),
+  write('task.pomodoro', pomo, pomo),
+  remove('task.pomodoro_clear', pomo, pomo, { confirm: 'undo' }),
   remove('task.delete', ai('delete_task'), by('delete_task', 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Lists, sections, tags, filters, templates
@@ -146,7 +149,7 @@ export const OPERATIONS: readonly Operation[] = [
   device('focus.blocked_apps', none('phone-only: the list of installed apps stays on the device'), none('phone-only: an outside assistant must not weaken the guard')),
   write('break_idea.edit', ai('add_break_idea'), at('edit_item', 'break_ideas', undefined, 'ideas')),
   remove('break_idea.delete', ai('delete_break_idea'), at('delete_task', 'break_ideas', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
-  remove('focus.delete_record', later, later),
+  remove('focus.delete_record', ai('delete_focus_record'), at('delete_task', 'focus_sessions', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Settings
   read('settings.read', INCLUDED, at('get_personal_record', 'settings'), personal),
@@ -190,37 +193,46 @@ export const OPERATIONS: readonly Operation[] = [
 
   // Writing and growth
   read('thought.read', INCLUDED, at('get_personal_record', 'thought'), personal),
-  write('thought.write', ai('add_diary'), writing, personal),
-  remove('thought.delete', ai('delete_diary'), writing, personal),
+  write('thought.write', ai('add_diary'), at('edit_item', 'thought', 'append', 'date', 'content'), personal),
+  write('thought.replace', ai('add_diary'), at('edit_item', 'thought', 'replace', 'date', 'content', 'revision'), personal),
+  remove('thought.delete', ai('delete_diary'), at('delete_task', 'thought', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('insight.read', INCLUDED, at('get_personal_record', 'insights'), personal),
-  write('insight.edit', ai('add_insight', 'update_insight'), writing, personal),
-  write('insight.choose_resolution', writing, writing, personal),
-  remove('insight.delete', ai('delete_insight'), writing, personal),
+  write('insight.edit', ai('add_insight', 'update_insight'), at('edit_item', 'insights', undefined, 'content', 'insight_kind', 'pinned'), personal),
+  write('insight.choose_resolution', ai('choose_resolution', 'clear_resolution'), at('edit_item', 'insights', undefined, 'active'), personal),
+  remove('insight.delete', ai('delete_insight'), at('delete_task', 'insights', undefined, 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('mistake.read', INCLUDED, at('get_personal_record', 'mistakes'), personal),
-  write('mistake.edit', ai('add_mistake', 'update_mistake'), writing, personal),
-  write('mistake.weekly_and_task', writing, writing, personal),
-  remove('mistake.delete', ai('delete_mistake'), writing, personal),
+  write('mistake.edit', ai('add_mistake', 'update_mistake'), at('edit_item', 'mistakes', undefined, 'content', 'fix_plan', 'reviewed'), personal),
+  write('mistake.weekly_and_task', ai('set_week_commitment', 'link_mistake_task'), at('edit_item', 'mistakes', undefined, 'weekly_commitment', 'task_id', 'clear'), personal),
+  remove('mistake.delete', ai('delete_mistake'), at('delete_task', 'mistakes', undefined, 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('memo.read', INCLUDED, at('get_personal_record', 'weekly_memo'), personal),
   write('memo.write', ai('set_weekly_memo'), by('set_weekly_memo', 'date', 'revision', 'content'), personal),
   read('bucket.read', INCLUDED, at('get_personal_record', 'bucket'), personal),
-  write('bucket.edit', writing, writing, personal),
-  remove('bucket.delete', writing, writing, personal),
+  write('bucket.edit', ai('add_wish', 'update_wish', 'reorder_wishes'), at('edit_item', 'bucket', undefined, 'name', 'done', 'position'), personal),
+  remove('bucket.delete', ai('delete_wish'), at('delete_task', 'bucket', undefined, 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('practice.read', INCLUDED, at('get_personal_record', 'practices'), personal),
   read('practice.read_day', INCLUDED, at('get_personal_record', 'practice_day'), personal),
   read('practice.read_week', INCLUDED, at('get_personal_record', 'practice_week'), personal),
-  write('practice.edit', writing, writing, personal),
-  remove('practice.delete_session', writing, writing, personal),
+  write('practice.edit', ai('add_practice', 'update_practice'), at('edit_item', 'practices', undefined, 'name', 'goal', 'target_date', 'unit', 'bucket_id', 'pinned', 'state', 'habit_id', 'task_id', 'clear'), personal),
+  write('practice.session', ai('log_practice', 'update_practice_log'), at('edit_item', 'practice_day', undefined, 'date', 'practice_id', 'did', 'next', 'minutes', 'value', 'unit'), personal),
+  write('practice.pledge', ai('set_practice_pledge'), at('edit_item', 'practice_week', undefined, 'date', 'practice_id', 'content', 'result'), personal),
+  remove('practice.delete_session', ai('delete_practice_log'), at('delete_task', 'practice_day', undefined, 'date', 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
+  remove('practice.delete_pledge', ai('delete_practice_pledge'), at('delete_task', 'practice_week', undefined, 'date', 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
 
+  read('notes.read', INCLUDED, at('get_personal_record', 'free_notes'), personal),
+  write('notes.add', ai('add_free_note'), at('edit_item', 'free_notes', 'add_note'), personal),
+  write('notes.edit', NOTE_WRITING, at('edit_item', 'free_notes', 'update_note'), personal),
+  write('notes.append', NOTE_WRITING, at('edit_item', 'free_notes', 'append_note'), personal),
+  remove('notes.delete', NOTE_WRITING, NOTE_DELETE, personal),
   // Skin, workout, reading
   read('skin.read', INCLUDED, by('get_skincare_routine')),
-  write('skin.edit', later, by('set_skincare_routine', 'document', 'section')),
+  write('skin.edit', ai('edit_skin_routine'), by('set_skincare_routine', 'document', 'section')),
   read('skin.read_checks', INCLUDED, at('get_personal_record', 'skin_checks'), personal),
-  write('skin.check', writing, writing, personal),
+  write('skin.check', ai('check_skin'), at('edit_item', 'skin_checks', undefined, 'date', 'step_id', 'half', 'checked', 'exercise'), personal),
   read('workout.read', INCLUDED, by('get_workout_routines')),
   read('workout.read_programs', INCLUDED, at('get_workout_routines', undefined, 'programs')),
   read('workout.read_program_day', INCLUDED, at('get_workout_routines', undefined, 'day')),
-  write('workout.edit', later, by('set_workout_routines', 'routines')),
-  write('workout.restore_previous', later, by('set_workout_routines', 'restore_previous')),
+  write('workout.edit', ai('edit_workout_routine', 'add_workout_routine', 'delete_workout_routine', 'reorder_workout_routines'), by('set_workout_routines', 'routines')),
+  write('workout.restore_previous', ai('restore_workout_routines'), by('set_workout_routines', 'restore_previous')),
   read('workout.read_month', INCLUDED, at('get_personal_record', 'workout_month'), personal),
   read('workout.read_memos', INCLUDED, at('get_personal_record', 'workout_memos'), personal),
   read('workout.read_tips', INCLUDED, at('get_personal_record', 'workout_tips'), personal),
@@ -231,7 +243,7 @@ export const OPERATIONS: readonly Operation[] = [
   read('workout.read_1rm', INCLUDED, at('get_personal_record', 'workout_1rm'), personal),
   read('workout.read_sets', INCLUDED, at('get_personal_record', 'workout_sets'), personal),
   write('workout.program', ai('set_workout_program'), by('set_workout_routines', 'program'), personal),
-  remove('workout.delete_record', later, later, personal),
+  remove('workout.delete_record', ai('delete_workout_record'), at('delete_task', 'workouts', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   device('workout.live', SCREEN, PHONE),
   read('reading.read', INCLUDED, at('get_personal_record', 'reading'), personal),
   read('reading.history', INCLUDED, at('list_history', 'reading'), personal),
@@ -242,9 +254,9 @@ export const OPERATIONS: readonly Operation[] = [
   write('reading.finish', ai('log_reading'), at('edit_item', 'reading', 'finish'), personal),
   write('reading.pause', ai('update_reading_book'), at('edit_item', 'reading', 'pause'), personal),
   write('reading.resume', ai('update_reading_book'), at('edit_item', 'reading', 'resume'), personal),
-  write('reading.reopen', later, at('edit_item', 'reading', 'reopen'), personal),
+  write('reading.reopen', ai('update_reading_book'), at('edit_item', 'reading', 'reopen'), personal),
   write('reading.order', ai('set_reading_goal'), at('edit_item', 'reading', 'reorder'), personal),
-  remove('reading.remove', later, later, personal),
+  remove('reading.remove', ai('remove_reading_book'), at('delete_task', 'reading', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
 
   // History
   read('history.completions', INCLUDED, at('list_history', 'completions')),

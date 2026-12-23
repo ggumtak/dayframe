@@ -55,6 +55,13 @@ export function parseDiaryMap(raw: string): DiaryMap {
   return result;
 }
 
+/** Adds text to the end of an entry. Null when all of it doesn't fit: a caller must then keep the text where it was. */
+export function joinDiaryText(current: string, addition: string): string | null {
+  const text = addition.trim();
+  const next = !text ? current : current.trim() ? `${current.trimEnd()}\n\n${text}` : text;
+  return next.length > MAX_DIARY_CHARS ? null : next;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // 실수노트 (Dale Carnegie Sun–Fri Capture → Claude Sonnet Organization → Saturday Review)
 
@@ -180,4 +187,138 @@ export function parseMistakeStoreState(raw: string): MistakeStoreState {
   }
 
   return { entries, reviews };
+}
+
+// Edits. They spread what is stored, so a field this version does not know stays with its row.
+
+export function addMistakeEntry(
+  state: MistakeStoreState,
+  input: { id: string; date: string; rawText: string; nowIso: string },
+): MistakeStoreState {
+  const dateObj = parseRecordDate(input.date);
+  const trimmed = input.rawText.trim().slice(0, MAX_MISTAKE_RAW_CHARS);
+  if (!dateObj || !trimmed) return state;
+  const weekSaturday = reviewSaturdayKey(dateObj);
+  const entry: MistakeEntry = {
+    id: input.id,
+    date: input.date,
+    weekSaturday,
+    rawText: trimmed,
+    aiStatus: 'pending',
+    aiSummary: null,
+    aiCategory: null,
+    aiOrder: null,
+    aiRepeated: false,
+    aiRepeatNote: null,
+    aiOrganizedAt: null,
+    fixPlan: '',
+    reviewed: false,
+    createdAt: input.nowIso,
+    updatedAt: input.nowIso,
+  };
+  return { ...state, entries: [...state.entries, entry] };
+}
+
+export function updateMistakeRawText(
+  state: MistakeStoreState,
+  id: string,
+  rawText: string,
+  nowIso: string,
+): MistakeStoreState {
+  const trimmed = rawText.trim().slice(0, MAX_MISTAKE_RAW_CHARS);
+  if (!trimmed) return state;
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.id !== id || entry.rawText === trimmed) return entry;
+    changed = true;
+    return {
+      ...entry,
+      rawText: trimmed,
+      aiRawPart: undefined,
+      aiStatus: 'pending' as const,
+      updatedAt: nowIso,
+    };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function updateMistakeFixPlan(
+  state: MistakeStoreState,
+  id: string,
+  fixPlan: string,
+  nowIso: string,
+): MistakeStoreState {
+  const bounded = fixPlan.slice(0, MAX_FIX_PLAN_CHARS);
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.id !== id || entry.fixPlan === bounded) return entry;
+    changed = true;
+    return { ...entry, fixPlan: bounded, updatedAt: nowIso };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function linkMistakeTask(
+  state: MistakeStoreState, id: string, taskId: string | undefined, expected: string | undefined, nowIso: string,
+): MistakeStoreState {
+  const target = state.entries.find(entry => entry.id === id);
+  if (!target || target.taskId !== expected) return state;
+  return { ...state, entries: state.entries.map(entry => entry !== target ? entry : { ...entry, taskId, updatedAt: nowIso }) };
+}
+
+export function toggleMistakeReviewed(state: MistakeStoreState, id: string, nowIso: string): MistakeStoreState {
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.id !== id) return entry;
+    changed = true;
+    return { ...entry, reviewed: !entry.reviewed, updatedAt: nowIso };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function deleteMistakeEntry(state: MistakeStoreState, id: string): MistakeStoreState {
+  const target = state.entries.find((entry) => entry.id === id);
+  if (!target) return state;
+  const entries = state.entries.filter((entry) => entry.id !== id);
+  const stillHasWeekEntries = entries.some((entry) => entry.weekSaturday === target.weekSaturday);
+  const existingMeta = state.reviews[target.weekSaturday];
+  if (stillHasWeekEntries || !existingMeta?.weeklyInsight) {
+    return { ...state, entries };
+  }
+  return {
+    ...state,
+    entries,
+    reviews: {
+      ...state.reviews,
+      [target.weekSaturday]: { ...existingMeta, weeklyInsight: null, organizedAt: null },
+    },
+  };
+}
+
+export function setWeeklyCommitment(
+  state: MistakeStoreState,
+  weekSaturday: string,
+  weeklyCommitment: string,
+  nowIso: string,
+): MistakeStoreState {
+  const sat = parseRecordDate(weekSaturday);
+  if (!sat) return state;
+  const key = reviewSaturdayKey(sat);
+  const bounded = weeklyCommitment.slice(0, MAX_COMMITMENT_CHARS);
+  const existing = state.reviews[key];
+  if (existing && existing.weeklyCommitment === bounded) return state;
+  return {
+    ...state,
+    reviews: {
+      ...state.reviews,
+      [key]: {
+        ...existing,
+        weekSaturday: key,
+        weeklyInsight: existing?.weeklyInsight ?? null,
+        weeklyCommitment: bounded,
+        organizedAt: existing?.organizedAt ?? null,
+        updatedAt: nowIso,
+      },
+    },
+  };
 }

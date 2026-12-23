@@ -7,7 +7,8 @@ import { Platform, StyleSheet, TextInput, View } from 'react-native';
 import { Divider, Row, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { hideTasks, unhideTasks, useTagNames, useTaskActions, useTaskIndex, withDescendants } from '@/data/tasks';
+import { hideTasks, unhideTasks, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { withDescendants, withOpenDescendants } from '@/data/taskTree';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
 import { haptic } from '@/lib/haptics';
@@ -114,7 +115,7 @@ export function usePromoteSubtask() {
 
     const allDescendantIds = withDescendants([...open, ...completed], task.id);
     const completedNestedCount = completed.filter((item) => item.id !== task.id && allDescendantIds.has(item.id)).length;
-    const hidden = [...withDescendants(open, task.id)];
+    const hidden = [...withOpenDescendants(open, completed, task.id)];
     hideTasks(hidden);
     // The copy exists already; the original is deleted when the toast closes, or on the next start if the app is
     // closed first (never left as a duplicate).

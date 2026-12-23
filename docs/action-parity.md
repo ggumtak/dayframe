@@ -38,6 +38,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T17 hidden completions|Completed list|`dayframe-dismissed-completions-v1`|none|none|—|—|—|—|record sync|—|excluded: display preference for the completed list, no meaning outside it|
 |T18 folded Today groups|Today|`dayframe-today-folded`|none|none|—|—|—|—|record sync|—|excluded: view state of one screen|
 |T19 app a task opens|Detail, task menu, Today row|`dayframe-task-apps-v1`|`add_task`, `update_task` task_app|`add_task`, `update_task` app: only an app the owner's records already link; `list_habits` view run_setup lists them|personal|yes|no|app toast; MCP none|record sync|appLink.test, storage.test, habit-details.test|implemented|
+|T20 a task's own 뽀모도로|Detail, 집중, Today row|`dayframe-task-pomodoro-v1`|none yet|none yet|none|—|no|no|record sync|taskPomo.test, storage.test, appLink.test|next|
 |L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`, `reorder_lists`|`list_projects`, `edit_item` projects (create, rename, position), `project_meta` (colour, icon, pin, checklist mode, progress, check_only_default)|none|yes|delete confirms|app toast; delete none|queued; order online|ai.test, mcp.test, itemCommands.test|next|
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`, `reorder_sections`|`edit_item` sections (create, rename, position), `delete_task` area `sections`|none|yes|delete confirms; MCP exact name + token|delete none|queued; order online|ai.test, mcp.test, items.test, itemCommands.test|implemented|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename), `delete_task` area `tags`|none|yes|delete confirms; MCP exact name + token|delete none|queued|ai.test, mcp.test, items.test|implemented|
@@ -64,21 +65,22 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |P9 스케줄 피드백|Today below 할 일, evening review|`dayframe-schedule-feedback-v1` by day|`set_schedule_feedback` (write or clear, both keep the old text under 다른 기록; clear needs the delete confirm)|`get_personal_record` and `edit_item` area schedule_feedback|personal; 에일리 reads it only with that request's 일기·피드백 switch|yes|clear confirms|none|record sync|sync/feedback.test, workspaceCommands.test, mcp.test|implemented|
 |F1 focus timer|Focus tab|focus runtime, `dayframe-focus-session-mod`, `dayframe-focus-rest-v1`|`start_focus`, `pause_focus`, `resume_focus`, `finish_focus`|none (live timer)|—|yes|no|no|local|workspaceCommands.test|phone-only|
 |F2 focus guard and blocking|Focus settings|`dayframe-focus-guard-v1` (the blocked apps and when, synced), Android access (per device)|`update_setting` for when it holds; the apps themselves none|none: an outside assistant must not weaken the guard|—|—|—|—|record sync; access per device|—|phone-only|
-|F3 focus history and stats|Focus tab|`dayframe-focus-meta-v1`|context only|`list_history` focus|none|—|—|—|—|mcp.test|implemented|
+|F3 focus history and stats|Focus tab|`dayframe-focus-meta-v1`|recent records in context, `delete_focus_record`|`list_history` focus, `delete_task` area `focus_sessions`|none|yes; MCP delete preview|delete confirms; MCP exact start time + token|none: a deleted record is gone|online only|mcp.test, record-deletes.test, recordCommands.test|implemented|
 |F4 interleaved pomodoro|Focus tab|`dayframe-pomodoro-rotations-v1`, `dayframe-pomodoro-progress-v1`|`add_rotation`, `update_rotation`, `delete_rotation`, with an app per subject|`list_habits` view run_setup, `edit_item` area `rotations`, `delete_task` area `rotations`|none; apps need personal|yes; MCP delete preview|delete confirms; MCP exact name + token|app toast; MCP none|record sync|ai.test, subjectApps.test, habit-details.test|implemented|
 |F5 break ideas|Focus break|`dayframe-break-ideas-v1`|`add_break_idea`, `delete_break_idea`; every request lists them|`list_habits` view run_setup, `edit_item` area `break_ideas` (add), `delete_task` area `break_ideas`|none|yes; MCP delete preview|delete confirms; MCP exact text + token|app toast; MCP none|record sync|itemCommands.test, habit-details.test|implemented|
-|W1 thought diary|Diary tab|diary record|`add_diary`, `delete_diary`, read via attachment|`get_personal_record` thought (one date or a range, read only)|personal|yes|delete confirms|app toast|record sync|ai.test|next|
+|W1 thought diary|Diary tab|diary record|`add_diary`, `delete_diary`, read via attachment|`get_personal_record` thought (one date or a range), `edit_item` thought append (no revision) or replace (revision, older text kept), `delete_task` area thought|personal|yes|delete confirms (token)|app toast; replaced text stays under 다른 기록|record sync|ai.test, writing.test|implemented|
 |W2 rewrite diary (우정잉 일기)|Diary tab|rewrite record|none (`open_screen` only)|none|—|—|—|—|record sync|—|excluded: private writing, never shared with an assistant|
-|W3 insights and commitments|Growth|`dayframe-insights-v1`|`add_insight`, `update_insight`, `delete_insight`|`get_personal_record` insights (read only)|personal|yes|delete confirms|app toast|record sync|ai.test|next|
-|W4 mistakes|Diary → 실수노트|`dayframe-mistake-notes-v1`, mistake memo|`add_mistake`, `update_mistake`, `delete_mistake`|`get_personal_record` mistakes (read only)|personal|yes|delete confirms|app toast|record sync|workspaceCommands.test|next|
+|W3 insights and commitments|Growth|`dayframe-insights-v1`, `dayframe-active-resolution-v1`|`add_insight`, `update_insight`, `delete_insight`, `choose_resolution`, `clear_resolution`|`get_personal_record` insights, `edit_item` insights (also active for 하루의 다짐), `delete_task` area insights|personal|yes|delete confirms (token)|app toast|record sync|ai.test, writingCommands.test, writing.test|implemented|
+|W4 mistakes|Diary → 실수노트|`dayframe-mistake-notes-v1`, mistake memo|`add_mistake`, `update_mistake`, `delete_mistake`, `set_week_commitment`, `link_mistake_task`|`get_personal_record` mistakes, `edit_item` mistakes, `delete_task` area mistakes. The AI summaries stay the app's own|personal|yes|delete confirms (token)|app toast|record sync|workspaceCommands.test, writingCommands.test, writing.test|implemented|
 |W5 weekly memo|Diary → 주간 메모|weekly memo record|`set_weekly_memo`|`set_weekly_memo`|personal|yes|no|older text kept|online only|mcp.test|implemented|
-|W6 bucket list and practices|Growth|growth records|read via attachment|`get_personal_record` bucket, practices, practice_day, practice_week (read only)|personal|—|—|—|record sync|mcp.test|next|
+|W6 bucket list and practices|Growth|growth records|`add_wish`, `add_practice` without an attachment; `update_wish`, `reorder_wishes`, `delete_wish`, `update_practice`, `log_practice`, `update_practice_log`, `delete_practice_log`, `set_practice_pledge`, `delete_practice_pledge` on what the attachment shows|`get_personal_record` and `edit_item` bucket, practices, practice_day, practice_week; `delete_task` for all but practices, which are archived|personal|yes|delete confirms (token)|app toast except for deletes; other versions stay with their item|record sync|writingCommands.test, writingRuntime.test, writing.test|implemented|
 |W7 legacy memo copies|none (archive)|legacy record|none|none|—|—|—|—|record sync|—|excluded: read-only archive of an old format|
 |W8 AI review notes|Review screen|`dayframe-ai-review-v1`|none|none|—|—|—|—|record sync|—|excluded: produced by the in-app review itself|
+|W10 free notes (자유노트, 독후감)|Diary → 자유노트, Reading → a book|one record per note, `dayframe-note-v1-`|`add_free_note` (a new note only), read via attachment|`get_personal_record` free_notes, `edit_item` free_notes (add, update, append; deleting and restoring stay in the app)|personal|yes|—|replaced text kept in the note|online only|mcp.test|next|
 |W9 에일리 chat|Ask screen|ask chat record|none|none|—|—|—|—|record sync|—|excluded: the assistant's own conversation|
-|R1 reading|Reading tab|reading book|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`|`get_personal_record` reading, `edit_item` reading, `list_history` reading|personal|yes|no|revision guard|online only|mcp.test, workspaceCommands.test|implemented|
-|K1 skincare routine and checks|Skin tab|skin records|read via attachment|`get_skincare_routine`, `set_skincare_routine`, `get_personal_record` skin_checks (read only)|personal for checks on other days; the routine none|yes|no|older text kept|record sync|mcp.test|next|
-|X1 workout routines|Workout tab|workout book|none yet|`get_workout_routines`, `set_workout_routines`|none|yes|no|previous copy|record sync|mcp.test|next|
+|R1 reading|Reading tab|reading book|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book` (reopen too), `remove_reading_book`|`get_personal_record` reading, `edit_item` reading, `list_history` reading, `delete_task` area `reading`|personal|yes|removing a book confirms; MCP exact title + token|app toast for a removed book; MCP none|record sync|mcp.test, record-deletes.test, recordCommands.test|implemented|
+|K1 skincare routine and checks|Skin tab|skin records|`edit_skin_routine` (one line or one half day each), `check_skin` (today, as in the app)|`get_skincare_routine`, `set_skincare_routine`, `get_personal_record` skin_checks, `edit_item` skin_checks (today)|personal for checks; the routine none|yes|no|app toast; older text kept|record sync|mcp.test, routineEdits.test, writingCommands.test, writing.test|implemented|
+|X1 workout routines|Workout tab|workout book|`edit_workout_routine`, `add_workout_routine`, `delete_workout_routine`, `reorder_workout_routines`, `restore_workout_routines`, `delete_workout_record`|`get_workout_routines`, `set_workout_routines`, `delete_task` area `workouts`|routines none; a workout record personal|yes|deletes confirm; MCP exact name + token|app toast; previous copy|record sync; restoring online only|mcp.test, record-deletes.test, routineEdits.test, recordCommands.test|implemented|
 |X2 workout memos and tips|Workout session|workout book|`set_workout_memo`, `set_workout_tip`|`get_personal_record` workout_month, workout_memos, workout_tips, `set_workout_routines` memo, tip|personal|yes|no|older text kept|record sync|workspaceCommands.test, mcp.test|implemented|
 |X3 workout program|Program screen|program pages|`set_workout_program`|`get_personal_record` workout_program, workout_readiness, workout_1rm, workout_sets, `set_workout_routines` program|personal|yes|no|revision guard|online only|workspaceCommands.test, mcp.test|implemented|
 |A1 navigation|Every screen|router|`open_screen`, `open_task`, `open_list`, `open_habit`|none|—|yes|no|—|local|workspaceCommands.test|phone-only|
@@ -132,10 +134,16 @@ Every command, with its matrix row.
 |`start_focus`, `pause_focus`, `resume_focus`, `finish_focus`|F1|
 |`add_rotation`, `update_rotation`, `delete_rotation`|F4|
 |`add_diary`, `delete_diary`|W1|
-|`add_insight`, `update_insight`, `delete_insight`|W3|
-|`add_mistake`, `update_mistake`, `delete_mistake`|W4|
+|`add_insight`, `update_insight`, `delete_insight`, `choose_resolution`, `clear_resolution`|W3|
+|`add_free_note`|W10|
+|`add_mistake`, `update_mistake`, `delete_mistake`, `set_week_commitment`, `link_mistake_task`|W4|
+|`add_wish`, `update_wish`, `reorder_wishes`, `delete_wish`, `add_practice`, `update_practice`, `log_practice`, `update_practice_log`, `delete_practice_log`, `set_practice_pledge`, `delete_practice_pledge`|W6|
+|`check_skin`|K1|
 |`set_weekly_memo`|W5|
-|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`|R1|
+|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`, `remove_reading_book`|R1|
+|`delete_focus_record`|F3|
+|`edit_skin_routine`|K1|
+|`edit_workout_routine`, `add_workout_routine`, `delete_workout_routine`, `reorder_workout_routines`, `restore_workout_routines`, `delete_workout_record`|X1|
 |`set_workout_memo`, `set_workout_tip`|X2|
 |`set_workout_program`|X3|
 |`open_screen`, `open_task`, `open_list`, `open_habit`|A1|
@@ -148,7 +156,7 @@ params or new `area` values.
 
 |Tool|Rows|
 |---|---|
-|`get_personal_record`|T9, T10, P1–P5, W1, W3, W4, W6, R1, K1, X2, X3|
+|`get_personal_record`|T9, T10, P1–P5, W1, W3, W4, W6, W10, R1, K1, X2, X3|
 |`set_weekly_memo`|W5|
 |`list_history`|F3, A5, R1|
 |`get_day_types`|D2, D3, H7|
@@ -159,19 +167,20 @@ params or new `area` values.
 |`add_task`|T1, T6, T11, T12, T19|
 |`update_task`|T2, T3, T5, T11, T12, T19|
 |`complete_task`, `reopen_task`|T4|
-|`delete_task`|T8, L2, L3, T13, T14, F4, F5|
+|`delete_task`|T8, L2, L3, T13, T14, F3, F4, F5, R1, X1|
 |`move_overdue_to_today`|T7|
 |`list_projects`|L1, T13, T14|
 |`list_habits`, `add_habit`|H1, H5, H7, F4, F5|
 |`log_habit`|H2|
 |`remove_habit`|H3, H4|
-|`edit_item`|L1–L3, T13, T14, H1, H3, H5–H7, F4, F5, D1, D4, P1–P5, T9, T10, R1, A2, A3|
+|`edit_item`|L1–L3, T13, T14, H1, H3, H5–H7, F4, F5, D1, D4, P1–P5, T9, T10, R1, W10, A2, A3|
 
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
-`workout_sets`, `reading`, `meditation_settings`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
+`workout_sets`, `reading`, `free_notes`, `meditation_settings`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
 `schedule_feedback`, `daily_focus` (E), `today_order` (E), `settings`; history areas `focus`, `completions`, `completed`, `habit`; edit areas
-`projects`, `project_meta`, `sections`, `tags`, `filters`, `templates`, `habits`, `rotations`, `break_ideas`, `run_lengths`, `day_types`.
+`projects`, `project_meta`, `sections`, `tags`, `filters`, `templates`, `habits`, `rotations`, `break_ideas`, `run_lengths`, `day_types`; delete areas
+`focus_sessions`, `workouts`.
 
 ## Synced record inventory
 
@@ -208,6 +217,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 |`dayframe-habit-order-v1`|H6|
 |`dayframe-task-links-v1`|T11|
 |`dayframe-task-apps-v1`|T19 (package names: account sync only, never in a backup file)|
+|`dayframe-task-pomodoro-v1`|T20|
 |`dayframe-day-type-v1`|D1, D2, D4|
 |`dayframe-routine-apps-v1`|H7|
 |`dayframe-insights-v1`|W3|
@@ -235,5 +245,5 @@ The same gaps, one line each, are the `todo` entries of `packages/shared/operati
 
 1. Deleting a whole list through MCP (L1) waits for the owner's answer: it removes every task in it for good.
 2. A habit's goal through MCP (H1): the app moves the logs to a new habit, so it needs a server change.
-3. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
-4. Workout routines and the skincare document in 에일리 (X1, K1).
+3. A task's own 뽀모도로 (T20) for 에일리 and MCP.
+4. Changing an existing free note through 에일리, and deleting one through an assistant (W10). 에일리 only adds a new one.

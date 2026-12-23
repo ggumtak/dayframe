@@ -2,12 +2,17 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import { sameInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Task } from '../../lib/shared.ts';
+import { nextRoundId } from '../focus/model.ts';
 
 export type Step = { id: string; due: string };
 export type TaskRun = {
   owner: string; date: string; steps: Step[]; index: number;
   /** Only this session belongs to the run. Null means waiting for the owner or finished. */
   session: string | null;
+  /** `session` is the next set of the current task's own 뽀모도로, kept through the break before it. */
+  reserved?: true;
+  /** That set, while the run waits for the owner instead: another device may still begin it. */
+  parked?: string;
   pausedAlerts?: string[];
   observed?: { session: string; keys: string[] };
   appointment?: Step;
@@ -44,6 +49,8 @@ export function parseRun(raw: string): TaskRun | null {
     if (run.observed.session === run.session) run.observed.keys = keys;
     else delete run.observed;
   }
+  if (run.reserved !== undefined && (run.reserved !== true || !run.session)) delete run.reserved;
+  if (run.parked !== undefined && (run.session || !text(run.parked))) delete run.parked;
   if (run.appointment !== undefined && (!text(run.appointment?.id) || !text(run.appointment?.due)
     || !Number.isFinite(Date.parse(run.appointment.due)))) return null;
   return run;
@@ -68,18 +75,48 @@ export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: 
 }
 
 export function advance(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string> = none) {
-  const { appointment: _appointment, observed: _observed, ...rest } = run;
-  return nextOpen({ ...rest, session: null, index: run.index + 1 }, tasks, checks);
+  return nextOpen({ ...begin(run, null), index: run.index + 1 }, tasks, checks);
+}
+
+/** The run with a session of its own, or none, and nothing left over from the one before. */
+export function begin(run: TaskRun, session: string | null): TaskRun {
+  const { appointment: _appointment, observed: _observed, reserved: _reserved, parked: _parked, ...rest } = run;
+  return { ...rest, session };
+}
+
+/** The run goes on with the next set of the task it is on. Its session exists once the break is over. */
+export function reserve(run: TaskRun, finished: string): TaskRun {
+  return { ...begin(run, nextRoundId(finished)), reserved: true };
+}
+
+/** Waits at the same task: sets are left, but nothing starts until the owner asks. */
+export function park(run: TaskRun): TaskRun {
+  return { ...begin(run, null), ...(run.session ? { parked: run.reserved ? run.session : nextRoundId(run.session) } : {}) };
+}
+
+/**
+ * Another device went on with this task's plan: its break or its set carries an ID that can only come after ours, at
+ * most the plan's `rounds` ahead. The task alone proves nothing.
+ */
+export function follow(run: TaskRun, running: Pick<FocusSession, 'id' | 'task_id'> | undefined,
+  rest: { taskId?: string; nextSessionId?: string } | null, rounds: number): TaskRun {
+  const seen = running?.id ?? rest?.nextSessionId;
+  if (!seen || (running ? running.task_id : rest?.taskId) !== run.steps[run.index]?.id) return run;
+  let next = run.session ? nextRoundId(run.session) : run.parked;
+  for (let ahead = 1; next && ahead < rounds && next !== seen; ahead++) next = nextRoundId(next);
+  return next === seen ? { ...begin(run, next), reserved: true } : run;
 }
 
 /** Never infer ownership from a task ID, or launch anything during hydration. */
 export function reconcile(run: TaskRun, tasks: ReadonlyMap<string, Row>,
   sessions: readonly Pick<FocusSession, 'id' | 'status' | 'task_id'>[], linked: string | undefined, starting: boolean,
-  checks: ReadonlySet<string> = none, ownedBreak = false) {
+  checks: ReadonlySet<string> = none, ownedBreak = false, setsLeft = false) {
   const running = sessions.find(s => s.status === 'running');
   if (!run.session) return running ? null : nextOpen(run, tasks, checks);
   if (checks.has(run.steps[run.index].id)) return null;
   if (!running && ownedBreak) return run;
+  // The set just finished still reads as running until its write reaches the cache.
+  if (run.reserved && running && nextRoundId(running.id) === run.session) return run;
   if (running?.id === run.session) {
     const id = run.steps[run.index].id;
     return running.task_id === id && linked === id ? run : null;
@@ -87,7 +124,11 @@ export function reconcile(run: TaskRun, tasks: ReadonlyMap<string, Row>,
   // Offline, a start mutation can remain queued long after its local session has ended.
   const owned = sessions.find(s => s.id === run.session);
   if (!owned && starting) return run;
+  // The break ended without starting the next set (skipped, 자동 시작 off, or found long after).
+  if (run.reserved && !owned && !running) return nextOpen(park(run), tasks, checks);
   if (running || owned?.task_id !== run.steps[run.index].id) return null;
+  // Finished here or elsewhere with sets of its plan left: the run waits at the same task.
+  if (setsLeft && owned.status === 'completed') return nextOpen(park(run), tasks, checks);
   return advance(run, tasks, checks);
 }
 

@@ -12,6 +12,9 @@ import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
 import { exportPages, importPage } from '@/features/growth/state';
 import { activeResolutionKey } from '@/features/insights/model';
+import * as noteCopy from '@/features/notes/copy';
+import { exportNotes, importNotes, isNoteKey } from '@/features/notes/state';
+import { flushWriters } from '@/features/notes/writer';
 import { exportPlanningDrafts, importPlanningDrafts } from '@/features/planning/draft';
 import { exportPlanningExtras, importPlanningExtras, isPlanningDraftKey, isPlanningExtraKey } from '@/features/planning/extras';
 import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
@@ -26,7 +29,7 @@ import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/stat
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
-  accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  accessNotes, notesProtection, accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   recordStorage, restoreRecord, saveRecordEdits,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
@@ -72,6 +75,7 @@ async function serverData(owner: string): Promise<BackupServerData> {
 
 async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
+  await flushWriters(owner);
   // What is still being typed, or failed to save, would be missing from the file without a word.
   const unsaved = await saveRecordEdits(owner);
   checkAccount(owner);
@@ -93,9 +97,10 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const reading = exportReading(await accessReading(owner));
   const meditation = exportMeditation(await accessMeditation(owner));
   const ebooks = exportEbooks(await accessEbooks(owner));
+  const notes = exportNotes(await accessNotes(owner));
   checkAccount(owner);
   return { ...Object.fromEntries([...new Map(pairs)].filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...meditation, ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...steps };
+    ...meditation, ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...notes, ...steps };
 }
 
 export async function exportBackup(owner: string) {
@@ -115,13 +120,15 @@ export async function exportBackup(owner: string) {
   checkAccount(owner);
   const stepBook = await accessSteps(owner);
   const incompleteSteps = !!stepProtection(owner)?.size;
-  const partial = incompleteSteps || !remote || !drained || [...stepBook.values()].some(row => row.pending);
+  // A note no one could read, or typed text the disk still refuses, is not in the file.
+  const incompleteNotes = !!notesProtection(owner)?.size || !await flushWriters(owner);
+  const partial = incompleteSteps || incompleteNotes || !remote || !drained || [...stepBook.values()].some(row => row.pending);
   const snapshot = remote ? mergeSnapshots(remote, cached) : cached;
   if (remote) applyKindMetadata(queryClient, owner, snapshot);
   const backup = buildBackup(snapshot, device, appInfo(), new Date(), {
     owner, bucket: list.wishes, deletedIds: list.deletedIds, partial,
   });
-  return { ...await saveFile(backup, () => checkAccount(owner)), partial, incompleteSteps };
+  return { ...await saveFile(backup, () => checkAccount(owner)), partial, incompleteSteps, incompleteNotes };
 }
 
 export async function pickBackup(owner: string) {
@@ -144,6 +151,7 @@ export async function pickBackup(owner: string) {
   const date = new Date(file.exported_at);
   const when = Number.isFinite(date.getTime()) ? date.toLocaleDateString('ko-KR') : '';
   const practices = fileSessionCount(file.device);
+  const notes = Object.keys(file.device).filter(isNoteKey).length;
   const summary = [
     `DayFrame v${file.version} · ${when}${file.partial ? ' · 일부' : ''}`,
     `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
@@ -154,6 +162,8 @@ export async function pickBackup(owner: string) {
     ...(plan.partial ? [stepCopy.partial] : []),
     ...(file.device[skinKey] ? ['피부 루틴 포함'] : []),
     ...(practices ? [`연습 기록 ${practices}개`] : []),
+    ...(notes ? [noteCopy.backupLine(notes)] : []),
+    ...(file.skippedNotes ? [noteCopy.backupPartial] : []),
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
     `그 외 새 자료 ${rows}개 · 설정과 기록 ${changes}묶음`,
   ].join('\n');
@@ -213,8 +223,20 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     checkAccount(owner);
     await accessEbooks(owner, book => ebooks.reduce((next, [key, raw]) => importEbook(next, key, raw), book));
   }
+  // Compared again with the notes as they are now, so one written in meanwhile is not replaced.
+  const notes = writes.filter(([key]) => isNoteKey(key) && !notesProtection(owner)?.has(key)).map(([key]) => [key, incoming[key]] as const);
+  let left = 0;
+  if (notes.length) {
+    checkAccount(owner);
+    await accessNotes(owner, book => {
+      const result = importNotes(book, notes);
+      left = result.left;
+      return result.book;
+    });
+  }
+  const skippedNotes = left > 0 || Object.keys(incoming).some(key => isNoteKey(key) && notesProtection(owner)?.has(key));
   for (const [key, raw] of writes) {
-    if (key === meditationKey || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) continue;
+    if (key === meditationKey || isNoteKey(key) || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {
@@ -229,7 +251,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
   }
   checkAccount(owner);
   if (writes.length) await reloadAccountLocalStores();
-  return writes.length;
+  return { changes: writes.length, skippedNotes };
 }
 
 /** The same path works without connectivity. Keep the file until every step succeeds.
@@ -249,8 +271,10 @@ export async function restoreBackup(owner: string, file: BackupFile) {
     plan = planStepImport(book, file.device, stepProtection(owner), file.skippedSteps);
     return plan.book;
   });
-  const changes = await restoreDevice(owner, plan.device) + plan.changes;
-  return { added: staged.added + wishes.added + changes, changes, warning: plan.partial ? stepCopy.partial : '' };
+  const device = await restoreDevice(owner, plan.device);
+  const changes = device.changes + plan.changes;
+  const warning = [plan.partial && stepCopy.partial, (file.skippedNotes || device.skippedNotes) && noteCopy.backupPartial].filter(Boolean).join(' ');
+  return { added: staged.added + wishes.added + changes, changes, warning };
 }
 
 export async function sendPending(owner: string) {

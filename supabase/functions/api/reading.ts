@@ -14,6 +14,7 @@ import {
   type EbookEdit, ebookKey, ebookMark, type EbookPage, ebookTotal, editEbook, readEbook, toOriginalPage,
 } from "../../../packages/shared/ebook.ts";
 import { firstReadingMonth, mostRecentReading, toReadingPage } from "../../../packages/shared/readingPlan.ts";
+import { confirmDelete } from "./deleteConfirmation.ts";
 import { ApiProblem, type Supabase } from "./http.ts";
 
 const area = z.literal("reading");
@@ -319,7 +320,10 @@ async function save(db: Supabase, revision: number, value: ReadingPage) {
       { known: {}, changes: [{ key, revision, value }] });
   } catch (error) {
     if (error instanceof ApiProblem && error.status === 409) throw new RecordError(stale);
-    throw error;
+    // The reply may be lost after the change was saved. Our own stamp tells.
+    const landed = await one(db, key).catch(() => undefined);
+    if (landed?.revision !== revision + 1 || !equalData(landed.payload, value)) throw error;
+    rows = [landed];
   }
   const saved = rows[0] ?? await one(db, key);
   check(rows.length <= 1 && saved?.record_key === key && saved.revision === revision + 1 && equalData(saved.payload, value), stale);
@@ -338,6 +342,31 @@ async function saveEbook(db: Supabase, id: string, op: string, change: EbookEdit
     if (saved?.revision === revision + 1 && equalData(saved.payload, value)) return value;
   }
   throw new RecordError(stale);
+}
+
+/** Matches the phone's UUIDv7 ordering for concurrent books on the same day. */
+function newStamp(today: string, now = Date.now()): ReadingStamp {
+  const time = now.toString(16).padStart(12, "0");
+  return { on: today, op: time.slice(0, 8) + "-" + time.slice(8) + "-7" + crypto.randomUUID().slice(15) };
+}
+
+/** 독서에서 빼기, as in the app: the page stays stored under the shelf `removed`, and nothing shows it again. */
+export async function removeReadingBook(db: Supabase, args: Record<string, unknown>, id: string, today: string) {
+  const gone = "No book with that ID. Read get_personal_record reading again.";
+  check(isReadingKey(readingKey({ kind: "book", id })), gone);
+  const key = readingKey({ kind: "book", id });
+  const row = await one(db, key);
+  const page = row && decode(row);
+  check(row && page?.kind === "book" && visible(page), gone);
+  check(!hasCopies(page), review);
+  const { title, author, status, currentPage, totalPages, startedOn, finishedOn } = readingBook(page);
+  return confirmDelete(args, {
+    area: "reading", id, name: title, state: page,
+    item: { id, title, author, status, currentPage, totalPages, startedOn, finishedOn, logged_days: readingLog(page).length },
+    warning: "The book, its reading log and, if finished, its 완독 leave 독서, the history and this month's count, and the daily pace is worked out again. "
+      + "The stored page is kept, but neither the app nor this connection can bring the book back.",
+    remove: () => save(db, row.revision, editReadingBook(page, newStamp(today), { shelf: "removed" })),
+  });
 }
 
 export async function editReading(db: Supabase, args: unknown, today: string) {
@@ -368,9 +397,7 @@ export async function editReading(db: Supabase, args: unknown, today: string) {
     check(ordered_ids.length === ids.size && ordered_ids.every(id => ids.has(id)), "List all active reading IDs once, in order.");
   }
 
-  // Match the phone's UUIDv7 ordering for concurrent books on the same day.
-  const now = Date.now(), time = now.toString(16).padStart(12, "0");
-  const stamp = { on: today, op: time.slice(0, 8) + "-" + time.slice(8) + "-7" + crypto.randomUUID().slice(15) };
+  const now = Date.now(), stamp = newStamp(today, now);
   let value: ReadingPage;
   let typed: ReturnType<typeof fromEbook>;
   if (!plan && input.ebook_page !== undefined) {

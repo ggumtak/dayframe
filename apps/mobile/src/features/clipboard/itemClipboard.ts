@@ -1,4 +1,5 @@
 import { setTaskApp, taskApps } from '@/features/appLink/taskApps';
+import { setTaskPomo, taskPomos } from '@/features/tasks/taskPomo';
 import { kindReader, refreshKinds } from '@/features/tasks/useTaskKinds';
 import { useSyncExternalStore } from 'react';
 
@@ -123,7 +124,7 @@ export function copyTasksToClipboard(
   const kindOf = kindReader(sources.flatMap(({ task, subtasks }) => [task, ...subtasks]));
   if (!kindOf) return;
   const items = sources.map(({ task, subtasks }) => snapshotTask(task, {
-    kindOf, appOf: id => taskApps.get()[id], tagNames: lookup?.tagsOf?.(task.id),
+    kindOf, appOf: id => taskApps.get()[id], pomoOf: id => taskPomos.get()[id], tagNames: lookup?.tagsOf?.(task.id),
     subtasks,
   }));
 
@@ -191,6 +192,7 @@ export function pasteTasksFromClipboard(
     });
     createdParentIds.push(parentId);
     if (item.app) setTaskApp(parentId, item.app);
+    if (item.pomo) setTaskPomo(parentId, item.pomo);
 
     spec.subtasks.forEach((sub, index) => {
       const subtaskId = deps.create({
@@ -208,6 +210,7 @@ export function pasteTasksFromClipboard(
         },
       });
       if (sub.app) setTaskApp(subtaskId, sub.app);
+      if (sub.pomo) setTaskPomo(subtaskId, sub.pomo);
     });
   }
 
