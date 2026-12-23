@@ -55,6 +55,7 @@ import {
   formatDiaryDateStamp,
   formatDiaryDividerDate,
   insertPromptIntoContent,
+  joinDiaryText,
   keyboardFreeListHeight,
   MAX_DIARY_CHARS,
   parsePlainDate,
@@ -65,7 +66,7 @@ import {
   searchDiaryEntries,
 } from './model';
 import { useWritingInput } from './useWritingInput';
-import { clearDiaryOtherTexts, getDiaryMap, saveDiaryContent, useDiaryMap } from './store';
+import { clearDiaryOtherTexts, getDiaryMap, moveOtherTextIntoDiary, saveDiaryContent, useDiaryMap } from './store';
 
 const needsWebHeightFallback = Platform.OS === 'web' && typeof document !== 'undefined'
   && !globalThis.CSS?.supports('field-sizing', 'content');
@@ -229,7 +230,7 @@ function DiaryVersionsSection({
 }: {
   dateIso: string;
   otherTexts: string[];
-  appendRef: React.RefObject<((text: string) => void) | null>;
+  appendRef: React.RefObject<((text: string) => boolean) | null>;
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const [versionsOpen, openVersions] = useState(false);
@@ -261,17 +262,10 @@ function DiaryVersionsSection({
                         label="본문에 붙이기"
                         onPress={() => {
                           const lastOne = otherTexts.length <= 1;
-                          if (appendRef.current) {
-                            appendRef.current(text);
-                          } else {
-                            const existing = getDiaryMap()[dateIso]?.content ?? '';
-                            const trimmed = text.trim();
-                            if (trimmed) {
-                              const merged = (existing.trim().length > 0 ? `${existing.trimEnd()}\n\n${trimmed}` : trimmed).slice(0, MAX_DIARY_CHARS);
-                              saveDiaryContent(dateIso, merged);
-                            }
+                          if (!moveOtherTextIntoDiary(dateIso, text, appendRef.current)) {
+                            showToast('일기가 길어서 붙일 수 없어요. 다른 기록은 그대로 뒀어요.');
+                            return;
                           }
-                          clearDiaryOtherTexts(dateIso, i);
                           if (lastOne) openVersions(false);
                           showToast('본문에 붙였습니다.');
                         }}
@@ -321,7 +315,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
 }: DiaryDayBlockProps) {
   const { colors } = useTheme();
   const inputRef = useRef<TextInputInstance>(null);
-  const appendRef = useRef<((text: string) => void) | null>(null);
+  const appendRef = useRef<((text: string) => boolean) | null>(null);
   const { dateIso, dividerLabel, isToday, isActive, onFocusDay } = props;
   // Sizing the bottom anchor block (today) to `viewportHeight - bottomPadding` makes
   // `scrollToOffset(contentHeight - viewportHeight)` pin today's divider right at y=0 of the viewport
@@ -366,7 +360,7 @@ function DiaryEditor({
   blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
-  appendRef: React.RefObject<((text: string) => void) | null>;
+  appendRef: React.RefObject<((text: string) => boolean) | null>;
   blockMinHeight?: number;
   endRoom: number;
 }) {
@@ -459,13 +453,12 @@ function DiaryEditor({
   }, [handleChangeText, moveCaret, replaceText]);
 
   const appendText = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const current = draftRef.current;
-    const nextText = (current.trim().length > 0 ? `${current.trimEnd()}\n\n${trimmed}` : trimmed).slice(0, MAX_DIARY_CHARS);
+    const nextText = joinDiaryText(draftRef.current, text);
+    if (nextText === null) return false;
     handleChangeText(nextText);
     replaceText(nextText);
     flush();
+    return true;
   }, [flush, handleChangeText, replaceText]);
 
   useEffect(() => {

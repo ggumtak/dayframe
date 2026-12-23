@@ -37,6 +37,8 @@ import {
   formatDiaryStreamDate,
   formatReviewWeekRange,
   formatSaturdayTitle,
+  diaryWritesFit,
+  MAX_DIARY_CHARS,
   insertPromptIntoContent,
   isSaturday,
   keyboardFreeListHeight,
@@ -593,6 +595,15 @@ test('caret on the last line and the scroll-past-end room', () => {
   assert.equal(caretOnLastLine(wrappedKorean, 5, 320), false);
   assert.equal(caretOnLastLine(wrappedKorean, wrappedKorean.length, 320), true);
   assert.equal(caretOnLastLine(wrappedKorean, wrappedKorean.length - 3, 320), true);
+});
+
+test('에일리 diary writes are refused as a whole when one would be cut', () => {
+  const map = upsertDiaryEntry({}, '2026-11-29', '가'.repeat(MAX_DIARY_CHARS - 10), NOW_ISO);
+  const write = (diaryContent: string, diaryDate: string | null = null, diaryMode: string | null = 'append') => ({ kind: 'add_diary', diaryContent, diaryDate, diaryMode });
+  assert.equal(diaryWritesFit(map, [write('여덟 글자예요!')], '2026-11-29'), true);
+  assert.equal(diaryWritesFit(map, [write('아홉 글자입니다!')], '2026-11-29'), false);
+  assert.equal(diaryWritesFit(map, [write('네 글자'), write('네 글자')], '2026-11-29'), false);
+  assert.equal(diaryWritesFit(map, [write('다른 날의 긴 글이에요', '2026-11-28'), write('새로 쓴 글', null, 'replace')], '2026-11-29'), true);
 });
 
 test('clearing a conflicted diary preserves otherTexts until explicitly dismissed', () => {

@@ -8,6 +8,7 @@ import {
   addMistakeEntry,
   applyOrganizedWeek,
   clearDiaryOtherTexts as clearDiaryOtherTextsInMap,
+  joinDiaryText,
   deleteDiaryEntry,
   deleteMistakeEntry,
   type DiaryMap,
@@ -145,6 +146,24 @@ export function restoreDeletedDiary(entry: DiaryMap[string]): void {
 /** The last mistake in a week can carry a review. Restore both, only if no further change was made. */
 export function restoreMistakeChange(before: MistakeStoreState, after: MistakeStoreState): void {
   mistakeStore.set(current => current === after ? before : current);
+}
+
+/**
+ * 본문에 붙이기. The other text is let go only once all of it is in the entry. False when it doesn't fit: nothing changes.
+ * `append` is the open editor, which holds words that are not saved yet.
+ */
+export function moveOtherTextIntoDiary(date: string, text: string, append?: ((text: string) => boolean) | null): boolean {
+  if (append) {
+    if (!append(text)) return false;
+  } else {
+    const next = joinDiaryText(getDiaryMap()[date]?.content ?? '', text);
+    if (next === null) return false;
+    saveDiaryContent(date, next);
+  }
+  // By its text: a sync may have moved the list since it was drawn.
+  const index = getDiaryMap()[date]?.otherTexts?.indexOf(text) ?? -1;
+  if (index >= 0) clearDiaryOtherTexts(date, index);
+  return true;
 }
 
 export function clearDiaryOtherTexts(date: string, index?: number): void {

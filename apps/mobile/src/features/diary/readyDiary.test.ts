@@ -68,3 +68,18 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
   await assert.rejects(readyDiary());
   assert.equal(state.writes, before);
 });
+
+test('본문에 붙이기 lets the other text go only when all of it fits the entry', async () => {
+  const { getDiaryMap, moveOtherTextIntoDiary, restoreDeletedDiary } = await import('./store.ts');
+  const long = '가'.repeat(49_990), other = '다른 기기에서 쓴 긴 글의 끝';
+  restoreDeletedDiary({ date: '2026-12-23', content: long, promptUsed: null, createdAt: at, updatedAt: at, otherTexts: ['짧은 글', other] });
+  assert.equal(moveOtherTextIntoDiary('2026-12-23', other), false);
+  assert.equal(getDiaryMap()['2026-12-23'].content, long);
+  assert.deepEqual(getDiaryMap()['2026-12-23'].otherTexts, ['짧은 글', other]);
+  // An open editor that has no room says so, and the text stays too.
+  assert.equal(moveOtherTextIntoDiary('2026-12-23', '짧은 글', () => false), false);
+  assert.deepEqual(getDiaryMap()['2026-12-23'].otherTexts, ['짧은 글', other]);
+  assert.equal(moveOtherTextIntoDiary('2026-12-23', '짧은 글'), true);
+  assert.equal(getDiaryMap()['2026-12-23'].content, long + '\n\n짧은 글');
+  assert.deepEqual(getDiaryMap()['2026-12-23'].otherTexts, [other]);
+});

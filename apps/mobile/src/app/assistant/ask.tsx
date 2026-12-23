@@ -145,6 +145,7 @@ import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
+import { diaryWritesFit } from '@/features/diary/model';
 import { getDiaryMap, getMistakeStore, removeDiaryEntry, saveDiaryContent, weeklyMemos } from '@/features/diary/store';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
@@ -1973,6 +1974,11 @@ export default function AskAssistant() {
         setAskRoomDrafts(targetRoomId, null);
         appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: readingSaved });
         return { appliedCount: ordered.length, showedToast: true };
+      }
+      if (!diaryWritesFit(getDiaryMap(), ordered, liveTodayIso)) {
+        // Saving would cut the end off. Nothing is applied and the proposal stays.
+        showToast('일기가 길어서 다 쓸 수 없어요. 제안은 그대로 뒀어요.');
+        return { appliedCount: 0, showedToast: true };
       }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
       if (program?.kind === 'set_workout_program') {
@@ -4104,7 +4110,8 @@ export default function AskAssistant() {
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
-          && !hasDuplicateAddHabit(actions, freshHabits);
+          && !hasDuplicateAddHabit(actions, freshHabits)
+          && diaryWritesFit(getDiaryMap(), actions, currentToday.toString());
 
         if (canAutoApply) {
           const outcome = await applyActions(actions, {
