@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { book, id, mark } from '../../../../../tests/readingFixtures.ts';
 import { mergeDevice, sanitizeDevice } from '../backup/device.ts';
 
-import { type EbookEdit, ebookKey, ebookMark, type EbookPage, ebookPage, ebookPrefix, exportEbooks, importEbook, noteEbooks } from './ebook.ts';
+import { type EbookEdit, ebookKey, ebookMark, type EbookPage, ebookPage, ebookPrefix, ebookStart, exportEbooks, importEbook, noteEbooks } from './ebook.ts';
 import { readingKey, readingPage, readingPrefix, ReadingChanged, saveReading } from './state.ts';
 
 type Storage = typeof import('../sync/storage.ts');
@@ -216,6 +216,18 @@ test('e-book pages beside the reading log', async t => {
     assert.ok(![...d.disk.rows.keys()].some(k => k.includes(key) || k.includes(bookKey)));
     await assert.rejects(d.accessReadingWithEbooks(owner, pages => pages, note(typed(40, 20), 11)));
   });
+});
+
+test('the sheet opens with the saved e-book page only while it still means the same bookmark', () => {
+  const pages = note(typed(40, 20), 11)(note({ total: 200 }, 10)(new Map()));
+  const page = ebookPage(pages, first.id);
+  assert.equal(ebookStart(page, day, 20, 100), 40);
+  assert.equal(ebookStart(page, '2028-04-05', 20, 100), 40);
+  // The paper total was corrected: 40 of 200 would now be page 16 or 24.
+  for (const total of [80, 120, null]) assert.equal(ebookStart(page, day, 20, total), undefined);
+  assert.equal(ebookStart(page, day, 21, 100), undefined);
+  assert.equal(ebookStart(ebookPage(note({ total: 400 }, 12)(pages), first.id), day, 20, 100), undefined);
+  assert.equal(ebookStart(undefined, day, 20, 100), undefined);
 });
 
 test('a backup keeps e-book pages, adds only missing rows and is never refused because of one', () => {

@@ -7,7 +7,7 @@ import { radius, space, useTheme } from '@/theme';
 
 import * as c from './copy';
 import {
-  ebookBounds, ebookFormat, ebookMark, type EbookNote, ebookTotal, toOriginalPage, validEbookTotal,
+  ebookBounds, ebookFormat, ebookMark, type EbookNote, ebookStart, ebookTotal, toOriginalPage, validEbookTotal,
 } from './ebook';
 import { bookProgress, editReadingBook, type ReadingBookPage, type ReadingMode, READING_LIMITS, toReadingPage } from './model';
 import { type EditorProps, Notice, s } from './parts';
@@ -53,10 +53,8 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
     // Without the original total an e-book page can't be converted, so don't open on that side.
     const way: Way = kind ?? (item.edition.head.value.totalPages && ebookFormat(note) === 'ebook' ? 'ebook' : 'through');
     const bookmark = bookProgress(item, on).atDate;
-    const typed = ebookMark(note, on, bookmark);
-    const total = ebookTotal(note);
-    return { way, total: total?.toString() ?? '', text: way === 'through' ? String(bookmark)
-      : way === 'ebook' && typed && typed.total === total ? String(typed.page) : '' };
+    return { way, total: ebookTotal(note)?.toString() ?? '', text: way === 'through' ? String(bookmark)
+      : way === 'ebook' ? ebookStart(note, on, bookmark, item.edition.head.value.totalPages)?.toString() ?? '' : '' };
   };
   const [opened] = useState(() => start(book, date ?? day));
   const [way, setWay] = useState(opened.way);

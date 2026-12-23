@@ -65,9 +65,13 @@ function data(mode, date = now) {
   };
   if (mode.startsWith('ebook')) {
     const b = add(1, '여름의 작은 도서관', mode === 'ebook-unknown' ? null : 100, 10);
-    put(mode === 'ebook-saved' ? editReadingBook(b, stamp(today, 42), { mark: { day: today, through: 20 } }) : b);
+    const corrected = Number(mode.split('-paper-')[1]);
+    const typed = mode === 'ebook-saved' || !!corrected;
+    const read = typed ? editReadingBook(b, stamp(today, 42), { mark: { day: today, through: 20 } }) : b;
+    // Page 20 was 40 of 200 on the e-reader, and then the paper total was corrected.
+    put(corrected ? editReadingBook(read, stamp(today, 43), { edition: { ...read.edition.head.value, totalPages: corrected } }) : read);
     if (mode !== 'ebook-new') {
-      reader({ total: 200, format: 'ebook', ...(mode === 'ebook-saved' && { mark: { day: today, page: 40, total: 200, through: 20 } }) });
+      reader({ total: 200, format: 'ebook', ...(typed && { mark: { day: today, page: 40, total: 200, through: 20 } }) });
     }
     return storage;
   }
@@ -119,6 +123,14 @@ const oneLine = { measure: async page => {
     .filter(el => el.offsetParent && el.textContent && el.getBoundingClientRect().height > 30).map(el => el.textContent));
   if (wrapped.length) throw Error('Wrapped: ' + wrapped.join(', '));
 } };
+// The e-book side as it opens: the page still to type, the total remembered and nothing to save.
+const emptyPage = { measure: async page => {
+  const value = async label => page.getByLabel(label, { exact: true }).last().inputValue();
+  const [read, total] = [await value(c.ebookInput), await value(c.ebookTotalShort)];
+  if (read !== '' || total !== '200' || !await page.getByRole('button', { name: c.save, exact: true }).last().isDisabled()) {
+    throw Error('Not an empty e-book side: ' + read + ' of ' + total);
+  }
+} };
 const sizes = [320, 360].flatMap(width => [false, true].map(large => ({ width, large })));
 
 export default [
@@ -151,6 +163,8 @@ export default [
   shot('ebook-first', 'ebook-new', '/reading', [log, { snap: 'before' }, tap(c.ways.ebook), text(c.ebookSetup), { snap: 'switched' },
     fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'), text(c.ebookConverted(20)), { snap: 'typed' }, tap(c.save),
     text(c.amount(20, 100)), log, text(c.amount(20, 100) + ' · ' + c.ebookAt(40, 200)), text(c.todayCompleteEbook(80))]),
+  ...[80, 120].map(total => shot('ebook-paper-corrected-' + total, 'ebook-paper-' + total, '/reading', [log, text(c.ebookInput), emptyPage,
+    { rejectText: c.correction }, { rejectText: c.finish }])),
   shot('ebook-over', 'ebook-saved', '/reading', [log, fill(c.ebookInput, '240'), text(c.ebookOver(200))]),
   shot('ebook-resized', 'ebook-saved', '/reading', [log, fill(c.ebookTotalShort, '400'), text(c.ebookConverted(10)), { snap: 'typed' },
     fill(c.ebookInput, '120'), tap(c.save), text(c.amount(30, 100))]),

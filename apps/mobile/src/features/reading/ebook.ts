@@ -1,5 +1,5 @@
 import {
-  editEbook, ebookKey, type EbookNote, type EbookPage, isEbookKey, mergeEbooks, readEbook,
+  editEbook, ebookKey, ebookMark, type EbookNote, type EbookPage, ebookTotal, isEbookKey, mergeEbooks, readEbook, toOriginalPage,
 } from '../../../../../packages/shared/ebook.ts';
 import { type Book, type Change, type Incoming, isolatedPages, pageStore } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
@@ -12,6 +12,15 @@ export const ebookPrefix = (owner: string) => 'local/ebook-v1/' + encodeURICompo
 export function ebookPage(book: EbookReplica, bookId: string) {
   const row = book.get(ebookKey(bookId));
   return row?.pending ?? row?.base;
+}
+
+/**
+ * The e-reader page a sheet opens with. Only while it still converts to this bookmark: after either total is corrected
+ * the old page would stand for another one, ready to save without her typing anything.
+ */
+export function ebookStart(page: EbookPage | undefined, day: string, bookmark: number, originalTotal: number | null) {
+  const typed = ebookMark(page, day, bookmark), total = ebookTotal(page);
+  return typed && total === typed.total && toOriginalPage(typed.page, total, originalTotal ?? 0) === bookmark ? typed.page : undefined;
 }
 
 /** Sets only the named fields on the newest local copy, so it never needs a stale check. */
