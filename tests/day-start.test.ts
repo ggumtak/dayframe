@@ -41,3 +41,16 @@ test("once the day has begun, or without a later start, today is the calendar da
     assert.equal(await logged(b), "2026-12-24");
   });
 });
+
+test("overdue tasks are not moved to the calendar day before the owner's day begins", async () => {
+  const moves = (b: Awaited<ReturnType<typeof parityBackend>>) => b.calls.filter(call => call.path.endsWith("rpc/dayframe_mcp_change")).length;
+  await at("2026-12-24T01:30:00", 4, async b => {
+    const message = await b.refused("move_overdue_to_today");
+    assert.match(message, /^Nothing was moved\. .*still 2026-12-23 until the day begins at 04:00.*on 2026-12-24\. This works from 04:00/);
+    assert.equal(b.writes().length, 0);
+  });
+  for (const [clock, hour] of [["2026-12-24T04:00:00", 4], ["2026-12-24T01:30:00", 0]] as const) await at(clock, hour, async b => {
+    await b.call("move_overdue_to_today");
+    assert.equal(moves(b), 1);
+  });
+});

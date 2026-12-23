@@ -1183,9 +1183,17 @@ export const tools: Tool[] = [
   },
   {
     name: "move_overdue_to_today", title: "Move overdue tasks to today", annotations: { ...write, idempotentHint: true },
-    description: "Moves every overdue task (밀린 할 일) to today, keeping each task's time of day. Only the latest batch can be restored in Settings → 외부 AI 연동 (MCP) while unchanged. Oversized batches and legacy servers cannot undo this. Report any warning.",
+    description: "Moves every overdue task (밀린 할 일) to today, keeping each task's time of day. Between midnight and the owner's 하루 시작 시각 it moves nothing and says from when it works. Only the latest batch can be restored in Settings → 외부 AI 연동 (MCP) while unchanged. Oversized batches and legacy servers cannot undo this. Report any warning.",
     inputSchema: object(),
     async run(api) {
+      // The database moves tasks to the calendar day. Until the owner's day begins that is tomorrow, so nothing is moved.
+      const [zone, hour] = await Promise.all([api.timezone(), api.dayStart()]);
+      const today = logicalDay(zone, hour), date = Temporal.Now.plainDateISO(zone).toString();
+      if (today !== date) {
+        const from = String(hour).padStart(2, "0") + ":00";
+        throw new ToolFailure("Nothing was moved. For the owner it is still " + today + " until the day begins at " + from
+          + " (하루 시작 시각), and moving now would put the tasks on " + date + ". This works from " + from + " (" + zone + ").");
+      }
       const count = await recoverableChange(api, { operation: "overdue" });
       if (count === null) {
         const result = await api.call<{ count: number }>("POST", "tasks/reschedule-overdue");
