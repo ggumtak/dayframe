@@ -2,7 +2,7 @@ import { onlineManager, useMutation, useQueries, useQuery, type UseQueryResult }
 import { useCallback, useMemo } from 'react';
 
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { cleanupDeletedHabit, relinkArchivedHabit } from '@/features/habits/habitMeta';
+import { cleanupDeletedHabit, getHabitMetaMap, relinkArchivedHabit, setHabitMeta } from '@/features/habits/habitMeta';
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { periodProgress, periodStart } from '@/features/habits/goal';
 import { api, ApiFailure } from '@/lib/api';
@@ -279,11 +279,21 @@ export function useHabitActions() {
       return id;
     },
     rename: (id: string, name: string) => update({ id, name }),
+    /** Returns what 실행 취소 calls: the habits chained after this one were moved off it, and go back behind it. */
     archive: (id: string) => {
+      const before = getHabitMetaMap();
       const all = queryClient.getQueryData<Habit[]>(keys.habits) ?? [];
       const live = new Set(all.filter((habit) => !habit.archived_at && habit.id !== id).map((habit) => habit.id));
       relinkArchivedHabit(id, all.map((habit) => habit.id), live);
+      const after = getHabitMetaMap();
+      const moved = all.filter((habit) => before[habit.id]?.after === id && after[habit.id]?.after !== id);
       update({ id, archive: true });
+      return () => {
+        update({ id, archive: false });
+        for (const { id: follower } of moved) {
+          setHabitMeta(follower, { after: id, timeOfDay: before[follower]?.timeOfDay });
+        }
+      };
     },
     unarchive: (id: string) => update({ id, archive: false }),
     remove: (id: string) => {

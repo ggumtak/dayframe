@@ -880,12 +880,12 @@ export default function HabitDetail() {
                         haptic.light();
                         const archivedId = habit.id;
                         const archivedName = habit.name;
-                        actions.archive(archivedId);
+                        const unarchive = actions.archive(archivedId);
                         showToast(`‘${archivedName}’ 습관을 보관했습니다.`, {
                           actionLabel: '실행 취소',
                           onAction: () => {
                             haptic.light();
-                            actions.unarchive(archivedId);
+                            unarchive();
                           },
                         });
                         safeBack();
