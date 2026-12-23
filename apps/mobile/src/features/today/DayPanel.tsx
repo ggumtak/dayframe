@@ -15,16 +15,16 @@ import { radius, space, useTheme } from '@/theme';
 type Highlight = { name: string; priority: Priority };
 
 function Shortcut({ label, icon, detail, onPress, highlight }: {
-  highlight?: Highlight; label: string; icon: IconName; detail: string; onPress: () => void;
+  highlight?: Highlight; label: string; icon: IconName; detail?: string; onPress: () => void;
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={highlight ? detail + ', ' + taskA11yLabel(highlight.name, highlight.priority) : detail}
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={highlight ? (detail ?? '') + ', ' + taskA11yLabel(highlight.name, highlight.priority) : detail}
       style={({ pressed }) => [styles.shortcut, { borderColor: colors.border, opacity: pressed ? 0.62 : 1 }]}>
       <Icon name={icon} size={19} color={colors.textMuted} />
       <View style={styles.copy}>
         <Txt variant="bodyStrong">{label}</Txt>
-        <Txt variant="small" tone="muted">{detail}</Txt>
+        {detail ? <Txt variant="small" tone="muted">{detail}</Txt> : null}
         {highlight ? <Txt variant="smallStrong" numberOfLines={2}><PriorityMark priority={highlight.priority} />{highlight.name}</Txt> : null}
       </View>
       <Icon name="chevron-right" size={17} color={colors.textFaint} />
@@ -34,10 +34,12 @@ function Shortcut({ label, icon, detail, onPress, highlight }: {
 
 /** Opened on demand. Task totals are separate from habits even in the combined list. */
 export function DayPanel({
-  day, offset, done, remaining, pendingHabits, highlight, next, undated, previews, overdue, estimate, close, plan,
+  day, offset, done, remaining, pendingHabits, highlight, next, undated, previews, overdue, estimate, close, plan, showDone,
 }: {
   day: PlainDate; offset: number; done: number; remaining: number; pendingHabits: number; highlight?: Highlight; next: Task | null;
   undated: number; previews: number; overdue: number; estimate: number; close: () => void; plan: () => void;
+  /** Closes the panel and opens 완료한 일 at the end of the day's list. */
+  showDone: () => void;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -89,6 +91,9 @@ export function DayPanel({
             <Txt variant="smallStrong" tone="onAccent">집중 시작</Txt>
           </Pressable>
         </View>
+      ) : null}
+      {done > 0 ? (
+        <Shortcut icon="check-circle" label={'완료한 일 ' + done + '개'} onPress={run(showDone)} />
       ) : null}
       {today && (running || onBreak || !next) ? (
         <Shortcut icon="clock" label={running || onBreak ? '집중 타이머로 돌아가기' : '집중 시간 정하기'}

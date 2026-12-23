@@ -45,7 +45,7 @@ import { useRoutineRun } from '@/features/routineRun/run';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { groupDoneToday } from '@/features/tasks/doneGrouping';
-import { DoneToday } from '@/features/tasks/DoneToday';
+import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
@@ -652,6 +652,22 @@ export default function Today() {
     setView(next);
   }, [setView, clearSelection]);
 
+  // 하루 한눈에 → 완료한 일: the section sits at the end of the whole day's list.
+  const cardsTop = useRef(0);
+  const doneTop = useRef(0);
+  const doneScroll = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(doneScroll.current), []);
+  const showDone = () => {
+    if (mainView !== 'list') switchView('list');
+    if (timeTab !== 'all') selectTimeTab('all');
+    openDoneToday();
+    // Once the sheet has gone and the unfolded rows are laid out.
+    clearTimeout(doneScroll.current);
+    doneScroll.current = setTimeout(() => {
+      scrollRef.current?.scrollTo({ y: cardsTop.current + doneTop.current, animated: !reduced });
+    }, 350);
+  };
+
   // The drawer's 매트릭스 opens this tab on the matrix (`view`); `at` differs on every tap. Applied while rendering (as
   // 예정 does with its links), then cleared.
   const params = useLocalSearchParams<{ view?: string; at?: string; overview?: string }>();
@@ -885,6 +901,7 @@ export default function Today() {
             unmounts the feedback field while it has the cursor. */}
         <Animated.View
           key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
+          onLayout={event => { cardsTop.current = event.nativeEvent.layout.y; }}
           entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
           {isLoading ? <Loading /> : failed ? failed : <>
             <CheckOnlyCard style={taskSectionStyle} model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
@@ -959,8 +976,11 @@ export default function Today() {
           {!selecting && dayOffset <= 0 ? (
             <ScheduleFeedbackCard date={dayIso} past={!isToday} inset today={todayIso} onEditingDay={setEditingDay} />
           ) : null}
-          {!isLoading && !unavailable && !selecting && timeTab === 'all'
-            ? <DoneToday items={done} dayLabel={dayLabel} isToday={isToday} /> : null}
+          {!isLoading && !unavailable && !selecting && timeTab === 'all' && done.length ? (
+            <View onLayout={event => { doneTop.current = event.nativeEvent.layout.y; }}>
+              <DoneToday items={done} dayLabel={dayLabel} isToday={isToday} />
+            </View>
+          ) : null}
         </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView></SortScrollContext.Provider></TaskWaitContext.Provider>
@@ -1049,7 +1069,8 @@ export default function Today() {
             pendingHabits={isToday ? pendingHabits.length : 0}
             highlight={highlightedHabit && { name: highlightedHabit.name, priority: habitPriority(habitMeta[highlightedHabit.id]) }}
             next={cue?.kind === 'habit' ? null : nowTask}
-            close={() => setOverview(false)} plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
+            close={() => setOverview(false)} showDone={showDone}
+            plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
         ) : null}
       </Sheet>
       <PlanDaySheet
