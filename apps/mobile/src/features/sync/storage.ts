@@ -26,7 +26,7 @@ import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
 import {
   DamagedRecord, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
-  pack, readRecords, recordKeys, rewriteKey, same, unpack, weeklyMemoKey,
+  pack, readRecords, recordKeys, rewriteKey, same, taskAppsKey, unpack, weeklyMemoKey,
 } from './records.ts';
 
 const CHANGE_BATCH = 24;
@@ -64,7 +64,7 @@ interface Replica {
 
 const allowed = new Set(recordKeys);
 const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain]);
-const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain].filter(key => allowed.has(key)));
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, taskAppsKey].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';

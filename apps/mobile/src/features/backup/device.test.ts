@@ -22,6 +22,7 @@ test('only reviewed record and preference keys are transferable, even from old f
   for (const key of preferenceKeys) assert.equal(transferableDeviceKey(key), true, key);
   assert.deepEqual(recordKeys.filter(k => !transferableDeviceKey(k)), [
     'dayframe-focus-guard-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1', 'dayframe-routine-apps-v1',
+    'dayframe-task-apps-v1',
   ]);
   const excluded = [
     'dayframe-auth', 'dayframe-auth-code-verifier', 'dayframe-future-credentials', 'dayframe-backup-folder',
