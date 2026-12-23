@@ -48,7 +48,6 @@ const personal: Options = { personal: true };
 const INCLUDED = none('에일리 receives this with every request');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
-const writing = todo('batch 5: writing, growth and skin checks');
 const later = todo('batch 6: remaining records');
 const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
@@ -185,32 +184,36 @@ export const OPERATIONS: readonly Operation[] = [
 
   // Writing and growth
   read('thought.read', INCLUDED, at('get_personal_record', 'thought'), personal),
-  write('thought.write', ai('add_diary'), writing, personal),
-  remove('thought.delete', ai('delete_diary'), writing, personal),
+  write('thought.write', ai('add_diary'), at('edit_item', 'thought', 'append', 'date', 'content'), personal),
+  write('thought.replace', ai('add_diary'), at('edit_item', 'thought', 'replace', 'date', 'content', 'revision'), personal),
+  remove('thought.delete', ai('delete_diary'), at('delete_task', 'thought', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('insight.read', INCLUDED, at('get_personal_record', 'insights'), personal),
-  write('insight.edit', ai('add_insight', 'update_insight'), writing, personal),
-  write('insight.choose_resolution', writing, writing, personal),
-  remove('insight.delete', ai('delete_insight'), writing, personal),
+  write('insight.edit', ai('add_insight', 'update_insight'), at('edit_item', 'insights', undefined, 'content', 'insight_kind', 'pinned'), personal),
+  write('insight.choose_resolution', ai('choose_resolution', 'clear_resolution'), at('edit_item', 'insights', undefined, 'active'), personal),
+  remove('insight.delete', ai('delete_insight'), at('delete_task', 'insights', undefined, 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('mistake.read', INCLUDED, at('get_personal_record', 'mistakes'), personal),
-  write('mistake.edit', ai('add_mistake', 'update_mistake'), writing, personal),
-  write('mistake.weekly_and_task', writing, writing, personal),
-  remove('mistake.delete', ai('delete_mistake'), writing, personal),
+  write('mistake.edit', ai('add_mistake', 'update_mistake'), at('edit_item', 'mistakes', undefined, 'content', 'fix_plan', 'reviewed'), personal),
+  write('mistake.weekly_and_task', ai('set_week_commitment', 'link_mistake_task'), at('edit_item', 'mistakes', undefined, 'weekly_commitment', 'task_id', 'clear'), personal),
+  remove('mistake.delete', ai('delete_mistake'), at('delete_task', 'mistakes', undefined, 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('memo.read', INCLUDED, at('get_personal_record', 'weekly_memo'), personal),
   write('memo.write', ai('set_weekly_memo'), by('set_weekly_memo', 'date', 'revision', 'content'), personal),
   read('bucket.read', INCLUDED, at('get_personal_record', 'bucket'), personal),
-  write('bucket.edit', writing, writing, personal),
-  remove('bucket.delete', writing, writing, personal),
+  write('bucket.edit', ai('add_wish', 'update_wish', 'reorder_wishes'), at('edit_item', 'bucket', undefined, 'name', 'done', 'position'), personal),
+  remove('bucket.delete', ai('delete_wish'), at('delete_task', 'bucket', undefined, 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   read('practice.read', INCLUDED, at('get_personal_record', 'practices'), personal),
   read('practice.read_day', INCLUDED, at('get_personal_record', 'practice_day'), personal),
   read('practice.read_week', INCLUDED, at('get_personal_record', 'practice_week'), personal),
-  write('practice.edit', writing, writing, personal),
-  remove('practice.delete_session', writing, writing, personal),
+  write('practice.edit', ai('add_practice', 'update_practice'), at('edit_item', 'practices', undefined, 'name', 'goal', 'target_date', 'unit', 'bucket_id', 'pinned', 'state', 'habit_id', 'task_id', 'clear'), personal),
+  write('practice.session', ai('log_practice', 'update_practice_log'), at('edit_item', 'practice_day', undefined, 'date', 'practice_id', 'did', 'next', 'minutes', 'value', 'unit'), personal),
+  write('practice.pledge', ai('set_practice_pledge'), at('edit_item', 'practice_week', undefined, 'date', 'practice_id', 'content', 'result'), personal),
+  remove('practice.delete_session', ai('delete_practice_log'), at('delete_task', 'practice_day', undefined, 'date', 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
+  remove('practice.delete_pledge', ai('delete_practice_pledge'), at('delete_task', 'practice_week', undefined, 'date', 'id', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
 
   // Skin, workout, reading
   read('skin.read', INCLUDED, by('get_skincare_routine')),
   write('skin.edit', later, by('set_skincare_routine', 'document', 'section')),
   read('skin.read_checks', INCLUDED, at('get_personal_record', 'skin_checks'), personal),
-  write('skin.check', writing, writing, personal),
+  write('skin.check', ai('check_skin'), at('edit_item', 'skin_checks', undefined, 'date', 'step_id', 'half', 'checked', 'exercise'), personal),
   read('workout.read', INCLUDED, by('get_workout_routines')),
   read('workout.read_programs', INCLUDED, at('get_workout_routines', undefined, 'programs')),
   read('workout.read_program_day', INCLUDED, at('get_workout_routines', undefined, 'day')),
