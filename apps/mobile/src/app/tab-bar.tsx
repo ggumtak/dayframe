@@ -10,7 +10,7 @@ import {
 } from '@/features/settings/tabBar';
 import { setTabBarConfig, useTabBarConfig } from '@/features/settings/tabBarStore';
 import { haptic } from '@/lib/haptics';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: IconName }[] = [
@@ -107,7 +107,7 @@ export default function TabBarSettings() {
         onReset={() => {
           setTabBarConfig(DEFAULT_TAB_BAR);
           setPersonalPrefs(groupDefaults('tabBar'));
-          showToast('탭 바 및 시작 화면을 기본값으로 되돌렸습니다.');
+          endUndo();
         }} />
     </SettingsPage>
   );

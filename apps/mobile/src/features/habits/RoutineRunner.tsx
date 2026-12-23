@@ -420,7 +420,6 @@ function RoutineRunnerBody({
     setBetweenHabitRest(null);
     if (pending.wrapped) setCycleCount((prev) => prev + 1);
     selectStepAt(pending.nextIndex, { autoStart: true, fallbackMode: pending.fallbackMode });
-    showToast(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작합니다.`);
   };
 
   const findNextStep = (fromIndex: number, justCompletedId?: string, nextSkipped?: Set<string>): number => {
@@ -494,7 +493,6 @@ function RoutineRunnerBody({
       ...(timerMode.isLongRest !== undefined ? { isLongRest: false } : {}),
     });
     setElapsedMs(0);
-    showToast(`‘${upcoming.name}’ 과목으로 넘어갔어요.`);
   };
 
   const checkInCurrentIfNeeded = () => {
@@ -625,7 +623,6 @@ function RoutineRunnerBody({
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
-      showToast(result.toast);
       return;
     }
 
@@ -635,7 +632,6 @@ function RoutineRunnerBody({
       const total = phaseDurationSeconds(activeMode);
       if (total !== null) setElapsedMs(total * 1000);
       setFinished(true);
-      showToast('번갈아 뽀모도로를 모두 마쳤어요.');
       return;
     }
 
@@ -665,7 +661,6 @@ function RoutineRunnerBody({
           minutes: focusPrefs.longBreakMinutes,
           detail: nextName ? `다음: ${nextName}` : undefined,
         });
-        showToast(`긴 휴식 후 ‘${nextName}’ 단계로 넘어가요.`);
         return;
       }
       if (completedSeconds >= 600) {
@@ -682,7 +677,6 @@ function RoutineRunnerBody({
           minutes: Math.max(1, Math.round(activeMode.restSeconds / 60)),
           detail: nextName ? `다음: ${nextName}` : undefined,
         });
-        showToast(`잠시 휴식 후 ‘${nextName}’ 단계로 넘어가요.`);
         return;
       }
       advanceRepeatAll(safeIndex, true, fallbackMode);
@@ -833,7 +827,6 @@ function RoutineRunnerBody({
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
-      showToast(result.toast);
     } else if (isStandaloneRotation) {
       setTimerRunning(false);
       setFinished(true);

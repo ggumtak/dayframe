@@ -637,7 +637,6 @@ export function skipRunStep(run: RunState): void {
     if (remaining.length > 0 && guard?.routineStart) {
       activeSteps = remaining;
       guard.routineStart(JSON.stringify(remaining), allowedPackages());
-      showToast(`‘${run.name}’ 단계를 건너뛰었어요.`);
     } else {
       activeSteps = [];
       guard?.routineStop?.();

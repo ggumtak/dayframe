@@ -277,7 +277,6 @@ function CommandPaletteOverlay() {
         run: () => {
           const next = isDark ? 'light' : 'dark';
           setMode(next);
-          showToast(next === 'dark' ? '다크 모드로 전환했습니다.' : '라이트 모드로 전환했습니다.');
         },
       },
       {

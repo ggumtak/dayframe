@@ -9,7 +9,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { type PlainDate, Temporal, weekdayLabels } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { leadingBlanks } from '@/lib/yearView';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -216,7 +216,7 @@ function DayKindManageSheetInner({
                     onPress={() => {
                       haptic.success();
                       restoreBuiltinDayKind(opt.id as 'work' | 'rest');
-                      showToast(`‘${opt.label}’ 유형을 다시 추가했어요.`);
+                      endUndo();
                     }}
                   />
                 ))}

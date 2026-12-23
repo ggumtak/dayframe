@@ -13,7 +13,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { redrawWidgets } from '@/features/widget/render';
 import { formatTime } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { showToast } from '@/lib/toast';
+import { endUndo } from '@/lib/toast';
 import { ACCENTS, type AccentId, DEFAULT_MODE, radius, space, type ThemeMode, useTheme } from '@/theme';
 
 import widgetQuickAdd from '../../modules/widget-quick-add';
@@ -112,7 +112,7 @@ export default function Appearance() {
           setMode(DEFAULT_MODE);
           applyAccent(DEFAULT_ACCENT);
           setPersonalPrefs(groupDefaults('appearance'));
-          showToast('테마 및 화면을 기본값으로 되돌렸습니다.');
+          endUndo();
         }}
       />
     </SettingsPage>

@@ -31,7 +31,7 @@ import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsSto
 import { logicalToday, type PlainDate, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog, HabitLogStatus, HabitStats, Priority } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { endUndo } from '@/lib/toast';
 import { priorityTone, radius, space, useMotion, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
@@ -338,7 +338,7 @@ function HabitDeleteConfirm({ target, onClose }: { target: Habit | null; onClose
         const deleting = target;
         onClose();
         actions.remove(deleting.id);
-        showToast(`‘${deleting.name}’ 습관을 삭제했습니다.`);
+        endUndo();
       }}
     />
   );

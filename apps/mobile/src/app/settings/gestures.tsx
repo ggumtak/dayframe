@@ -11,7 +11,7 @@ import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsSto
 import { ChoiceBlock, ResetDefaults, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
 import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
 import type { NewTaskDate } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
 const NEW_TASK_DATE_OPTIONS: readonly { value: NewTaskDate; label: string; icon: IconName }[] = [
@@ -152,7 +152,7 @@ export default function GestureSettings() {
           setPersonalPrefs(groupDefaults('gestures'));
           if (newTaskDate !== 'today') setNewTaskDate('today');
           setHapticsEnabled(true);
-          showToast('빠른 추가 · 제스처를 기본값으로 되돌렸습니다.');
+          endUndo();
         }} />
     </SettingsPage>
   );

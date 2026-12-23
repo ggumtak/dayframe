@@ -14,6 +14,7 @@ import { MAX_CONNECTIONS, useConnections, useCreateConnection, useRemoveConnecti
 import { useScreenContext } from '@/features/keyboard';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
 import type { McpConnection, NewMcpConnection } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -50,7 +51,7 @@ function formatMoment(iso: string, timeFormat: TimeFormat): string {
 async function copyAddress(url: string) {
   try {
     await Clipboard.setStringAsync(url);
-    showToast('연결 주소를 복사했습니다.');
+    showCopied('연결 주소를 복사했습니다.');
   } catch {
     showToast('복사에 실패했습니다. 주소를 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
   }
