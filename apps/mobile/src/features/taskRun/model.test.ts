@@ -32,6 +32,16 @@ test('a future repeat, removal or check-off cannot become the next step', () => 
   assert.equal(nextOpen(done, tasks), done);
 });
 
+test('a task added offline stays the next step once the server writes its time its own way', () => {
+  const synced = new Map(tasks);
+  synced.set('b', { ...row('b'), due_at: '2026-12-20T00:00:00+00:00' });
+  assert.equal(advance(run, synced).index, 1);
+  const at = (due_at: string | null) => advance(run, new Map(tasks).set('b', { ...row('b'), due_at } as ReturnType<typeof row>)).index;
+  assert.equal(at('2026-12-20T09:00:00+09:00'), 1);
+  assert.equal(at('2026-12-20T00:01:00+00:00'), 2);
+  assert.equal(at(null), 2);
+});
+
 test('restart retains only a matching session and never adopts another session on the same task', () => {
   const loaded = parseRun(JSON.stringify(run))!;
   assert.deepEqual(loaded, run);

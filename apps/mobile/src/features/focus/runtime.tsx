@@ -1282,9 +1282,13 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               targetRounds: finishedRest?.remainingRounds ?? null,
               totalRounds: finishedRest?.totalRounds ?? null,
             });
+            // A routine run or another session can refuse it, and has said why. A task made 체크만 during the break is
+            // refused without a word.
             if (!started) {
               showBreakPopup({ event: 'end', long: wasLong });
-              showToast(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
+              if (nextTarget?.kind === 'task' && liveKinds().checks.has(nextTarget.id)) {
+                showToast(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
+              }
               return;
             }
             showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작합니다' });

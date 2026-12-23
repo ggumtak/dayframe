@@ -914,8 +914,8 @@ export interface TaskIndex {
   roots: Task[];
 }
 
-export function useTaskIndex(): TaskIndex & { isLoading: boolean; isError: boolean; refetch: () => Promise<unknown> } {
-  const { data, isLoading, isError, refetch } = useTasks();
+export function useTaskIndex(): TaskIndex & { isLoading: boolean; isPending: boolean; isError: boolean; refetch: () => Promise<unknown> } {
+  const { data, isLoading, isPending, isError, refetch } = useTasks();
   const index = useMemo<TaskIndex>(() => {
     const tasks = data ?? [];
     const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -937,7 +937,7 @@ export function useTaskIndex(): TaskIndex & { isLoading: boolean; isError: boole
     children.forEach((list) => list.sort(byPosition));
     return { tasks, byId, children, roots };
   }, [data]);
-  return { ...index, isLoading, isError, refetch };
+  return { ...index, isLoading, isPending, isError, refetch };
 }
 
 /** Direct completed subtasks grouped by parent task ID, plus per-parent open/completed progress counters. */
