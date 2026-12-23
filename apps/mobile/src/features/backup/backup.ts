@@ -71,13 +71,14 @@ async function serverData(owner: string): Promise<BackupServerData> {
 async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
   // What is still being typed, or failed to save, would be missing from the file without a word.
-  await saveRecordEdits(owner);
+  const unsaved = await saveRecordEdits(owner);
   checkAccount(owner);
   // These two live under their owner's key.
   const scoped = [activeResolutionKey, feedbackDomain];
   const keys = (await recordDisk.getAllKeys()).filter(key => !scoped.includes(key) && isDeviceStoreKey(key));
   const pairs = await recordDisk.multiGet(keys, true);
   for (const key of scoped) pairs.push([key, await recordStorage.getItem(key)]);
+  pairs.push(...unsaved.filter(([key]) => scoped.includes(key) || isDeviceStoreKey(key)));
   const pair = await accessWorkoutPair(owner);
   const workouts = exportWorkouts(pair.workouts);
   const programs = exportPrograms(pair.programs);
@@ -89,7 +90,7 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const steps = exportSteps(await accessSteps(owner));
   const reading = exportReading(await accessReading(owner));
   checkAccount(owner);
-  return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
+  return { ...Object.fromEntries([...new Map(pairs)].filter((pair): pair is [string, string] => pair[1] !== null)),
     ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...steps };
 }
 

@@ -842,13 +842,17 @@ function savePending(r: Replica) {
   });
 }
 
-/** Puts what is still being typed, and anything a failed write left only in memory, on disk. Rejects if it can't. */
-export async function saveRecordEdits(owner: string) {
+/**
+ * Puts what is still being typed, and anything a failed write left only in memory, on disk. Returns the values the disk
+ * still refuses, so a backup holds them exactly when it is needed most.
+ */
+export async function saveRecordEdits(owner: string): Promise<[string, string | null][]> {
   const r = replica;
-  if (r?.id !== owner) return;
+  if (r?.id !== owner) return [];
   flushRecordEditors();
   await queued;
-  if (r.pendingDisk.size) await savePending(r);
+  if (r.pendingDisk.size) await savePending(r).catch(() => {});
+  return [...r.pendingDisk].map(key => [key, r.raw.get(key) ?? null]);
 }
 
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;

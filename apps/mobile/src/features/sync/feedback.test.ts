@@ -339,7 +339,7 @@ test('an imported text edited before the first sync wins, beside what the server
   for (const p of [a, b]) assert.deepEqual(await p.read(), { content: '파일의 글을 고침', otherTexts: ['서버의 글'] });
 });
 
-test('five copies is the ceiling and an import never pushes one out', async () => {
+test('unresolved conflicts and an import never push a text out', async () => {
   const host = server(), a = await phone(device('a')), b = await phone(device('b'));
   await a.type('시작');
   await settle(host, a, b);
@@ -347,12 +347,71 @@ test('five copies is the ceiling and an import never pushes one out', async () =
     await a.type('A ' + i);
     await b.type('B ' + i);
     await settle(host, a, b);
-    assert.ok((await a.read())!.otherTexts!.length <= 5);
   }
-  const full = (await a.read())!;
-  assert.deepEqual(full, { content: 'B 8', otherTexts: ['A 4', 'A 5', 'A 6', 'A 7', 'A 8'] });
   await restore(a, { [day]: { content: '파일' } });
-  assert.deepEqual(await a.read(), full);
   await settle(host, a, b);
-  assert.deepEqual(host.text, full);
+  for (const p of [a, b]) {
+    const { content, otherTexts } = (await p.read())!;
+    assert.equal(content, 'B 8');
+    assert.deepEqual([...otherTexts!].sort(), [...Array.from({ length: 9 }, (_, i) => 'A ' + i), '파일'].sort());
+  }
+  // Settled: nobody keeps trading the order of the copies.
+  const { revision } = host.rows.get(key)!;
+  await settle(host, a, b);
+  assert.equal(host.rows.get(key)!.revision, revision);
+});
+
+test('random two-device conflicts lose no text and settle on one version', async () => {
+  for (let seed = 0; seed < 40; seed++) {
+    const host = server(), phones = [await phone(device('fa')), await phone(device('fb'))];
+    let state = seed * 6101 + 7;
+    const roll = (n: number) => (state = (state * 48271) % 2147483647) % n;
+    // A text is replaced only by the same phone's next edit of it. Anything else must stay somewhere.
+    const alive = new Set<string>();
+    for (let step = 0; step < 24; step++) {
+      const p = phones[roll(2)], action = roll(6);
+      if (action < 3) {
+        const seen = (await p.read())?.content, text = 's' + seed + ' ' + step;
+        await p.type(text);
+        if (seen) alive.delete(seen);
+        alive.add(text);
+      } else if (action === 3) await p.sync(host, roll(2) ? 'lost' : 'unsent');
+      else if (action === 4) await p.restart();
+      else await p.sync(host);
+    }
+    await settle(host, ...phones);
+    const [one, two] = [(await phones[0].read())!, (await phones[1].read())!];
+    assert.deepEqual(one, two, 'seed ' + seed);
+    const kept = new Set([one.content, ...one.otherTexts ?? []]);
+    for (const text of alive) assert.ok(kept.has(text), 'seed ' + seed + ' lost ' + text);
+  }
+});
+
+test('a very long text and many copies sync whole, also past a 3.6.0 client', async () => {
+  const host = server(), name = device('big-old'), a = await phone(device('big')), b = await phone(device('big'));
+  // Longer than one 180,000 character part on disk.
+  const long = '길게 쓴 글 🌙 '.repeat(20_000), copies = Array.from({ length: 200 }, (_, i) => '사본 ' + i + ' ' + '글'.repeat(500));
+  await a.storage.recordStorage.setItem(feedbackDomain, JSON.stringify({ [day]: { content: long, otherTexts: copies } }));
+  await a.restart();
+  await settle(host, a, b);
+  const old: Storage = await import('./storage.ts?device=' + name + '&run=' + ++runs + '&released');
+  await old.bindRecords('a', null);
+  for (let i = 0; i < 4; i++) await old.exchangeRecords('a', host.exchange());
+  assert.equal(host.rows.get(key)!.revision, 1);
+  const updated = await phone(name, 'a', 'a');
+  await updated.sync(host);
+  for (const p of [b, updated]) assert.deepEqual(await p.read(), { content: long, otherTexts: copies });
+});
+
+test('what a full disk refuses is still handed to a backup', async () => {
+  const p = await phone(device('full'));
+  await p.type('저장된 글');
+  assert.deepEqual(await p.storage.saveRecordEdits('a'), []);
+  p.disk().fail = () => true;
+  await assert.rejects(p.type('메모리에만 있는 글'));
+  const left = new Map(await p.storage.saveRecordEdits('a'));
+  assert.deepEqual(JSON.parse(left.get(feedbackDomain)!), { [day]: { content: '메모리에만 있는 글' } });
+  p.disk().fail = undefined;
+  assert.deepEqual(await p.storage.saveRecordEdits('a'), []);
+  assert.deepEqual(await p.read(), { content: '메모리에만 있는 글' });
 });
