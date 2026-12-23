@@ -479,7 +479,7 @@ export default function Today() {
   const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
   // Selecting opens nothing by itself: the held row must stay under the finger. An open 지난 일 stays open then, so a
   // selected row can't fold out of sight.
-  const compactPast = condensed && !overdueOpen && pastCount > 0;
+  const compactPast = phone && (mainView === 'list' ? !overdueOpen && pastCount > 0 : overdue.length > 0);
   const togglePast = () => {
     if (!overdueOpen) {
       setExpandedPast(todayIso);
@@ -984,7 +984,8 @@ export default function Today() {
             </DaySwipe>
           )}
           <DayOverview
-            overdue={compactPast ? { count: pastCount, expand: togglePast } : undefined}
+            overdue={!compactPast ? undefined : mainView === 'list' ? { count: pastCount, onPress: togglePast }
+              : { count: overdue.length, onPress: () => openPlanning('overdue'), opensSheet: true }}
             onOverview={selecting || isLoading || unavailable ? undefined : () => { haptic.tap(); setOverview(true); }}
             view={mainView} views={views} onView={switchView} dayLabel={dayLabel} onChooseView={phone ? () => { haptic.tap(); setViewPickerOpen(true); } : undefined}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
