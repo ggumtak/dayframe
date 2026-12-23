@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { useBackup } from '@/features/backup/useBackup';
+import { relativeTime } from '@/features/diagnostics/log';
 import { requestLog } from '@/features/diagnostics/requestLog';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
@@ -22,7 +23,10 @@ export default function DataSettings() {
       <SettingsGroup title="백업과 복원" list
         note="파일을 가진 사람은 누구나 볼 수 있으니 안전한 곳에 보관하세요. 인터넷이 없으면 이 휴대폰 기록만 담겨요.">
         <LinkRow
-          icon="upload" label="백업 내보내기" detail={backup.busy === 'export' ? '저장 중' : undefined}
+          icon="upload" label="백업 내보내기"
+          detail={backup.busy === 'export' ? '저장 중' : backup.lastBackup === undefined ? undefined
+            : backup.lastBackup === null ? '이 기기 백업 기록 없음'
+              : '마지막 백업 · ' + relativeTime(backup.lastBackup, Math.max(about.now, backup.lastBackup))}
           disabled={!!backup.busy} onPress={backup.exportNow} />
         <Divider inset={48} />
         <LinkRow
