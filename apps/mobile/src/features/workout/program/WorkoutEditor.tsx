@@ -113,7 +113,7 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
           return finishRegular(next, d.id, update, end);
         });
       }
-      if (!live && d.start) await journal.clearHistory(d.id).catch(() => showToast(copy.failed));
+      if (!live && d.start) await journal.clearHistory(d.id).catch(() => showToast(copy.failed, { tone: 'error' }));
       close();
     }}
     close={async () => {
