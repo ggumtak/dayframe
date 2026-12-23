@@ -76,7 +76,7 @@ export const copy = {
   unreadHint: '아래 내용은 원문 그대로 남겼어요.',
   location: (b: number, w: number, d: number | undefined, row: number) =>
     [block(b), week(w), d && day(d), row + '행'].filter(Boolean).join(' · '),
-  readiness: '오늘 컨디션', readinessHint: '바꾼 항목만 기록해요. 흐린 숫자는 최근 값이에요.',
+  readiness: '오늘 컨디션', write: '기록하기', change: '수정하기', readinessHint: '바꾼 항목만 기록해요. 흐린 숫자는 최근 값이에요.',
   body: '체중', kilogram: 'kg', scores: '1~10점', reset: '비우기', down: '줄이기', up: '늘리기',
   maximum: '최고 무게 기록', maxTitle: '최고 무게 기록 · 1RM', maxHint: '오늘 측정한 종목만 입력해 주세요.', previous: '지난 기록',
   editMax: '1RM 수정',

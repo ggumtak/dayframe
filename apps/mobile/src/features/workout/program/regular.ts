@@ -1,13 +1,13 @@
 import { equalData } from '../../../../../../packages/shared/dayChanges.ts';
 import {
-  type ExerciseGroups, type ProgramDraft, ProgramError, type RoutineGroups, type SessionExtra,
+  type ExerciseGroups, type ProgramDraft, ProgramError, type Readiness, type RoutineGroups, type SessionExtra,
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import { archive, type Draft, type Entry, uid } from '../model.ts';
 import { archiveBlocks } from '../rounds.ts';
 import { sourceSlot } from '../alternatives.ts';
 import { finish, history, liveOf, routines, saveEntry, saveLive, type WorkoutBook } from '../state.ts';
 import { reconcile } from './live.ts';
-import { extraFor, groupsFor, logFromDraft, type ProgramBook, programDraft, saveGroups, saveProgramDraft, saveSession } from './state.ts';
+import { extraFor, groupsFor, logFromDraft, type ProgramBook, programDraft, saveGroups, saveProgramDraft, saveReadiness, saveSession } from './state.ts';
 
 export type WorkoutPair = { workouts: WorkoutBook; programs: ProgramBook };
 
@@ -36,6 +36,18 @@ export function saveRegularDraft(pair: WorkoutPair, value: ProgramDraft | null, 
     workouts: saveLive(pair.workouts, value?.draft ?? null, expectedId),
     programs: saveProgramDraft(pair.programs, value, before?.draft.id),
   };
+}
+
+// 오늘 컨디션 joins the workout as it is stored at that moment, so a set recorded meanwhile stays.
+export function rateProgram(book: ProgramBook, expectedId: string, value: Readiness, before?: Readiness): ProgramBook {
+  const running = programDraft(book);
+  if (!running?.program) throw new ProgramError('changed');
+  return saveProgramDraft(saveReadiness(book, value, before), { ...running, readinessId: value.id }, expectedId);
+}
+export function rateRegular(pair: WorkoutPair, expectedId: string, value: Readiness, before?: Readiness): WorkoutPair {
+  const running = regularDraft(pair);
+  if (!running) throw new ProgramError('changed');
+  return saveRegularDraft({ ...pair, programs: saveReadiness(pair.programs, value, before) }, { ...running, readinessId: value.id }, expectedId);
 }
 
 // A v1 app may have archived or discarded a draft. Only an explicit

@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
+import { View } from 'react-native';
 
+import { Card, Txt } from '@/components/ui';
 import { accessPrograms, accessWorkoutPair, accessWorkouts, workoutJournal } from '@/features/sync/storage';
 import { showToast } from '@/lib/toast';
-import { dayKey, indexKey, ProgramError, type SessionLog } from '../../../../../../packages/shared/workoutProgram';
+import { dayKey, indexKey, ProgramError, type Readiness, type SessionLog } from '../../../../../../packages/shared/workoutProgram';
 import type { Tips } from '../../../../../../packages/shared/workoutWriting';
+import { Link, styles } from '../Controls';
 import { Editor } from '../Editor';
 import { archive, type Draft, type Entry } from '../model';
 import {
@@ -11,9 +14,17 @@ import {
 } from '../state';
 import { copy } from './copy';
 import { historyEntry, historyIds, initialGroups, supportsGroups } from './live';
-import { finishRegular, rebindDefault, regularDraft, saveRegularDraft, saveRegularEntry } from './regular';
-import { extraFor, finishProgram, groupsFor, logFromDraft, programTemplate, saveProgramDraft, saveSession } from './state';
+import { ReadinessSheet } from './Measures';
+import { finishRegular, rateProgram, rateRegular, rebindDefault, regularDraft, saveRegularDraft, saveRegularEntry } from './regular';
+import { extraFor, finishProgram, groupsFor, logFromDraft, programDraft, programTemplate, readinessOf, saveProgramDraft, saveSession } from './state';
+import type { ProgramBook } from './replica';
 import type { usePrograms } from './usePrograms';
+
+/** 오늘 컨디션 can be written while the editor is open, so every save takes it from the stored workout. */
+const rated = (book: ProgramBook) => {
+  const readinessId = programDraft(book)?.readinessId;
+  return readinessId ? { readinessId } : {};
+};
 
 export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close }: {
   draft: Draft; live: boolean; owner: string; focused: boolean; logs: Entry[]; plans: Entry[]; tips: Tips;
@@ -42,6 +53,24 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
   const archiveOnly = live && !!origin && (!day || view.bad.has(indexKey) || !view.index.progress.some(p => p.id === origin.id));
   const guidance = archiveOnly ? copy.archiveOnly :
     day?.items.map(i => i.type === 'exercise' ? i.note : i.text).filter(Boolean).join('\n');
+  const running = session && details && view.current?.draft.id === draft.id ? view.current : undefined;
+  const reading = running?.readinessId ? readinessOf(view.readable, running.date).find(row => row.id === running.readinessId) : undefined;
+  const [rating, rate] = useState(false);
+  const [saving, save] = useState(false);
+  const saveRating = (value: Readiness) => {
+    save(true);
+    void (origin ? accessPrograms(owner, b => rateProgram(b, draft.id, value, reading))
+      : accessWorkoutPair(owner, pair => rateRegular(pair, draft.id, value, reading)))
+      .then(() => rate(false)).catch(() => showToast(copy.failed, { tone: 'error' })).finally(() => save(false));
+  };
+  const written = !!reading, offered = !!running;
+  const top = useMemo(() => !guidance && !offered ? undefined : <View style={styles.stack}>
+    {guidance ? <Card><Txt>{guidance}</Txt></Card> : null}
+    {offered && <View style={[styles.line, { paddingHorizontal: 12 }]}>
+      <Txt variant="smallStrong" tone="muted" style={styles.fill}>{copy.readiness}</Txt>
+      <Link text={written ? copy.change : copy.write} label={copy.readiness + ' ' + (written ? copy.change : copy.write)} run={() => rate(true)} />
+    </View>}
+  </View>, [guidance, offered, written]);
   const journal = useMemo(() => workoutJournal(owner, !!origin), [owner, origin]);
   const history = useMemo(() => origin ?
     view.logs.filter(log => log.program?.id === origin.id && log.id !== draft.id).slice(0, 100).map(historyEntry) :
@@ -56,13 +85,13 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
     void write.catch(() => showToast(copy.undoError, { tone: 'error' }));
   };
 
-  return <Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, guidance }}
+  return <><Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, top }}
     program={!!origin} max={view.max} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
     persist={async (d, preferred, exercises) => {
       if (origin && session) {
-        await accessPrograms(owner, b => saveProgramDraft(b, { ...session, draft: d, exercises }, d.id));
+        await accessPrograms(owner, b => saveProgramDraft(b, { ...session, ...rated(b), draft: d, exercises }, d.id));
         return;
       }
       let saved: DefaultUndo | undefined;
@@ -75,7 +104,7 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
         });
       } else {
         await accessWorkoutPair(owner, pair => {
-          const value = { version: 1 as const, date: opened.date, ...session, draft: d, exercises };
+          const value = { version: 1 as const, date: opened.date, ...session, ...rated(pair.programs), draft: d, exercises };
           if (!preferred) {
             const source = liveOf(pair.workouts)?.source ?? null;
             return saveRegularDraft(pair, { ...value, draft: { ...d, source } }, d.id);
@@ -94,7 +123,7 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
       if (origin) {
         await accessPrograms(owner, book => {
           if (session) {
-            const next = saveProgramDraft(book, { ...session, draft: d, exercises }, d.id);
+            const next = saveProgramDraft(book, { ...session, ...rated(book), draft: d, exercises }, d.id);
             return finishProgram(next, d.id, end, undefined, archiveOnly);
           }
           const old = opened.record;
@@ -109,7 +138,7 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
         await accessWorkoutPair(owner, pair => {
           if (!live) return saveRegularEntry(pair, d, exercises, opened.date, basis);
           const source = liveOf(pair.workouts)?.source ?? null;
-          const next = saveRegularDraft(pair, { version: 1, date: opened.date, ...session, draft: { ...d, source }, exercises }, d.id);
+          const next = saveRegularDraft(pair, { version: 1, date: opened.date, ...session, ...rated(pair.programs), draft: { ...d, source }, exercises }, d.id);
           return finishRegular(next, d.id, update, end);
         });
       }
@@ -123,5 +152,8 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
         else await change(b => saveLive(b, null, draft.id));
       } else if (draft.start) await journal.clearHistory(draft.id);
       close();
-    }} />;
+    }} />
+    {rating && <ReadinessSheet hints={view.hints} date={running?.date ?? date} before={reading} busy={saving}
+      close={() => rate(false)} save={saveRating} />}
+  </>;
 }

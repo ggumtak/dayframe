@@ -112,7 +112,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   title appears once. Tap it or the repeat icon to switch. The chevron folds the card. 비고, 팁 and 지난번
   share one muted area, one line each. Tap a line to expand it by up to 164 dp, then scroll to read more. 한 줄 메모 opens the
   system keyboard and stays available on folded live cards. ⋮ opens beside the button and includes 메모 기록
-  and 팁 편집. The routine editor also offers 팁 below 비고. Edit a session line in 운동 기록.
+  and 팁 편집. The routine editor also offers 팁 below 비고. Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
   최근 기록 shares the memo row on open cards. Expand it for up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
   and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.

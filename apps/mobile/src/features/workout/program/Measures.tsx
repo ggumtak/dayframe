@@ -42,10 +42,11 @@ const Stepper = memo(function Stepper({ field, value, hint, set }: {
   </View>;
 });
 
-export function ReadinessSheet({ hints, date, busy, close, start }: {
-  hints: Partial<Readiness>; date: string; busy: boolean; close: () => void; start: (value?: Readiness) => void;
+export function ReadinessSheet({ hints, date, before, busy, close, save }: {
+  hints: Partial<Readiness>; date: string; before?: Readiness; busy: boolean; close: () => void; save: (value: Readiness) => void;
 }) {
-  const [values, set] = useState<Partial<Readiness>>({});
+  const { id, date: day, ...known } = before ?? { id: uid(), date };
+  const [values, set] = useState<Partial<Readiness>>(known);
   const row = (key: ScoreField) => <Stepper key={key} field={key} hint={hints[key]} value={values[key]}
     set={n => set(old => {
       const next = { ...old, [key]: n };
@@ -61,9 +62,9 @@ export function ReadinessSheet({ hints, date, busy, close, start }: {
       {readinessFields.map(row)}
     </ScrollView>
     <View style={[styles.row, { gap: space.sm, marginTop: space.md }]}>
-      <Button style={styles.fill} kind="secondary" label={copy.skip} disabled={busy} onPress={() => start()} />
+      <Button style={styles.fill} kind="secondary" label={copy.cancel} disabled={busy} onPress={close} />
       <Button style={styles.fill} kind="secondary" label={copy.save} disabled={busy || !Object.keys(values).length}
-        onPress={() => start({ id: uid(), date, ...values })} />
+        onPress={() => save({ id, date: day, ...values })} />
     </View>
   </Sheet>;
 }

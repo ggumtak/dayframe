@@ -125,7 +125,7 @@ export default [
   first('selection', '/inbox', [{ drag: { text: '휴대폰 사진 백업', hold: 800, steps: 0, release: true } }]),
   first('workout', '/workout', [{ click: { label: '새 루틴' } }]),
   first('workout-order', '/workout', [click('루틴 순서 바꾸기')], routines),
-  at('back-workout-arrow', '/', [tab('습관'), tab('운동'), click('새벽별 A 시작'), click('건너뛰기'), { snap: 'open' }, click('뒤로'), expect('', 0, '/habits')], routines),
+  at('back-workout-arrow', '/', [tab('습관'), tab('운동'), click('새벽별 A 시작'), { snap: 'open' }, click('뒤로'), expect('', 0, '/habits')], routines),
   first('mistake-memo', mistakes, [click('이번 주 메모'), { fill: { label: '이번 주 메모', value: '가방은 전날 밤에 싸기' } }]),
   at('back-memo-saved', mistakes, [click('이번 주 메모'), { fill: { label: '이번 주 메모', value: '가방은 전날 밤에 싸기' }, noSettle: true },
     press, expect('', 0), holds('이번 주 메모', '가방은 전날 밤에 싸기'), killed, holds('이번 주 메모', '가방은 전날 밤에 싸기')]),

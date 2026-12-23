@@ -198,7 +198,7 @@ function Workout({ owner }: { owner: string }) {
       </Card>}
       {view.conflicts && <Txt tone="muted">{programCopy.conflicts}</Txt>}
       {hero && <ProgramHome current={hero} choose={() => programs.show({ days: hero })} skip={programs.skip}
-        begin={() => programs.show({ start: { program: hero } })} />}
+        begin={() => programs.begin(hero)} />}
       {!past && !hero && next && <Card style={styles.stack}>
         <View style={styles.wrap}>
           <Txt variant="section" tone="accent">다음 운동</Txt>

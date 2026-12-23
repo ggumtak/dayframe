@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Fragment, memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactElement, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -62,8 +62,10 @@ function exerciseNames(entries: Entry[]) {
 }
 
 export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close,
-  details, max, program, openWeeks, guidance }: {
-  details?: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean; guidance?: string;
+  details, max, program, openWeeks, top }: {
+  details?: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean;
+  /** Stays above the exercises of a running workout. */
+  top?: ReactElement;
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
   initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
   tips: Tips; persistTip: SaveTip; journal: WritingJournal;
@@ -623,7 +625,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           scroll.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}
-        ListHeaderComponent={live ? (guidance ? <Card><Txt>{guidance}</Txt></Card> : undefined) :
+        ListHeaderComponent={live ? top :
           <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={max} program={program}
