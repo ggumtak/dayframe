@@ -423,6 +423,9 @@ export function useTaskRowRenderers({
   return { renderRow, renderSubtasks, hold, selecting };
 }
 
+/** Rows a list mounts before 더 보기: hundreds at once stall the screen. Drag lists place every row, so they show all. */
+const ROWS_SHOWN = 50;
+
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
@@ -440,6 +443,17 @@ export const TaskRows = memo(function TaskRows({
   const restingBackground = useRowBackground();
   const rowBackground = onSurface ? colors.surface : restingBackground;
   const { reorder } = model;
+  const [limit, setLimit] = useState(ROWS_SHOWN);
+  // Selecting shows every row (전체 선택 must never act on hidden ones), and the keyboard cursor pulls its row in.
+  const cursorAt = focusedTaskId && tasks.length > limit ? tasks.findIndex((task) => task.id === focusedTaskId) : -1;
+  const shown = selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
+  const more = tasks.length > shown.length ? (
+    <Pressable
+      accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
+      style={({ pressed }) => [styles.more, { opacity: pressed ? 0.6 : 1 }]}>
+      <Text style={[type.metaStrong as TextStyle, { color: colors.accentText }]}>더 보기</Text>
+    </Pressable>
+  ) : null;
 
   const renderTask = (task: Task, isLastRow: boolean) => (
     <View key={task.id}>
@@ -460,23 +474,25 @@ export const TaskRows = memo(function TaskRows({
   if (staticLayout) {
     return (
       <View style={{ backgroundColor: rowBackground }}>
-        {tasks.map((task, index) => renderTask(task, index === tasks.length - 1))}
+        {shown.map((task, index) => renderTask(task, index === shown.length - 1))}
+        {more}
       </View>
     );
   }
   return (
     <LayoutAnimationConfig skipEntering skipExiting>
       <View>
-        {tasks.map((task, index) => (
+        {shown.map((task, index) => (
           <Animated.View
             key={task.id}
             layout={reduced ? undefined : ROW_LAYOUT}
             entering={reduced ? undefined : ROW_ENTERING}
             exiting={reduced ? undefined : ROW_EXITING}
             style={{ backgroundColor: rowBackground }}>
-            {renderTask(task, index === tasks.length - 1)}
+            {renderTask(task, index === shown.length - 1)}
           </Animated.View>
         ))}
+        {more}
       </View>
     </LayoutAnimationConfig>
   );
@@ -518,6 +534,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, paddingRight: space.lg,
     paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  more: { padding: space.lg, alignItems: 'center' },
   addSubRow: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, paddingRight: space.lg,
     minHeight: 38, paddingVertical: 5, borderBottomWidth: StyleSheet.hairlineWidth,

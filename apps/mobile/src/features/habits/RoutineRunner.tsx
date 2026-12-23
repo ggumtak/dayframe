@@ -1,5 +1,5 @@
 import { HabitSteps } from '@/features/habitSteps/HabitSteps';
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -70,6 +70,8 @@ interface BetweenHabitRest {
   fallbackMode: TimerMode | null;
   isLong?: boolean;
 }
+
+const wholeSeconds = (ms: number) => ms - (ms % 1000);
 
 const TIMER_PRESETS: readonly { label: string; mode: TimerMode }[] = [
   { label: '1분', mode: { kind: 'countdown', totalSeconds: 60 } },
@@ -246,7 +248,9 @@ function RoutineRunnerBody({
     });
   });
   const [timerRunning, setTimerRunning] = useState(false);
+  // Whole seconds while the timer runs, so the runner renders once a second. The ref keeps the rest for 재개.
   const [elapsedMs, setElapsedMs] = useState(0);
+  const exactElapsed = useRef(0);
 
   // Exclude habits already marked skipped or frozen today so progress and primary button labels stay accurate.
   const states = useMemo(() => orderedItems.flatMap((item) => {
@@ -691,7 +695,8 @@ function RoutineRunnerBody({
     if (current && !current.settled) completeCurrent();
   });
 
-  const readElapsed = useEffectEvent(() => elapsedMs);
+  const readElapsed = useEffectEvent(() => (
+    wholeSeconds(exactElapsed.current) === elapsedMs ? exactElapsed.current : elapsedMs));
   useEffect(() => {
     if (!timerRunning || !timerMode) return;
     const start = Date.now() - readElapsed();
@@ -702,7 +707,8 @@ function RoutineRunnerBody({
         clearInterval(timer);
         onPhaseElapsed(timerMode);
       } else {
-        setElapsedMs(elapsed);
+        exactElapsed.current = elapsed;
+        setElapsedMs(wholeSeconds(elapsed));
       }
     };
     const timer = setInterval(tick, 250);
