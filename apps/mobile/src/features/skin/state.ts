@@ -54,6 +54,20 @@ export function toggle(book: SkinBook, date: string, step?: string) {
   return put(book, checksKey(date), readChecks({ ...day, checked }));
 }
 
+/**
+ * The one check box over a whole 아침 or 저녁 list. With a step open it ticks the open ones and remembers which it
+ * ticked; with all of them ticked it takes those back, so a step ticked by hand before stays ticked. With nothing
+ * remembered (another day, the app was closed) it clears the list shown.
+ */
+export function toggleAll(book: SkinBook, date: string, steps: string[], ticked: readonly string[] = []): { book: SkinBook; ticked: string[] } {
+  const day = checksOf(book, date);
+  const open = [...new Set(steps)].filter(id => !day.checked.includes(id));
+  const own = ticked.filter(id => steps.includes(id) && !open.includes(id));
+  const back = own.length ? own : steps;
+  const checked = open.length ? day.checked.concat(open) : day.checked.filter(id => !back.includes(id));
+  return { book: put(book, checksKey(date), readChecks({ ...day, checked })), ticked: open.length ? own.concat(open) : [] };
+}
+
 function merge(local: Page, remote: Page, base?: Page): Page {
   if ('document' in local && 'document' in remote) {
     // A copy-only change should not defeat a real edit. Keep concurrent edits

@@ -10,7 +10,7 @@ import { decodeBackup, encodeBackup } from '../backup/streamFormat.ts';
 import { logicalToday } from '../../lib/dayMath.ts';
 
 import {
-  checksKey, checksOf, exportSkin, fileOf, mark, parseRoutine, plan, readFile, save, skinDay, skinKey, toggle,
+  checksKey, checksOf, exportSkin, fileOf, mark, parseRoutine, plan, readFile, save, skinDay, skinKey, toggle, toggleAll,
 } from './state.ts';
 
 const input = {
@@ -62,6 +62,28 @@ test('skin · stable IDs preserve checks over edits, exercise precedes morning o
   assert.throws(() => parseRoutine(input));
   assert.throws(() => parseRoutine({ ...doc, week: input.week }));
   assert.throws(() => readFile({ ...fileOf(book), previous: { ...doc, future: true } }));
+});
+
+test('skin · one box ticks a whole list and takes back only what it ticked', () => {
+  const morning = plan(doc, 0, 0, true).steps.map(step => mark(0, step));
+  const evening = mark(1, plan(doc, 0, 1, false).steps[0]);
+  const start = toggle(toggle(toggle(save(new Map(), undefined, doc), day), day, morning[1]), day, evening);
+  const all = toggleAll(start, day, morning);
+  assert.deepEqual(new Set(checksOf(all.book, day).checked), new Set([...morning, evening]));
+  assert.equal(checksOf(all.book, day).exercise, true);
+  assert.deepEqual(all.ticked, morning.filter(id => id !== morning[1]));
+  assert.deepEqual(checksOf(start, day).checked, [morning[1], evening]);
+  // The same box again: the step ticked by hand, the other half and 운동 stay as they were.
+  const undone = toggleAll(all.book, day, morning, all.ticked);
+  assert.deepEqual(checksOf(undone.book, day), checksOf(start, day));
+  assert.deepEqual(undone.ticked, []);
+  // One taken off by hand in between, then the box twice.
+  const again = toggleAll(toggle(all.book, day, morning[0]), day, morning, all.ticked);
+  assert.deepEqual(checksOf(toggleAll(again.book, day, morning, again.ticked).book, day).checked, [morning[1], evening]);
+  // Nothing remembered: a full list is cleared, and only that list.
+  assert.deepEqual(checksOf(toggleAll(all.book, day, morning).book, day).checked, [evening]);
+  // A remembered step that is no longer in the list is left alone.
+  assert.deepEqual(checksOf(toggleAll(all.book, day, morning.slice(1), all.ticked).book, day).checked.includes(morning[0]), true);
 });
 
 test('skin · rectangular tables accept two through six columns including a ten-row, five-column table', () => {
