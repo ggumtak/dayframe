@@ -201,6 +201,24 @@ test('emptying a note puts what another device wrote meanwhile in the trash as w
   }
 });
 
+test('a short text from another device goes to the trash too, beside the longer one it replaced', async () => {
+  const note = newNote(id(1), uuid(), start, { title: '제목', text: '이 기기에서 길게 쓴 글' });
+  const store = memoryStore(note);
+  const writer = new NoteWriter(store, note.id, note);
+  let last = note;
+  for (const text of ['짧은 글', '더']) {
+    last = editNote(last, uuid(), Date.now(), { text });
+    store.book = saveNote(store.book, notePage(store.book, note.id), last);
+    writer.receive(last);
+  }
+  writer.change({ title: '', text: '' });
+  await writer.close();
+  const page = notePage(store.book, note.id)!;
+  assert.ok(page.removed.value !== null && !page.purged);
+  const all = [page.text.value, ...page.copies.map(c => c.text)];
+  for (const text of ['이 기기에서 길게 쓴 글', '짧은 글', '더']) assert.ok(all.includes(text), text);
+});
+
 test('reading a note writes nothing, so leaving it has nothing to send', async () => {
   const note = newNote(id(1), uuid(), start, { text: '본문' });
   const writer = new NoteWriter(memoryStore(note), note.id, note);
