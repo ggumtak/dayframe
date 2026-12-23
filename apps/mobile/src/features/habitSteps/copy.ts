@@ -26,6 +26,8 @@ export const stepCopy = {
   empty: '하위 목록이 없어요.',
   deleted: '항목을 삭제했어요.',
   undo: '실행 취소',
+  unrecorded: '습관 체크가 남았어요.',
+  record: '체크하기',
   next: '다음 항목 보기',
   included: '습관 하위 목록 포함',
   detached: '하위 목록과 체크 기록은 따로 보관해요.',

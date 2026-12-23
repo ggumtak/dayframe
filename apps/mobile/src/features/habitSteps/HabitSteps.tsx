@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, View } from 'react-native';
 
@@ -6,6 +7,9 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { useSortableRow } from '@/components/SortableList';
 import { Button, Divider, Icon, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
+import { habitHistory, requireHabitDay, useHabitActions, useHabitLogs } from '@/data/habits';
+import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from '@/features/habits/checkIn';
+import { showHabitUndoToast } from '@/features/habits/undo';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { accessSteps, onRecordChange, retrySteps, stepProtection, stepSnapshot } from '@/features/sync/storage';
@@ -15,7 +19,7 @@ import type { Habit } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
-import { catalogKey, checksKey, projectSteps, type Step, type StepAction, stepTitle } from '../../../../../packages/shared/habitSteps';
+import { catalogKey, checksKey, projectSteps, shouldCheckIn, type Step, type StepAction, stepTitle } from '../../../../../packages/shared/habitSteps';
 import { commitStep, stepToday, tapStep, undoDelete } from './actions';
 import { stepCopy as c } from './copy';
 import { checkboxIntent, currentPage, stepPrefix, type Tap } from './state';
@@ -127,6 +131,35 @@ export function StepDraft({ habit, date, original, close, current }: {
   </View>;
 }
 
+/**
+ * Every item is done but the habit is not, as after a last tick made offline. Says so and offers the habit's own
+ * check. Nothing is written until it is tapped.
+ */
+function StepsUnrecorded({ habit, date }: { habit: Habit; date: string }) {
+  const { data } = useHabitLogs(habit.id, false);
+  const { setLog } = useHabitActions();
+  const { pressBlocked } = useSortableRow();
+  const logs = data && habitHistory(habit.id, date);
+  if (!logs || !shouldCheckIn(true, habit, logs.find(log => log.log_date === date))) return null;
+  const press = () => {
+    if (pressBlocked()) return;
+    const day = requireHabitDay(habit, date);
+    // A second tap can land before the first one is drawn. It must not undo it.
+    if (!day || day.todayLog) return;
+    const { status, count, reaches } = nextCheckIn(habit, day.todayCount, day.progress);
+    if (reaches) haptic.success();
+    else haptic.light();
+    setLog({ habitId: habit.id, date, status, count });
+    showHabitUndoToast(checkInMessage(habit, day.progress, count, habitDateLabel(date, stepToday(habit))),
+      () => { setLog({ habitId: habit.id, date, status: null, count: 0 }); }, reaches);
+  };
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${c.unrecorded} ${checkInLabel(habit, false)}`}
+    onPress={press} style={styles.line}>
+    <Txt variant="small" tone="muted" style={{ flexShrink: 1 }}>{c.unrecorded}</Txt>
+    <Txt variant="smallStrong" tone="accent">{c.record}</Txt>
+  </Pressable>;
+}
+
 function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, indented, steps, owner, header, dated }: Props & {
   steps: Step[]; owner: string;
 }) {
@@ -135,6 +168,8 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
   const attempts = useRef(new Map<string, Tap>());
   const [open, expand] = useState(false);
   const [menu, setMenu] = useState('');
+  // An online last tick sends its own check-in (tapStep). Do not call it missing while that is on its way.
+  const [sent, setSent] = useState(false);
   const applying = useRef(false);
   const [draft, edit] = useState<{ step?: Step } | null>(null);
   const [confirm, remove] = useState<{ step: Step; rows: Step[] } | null>(null);
@@ -149,6 +184,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
     const prior = attempts.current.get(row.id);
     const tap = checkboxIntent(prior, row, dated ? date : stepToday(habit), uuid);
     attempts.current.set(row.id, tap);
+    setSent(tap.checked && onlineManager.isOnline() && steps.every(s => s.checked || s.id === row.id));
     try {
       const result = await tapStep(owner, habit, tap, prior === tap);
       if (attempts.current.get(row.id) === tap) attempts.current.delete(row.id);
@@ -210,6 +246,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
         </View> : null}
       </View>;
     })}
+    {!disabled && !checksOnly && !sent && steps.length && !pending.length ? <StepsUnrecorded habit={habit} date={date} /> : null}
     {editable && draft ? <StepDraft habit={habit} date={date} original={draft.step} current={steps.find(s => s.id === draft.step?.id)} close={() => edit(null)} />
       : editable && (expanded || !header) ? <Pressable accessibilityRole="button" onPress={() => start()} style={styles.line}>
         <Txt variant="small" tone="accent">{c.add}</Txt>

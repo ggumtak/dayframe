@@ -131,6 +131,19 @@ const restore = shot('delete-undo', '/habit/' + ids.detailHabit, [
     for (let i = 0; i < 20 && await labels() !== expected; i++) await page.waitForTimeout(100);
     if (await labels() !== expected) throw Error('Not restored in place: ' + await labels());
   } }], 3);
+// Offline, the last tick must only offer the habit's own check, and a tap on it must check the habit.
+const offline = shot('offline-last', '/habits', [{ measure: async page => {
+  const check = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true }).first();
+  await check.waitFor({ timeout: 5000 });
+  await page.context().setOffline(true);
+  await page.waitForTimeout(300);
+  await check.click();
+  await page.getByText('습관 체크가 남았어요.').first().waitFor({ timeout: 3000 });
+  if ((await page.evaluate(() => window.stepLogs)).length) throw Error('Offline tick wrote the habit');
+} }, { snap: 'left' }, { click: { text: '체크하기' } }, { expectText: '실행 취소' }, { rejectText: '습관 체크가 남았어요.' },
+  { measure: async page => { await page.getByLabel(name + ' 기록 취소', { exact: true }).first().waitFor({ timeout: 3000 }); } }], 2);
+offline.prepare = auto.prepare;
+offline.initScript += watchStepLogs;
 const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async page => {
   const check = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true });
   if (!await check.isDisabled()) throw Error('Archived step is writable');
@@ -139,7 +152,7 @@ archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); 
 export default [
   grouped, archived, chain, runner,
   restore,
-  auto, undo, draft,
+  auto, undo, draft, offline,
   shot('adjust-row', '/habit/' + ids.detailHabit, [center('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { snap: 'row' },
     tap('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { expectText: '건너뛰기' }], 3),
   shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 항목 추가해 줘' } },
