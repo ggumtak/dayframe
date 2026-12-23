@@ -277,7 +277,7 @@ export function EisenhowerView({
 function AddButton({ meta, color, onAdd }: { meta: QuadrantMeta; color: string; onAdd: (meta: QuadrantMeta) => void }) {
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={meta.title + '에 할 일 추가'} hitSlop={10}
+      accessibilityRole="button" accessibilityLabel={meta.title.replace(/에$/, '') + '에 할 일 추가'} hitSlop={10}
       onPress={() => onAdd(meta)}
       style={({ pressed }) => [styles.addBtn, { opacity: pressed ? 0.6 : 1 }]}>
       <Icon name="plus" size={17} color={color} />

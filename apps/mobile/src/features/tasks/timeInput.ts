@@ -54,6 +54,17 @@ export function parseTimeInput(text: string): number | null {
   return hour * 60 + minute;
 }
 
+/**
+ * A time typed over one already chosen. In 12-hour mode a bare "3:30" keeps the 오후 of the time on screen, as quick add
+ * reads it. A leading zero, an hour above 11, a named time or a typed 오전/오후 says for itself which half it means.
+ */
+export function parseTypedTime(text: string, chosen: number | null, timeFormat: TimeFormat): number | null {
+  const typed = parseTimeInput(text);
+  const bare = /^[1-9]/.test(text.trim()) && !SUFFIX_PERIOD.test(text.trim());
+  return typed !== null && bare && typed < 12 * 60 && timeFormat === '12h' && chosen !== null && chosen >= 12 * 60
+    ? typed + 12 * 60 : typed;
+}
+
 /** Formats minutes after midnight for the time entry field ("HH:MM" by default, or "오전/오후 H:MM" in 12h mode). */
 export function timeInputText(minutes: number, timeFormat: TimeFormat = '24h'): string {
   const safe = ((Math.round(minutes) % 1440) + 1440) % 1440;
