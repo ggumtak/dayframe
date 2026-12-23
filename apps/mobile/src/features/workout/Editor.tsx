@@ -40,6 +40,9 @@ import { GroupHeader, QuickRpe, SetDetails } from './program/SetControls';
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
 export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
+/** One recorded exercise on a line, written like 최근 기록: 42.5×8 · 42.5×7. A skipped set is a dash. */
+const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
+  s.done ? (s.kg || copy.bodyOnly) + '×' + (s.reps || '–') + unit(s) : '–').join(' · ');
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
 function exerciseNames(entries: Entry[]) {
   const names = new Set<string>();
@@ -750,7 +753,8 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
   const select = () => actions.current.pick(picker);
   const toggle = () => actions.current.toggle(ex.id, anchor.current);
   const work = info?.groups.some(g => g.kind === 'warmup') ? ex.sets.filter(s => groupOf(info, s.id)?.kind !== 'warmup') : ex.sets;
-  const count = live ? work.filter(s => s.done).length + '/' + work.length + ' 완료' : work.length + ' 세트';
+  const count = live ? work.filter(s => s.done).length + '/' + work.length + ' 완료' : past && !open
+    ? performance(ex.sets, s => timed(groupOf(info, s.id)) ? copy.seconds : '') : work.length + ' 세트';
   const duration = info?.groups.some(g => timed(g));
   const showGroups = program || (info && (info.groups.length > 1 || info.groups[0]?.kind !== 'work'));
   const title = <Txt key={String(large)} variant={large ? 'bodyStrong' : 'heading'} numberOfLines={open ? 3 : large ? 2 : 1}>{ex.name}</Txt>;
@@ -758,7 +762,8 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
     {j > 0 && <Divider />}
     <View style={[styles.row, { gap: 0, paddingTop: 2 }, large && { flexWrap: 'wrap' }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={live ? ex.name + ' 운동 교체' : ex.name}
-        accessibilityState={live ? undefined : { expanded: open }} onPress={live ? select : toggle}
+        accessibilityState={live ? undefined : { expanded: open }} accessibilityValue={past && !open ? { text: count } : undefined}
+        onPress={live ? select : toggle}
         style={[large ? { width: '100%' } : styles.fill, { minHeight: 48, paddingLeft: 4, justifyContent: 'center' }]}>
         {title}
         {!large && !open && <Txt tone="muted" tabular variant="small">{count}</Txt>}
