@@ -79,3 +79,40 @@ test("a delayed receipt cannot use a forward wall jump to advance daily recurren
     assert.deepEqual(result.data, { result: "review" });
   }
 });
+
+test("clock rounding or a small correction still credits a finished session, never an unfinished one", async () => {
+  const start = new Date(Date.now() - 3 * 86400000).toISOString();
+  const end = Date.parse(start) + 600000;
+  const at = (offset: number) => new Date(end + offset).toISOString();
+  const day = { date: start.slice(0, 10) };
+  const task = { kind: "task", id, due_at: start, updated_at: start, occurrence_at: null, recurrence_rule: null,
+    recurrence_mode: "schedule", recurrence_anchor_at: null, timezone: "UTC", includeOverdue: false } as const;
+  const habit = { kind: "habit", id, observed: null, desired: 1 } as const;
+  let writes: Record<string, unknown>[] = [];
+  const run = async (target: Settlement["target"], overrides: Partial<Settlement>, began = start) => {
+    writes = [];
+    return (await dispatch(target, (table, _, __, data) => {
+      if (table === "task_completions" || table === "dayframe_account_records") return [];
+      if (table === "tasks") return [{ ...task, completed_at: null, all_day: false, recurrence_local_time: null }];
+      if (table === "habits") return [{ id, start_date: "2025-01-01", timezone: "UTC", cadence: "daily", target_count: 5 }];
+      writes.push(data as Record<string, unknown>);
+      return "applied";
+    }, { ...day, ...overrides }, began)).data;
+  };
+  for (const target of [habit, task]) {
+    for (const offset of [-1, -59000, 0, 1]) {
+      assert.deepEqual(await run(target, { finished: at(offset) }), { result: "applied" }, target.kind + offset);
+      assert.equal(writes.length, 1);
+      // Never recorded as done before the session itself ended.
+      if (target === task) assert.equal(Date.parse(String(writes[0].p_completed_at)), end + Math.max(0, offset));
+    }
+    // Beyond the tolerance, or with a monotonic interval shorter than the claimed minutes, it did not finish.
+    assert.deepEqual(await run(target, { finished: at(-60001) }), { result: "review" });
+    assert.deepEqual(await run(target, { finished: at(-1), elapsed: 599999 }), { result: "review" });
+    assert.deepEqual(writes, []);
+    // An end still in the future cannot be excused by an earlier finish time.
+    const now = Date.now(), early = new Date(now - 520000).toISOString();
+    assert.deepEqual(await run(target, { finished: new Date(now + 21000).toISOString(), date: early.slice(0, 10) }, early), { result: "review" });
+    assert.deepEqual(writes, []);
+  }
+});

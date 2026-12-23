@@ -35,19 +35,23 @@ async function apply(db: Supabase, owner: string, input: Settlement): Promise<Re
   }
   const start = Temporal.Instant.from(focus.started_at).toZonedDateTimeISO(zone);
   const day = start.toPlainDate().subtract({ days: start.hour < hour ? 1 : 0 });
-  const net = Date.parse(focus.ended_at) - start.epochMilliseconds;
-  const done = Temporal.Instant.from(finished);
+  const ended = Date.parse(focus.ended_at);
+  const net = ended - start.epochMilliseconds;
+  const reported = Date.parse(finished);
+  // The phone's two clocks round separately, and network time may step back during a session. Within 60 seconds
+  // the saved session is right. Take the later end, so an end still in the future is refused as before.
+  const done = Temporal.Instant.fromEpochMilliseconds(Math.max(reported, ended));
   const age = Date.now() - done.epochMilliseconds;
   if (day.toString() !== date || net < 60000 || net > focus.planned_seconds * 1000 || focus.planned_seconds > 10800 ||
-    done.epochMilliseconds < Date.parse(focus.ended_at) || age < -60000) return "review";
+    reported < ended - 60000 || age < -60000 || (input.elapsed != null && input.elapsed < net)) return "review";
 
   const filter = { user_id, id: "eq." + t.id };
   if (t.kind === "task") {
     const [previous] = await db.rest<{ task_id: string; result: TaskCompletion }[]>("task_completions",
       { user_id, request_id: "eq." + session, select: "task_id,result" });
     if (previous) return previous.task_id === t.id && equal(previous.result.occurrence_due_at, t.due_at) ? "applied" : "review";
-    if (age > 30 * 86400000 || input.elapsed == null || input.elapsed < net ||
-      Math.abs(done.epochMilliseconds - start.epochMilliseconds - input.elapsed) > 60000) return "review";
+    if (age > 30 * 86400000 || input.elapsed == null ||
+      Math.abs(reported - start.epochMilliseconds - input.elapsed) > 60000) return "review";
     const [task] = await db.rest<Task[]>("tasks", filter);
     if (!task || task.completed_at || !equal(task.updated_at, t.updated_at) || !equal(task.occurrence_at, t.occurrence_at)
       || !equal(task.due_at, t.due_at) || task.timezone !== t.timezone || task.recurrence_rule !== t.recurrence_rule
@@ -60,7 +64,7 @@ async function apply(db: Supabase, owner: string, input: Settlement): Promise<Re
       ? nextOccurrence(task.recurrence_rule, task.timezone, task.recurrence_anchor_at, after,
         task.all_day, task.recurrence_local_time, task.recurrence_mode) : null;
     await db.rest("rpc/complete_task", {}, "POST", { p_task: t.id, p_request: session, p_revision: t.updated_at,
-      p_next_due: next, p_completed_at: finished });
+      p_next_due: next, p_completed_at: done.toString() });
     return "applied";
   }
 
