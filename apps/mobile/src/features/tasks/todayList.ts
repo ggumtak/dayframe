@@ -366,7 +366,7 @@ export function shownTasks({ past, pastOpen, groups, foldedGroups, selecting, mi
 /** Only tasks in the visible time bucket may be moved by the scoped action.
  * Counts deliberately exclude habit rows, completions and projected repeats. */
 export function tomorrowChoices(all: readonly Task[], visible: readonly Task[], label?: string) {
-  if (!label) return [{ label: '남은 일 내일로', tasks: all }];
+  if (!label) return [{ label: `남은 일 ${all.length}개 내일로`, tasks: all }];
   return [
     { label: visible.length ? `${label} ${visible.length}개만 내일로` : `${label}에 남은 할 일 없음`, tasks: visible },
     { label: `하루 전체 ${all.length}개 내일로`, tasks: all },

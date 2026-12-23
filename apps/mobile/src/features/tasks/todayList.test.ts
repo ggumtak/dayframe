@@ -21,7 +21,7 @@ test('defer offers exactly the displayed task IDs or the whole day including pas
     { label: '저녁 1개만 내일로', tasks: visible }, { label: '하루 전체 3개 내일로', tasks: all },
   ]);
   assert.equal(tomorrowChoices(all, [], '오후')[0].tasks.length, 0);
-  assert.deepEqual(tomorrowChoices(all, []), [{ label: '남은 일 내일로', tasks: all }]);
+  assert.deepEqual(tomorrowChoices(all, []), [{ label: '남은 일 3개 내일로', tasks: all }]);
 });
 
 test('selecting everything leaves folded 지난 일 rows alone, and takes them once they are open', () => {
