@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { ScrollView, type ScrollViewInstance, type ScrollViewProps, StyleSheet, View, type ViewInstance } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
 import { radius, space, useMotion, useTheme } from '@/theme';
 
@@ -53,7 +53,9 @@ function FoundSpot({ found, group, children }: { found: SpotTarget['found']; gro
   const row = useRef<ViewInstance>(null);
   const shown = useSharedValue(1);
   useEffect(() => {
-    shown.value = withDelay(SHOWN_MS, withTiming(0, { duration: reduced ? 0 : 600 }));
+    // Never skipped: with the phone's animations off it still has to be seen, and then simply goes.
+    const never = { reduceMotion: ReduceMotion.Never };
+    shown.value = withDelay(SHOWN_MS, withTiming(0, { duration: reduced ? 0 : 600, ...never }), never.reduceMotion);
   }, [shown, reduced]);
   const fade = useAnimatedStyle(() => ({ opacity: shown.value }));
   const mark = (
