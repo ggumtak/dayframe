@@ -131,7 +131,7 @@ function MorningPlan() {
           <Button label={copy.planningRetry} onPress={retry} />
         </> : !settings ? <Txt>{copy.planningLoad}</Txt> : !settings.enabled && !habit ? <>
           <Txt>{copy.planningOff}</Txt>
-          <Button label={copy.planningSettingsTitle} onPress={openSettings} />
+          <Button label={copy.planningGoSettings} onPress={openSettings} />
         </> : <>
           {habit && morning.name ? <Txt variant="bodyStrong">{morning.name}</Txt> : null}
           {waiting ? <>
