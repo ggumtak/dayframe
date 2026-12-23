@@ -42,6 +42,7 @@ import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from 
 
 const RECENT_KEY = 'dayframe-recent-searches-v1';
 const MAX_RECENT = 10;
+const NO_TASKS: Task[] = [];
 const taskId = (task: Task) => task.id;
 const formatSearchToken = (prefix: string, name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
 const savedFilterIcon = (icon: string): IconName => (icon.trim() ? (icon.trim() as IconName) : 'filter');
@@ -352,14 +353,16 @@ export default function Search() {
     return map;
   }, [results, query, searchCtx]);
 
-  const completedResults = useMemo(() => {
-    if (!includeCompleted || !active) return [];
+  // Without 완료 포함, finished tasks are looked through only when no open one matches, to say that they do.
+  const completedMatches = useMemo(() => {
+    if (!active || (!includeCompleted && results.length)) return [];
     const pool = quickFilters.size > 0 ? applyQuickFilters(completedAll ?? [], quickFilters, filterCtx) : (completedAll ?? []);
     if (query.trim()) return searchTasks(pool, query, searchCtx).slice(0, 30);
     return [...pool]
       .sort((a, b) => Date.parse(b.completed_at ?? '') - Date.parse(a.completed_at ?? ''))
       .slice(0, 30);
-  }, [includeCompleted, active, quickFilters, completedAll, filterCtx, query, searchCtx]);
+  }, [includeCompleted, active, results.length, quickFilters, completedAll, filterCtx, query, searchCtx]);
+  const completedResults = includeCompleted ? completedMatches : NO_TASKS;
   const completedEntries = useMemo<CompletedEntry[]>(() => completedResults.flatMap((task) => (task.completed_at ? [{
     key: completedEntryKey(task.id, task.completed_at), task, completedAt: task.completed_at, isRecurring: false,
   }] : [])), [completedResults]);
@@ -935,7 +938,7 @@ export default function Search() {
               action={filterList.length > 0 && !query.trim() && includeCompleted ? (
                 <Button label="필터 해제" kind="secondary" onPress={() => setQuickFilters(new Set())} />
               ) : !includeCompleted ? (
-                <Button label="완료 포함" kind="secondary" onPress={() => setIncludeCompleted(true)} />
+                <Button label={completedMatches.length ? `완료 포함 ${completedMatches.length}` : '완료 포함'} kind="secondary" onPress={() => setIncludeCompleted(true)} />
               ) : undefined} />
           )}
         </ScrollView>
