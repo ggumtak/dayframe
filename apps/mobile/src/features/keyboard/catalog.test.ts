@@ -92,3 +92,8 @@ test('help lists Tab as the tab switch only, and Ctrl+N apart from quick add', (
   assert.deepEqual(listed('Ctrl+N'), ['global: 새로 추가하기', 'habits: 새 습관 만들기']);
   assert.deepEqual(listed('Q'), ['global: 빠른 할 일 추가']);
 });
+
+test('every tab with views lists a view key that works with single-key shortcuts off', () => {
+  const tabs = SHORTCUT_SECTIONS.filter(section => section.items.some(item => item.keys.includes('Ctrl+[')));
+  assert.deepEqual(tabs.map(section => section.id), ['today', 'upcoming', 'habits', 'skin', 'focus', 'diary']);
+});

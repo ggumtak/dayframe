@@ -32,7 +32,7 @@ import { habitDayStatus, habitsCheckableOn, showsToday } from '@/features/habits
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
-  useAddShortcut, useScreenContext, useScreenFocused, useTaskShortcuts,
+  useAddShortcut, useScreenContext, useScreenFocused, useTaskShortcuts, viewStep,
 } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { TodayResolution } from '@/features/insights/TodayResolution';
@@ -645,7 +645,7 @@ export default function Today() {
       return true;
     }
 
-    const step = matchesCombo(event, ']') ? 1 : matchesCombo(event, '[') ? -1 : 0;
+    const step = viewStep(event);
     if (step !== 0) {
       if (!event.repeat) {
         const currentIndex = Math.max(0, views.indexOf(mainView));

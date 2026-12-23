@@ -67,7 +67,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '할 일 화면',
     context: 'today',
     items: [
-      { keys: ['[', ']'], label: '보기 전환', detail: '목록·타임라인·매트릭스' },
+      { keys: ['[', ']', 'Ctrl+[', 'Ctrl+]'], label: '보기 전환', detail: '목록·타임라인·매트릭스' },
       { keys: ['←', '→'], label: '날짜 이동' },
       { keys: ['T'], label: '오늘로 돌아가기' },
       { keys: ['P'], label: '오늘 정리' },
@@ -93,7 +93,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '예정 화면',
     context: 'upcoming',
     items: [
-      { keys: ['Shift+[', 'Shift+]'], label: '보기 전환', detail: '주·월·연' },
+      { keys: ['Shift+[', 'Shift+]', 'Ctrl+[', 'Ctrl+]'], label: '보기 전환', detail: '주·월·연' },
       { keys: ['←', '→'], label: '날짜 이동' },
       { keys: ['[', ']'], label: '주·월·연 이동' },
       { keys: ['T'], label: '오늘로 돌아가기' },
@@ -124,7 +124,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     context: 'focus',
     items: [
       { keys: ['Space', 'Enter'], label: '시작·일시정지·이어하기' },
-      { keys: ['[', ']'], label: '모드 전환' },
+      { keys: ['[', ']', 'Ctrl+[', 'Ctrl+]'], label: '모드 전환' },
       { keys: ['+', '-'], label: '시간 ±5분', detail: '실행 중 +는 5분 연장' },
       { keys: ['X'], label: '바로 완료' },
       { keys: ['P'], label: '할 일·습관 연결' },
@@ -136,7 +136,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '기록 화면',
     context: 'diary',
     items: [
-      { keys: ['[', ']'], label: '보기 전환', detail: SECTION_LABELS },
+      { keys: ['[', ']', 'Ctrl+[', 'Ctrl+]'], label: '보기 전환', detail: SECTION_LABELS },
       { keys: ['D'], label: '날짜 선택' },
       { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
       { keys: ['Ctrl+1'], label: '관찰일기에 화살표 넣기' },
