@@ -54,6 +54,7 @@ export const s = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   between: { flexDirection: 'row', gap: space.sm, alignItems: 'center', justifyContent: 'space-between' },
   sheet: { gap: space.md, paddingBottom: space.sm },
+  actions: { flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1, columnGap: space.md },
   compact: { paddingVertical: space.xs },
   line: { minHeight: 48, paddingVertical: space.sm },
 });

@@ -125,8 +125,8 @@ function Dashboard({ view, show }: { view: ReadingView; show: Open }) {
       <Button kind={summary && summary.status !== 'complete' ? 'primary' : 'secondary'}
         label={c.addBook} icon="plus" onPress={add} />
     </Card> : <Card style={s.group}>
-      <Heading title={c.queue} action={<View style={s.row}>
-        {active.length > 1 ? <IconButton label={c.reorder} name="sliders" size={19} color={colors.textMuted} onPress={() => show({ kind: 'order' })} /> : null}
+      <Heading title={c.queue} action={<View style={[s.row, s.actions]}>
+        {active.length > 1 ? <Action label={c.reorder} onPress={() => show({ kind: 'order' })} /> : null}
         <Action label={c.addBook} onPress={add} />
       </View>} />
       {active.slice(0, limit).map((page, i) => <View key={page.id}>

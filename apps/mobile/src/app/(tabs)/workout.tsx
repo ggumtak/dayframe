@@ -210,7 +210,7 @@ function Workout({ owner }: { owner: string }) {
         <Txt variant="section" accessibilityRole="header">분할 순서</Txt>
         <View style={styles.row}>
           <Link text="+ 새 루틴" label="새 루틴" run={create} />
-          {plans.length > 1 && <Action icon="move" label="루틴 순서" run={() => sorting(true)} />}
+          {plans.length > 1 && <Link text="순서 바꾸기" label="루틴 순서 바꾸기" run={() => sorting(true)} />}
         </View>
       </View>}
       </View>}
