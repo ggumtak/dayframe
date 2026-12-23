@@ -53,6 +53,7 @@ before(async () => {
     client = (await import(mock)).queryClient;
     ({ setTaskKind } = await import('./tasks.ts'));
     ({ api } = await import('../lib/api.ts'));
+    await import('./focus.ts');
     ({ liveKinds, refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
   } finally { hooks.deregister(); }
 });
@@ -266,4 +267,26 @@ test('one kind refresh asks again for the shared lists only', async () => {
   state.toast.onAction();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(fetched.sort(), ['tags', 'task-tags', 'tasks/completed', 'tasks/open']);
+});
+
+test('a session started on a task or habit deleted elsewhere is kept without its link', async () => {
+  // Deleting the task later clears the link too, so the server holds the same record either way.
+  const session = { id: 's', started_at: '2026-12-23T01:00:00Z', planned_seconds: 1500 };
+  let gone = 'INVALID_REFERENCE';
+  reply = (request, body) => (request === 'POST /focus-sessions' && (body.task_id || body.habit_id) ? failure(400, gone)
+    : Response.json({ ...session, ...body }));
+  for (const link of [{ task_id: 't' }, { habit_id: 'h' }]) {
+    calls = [];
+    const saved = await run(writes.startFocus, { ...session, ...link }) as { id: string };
+    assert.equal(saved.id, 's');
+    assert.deepEqual(calls.map(call => [call.request, call.body.task_id ?? call.body.habit_id ?? null, call.body.started_at]),
+      [['POST /focus-sessions', Object.values(link)[0], session.started_at], ['POST /focus-sessions', null, session.started_at]]);
+  }
+  // Any other refusal, or one without a link to blame, still fails.
+  gone = 'INVALID_INPUT';
+  await assert.rejects(run(writes.startFocus, { ...session, task_id: 't' }));
+  reply = () => failure(400, 'INVALID_REFERENCE');
+  calls = [];
+  await assert.rejects(run(writes.startFocus, session));
+  assert.equal(calls.length, 1);
 });
