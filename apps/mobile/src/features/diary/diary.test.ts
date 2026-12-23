@@ -454,6 +454,21 @@ test('cold-start hydration mergers preserve prior entries alongside early writes
   assert.deepEqual(mergedMistakes.entries.map((e) => e.id).sort(), ['new', 'old']);
 });
 
+test('text saved for a day before the diary was read keeps the text that was already stored for it', () => {
+  const day = '2026-11-29';
+  const stored = { [day]: { ...upsertDiaryEntry({}, day, '아침에 쓴 긴 글', NOW_ISO)[day], otherTexts: ['다른 기기의 글'] } };
+  const early = upsertDiaryEntry({}, day, '09:10 ', LATER_ISO);
+  const merged = mergeDiaryMaps(stored, early)[day];
+  assert.equal(merged.content, early[day].content);
+  assert.equal(merged.createdAt, NOW_ISO);
+  assert.equal(merged.updatedAt, LATER_ISO);
+  assert.deepEqual(merged.otherTexts, ['다른 기기의 글', '아침에 쓴 긴 글']);
+  // The same text, or nothing stored, leaves no copy.
+  assert.deepEqual(mergeDiaryMaps(early, early), early);
+  const blank = { [day]: { ...stored[day], content: '', otherTexts: [early[day].content] } };
+  assert.equal(mergeDiaryMaps(blank, early)[day].otherTexts, undefined);
+});
+
 test('diary and mistake storage keys are automatically included in Dayframe device backups', () => {
   assert.equal(isDeviceStoreKey('dayframe-diary-entries-v1'), true);
   assert.equal(isDeviceStoreKey('dayframe-diary-rewrites-v1'), true);

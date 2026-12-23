@@ -586,9 +586,26 @@ export function mistakeTask(entry: MistakeEntry | undefined) {
   return { kind: 'create' as const, title };
 }
 
-/** Merges stored diary entries with early writes made before disk hydration finished (current wins per date). */
+/**
+ * Merges stored diary entries with early writes made before disk hydration finished. The early text was written without
+ * seeing the stored one, so the stored one stays under 이 날짜의 다른 기록.
+ */
 export function mergeDiaryMaps(stored: DiaryMap, current: DiaryMap): DiaryMap {
-  return { ...stored, ...current };
+  const result = { ...stored };
+  for (const [date, entry] of Object.entries(current)) {
+    const prior = stored[date];
+    if (!prior) { result[date] = entry; continue; }
+    const others = [...new Set([...(prior.otherTexts ?? []), prior.content, ...(entry.otherTexts ?? [])])]
+      .filter((text) => text.trim() && text !== entry.content);
+    const { otherTexts: _, ...own } = entry;
+    result[date] = {
+      ...own,
+      promptUsed: entry.promptUsed ?? prior.promptUsed,
+      createdAt: prior.createdAt,
+      ...(others.length ? { otherTexts: others } : {}),
+    };
+  }
+  return result;
 }
 
 /** Merges stored mistake state with early writes made before disk hydration finished without dropping history. */
