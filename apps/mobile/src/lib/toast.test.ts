@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  dismissToast, getToastSnapshot, newToastHostId, registerToastHost, showToast,
+  dismissToast, endUndo, getToastSnapshot, newToastHostId, registerToastHost, showToast,
   TOAST_ACTION_DURATION, TOAST_ERROR_DURATION, TOAST_MAX_DURATION, TOAST_PLAIN_DURATION, TOAST_RESUME_DURATION,
   TOAST_UNDO_LIMIT, toastDurationFor, toastLinesFor, triggerActiveToastAction, warnLocalWrite,
 } from './toast.ts';
@@ -372,6 +372,33 @@ test('an error covered before it could be read comes back, a read one does not',
   dismissToast();
   assert.equal(getToastSnapshot().toast, null);
   host.unregister();
+});
+
+test('ending the undo sends what it held back once, on screen or stepped aside, and leaves other messages', () => {
+  const root = mountHost();
+  let sent = 0;
+  const remove = () => showToast('삭제했습니다.', { actionLabel: '실행 취소', onAction: () => assert.fail(), onDismiss: () => { sent += 1; } });
+  remove();
+  showToast('휴식이 끝났습니다.', { why: 'background' });
+  // A sheet opened and closed again only carries the undo.
+  mountHost().unregister();
+  assert.equal(sent, 0);
+  endUndo();
+  assert.equal(sent, 1);
+  assert.equal(getToastSnapshot().toast?.message, '휴식이 끝났습니다.');
+  endUndo();
+  assert.equal(getToastSnapshot().toast?.message, '휴식이 끝났습니다.');
+  dismissToast();
+
+  remove();
+  showToast('최대 3개', { why: 'blocked' });
+  endUndo();
+  assert.equal(sent, 2);
+  dismissToast();
+  assert.equal(getToastSnapshot().toast, null);
+  assert.equal(sent, 2);
+  assert.equal(triggerActiveToastAction(), false);
+  root.unregister();
 });
 
 test('a full disk leaves the undo on screen usable', () => {

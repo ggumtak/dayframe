@@ -45,6 +45,7 @@ const overdue = checks => db => {
   db.taskTags = db.tasks.slice(0, checks).map(t => ({ user_id: USER_ID, tag_id: tag, task_id: t.id }));
 };
 const open = path => ({ measure: page => page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path) });
+const left = (waiting, rejected, unreadable = false) => ({ waiting: Array(waiting).fill('w'), rejected: Array(rejected).fill('r'), unreadable });
 const signOut = left => [tap('로그아웃'), { measure: page => page.getByRole('button', { name: '로그아웃', exact: true }).last().click() },
   { measure: page => page.getByText(unsentCopy.title(left)).waitFor({ timeout: 12000 }) },
   { measure: async page => assert.ok((await page.locator('body').innerText()).includes(unsentCopy.message(left).split('\n')[0])) }];
@@ -53,25 +54,33 @@ const cases = [
   { name: 'overdue-mixed', prepare: overdue(2), steps: [{ measure: page => page.getByText(kindCopy.moveAll(4, 2)).waitFor({ timeout: 3000 }) }] },
   { name: 'overdue-checks', prepare: overdue(4), steps: [{ measure: page => page.getByText(kindCopy.moveAll(4, 4)).waitFor({ timeout: 3000 }) }] },
   { name: 'signout-widget', path: '/settings/account', storage: { ...base.storage, [queueKey]: JSON.stringify(mine) },
-    steps: signOut({ waiting: 1, rejected: 0, unreadable: false }) },
+    steps: signOut(left(1, 0)) },
   // Lines the server refuses, then a sign-out in the same visit.
   { name: 'signout-rejected', steps: [
     { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() !== 'POST' ? route.fallback()
       : route.fulfill({ status: 400, headers: { 'Access-Control-Allow-Origin': '*' }, json: { error: { code: 'INVALID_INPUT', message: '' } } })) },
     tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기\n비누 사기' } }, tap('할 일 추가'), { wait: 1500 },
     open('/settings/account'), { wait: 800 },
-    ...signOut({ waiting: 0, rejected: 2, unreadable: false })] },
+    ...signOut(left(0, 2))] },
   // Typed while the second sheet is open: asked again.
   { name: 'signout-grown', path: '/settings/account', storage: { ...base.storage, [queueKey]: JSON.stringify(mine) },
-    steps: [...signOut({ waiting: 1, rejected: 0, unreadable: false }),
+    steps: [...signOut(left(1, 0)),
       { measure: page => page.evaluate(([key, items]) => localStorage.setItem(key, items), [queueKey, JSON.stringify([...mine, { ...mine[0], id: 'd' }])]) },
       { click: { text: unsentCopy.confirm } },
-      { measure: page => page.getByText(unsentCopy.title({ waiting: 2, rejected: 0, unreadable: false })).waitFor({ timeout: 5000 }) }] },
+      { measure: page => page.getByText(unsentCopy.title(left(2, 0))).waitFor({ timeout: 5000 }) }] },
   // The longest sheet: something waiting and a queue that cannot be read. The write gets no answer.
   { name: 'signout-both', path: '/', storage: { ...base.storage, [queueKey]: '[{"id":"cut' }, steps: [
     { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() === 'POST' ? undefined : route.fallback()) },
     ...[tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기' } }, tap('할 일 추가'), { wait: 500 }, open('/settings/account'), { wait: 800 },
-      ...signOut({ waiting: 1, rejected: 0, unreadable: true }), { wait: 800 }].map(step => ({ ...step, noSettle: true }))] },
+      ...signOut(left(1, 0, true)), { wait: 800 }].map(step => ({ ...step, noSettle: true }))] },
+  // Looking at the first sheet keeps the undo. Confirming it ends the undo, so the delete is sent (no answer here) and counted.
+  { name: 'signout-delete', path: '/task/' + fixture[3].id, steps: [
+    { measure: page => page.route(url => url.pathname.includes('/tasks/'), route => route.request().method() === 'DELETE' ? undefined : route.fallback()) },
+    ...[tap('더 보기'), { wait: 300 }, { click: { text: '할 일 삭제' } }, { wait: 200 }, open('/settings/account'), { wait: 500 }, tap('로그아웃'), { wait: 300 },
+      // Outside the sheet: the undo covers its cancel button.
+      { measure: page => page.mouse.click(20, 60) }, { wait: 300 },
+      { measure: page => page.getByText('실행 취소').waitFor({ timeout: 1000 }) },
+      ...signOut(left(1, 0)), { wait: 500 }].map(step => ({ ...step, noSettle: true }))] },
   // Leaving the screen while a write is still being sent, or opening another on top of it, keeps the account signed in.
   ...[['left', open('/')], ['covered', { press: '/' }]].map(([name, leave]) => ({ name: 'signout-' + name, steps: [
     { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() === 'POST' ? undefined : route.fallback()) },
@@ -82,7 +91,7 @@ const cases = [
         assert.equal(await page.evaluate(() => localStorage.getItem('dayframe-account')), USER_ID);
       } }].map(step => ({ ...step, noSettle: true }))] })),
   { name: 'signout-unreadable', path: '/settings/account', storage: { ...base.storage, [queueKey]: '[{"id":"cut' },
-    steps: signOut({ waiting: 0, rejected: 0, unreadable: true }) },
+    steps: signOut(left(0, 0, true)) },
   { name: 'unclaimed', storage: unclaimed, steps: [asked, { rejectText: '비밀' }, { snap: 'row' },
     { click: { text: unclaimedCopy.open } }, { expectText: unclaimedCopy.title }, { rejectText: '비밀' }, { snap: 'sheet' },
     { measure: page => page.getByRole('button', { name: unclaimedCopy.add, exact: true }).click() }, { rejectText: unclaimedCopy.left(2) },

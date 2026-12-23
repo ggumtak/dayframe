@@ -6,6 +6,7 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider } from '@/components/ui';
 import { claimedAccountId, queryClient, resumeWrites, sendPendingWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { keys } from '@/data/keys';
+import type { RejectedLine } from '@/data/quickBatch';
 import { useProfile, useSession } from '@/data/session';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
@@ -81,15 +82,15 @@ export default function Account() {
     try {
       const left = await leftAtSignOut(agreed ? 0 : stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS, {
         online: !agreed && onlineManager.isOnline(), sendWrites: sendPendingWrites, sendAdds: retryPendingQuickAdds,
-        adds: async () => (owner ? unsentAdds(owner) : 0),
-        rejected: () => queryClient.getQueryData<unknown[]>(keys.rejectedQuickAdds)?.length ?? 0,
+        adds: async () => (owner ? unsentAdds(owner) : []),
+        rejected: () => queryClient.getQueryData<RejectedLine[]>(keys.rejectedQuickAdds)?.map((row) => row.id) ?? [],
       });
       const ask = left && !(agreed && !exceeds(left, agreed));
       if (ask) await sheetClosed;
       // The owner went on to something else, or this is not the account that was asked about any more.
       const now = claimedAccountId();
       if (!mountedRef.current || !navigation.isFocused() || now !== owner) {
-        if (now) showToast(unsentCopy.stayed);
+        if (now) showToast(unsentCopy.stayed, { why: 'background' });
       } else if (ask) setUnsent({ open: true, left });
       else await signOut();
     } finally {

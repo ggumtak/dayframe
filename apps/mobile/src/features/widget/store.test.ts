@@ -70,7 +70,7 @@ test('text that cannot be parsed is kept aside before a new add is saved, until 
 test('a sign-out counts the adds it would erase, and a queue it cannot read is not an empty one', async () => {
   disk.raw = JSON.stringify([old('typed signed out'), owned('mine'), { ...owned('sent'), created: true, remainingTags: [] },
     { ...owned('its tag is not'), created: true, remainingTags: ['home'] }, owned('theirs', 'B')]);
-  assert.equal(await store.unsentAdds('A'), 2);
+  assert.equal((await store.unsentAdds('A')).length, 2);
   failOnce();
   await assert.rejects(store.unsentAdds('A'), /SQLITE_BUSY/);
   disk.raw = '[{"id":"cut';
@@ -78,7 +78,7 @@ test('a sign-out counts the adds it would erase, and a queue it cannot read is n
   await store.changePendingAdds(items => [...items, owned('new')], true);
   await assert.rejects(store.unsentAdds('A'), SyntaxError);
   await store.clearPendingQuickAdds();
-  assert.equal(await store.unsentAdds('A'), 0);
+  assert.deepEqual(await store.unsentAdds('A'), []);
 });
 
 test('an add that cannot be saved is still sent once and never replaces the stored ones', async () => {

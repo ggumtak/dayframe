@@ -247,6 +247,15 @@ export function dismissToast(): void {
   close(true, true);
 }
 
+/**
+ * Ends the undo on screen, or the one that stepped aside, sending what it held back: once signed out it no longer
+ * could. Other messages stay.
+ */
+export function endUndo(): void {
+  dropHeldUndo();
+  if (hasAction(snapshot.toast)) close(true, true);
+}
+
 export function getToastSnapshot(): ToastSnapshot {
   return snapshot;
 }

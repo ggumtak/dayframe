@@ -69,13 +69,14 @@ export async function readPendingAdds(): Promise<PendingQuickAdd[]> {
 }
 
 /**
- * How many of this account's adds a sign-out would lose. Rejects when that cannot be told, never answering zero.
+ * The ids of this account's adds a sign-out would lose. Rejects when that cannot be told, never answering none.
  * One the server has already is not among them unless a typed tag is still waiting, nor is one without an owner, which a sign-out keeps.
  */
-export function unsentAdds(owner: string): Promise<number> {
+export function unsentAdds(owner: string): Promise<string[]> {
   return queued(async () => {
     if (await AsyncStorage.getItem(UNREADABLE_ADDS_KEY) !== null) throw new SyntaxError('Unreadable widget queue');
-    return (await storedAdds()).filter((item) => item.owner === owner && !(item.created && !item.remainingTags?.length)).length;
+    return (await storedAdds()).filter((item) => item.owner === owner && !(item.created && !item.remainingTags?.length))
+      .map((item) => item.id);
   });
 }
 

@@ -272,15 +272,17 @@ export function usePendingWriteCount(): number {
 }
 
 /**
- * Before a sign-out, which discards the queue: tries to send what is waiting, for at most `ms`, and resolves with how
- * many writes are still unsent. Offline it doesn't wait.
+ * Before a sign-out, which discards the queue: tries to send what is waiting, for at most `ms`, and resolves with the
+ * ids of the writes still unsent. Offline it doesn't wait.
  */
-export async function sendPendingWrites(ms: number): Promise<number> {
+export async function sendPendingWrites(ms: number): Promise<string[]> {
   const waiting = () => queryClient.isMutating({ mutationKey: ['write'] });
-  if (!waiting() || !onlineManager.isOnline()) return waiting();
+  const unsent = () => queryClient.getMutationCache().findAll({ mutationKey: ['write'], status: 'pending' })
+    .map((mutation) => String(mutation.mutationId));
+  if (!waiting() || !onlineManager.isOnline()) return unsent();
   resumePendingWritesIfReady();
   await untilNone(waiting, (notify) => queryClient.getMutationCache().subscribe(notify), ms);
-  return waiting();
+  return unsent();
 }
 
 /** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */
