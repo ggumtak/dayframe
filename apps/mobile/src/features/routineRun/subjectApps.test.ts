@@ -26,3 +26,11 @@ test('a new, renamed or plain 과목 never borrows another one\'s app', () => {
   ]);
   assert.deepEqual(keepSubjectLinks([{ name: '독서' }]), [{ name: '독서' }]);
 });
+
+test('a link to a habit that is gone gives way to the live habit of the same name', () => {
+  const previous = [{ name: '독서', habitId: 'old', app: 'com.ridi' }];
+  const live = (id: string) => id === 'new';
+  assert.deepEqual(keepSubjectLinks([{ name: '독서', habitId: 'new' }], previous, live), [{ name: '독서', habitId: 'new', app: 'com.ridi' }]);
+  assert.equal(keepSubjectLinks([{ name: '독서' }], previous, live)[0].habitId, 'old', 'nothing better was found');
+  assert.equal(keepSubjectLinks([{ name: '독서', habitId: 'new' }], previous, () => true)[0].habitId, 'old');
+});

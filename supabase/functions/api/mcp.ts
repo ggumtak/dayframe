@@ -569,8 +569,13 @@ async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "de
       if (saved !== true) throw new ToolFailure(staleDays);
     } catch (e) {
       if (e instanceof ApiProblem && e.status === 409) throw new ToolFailure(staleDays);
-      if (e instanceof ApiProblem && e.status === 503) throw new ToolFailure("Day save unavailable. Check the day types migration and read again.");
-      throw e;
+      if (!(e instanceof ApiProblem && e.status === 503) && !(e instanceof DOMException) && !(e instanceof TypeError)) throw e;
+      // The save may have gone through with only its reply lost. Undoing again would then take back an older merge.
+      const now = await Promise.all(updates.map(u => record(db, u.key))).catch(() => undefined);
+      if (!now) throw new ToolFailure("The change may or may not have been saved. Read get_day_types and compare it with what the owner asked for before repeating it.");
+      if (!updates.every((u, i) => now[i]?.revision === u.revision + 1 && equalData(now[i]?.payload, u.value))) {
+        throw new ToolFailure("Day save unavailable, nothing was changed. Check the day types migration and read again.");
+      }
     }
     return { revisions: revisions.map(n => n + 1), ...done };
   });
@@ -1266,14 +1271,14 @@ export const tools: Tool[] = [
       + "planning_draft: revision, date = tomorrow, day_kind (active ID or null for the calendar) and mit_ids (0–3 candidate task IDs). Saving never accepts the draft, completes planning or logs a habit. "
       + "daily_focus: revision, date = current logical day, mit_ids (0–3) and/or evening_ids of open tasks; omitted lists stay. "
       + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually. "
-      + "settings (앱 설정, 탭, 보기, 정렬): only on explicit request, supply expected (version from get_personal_record settings) and settings {name: value} with only what changes. Tabs left out of tab_order follow in their old order. "
-      + dayTypeHelp
       + "habit_steps: use habit_id, revision and step_id. step_action add (new lowercase UUID and title), rename (title), move (after_id or null for first), set (date, day_revision, checked boolean). Step changes never write habit logs. Use log_habit separately for an explicit check-in. "
       + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
-      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
+      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly. "
+      + "settings (앱 설정, 탭, 보기, 정렬): only on explicit request, supply expected (version from get_personal_record settings) and settings {name: value} with only what changes. Tabs left out of tab_order follow in their old order. "
+      + dayTypeHelp.trimEnd(),
     inputSchema: object({ ...readingEditProperties, check_only_default: { type: "boolean" }, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "habits", "reading", "habit_steps", "day_types", ...planningAreas, ...personalEditAreas, "settings"] },
       ...dayTypeFields, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,

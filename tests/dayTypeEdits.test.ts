@@ -151,6 +151,22 @@ test("the latest merge is undone over MCP, exactly once, and never on stale revi
   assert.match(await refused("merge_day_type", { revisions: undone.revisions, undo: true }), /No previous/);
 });
 
+test("an undo whose reply was lost is reported as done, so an older merge is not undone after it", async () => {
+  const { ok, refused, hooks, records } = await server();
+  const first = await ok("merge_day_type", { revisions: [7, 3, 0], source: "c_day", target: "c_night" });
+  const second = await ok("merge_day_type", { revisions: first.revisions, source: "c_off", target: "c_night" });
+  const save = ({ path }: { path: string }) => path.endsWith("dayframe_save_day_types");
+  hooks.lose = save;
+  const undone = await ok("merge_day_type", { revisions: second.revisions, undo: true });
+  assert.deepEqual(undone.revisions, second.revisions.map((n: number) => n + 1));
+  assert.equal(records.get(key)!.revision, undone.revisions[0]);
+
+  // When even that cannot be read back, it says so instead of claiming either.
+  let saved = false;
+  hooks.lose = call => { saved ||= save(call); return saved; };
+  assert.match(await refused("merge_day_type", { revisions: undone.revisions, undo: true }), /may or may not/);
+});
+
 test("an edit that costs the last undo says so", async () => {
   const { ok, refused, edit, days } = await server();
   await ok("merge_day_type", { revisions: [7, 3, 0], source: "c_day", target: "c_night" });

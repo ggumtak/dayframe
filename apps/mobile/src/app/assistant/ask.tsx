@@ -570,8 +570,10 @@ function enrichPomodoroSubjects(
   previous?: readonly PomodoroSubject[],
 ): PomodoroSubject[] {
   const activeByName = new Map<string, Habit>();
+  const active = new Set<string>();
   for (const habit of habits) {
     if (habit.archived_at) continue;
+    active.add(habit.id);
     const key = normalizeNameKey(habit.name);
     if (!activeByName.has(key)) activeByName.set(key, habit);
   }
@@ -585,7 +587,7 @@ function enrichPomodoroSubjects(
       ...(meta?.app ? { app: meta.app } : {}),
       ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
     };
-  }), previous);
+  }), previous, (id) => active.has(id));
 }
 
 function formatOrderedPreview(names: readonly string[]): string {

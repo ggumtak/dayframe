@@ -109,10 +109,32 @@ export function parseCustomDayKinds(value: unknown, hiddenBuiltins?: readonly Bu
     const icon = typeof raw.icon === 'string' && CUSTOM_ICON_SET.has(raw.icon) ? (raw.icon as DayKindIcon) : undefined;
     seenIds.add(id);
     seenLabels.add(label.toLowerCase());
+    // Two devices can each add one at the limit. Reading keeps them all: a type cut here would take its dates along.
     out.push(icon ? { id, label, icon } : { id, label });
-    if (out.length >= MAX_CUSTOM_DAY_KINDS) break;
   }
   return out;
+}
+
+/**
+ * After two copies are joined, two types can carry the same name (each device renamed or added one), and
+ * `parseCustomDayKinds` would drop the second with all its dates. The type with the smaller ID keeps the name and the
+ * others get a number, so every device settles on the same names.
+ */
+export function withFreeLabels<T extends { id: string; label: string }>(custom: readonly T[], hiddenBuiltins: readonly BuiltinDayKind[] = []): T[] {
+  const key = (label: string) => label.replace(/\s+/g, ' ').trim().slice(0, MAX_DAY_KIND_LABEL_CHARS).toLowerCase();
+  const taken = new Set(Object.entries(BUILTIN_LABEL_MAP).filter(([, id]) => !hiddenBuiltins.includes(id)).map(([label]) => label));
+  const all = new Set([...taken, ...custom.map((item) => key(item.label))]);
+  const labels = new Map<string, string>();
+  for (const { id, label } of [...custom].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    let free = label;
+    for (let n = 2; taken.has(key(free)) || (free !== label && all.has(key(free))); n++) {
+      const suffix = ' ' + n;
+      free = label.replace(/\s+/g, ' ').trim().slice(0, MAX_DAY_KIND_LABEL_CHARS - suffix.length) + suffix;
+    }
+    taken.add(key(free));
+    labels.set(id, free);
+  }
+  return custom.map((item) => (labels.get(item.id) === item.label ? item : { ...item, label: labels.get(item.id)! }));
 }
 
 /** Active built-in kinds (excluding any hidden by the owner) followed by all user-created custom kinds. */
@@ -553,10 +575,9 @@ export function mergeDayTypeStates(stored: DayTypeState, current: DayTypeState):
   const customById = new Map<string, CustomDayKind>();
   for (const item of stored.custom) customById.set(item.id, item);
   for (const item of current.custom) customById.set(item.id, item);
-  const custom = [...customById.values()].slice(0, MAX_CUSTOM_DAY_KINDS);
-
   const hiddenSet = new Set<BuiltinDayKind>([...(stored.hiddenBuiltins ?? []), ...(current.hiddenBuiltins ?? [])]);
   const hiddenBuiltins = [...hiddenSet];
+  const custom = withFreeLabels([...customById.values()], hiddenBuiltins);
 
   const kinds: Record<string, DayKind> = { ...stored.kinds, ...current.kinds };
   const week: Partial<Record<number, DayKind>> = { ...stored.week, ...current.week };
