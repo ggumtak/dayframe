@@ -73,6 +73,11 @@ export default [
   { ...fixture, name: 'pill', steps: [click('명상'), click('명상 시작'), { expectText: '명상 중' },
     { measure: page => page.mouse.click(22, 794) },
     { measure: page => page.getByText(/08:\d\d · 명상/).first().click({ trial: true, timeout: 6000 }) }] },
+  { ...fixture, name: 'habit-offline', viewport: { width: 320, height: 760 }, steps: [click('명상'), click('할 일·습관'), { measure: async page => {
+    await page.getByText('습관', { exact: true }).filter({ visible: true }).last().locator('xpath=following::*[@role="button"][1]').click({ timeout: 6000 });
+    await page.waitForTimeout(400);
+    await page.context().setOffline(true);
+  } }, click('명상 시작'), { expectText: '인터넷에 연결되지 않아' }] },
   // Doubled text on the narrowest and the usual phone width.
   ...[320, 360].flatMap(width => [sheets, session, [click('명상'), problems(''), snap('lost'), problems('none'), snap('none'), problems('task'), snap('task'), problems('habit')]].map((steps, i) =>
     ({ ...fixture, name: 'large-' + width + '-' + i, viewport: { width, height: 760 }, steps: [large, ...steps] }))),

@@ -41,7 +41,7 @@ export const copy = {
 };
 export const fadeAfter = (minutes: number) => minutes + '분 뒤 소리가 작아져요';
 /** Why the linked item cannot simply be completed. Without internet, choosing it again would not help. */
-export const targetReason = (t: { name?: string; detail?: string; overdue?: boolean; repeat?: boolean }) => [t.name, t.detail,
+export const targetReason = (t: { name?: string; detail?: string; overdue?: boolean; repeat?: boolean }) => [t.name && t.name + ' ·', t.detail,
   t.overdue ? copy.overdue : t.repeat ? copy.repeat : t.detail === copy.habitOffline ? undefined : copy.again].filter(Boolean).join(' ');
 /** Why a file was not added. Nothing to say when the owner stopped it. */
 export const importError = (code?: string) => code === 'E_CANCELLED' || code === 'E_PICK' ? undefined

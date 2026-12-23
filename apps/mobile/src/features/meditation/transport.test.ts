@@ -81,9 +81,9 @@ test('a file that was not added says why, and stopping it says nothing', () => {
 });
 
 test('a habit that cannot be checked offline says so and does not ask to choose it again', () => {
-  assert.equal(targetReason({ name: '명상하기', detail: copy.habitOffline }), '명상하기 ' + copy.habitOffline);
+  assert.equal(targetReason({ name: '명상하기', detail: copy.habitOffline }), '명상하기 · ' + copy.habitOffline);
   assert.equal(targetReason({ detail: copy.again }), copy.again + ' ' + copy.again);
-  assert.equal(targetReason({ name: 'ㄱ', detail: '2026-12-22', overdue: true }), 'ㄱ 2026-12-22 ' + copy.overdue);
+  assert.equal(targetReason({ name: 'ㄱ', detail: '2026-12-22', overdue: true }), 'ㄱ · 2026-12-22 ' + copy.overdue);
 });
 
 test('the phone module answers every operation the app can send', () => {
