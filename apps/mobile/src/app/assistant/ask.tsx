@@ -152,7 +152,7 @@ import { readingSaved } from '@/features/reading/copy';
 import { saveNewTaskDate, useSession } from '@/data/session';
 import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
-import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
+import { restoreRotationGroup, undoRotationChange } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
 import { itemOrder } from '@/features/ai/itemCommands';
 import { itemCopy } from '@/features/ai/itemCopy';
@@ -3768,12 +3768,10 @@ export default function AskAssistant() {
             cycles: nextRepeatMode === 'cycles' ? (action.rotationCycles ?? prevGroup.cycles ?? 1) : undefined,
           });
           if (updated) {
-            const snapshot: PomodoroRotationGroup = {
-              ...prevGroup,
-              items: prevGroup.items.map((item) => ({ ...item })),
-            };
             undoSteps.push(() => {
-              updateRotationGroup(snapshot.id, snapshot);
+              const undone = undoRotationChange(pomodoroRotations.get(), prevGroup, updated);
+              pomodoroRotations.set(undone.groups);
+              return undone.complete;
             });
             appliedCount += 1;
           }
