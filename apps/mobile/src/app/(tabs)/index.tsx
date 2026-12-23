@@ -456,9 +456,11 @@ export default function Today() {
   const [reuseRows] = useState(createRowContextReuser);
   const { elapsed, waitLabels } = useMemo(() => reuseRows(new Set(isToday
     ? due.filter(task => taskWindow(task, now) === 'elapsed').map(taskId) : []), labels), [due, isToday, now, labels, reuseRows]);
-  const nowTask = useMemo(() => isToday && !run.active ? nextTasks(focusDue, {
+  const nextTask = useMemo(() => isToday ? nextTasks(focusDue, {
     now, chain, evening: eveningSet, mitIds: effectiveMitIds, manualOrder: manual ? savedOrder : null, dayStartHour,
-  })[0] ?? null : null, [isToday, run.active, focusDue, now, chain, eveningSet, effectiveMitIds, manual, savedOrder, dayStartHour]);
+  })[0] ?? null : null, [isToday, focusDue, now, chain, eveningSet, effectiveMitIds, manual, savedOrder, dayStartHour]);
+  // While a routine runs it is the thing to do now, so no row is marked.
+  const nowTask = run.active ? null : nextTask;
   const badge = useMemo(() => todayBadge(nowTask, now,
     !!nowTask && (effectiveMitIds.includes(nowTask.id) || chain.get(nowTask.id) === 'ready')),
     [nowTask, now, effectiveMitIds, chain]);
@@ -473,7 +475,8 @@ export default function Today() {
   // On phones the folded count stays beside today's progress. Planning actions belong with the expanded rows.
   const foldedPast = foldedGroups.has('overdue-rows');
   // Dragging switches to manual order. Don't suddenly expand the overdue panel above the user's finger.
-  const hasListWork = nowTask || (condensed && slotListHabits.length && pendingHabits.length);
+  // Starting a routine changes nothing about today's tasks, so 지난 일 stays as it was then too.
+  const hasListWork = nextTask || (condensed && slotListHabits.length && pendingHabits.length);
   const overdueOpen = !foldedPast && (!isToday || timeTab !== 'all' || !hasListWork || expandedPast === todayIso);
   // Overdue tasks that are all 체크만 show in their own card, but moving them to today still starts here.
   const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
