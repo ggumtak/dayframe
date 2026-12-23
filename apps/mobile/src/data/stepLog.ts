@@ -54,7 +54,7 @@ export async function checkInFromStep(owner: string, habitId: string, date: stri
       : null;
     if (!active()) return;
     if (reply) void refresh();
-    if (reply?.deleted !== true) showToast(stepCopy.unchanged);
+    if (reply?.deleted !== true) showToast(stepCopy.unchanged, { tone: 'error' });
   }, true);
   return true;
 }

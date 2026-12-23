@@ -134,7 +134,8 @@ const cacheStorage = createCacheStorage(AsyncStorage, CACHE_KEY, uuid);
 const cacheWrites = createPersistQueue(
   snapshot => cacheStorage.write(snapshot, new Date().toISOString().slice(0, 10)),
   cacheStorage.removeClient,
-  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
+  // Not about the undo on screen, which still works.
+  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error', why: 'blocked' }),
 );
 
 export const flushPersistedClient = cacheWrites.flush;

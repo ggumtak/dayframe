@@ -25,13 +25,15 @@ import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
   accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
-  recordStorage, restoreRecord,
+  recordStorage, restoreRecord, saveRecordEdits,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
+
+import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback';
 
 import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
@@ -68,9 +70,15 @@ async function serverData(owner: string): Promise<BackupServerData> {
 
 async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
-  const keys = (await recordDisk.getAllKeys()).filter(key => key !== activeResolutionKey && isDeviceStoreKey(key));
+  // What is still being typed, or failed to save, would be missing from the file without a word.
+  const unsaved = await saveRecordEdits(owner);
+  checkAccount(owner);
+  // These two live under their owner's key.
+  const scoped = [activeResolutionKey, feedbackDomain];
+  const keys = (await recordDisk.getAllKeys()).filter(key => !scoped.includes(key) && isDeviceStoreKey(key));
   const pairs = await recordDisk.multiGet(keys, true);
-  pairs.push([activeResolutionKey, await recordStorage.getItem(activeResolutionKey)]);
+  for (const key of scoped) pairs.push([key, await recordStorage.getItem(key)]);
+  pairs.push(...unsaved.filter(([key]) => scoped.includes(key) || isDeviceStoreKey(key)));
   const pair = await accessWorkoutPair(owner);
   const workouts = exportWorkouts(pair.workouts);
   const programs = exportPrograms(pair.programs);
@@ -82,7 +90,7 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const steps = exportSteps(await accessSteps(owner));
   const reading = exportReading(await accessReading(owner));
   checkAccount(owner);
-  return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
+  return { ...Object.fromEntries([...new Map(pairs)].filter((pair): pair is [string, string] => pair[1] !== null)),
     ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...steps };
 }
 

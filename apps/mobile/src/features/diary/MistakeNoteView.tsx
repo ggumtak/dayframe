@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  BackHandler,
   Keyboard,
   Platform,
   Pressable,
@@ -16,6 +17,7 @@ import {
   View,
 } from 'react-native';
 
+import { useBoxDraft } from './boxDrafts';
 import { useWritingInput } from './useWritingInput';
 import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
@@ -176,6 +178,19 @@ function AutoSaveField({
     setShownText(draftRef.current);
     setEditing(false);
   }, [flush, replaceText, setEditing]);
+
+  // With the keyboard already gone (or a hardware one) Back finishes the field, saving first, before it may close the app.
+  const finishRef = useRef(finishEditing);
+  useEffect(() => { finishRef.current = finishEditing; });
+  useFocusEffect(useCallback(() => {
+    if (!isEditing) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      inputRef.current?.blur();
+      finishRef.current();
+      return true;
+    });
+    return () => back.remove();
+  }, [isEditing]));
 
   useEffect(() => {
     if (dirtyRef.current) return;
@@ -490,6 +505,13 @@ export function MistakeNoteView({
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
+  const keepDraft = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
+    if (!mistake || newRawText.current) return;
+    newRawText.current = mistake;
+    resetComposer(mistake);
+    setCanAdd(true);
+    setComposerOpenOnReview(true);
+  });
   const [editingWeek, setEditingWeek] = useState<string | null>(null);
   const memoEditing = editingWeek === selectedSaturdayIso;
   const jumpToMemo = useRef<string | null>(null);
@@ -649,13 +671,14 @@ export function MistakeNoteView({
     const recordDate = isCurrentWeek ? today.toString() : selectedSaturdayIso;
     createMistake(recordDate, trimmed);
     newRawText.current = '';
+    keepDraft();
     resetComposer('');
     setCanAdd(false);
     setComposerOpenOnReview(false);
     // Keep the normal add debounce even if this is the first pending note in a past week.
     if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [isCurrentWeek, isPastWeek, resetComposer, selectedSaturdayIso, today]);
+  }, [isCurrentWeek, isPastWeek, keepDraft, resetComposer, selectedSaturdayIso, today]);
 
   const handleManualOrganize = useCallback(() => {
     haptic.tap();
@@ -699,6 +722,16 @@ export function MistakeNoteView({
   }, []);
 
   const showComposer = !reviewFocusMode || composerOpenOnReview;
+  // The box opened with 실수 추가 closes like its 닫기 does; the text stays in it.
+  const composerCloses = reviewFocusMode && composerOpenOnReview;
+  useFocusEffect(useCallback(() => {
+    if (!composerCloses) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setComposerOpenOnReview(false);
+      return true;
+    });
+    return () => back.remove();
+  }, [composerCloses]));
   useSubmitShortcut(handleAddMistake, { canSubmit: canAdd, enabled: showComposer, field: composerInput });
   // With nothing to save yet, the key puts the cursor where the text goes.
   useAddShortcut(!showComposer ? () => setComposerOpenOnReview(true) : canAdd ? handleAddMistake : () => composerInput.current?.focus(),
