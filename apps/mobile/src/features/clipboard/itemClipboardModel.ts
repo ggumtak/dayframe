@@ -1,3 +1,4 @@
+import type { LinkedApp } from '../appLink/model.ts';
 import { isHiddenTag, type TaskKind } from '../tasks/taskKind.ts';
 import { Temporal } from '@js-temporal/polyfill';
 
@@ -12,6 +13,7 @@ import type { PomodoroStep } from '../routineRun/durations.ts';
 
 export interface CopiedSubtask {
   taskKind?: TaskKind;
+  app?: LinkedApp;
   title: string;
   priority: Priority;
   duration_minutes: number | null;
@@ -20,6 +22,7 @@ export interface CopiedSubtask {
 
 export interface CopiedTaskItem {
   taskKind?: TaskKind;
+  app?: LinkedApp;
   title: string;
   notes: string | null;
   priority: Priority;
@@ -176,8 +179,12 @@ function cloneHabitMeta(meta?: CopiedHabitMeta): CopiedHabitMeta {
 /** Captures a portable snapshot of a task, its clock time, tags, and open subtasks sorted by position. */
 export function snapshotTask(
   task: Task,
-  opts: { kindOf?: (id: string) => TaskKind; tagNames?: readonly string[]; subtasks?: readonly Task[] } = {},
+  opts: { kindOf?: (id: string) => TaskKind; appOf?: (id: string) => LinkedApp | undefined; tagNames?: readonly string[]; subtasks?: readonly Task[] } = {},
 ): CopiedTaskItem {
+  const appPart = (id: string) => {
+    const app = opts.appOf?.(id);
+    return app && { app };
+  };
   const seenTags = new Set<string>();
   const tagNames: string[] = [];
   for (const raw of opts.tagNames ?? []) {
@@ -192,6 +199,7 @@ export function snapshotTask(
     .sort((a, b) => a.position - b.position)
     .map((child) => ({
       ...(opts.kindOf && { taskKind: opts.kindOf(child.id) }),
+      ...appPart(child.id),
       title: child.title,
       priority: child.priority,
       duration_minutes: child.duration_minutes,
@@ -203,6 +211,7 @@ export function snapshotTask(
 
   return {
     ...(opts.kindOf && { taskKind: opts.kindOf(task.id) }),
+    ...appPart(task.id),
     title: task.title,
     notes: task.notes,
     priority: task.priority,

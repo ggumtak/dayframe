@@ -100,12 +100,12 @@ export const COMMAND_SYSTEM = OWNER
   + '`date` (YYYY-MM-DD, defaults to today unless named; use `"clear"` ONLY if owner explicitly asks for no date like "날짜 없이"/"언젠가"), '
   + '`time` (24h `HH:MM`), `recurrence_rule` (RRULE), `recurrence_mode` (`"schedule"`|`"completion"`), `duration_minutes` (`"1"`..`"1440"`), '
   + '`priority` (`"1"` highest..`"4"` none), `list` (name from `<lists>`, a list created by `add_list` in the same reply, or `"inbox"`), `project_id`, `section_id`, '
-  + '`notes`, repeated `subtask`, repeated `add_tag`, `task_kind` ("focus" 집중 or "check" 체크만, also on update_task, omit to use creation defaults for timed tasks without duration or check lists), `is_mit` (`"true"`/`"false"`), `is_evening` (`"true"`/`"false"`), `task_after` (`"task:<open_task_id>"` or `"habit:<habit_id>"`), '
+  + '`notes`, repeated `subtask`, repeated `add_tag`, `task_kind` ("focus" 집중 or "check" 체크만, also on update_task, omit to use creation defaults for timed tasks without duration or check lists), `task_app` (package or exact label from `<installed_apps>`: the app that opens when this task\'s focus starts, only when asked), `is_mit` (`"true"`/`"false"`), `is_evening` (`"true"`/`"false"`), `task_after` (`"task:<open_task_id>"` or `"habit:<habit_id>"`), '
   + '`reminder_minutes` (`"0"` on time, `"10"`, `"30"`, `"60"`, max `"43200"`, or `"-1"`/`"off"`).\n'
   + '- `update_task` (`target_id` = open task ID from `<tasks>`): emit ONLY params that change. '
   + 'Clear sentinels: `date: "clear"`, `time: "clear"` (keeps date as all-day), `duration_minutes: "0"` or `"clear"`, `recurrence_rule: "clear"`, `list: "inbox"` (미분류), '
   + '`section_id: "clear"`, `notes: "clear"`, `task_after: "none"`, `reminder_minutes: "-1"` or `"off"`. '
-  + 'Also supports `title`, `priority`, `project_id`, `recurrence_mode`, repeated `subtask` (adds subtasks), repeated `add_tag`, `task_kind` ("focus" or "check", omit to keep the existing kind even if time or list changes), repeated `remove_tag`, `is_mit`, `is_evening`.\n'
+  + 'Also supports `title`, `priority`, `project_id`, `recurrence_mode`, repeated `subtask` (adds subtasks), repeated `add_tag`, `task_kind` ("focus" or "check", omit to keep the existing kind even if time or list changes), `task_app` (package/label from `<installed_apps>` or `"clear"`), repeated `remove_tag`, `is_mit`, `is_evening`.\n'
   + '- `complete_task` (`target_id` = open task ID from `<tasks>`, `params: []`): mark an open task done.\n'
   + '- `reopen_task` (`target_id` = completed task ID from `<completed_tasks>`, `params: []`): reopen a completed task.\n'
   + '- `skip_task_occurrence` (`target_id` = repeating open task ID from `<tasks>`, `params: []`): skip only the current occurrence to the next.\n'
@@ -302,6 +302,8 @@ export function reviewUser(now: NowContext, facts: WeekFacts): string {
 
 export interface CommandTaskInput {
   checkOnly?: boolean;
+  /** The name of the linked app, given only when the request is about apps. */
+  app?: string;
   id: string;
   title: string;
   dueDate: string | null;
@@ -586,6 +588,7 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], shareWriting:
       task.sectionName ? `section=${line(task.sectionName)}` : task.sectionId ? `section_id=${task.sectionId}` : null,
       task.recurrenceRule ? `repeat=${task.recurrenceRule}${task.recurrenceMode === 'completion' ? '(completion)' : ''}` : null,
       task.checkOnly ? 'kind=check' : null,
+      task.app ? `app=${line(task.app)}` : null,
       task.tags?.length ? `tags=${task.tags.map((tag) => '@' + line(tag)).join(',')}` : null,
       task.isMit ? 'mit=true' : null,
       task.isEvening ? 'evening=true' : null,

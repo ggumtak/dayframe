@@ -37,6 +37,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T16 task run|Today run bar|focus runtime|`start_run_focus`, `advance_run_focus`, `stop_run_focus`|queue preparation only: `edit_item` daily_focus/today_order (E); the timer itself is phone-only|personal|yes|no|no (timer)|local timer|workspaceCommands.test|implemented|
 |T17 hidden completions|Completed list|`dayframe-dismissed-completions-v1`|none|none|—|—|—|—|record sync|—|excluded: display preference for the completed list, no meaning outside it|
 |T18 folded Today groups|Today|`dayframe-today-folded`|none|none|—|—|—|—|record sync|—|excluded: view state of one screen|
+|T19 app a task opens|Detail, task menu, Today row|`dayframe-task-apps-v1`|`add_task`, `update_task` task_app|none yet|none|yes|no|app toast|record sync|appLink.test, storage.test|next|
 |L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`|`list_projects`, `edit_item` projects (create, rename), `project_meta` (check_only_default)|none|yes|delete confirms|app toast; delete none|queued|ai.test, mcp.test|next|
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`|`edit_item` sections (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
@@ -93,8 +94,8 @@ Every command, with its matrix row.
 
 |Command|Row|
 |---|---|
-|`add_task`|T1, T6|
-|`update_task`|T2, T3, T9, T11, T12|
+|`add_task`|T1, T6, T19|
+|`update_task`|T2, T3, T9, T11, T12, T19|
 |`complete_task`, `reopen_task`|T4|
 |`skip_task_occurrence`|T5|
 |`promote_subtask`|T6|
@@ -200,6 +201,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 |`dayframe-last-tab-v1`|A2|
 |`dayframe-habit-order-v1`|H6|
 |`dayframe-task-links-v1`|T11|
+|`dayframe-task-apps-v1`|T19 (package names: account sync only, never in a backup file)|
 |`dayframe-day-type-v1`|D1, D2, D4|
 |`dayframe-routine-apps-v1`|H7|
 |`dayframe-insights-v1`|W3|
@@ -229,5 +231,5 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 4. Pomodoro, workout and reading gaps: rotations over MCP (F4), workout routines and memos in 에일리 and MCP (X1–X3), skincare writes in 에일리 (K1).
 
 Later: occurrence skip and subtask promotion over MCP (T5, T6), start conditions and reminders over MCP (T11, T12,
-H5), habit schedule writes over MCP (H7), checklist templates (T13), list/section/tag deletion over MCP (L1–L3) with
+H5), the app a task opens over MCP (T19), habit schedule writes over MCP (H7), checklist templates (T13), list/section/tag deletion over MCP (L1–L3) with
 the same hard confirmation, break ideas (F5).

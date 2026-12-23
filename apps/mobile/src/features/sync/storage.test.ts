@@ -35,7 +35,7 @@ import {
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { recoveryAction } from './mcpRecovery.ts';
-import { DamagedRecord, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
+import { DamagedRecord, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, taskAppsKey, weeklyMemoKey } from './records.ts';
 
 // Node loads one isolated module per simulated device or restart.
 const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => import('./storage.ts?' + query);
@@ -264,6 +264,90 @@ test('insights · a legacy switch from A to B cannot transfer a selection or dat
       await checkPeer(device, 'A', a, offline ? 2 : 1);
       assert.deepEqual(sent, offline ? [{ owner: 'A', revision: 1, value: a }] : []);
     }
+  } finally { hooks.deregister(); }
+});
+
+test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline and an account switch', async () => {
+  const hooks = memoryDevices();
+  try {
+    const rows = new Map();
+    const sync = async (phone: Awaited<ReturnType<typeof loadStorage>>, owner = 'owner') => {
+      for (let i = 0; i < 6; i++) {
+        if (!await phone.exchangeRecords(owner, async (known, changes) => {
+          if (owner !== 'owner') {
+            assert.ok(!changes.some(c => c.key === taskAppsKey && c.value));
+            return [];
+          }
+          for (const c of changes) {
+            const revision = rows.get(c.key)?.revision ?? 0;
+            if (revision === c.revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+          }
+          return [...rows.values()].filter(r => known[r.record_key] !== r.revision);
+        })) return;
+      }
+      assert.fail('exchange did not settle');
+    };
+    const read = async (phone: Awaited<ReturnType<typeof loadStorage>>) => JSON.parse(await phone.recordStorage.getItem(taskAppsKey) ?? 'null');
+    const write = (phone: Awaited<ReturnType<typeof loadStorage>>, value: object) => phone.recordStorage.setItem(taskAppsKey, JSON.stringify(value));
+    const book = { app: 'book', appLabel: '책' }, video = { app: 'video' }, words = { app: 'words' };
+    const phone = await loadStorage('device=apps-phone');
+    await phone.bindRecords('owner', 'owner');
+    await write(phone, { a: book, b: video });
+    await sync(phone);
+
+    // The old version mirrors the row without reading it, and must not clear it once it is updated.
+    const old = await loadStorage('device=apps-tablet&legacyInsights');
+    await old.bindRecords('owner', 'owner');
+    await sync(old);
+    await old.recordStorage.setItem('dayframe-insights-v1', '[]');
+    await sync(old);
+    assert.deepEqual(rows.get(taskAppsKey), { record_key: taskAppsKey, revision: 1, payload: { a: book, b: video } });
+    const tablet = await loadStorage('device=apps-tablet&upgraded');
+    await tablet.bindRecords('owner', 'owner');
+    await sync(tablet);
+    assert.deepEqual(await read(tablet), { a: book, b: video });
+    assert.equal(rows.get(taskAppsKey).revision, 1);
+
+    // Offline on both: one deletes a and changes b, the other links c.
+    await write(phone, { b: words });
+    await write(tablet, { a: book, b: video, c: book });
+    for (const device of [phone, tablet, phone]) await sync(device);
+    assert.deepEqual(await read(phone), { b: words, c: book });
+    assert.deepEqual(await read(tablet), await read(phone));
+    // One picks the app again under another name, the other changes the app: a link never mixes the two.
+    await write(phone, { b: { app: 'words', appLabel: 'Words' }, c: book });
+    await write(tablet, { b: video, c: book });
+    for (const device of [phone, tablet, phone]) await sync(device);
+    assert.deepEqual(await read(phone), { b: video, c: book });
+    assert.deepEqual(await read(tablet), await read(phone));
+    // The last link removed offline stays removed after a restart.
+    await write(phone, {});
+    const restarted = await loadStorage('device=apps-phone&restarted');
+    await restarted.bindRecords('owner', 'owner');
+    for (const device of [restarted, tablet]) await sync(device);
+    assert.deepEqual(await read(tablet), {});
+
+    await write(restarted, { d: book });
+    await restarted.detachRecords('owner');
+    await restarted.bindRecords('other', null);
+    assert.equal(await read(restarted), null);
+    await sync(restarted, 'other');
+    await restarted.detachRecords('other');
+    await restarted.bindRecords('owner', null);
+    assert.deepEqual(await read(restarted), { d: book });
+
+    // The account changes while an older version is installed again. It leaves rows it does not know where they are.
+    const rolledBack = await loadStorage('device=apps-phone&legacyInsights');
+    await rolledBack.bindRecords('owner', 'owner');
+    await rolledBack.detachRecords('owner');
+    await rolledBack.bindRecords('other', null);
+    const updated = await loadStorage('device=apps-phone&updated');
+    await updated.bindRecords('other', 'other');
+    assert.equal(await read(updated), null);
+    await sync(updated, 'other');
+    await updated.detachRecords('other');
+    await updated.bindRecords('owner', null);
+    assert.deepEqual(await read(updated), { d: book });
   } finally { hooks.deregister(); }
 });
 

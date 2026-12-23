@@ -1,3 +1,4 @@
+import { copyTaskApps } from '@/features/appLink/taskApps';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { kindReader, useTaskKinds } from '@/features/tasks/useTaskKinds';
@@ -652,6 +653,7 @@ export function BatchBar({
       cloneDescendants(root.id, clonedId);
     });
 
+    copyTaskApps(idMap);
     const copiedReminders: string[] = [];
     for (const [oldId, newId] of idMap.entries()) {
       const ownReminder = reminderOverrides.tasks[oldId];
@@ -1082,6 +1084,7 @@ export function BatchBar({
       cloneDescendants(sub.id, copyId);
     }
 
+    copyTaskApps(idMap);
     const copiedReminders: string[] = [];
     for (const [oldId, newId] of idMap.entries()) {
       const ownReminder = reminderOverrides.tasks[oldId];
@@ -1177,6 +1180,7 @@ export function BatchBar({
     const nextPosByBucket = new Map<string, number>();
     const createdRootIds: string[] = [];
     let totalSubs = 0;
+    const copies: [from: string, to: string][] = [];
 
     const cloneSubtreeChildren = (oldParentId: string, newParentId: string) => {
       const openSubs = (children.get(oldParentId) ?? []);
@@ -1187,15 +1191,16 @@ export function BatchBar({
           input: groupedChildInput(child, newParentId, pos),
           taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
         });
+        copies.push([child.id, clonedChildId]);
         pos += 1024;
         totalSubs += 1;
         cloneSubtreeChildren(child.id, clonedChildId);
       }
       for (const child of doneSubs) {
-        actions.create({
+        copies.push([child.id, actions.create({
           input: groupedChildInput(child, newParentId, pos),
           taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
-        });
+        })]);
         pos += 1024;
         totalSubs += 1;
       }
@@ -1231,9 +1236,11 @@ export function BatchBar({
         taskKind: kindOf(task.id), tagNames: tagNames.get(task.id),
       });
       createdRootIds.push(newId);
+      copies.push([task.id, newId]);
       cloneSubtreeChildren(task.id, newId);
     }
 
+    copyTaskApps(copies);
     setSheet(null);
     showToast(
       totalSubs > 0

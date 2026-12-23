@@ -1,3 +1,4 @@
+import { TaskAppRow } from '@/features/appLink/AppLink';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { TaskKindToggle } from '@/features/tasks/TaskKindToggle';
@@ -1094,6 +1095,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
             <PracticeRow day={todayIso} target={{ kind: 'task', id: task.id }} />
             {kindsReady && <TaskKindToggle value={checkOnly ? 'check' : 'focus'}
               onChange={kind => setTaskKind(task.id, kind)} />}
+            <TaskAppRow taskId={task.id} checkOnly={checkOnly} />
             {/* What is set beyond the meta line and the toolbar: a subtask's way out, 핵심, 저녁, an own alert, tags. */}
             {parent || isMit || isEvening || showReminderChip || attachedTags.length ? (
               <View style={styles.chipLine}>

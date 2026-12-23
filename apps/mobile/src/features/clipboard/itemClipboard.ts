@@ -1,3 +1,4 @@
+import { setTaskApp, taskApps } from '@/features/appLink/taskApps';
 import { kindReader, refreshKinds } from '@/features/tasks/useTaskKinds';
 import { useSyncExternalStore } from 'react';
 
@@ -113,7 +114,7 @@ export function copyTasksToClipboard(
   const kindOf = kindReader(sources.flatMap(({ task, subtasks }) => [task, ...subtasks]));
   if (!kindOf) return;
   const items = sources.map(({ task, subtasks }) => snapshotTask(task, {
-    kindOf, tagNames: lookup?.tagsOf?.(task.id),
+    kindOf, appOf: id => taskApps.get()[id], tagNames: lookup?.tagsOf?.(task.id),
     subtasks,
   }));
 
@@ -181,9 +182,10 @@ export function pasteTasksFromClipboard(
       tagNames: spec.tagNames.length > 0 ? spec.tagNames : undefined,
     });
     createdParentIds.push(parentId);
+    if (item.app) setTaskApp(parentId, item.app);
 
     spec.subtasks.forEach((sub, index) => {
-      deps.create({
+      const subtaskId = deps.create({
         taskKind: sub.taskKind,
         input: {
           title: sub.title,
@@ -197,6 +199,7 @@ export function pasteTasksFromClipboard(
           section_id: null,
         },
       });
+      if (sub.app) setTaskApp(subtaskId, sub.app);
     });
   }
 

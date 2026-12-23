@@ -1,4 +1,5 @@
 import { listChecks, resolvedListChecks } from '@/features/tasks/projectMeta';
+import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { ApiFailure, MutationAbortedError } from '@/lib/apiErrors';
@@ -469,7 +470,9 @@ queryClient.setMutationDefaults(writes.deleteTask, {
     );
     // From here the cache itself no longer holds them; if the delete fails they come back visibly.
     unhideTasks(removed);
+    return [...removed];
   },
+  onSuccess: (_result, id: string, removed?: string[]) => forgetTaskApps(removed ?? [id]),
   onSettled: () => settle(keys.tasks, keys.completedTasks, keys.done, keys.taskTags),
 });
 
@@ -659,7 +662,9 @@ queryClient.setMutationDefaults(writes.deleteProject, {
       { queryKey: keys.done },
       (list) => list?.filter((item) => item.task.project_id !== id && !dropped.has(item.task.id)),
     );
+    return [...dropped];
   },
+  onSuccess: (_result, _id: string, dropped?: string[]) => forgetTaskApps(dropped ?? []),
   onSettled: () => settle(keys.projects, keys.sections, keys.tasks, keys.taskTags, keys.completedTasks, keys.done),
 });
 

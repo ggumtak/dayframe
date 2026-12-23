@@ -1,3 +1,5 @@
+import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/assistant';
+import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
@@ -709,6 +711,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       listLabel,
       sectionLabel ? `섹션 ${sectionLabel}` : null,
       kindCopy[kind],
+      ...describeApp(action.taskApp),
       action.addTags.length ? action.addTags.map((t) => `@${t}`).join(' ') : null,
       action.isMit ? '오늘의 핵심' : null,
       action.isEvening ? '오늘 저녁' : null,
@@ -742,6 +745,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.sectionId === 'clear') parts.push('섹션 해제');
     else if (action.sectionId && sectionById.has(action.sectionId)) parts.push(`섹션 ${sectionById.get(action.sectionId)!.name}`);
     if (action.taskKind) parts.push(kindCopy[action.taskKind]);
+    parts.push(...describeApp(action.taskApp));
     if (action.addTags.length) parts.push(action.addTags.map((t) => `+@${t}`).join(' '));
     if (action.removeTags.length) parts.push(action.removeTags.map((t) => `-@${t}`).join(' '));
     if (action.isMit === true) parts.push('오늘의 핵심 지정');
@@ -927,7 +931,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const minutesText = !pomodoroText && typeof action.habitMinutes === 'number'
       ? formatDurationMinutes(action.habitMinutes)
       : null;
-    const appText = action.habitApp && action.habitApp !== 'clear' ? `앱 ${action.habitApp.appLabel}` : null;
+    const appText = action.habitApp && action.habitApp !== 'clear' ? describeApp(action.habitApp)[0] : null;
     const quoteText = action.habitQuote && action.habitQuote !== 'clear' ? `“${action.habitQuote}”` : null;
     const reminder = action.habitReminderTime && action.habitReminderTime !== 'off'
       ? `${formatClock(action.habitReminderTime, timeFormat)} 알림`
@@ -979,8 +983,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
-    if (action.habitApp === 'clear') parts.push('연결 앱 해제');
-    else if (action.habitApp) parts.push(`앱 ${action.habitApp.appLabel}`);
+    parts.push(...describeApp(action.habitApp ?? undefined));
     if (action.habitEmoji === 'clear') parts.push('아이콘 삭제');
     else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
     if (action.habitQuote === 'clear') parts.push('응원 문구 삭제');
@@ -2468,6 +2471,7 @@ export default function AskAssistant() {
           ];
 
           if (action.reminderMinutes !== null) setTaskReminder(createdId, action.reminderMinutes);
+          applyTaskApp(createdId, action.taskApp);
 
           if (action.isMit === true && !getDailyFocus(liveTodayIso).mitIds.includes(createdId)) {
             const mitResult = toggleMitTask(liveTodayIso, createdId);
@@ -2614,6 +2618,7 @@ export default function AskAssistant() {
             setTaskKind(existing.id, action.taskKind);
             localUndo.push(() => setTaskKind(existing.id, previous));
           }
+          localUndo.push(...applyTaskApp(existing.id, action.taskApp));
           if (action.subtasks.length > 0) {
             const base = nextPosition(liveOpen.filter((task) => task.parent_task_id === existing.id));
             action.subtasks.forEach((subTitle, index) => {
@@ -2809,6 +2814,7 @@ export default function AskAssistant() {
             }
           };
           cloneDescendants(existing.id, copyId);
+          copyTaskApps(idMap);
 
           const copiedReminders: string[] = [];
           for (const [oldId, newId] of idMap.entries()) {
@@ -3850,6 +3856,8 @@ export default function AskAssistant() {
       taskCount: countByTag.get(tag.id) ?? 0,
     }));
 
+    // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
+    const wantsApps = needsInstalledApps(text, targetRoom.messages);
     const contextTasks: CommandTaskInput[] = buildCommandTaskTree(
       liveOpen,
       (task) => {
@@ -3872,7 +3880,7 @@ export default function AskAssistant() {
           recurrenceRule: task.recurrence_rule,
           recurrenceMode: task.recurrence_rule ? task.recurrence_mode : null,
           notes: task.notes,
-          tags: tagNamesByTask.get(task.id), checkOnly: checks.has(task.id),
+          tags: tagNamesByTask.get(task.id), checkOnly: checks.has(task.id), app: wantsApps ? taskApps.get()[task.id]?.appLabel : undefined,
           isMit: liveMitSet.has(task.id),
           isEvening: liveEveningSet.has(task.id),
           afterLabel,
@@ -4032,10 +4040,8 @@ export default function AskAssistant() {
         pinned: item.pinned,
       }));
 
-    // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
-    const wantsApps = needsInstalledApps(text, targetRoom.messages);
     const deviceApps = wantsApps ? getCachedInstalledApps() : [];
-    const schemaApps = mergeAvailableApps(deviceApps, liveHabitMeta);
+    const schemaApps = mergeAvailableApps([...linkedTaskApps(), ...deviceApps], liveHabitMeta);
 
     const tabConfig = getTabBarConfig();
     const filters = [...getSavedFilters()].sort((a, b) => Number(b.id === origin.filterId) - Number(a.id === origin.filterId)).slice(0, 60);

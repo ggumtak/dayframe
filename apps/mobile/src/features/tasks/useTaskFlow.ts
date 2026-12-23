@@ -1,3 +1,4 @@
+import { copyTaskApps } from '@/features/appLink/taskApps';
 import { kindReader } from '@/features/tasks/useTaskKinds';
 import { useCallback, useRef } from 'react';
 
@@ -389,7 +390,7 @@ export function useTaskFlow() {
       },
       taskKind: kindOf(task.id), tagNames: options.tagNames,
     });
-    allChildren.forEach((child, index) => {
+    const copies = allChildren.map((child, index) => [child.id,
       actions.create({
         taskKind: kindOf(child.id),
         input: {
@@ -400,8 +401,8 @@ export function useTaskFlow() {
           position: (index + 1) * 1024,
           parent_task_id: newId,
         },
-      });
-    });
+      })] as const);
+    copyTaskApps([[task.id, newId], ...copies]);
     showToast(
       allChildren.length
         ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했습니다.`
