@@ -18,7 +18,7 @@ import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 import {
   activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
 } from './model';
-import { addInsight, insights, removeInsight, resolutionSelection, restoreInsight, saveInsightText, setResolution, updateInsight } from './store';
+import { addInsight, insights, removeInsight, removeInsights, resolutionSelection, restoreInsight, restoreInsights, saveInsightText, setResolution, updateInsights } from './store';
 
 const KINDS: InsightKind[] = ['insight', 'resolve'];
 
@@ -193,9 +193,7 @@ export function InsightView({
     haptic.tap();
     const nextPinned = !allSelectedPinned;
     const snapshot = selectedItems.map((item) => ({ id: item.id, pinned: !!item.pinned }));
-    for (const item of selectedItems) {
-      updateInsight(item.id, { pinned: nextPinned });
-    }
+    updateInsights(snapshot.map(({ id }) => ({ id, pinned: nextPinned })));
     showToast(
       nextPinned
         ? (count === 1 ? '맨 위에 고정했어요.' : `${count}개 고정했어요.`)
@@ -204,7 +202,7 @@ export function InsightView({
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
-          for (const entry of snapshot) updateInsight(entry.id, { pinned: entry.pinned });
+          updateInsights(snapshot);
         },
       },
     );
@@ -215,9 +213,7 @@ export function InsightView({
     if (!count) return;
     haptic.tap();
     const snapshot = selectedItems.map((item) => ({ id: item.id, kind: item.kind }));
-    for (const item of selectedItems) {
-      updateInsight(item.id, { kind: nextKind });
-    }
+    updateInsights(snapshot.map(({ id }) => ({ id, kind: nextKind })));
     setKindSheetOpen(false);
     const label = INSIGHT_KIND_LABEL[nextKind];
     showToast(
@@ -226,7 +222,7 @@ export function InsightView({
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
-          for (const entry of snapshot) updateInsight(entry.id, { kind: entry.kind });
+          updateInsights(snapshot);
         },
       },
     );
@@ -249,11 +245,7 @@ export function InsightView({
   const batchDelete = () => {
     if (!count) return;
     haptic.warning();
-    const removed: Insight[] = [];
-    for (const item of selectedItems) {
-      const deleted = removeInsight(item.id);
-      if (deleted) removed.push(deleted);
-    }
+    const removed = removeInsights(selectedItems.map((item) => item.id));
     exitSelecting();
     if (removed.length > 0) {
       showToast(
@@ -262,7 +254,7 @@ export function InsightView({
           actionLabel: '실행 취소',
           onAction: () => {
             haptic.light();
-            for (const entry of removed) restoreInsight(entry);
+            restoreInsights(removed);
           },
         },
       );
