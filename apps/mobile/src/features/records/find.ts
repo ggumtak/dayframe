@@ -1,3 +1,5 @@
+import { Temporal } from '@js-temporal/polyfill';
+
 import type { BucketWish } from '../bucket/list.ts';
 import type { DiaryMap, MistakeStoreState } from '../diary/model.ts';
 import { type RewriteMap, savedRewrites } from '../diary/rewrite.ts';
@@ -99,6 +101,14 @@ export function workoutItems(logs: readonly Entry[], programs: readonly SessionL
   }));
   for (const log of programs) log.blocks.forEach((block, i) => block.forEach((exercise, j) => add(log, i + '/' + j, exercise.name, exercise.memo)));
   return items('workout', rows.sort((a, b) => b.when - a.when));
+}
+
+/** The day a record belongs to. A damaged date gives none: the writing is still found and shown, only without its date. */
+export function recordDay(when: string | number, zone: string): Temporal.PlainDate | null {
+  try {
+    return typeof when === 'string' ? Temporal.PlainDate.from(when)
+      : Temporal.Instant.fromEpochMilliseconds(when).toZonedDateTimeISO(zone).toPlainDate();
+  } catch { return null; }
 }
 
 export const recordWords = (query: string) => [...new Set(lower(query).split(/\s+/).filter(Boolean))];

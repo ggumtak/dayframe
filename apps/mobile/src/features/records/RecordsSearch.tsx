@@ -15,7 +15,7 @@ import { showToast } from '@/lib/toast';
 import { CARD_GAP, fontFamily, radius, space, useTheme } from '@/theme';
 
 import * as c from './copy';
-import { findRecords, RECORD_KINDS, type RecordItem, type RecordKind, recordSnippet, recordWords, shownText } from './find';
+import { findRecords, RECORD_KINDS, recordDay, type RecordItem, type RecordKind, recordSnippet, recordWords, shownText } from './find';
 import { useRecords } from './useRecords';
 
 const FIRST = 4;
@@ -29,9 +29,8 @@ function working(owner: string) {
 }
 
 function dayOf(when: string | number, today: string) {
-  const day = typeof when === 'string' ? Temporal.PlainDate.from(when)
-    : Temporal.Instant.fromEpochMilliseconds(when).toZonedDateTimeISO(deviceTimeZone()).toPlainDate();
-  return formatDate(day, Temporal.PlainDate.from(today));
+  const day = recordDay(when, deviceTimeZone());
+  return day ? formatDate(day, Temporal.PlainDate.from(today)) : '';
 }
 
 const RecordRow = memo(function RecordRow({ row, words, today, open }: {

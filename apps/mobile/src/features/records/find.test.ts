@@ -5,7 +5,7 @@ import { newNote } from '../../../../../packages/shared/notes.ts';
 import type { MistakeEntry } from '../diary/model.ts';
 import type { RewriteMap } from '../diary/rewrite.ts';
 import {
-  bucketItems, findRecords, insightItems, mistakeItems, noteItems, readingItems, type RecordItem, recordSnippet, recordWords, rewriteItems, shownText,
+  bucketItems, findRecords, insightItems, mistakeItems, noteItems, readingItems, recordDay, type RecordItem, recordSnippet, recordWords, rewriteItems, shownText,
   thoughtItems, workoutItems,
 } from './find.ts';
 
@@ -25,6 +25,17 @@ test('a diary day is found by any of its words and opens that day', () => {
 test('copies kept from another device are found as well, also on a day that has nothing else', () => {
   const rows = thoughtItems(day('2026-01-04', '', { otherTexts: ['기차를 놓쳤다', ' '] }), '다른 기록');
   assert.deepEqual(rows.map(({ note, text }) => [note, text]), [['다른 기록', '기차를 놓쳤다']]);
+});
+
+test('a damaged date leaves the record findable and gives no day instead of throwing', () => {
+  assert.equal(String(recordDay('2026-01-04', 'Asia/Seoul')), '2026-01-04');
+  assert.equal(String(recordDay(Date.parse('2026-01-04T16:00:00Z'), 'Asia/Seoul')), '2026-01-05');
+  for (const bad of ['', '2026-02-31', 'week', NaN, Infinity, 9e15]) assert.equal(recordDay(bad, 'Asia/Seoul'), null, String(bad));
+  const [insight] = insightItems([{ id: 'x', kind: 'insight', text: '물을 마시자', createdAt: 'broken' } as never]);
+  assert.equal(recordDay(insight.when!, 'Asia/Seoul'), null);
+  assert.equal(find([insight], '물을').length, 1);
+  const [memo] = mistakeItems({ entries: [], reviews: {} } as never, { week: { content: '일찍 나가기' } } as never, { memo: '', promise: '' });
+  assert.equal(recordDay(memo.when!, 'Asia/Seoul'), null);
 });
 
 test('a hit in the AI topic shows the topic, not an unrelated line of the day', () => {
