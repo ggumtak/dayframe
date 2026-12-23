@@ -11,7 +11,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSe
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, Dimensions, type GestureResponderEvent, Platform, View } from 'react-native';
+import { Dimensions, type GestureResponderEvent, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -35,7 +35,7 @@ import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { UpdateProvider } from '@/features/update/useUpdate';
-import { cancelBackExit, cancelBackExitOnTouch, installBackExit } from '@/lib/backExit';
+import { cancelBackExit, cancelBackExitOnTouch } from '@/lib/backExit';
 import { isConfigured } from '@/lib/env';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
@@ -57,8 +57,6 @@ const handlePersistSuccess = () => {
 };
 
 installGlobalErrorHandlers();
-// Before anything renders, so every other Back listener is asked first (lib/backExit.ts).
-if (Platform.OS === 'android') installBackExit(BackHandler, AppState);
 purgeRetiredRecords();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();

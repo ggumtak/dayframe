@@ -40,8 +40,9 @@ interface AppStateSource {
 
 /**
  * Asks before Back closes the app. React Native runs the newest Back listener first and closes the app when none takes
- * the press. Call this once while the root layout module loads: every screen, sheet and the navigator itself subscribe
- * later, from effects, so this listener is always the last one asked and only sees a Back that would close the app.
+ * the press. Call this once before Expo Router is even loaded: the navigator and every screen subscribe later, from
+ * effects, so this listener is always the last one asked and only sees a Back that would close the app. The root layout
+ * would be too late when it loads in its own chunk, because the navigator does not wait for it.
  */
 export function installBackExit(back: BackSource, appState: AppStateSource): void {
   back.addEventListener('hardwareBackPress', askOrExit);
