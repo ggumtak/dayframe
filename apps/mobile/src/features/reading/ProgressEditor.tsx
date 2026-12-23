@@ -94,7 +94,8 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
       : range ? c.ebookRange(range.min, range.max) : c.logError;
   const canRemove = prior != null;
   // Leaving drops what was typed, so the way out shows only while both boxes are as they opened.
-  const footer = input === start(selected, when, way).text && totalInput === (savedTotal?.toString() ?? '') ? link : null;
+  const opening = start(selected, when, way).text;
+  const footer = input === opening && totalInput === (savedTotal?.toString() ?? '') ? link : null;
   const change = (value: Way) => {
     setWay(value);
     setInput(start(selected, when, value).text);
@@ -137,6 +138,7 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
       }),
     }], view.pages, annotate(by));
   };
+  const submit = () => { if (canSave) commit(page, false, 'page'); };
 
   if (choosing) return <>
     {view.active.map(item => <Row key={item.id} label={item.edition.head.value.title}
@@ -181,9 +183,14 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
         <View style={styles.entry}>
           <Field titled={onEbook} key={way + when + selected.id} style={s.flex} label={titles[way]} placeholder=""
             value={input} onChangeText={v => { setInput(v); setError(''); }} maxLength={6} keyboardType={way === 'percent' ? 'decimal-pad' : 'number-pad'}
-            selectTextOnFocus returnKeyType="done" onSubmitEditing={() => { if (canSave) commit(page, false, 'page'); }} />
+            selectTextOnFocus returnKeyType="done" onSubmitEditing={submit} />
           {onEbook ? <Field titled style={s.flex} label={c.ebookTotalShort} value={totalInput} maxLength={6} keyboardType="number-pad"
-            selectTextOnFocus onChangeText={v => { setTotalInput(v); setError(''); }} /> : <>
+            selectTextOnFocus returnKeyType="done" onSubmitEditing={submit} onChangeText={v => {
+              setTotalInput(v);
+              // The page it opened with was counted in the old total. Kept, it would offer another bookmark.
+              if (input === opening) setInput('');
+              setError('');
+            }} /> : <>
             <Txt variant="bodyStrong" tone="muted" style={styles.unit}>{way === 'percent' ? '%' : c.unitPages}</Txt>
             <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, 'page')} />
           </>}
