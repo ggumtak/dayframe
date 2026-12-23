@@ -45,7 +45,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
     drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; return { saved: true }; };
-  export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], feedbackDomain = 'feedback', activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
+  export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], recordStorage = { getItem: key => state.scoped?.[key] ?? null },
+    ownerKeys = new Set(['dayframe-active-resolution-v1', 'dayframe-schedule-feedback-v1', 'dayframe-task-apps-v1', 'dayframe-task-pomodoro-v1']);
 `);
 
 test('v2 restore and later send preserve old habit IDs and practice writing whether the goal link arrives early or late', async () => {
@@ -100,6 +101,16 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
     await exportBackup(owner);
     assert.equal(JSON.parse(state.saved.device[kept])[task].id, to);
     assert.equal(state.saved.device[gone], undefined);
+
+    // What lives under its owner's key is in the file too, except the app a task opens on this phone.
+    const scoped = {
+      'dayframe-schedule-feedback-v1': JSON.stringify({ [date]: { content: 'A' } }),
+      'dayframe-task-pomodoro-v1': JSON.stringify({ [task]: { focus: 50, rest: 10, rounds: 2 } }),
+    };
+    Object.assign(state, { stored: {}, unsaved: [], growth: new Map(), steps: new Map(), scoped: { ...scoped, 'dayframe-task-apps-v1': JSON.stringify({ [task]: { app: 'x' } }) } });
+    await exportBackup(owner);
+    assert.deepEqual(state.saved.device, scoped);
+    state.scoped = {};
 
     // Notes: whole through the file, one this version can't read is reported and never stops the rest.
     const page = newNote(id(), id(), 1, { title: 'A', text: 'B' }), other = newNote(id(), id(), 1, { text: 'C' });
