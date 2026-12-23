@@ -55,6 +55,13 @@ export default [
   { ...base, ...size(360), name: 'handoff-link', path: '/diary?section=thought&handoff=1', steps: [{ expectText: 'AI랑 같이 읽기' }] },
   { ...base, ...size(360), name: 'handoff-custom', steps: [...open, { click: { text: '직접 선택' } }, { expectText: '첫날' }] },
   { ...base, ...size(360), name: 'handoff-start', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '초기화' }] },
+  // Escape (Back on Android) leaves the calendar first, then the sheet.
+  { ...base, ...size(360), name: 'handoff-back', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '뒤로' },
+    { press: 'Escape' }, { expectText: 'AI랑 같이 읽기' }, { wait: 300 }] },
+  { ...base, ...size(360), name: 'handoff-closed', steps: [...open, { measure: async page => {
+      const checked = await page.getByRole('radio').evaluateAll(all => all.map(el => el.getAttribute('aria-checked')));
+      assert.deepEqual(checked, ['true', 'false', 'false', 'false']);
+    } }, { press: 'Escape' }, { wait: 600 }, { rejectText: 'AI랑 같이 읽기' }] },
   { ...base, ...size(360), name: 'handoff-cleared', steps: [...open, { click: { text: '관찰일기 시작일' } }, { click: { text: '초기화' } },
     { expectText: '정하지 않음' }, { expectText: '최근 90일' }] },
   { ...base, ...size(360), name: 'handoff-empty-after-start', storage: storage(sample.slice(0, 2)), steps: open },

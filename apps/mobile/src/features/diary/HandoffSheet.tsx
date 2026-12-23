@@ -91,7 +91,7 @@ export function HandoffSheet({ visible, onClose, today, flush }: {
     if (visible) setPicking(null);
   }
   return (
-    <Sheet visible={visible} onClose={onClose} title={picking ? PICK_TITLES[picking] : 'AI랑 같이 읽기'}>
+    <Sheet visible={visible} onClose={onClose} onBack={picking ? () => setPicking(null) : undefined} title={picking ? PICK_TITLES[picking] : 'AI랑 같이 읽기'}>
       {visible ? <Handoff today={today} flush={flush} onClose={onClose} picking={picking} setPicking={setPicking} /> : null}
     </Sheet>
   );
@@ -169,7 +169,7 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.content}>
         <View style={styles.chips} accessibilityRole="radiogroup">
           {periodOptions(start).map(option => (
-            <Chip key={option.value} label={option.label} selected={period === option.value} style={{ minHeight: 40 }}
+            <Chip key={option.value} radio label={option.label} selected={period === option.value} style={{ minHeight: 40 }}
               onPress={() => { haptic.tap(); setChosen(option.value); }} />
           ))}
         </View>
