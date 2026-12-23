@@ -49,7 +49,7 @@ test("a release has no self-check, and the meditation player is tested before ev
   assert.match(env.EXPO_PUBLIC_SELF_CHECK, /^\$\{\{ !\(github\.ref_type == 'tag' \|\| .*inputs\.version != ''\)\) && '1' \|\| '' \}\}$/);
   const route = readFileSync(new URL("../apps/mobile/src/app/self-check-drag.tsx", import.meta.url), "utf8");
   assert.match(route, /process\.env\.EXPO_PUBLIC_SELF_CHECK === '1'\s[^:]*require\('@\/features\/selfCheck\/DragCheck'\)[^:]*: null;/);
-  assert.match(step("build", "Test the meditation player"), /:meditation-audio:testReleaseUnitTest/);
+  assert.match(step("build", "Test the meditation player"), /:meditation-audio:testDebugUnitTest/);
   const names = steps.map((item) => item.name);
   assert.ok(names.indexOf("Generate the Android project") < names.indexOf("Test the meditation player"));
   assert.ok(names.indexOf("Test the meditation player") < names.indexOf("Build the release APK"));

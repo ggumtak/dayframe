@@ -150,7 +150,7 @@ jobs:
       # The player's arithmetic. The emulator below proves the rest of it against Android itself.
       - name: Test the meditation player
         working-directory: apps/mobile/android
-        run: ./gradlew :meditation-audio:testReleaseUnitTest --no-daemon "-PreactNativeArchitectures=$ANDROID_ABIS"
+        run: ./gradlew :meditation-audio:testDebugUnitTest --no-daemon "-PreactNativeArchitectures=$ANDROID_ABIS"
 
       - name: Prepare the signing key
         env:
