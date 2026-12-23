@@ -10,6 +10,7 @@ import {
 import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
 import { stepPages } from '../habitSteps/state.ts';
+import { notePages } from '../notes/state.ts';
 import { readingPages } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
@@ -27,6 +28,8 @@ import {
 
 const CHANGE_BATCH = 24;
 const PAGE_LIMIT = 48;
+/** Letters of the pages with a `weight` (notes) in one request. A single larger page still goes, alone. */
+const CHANGE_WEIGHT = 400_000;
 
 interface Row { record_key: string; revision: number; payload: Json }
 interface Change { key: string; revision: number; value: Json }
@@ -71,7 +74,7 @@ const quarantineKey = (id: string, key: string) => 'account-sync/quarantine/' + 
 const mirrorKeys = recordKeys.filter(key => key !== activeResolutionKey);
 const diskKey = (id: string, key: string) => key === activeResolutionKey ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
-const edits = new Set<() => void>();
+const edits = new Set<(slow?: boolean) => void>();
 let replica: Replica | undefined;
 let queued: Promise<unknown> = Promise.resolve();
 function ordered<T>(op: () => Promise<T>): Promise<T> {
@@ -86,7 +89,8 @@ export function onRecordChange(key: string, fn: (raw: string | null) => void) {
   set.add(fn);
   return () => { set.delete(fn); if (!set.size) listeners.delete(key); };
 }
-export function onRecordEdit(fn: () => void) {
+/** `slow`: an edit that will be followed by more within seconds, such as a long text being typed. */
+export function onRecordEdit(fn: (slow?: boolean) => void) {
   edits.add(fn);
   return () => { edits.delete(fn); };
 }
@@ -195,9 +199,9 @@ export function accessBucket(owner: string, change?: (before: BucketState) => Bu
 
 // Separate account-local books share the disk queue, exchange and retry machinery.
 // Quarantine a newer book independently so other features continue to sync.
-function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, deviceOnly?: string,
+function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { weight?: (page: P) => number; slow?: true }, deviceOnly?: string,
   independentPage?: (key: string, book: Book<P>, blocked?: ReadonlySet<string>) => boolean) {
-  const { prefixFor, matches, loadBook, writeBook, duringExchange, receivePages, readPage } = pages;
+  const { prefixFor, matches, loadBook, writeBook, duringExchange, receivePages, readPage, weight, slow } = pages;
   type State = {
     book?: Book<P>;
     blocked?: Set<string>;
@@ -272,7 +276,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
         for (const key of state.blocked ?? []) if (before.get(key) !== next.get(key)) throw new Error('Record unavailable');
         await persist(r, before, next);
         if (replica !== r || state.erased) throw new Error('Record account changed');
-        if (!deviceOnly || [...next].some(([k, v]) => k !== deviceOnly && before.get(k) !== v)) edits.forEach(fn => fn());
+        if (!deviceOnly || [...next].some(([k, v]) => k !== deviceOnly && before.get(k) !== v)) edits.forEach(fn => fn(slow));
       }
       if (state.book !== next) {
         state.book = next;
@@ -320,10 +324,16 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
   function collect(r: Replica, changes: Change[], known: Record<string, number>) {
     const state = get(r);
     state.sent.clear();
+    let room = CHANGE_WEIGHT;
     for (const [key, { revision, pending }] of state.book ?? []) {
       if (key === deviceOnly) continue;
       if (revision && !state.blocked?.has(key)) known[key] = revision;
       if (!pending || changes.length >= CHANGE_BATCH || !sendable(state, key)) continue;
+      if (weight) {
+        const size = weight(pending);
+        if (size > room && state.sent.size) continue;
+        room -= size;
+      }
       const change = { key, revision, value: pending };
       changes.push(change);
       state.sent.set(key, change);
@@ -391,6 +401,12 @@ export function stepProtection(owner: string): ReadonlySet<string> | undefined {
 export const eraseSteps = steps.erase;
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
+const notes = scopedStore(notePages, undefined, () => true);
+export const { snapshot: notesSnapshot, access: accessNotes, retry: retryNotes, erase: eraseNotes } = notes;
+/** Keys of notes this version could not read. They stay as they are and nothing is written over them. */
+export function notesProtection(owner: string): ReadonlySet<string> | undefined {
+  return replica?.id === owner ? notes.get(replica).blocked : undefined;
+}
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
@@ -404,7 +420,7 @@ const planningDrafts = scopedStore({
     if (wroteDraftConflicts(after)) publish(draftConflictPrefix(owner), null);
   },
 }, undefined, canSendPlanningDraft);
-const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, steps];
+const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, steps, notes];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const {
   snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,
