@@ -18,7 +18,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     defineTask: (_, run) => { state.button = run; } };
   export const defineTask = (_, run) => { state.button = run; };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
-  export const auth = { getSession: async () => ({ data: { session: { user: { id: state.session } } } }) };
+  export const auth = { getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
   export const accountApi = () => state.api;
   export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) });
   export { ApiFailure } from '${new URL('../../lib/apiErrors.ts', import.meta.url).href}';
@@ -27,7 +27,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
     quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
     noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
-    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget, noop as upcomingWidget };
+    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget };
+  export const upcomingWidget = ({ rows }) => rows.flatMap(row => row.id ?? row.task?.id ?? []);
   export const registerWidgetTaskHandler = run => { state.widget = run; };
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = {}, AppState = { addEventListener() {} },
     Linking = {}, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];
@@ -37,7 +38,9 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const getPermissionsAsync = async () => ({ granted: state.granted, canAskAgain: true });
   export const requestPermissionsAsync = async () => { throw new Error('asked for a permission'); };
   export const getAllScheduledNotificationsAsync = async () => { if (state.unreadable === 'alerts') throw new Error('busy'); return [...state.alerts.values()]; };
-  export const scheduleNotificationAsync = async request => { state.log.push('+' + request.content.title); state.alerts.set(request.identifier, request); };
+  export const scheduleNotificationAsync = async request => {
+    await state.scheduling?.(request); state.log.push('+' + request.content.title); state.alerts.set(request.identifier, request);
+  };
   export const cancelScheduledNotificationAsync = async id => { if (state.alerts.delete(id)) state.log.push('-' + id); };
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'react',
@@ -67,7 +70,8 @@ const task = (n: number, due: string, more: Partial<Task> = {}) => ({
   recurrence_local_time: null, occurrence_at: null, ...more,
 }) as Task;
 const settings = (more = {}) => JSON.stringify({ enabled: true, leadMinutes: 0, allDayHour: 9, briefingHour: null, ...more });
-const refresh = (widgetName = 'Today') => state.widget({ widgetInfo: { widgetName }, widgetAction: 'WIDGET_UPDATE', renderWidget: () => {} });
+const refresh = (widgetName = 'Today') => state.widget({ widgetInfo: { widgetName }, widgetAction: 'WIDGET_UPDATE',
+  renderWidget: (picture: unknown) => { state.drawn = picture; } });
 const tap = (clickAction: string, clickActionData: object) =>
   state.widget({ widgetInfo: { widgetName: 'Today' }, widgetAction: 'WIDGET_CLICK', clickAction, clickActionData, renderWidget: () => {} });
 const alertOf = (t: Task, due = t.due_at) => 'task-' + t.id + '-' + Date.parse(due!);
@@ -86,7 +90,7 @@ async function waiting(...writes: [string[], unknown][]) {
 let list: Task[];
 beforeEach(() => {
   list = [];
-  Object.assign(state, { unreadable: '', granted: true, session: 'me', alerts: new Map(), log: [], ids: 0,
+  Object.assign(state, { unreadable: '', granted: true, session: 'me', scheduling: null, alerts: new Map(), log: [], ids: 0,
     disk: new Map([['dayframe-account', 'me'], ['dayframe-widget', '{"signedIn":true,"tasks":[]}'], ['dayframe-reminder-settings', settings()]]),
     api: { openTasks: async () => [...list], projects: async () => [{ id: 'home', name: 'home' }], completionsSince: async () => [] },
   });
@@ -235,4 +239,19 @@ test('a task added or moved from a widget has its alert at once', async () => {
   Object.assign(state.api, { task: async () => old, updateTask: async () => moved });
   await tap('POSTPONE', { id: old.id, occurrence: old.due_at });
   assert.deepEqual(planned(), [alertOf(moved)]);
+});
+
+test('a morning summary Android is holding back a few minutes is not withdrawn either', async () => {
+  const now = Temporal.Now.zonedDateTimeISO('Asia/Seoul');
+  const late = 'briefing-' + now.toPlainDate().toString().toString(), title = 'summary';
+  const held = () => state.alerts.set(late, { identifier: late, content: { title, data: { signature: (Date.now() - 120_000) + '|' } } });
+  state.disk.set('dayframe-reminder-settings', settings({ briefingHour: 0 }));
+  list = [task(1, soon(HOUR))];
+  held();
+  await refresh();
+  assert.equal(state.alerts.get(late)?.content.title, title);
+  // Turned off meanwhile, it goes.
+  state.disk.set('dayframe-reminder-settings', settings({ briefingHour: null }));
+  await refresh();
+  assert.ok(!state.alerts.has(late));
 });

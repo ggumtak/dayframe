@@ -166,7 +166,10 @@ export interface ReminderExtras {
 
 /** An alert Android has not shown yet although its time has come: phones hold them back by minutes while they sleep. */
 const LATE_MS = 3_600_000;
-const alertAt = (request: Notifications.NotificationRequest) => Number.parseInt(String(request.content.data?.signature), 10);
+function isLate(request: Notifications.NotificationRequest, now: number): boolean {
+  const at = Number.parseInt(String(request.content.data?.signature), 10);
+  return at <= now && at > now - LATE_MS;
+}
 
 async function syncRemindersNow(
   taskList: Task[] | undefined, settings: ReminderSettings, context: ReminderContext,
@@ -265,14 +268,17 @@ async function syncRemindersNow(
   /** Decided from more than this list knows: left as it is. */
   const leave = (id: string, request: Notifications.NotificationRequest) => {
     const parsed = parseReminderId(id);
-    if (!parsed) return id.startsWith(BRIEFING_PREFIX) && !briefings;
+    if (!parsed) {
+      return id.startsWith(BRIEFING_PREFIX)
+        && (!briefings || (settings.enabled && settings.briefingHour !== null && !wanted.has(id) && isLate(request, now)));
+    }
     if (fetched?.unsent(parsed.taskId)) return true;
     const task = byId.get(parsed.taskId);
     if (!settings.enabled || own[parsed.taskId] === 'off') return false;
     if (task) {
       if (!id.startsWith(REMINDER_PREFIX) || !task.due_at || wanted.has(id)) return false;
-      const at = alertAt(request), ahead = Date.parse(parsed.occurrence) - Date.parse(task.due_at);
-      return at <= now && at > now - LATE_MS && (ahead === 0 || (ahead > 0 && !!task.recurrence_rule));
+      const ahead = Date.parse(parsed.occurrence) - Date.parse(task.due_at);
+      return isLate(request, now) && (ahead === 0 || (ahead > 0 && !!task.recurrence_rule));
     }
     const { list } = extra;
     if (!list || !(Number(request.content.data?.fetchedAt) > list.at) || list.known.has(parsed.taskId)) return false;
