@@ -57,7 +57,7 @@ export const ebookFor = (owner: string, book: EbookReplica | null, id: string) =
 // Called only by a user save or an explicitly approved assistant preview.
 // Neither mounting an already-finished book nor receiving a sync can cheer.
 export async function persistReading(owner: string, day: string, writes: ReadingWrite[], guard?: ReadingPage[],
-  notes: EbookNote[] = []) {
+  notes: EbookNote[] = [], quiet = false) {
   let before: ReadingReplica | undefined;
   const change = (replica: ReadingReplica) => {
     if (logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() !== day) throw new ReadingChanged();
@@ -67,13 +67,13 @@ export async function persistReading(owner: string, day: string, writes: Reading
   const after = await (notes.length
     ? accessReadingWithEbooks(owner, change, book => noteEbooks(book, notes, newStamp(day).op)) : accessReading(owner, change));
   const event = before && finishEvent(before, after, day, writes);
-  if (event && readingSnapshot(owner)) {
-    showToast(event.reached ? c.monthToast(event.title, event.count) : c.finishToast(event.title), { cheer: true, why: 'unseen' });
-  }
-  return !!event;
+  const text = event && (event.reached ? c.monthToast(event.title, event.count) : c.finishToast(event.title));
+  if (text && !quiet && readingSnapshot(owner)) showToast(text, { cheer: true, why: 'unseen' });
+  return text;
 }
 
-export function useReadingSave(owner: string, day: string, close: () => void) {
+/** `finished` takes the place of the toast and of closing when the save finished a book. */
+export function useReadingSave(owner: string, day: string, close: () => void, finished?: (text: string) => void) {
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -83,8 +83,9 @@ export function useReadingSave(owner: string, day: string, close: () => void) {
     setSaving(true);
     setError('');
     try {
-      await persistReading(owner, day, build(), guard, notes);
-      close();
+      const text = await persistReading(owner, day, build(), guard, notes, !!finished);
+      if (text && finished) finished(text);
+      else close();
     } catch (e) {
       setError(e instanceof ReadingChanged ? c.stale : e instanceof RangeError ? c.limitError : c.saveError);
       busy.current = false;

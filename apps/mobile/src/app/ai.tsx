@@ -166,7 +166,7 @@ export default function AiConnections() {
 
   return (
     <Screen>
-      <Header title="외부 AI 연동 (MCP)" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
+      <Header title="외부 AI 연동 (MCP)" wrapTitle left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
         <Txt variant="small" tone="muted">연결 주소로 할 일·습관·하루 유형·피부와 운동 루틴을 관리하고 집중 기록을 볼 수 있어요.</Txt>
 

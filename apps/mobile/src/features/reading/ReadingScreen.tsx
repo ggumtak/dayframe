@@ -35,9 +35,13 @@ function MonthCard({ summary, open }: { summary: ReadingSummary; open: Open }) {
         : <View style={s.flex}><ProgressBar value={count / goal.targetBooks} /></View>}
     </View>
     <View style={s.between}>
-      <Txt variant="smallStrong" style={s.flex} tone={summary.status === 'complete' ? 'accent' : 'muted'}>
-        {summary.status === 'behind' && summary.anchor === day ? c.gentleStart : c.status[summary.status]}
-      </Txt>
+      {summary.status === 'behind' && summary.anchor !== day ? <Pressable accessibilityRole="button" accessibilityLabel={c.status.behind}
+        onPress={() => open({ kind: 'goal' })} style={({ pressed }) => [s.own, s.row, { minHeight: 44, gap: space.xs }, pressed && { opacity: 0.6 }]}>
+        <Txt variant="smallStrong" tone="accent" style={{ flexShrink: 1 }}>{c.status.behind}</Txt>
+        <Icon name="chevron-right" size={15} color={colors.accentText} />
+      </Pressable> : <Txt variant="smallStrong" style={s.flex} tone={summary.status === 'complete' ? 'accent' : 'muted'}>
+        {summary.status === 'behind' ? c.gentleStart : c.status[summary.status]}
+      </Txt>}
       {summary.status !== 'complete' ? <Txt variant="small" tone="faint" tabular>{c.remainingDays(daysLeft)}</Txt> : null}
     </View>
   </Card>;
@@ -74,12 +78,8 @@ function DailyCard({ view, open }: { view: ReadingView; open: Open }) {
       : !measurable ? <Txt variant="small" tone="muted">{c.unmeasured}</Txt>
       : summary.missingBooks || summary.unknownBookIds.length ? <Txt variant="small" tone="muted">{c.missingHelp}</Txt> : null}
     {pace?.capped && left ? <Txt variant="small" tone="muted">{c.capped(pace.required, pace.cap)}</Txt> : null}
-    <View style={s.tight}>
-      <Button label={c.log} icon="bookmark" kind={left || review ? 'primary' : 'secondary'}
-        onPress={() => open({ kind: 'log', bookId: book.id })} />
-      {summary.status === 'behind' && summary.day !== summary.anchor
-        ? <Button label={c.replan} kind="ghost" onPress={() => open({ kind: 'goal' })} /> : null}
-    </View>
+    <Button label={c.log} icon="bookmark" kind={left || review ? 'primary' : 'secondary'}
+      onPress={() => open({ kind: 'log', bookId: book.id })} />
   </Card>;
 }
 
@@ -125,8 +125,8 @@ function Dashboard({ view, show }: { view: ReadingView; show: Open }) {
       <Button kind={summary && summary.status !== 'complete' ? 'primary' : 'secondary'}
         label={c.addBook} icon="plus" onPress={add} />
     </Card> : <Card style={s.group}>
-      <Heading title={c.queue} action={<View style={s.row}>
-        {active.length > 1 ? <IconButton label={c.reorder} name="sliders" size={19} color={colors.textMuted} onPress={() => show({ kind: 'order' })} /> : null}
+      <Heading title={c.queue} action={<View style={[s.row, s.actions]}>
+        {active.length > 1 ? <Action label={c.reorder} onPress={() => show({ kind: 'order' })} /> : null}
         <Action label={c.addBook} onPress={add} />
       </View>} />
       {active.slice(0, limit).map((page, i) => <View key={page.id}>

@@ -14,6 +14,8 @@ export const READ_ONLY = '체크는 오늘만';
 export const WEEK = '일주일';
 export const DETAILS = '자세히';
 export const LESS = '간단히';
+/** Beside 아침 and 저녁: one box for every step under it. */
+export const ALL_DONE = '모두 완료';
 export const EXERCISE = '오늘 운동하는 날';
 export const TOGGLE_EXERCISE = '오늘 운동하는 날 켜기·끄기';
 export const BEFORE_EXERCISE = '운동 전';

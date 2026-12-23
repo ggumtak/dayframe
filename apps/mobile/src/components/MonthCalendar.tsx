@@ -278,24 +278,26 @@ export const MonthCalendar = memo(function MonthCalendar({
                   const isToday = todayIso === key;
                   const disabled = (!onSelect && !onLongPress) || (!!minIso && key < minIso)
                     || (!!maxIso && key > maxIso);
-                  // Habit marks unified with Heatmap: done = accent ring (selected is the only filled accent cell),
+                  // Habit marks unified with Heatmap: done = accent fill, or an accent ring where a day can be selected
+                  // (the selected one is the only filled accent cell there),
                   // partial = light accent ramp, frozen = soft accent wash + ramp outline, skipped = dashed neutral
                   // outline, missed = muted fill. Today keeps a solid ink ring and bold numerals.
-                  const done = mark === 'done' && !isSelected;
+                  const doneFill = mark === 'done' && !selectedIso;
+                  const done = mark === 'done' && !isSelected && !doneFill;
                   const frozen = mark === 'frozen' && !isSelected;
                   const skipped = mark === 'skipped' && !isSelected;
-                  const fill = isSelected ? colors.accent
+                  const fill = isSelected || doneFill ? colors.accent
                     : mark === 'partial' ? colors.accentRamp[0]
                     : frozen ? colors.accentSoft
                     : mark === 'missed' ? colors.surfaceMuted
                     : 'transparent';
-                  const foreground = isSelected ? colors.onAccent
+                  const foreground = isSelected || doneFill ? colors.onAccent
                     : (done || frozen) ? colors.accentText
                     : skipped ? colors.textMuted
                     : mark === 'missed' ? colors.textFaint
                     : disabled && onSelect ? colors.textFaint
                     : colors.text;
-                  const fontWeight = isToday || done || isSelected ? '700' : (mark === 'partial' || frozen) ? '600' : '400';
+                  const fontWeight = isToday || done || doneFill || isSelected ? '700' : (mark === 'partial' || frozen) ? '600' : '400';
 
                   const meta = dayDots ? dayDots.get(key) : { real: dotCounts?.get(key) ?? (dots?.has(key) ? 1 : 0) };
                   const dotKinds = calendarDots(meta);

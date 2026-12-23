@@ -56,7 +56,10 @@ export function purgeById(owner: string, id: string) {
     .catch(() => showToast(c.actionFailed, { tone: 'error' }));
 }
 export function restoreById(owner: string, id: string) {
-  return changeNote(owner, id, restoreNote).catch(() => showToast(c.actionFailed, { tone: 'error' }));
+  return changeNote(owner, id, restoreNote).then(() => true, () => {
+    showToast(c.actionFailed, { tone: 'error' });
+    return false;
+  });
 }
 export function showRemoved(owner: string, id: string) {
   showToast(c.removed, { actionLabel: c.undo, onAction: () => { void restoreById(owner, id); } });

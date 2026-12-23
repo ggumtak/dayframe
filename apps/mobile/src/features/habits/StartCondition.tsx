@@ -259,7 +259,7 @@ type DaySegmentValue = 'all' | 'work' | 'rest';
 const DAY_SEGMENT_OPTIONS: { value: DaySegmentValue; label: string }[] = [
   // '모든 날' (not 매일): with 요일 지정 below, a habit for 월·화 may still be for both kinds of day.
   { value: 'all', label: '모든 날' },
-  { value: 'work', label: '출근 날' },
+  { value: 'work', label: '출근하는 날' },
   { value: 'rest', label: '쉬는 날' },
 ];
 

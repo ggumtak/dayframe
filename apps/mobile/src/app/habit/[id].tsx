@@ -535,14 +535,15 @@ export default function HabitDetail() {
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
-  const summaryItems = [
-    groupLabel,
+  // On 설정 the 시간대 row right below already says the group.
+  const settingItems = [
     meta?.after === WAKE ? '기상 후' : parentHabit ? `↳ ${parentHabit.name}` : '',
     habitDaysList(meta?.days).length > 0 ? habitDaysLabel(meta?.days, customDayKinds, hiddenBuiltins) : '',
     weekdaysLabel(meta?.weekdays, prefs.startOfWeek),
     runSummary,
     meta?.appLabel ?? '',
   ].filter(Boolean);
+  const summaryItems = [groupLabel, ...settingItems];
   const goalMax = draftCadence === 'weekly' ? 7 : Math.max(20, habit.target_count);
   const goalDirty = draftCadence !== habit.cadence || draftTarget !== habit.target_count;
   const canDecreaseGoal = draftTarget > 1 && !savingGoal;
@@ -609,13 +610,22 @@ export default function HabitDetail() {
               <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
             ) : null}
 
-            <View style={styles.statsRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`현재 연속 ${stats?.current_streak ?? 0}${unit}, 최장 연속 ${stats?.longest_streak ?? 0}${unit}, 총 완료 ${totalCompleted}${unit}, 기록 보기`}
+              onPress={() => {
+                haptic.tap();
+                setTab('records');
+              }}
+              style={({ pressed }) => [styles.statsRow, pressed && { opacity: 0.6 }]}>
               <Stat label="현재 연속" value={(stats?.current_streak ?? 0) + unit} />
               <Stat label="최장 연속" value={(stats?.longest_streak ?? 0) + unit} />
               <Stat label="총 완료" value={totalCompleted + unit} />
-            </View>
+            </Pressable>
 
-            {!habit.archived_at ? (
+            {habit.archived_at ? null : tab === 'settings' ? (settingItems.length ? (
+              <Txt variant="small" tone="muted" numberOfLines={2}>{settingItems.join(' · ')}</Txt>
+            ) : null) : (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`습관 설정: ${summaryItems.join(', ')}`}
@@ -635,7 +645,7 @@ export default function HabitDetail() {
                 </Txt>
                 <Icon name="chevron-right" size={14} color={colors.textFaint} />
               </Pressable>
-            ) : null}
+            )}
           </Card>
 
           <Card><HabitSteps habit={habit} date={todayIso} full /></Card>
@@ -814,6 +824,13 @@ export default function HabitDetail() {
                     />
                   </Card>
 
+                  {Platform.OS === 'android' ? (
+                    <Card style={{ gap: space.sm }}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
+                      <HabitReminderChips habitId={habit.id} />
+                    </Card>
+                  ) : null}
+
                   <Card style={{ gap: space.md }}>
                     <RoutineRunSetup
                       value={habitMeta[habit.id] ?? {}}
@@ -823,13 +840,6 @@ export default function HabitDetail() {
                         setHabitMeta(habit.id, { app, appLabel, minutes, pomodoro: nextPomo })}
                     />
                   </Card>
-
-                  {Platform.OS === 'android' ? (
-                    <Card style={{ gap: space.sm }}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
-                      <HabitReminderChips habitId={habit.id} />
-                    </Card>
-                  ) : null}
                 </>
               ) : null}
 
@@ -994,7 +1004,7 @@ export default function HabitDetail() {
             <Row
               icon="pause-circle"
               label="쉬어가기"
-              detail="연속 기록·달성률 모두 유지"
+              detail="연속 기록·달성률 모두 유지" detailBelow
               trailing={daySheetLog?.status === 'frozen' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
               onPress={() => {
                 haptic.tap();
@@ -1007,7 +1017,7 @@ export default function HabitDetail() {
             <Row
               icon="skip-forward"
               label="건너뛰기"
-              detail="달성률 제외 · 연속 기록은 초기화"
+              detail="달성률 제외 · 연속 기록은 초기화" detailBelow
               trailing={daySheetLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
               onPress={() => {
                 haptic.tap();

@@ -776,7 +776,7 @@ export function UpcomingScreen({ view, setStoredView }: {
 
       <TaskListSheets sheets={sheets} />
       <PlanDaySheet
-        visible={showPlanDay} onClose={() => setShowPlanDay(false)}
+        visible={showPlanDay} onClose={() => setShowPlanDay(false)} initialTab="overdue"
         overdue={overdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
     </Screen></TaskSelectionContext.Provider>
   );

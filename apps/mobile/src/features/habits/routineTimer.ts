@@ -203,6 +203,13 @@ export function timerPhaseLabel(mode: TimerMode | null): string {
   return mode.rounds ? `집중 ${mode.round}/${mode.rounds}` : `집중 ${mode.round}회차`;
 }
 
+/**
+ * Whether the next step's timer starts by itself once this step is done or skipped: the timer was running, or this
+ * step has none and the routine was already going. A paused, reset or never started timer stops the going.
+ */
+export const keepsGoing = (step: { hasTimer: boolean; running: boolean; going: boolean }): boolean =>
+  step.hasTimer ? step.running : step.going;
+
 export type TimerAdvanceResult =
   | { action: 'complete_step'; completedSubject?: PomodoroSubject }
   | { action: 'next_phase'; nextMode: TimerMode; toast: string; completedSubject?: PomodoroSubject };

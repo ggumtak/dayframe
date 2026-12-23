@@ -15,6 +15,7 @@ import {
 import {
   bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskIndex,
 } from '@/data/tasks';
+import { SearchScreens, useSearchScreens } from '@/features/ai/SearchScreens';
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -78,13 +79,13 @@ function applySearchMention(text: string, mention: SearchMention, name: string):
 }
 
 const filterMeta: { key: QuickFilterKey; label: string; icon: IconName }[] = [
-  { key: 'overdue', label: '기한 지남', icon: 'alert-circle' },
+  { key: 'overdue', label: '지난 일', icon: 'alert-circle' },
   { key: 'today', label: '오늘', icon: 'sun' },
   { key: 'week', label: '이번 주', icon: 'calendar' },
   { key: 'p1', label: '!!!', icon: 'flag' },
   { key: 'repeating', label: '반복', icon: 'repeat' },
-  { key: 'checklist', label: '체크리스트', icon: 'check-square' },
-  { key: 'stale', label: '미룬 일', icon: 'clock' },
+  { key: 'checklist', label: '하위 작업', icon: 'check-square' },
+  { key: 'stale', label: '오래 미룬 일', icon: 'clock' },
   { key: 'unscheduled', label: '날짜 없음', icon: 'inbox' },
 ];
 
@@ -374,6 +375,7 @@ export default function Search() {
     return dateLabel || cue?.text || undefined;
   }, [zone, prefs.dayStartHour, nowDate, query, searchCtx]);
 
+  const screens = useSearchScreens(query, results.length > 0 || completedEntries.length > 0);
   const doneSelecting = doneSelectedKeys !== null && completedEntries.length > 0;
   const doneSelectedEntries = useMemo(
     () => (doneSelecting ? completedEntries.filter((entry) => doneSelectedKeys.has(entry.key)) : []),
@@ -700,6 +702,7 @@ export default function Search() {
         <ScrollView
           ref={scrollRef} onScrollBeginDrag={closeActiveSwipe} keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
+          {openSelection.selecting || doneSelecting ? null : <SearchScreens screens={screens} onOpen={() => recordRecent(query)} />}
           {!active ? (
             <View style={styles.cards}>
               {recent.length > 0 ? (
