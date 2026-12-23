@@ -61,7 +61,7 @@ function FoundSpot({ found, group, children }: { found: SpotTarget['found']; gro
   const mark = (
     <Animated.View pointerEvents="none" style={[styles.mark, group
       ? { borderColor: colors.accent, borderWidth: 2, borderRadius: radius.card }
-      : { backgroundColor: colors.accentSoft, borderRadius: radius.sm }, fade]} />
+      : [styles.rowMark, { backgroundColor: colors.accentSoft }], fade]} />
   );
   return (
     <View ref={row} onLayout={() => { if (row.current) found(row.current); }}>
@@ -73,5 +73,7 @@ function FoundSpot({ found, group, children }: { found: SpotTarget['found']; gro
 }
 
 const styles = StyleSheet.create({
-  mark: { position: 'absolute', top: 0, bottom: 0, left: -space.sm, right: -space.sm },
+  mark: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
+  // As wide as a pressed row.
+  rowMark: { left: -space.sm, right: -space.sm, borderRadius: radius.sm },
 });
