@@ -2686,6 +2686,14 @@ export default function AskAssistant() {
             continue;
           }
 
+          // A section of another list than the one named: the server refuses such a row, title and all.
+          const section = action.sectionId && action.sectionId !== 'clear' ? liveSectionById.get(action.sectionId) : undefined;
+          const list = resolveProjectForAction(action.list, action.projectId);
+          if (!existing.parent_task_id && section && (action.list === 'inbox' || (list && list !== section.project_id))) {
+            staleCount += 1;
+            continue;
+          }
+
           const patch: TaskPatch = {};
           const revert: TaskPatch = {};
           const snapshotSchedule = () => {
