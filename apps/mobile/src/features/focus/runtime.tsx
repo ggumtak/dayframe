@@ -631,10 +631,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useGuardChoices(running ? activeTarget
     : rest?.taskId ? { kind: 'task', id: rest.taskId } : rest?.habitId ? { kind: 'habit', id: rest.habitId } : null);
   const roundsLeft = running ? (meta.active?.id === running.id ? meta.active : recovered)?.remainingRounds : undefined;
-  // Its task was made 체크만 during the set: nothing starts after it, so no break is due and none is announced.
-  const checkOnly = !!running && activeTarget?.kind === 'task' && kinds.checks.has(activeTarget.id);
+  // Its task was made 체크만, or is gone (deleted or done), during the set: nothing starts after it (`beginRest`), so no
+  // break is due and none is announced. An undo in the same set brings it back.
+  const endsWithSet = !!running && activeTarget?.kind === 'task'
+    && (kinds.checks.has(activeTarget.id) || (tasksLoaded && !byId.has(activeTarget.id)));
   // Between two tasks of a run there is no break; between the sets of one task's plan there is.
-  const isFinalFiniteRound = !!running && (checkOnly || (roundsLeft === undefined ? savedRun?.session === running.id : roundsLeft === 1));
+  const isFinalFiniteRound = !!running && (endsWithSet || (roundsLeft === undefined ? savedRun?.session === running.id : roundsLeft === 1));
   const earnedBreak = useMemo(() => nextBreak(activeSessionPrefs, pomodoroRoundsToday, isFinalFiniteRound),
     [isFinalFiniteRound, activeSessionPrefs, pomodoroRoundsToday]);
   const until = useMemo(() => guardDeadline(running, activeMode, activeMod,
@@ -768,7 +770,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (runPrefs.mode === 'stopwatch' || remainingSec <= 1) return;
     const active = metaStore.get().active;
     const left = active?.id === sessionId ? active?.remainingRounds : undefined;
-    const earned = sessionId && (checkOnly || (left === undefined ? ownsSession(sessionId) : left === 1))
+    const earned = sessionId && (endsWithSet || (left === undefined ? ownsSession(sessionId) : left === 1))
       ? null : nextBreak(runPrefs, roundsBefore);
     const alertBody = earned
       ? (earned.long ? `긴 휴식입니다. ${earned.minutes}분 쉬어 가세요.` : `${earned.minutes}분 쉬어 가세요.`)
@@ -778,7 +780,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // The JS tick that starts the break does not run while the phone is locked, so its end is announced now too.
     if (earned) void scheduleRestAlert(endsAt + earned.seconds * 1000, earned.long, runPrefs.autoNextFocus);
     else void cancelAlert('rest');
-  }, [checkOnly]);
+  }, [endsWithSet]);
 
   const setTarget = useCallback((next: FocusTarget) => {
     setTargetState(next);
@@ -1115,14 +1117,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   });
 
   // Reschedule queued focus/rest finish alerts immediately when `focusSound` changes mid-session or during a break, or
-  // when the running task is made 체크만 (or 집중 again) in its set.
+  // when the running task is made 체크만 or deleted (or brought back) in its set.
   const prevFocusSoundRef = useRef(personalPrefs.focusSound);
-  const prevCheckOnlyRef = useRef(false);
+  const prevEndsWithSetRef = useRef(false);
   useEffect(() => {
     setQuietAlerts(personalPrefs.focusSound !== 'alert');
-    if (prevFocusSoundRef.current === personalPrefs.focusSound && prevCheckOnlyRef.current === checkOnly) return;
+    if (prevFocusSoundRef.current === personalPrefs.focusSound && prevEndsWithSetRef.current === endsWithSet) return;
     prevFocusSoundRef.current = personalPrefs.focusSound;
-    prevCheckOnlyRef.current = checkOnly;
+    prevEndsWithSetRef.current = endsWithSet;
     const state = latestRef.current;
     if (state.running && !state.isRunningStopwatch && state.activeMod.pausedAt === null) {
       const t = Date.now();
@@ -1133,7 +1135,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     } else if (!state.running && state.rest && state.rest.endsAt > Date.now()) {
       void scheduleRestAlert(state.rest.endsAt, state.rest.long, state.rest.autoNextFocus !== false);
     }
-  }, [personalPrefs.focusSound, checkOnly]);
+  }, [personalPrefs.focusSound, endsWithSet]);
 
   // Keep `autoNextFocus` on the active break and its scheduled alert in sync when toggled mid-break.
   const prevAutoNextFocusRef = useRef(prefs.autoNextFocus);

@@ -422,21 +422,27 @@ const chosen = [
     assert.deepEqual(rounds(), [set]);
   })] },
   // The running task deleted, in its set or in the break: no set of it is offered or counted, and undo brings all of it back.
-  ...['set', 'break'].map(part => ({ ...base, name: 'pomo-run-deleted-' + part, steps: [check(async page => {
+  ...['set', 'break'].map(part => ({ ...base, name: 'pomo-run-deleted-' + part, initScript: base.initScript + banners, steps: [check(async page => {
     const inBreak = part === 'break', line = inBreak ? copy.resting(2, 3) : copy.set(1, 3);
+    // In the set, no break is announced for a task that is gone; undo announces it again.
+    const told = async count => { if (!inBreak) assert.equal(await page.evaluate(() => window.banners.length), count); };
     await press(page, run.start);
     await rest(1500);
     if (inBreak) await pass(page, 25);
     await see(page, line);
+    await told(2);
     const before = await saved(page);
     await erase(page);
+    await told(0);
     assert.deepEqual([await shown(page, line), await shown(page, copy.startNow), await shown(page, inBreak ? '휴식 중' : '집중 중') > 0], [0, 0, true]);
     await page.getByText('실행 취소').click({ timeout: 3000 });
     await rest(1200);
     await see(page, line);
     if (inBreak) await see(page, copy.startNow);
     assert.deepEqual(await saved(page), before);
+    await told(2);
     await erase(page);
+    await told(0);
   }), { snap: 'deleted' }, check(async page => {
     await pass(page, 0.3);
     await pass(page, part === 'break' ? 5 : 25);
