@@ -48,7 +48,6 @@ const personal: Options = { personal: true };
 const INCLUDED = none('에일리 receives this with every request');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
-const items = todo('batch 3: lists, sections, tags, filters, templates, task fields');
 const routines = todo('batch 4a: habit fields, reminders, rotations, break ideas, run lengths');
 const pomo = todo('batch 4c: a task’s own 뽀모도로 (focus, break, sets), kept in dayframe-task-pomodoro-v1 by task id; refused for a check-only task');
 const links = todo('batch 4b: app links');
@@ -69,15 +68,15 @@ export const OPERATIONS: readonly Operation[] = [
   write('task.today_order', ai('reorder_today'), at('edit_item', 'today_order', undefined, 'ordered_ids'), personal),
   read('task.read_order', INCLUDED, at('get_personal_record', 'today_order'), personal),
   read('task.read_focus', INCLUDED, at('get_personal_record', 'daily_focus'), personal),
-  write('task.section', ai('update_task'), items),
-  write('task.duration', ai('update_task'), items),
-  write('task.recurrence_mode', ai('update_task'), items),
-  write('task.reminder', ai('update_task'), items),
-  write('task.start_after', ai('update_task'), items),
-  write('task.skip_occurrence', ai('skip_task_occurrence'), items),
-  write('task.promote_subtask', ai('promote_subtask'), items),
-  write('task.position', items, items),
-  write('task.duplicate', items, items),
+  write('task.section', ai('update_task'), by('update_task', 'section')),
+  write('task.duration', ai('update_task'), by('update_task', 'duration_minutes')),
+  write('task.recurrence_mode', ai('update_task'), by('update_task', 'recurrence_mode')),
+  write('task.reminder', ai('update_task'), by('update_task', 'reminder')),
+  write('task.start_after', ai('update_task'), by('update_task', 'start_after')),
+  write('task.skip_occurrence', ai('skip_task_occurrence'), by('update_task', 'skip_occurrence')),
+  write('task.promote_subtask', ai('promote_subtask'), by('add_task', 'copy_of', 'top_level')),
+  write('task.position', ai('reorder_tasks'), by('update_task', 'position')),
+  write('task.duplicate', ai('duplicate_task'), by('add_task', 'copy_of')),
   write('task.app', links, links),
   write('task.pomodoro', pomo, pomo),
   remove('task.pomodoro_clear', pomo, pomo, { confirm: 'undo' }),
@@ -87,18 +86,20 @@ export const OPERATIONS: readonly Operation[] = [
   read('list.read', INCLUDED, by('list_projects')),
   write('list.add_rename', ai('add_list', 'update_list'), at('edit_item', 'projects', undefined, 'name')),
   write('list.check_only', ai('add_list', 'update_list'), at('edit_item', 'project_meta', undefined, 'check_only_default')),
-  write('list.look', ai('add_list', 'update_list'), items),
-  write('list.position', items, items),
+  write('list.look', ai('add_list', 'update_list'), at('edit_item', 'project_meta', undefined, 'color', 'icon', 'pinned', 'checklist_mode', 'show_progress')),
+  write('list.position', ai('reorder_lists'), at('edit_item', 'projects', undefined, 'position')),
   remove('list.delete', ai('delete_list'), todo('waits for the owner’s answer: it removes every task in the list for good')),
   write('section.add_rename', ai('add_section', 'update_section'), at('edit_item', 'sections', undefined, 'name')),
-  write('section.position', items, items),
-  remove('section.delete', ai('delete_section'), items),
+  write('section.position', ai('reorder_sections'), at('edit_item', 'sections', undefined, 'position')),
+  remove('section.delete', ai('delete_section'), at('delete_task', 'sections', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
   write('tag.add_rename', ai('add_tag', 'update_tag'), at('edit_item', 'tags', undefined, 'name')),
-  remove('tag.delete', ai('delete_tag'), items),
-  write('filter.edit', ai('add_filter', 'update_filter'), items),
-  remove('filter.delete', ai('delete_filter'), items),
-  write('template.edit', items, items),
-  remove('template.delete', items, items),
+  remove('tag.delete', ai('delete_tag'), at('delete_task', 'tags', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
+  read('filter.read', INCLUDED, at('list_projects', undefined, 'filters')),
+  write('filter.edit', ai('add_filter', 'update_filter'), at('edit_item', 'filters', undefined, 'name', 'query', 'quick_filters', 'include_completed', 'pinned')),
+  remove('filter.delete', ai('delete_filter'), at('delete_task', 'filters', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
+  read('template.read', INCLUDED, at('list_projects', undefined, 'templates')),
+  write('template.add', ai('add_template'), at('edit_item', 'templates', undefined, 'name', 'items', 'notes', 'priority', 'duration_minutes', 'tags')),
+  remove('template.delete', ai('delete_template'), at('delete_task', 'templates', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Habits
   read('habit.list', INCLUDED, by('list_habits', 'date')),

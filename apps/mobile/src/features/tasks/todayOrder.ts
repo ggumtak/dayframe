@@ -1,6 +1,8 @@
 import { type HabitPriorityMap, habitRanks } from '../habits/priority.ts';
 import { afterParents, type TaskLinks } from './taskChain.ts';
 
+export { repositionInTodayOrder } from '../../../../../packages/shared/taskLinks.ts';
+
 // The order of 오늘's single task list, kept free of React Native so node:test can check it.
 
 /** A drop only replaces the slots belonging to its visible section. */
@@ -114,38 +116,6 @@ export function orderAfterDrop(
   }
   if (!after.size) return next;
   return [...(after.get(null) ?? []), ...next.flatMap((key) => [key, ...(after.get(key) ?? [])])];
-}
-
-/**
- * Repositions `movingKey` (and any `subtreeKeys` that follow it) inside a saved 직접 정렬 `order`.
- * - When `afterKey` is provided and present in `order`, pulls `[movingKey, ...subtreeKeys]` out of their old slot
- *   and places them immediately after `afterKey`.
- * - When `afterKey` is `null` (or absent from `order`), removes `[movingKey, ...subtreeKeys]` from stale slots so
- *   automatic ordering can place them cleanly instead of trapping them behind an old routine.
- */
-export function repositionInTodayOrder(
-  order: readonly string[],
-  movingKey: string,
-  afterKey: string | null,
-  subtreeKeys: readonly string[] = [],
-): string[] {
-  if (!order.length) return [];
-  const block: string[] = [];
-  const blockSet = new Set<string>();
-  for (const key of [movingKey, ...subtreeKeys]) {
-    if (!key || key === afterKey || blockSet.has(key)) continue;
-    blockSet.add(key);
-    block.push(key);
-  }
-  if (!block.length) return [...order];
-  const remaining = order.filter((key) => !blockSet.has(key));
-  if (afterKey) {
-    const afterIndex = remaining.indexOf(afterKey);
-    if (afterIndex !== -1) {
-      return [...remaining.slice(0, afterIndex + 1), ...block, ...remaining.slice(afterIndex + 1)];
-    }
-  }
-  return remaining;
 }
 
 /**

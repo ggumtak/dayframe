@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { Task } from '../../lib/shared.ts';
 import { finishedRounds, parseTaskPomo, parseTaskPomos, type Round, samePomo } from '../../../../../packages/shared/taskPomodoro.ts';
+import { snapshotTask } from '../clipboard/itemClipboardModel.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { defaultFocusPrefs, nextBreak, nextRoundId, parseFocusRestState } from '../focus/model.ts';
 import { mergeRecord, recordKeys, taskPomosKey } from '../sync/records.ts';
@@ -43,6 +45,13 @@ test('only finished rounds of this task and of the plan’s length are sets', ()
 test('a planned task leaves its lengths to the runtime, an unplanned one keeps its duration', () => {
   assert.deepEqual(resolveTaskFocusLaunch({ duration_minutes: 30 }, true), { mode: undefined, minutes: null });
   assert.deepEqual(resolveTaskFocusLaunch({ duration_minutes: 30 }), { mode: 'timer', minutes: 30 });
+});
+
+test('copying a task takes its plan along, and a subtask’s', () => {
+  const task = (id: string) => ({ id, title: id, position: 0, completed_at: null, due_at: null, project_id: null }) as unknown as Task;
+  const copied = snapshotTask(task('a'), { subtasks: [task('b'), task('c')], pomoOf: id => (id === 'c' ? undefined : plan) });
+  assert.deepEqual([copied.pomo, ...copied.subtasks.map(t => t.pomo)], [plan, plan, undefined]);
+  assert.ok(!('pomo' in copied.subtasks[1]));
 });
 
 test('a plan never earns the long break, and its last set earns none', () => {

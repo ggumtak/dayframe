@@ -1670,6 +1670,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       new Set(item.params.map(p => p.key)).size !== item.params.length)) continue;
     const input = extractActionInput(item);
     const getRaw = (key: CommandParamKey) => input.scalars.get(key);
+    /** Only a template takes several values under one key among the workspace commands. */
+    const repeated = ([['subtask', input.subtasks], ['add_tag', input.addTags]] as const).filter(([, values]) => values.length);
     const base = emptyCommandAction(kind);
     if (kind === 'add_task' || kind === 'update_task') {
       const value = getRaw('task_kind');
@@ -1691,9 +1693,10 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const op = parseStepOperation(item, context.steps);
       if (!op) continue;
       actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });
-    } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size && context.workspace
+    } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size + (kind === 'add_template' ? repeated.length : 0) && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
-      const operation = parseWorkspaceOperation(kind, input.targetId, input.scalars, context.workspace, todayIso);
+      const operation = parseWorkspaceOperation(kind, input.targetId,
+        repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
       if (!operation) continue;
       if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;
       // E: one planning transition per request, and a day-type undo is submitted alone like a merge.
