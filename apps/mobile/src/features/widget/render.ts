@@ -12,6 +12,7 @@ import {
   completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
+import { releaseFocus } from '@/features/focus/release';
 import { endLinkedRest } from '@/features/focus/rest';
 import { allDayKinds, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
@@ -145,7 +146,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
       return habitsWidget({
         signedIn, notice, accent,
         rows: (snapshot.habits ?? []).map((habit) => {
-          const today = habitToday(habit, now, dayStartHour);
+          const today = habitToday(habit, now, dayStartHour, startOfWeek);
           const weekly = habit.cadence === 'weekly';
           const label = (weekly ? '이번 주 ' : '') + today.progress + '/' + habit.target_count;
           return { id: habit.id, name: habit.name, priority: habitPriority(habit), label, ratio: today.todayCount / dayTarget(habit), date: today.date };
@@ -214,10 +215,13 @@ export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<void> {
 // Each change reads the newest snapshot only after the one before it is written, so the app's saves and
 // the widget's own taps never overwrite each other.
 let queue: Promise<unknown> = Promise.resolve();
+// Counts what the taps and the app wrote, so a list the server sent before one of them is not put over it (see `fetched`).
+let edits = 0;
 
-function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>): Promise<WidgetSnapshot> {
+function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>, edit = true): Promise<WidgetSnapshot> {
   const run = queue.then(async () => {
     const next = repairNotice(await change(await readSnapshot()));
+    if (edit) edits += 1;
     await writeSnapshot(next);
     await redrawWidgets(next);
     return next;
@@ -275,7 +279,10 @@ export async function widgetTaskChanged(taskId: string, task: Task | null, compl
 }
 
 /** Applies a habit check-in made outside the app (the alert's 기록하기) to the habit widget. */
-export async function widgetHabitChanged(habitId: string, date: string, todayCount: number, progress: number): Promise<void> {
+export async function widgetHabitChanged(
+  habitId: string, date: string, todayCount: number, progressOf: (startOfWeek: StartOfWeek) => number,
+): Promise<void> {
+  const progress = progressOf((await readWidgetPrefs()).startOfWeek);
   await update((snapshot) => ({
     ...snapshot,
     habits: snapshot.habits?.map((habit) => (habit.id === habitId ? { ...habit, date, todayCount, progress, verified: true } : habit)),
@@ -283,17 +290,32 @@ export async function widgetHabitChanged(habitId: string, date: string, todayCou
   externalChange();
 }
 
-/** Fresh tasks (and optionally habits) from the server, used on periodic updates or when tapping the widget's refresh icon. */
-async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise<WidgetSnapshot> {
+/** Taps whose change has not reached the server yet. */
+const saving = new Set<Promise<void>>();
+async function save(tap: Promise<void>): Promise<void> {
+  saving.add(tap);
+  try { await tap; } finally { saving.delete(tap); }
+}
+
+/**
+ * Fresh tasks (and optionally habits) from the server, used on periodic updates or when tapping the widget's refresh icon.
+ * Asked for after the taps before it are saved, and once more when something changed while the answer was on its way.
+ */
+async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = true): Promise<WidgetSnapshot> {
   if (!snapshot.signedIn) return snapshot;
   try {
+    await Promise.allSettled([...saving]);
     await retryPendingQuickAdds().catch(() => {});
+    const before = edits;
     const zone = deviceTimeZone();
     const prefs = await readWidgetPrefs();
     const todayDate = logicalToday(zone, prefs.dayStartHour);
-    const timeout = <T,>(promise: Promise<T>) => Promise.race([
-      promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
-    ]);
+    const timeout = <T,>(promise: Promise<T>) => {
+      let timer: ReturnType<typeof setTimeout>;
+      return Promise.race([
+        promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 8000); }),
+      ]).finally(() => clearTimeout(timer));
+    };
     const [tasks, projects, completions] = await timeout(Promise.all([
       api.openTasks(),
       api.projects().catch(() => []),
@@ -350,7 +372,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
           id: habit.id, name: habit.name, priority: habitPriority(habitMeta[habit.id]), cadence: habit.cadence, target_count: habit.target_count,
           timezone: habit.timezone, date: d, verified: logs.length < 35 || logs[logs.length - 1].log_date <= d,
           todayCount: log?.count ?? 0,
-          progress: periodProgress(habit, logs, d),
+          progress: periodProgress(habit, logs, d, prefs.startOfWeek),
         }];
       });
     }
@@ -368,7 +390,8 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
     }
     const doneToday: WidgetDoneToday = { date: todayDate.toString(), count: doneCount };
 
-    return await update((current) => ({
+    let changed = false;
+    const latest = await update((current) => (changed = edits !== before) ? current : ({
       ...current,
       notice: null,
       tasks: snapshotTasks(tasks, Date.now(), {
@@ -384,7 +407,8 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
       doneToday,
       calendar,
       ...(freshHabits ? { habits: freshHabits } : {}),
-    }));
+    }), false);
+    return changed && again ? await fetched(latest, includeHabits, false) : latest;
   } catch {
     return snapshot;
   }
@@ -409,7 +433,7 @@ async function checkInHabit(id: string): Promise<void> {
   await update(async (current) => {
     const habit = current.habits?.find((item) => item.id === id);
     if (!habit) return current;
-    const today = habitToday(habit, Date.now(), prefs.dayStartHour);
+    const today = habitToday(habit, Date.now(), prefs.dayStartHour, prefs.startOfWeek);
     if (!await widgetCheckAllowed(habit, today, () => api.habitLogs(id))) {
       return { ...current, notice: '기록을 새로고침한 뒤 다시 시도해 주세요.' };
     }
@@ -556,6 +580,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   }
   await cancelAlert('focus');
   await cancelAlert('rest');
+  releaseFocus();
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   const zone = deviceTimeZone();
@@ -644,6 +669,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
   });
   if (!saved.focus?.running) {
     await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
+    releaseFocus();
     setFocusSessionMod(EMPTY_SESSION_MOD);
     await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   }
@@ -1088,8 +1114,8 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
   const prefs = await readWidgetPrefs();
   if (widgetAction === 'WIDGET_CLICK') {
     if (clickAction === ACTIONS.complete) {
-      await completeWidgetTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs);
-    } else if (clickAction === ACTIONS.habit) await checkInHabit(String(data.id ?? ''));
+      await save(completeWidgetTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs));
+    } else if (clickAction === ACTIONS.habit) await save(checkInHabit(String(data.id ?? '')));
     else if (clickAction === ACTIONS.startFocus) {
       const rawMinutes = Number(data.minutes);
       const validMinutes = Number.isFinite(rawMinutes)
@@ -1123,11 +1149,11 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         } catch { /* Preserve the explicit repair action until the link is confirmed. */ }
       }
     } else if (clickAction === ACTIONS.quickAdd) {
-      await quickAddTask(data, prefs, captureOwner);
+      await save(quickAddTask(data, prefs, captureOwner));
     } else if (clickAction === ACTIONS.quickAddHabit) {
-      await quickAddHabit(data, prefs);
+      await save(quickAddHabit(data, prefs));
     } else if (clickAction === ACTIONS.postpone) {
-      await postponeTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs);
+      await save(postponeTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs));
     } else if (clickAction === ACTIONS.rescheduleOverdue) {
       await rescheduleOverdueTasks(prefs);
     } else if (clickAction === ACTIONS.calendarSelect) {
@@ -1136,7 +1162,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         await update((current) => ({
           ...current,
           calendarSelectedDate: current.calendarSelectedDate === date ? null : date,
-        }));
+        }), false);
       }
     } else if (clickAction === ACTIONS.calendarMove) {
       const by = Number(data.by) || 0;
@@ -1144,7 +1170,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         ...current,
         calendarOffset: by === 0 ? 0 : Math.max(-CALENDAR_RANGE.back, Math.min(CALENDAR_RANGE.ahead, (current.calendarOffset ?? 0) + by)),
         calendarSelectedDate: by === 0 ? current.calendarSelectedDate : null,
-      }));
+      }), false);
     } else if (clickAction === ACTIONS.refresh) {
       const refreshed = await fetched(await readSnapshot(), true);
       externalChange();

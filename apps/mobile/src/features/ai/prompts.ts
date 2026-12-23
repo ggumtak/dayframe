@@ -9,6 +9,7 @@ import type { WeekFacts } from './review.ts';
 import { readingInstructions } from '../reading/copy.ts';
 import { cutText, writingPrompt } from './writingCommands.ts';
 import { INSIGHTS_IN_PROMPT } from './workspaceCommands.ts';
+import type { SeenNotes } from './schemas.ts';
 import { describeNow, formatHHMM, type NowContext } from './time.ts';
 import { feedbackExcerpt } from '../../../../../packages/shared/scheduleFeedback.ts';
 
@@ -261,6 +262,19 @@ function taskNotes(notes?: string | null, shareWriting = false): string {
   if (!notes) return '';
   const start = shareWriting ? -1 : notes.search(/실수노트[ \t]*[:：]/);
   return (start < 0 ? notes : notes.slice(0, start)).trim();
+}
+
+/** How much of a task's notes a request holds. */
+const TASK_NOTE_CHARS = 120;
+/** Each task's notes as they are at the request, and whether the assistant saw all of them. The prompt below has to agree. */
+export function commandTaskNotes(tasks: readonly CommandTaskInput[], shareWriting = false): Map<string, SeenNotes> {
+  const seen = new Map<string, SeenNotes>();
+  for (const task of tasks) {
+    const text = task.notes ?? '', shown = taskNotes(text, shareWriting);
+    seen.set(task.id, { text, whole: shown === text.trim() && line(shown).length <= TASK_NOTE_CHARS });
+    if (task.subtasks?.length) for (const [id, notes] of commandTaskNotes(task.subtasks, shareWriting)) seen.set(id, notes);
+  }
+  return seen;
 }
 
 function noteField(notes: string | null | undefined, limit: number, shareWriting = false) {
@@ -614,7 +628,7 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], shareWriting:
       task.isEvening ? 'evening=true' : null,
       task.afterLabel ? `after=${line(task.afterLabel)}` : null,
       task.reminder === 'off' ? 'reminder=off' : typeof task.reminder === 'number' ? `reminder=${task.reminder}m` : null,
-      noteField(task.notes, 120, shareWriting),
+      noteField(task.notes, TASK_NOTE_CHARS, shareWriting),
     ].filter(Boolean).join(' | '));
     if (task.subtasks?.length) {
       rows.push(...formatCommandTaskRows(task.subtasks, shareWriting, depth + 1, task.id));
@@ -669,7 +683,8 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
       habit.pomodoro ? `pomodoro=${line(habit.pomodoro)}` : null,
       appText,
       habit.emoji ? `emoji=${line(habit.emoji)}` : null,
-      habit.quote ? `quote=${cutText(line(habit.quote), 80)}` : null,
+      // Whole: update_habit writes it back.
+      habit.quote ? `quote=${cutText(line(habit.quote), 200)}` : null,
       habit.todayStatus ? `today=${line(habit.todayStatus)}` : null,
       habit.reminderTime ? `reminder=${habit.reminderTime}` : null,
       habit.startDate ? `started=${habit.startDate}` : null,
@@ -677,7 +692,7 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
       !habit.days ? 'days=all' : null,
       context.daySchedule?.activeCategories && habit.days ? 'day_links=' + (typeof habit.days === 'string' ? [habit.days] : Array.isArray(habit.days) ? habit.days.slice(0, 14) : [])
         .map(id => id + ':' + line(context.daySchedule!.activeCategories!.find(t => t.id === id)?.label ?? 'orphaned')).join(',') : null,
-    ].filter(Boolean).join(' | ').slice(0, 800);
+    ].filter(Boolean).join(' | ').slice(0, 920);
   });
 
   const listsBlock = context.lists !== undefined

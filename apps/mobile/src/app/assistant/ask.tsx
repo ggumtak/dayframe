@@ -101,6 +101,7 @@ import { PRIORITY_LABEL } from '@/features/ai/labels';
 import {
   buildCommandTaskTree,
   collectCommandTaskIds,
+  commandTaskNotes,
   COMMAND_SYSTEM,
   type CommandCompletedTaskInput,
   type CommandDayScheduleInput,
@@ -122,6 +123,7 @@ import {
   type CommandHabitDays,
   type CommandInstalledApp,
   commandSchema,
+  notesMoved,
 } from '@/features/ai/schemas';
 import { appsForPrompt } from '@/features/ai/installedApps';
 import {
@@ -150,7 +152,7 @@ import { readingSaved } from '@/features/reading/copy';
 import { saveNewTaskDate, useSession } from '@/data/session';
 import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
-import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
+import { restoreRotationGroup, undoRotationChange } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
 import { itemOrder } from '@/features/ai/itemCommands';
 import { itemCopy } from '@/features/ai/itemCopy';
@@ -327,6 +329,7 @@ const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
 const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
 const DIARY_KEPT = "원래 있던 글은 '이 날짜의 다른 기록'에 그대로 남겨 두었어요.";
+const MIT_FULL = '오늘의 핵심은 최대 3개까지 고정할 수 있습니다.';
 const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
 const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
@@ -2233,6 +2236,8 @@ export default function AskAssistant() {
       let navigate: (() => void) | undefined;
       let staleCount = 0;
       let diaryKept = false;
+      const mitRefused = new Set<CommandAction>();
+      let goalFailure: string | undefined;
       const unwritten: CommandAction[] = [];
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
@@ -2593,7 +2598,12 @@ export default function AskAssistant() {
           const cleanTitle = action.title?.trim();
           if (!cleanTitle) continue;
           const cleanSubtasks = action.subtasks.map((sub) => sub.trim()).filter(Boolean);
-          const isSubtask = !!action.parentTaskId && liveTaskById.has(action.parentTaskId);
+          const isSubtask = !!action.parentTaskId;
+          // Its parent was finished or deleted since. Alone in a list it would not be what was approved.
+          if (action.parentTaskId && !liveTaskById.has(action.parentTaskId)) {
+            staleCount += 1;
+            continue;
+          }
           let sectionId: string | null = !isSubtask && action.sectionId && action.sectionId !== 'clear'
             ? (liveSectionById.has(action.sectionId) ? action.sectionId : null)
             : null;
@@ -2659,7 +2669,8 @@ export default function AskAssistant() {
 
           if (action.isMit === true && !getDailyFocus(liveTodayIso).mitIds.includes(createdId)) {
             const mitResult = toggleMitTask(liveTodayIso, createdId);
-            if (!mitResult.full) {
+            if (mitResult.full) mitRefused.add(action);
+            else {
               localUndo.push(() => {
                 if (getDailyFocus(liveTodayIso).mitIds.includes(createdId)) toggleMitTask(liveTodayIso, createdId);
               });
@@ -2686,6 +2697,18 @@ export default function AskAssistant() {
           if (action.taskKind && !kindOf) continue;
           const existing = liveTaskById.get(action.taskId);
           if (!existing) continue;
+          if (notesMoved(action, existing.notes)) {
+            staleCount += 1;
+            continue;
+          }
+
+          // A section of another list than the one named: the server refuses such a row, title and all.
+          const section = action.sectionId && action.sectionId !== 'clear' ? liveSectionById.get(action.sectionId) : undefined;
+          const list = resolveProjectForAction(action.list, action.projectId);
+          if (!existing.parent_task_id && section && (action.list === 'inbox' || (list && list !== section.project_id))) {
+            staleCount += 1;
+            continue;
+          }
 
           const patch: TaskPatch = {};
           const revert: TaskPatch = {};
@@ -2841,7 +2864,8 @@ export default function AskAssistant() {
             const currentlyMit = getDailyFocus(liveTodayIso).mitIds.includes(existing.id);
             if (action.isMit && !currentlyMit) {
               const res = toggleMitTask(liveTodayIso, existing.id);
-              if (!res.full) {
+              if (res.full) mitRefused.add(action);
+              else {
                 localUndo.push(() => {
                   if (getDailyFocus(liveTodayIso).mitIds.includes(existing.id)) toggleMitTask(liveTodayIso, existing.id);
                 });
@@ -3241,7 +3265,11 @@ export default function AskAssistant() {
                   allUndoable = false;
                 }
               } catch {
-                showToast(`‘${existing.name}’ 목표를 변경하지 못했습니다.`, { tone: 'error' });
+                // Nothing of it is applied, so the rest of this change cannot pass for the whole. It stays in the proposal.
+                goalFailure = `‘${existing.name}’ 목표를 변경하지 못했습니다.`;
+                unwritten.push(action);
+                staleCount += 1;
+                continue;
               }
             }
           }
@@ -3770,12 +3798,10 @@ export default function AskAssistant() {
             cycles: nextRepeatMode === 'cycles' ? (action.rotationCycles ?? prevGroup.cycles ?? 1) : undefined,
           });
           if (updated) {
-            const snapshot: PomodoroRotationGroup = {
-              ...prevGroup,
-              items: prevGroup.items.map((item) => ({ ...item })),
-            };
             undoSteps.push(() => {
-              updateRotationGroup(snapshot.id, snapshot);
+              const undone = undoRotationChange(pomodoroRotations.get(), prevGroup, updated);
+              pomodoroRotations.set(undone.groups);
+              return undone.complete;
             });
             appliedCount += 1;
           }
@@ -3876,10 +3902,12 @@ export default function AskAssistant() {
             id: madeIds.get(action) ?? (action.habitId ? resolveActiveHabitId(action.habitId) : action.taskId ?? '') });
           appliedActions.current.add(action);
           appliedCommands.push(action);
-          applied.push(actionHistory(action, summary));
+          applied.push(actionHistory(action, mitRefused.has(action) ? describeAction({ ...action, isMit: null }, describeCtx) : summary));
         }
       }
 
+      // Every selected change that was passed over is mentioned, whatever the reason.
+      staleCount = Math.max(staleCount, ordered.length - appliedCommands.length);
       const left = unwritten.length ? unwritten.map((action, key) => ({ action, key, include: true })) : null;
       if (appliedCount === 0) {
         setAskRoomDrafts(targetRoomId, left);
@@ -3891,7 +3919,9 @@ export default function AskAssistant() {
           );
           return { appliedCount: 0, showedToast: false };
         }
-        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.', { why: 'blocked' });
+        if (goalFailure) showToast(goalFailure, { tone: 'error' });
+        else if (mitRefused.size) showToast(MIT_FULL, { why: 'blocked' });
+        else showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
 
@@ -3924,7 +3954,8 @@ export default function AskAssistant() {
 
       const onlyDeletes = appliedCommands.every(isDeleteAction);
       const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
-      const toastMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
+      const madeMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
+      const toastMessage = mitRefused.size ? madeMessage + ' ' + MIT_FULL : madeMessage;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
@@ -3940,7 +3971,7 @@ export default function AskAssistant() {
       } else {
         dismissSteps.forEach((step) => step());
         // The chat lists what was done. Not what was left out, nor once another screen covers it.
-        if (staleCount || navigate || diaryKept) showToast(toastMessage, { why: 'unseen' });
+        if (staleCount || navigate || diaryKept || mitRefused.size) showToast(toastMessage, { why: 'unseen' });
         else sayDone(toastMessage);
       }
       return { appliedCount, showedToast: true };
@@ -4387,6 +4418,7 @@ export default function AskAssistant() {
           tagIds: liveTags.map((tag) => tag.id),
           tagNames: liveTags.map((tag) => tag.name),
           taskIds: collectCommandTaskIds(contextTasks),
+          taskNotes: commandTaskNotes(contextTasks, shareWriting),
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
           steps,
           habitIds: contextHabits.map((habit) => habit.id),

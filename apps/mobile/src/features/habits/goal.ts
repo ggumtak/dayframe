@@ -33,6 +33,15 @@ export function periodProgress(
   ), 0);
 }
 
+/** The last day a met goal covers, so no alert rings until after it: `date` for a daily habit, the end of its week for a weekly one. */
+export function metThrough(
+  habit: Pick<Habit, 'cadence' | 'target_count'>, progress: number, date: string, startOfWeek: StartOfWeek = 'monday',
+): string | null {
+  if (progress < habit.target_count) return null;
+  return habit.cadence === 'weekly'
+    ? Temporal.PlainDate.from(periodStart(habit, date, startOfWeek)).add({ days: 6 }).toString() : date;
+}
+
 /**
  * How one day reads. A weekly habit's day counts as met once it was ticked; a daily habit's day is met only
  * at its daily goal, and is partial below it. Skipped and frozen days keep their own marks.
