@@ -12,6 +12,7 @@ import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { feedbackLimit } from "../../../packages/shared/scheduleFeedback.ts";
 import { cleanHabit, cleanTasks } from "./cleanup.ts";
+import { copyTask } from "./copyTask.ts";
 import { dayTypeActions, dayTypeFields, dayTypeHelp, editDayTypeRecord } from "./dayTypes.ts";
 import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from "./planning.ts";
 import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from "./personalEdits.ts";
@@ -923,13 +924,22 @@ export const tools: Tool[] = [
     description: "Adds a task to the user's to-do list (할 일 추가, 일정 넣기, 리마인더, \"~해야 해\"). Adds it from natural language in Korean or English. Dates (내일, 11월 25일, next Tue), times (저녁 7시, 7pm), "
       + "repeats (매일, 매주 월수금, 매달 말일, every weekday, yearly), #project, @tag and p1–p4 are understood; the rest becomes the title. "
       + "Set parent_task_id to add a subtask. Text without a date follows the user's setting: by default it is due today, so it shows in "
-      + "their Today view; include a date in the text to schedule it elsewhere. section, reminder and start_after are optional.",
+      + "their Today view; include a date in the text to schedule it elsewhere. section, reminder and start_after are optional. "
+      + "To copy an existing task (복제) send only copy_of, without text: its checklist comes along, unchecked. With top_level true a subtask is copied out as a task of its own (상위 할 일로 분리); the original stays until you delete it with delete_task. Change the copy with update_task.",
     inputSchema: object({
       kind: kindField, text: { type: "string", description: "The task as the user said it" },
       notes: { type: "string", description: "Optional longer notes" },
       parent_task_id: { ...taskId, description: "Parent task ID, to create a subtask" }, ...detailProperties,
-    }, ["text"]),
+      copy_of: { ...taskId, description: "Task ID to copy, instead of text" }, top_level: { type: "boolean", description: "With copy_of a subtask" },
+    }),
     async run(api, args) {
+      if (args.copy_of !== undefined || args.top_level !== undefined) {
+        const id = identifier(args.copy_of, "copy_of");
+        if (Object.keys(args).some(name => name !== "copy_of" && name !== "top_level") || !["boolean", "undefined"].includes(typeof args.top_level)) {
+          throw new ToolFailure("Send only copy_of, and top_level true for a subtask. Change the copy with update_task.");
+        }
+        return copyTask(api, record, id, args.top_level === true);
+      }
       const { timezone, new_task_date } = await api.me();
       const parsed = parseTask({ text: text(args.text, "text"), timezone });
       parsed.tags.forEach(publicTag);

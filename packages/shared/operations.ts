@@ -74,9 +74,9 @@ export const OPERATIONS: readonly Operation[] = [
   write('task.reminder', ai('update_task'), by('update_task', 'reminder')),
   write('task.start_after', ai('update_task'), by('update_task', 'start_after')),
   write('task.skip_occurrence', ai('skip_task_occurrence'), by('update_task', 'skip_occurrence')),
-  write('task.promote_subtask', ai('promote_subtask'), items),
+  write('task.promote_subtask', ai('promote_subtask'), by('add_task', 'copy_of', 'top_level')),
   write('task.position', items, by('update_task', 'position')),
-  write('task.duplicate', items, items),
+  write('task.duplicate', items, by('add_task', 'copy_of')),
   write('task.app', links, links),
   remove('task.delete', ai('delete_task'), by('delete_task', 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 

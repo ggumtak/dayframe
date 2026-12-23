@@ -24,7 +24,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T3 task tags|Task detail tags|task tag queue|`update_task` add_tag/remove_tag|`update_task` add_tags/remove_tags (E)|none|yes|no|app toast|queued|mcp.test "tag only update works"|implemented|
 |T4 complete or reopen|Checkbox, completed list|task queue|`complete_task`, `reopen_task`|`complete_task`, `reopen_task`|none|yes|no|app toast|queued|mcp.test|implemented|
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|`update_task` skip_occurrence, guarded by the due value it skips|none|yes|no|app toast|queued|ai.test, task-details.test|implemented|
-|T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent only|none|yes|no|app toast|queued|ai.test|next|
+|T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent; `add_task` copy_of + top_level, then `delete_task` for the original|none|yes|deleting the original: exact title + token|app toast; MCP none|queued|ai.test, copy-task.test|implemented|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|
 |T8 delete task|Swipe, detail|task delete, then its start conditions, reminder, priorities and Today order|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
 |T9 오늘의 핵심 and 오늘 저녁|Today, detail|`dayframe-daily-focus-v1`|`update_task` is_mit/is_evening|`edit_item` area daily_focus (E)|personal|yes|no|app toast|record sync|mcp.test "stale revision cannot overwrite"|implemented|
@@ -228,7 +228,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 
 The same gaps, one line each, are the `todo` entries of `packages/shared/operations.ts`.
 
-1. Promoting a subtask and copying a task over MCP (T6). For 에일리: list, section and task position, templates and copying a task (L1, L2, T13).
+1. For 에일리: list, section and task position, templates and copying a task (L1, L2, T13).
    Deleting a whole list through MCP waits for the owner's answer: it removes every task in it for good.
 2. Habit fields, reminders, rotations and break ideas (H1, H5, H7, F4, F5), then app links for habits, subjects and tasks (T19).
 3. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
