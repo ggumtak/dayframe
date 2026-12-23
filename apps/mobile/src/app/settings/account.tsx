@@ -3,18 +3,20 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider } from '@/components/ui';
-import { queryClient, resumeWrites, sendPendingWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
+import { claimedAccountId, queryClient, resumeWrites, sendPendingWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { keys } from '@/data/keys';
 import { useProfile, useSession } from '@/data/session';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
 import { syncPreferences } from '@/features/settings/accountPreferences';
 import { type Fields, safeFields } from '@/features/settings/preferenceFields';
+import { type Left, leftAtSignOut, NOTHING_LEFT, unsentCopy, withTimeout } from '@/features/settings/signOutCheck';
 import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { syncFetchJson } from '@/features/sync/http';
 import { exchangeRecords, reloadWidgetRecord } from '@/features/sync/storage';
 import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
-import { redrawWidgets } from '@/features/widget/render';
+import { redrawWidgets, retryPendingQuickAdds } from '@/features/widget/render';
+import { unsentAdds } from '@/features/widget/store';
 import { api, errorMessage } from '@/lib/api';
 import { auth } from '@/lib/auth';
 import { deviceTimeZone } from '@/lib/dates';
@@ -23,30 +25,10 @@ import { withJosa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
 import { useMotion } from '@/theme';
 
-const unsentCopy = {
-  title: (count: number) => `바뀐 내용 ${count}개를 보내지 못했어요`,
-  message: '지금 로그아웃하면 이 내용은 영영 사라져요. 인터넷 연결을 확인하고 잠시 뒤에 다시 시도해 주세요.',
-  confirm: '그래도 로그아웃',
-};
-
 const WRITE_RESUME_TIMEOUT_MS = 8_000;
 const STALLED_RESUME_TIMEOUT_MS = 4_000;
 const MANUAL_SYNC_TIMEOUT_MS = 15_000;
 const MAX_RECORD_EXCHANGE_ROUNDS = 10;
-
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise.then((value) => ({ timedOut: false as const, value })),
-      new Promise<{ timedOut: true }>((resolve) => {
-        timer = setTimeout(() => resolve({ timedOut: true }), ms);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
 
 /** 계정: who is signed in, the account's time zone, how sync stands, and 로그아웃. */
 export default function Account() {
@@ -54,8 +36,8 @@ export default function Account() {
   const { data: profile } = useProfile();
   const [confirm, setConfirm] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  // The count stays while the sheet closes.
-  const [unsent, setUnsent] = useState({ open: false, count: 0 });
+  // What is left stays while the sheet closes.
+  const [unsent, setUnsent] = useState<{ open: boolean; left: Left }>({ open: false, left: NOTHING_LEFT });
   const [updatingZone, setUpdatingZone] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const online = useSyncExternalStore((notify) => onlineManager.subscribe(notify), () => onlineManager.isOnline(), () => true);
@@ -66,14 +48,19 @@ export default function Account() {
   const { sheetDuration } = useMotion();
   const stalledRef = useRef(stalled);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(false);
   useScreenContext('settings');
 
   useEffect(() => {
     stalledRef.current = stalled;
   }, [stalled]);
 
-  useEffect(() => () => {
-    syncAbortRef.current?.abort();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      syncAbortRef.current?.abort();
+    };
   }, []);
 
   const zone = profile?.timezone ?? deviceTimeZone();
@@ -83,16 +70,24 @@ export default function Account() {
 
   // Signing out drops queued writes for good, so send them first and ask again when some could not go.
   const handleSignOut = async () => {
+    const owner = claimedAccountId();
     if (leaving) return;
     setLeaving(true);
     // Android can drop a modal that opens while another is still closing.
     const sheetClosed = new Promise<void>((resolve) => setTimeout(resolve, sheetDuration > 0 ? sheetDuration + 20 : 0));
     try {
-      const left = await sendPendingWrites(stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS);
-      if (left > 0) {
-        await sheetClosed;
-        setUnsent({ open: true, count: left });
-      } else await signOut();
+      const left = await leftAtSignOut(stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS, {
+        online: onlineManager.isOnline(), sendWrites: sendPendingWrites, sendAdds: retryPendingQuickAdds,
+        adds: async () => (owner ? unsentAdds(owner) : 0),
+        rejected: () => queryClient.getQueryData<unknown[]>(keys.rejectedQuickAdds)?.length ?? 0,
+      });
+      if (left) await sheetClosed;
+      // The owner went on to something else, or this is not the account that was asked about any more.
+      const now = claimedAccountId();
+      if (!mountedRef.current || now !== owner) {
+        if (now) showToast(unsentCopy.stayed);
+      } else if (left) setUnsent({ open: true, left });
+      else await signOut();
     } finally {
       setLeaving(false);
     }
@@ -279,8 +274,8 @@ export default function Account() {
       <ConfirmSheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?"
         message="로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다. 버킷리스트와 가져오기 보관분은 이 기기에 남고 같은 계정으로 다시 로그인하면 볼 수 있습니다."
         confirmLabel="로그아웃" icon="log-out" onConfirm={() => void handleSignOut()} />
-      <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ count }) => ({ open: false, count }))}
-        title={unsentCopy.title(unsent.count)} message={unsentCopy.message}
+      <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ left }) => ({ open: false, left }))}
+        title={unsentCopy.title(unsent.left)} message={unsentCopy.message(unsent.left)}
         confirmLabel={unsentCopy.confirm} icon="log-out" onConfirm={() => void signOut()} />
     </SettingsPage>
   );
