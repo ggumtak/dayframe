@@ -230,6 +230,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           value = before;
           notify();
         }
+        // The record replica holds the rejected value and would write and upload it later. Give it the old one back.
+        if (beforeRaw !== undefined) {
+          void (beforeRaw === null ? recordStorage.removeItem(key) : recordStorage.setItem(key, beforeRaw)).catch(() => {});
+        }
       }
       throw error;
     }
