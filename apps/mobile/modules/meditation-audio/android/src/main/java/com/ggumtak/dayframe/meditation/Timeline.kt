@@ -79,7 +79,7 @@ internal class Timeline(val rate: Int, intervalMinutes: Int, val ending: Boolean
         if (offset in bowl.indices) chime = bowl[offset] * bellGain * soft(strike,offset)
       }
     }
-    val closing = Tuning.END_MS / 1000L * rate
+    val closing = Tuning.END_MS.toLong() * rate / 1000
     if (left <= closing) gain *= .5 - .5 * cos(PI * (left-1) / closing)
     if (ending && left <= last.size) (last.size - left.toInt()).let { chime = last[it] * bellGain * soft(end - last.size,it) }
     return (sample * gain + chime * enter).roundToInt().coerceIn(-32768, 32767).toShort()
