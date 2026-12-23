@@ -16,7 +16,8 @@ import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from
 import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from "./personalEdits.ts";
 import { settingsRecord } from "./settings.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
-import { instantOn, InvalidSchedule } from "./schedule.ts";
+import { instantOn, InvalidSchedule, nextOccurrence, occurrenceFloor } from "./schedule.ts";
+import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
 import { readDiaryRange } from "./diaryRange.ts";
@@ -902,7 +903,8 @@ export const tools: Tool[] = [
   },
   {
     name: "list_tasks", title: "List tasks", annotations: read,
-    description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all.",
+    description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all. "
+      + "Each task shows its section, own reminder and start_after when it has them.",
     inputSchema: object({
       kind: kindField, view: { type: "string", enum: ["today", "overdue", "upcoming", "inbox", "all"] },
       project: { type: "string", description: "Only tasks in the project with this name" },
@@ -913,7 +915,7 @@ export const tools: Tool[] = [
       if (!["today", "overdue", "upcoming", "inbox", "all"].includes(view as string)) {
         throw new ToolFailure("view must be today, overdue, upcoming, inbox or all");
       }
-      const [tasks, lookup] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api)]);
+      const [tasks, lookup, details] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api), detailReader(api, record)]);
       const wanted = typeof args.project === "string" ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id ?? "none" : null;
       const kind = taskKind(args.kind);
       const selected = tasks.filter((task) => {
@@ -930,7 +932,7 @@ export const tools: Tool[] = [
       const timezone = await api.timezone();
       return {
         today: Temporal.Now.plainDateISO(timezone).toString(), timezone, total: selected.length,
-        tasks: selected.slice(0, limit).map((task) => describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id))),
+        tasks: selected.slice(0, limit).map((task) => ({ ...describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id)), ...details(task) })),
       };
     },
   },
@@ -939,11 +941,11 @@ export const tools: Tool[] = [
     description: "Adds a task to the user's to-do list (할 일 추가, 일정 넣기, 리마인더, \"~해야 해\"). Adds it from natural language in Korean or English. Dates (내일, 11월 25일, next Tue), times (저녁 7시, 7pm), "
       + "repeats (매일, 매주 월수금, 매달 말일, every weekday, yearly), #project, @tag and p1–p4 are understood; the rest becomes the title. "
       + "Set parent_task_id to add a subtask. Text without a date follows the user's setting: by default it is due today, so it shows in "
-      + "their Today view; include a date in the text to schedule it elsewhere.",
+      + "their Today view; include a date in the text to schedule it elsewhere. section, reminder and start_after are optional.",
     inputSchema: object({
       kind: kindField, text: { type: "string", description: "The task as the user said it" },
       notes: { type: "string", description: "Optional longer notes" },
-      parent_task_id: { ...taskId, description: "Parent task ID, to create a subtask" },
+      parent_task_id: { ...taskId, description: "Parent task ID, to create a subtask" }, ...detailProperties,
     }, ["text"]),
     async run(api, args) {
       const { timezone, new_task_date } = await api.me();
@@ -955,7 +957,10 @@ export const tools: Tool[] = [
       if (!parsed.due_at && !parent && new_task_date !== "none") {
         Object.assign(parsed, { due_at: instantOn(Temporal.Now.plainDateISO(timezone), null, timezone).toInstant().toString(), all_day: true });
       }
-      const project = parsed.project && !parent ? await ensureProject(api, parsed.project) : null;
+      const listed = parsed.project && !parent ? (await api.all<Project>("projects")).find(item => sameName(item.name, parsed.project!)) : undefined;
+      const details = await planDetails(api, record, { project: listed?.id ?? null, parent }, null, args);
+      if (details.patch.duration_minutes !== undefined) parsed.duration_minutes = details.patch.duration_minutes as number | null;
+      const project = listed ?? (parsed.project && !parent ? await ensureProject(api, parsed.project) : null);
       const kind = inferTaskKind({ override, timed: !!parsed.due_at && !parsed.all_day,
         durationMinutes: parsed.duration_minutes ?? null,
         listDefault: !!project && !override && projectMeta((await listDefaults(api))[project.id]).checkOnlyDefault === true });
@@ -970,7 +975,10 @@ export const tools: Tool[] = [
         ...(parsed.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
         ...(typeof args.notes === "string" && args.notes.trim() ? { notes: args.notes.slice(0, 10000) } : {}),
         ...(parent ? { parent_task_id: parent } : project ? { project_id: project.id } : {}),
+        ...(details.patch.section_id ? { section_id: details.patch.section_id } : {}),
       });
+      const missing = await details.finish(created.id);
+      const unsaved = missing.length ? "Task saved without " + missing.join(" and ") + ". Set it with update_task. Do not add again." : undefined;
       const attached: string[] = [];
       try {
         const tags = parsed.tags.length ? await api.all<Tag>("tags") : [];
@@ -981,9 +989,9 @@ export const tools: Tool[] = [
         }
       } catch {
         return { added: describe(created, project?.name ?? null, attached),
-          warning: "Task saved. Verify kind and tags with list_tasks and repair with update_task. Do not add again." };
+          warning: "Task saved. Verify kind and tags with list_tasks and repair with update_task. Do not add again." + (unsaved ? " " + unsaved : "") };
       }
-      return { added: describe(created, project?.name ?? null, attached) };
+      return { added: describe(created, project?.name ?? null, attached), ...(unsaved ? { warning: unsaved } : {}) };
     },
   },
   {
@@ -991,12 +999,16 @@ export const tools: Tool[] = [
     description: "Changes a task: rename it, move it to another day (\"미뤄 줘\", \"내일로\"), set priority, notes or list. schedule takes natural language such as \"내일 오후 3시\" or \"매주 월수금 저녁 7시\" and replaces the date, time and repeat; "
       + "on a repeating task a schedule without a repeat moves only the current occurrence and keeps the repeat (and its time of day when none is given). "
       + "clear_schedule removes them. project takes a project name, or an empty string to move the task to the inbox. "
-      + "add_tags and remove_tags take tag names; a missing tag is created on add. A tag-only change is allowed.",
+      + "add_tags and remove_tags take tag names; a missing tag is created on add. A tag-only change is allowed. "
+      + "skip_occurrence (\"이번만 건너뛰어\") moves a repeating task on to its next date without completing it.",
     inputSchema: object({
       kind: kindField, task_id: taskId, title: { type: "string" }, notes: { type: "string", description: "Empty string clears the notes" },
       priority: { type: "integer", minimum: 1, maximum: 4, description: "1 is highest, 4 is the default" },
       schedule: { type: "string" }, clear_schedule: { type: "boolean" }, project: { type: "string" },
       add_tags: { type: "array", items: { type: "string" }, maxItems: 20 }, remove_tags: { type: "array", items: { type: "string" }, maxItems: 20 },
+      ...detailProperties, position: placeProperty,
+      recurrence_mode: { type: "string", enum: ["schedule", "completion"], description: "Whether a repeat counts from its schedule or from when it was done" },
+      skip_occurrence: { type: "string", description: "The due value of the occurrence to skip, copied from list_tasks" },
     }, ["task_id"]),
     async run(api, args) {
       const id = identifier(args.task_id, "task_id");
@@ -1021,6 +1033,19 @@ export const tools: Tool[] = [
           if (fields.duration_minutes) patch.duration_minutes = fields.duration_minutes;
         } else Object.assign(patch, fields);
       }
+      if (args.skip_occurrence !== undefined) {
+        if (args.schedule !== undefined || args.clear_schedule === true) throw new ToolFailure("Skip an occurrence or change the schedule, not both");
+        if (!current.recurrence_rule || !current.due_at || current.completed_at) throw new ToolFailure("Only an open repeating task has an occurrence to skip");
+        if (args.skip_occurrence !== localDue(current)) throw new ToolFailure("This task is now due " + localDue(current) + ". Nothing was skipped.");
+        move = { preserve_recurrence: true, expected_due_at: current.due_at,
+          due_at: nextOccurrence(current.recurrence_rule, current.timezone, current.recurrence_anchor_at ?? current.due_at,
+            occurrenceFloor(current, Temporal.Now.instant()), current.all_day, current.recurrence_local_time, current.recurrence_mode ?? "schedule") };
+      }
+      if (args.recurrence_mode !== undefined) {
+        if (args.recurrence_mode !== "schedule" && args.recurrence_mode !== "completion") throw new ToolFailure("recurrence_mode must be schedule or completion");
+        if (!("recurrence_rule" in patch ? patch.recurrence_rule : current.recurrence_rule)) throw new ToolFailure("This task does not repeat");
+        patch.recurrence_mode = args.recurrence_mode;
+      }
       const tagNames = (field: "add_tags" | "remove_tags") => {
         const value = args[field];
         if (value === undefined) return [];
@@ -1037,10 +1062,14 @@ export const tools: Tool[] = [
         if (!tag) throw new ToolFailure("Unknown tag: " + name);
         return tag;
       });
-      if (typeof args.project === "string") {
-        Object.assign(patch, { project_id: args.project.trim() ? (await ensureProject(api, args.project)).id : null, section_id: null });
-      }
-      if (!kind && !move && !Object.keys(patch).length && !adding.length && !dropping.length) {
+      const listName = typeof args.project === "string" ? args.project.trim() : undefined;
+      const listed = listName ? (await api.all<Project>("projects")).find(item => sameName(item.name, listName))?.id ?? "new" : null;
+      const details = await planDetails(api, record, { id, project: listName === undefined ? current.project_id : listed, parent: current.parent_task_id },
+        listName === undefined ? current.section_id : null, args);
+      const extra = args.reminder !== undefined || args.start_after !== undefined;
+      if (listName !== undefined) Object.assign(patch, { project_id: listName ? (await ensureProject(api, listName)).id : null, section_id: null });
+      Object.assign(patch, details.patch);
+      if (!kind && !move && !extra && !Object.keys(patch).length && !adding.length && !dropping.length) {
         throw new ToolFailure("Nothing to change: pass at least one field besides task_id");
       }
       let task = move ? await api.call<Task>("PATCH", "tasks/" + id, move) : current;
@@ -1052,8 +1081,10 @@ export const tools: Tool[] = [
         await api.call("PUT", "tasks/" + id + "/tags/" + tag.id);
       }
       for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
-      const lookup = await names(api);
-      return { updated: describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id)) };
+      const missing = await details.finish(id);
+      const [lookup, extras] = await Promise.all([names(api), detailReader(api, record)]);
+      return { updated: { ...describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id)), ...extras(task) },
+        ...(missing.length ? { warning: "Saved, except " + missing.join(" and ") + ". Try that part again." } : {}) };
     },
   },
   {

@@ -47,6 +47,11 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
       for (const u of updates) records.set(u.key, { revision: u.revision + 1, payload: structuredClone(u.value) });
       return Response.json(true);
     }
+    if (path === "/rest/v1/rpc/create_tasks_with_kind") {
+      const rows = body!.p_tasks as Row[];
+      tables.tasks.push(...structuredClone(rows));
+      return Response.json(rows);
+    }
     if (path === "/rest/v1/users") {
       if (method === "PATCH") Object.assign(profile, body);
       return Response.json([profile]);
