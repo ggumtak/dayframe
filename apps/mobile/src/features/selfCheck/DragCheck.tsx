@@ -18,6 +18,8 @@ import { deviceTimeZone } from '@/lib/dates';
 import type { Habit, Task } from '@/lib/shared';
 import { CARD_GAP, useTheme } from '@/theme';
 
+import { MeditationCheck } from './MeditationCheck';
+import { isMeditationStep } from './meditationSteps';
 import { TransferCheck } from './TransferCheck';
 
 // Smoke-test builds only (EXPO_PUBLIC_SELF_CHECK=1; the root layout leaves this module out of every other build).
@@ -63,6 +65,8 @@ export function DragCheckScreen() {
   if (run === 'transfer-export' || run === 'transfer-import' || run === 'transfer-restart' || run === 'transfer-rows') {
     return <TransferCheck key={run} step={run} task={TASKS[0]} habit={HABITS[0]} />;
   }
+  const meditation = run?.replace(/^meditation-/, '') ?? '';
+  if (meditation !== run && isMeditationStep(meditation)) return <MeditationCheck key={run} step={meditation} />;
   if (run === 'completion') return <CompletionCheck />;
   if (run === 'calendar') return <CalendarCheck />;
   const runNumber = Number(run ?? 0) || 0;

@@ -44,6 +44,17 @@ test("a release must have a higher versionCode than the latest release", () => {
   assert.equal(resolve("2.0.0", "nightly").status, 1);
 });
 
+test("a release has no self-check, and the meditation player is tested before every build", () => {
+  const { env, steps } = workflow.jobs.build as { env: Record<string, string>; steps: Step[] };
+  assert.match(env.EXPO_PUBLIC_SELF_CHECK, /^\$\{\{ !\(github\.ref_type == 'tag' \|\| .*inputs\.version != ''\)\) && '1' \|\| '' \}\}$/);
+  const route = readFileSync(new URL("../apps/mobile/src/app/self-check-drag.tsx", import.meta.url), "utf8");
+  assert.match(route, /process\.env\.EXPO_PUBLIC_SELF_CHECK === '1'\s[^:]*require\('@\/features\/selfCheck\/DragCheck'\)[^:]*: null;/);
+  assert.match(step("build", "Test the meditation player"), /:meditation-audio:testReleaseUnitTest/);
+  const names = steps.map((item) => item.name);
+  assert.ok(names.indexOf("Generate the Android project") < names.indexOf("Test the meditation player"));
+  assert.ok(names.indexOf("Test the meditation player") < names.indexOf("Build the release APK"));
+});
+
 test("a published APK is never replaced and a failed signature check fails the step", () => {
   const publish = step("release", "Publish the GitHub Release");
   for (const line of publish.split("\n").filter((item) => item.includes("dayframe.apk") && item.includes("gh release"))) {

@@ -424,6 +424,108 @@ drag_lines | grep "run=checklist " > "$out/checklist.txt"
   || fail "A gesture also completed another task."
 report_frames checklist
 
+# 명상: the app's own transport against the real player, with a made-up owner, no account and no network
+# (features/selfCheck/meditationSteps.ts). Each link runs one step and logs one line; a missing line is a failure.
+med_step() { # <step> [seconds to wait]
+  adb shell am start -W -a android.intent.action.VIEW -d "dayframe://self-check-drag?run=meditation-$1" -n "$package/.MainActivity" > /dev/null
+  local line="" _
+  for _ in $(seq 1 "${2:-60}"); do
+    line="$(adb logcat -d -s ReactNativeJS:V | grep -oE "DAYFRAME_SELF_CHECK_MEDITATION $1 (ok|fail).*" | tail -1 || true)"
+    [[ -n "$line" ]] && break
+    sleep 1
+  done
+  echo "${line:-meditation $1: no answer}"
+  [[ "$line" == *" $1 ok "* ]] || med_fail "$1: ${line:-no answer}"
+}
+med_fail() {
+  adb logcat -d > "$out/logcat.txt"
+  adb shell dumpsys activity services "$package" > "$out/meditation-services.txt" || true
+  adb shell dumpsys audio > "$out/meditation-audio.txt" || true
+  adb exec-out screencap -p > "$out/meditation-failure.png" || true
+  grep -E "DayframeMeditation|AudioHardening|AudioTrack|ForegroundService" "$out/logcat.txt" | tail -40 || true
+  if [[ "$1" == *"audio position"* ]]; then
+    echo "::error::The emulator's audio output did not advance. This is not skipped. If the player is not at fault, start PulseAudio with a null sink on the runner and take -noaudio out of build-android-apk.yml."
+  fi
+  for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
+  fail "Meditation: $1"
+}
+# Each of these reads a whole dump first: a pipe that `grep -q` closes early would look like a failure here.
+# In the foreground as media playback.
+med_playing() {
+  local dump; dump="$(adb shell dumpsys activity services "$package" | tr -d '\r' | grep -A40 "ServiceRecord{.*MeditationAudioService" || true)"
+  grep -qE "isForeground=true.*foregroundId=42370 types=(0x)?0*2( |$)" <<< "$dump"
+}
+med_service() { local dump; dump="$(adb shell dumpsys activity services "$package")"; grep -q "ServiceRecord{.*MeditationAudioService" <<< "$dump"; }
+med_notified() { local dump; dump="$(adb shell dumpsys notification --noredact)"; grep -qE "NotificationRecord\(.*pkg=$package .*id=42370 " <<< "$dump"; }
+med_focus() { local dump; dump="$(adb shell dumpsys audio | tr -d '\r' | sed -n '/Audio Focus stack entries/,/^ *$/p')"; grep -q "pack: $package" <<< "$dump"; }
+med_gone() { # Nothing may stay behind.
+  sleep 2
+  if med_service; then med_fail "$1: the service is still there"; fi
+  if med_notified; then med_fail "$1: the notification is still there"; fi
+  if med_focus; then med_fail "$1: the audio focus is still held"; fi
+}
+med_reopen() {
+  adb shell am force-stop "$package"
+  adb shell am start -W -n "$package/.MainActivity" > /dev/null
+  local pid _
+  for _ in $(seq 1 45); do
+    pid="$(adb shell pidof "$package" | tr -d '\r' || true)"
+    if [[ -n "$pid" && -n "$(adb logcat -d --pid="$pid" -s ReactNativeJS:V | grep -E "DAYFRAME_SELF_CHECK (ok|fail)" || true)" ]]; then sleep 3; return; fi
+    sleep 1
+  done
+  med_fail "the app did not start again"
+}
+med_tap() { # <text>: a button of the notification, which may be folded.
+  local where left top right bottom
+  adb shell cmd statusbar expand-notifications
+  sleep 2
+  adb shell uiautomator dump /sdcard/shade.xml > /dev/null 2>&1 || return 1
+  adb shell cat /sdcard/shade.xml > "$out/meditation-shade.xml"
+  where="$(grep -oE "text=\"$1\"[^>]*class=\"android.widget.Button\"[^>]*bounds=\"[^\"]*\"" "$out/meditation-shade.xml" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)" || return 1
+  read -r left top right bottom <<< "$(tr -c '0-9' ' ' <<< "$where")"
+  adb shell input tap $(( (left + right) / 2 )) $(( (top + bottom) / 2 ))
+  sleep 3
+}
+
+adb logcat -d > "$out/before-meditation-logcat.txt"
+adb logcat -c
+med_reopen
+med_step start
+med_playing || med_fail "start: no media playback service in the foreground"
+med_focus || med_fail "start: no audio focus"
+med_notified || med_fail "start: no notification"
+med_step pause
+if med_playing; then med_fail "pause: the service stayed in the foreground"; fi
+if med_focus; then med_fail "pause: the audio focus is still held"; fi
+med_step resume
+# Long enough in the background for a whole minute to reach the disk, then the process is killed.
+adb shell input keyevent KEYCODE_HOME
+sleep 66
+med_playing || med_fail "home: the service stopped in the background"
+med_reopen
+med_step recover
+med_gone recover
+med_reopen
+med_step empty
+med_step natural 100
+med_gone natural
+med_step import 90
+med_step vbr 90
+# The buttons in the shade. Android's shade differs by version, so a button that cannot be found or tapped only warns.
+med_step shade
+if med_tap 일시정지 && ! med_playing; then
+  echo "The shade's pause works."
+  if med_tap 이어하기 && med_playing; then echo "The shade's resume works."
+  else echo "::warning::The meditation could not be resumed from the shade; see meditation-shade.xml."; fi
+else echo "::warning::The meditation could not be paused from the shade; see meditation-shade.xml."; fi
+adb exec-out screencap -p > "$out/meditation-shade.png"
+adb shell cmd statusbar collapse
+med_step erase
+med_gone erase
+adb logcat -d > "$out/meditation-logcat.txt"
+if grep -qE "FATAL EXCEPTION|ANR in $package|AudioHardening.*$package" "$out/meditation-logcat.txt"; then med_fail "a crash, a hang or silenced playback in the log"; fi
+grep "DAYFRAME_SELF_CHECK_MEDITATION" "$out/meditation-logcat.txt" > "$out/meditation.txt"
+
 if (( ${#drag_failures[@]} )); then
   for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
   exit 1

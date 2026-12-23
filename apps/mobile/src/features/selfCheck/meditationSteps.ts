@@ -1,0 +1,186 @@
+import { reconcile } from '../meditation/settlement';
+import { defaults } from '../meditation/state';
+import { attach, audio, command, detachMeditation, invoke, reserve, snapshot } from '../meditation/transport';
+
+// The meditation part of the emulator smoke test, one step per link, in the order the app itself uses the module.
+// It runs the app's own transport and receipt code against the real module with a made-up owner: no account is read,
+// nothing is sent, and the journal it writes belongs to nobody. The last step erases it.
+export const OWNER = '00000000-0000-4000-8000-0000005e1fc4';
+const LONG = '4d454400-0000-8000-8000-0000005e1fc4';
+const SHORT = '4d454401-0000-8000-8000-0000005e1fc4';
+const LOCAL = '4d454402-0000-8000-8000-0000005e1fc4';
+
+type Files = { wav(): string; vbr(): string };
+type Report = Record<string, unknown>;
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const read = () => invoke(OWNER, 'snapshot');
+function expect(ok: unknown, what: string, seen?: unknown): asserts ok {
+  if (!ok) throw new Error(what + (seen === undefined ? '' : ' ' + JSON.stringify(seen)));
+}
+async function refused(job: Promise<unknown>, what: string) {
+  const reason = await job.then(() => undefined, (error: { code?: string; message?: string }) => error.code ?? error.message ?? 'error');
+  expect(reason, what + ' was accepted');
+}
+
+async function start(id: string, durationMinutes: number) {
+  const source = snapshot()?.local || defaults.soundId; // Whichever sound is the default. Its length does not matter here.
+  const settings = { ...defaults, durationMinutes, intervalBellMinutes: 0 };
+  const spec = { settings, revision: 0, zone: 'UTC', hour: 0, date: new Date().toISOString().slice(0, 10), target: null };
+  const { live } = await reserve(OWNER, token => invoke(OWNER, 'start', { token, id, command: id, spec, source }));
+  expect(live?.id === id && live.phase === 'playing' && live.total === durationMinutes * 60000, 'did not start', live);
+}
+// The player pauses itself when the output position falls about a second behind this clock. So minutes that keep
+// growing while it still says 'playing' mean that the audio position really moved.
+async function advances(ms = 5000) {
+  const before = (await read()).live, from = performance.now();
+  expect(before?.phase === 'playing', 'is not playing', before);
+  await sleep(ms);
+  const after = (await read()).live, waited = performance.now() - from;
+  expect(after?.phase === 'playing', 'the audio position stopped: the player paused itself', after);
+  const grown = after.active - before.active;
+  expect(Math.abs(grown - waited) < 1000, 'the minutes do not match the clock', { grown, waited });
+  return { grown, active: after.active };
+}
+function live() {
+  const value = snapshot()?.live;
+  expect(value, 'nothing is playing or paused');
+  return value;
+}
+/** Reads the finished sessions and clears them with the app's own receipt code. The insert stays in memory. */
+async function settle(id: string, outcome: string) {
+  const list = await audio.pending(OWNER);
+  expect(list.length === 1, 'expected one record', list);
+  const [receipt] = list;
+  expect(receipt.id === id && receipt.outcome === outcome && receipt.owner === OWNER, 'wrong record', receipt);
+  expect(receipt.finished >= receipt.started + receipt.active, 'the record ends before its minutes', receipt);
+  const rows: string[] = [];
+  await reconcile(receipt, {
+    current: () => true,
+    checkpoint: async (key, step, patch) => { await invoke(OWNER, 'checkpoint', { id: key, step, patch }); },
+    insert: async row => { rows.push(row.id); },
+    read: async () => undefined, missing: async () => false, refresh: async () => {},
+    apply: async () => { throw new Error('A self-check must never complete an item'); },
+    ack: async key => { await invoke(OWNER, 'ack', { id: key }); },
+  });
+  expect(rows.length === 1 && rows[0] === id && (await audio.pending(OWNER)).length === 0, 'the record was not cleared', rows);
+  return receipt;
+}
+
+const steps = {
+  async start() {
+    const opened = await attach(OWNER);
+    expect(!opened.live && !opened.pending && !opened.interrupted, 'the journal is not empty', opened);
+    await invoke(OWNER, 'preview', { source: defaults.soundId, spec: { settings: defaults } });
+    await audio.stopPreview();
+    await start(LONG, 3);
+    await refused(reserve(OWNER, async () => {}), 'a second timer'); // As the other focus timers ask.
+    return advances();
+  },
+  async pause() {
+    const before = live();
+    const paused = (await command(before, 'pause')).live;
+    expect(paused?.phase === 'paused' && paused.reason === 'user', 'did not pause', paused);
+    await sleep(3000);
+    const later = (await read()).live;
+    expect(later?.phase === 'paused' && later.active === paused.active, 'the minutes grew while paused', later);
+    await refused(invoke(OWNER, 'resume', { id: before.id, generation: before.generation }), 'an outdated command');
+    return { active: later.active };
+  },
+  async resume() {
+    await read();
+    const total = live().total;
+    const value = (await command(live(), 'resume')).live;
+    expect(value?.phase === 'playing', 'did not resume', value);
+    await command(live(), 'extend');
+    await command(live(), 'levels', { bed: 0.4, bell: 0.5 });
+    expect(live().total === total + 300000 && live().bed === 0.4, 'the changes were not kept', live());
+    return advances();
+  },
+  /** The process was killed after more than a minute of playing. */
+  async recover() {
+    const opened = await attach(OWNER);
+    expect(!opened.live && opened.interrupted && opened.rescued === 'none' && opened.pending === 1, 'the minutes were not kept', opened);
+    const { active } = await settle(LONG, 'save');
+    expect(active >= 60000 && active < 480000, 'wrong minutes', { active });
+    const cleared = await invoke(OWNER, 'clearNotice');
+    expect(!cleared.interrupted && !cleared.rescued && !cleared.pending, 'the notice stayed', cleared);
+    return { active };
+  },
+  /** Killed and opened once more. */
+  async empty() {
+    const opened = await attach(OWNER);
+    expect(!opened.live && !opened.pending && !opened.interrupted, 'a record came back', opened);
+    return {};
+  },
+  async natural() {
+    await attach(OWNER);
+    let events = 0;
+    const subscription = audio.subscribe(() => { events++; });
+    try {
+      await start(SHORT, 1);
+      const limit = performance.now() + 75000;
+      while ((await read()).live) {
+        expect(live().phase === 'playing', 'the player paused itself', live());
+        expect(performance.now() < limit, 'did not end', live());
+        await sleep(1000);
+      }
+    } finally { subscription?.remove(); }
+    const { active, total, elapsed = 0, clockChanged } = await settle(SHORT, 'natural');
+    expect(active === 60000 && total === 60000 && elapsed >= active, 'wrong minutes', { active, total, elapsed, clockChanged });
+    expect(events > 0, 'the app was not told');
+    return { active, elapsed, events };
+  },
+  /** The library, with a file made here: import, loop, rename, choose, delete. */
+  async import(files: Files) {
+    await attach(OWNER);
+    await refused(invoke(OWNER, 'import', { name: 'broken', uri: 'content://com.ggumtak.dayframe.missing/x' }), 'a missing file');
+    await invoke(OWNER, 'cancelImport');
+    return playFile(files.wav());
+  },
+  /** An MP3 that claims to be ten times longer than it is. */
+  async vbr(files: Files) {
+    await attach(OWNER);
+    return playFile(files.vbr());
+  },
+  /** Left playing while the script presses the notification's buttons. */
+  async shade() {
+    await attach(OWNER);
+    await start(LOCAL, 3);
+    return {};
+  },
+  async erase() {
+    await attach(OWNER);
+    await detachMeditation(OWNER, true);
+    const opened = await attach(OWNER);
+    expect(!opened.live && !opened.pending && !Object.keys(opened.tracks).length, 'something was left', opened);
+    await detachMeditation(OWNER, true);
+    return {};
+  },
+};
+async function playFile(uri: string) {
+  const { tracks, local } = await invoke(OWNER, 'import', { name: 'self-check', uri });
+  expect(local && tracks[local] === 'self-check', 'the file was not imported', tracks);
+  await start(LOCAL, 1);
+  const result = await advances(11000); // Past the end of the file, so that it repeats.
+  await command(live(), 'stop', { outcome: 'cancel' });
+  expect((await invoke(OWNER, 'rename', { id: local, name: 'renamed' })).tracks[local] === 'renamed', 'was not renamed');
+  await invoke(OWNER, 'select', { id: '' });
+  const left = await invoke(OWNER, 'delete', { id: local });
+  expect(!Object.keys(left.tracks).length && !left.local && !left.pending && !left.live, 'something was left', left);
+  return result;
+}
+
+export type MeditationStep = keyof typeof steps;
+export const isMeditationStep = (name: string): name is MeditationStep => Object.hasOwn(steps, name);
+/** Always ends with one line. A module that never answers is a failure, not silence. */
+export async function runMeditationStep(name: MeditationStep, files: Files): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('no answer in time')), 100000); });
+    const seen: Report = await Promise.race([steps[name](files), late]);
+    return name + ' ok ' + JSON.stringify(seen);
+  } catch (error) {
+    const { code, message } = error as { code?: string; message?: string };
+    return name + ' fail ' + [code, message].filter(Boolean).join(' ');
+  } finally { clearTimeout(timer); }
+}
