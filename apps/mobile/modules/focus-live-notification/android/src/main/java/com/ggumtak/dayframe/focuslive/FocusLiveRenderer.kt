@@ -39,6 +39,8 @@ internal data class LiveState(
   val accentColor: String,
   /** A routine run (focus-app-guard's RoutineEngine): its buttons go to that engine, not to JavaScript. */
   val routine: Boolean = false,
+  /** The focus session or break shown (JavaScript's own name for it); empty for a routine run. */
+  val session: String = "",
 ) {
   val isPaused get() = phase == "paused"
   val isBreak get() = phase == "break"
@@ -50,6 +52,7 @@ internal data class LiveState(
       .putString("pausedText", pausedText).putString("title", title).putString("badgeText", badgeText)
       .putString("subtitle", subtitle).putInt("progress", progress).putInt("progressMax", progressMax)
       .putBoolean("canExtend", canExtend).putString("accentColor", accentColor).putBoolean("routine", routine)
+      .putString("session", session)
       .apply()
   }
 
@@ -71,6 +74,7 @@ internal data class LiveState(
         canExtend = prefs.getBoolean("canExtend", false),
         accentColor = prefs.getString("accentColor", null).orEmpty(),
         routine = prefs.getBoolean("routine", false),
+        session = prefs.getString("session", null).orEmpty(),
       )
     }
   }
@@ -161,6 +165,31 @@ internal object FocusLiveRenderer {
     post(app, state)
     FocusOverlay.show(app, state)
   }
+
+  private fun pending(context: Context): PendingAction {
+    val prefs = prefs(context.applicationContext)
+    // Saved before going on: the process may end right after.
+    return PendingAction({ prefs.getString("pendingAction", null) }) {
+      check(prefs.edit().putString("pendingAction", it).commit())
+    }
+  }
+
+  /** Hands a tapped button to the app's screens. False when none is there: the tap is kept for the app to open. */
+  fun answer(context: Context, action: String): Boolean {
+    if (FocusLiveNotificationModule.dispatchAction(action)) return true
+    runCatching { keepAction(context, action) }
+    return false
+  }
+
+  @Synchronized
+  private fun keepAction(context: Context, action: String) {
+    val session = loadSlot(context.applicationContext, routine = false)?.session.orEmpty()
+    pending(context).save(action, session, System.currentTimeMillis())
+  }
+
+  /** The tap kept for `session`, once. */
+  @Synchronized
+  fun takeAction(context: Context, session: String): String? = pending(context).take(session, System.currentTimeMillis())
 
   /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized

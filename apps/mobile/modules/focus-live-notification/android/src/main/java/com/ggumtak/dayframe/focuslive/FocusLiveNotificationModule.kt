@@ -27,11 +27,13 @@ class FocusLivePayload : Record {
   @Field var canExtend: Boolean = false
   /** The theme's accent; empty falls back to the default 블루 in res/values/colors.xml. */
   @Field var accentColor: String = ""
+  /** The session or break shown, so a tap answered later reaches no other one. Empty before app code sent it. */
+  @Field var session: String = ""
 
   internal fun toState() = LiveState(
     phase = phase, isCountdown = isCountdown, targetEpochMs = targetEpochMs.toLong(), pausedText = pausedText,
     title = title, badgeText = badgeText, subtitle = subtitle, progress = progress, progressMax = progressMax,
-    canExtend = canExtend, accentColor = accentColor,
+    canExtend = canExtend, accentColor = accentColor, session = session,
   )
 }
 
@@ -82,6 +84,11 @@ class FocusLiveNotificationModule : Module() {
 
     Function("dismiss") {
       runCatching { FocusLiveRenderer.dismiss(context, routine = false) }
+    }
+
+    // The button tapped for this session or break while no screen was there to answer it (null: none). Once only.
+    Function("takeAction") { session: String ->
+      runCatching { FocusLiveRenderer.takeAction(context, session) }.getOrNull()
     }
 
     // The app's accent as it is now, so a routine run's notification (drawn without JavaScript) matches it.
