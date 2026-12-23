@@ -18,8 +18,8 @@ import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { useTheme } from '@/theme';
 
-import { bells, copy as c, soundNames } from './copy';
-import { changeSettings, meditationPrefix, type Meditation, settings, sounds } from './state';
+import { bells, bellTimes, copy as c, fadeAfter, soundNames } from './copy';
+import { changeSettings, defaults, meditationPrefix, type Meditation, settings, sounds } from './state';
 import type { Receipt } from './settlement';
 import { prepare, resolveTarget, startMeditation } from './targets';
 import { audio, command, invoke, type Live, report, type Snapshot, useMeditation } from './transport';
@@ -28,6 +28,11 @@ type Choice = FocusMode | 'meditation';
 const labels = { pomodoro: '뽀모도로', timer: '타이머', stopwatch: '스톱워치', meditation: c.title };
 const row = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 } as const;
 const stack = { alignSelf: 'stretch', gap: 9 } as const;
+const numbers = {
+  durationMinutes: { items: [5,10,15,20,30], min: 1, max: 180, hint: c.inputDuration },
+  fadeAfterMinutes: { items: [2,4,6,10], min: 1, max: 180, hint: c.inputFade },
+  intervalBellMinutes: { items: [0,1,3,5,10], min: 0, max: 60, hint: c.inputInterval },
+};
 const key = (owner: string) => 'local/meditation-tab/' + owner;
 
 export function useMeditationTab() {
@@ -160,6 +165,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const [track, choose] = useState('');
   const [busy, wait] = useState(false);
   const cancelled = useRef(false);
+  const [fade, remember] = useState(defaults.fadeAfterMinutes); // What playing to the end replaced.
   const [decision, decide] = useState<Awaited<ReturnType<typeof prepare>>>();
   const [review, check] = useState<Receipt>();
   const local = native?.local;
@@ -201,13 +207,25 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
     value={live ? key === 'soundVolume' ? live.bed : live.bell : s[key]}
     set={value => live ? report(command(live, 'levels', { bed: live.bed, bell: live.bell, [key === 'soundVolume' ? 'bed' : 'bell']: value }))
       : save({ [key]: value })} />;
-  const duration = sheet === c.time;
+  const interval = live?.interval ?? s.intervalBellMinutes;
+  const minutes = sheet === c.time ? 'durationMinutes' : sheet === c.bell ? 'intervalBellMinutes' : sheet === c.fade ? 'fadeAfterMinutes' : undefined;
+  const field = minutes && numbers[minutes];
   const custom = Number(text);
-  const choice = (n: number) => save(duration ? { durationMinutes: n } : { intervalBellMinutes: n }, true);
-  const presets = (items: number[]) => <View style={row}>
-    {items.map(n => <Action key={n} grow selected={n === (sheet === c.bell ? s.intervalBellMinutes : s.durationMinutes)}
-      label={n ? n + '분' : '없음'} onPress={() => sheet ? choice(n) : save({ durationMinutes: n })} />)}
-  </View>;
+  const setMinutes = (key: keyof typeof numbers, n: number, exit = false) => {
+    // Counted from the start of the session, so the next bell is simply the next multiple.
+    if (live && key === 'intervalBellMinutes') report(command(live, 'levels', { bed: live.bed, bell: live.bell, interval: n }));
+    save({ [key]: n }, exit);
+  };
+  const presets = (key: keyof typeof numbers, direct?: string) => {
+    const { items } = numbers[key];
+    const value = key === 'intervalBellMinutes' ? interval : s[key];
+    const other = !items.includes(value);
+    return <View style={row}>
+      {items.map(n => <Action key={n} grow selected={n === value} label={n ? n + '분' : c.off} onPress={() => setMinutes(key, n, !!sheet)} />)}
+      {direct && <Action grow selected={other && !!value} label={other && value ? value + '분' : c.direct} onPress={() => open(direct)} />}
+    </View>;
+  };
+  const times = bellTimes((live ? live.bell : s.bellVolume) ? interval : 0, live ? live.total / 60000 : s.durationMinutes);
   const stop = (outcome: 'cancel' | 'save' | 'complete') => { if (live) report(command(live, 'stop', { outcome }).then(close)); };
   return <View style={stack}>
     {native?.interrupted && <Action label={(native.rescued ? c.rescued[native.rescued] : c.interrupted) + ' · ' + c.check} onPress={() => report(invoke(owner, 'clearNotice'))} />}
@@ -216,7 +234,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       <Clock state={native} minutes={s.durationMinutes} />
     </Pressable>
     {live ? <>
-      <Txt variant="bodyStrong" style={{ textAlign: 'center' }}>{name}</Txt>
+      <Txt variant="bodyStrong" accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>{live.silent ? c.silent : name}</Txt>
       {live.spec.name && <Txt>{live.spec.name} · {live.spec.date}</Txt>}
       {!native.notifications && <Txt>{c.notice}</Txt>}
       <View style={row}>
@@ -226,40 +244,48 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
             if (result.live?.reason === 'route') open(c.resume);
           }))} />
       </View>
-      {volume('soundVolume')}{volume('bellVolume')}
+      {!live.silent && volume('soundVolume')}{volume('bellVolume')}
+      <Card><Info title={c.interval} value={times ?? c.off} open={() => open(c.bell)} /></Card>
       <View style={row}>
         <Action grow label={c.cancel} onPress={() => open(c.cancel)} /><Action grow label={c.complete} onPress={() => report(invoke(owner, 'snapshot').then(updated => {
           if (updated.live?.id === live.id) open(c.complete);
         }))} />
       </View>
     </> : <>
-      <View style={row}>
-        {[5,10,15,20,30].map(n => <Action key={n} grow selected={n === s.durationMinutes} label={n + '분'}
-          onPress={() => save({ durationMinutes: n })} />)}
-        <Action grow label={c.direct} onPress={() => open(c.time)} />
-      </View>
-      <Card>
-        <Info title={c.sound} value={name} open={() => open(c.sound)} /><Divider />
-        <Info title={c.bell} value={bells(s)} open={() => open(c.bell)} /><Divider />
-        <Info title={c.target} value={target.name ? [target.name, s.completionTarget.kind === 'habit' ? '(습관)' : '(할 일)', target.detail].filter(Boolean).join(' ') : target.detail ?? c.none} open={() => open(c.bind)} />
-      </Card>
-      {s.intervalBellMinutes >= s.durationMinutes && <Txt tone="muted">{c.intervalNote}</Txt>}
+      {presets('durationMinutes', c.time)}
       {!s.soundVolume && <Txt>{c.bedRequired}</Txt>}
       {!audio.available && <Txt>{process.env.EXPO_OS === 'web' ? c.web : c.unsupported}</Txt>}
       {!audio.available && process.env.EXPO_OS === 'android' && <Action label="업데이트 확인" onPress={update.check} />}
       {native && !native.notifications && <Txt>{c.notice}</Txt>}
       <Action label={c.start} primary disabled={!native || !book || busy || !s.soundVolume || !!(local && !tracks[local])} onPress={() => report(start())} />
+      <Card>
+        <Info title={c.sound} value={name} open={() => open(c.sound)} />
+        <View style={{ ...row, paddingBottom: 9 }}>
+          <Action grow selected={!!s.fadeAfterMinutes} label={fadeAfter(s.fadeAfterMinutes || fade)} onPress={() => {
+            if (s.fadeAfterMinutes) open(c.fade); else save({ fadeAfterMinutes: fade });
+          }} />
+          <Action grow selected={!s.fadeAfterMinutes} label={c.fadeOff} onPress={() => { remember(s.fadeAfterMinutes || fade); save({ fadeAfterMinutes: 0 }); }} />
+          {s.fadeAfterMinutes >= s.durationMinutes && <Txt variant="small" tone="muted">{c.fadeLate}</Txt>}
+        </View><Divider />
+        <Info title={c.bell} value={bells(s)} open={() => open(c.bell)} />
+        <View style={{ gap: 6, paddingBottom: 9 }}>
+          {presets('intervalBellMinutes', c.bell)}
+          {times && <Txt variant="small" tone="muted">{times}</Txt>}
+          {s.intervalBellMinutes >= s.durationMinutes && <Txt variant="small" tone="muted">{c.intervalNote}</Txt>}
+        </View><Divider />
+        <Info title={c.target} value={target.name ? [target.name, s.completionTarget.kind === 'habit' ? '(습관)' : '(할 일)', target.detail].filter(Boolean).join(' ') : target.detail ?? c.none} open={() => open(c.bind)} />
+      </Card>
     </>}
     <Sheet visible={focused && !!sheet} title={sheet} onClose={close}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 24 }}>
-        {(duration || sheet === c.bell) && <>
-          {!duration && <Txt>{c.interval}</Txt>}
-          {presets(duration ? [5,10,15,20,30] : [0,1,3,5,10])}
-          <TextInput accessibilityLabel={c.direct} placeholder={duration ? c.inputDuration : c.inputInterval} keyboardType="number-pad"
+        {minutes && field && <>
+          {minutes === 'intervalBellMinutes' && <Txt>{c.interval}</Txt>}{minutes === 'fadeAfterMinutes' && <Txt>{s.bellVolume && (s.endBell || times) ? c.fadeNote : c.fadeOnly}</Txt>}
+          {presets(minutes)}
+          <TextInput accessibilityLabel={c.direct} placeholder={field.hint} keyboardType="number-pad"
             style={{ color: colors.text, minHeight: 48, borderBottomWidth: 1, borderColor: colors.border, fontSize: 18 }}
             placeholderTextColor={colors.textMuted} value={text} onChangeText={input} />
-          <Action label={c.saved} disabled={!/^\d+$/.test(text) || custom < (duration ? 1 : 0) || custom > (duration ? 180 : 60)} onPress={() => choice(custom)} />
-          {!duration && <>
+          <Action label={c.saved} disabled={!/^\d+$/.test(text) || custom < field.min || custom > field.max} onPress={() => setMinutes(minutes, custom, true)} />
+          {minutes === 'intervalBellMinutes' && !live && <>
             <Action selected={s.endBell} label={(s.endBell ? '✓ ' : '') + c.final} onPress={() => save({ endBell: !s.endBell })} />
             <Txt tone="muted">{c.endNote}</Txt>{volume('bellVolume')}
             <Action label={c.bellPreview} disabled={!native || !s.bellVolume} onPress={() => preview('bell')} />

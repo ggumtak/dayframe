@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { prepareInsert } from '../../lib/backupAccess.ts';
 import { writes } from '../../data/keys.ts';
 import { conflicts, refreshPlan } from './pending.ts';
+import { bellTimes } from './copy.ts';
 import { completed, type Receipt, reconcile, waiting } from './settlement.ts';
 import { changeSettings, defaults, exportMeditation, importMeditation, isMeditation, meditationId, meditationKey,
   mergeSettings, readMeditation, settings } from './state.ts';
@@ -27,6 +28,26 @@ test('strict account page, atomic conflict, backups drop links and never replace
   const raw = exportMeditation(book)[meditationKey]!;
   assert.equal(settings(importMeditation(new Map(), raw)).completionTarget.kind, 'none');
   assert.equal(importMeditation(book, raw), book);
+});
+
+test('settings without a fade get the default, 0 plays to the end, and the choice merges like the others', () => {
+  const { fadeAfterMinutes, ...old } = defaults;
+  assert.equal(fadeAfterMinutes, 4);
+  assert.deepEqual(readMeditation(meditationKey, old), defaults);
+  assert.equal(readMeditation(meditationKey, { ...old, fadeAfterMinutes: 0 }).fadeAfterMinutes, 0);
+  for (const bad of [-1, 181, 1.5, '4', null, undefined]) {
+    assert.throws(() => readMeditation(meditationKey, { ...old, fadeAfterMinutes: bad }));
+  }
+  assert.throws(() => readMeditation(meditationKey, undefined));
+  const end = { ...defaults, fadeAfterMinutes: 0 };
+  assert.equal(mergeSettings(defaults, end, { ...defaults, durationMinutes: 20 }).fadeAfterMinutes, 0);
+});
+
+test('the bells of a session leave out the end, and an interval too long for it says nothing', () => {
+  assert.equal(bellTimes(5, 10), '5분에 중간 종소리가 1번 울려요');
+  assert.equal(bellTimes(5, 12), '5, 10분에 중간 종소리가 2번 울려요');
+  assert.equal(bellTimes(1, 10), '1, 2, 3, 4…분에 중간 종소리가 9번 울려요');
+  for (const [interval, total] of [[0, 10], [10, 10], [11, 10]] as const) assert.equal(bellTimes(interval, total), undefined);
 });
 
 test('tagged net minutes round trip, no short or interrupted credit', () => {

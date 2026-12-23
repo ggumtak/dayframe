@@ -25,12 +25,23 @@ export const copy = {
   bedRequired: '배경 소리 크기가 0이에요. 높여야 시작할 수 있어요.', next: '다음 명상부터 적용돼요.',
   inputDuration: '1~180분', inputInterval: '0~60분',
   rescued: {
-    habit: '하던 명상은 저장했고 습관은 체크 안 했어요.',
-    // 네온 확인 전 문구 둘.
-    none: '하던 명상은 그때까지 저장했어요.', task: '하던 명상은 저장했고 할 일은 완료 안 했어요.',
+    habit: '끊긴 명상은 저장했고, 습관은 체크 안 했어요', task: '끊긴 명상은 저장했고, 할 일은 완료 안 했어요',
+    none: '하던 명상이 끊겨 그때까지 시간은 저장했어요',
   },
-  break: '휴식을 끝내고 명상으로 바꿀까요?', hold: '불러오는 중', direct: '직접 입력', saved: '저장',
+  fade: '소리 작아지는 때', fadeOff: '끝까지 소리가 이어져요', silent: '이제 소리 없이 명상 중이에요', inputFade: '1~180분',
+  fadeLate: '작아지는 때보다 명상이 짧아서 이번에는 끝까지 소리가 이어져요.',
+  fadeNote: '배경 소리가 2분 동안 천천히 작아지고, 그 뒤에는 종소리만 울려요.',
+  fadeOnly: '배경 소리가 2분 동안 천천히 작아져요.',
+  break: '휴식을 끝내고 명상으로 바꿀까요?', hold: '불러오는 중', direct: '직접 입력', off: '없음', saved: '저장',
 };
+export const fadeAfter = (minutes: number) => minutes + '분 뒤 소리가 작아져요';
+/** The middle bells of one session. The last minute belongs to the closing bell. */
+export function bellTimes(interval: number, total: number) {
+  const count = interval > 0 ? Math.ceil(total / interval) - 1 : 0;
+  if (count < 1) return;
+  const times = Array.from({ length: Math.min(count, 4) }, (_, i) => (i + 1) * interval).join(', ');
+  return times + (count > 4 ? '…' : '') + '분에 중간 종소리가 ' + count + '번 울려요';
+}
 export function bells(s: Meditation) {
   return s.intervalBellMinutes ? s.intervalBellMinutes + '분마다' + (s.endBell ? ' · 마무리 종' : '')
     : s.endBell ? '마무리 종만' : '종소리 없음';
