@@ -9,7 +9,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AileyCheer } from '@/components/AileyCheer';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
+import {
+  dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, toastLinesFor, triggerActiveToastAction,
+} from '@/lib/toast';
 import { radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
 
 const PILL_INSET = 14;
@@ -47,6 +49,7 @@ function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: b
   const hasAction = !!(toast.actionLabel && toast.onAction);
   // A plain message has nothing to tap, so touches go through to whatever is under it.
   const passThrough = !isError && !hasAction;
+  const lines = toastLinesFor(toast, fontScale > 1.3);
   const { completionEffect } = usePersonalPrefs();
   const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
 
@@ -91,9 +94,8 @@ function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: b
     <>
       {isError ? <Feather name="alert-circle" size={16} color={colors.danger} /> : null}
       <Text
-        // A completion stays one line: the start of the title and "완료" at its end both show. A reason must not be cut.
-        numberOfLines={toast.cheer ? 1 : (isError ? 4 : 3) + (fontScale > 1.3 ? 2 : 0)}
-        ellipsizeMode={toast.cheer ? 'middle' : 'tail'}
+        numberOfLines={lines}
+        ellipsizeMode={lines === 1 ? 'middle' : 'tail'}
         style={[type.small as TextStyle, styles.message, !passThrough && styles.messageInset, { color: colors.text }]}>
         {toast.message}
       </Text>

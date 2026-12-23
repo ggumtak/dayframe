@@ -16,6 +16,9 @@ export interface Toast {
  * - `blocked`: a tap did nothing, or less than asked, and this is why.
  * - `background`: it happened by itself or off this screen (a break ended, a routine was recorded, sync still waits).
  * - `unseen`: it worked, but nothing on screen shows it (a file saved, text copied where Android shows no sign).
+ *
+ * Only `blocked` promises that nothing changed, so only that brings back the undo it covers. A message without a
+ * reason may report a newer change, which the older undo would overwrite, so it ends that undo.
  */
 export type ToastReason = 'blocked' | 'background' | 'unseen';
 
@@ -42,6 +45,10 @@ export const TOAST_PLAIN_DURATION = 2000;
 export const TOAST_MAX_DURATION = 6000;
 /** An undo that stepped aside for a reason or an error comes back for at least this long. */
 export const TOAST_RESUME_DURATION = 3000;
+/** Past this age an undo no longer steps aside but ends, so repeated messages cannot hold back a delete for ever. */
+export const TOAST_UNDO_LIMIT = 15_000;
+/** An error covered sooner than this has not been read. */
+export const TOAST_ERROR_READ = 2500;
 const SHORT_MESSAGE = 14;
 const PER_CHARACTER = 90;
 
@@ -56,18 +63,29 @@ export function toastDurationFor(toast: Pick<Toast, 'message' | 'tone' | 'action
   return Math.min(TOAST_MAX_DURATION, TOAST_PLAIN_DURATION + Math.max(0, toast.message.length - SHORT_MESSAGE) * PER_CHARACTER);
 }
 
+/**
+ * Lines the message may take. "제목 완료" stays on one, cut in the middle so both ends show; the other completions name
+ * the next task or date, and a reason must not be cut.
+ */
+export function toastLinesFor(toast: Pick<Toast, 'message' | 'tone' | 'cheer'>, largeText: boolean): number {
+  if (toast.cheer && toast.message.endsWith(' 완료')) return 1;
+  return (toast.tone === 'error' ? 4 : 3) + (largeText ? 2 : 0);
+}
+
 /*
  * One small store for the app's single toast. Hosts (the root one and one inside each visible Sheet, whose RN Modal
  * would otherwise cover the root host) only render it; the store owns the timer, so a toast survives a host
  * unmounting (a sheet closing) and is shown by the next host down.
  *
- * An undo ends only by being used, swiped away, timing out or giving way to a newer action. A background message waits
- * for it (`deferredToast`); a reason or an error shows at once while the undo steps aside (`heldUndo`) and comes back.
+ * A background message waits for the undo on screen (`deferredToast`, also where an unread error waits). After a
+ * message that changed nothing the undo returns (`heldUndo`); after anything else it ends, sending what it held back.
  */
 let snapshot: ToastSnapshot = { toast: null, hostId: null };
 let deferredToast: Toast | null = null;
 let heldUndo: { toast: Toast; left: number } | null = null;
+let shownAt = 0;
 let endsAt = 0;
+let undoSince = 0;
 let counter = 0;
 let hostCounter = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -110,7 +128,8 @@ function present(toast: Toast, duration = toastDurationFor(toast), resumed = fal
   }
   // A resumed completion keeps its undo but does not cheer again.
   emit({ toast, hostId: topHost(), ...(resumed ? { carried: true } : {}) });
-  endsAt = Date.now() + duration;
+  shownAt = Date.now();
+  endsAt = shownAt + duration;
   timer = setTimeout(() => {
     timer = null;
     close(true, true);
@@ -141,6 +160,22 @@ function close(dismissed: boolean, showNext: boolean): Toast | null {
   return active;
 }
 
+/** Keeps the error on screen for later, without ending it. */
+function setErrorAside(): void {
+  dropDeferred();
+  deferredToast = snapshot.toast;
+  clearTimer();
+}
+
+/**
+ * Whether the undo may come back after a message that covers it. An error often says that very action failed ("완료"
+ * must not return after it), but a delete that is still only hidden has sent nothing yet, so its undo does.
+ */
+function stillFits(undo: Toast, isError: boolean, why?: ToastReason): boolean {
+  const age = Date.now() - undoSince;
+  return age >= 0 && age < TOAST_UNDO_LIMIT && (why === 'blocked' || (isError && !!undo.onDismiss));
+}
+
 /** Shows a short message from anywhere, including outside React (query caches, timers). See `ToastReason` for when. */
 export function showToast(message: string, options: ShowToastOptions = {}): void {
   const { deferIfAction = false, why, ...rest } = options;
@@ -150,31 +185,44 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
     toast.onDismiss?.();
     return;
   }
+  const active = snapshot.toast;
+  const isError = toast.tone === 'error';
+  // An error covered before anyone could read it is shown again afterwards; only a newer error replaces it.
+  const unread = !!active && !isError && active.tone === 'error' && !hasAction(active)
+    && Date.now() - shownAt < TOAST_ERROR_READ;
   if (hasAction(toast)) {
-    // The newest action wins, as before; a waiting background message still gets its turn after it.
+    // The newest action wins; a waiting message still gets its turn after it.
     dropHeldUndo();
-    close(true, false);
+    if (unread) setErrorAside();
+    else close(true, false);
+    undoSince = Date.now();
     present(toast);
     return;
   }
-  const active = snapshot.toast;
-  const isError = toast.tone === 'error';
   if (active && !isError && (deferIfAction || why === 'background')
     && (heldUndo || hasAction(active) || active.tone === 'error')) {
+    if (deferredToast?.tone === 'error') {
+      toast.onDismiss?.();
+      return;
+    }
     dropDeferred();
     deferredToast = toast;
     return;
   }
-  if (active && hasAction(active)) {
-    heldUndo = { toast: active, left: Math.max(TOAST_RESUME_DURATION, endsAt - Date.now()) };
-    clearTimer();
+  const covered = hasAction(active) ? active : null;
+  const undo = heldUndo?.toast ?? covered;
+  if (undo && stillFits(undo, isError, why)) {
+    if (covered) {
+      const left = Math.min(TOAST_ACTION_DURATION, Math.max(TOAST_RESUME_DURATION, endsAt - Date.now()));
+      heldUndo = { toast: covered, left };
+      clearTimer();
+    }
   } else {
-    if (!heldUndo) dropDeferred();
-    close(true, false);
+    dropHeldUndo();
   }
-  // An error often says that very action failed ("완료" must not come back after it). A delete that is still only
-  // hidden has sent nothing yet, so its undo does return.
-  if (isError && heldUndo && !heldUndo.toast.onDismiss) heldUndo = null;
+  if (deferredToast && (deferredToast.tone === 'error' ? isError : !heldUndo)) dropDeferred();
+  if (unread) setErrorAside();
+  else if (!covered || heldUndo?.toast !== covered) close(true, false);
   present(toast);
 }
 
@@ -236,5 +284,6 @@ let lastDiskWarning = Number.NEGATIVE_INFINITY;
 export function warnLocalWrite(operation: 'read' | 'write', now = Date.now()): void {
   if (operation !== 'write' || now - lastDiskWarning < 10_000) return;
   lastDiskWarning = now;
-  showToast(DISK_WRITE_FAILED, { tone: 'error' });
+  // Not about the undo on screen, which still works.
+  showToast(DISK_WRITE_FAILED, { tone: 'error', why: 'blocked' });
 }

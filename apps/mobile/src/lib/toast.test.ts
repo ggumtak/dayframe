@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   dismissToast, getToastSnapshot, newToastHostId, registerToastHost, showToast,
   TOAST_ACTION_DURATION, TOAST_ERROR_DURATION, TOAST_MAX_DURATION, TOAST_PLAIN_DURATION, TOAST_RESUME_DURATION,
-  toastDurationFor, triggerActiveToastAction, warnLocalWrite,
+  TOAST_UNDO_LIMIT, toastDurationFor, toastLinesFor, triggerActiveToastAction, warnLocalWrite,
 } from './toast.ts';
 
 function mountHost() {
@@ -242,7 +242,7 @@ test('a reason or an error shows at once, and the undo it covered comes back wit
   // Ctrl+Z reaches the undo while it is covered.
   calls.length = 0;
   remove();
-  showToast('최대 3개까지예요.');
+  showToast('최대 3개까지예요.', { why: 'blocked' });
   assert.equal(triggerActiveToastAction(), true);
   assert.deepEqual(calls, ['undo']);
   assert.equal(getToastSnapshot().toast?.message, '최대 3개까지예요.');
@@ -253,7 +253,7 @@ test('a reason or an error shows at once, and the undo it covered comes back wit
   // A newer action commits the covered one, exactly once.
   calls.length = 0;
   remove();
-  showToast('최대 3개까지예요.');
+  showToast('최대 3개까지예요.', { why: 'blocked' });
   showToast('완료', { actionLabel: '실행 취소', onAction: () => {} });
   assert.deepEqual(calls, ['commit']);
   dismissToast();
@@ -301,4 +301,117 @@ test('a covered undo is committed, not leaked, when every host goes away', (t) =
   t.mock.timers.tick(TOAST_MAX_DURATION);
   assert.equal(committed, 1);
   assert.equal(getToastSnapshot().toast, null);
+});
+
+test('an older undo ends when a message may report a newer change, on screen and for Ctrl+Z', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const host = mountHost();
+  // The timeline sets 60 minutes, then the task menu sets 120 with a plain message.
+  let minutes = 60;
+  const sixty = () => showToast('소요 시간 · 60분', { actionLabel: '실행 취소', onAction: () => { minutes = 30; } });
+  for (const why of [undefined, 'unseen'] as const) {
+    minutes = 60;
+    sixty();
+    minutes = 120;
+    showToast('소요 시간을 120분으로 설정했습니다.', { why });
+    assert.equal(triggerActiveToastAction(), false, 'Ctrl+Z must not reach the older undo');
+    dismissToast();
+    assert.equal(getToastSnapshot().toast, null, 'the older undo must not return');
+    assert.equal(minutes, 120);
+  }
+
+  // A delete it was holding is sent, once, also when the undo had already stepped aside.
+  let sent = 0;
+  const remove = () => showToast('삭제했습니다.', { actionLabel: '실행 취소', onAction: () => {}, onDismiss: () => { sent++; } });
+  remove();
+  showToast('미분류로 옮겼습니다.');
+  assert.equal(sent, 1);
+  dismissToast();
+  remove();
+  showToast('최대 3개까지예요.', { why: 'blocked' });
+  assert.equal(sent, 1);
+  showToast('미분류로 옮겼습니다.');
+  assert.equal(sent, 2);
+  dismissToast();
+  assert.equal(getToastSnapshot().toast, null);
+  t.mock.timers.tick(60_000);
+  assert.equal(sent, 2);
+  host.unregister();
+});
+
+test('an error covered before it could be read comes back, a read one does not', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const host = mountHost();
+  const done = (title: string) => showToast(title + ' 완료', { cheer: true, actionLabel: '실행 취소', onAction: () => {} });
+  const refused = () => showToast('요청을 처리하지 못했습니다.', { tone: 'error' });
+
+  // A is refused, B and C are ticked right after.
+  refused();
+  t.mock.timers.tick(100);
+  done('둘째');
+  assert.equal(getToastSnapshot().toast?.message, '둘째 완료', 'the undo is there at once');
+  done('셋째');
+  showToast('루틴을 기록했어요.', { why: 'background' });
+  t.mock.timers.tick(TOAST_ACTION_DURATION);
+  assert.equal(getToastSnapshot().toast?.tone, 'error');
+  t.mock.timers.tick(TOAST_ERROR_DURATION);
+  assert.equal(getToastSnapshot().toast, null);
+
+  refused();
+  showToast('복사했어요.');
+  dismissToast();
+  assert.equal(getToastSnapshot().toast?.tone, 'error');
+  t.mock.timers.tick(3000);
+  done('넷째');
+  dismissToast();
+  assert.equal(getToastSnapshot().toast, null, 'read already');
+
+  // Of two errors only the newer one shows.
+  refused();
+  showToast('저장하지 못했어요.', { tone: 'error' });
+  dismissToast();
+  assert.equal(getToastSnapshot().toast, null);
+  host.unregister();
+});
+
+test('a full disk leaves the undo on screen usable', () => {
+  const host = mountHost();
+  showToast('우유 사기 완료', { actionLabel: '실행 취소', onAction: () => {} });
+  warnLocalWrite('write', 2_000_000);
+  assert.equal(getToastSnapshot().toast?.tone, 'error');
+  dismissToast();
+  assert.equal(getToastSnapshot().toast?.message, '우유 사기 완료');
+  dismissToast();
+  host.unregister();
+});
+
+test('repeated blocked taps, or a clock set back, cannot hold a delete unsent for ever', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000_000 });
+  const host = mountHost();
+  let sent = 0;
+  const remove = () => showToast('삭제했습니다.', { actionLabel: '실행 취소', onAction: () => {}, onDismiss: () => { sent++; } });
+  remove();
+  for (let passed = 0; passed < TOAST_UNDO_LIMIT; passed += 1500) {
+    showToast('최대 3개까지예요.', { why: 'blocked' });
+    t.mock.timers.tick(1500);
+  }
+  showToast('최대 3개까지예요.', { why: 'blocked' });
+  assert.equal(sent, 1);
+  dismissToast();
+  assert.equal(getToastSnapshot().toast, null);
+
+  remove();
+  t.mock.timers.setTime(5_000_000);
+  showToast('최대 3개까지예요.', { why: 'blocked' });
+  assert.equal(sent, 2);
+  dismissToast();
+  host.unregister();
+});
+
+test('only "제목 완료" is cut to one line; the next task, a date and an error keep their text', () => {
+  assert.equal(toastLinesFor({ message: '분기 보고서 제출 완료', cheer: true }, true), 1);
+  assert.equal(toastLinesFor({ message: '완료 · 다음 할 일 분기 보고서 제출', cheer: true }, false), 3);
+  assert.equal(toastLinesFor({ message: '다음 일정: 내일 오후 7:00 · 하위 작업 3개 초기화', cheer: true }, false), 3);
+  assert.equal(toastLinesFor({ message: '저장하지 못했어요.', tone: 'error' }, false), 4);
+  assert.equal(toastLinesFor({ message: '저장하지 못했어요.', tone: 'error' }, true), 6);
 });
