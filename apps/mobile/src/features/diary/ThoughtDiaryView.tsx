@@ -18,7 +18,6 @@ import {
   View,
 } from 'react-native';
 
-import { AiIcon } from '@/components/AiIcon';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { runAi } from '@/features/ai/client';
@@ -139,10 +138,10 @@ const DiaryQuickBarTimestamp = memo(function DiaryQuickBarTimestamp({
       hitSlop={4}
       style={({ pressed }) => [
         styles.quickKey,
-        { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
+        { backgroundColor: colors.accent, minHeight: 38, opacity: pressed ? 0.75 : 1 },
       ]}>
-      <Icon name="clock" size={12} color={colors.textFaint} />
-      <Txt variant="meta" tone="muted" tabular>{currentHHMM}</Txt>
+      <Icon name="clock" size={16} color={colors.onAccent} />
+      <Txt variant="smallStrong" style={{ color: colors.onAccent }} tabular>{currentHHMM}</Txt>
     </Pressable>
   );
 });
@@ -180,6 +179,7 @@ interface DayBlockHandle {
 }
 
 export interface ThoughtDiaryActions {
+  openPrompt: () => void;
   quickInsert: (kind: DiaryQuickInsertKind) => void;
   flush: () => void;
   discard: (dateIso?: string) => void;
@@ -556,8 +556,8 @@ function DiaryEditor({
   }, [bottomPadding, dateIso, discard, flush, handleChangeText, insertPrompt, moveCaret, quickInsert, registerHandle, replaceText, inputRef]);
 
   const placeholder = isToday
-    ? '지금 떠오른 생각이나 고민을 편하게 적어보세요'
-    : (isActive ? '이날의 생각을 편하게 적어보세요' : '생각 남기기');
+    ? '지금 하고 있는 일과 기분'
+    : (isActive ? '이날 했던 일과 기분' : '기록 남기기');
 
   return (
     <TextInput
@@ -595,7 +595,7 @@ function DiaryEditor({
       textAlignVertical="top"
       placeholder={placeholder}
       placeholderTextColor={colors.textFaint}
-      accessibilityLabel={isToday ? '생각일기 본문' : `${dividerLabel} 일기 본문`}
+      accessibilityLabel={isToday ? '관찰일기 본문' : `${dividerLabel} 일기 본문`}
       style={[
         styles.editor,
         { minHeight, paddingBottom: bottomPadding, color: colors.text },
@@ -605,7 +605,7 @@ function DiaryEditor({
 }
 
 /**
- * 생각일기: Chronological infinite-scroll diary feed (KakaoTalk + Logseq hybrid).
+ * 관찰일기: Chronological infinite-scroll diary feed (KakaoTalk + Logseq hybrid).
  * Yesterday sits directly above today's writing space so scrolling up immediately surfaces prior context,
  * while data and FlatList virtualization stay cleanly split by date so years of notes never slow down.
  * Includes a one-tap quick-insert bar (`->`, newline `->`, current `HH:MM`) right above the keyboard.
@@ -1132,37 +1132,6 @@ export function ThoughtDiaryView({
     }
   }, []);
 
-  // Expose actions to parent screen (header menu copy/delete, tab re-tap, keyboard shortcut `t`).
-  useEffect(() => {
-    actionsRef.current = {
-      quickInsert: handleQuickInsert,
-      flush: flushAllBlocks,
-      discard: discardBlock,
-      scrollToDate: (iso: string) => {
-        if (iso === todayIso) {
-          flushAllBlocks();
-          activeDateRef.current = todayIso;
-          setDisplayDateIso(todayIso);
-          if (streamBottomIso !== null) {
-            pendingJumpRef.current = { iso: todayIso, focus: false, toEnd: true, animated: true };
-            pendingBottomSyncRef.current = true;
-            setStreamBottomIso(null);
-            setLoadedDays(INITIAL_DAYS);
-          } else {
-            pendingJumpRef.current = null;
-            pendingBottomSyncRef.current = false;
-            scrollToBottomExact(true);
-          }
-        } else {
-          jumpToDate(iso, false);
-        }
-      },
-    };
-    return () => {
-      actionsRef.current = null;
-    };
-  }, [actionsRef, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
-
   const showFallbackPrompts = useCallback(() => {
     const nextCycle = fallbackCycle + 1;
     const next = pickFallbackPrompts(`${displayDateIso}-${nextCycle}`, seenPrompts, 3);
@@ -1216,6 +1185,38 @@ export function ThoughtDiaryView({
     }
     void requestAiPrompts();
   }, [promptBatch.length, promptIndex, promptSource, promptState.status, promptVisible, requestAiPrompts, showFallbackPrompts]);
+
+  // Expose actions to parent screen (header menu copy/delete, tab re-tap, keyboard shortcut `t`).
+  useEffect(() => {
+    actionsRef.current = {
+      quickInsert: handleQuickInsert,
+      openPrompt: handleOpenPrompt,
+      flush: flushAllBlocks,
+      discard: discardBlock,
+      scrollToDate: (iso: string) => {
+        if (iso === todayIso) {
+          flushAllBlocks();
+          activeDateRef.current = todayIso;
+          setDisplayDateIso(todayIso);
+          if (streamBottomIso !== null) {
+            pendingJumpRef.current = { iso: todayIso, focus: false, toEnd: true, animated: true };
+            pendingBottomSyncRef.current = true;
+            setStreamBottomIso(null);
+            setLoadedDays(INITIAL_DAYS);
+          } else {
+            pendingJumpRef.current = null;
+            pendingBottomSyncRef.current = false;
+            scrollToBottomExact(true);
+          }
+        } else {
+          jumpToDate(iso, false);
+        }
+      },
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
 
   const handleNextPrompt = useCallback(() => {
     haptic.tap();
@@ -1324,7 +1325,7 @@ export function ThoughtDiaryView({
 
   return (
     <ScreenKeyboardAvoid>
-      {/* Local reflection and AI prompts share the toolbar, separate from the scrollable editor. */}
+      {/* Reflection and navigation share one row. */}
       <View style={styles.paperTopRow}>
         <View style={styles.paperTopLeft}>
           {displayDateIso <= todayIso ? (
@@ -1336,18 +1337,6 @@ export function ThoughtDiaryView({
               <Txt variant="metaStrong" tone="accent">{compactTools ? '돌아보기' : '하루 돌아보기'}</Txt>
             </Pressable>
           ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="AI 주제 받기"
-            onPress={handleOpenPrompt}
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.promptTrigger,
-              { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
-            ]}>
-            <AiIcon size={13} color={colors.textFaint} />
-            <Txt variant="metaStrong" tone="muted">{compactTools ? '주제' : '주제 받기'}</Txt>
-          </Pressable>
         </View>
 
         <View style={styles.paperTopRight}>
@@ -1514,6 +1503,7 @@ export function ThoughtDiaryView({
       {/* Slim one-tap writing toolbar anchored cleanly above the keyboard */}
       <View style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
         <View style={styles.quickBarLeft}>
+          <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="화살표 넣기"
@@ -1548,7 +1538,6 @@ export function ThoughtDiaryView({
             ]}>
             <Txt variant="smallStrong" tone="muted" tabular>{'- '}</Txt>
           </Pressable>
-          <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
         </View>
         <View style={styles.quickBarRight}>
           <DiaryCharCount
@@ -1737,8 +1726,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: space.sm,
-    paddingHorizontal: space.lg,
+    gap: space.xs,
+    paddingHorizontal: space.sm,
     paddingVertical: 7,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
@@ -1758,8 +1747,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingHorizontal: 9,
-    minHeight: 30,
+    paddingHorizontal: 8,
+    minHeight: 34,
     borderRadius: radius.sm,
   },
   dismissKey: {

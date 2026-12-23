@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import { logicalToday, parsedDue } from '../../lib/dayMath.ts';
+import type { HabitTimeOfDay } from '../habits/habitMeta.ts';
 import { type HabitPriorityMap, habitRanks } from '../habits/priority.ts';
 import type { Habit, Priority, Task } from '../../lib/shared.ts';
 import { taskWindow } from './nextTask.ts';
@@ -28,6 +29,7 @@ export interface TodayGroup {
   hideProject?: boolean;
   overdue: Task[];
   due: Task[];
+  beforeTasks?: Habit[];
   habits?: Habit[];
 }
 
@@ -132,35 +134,30 @@ export function groupByProject(overdue: readonly Task[], due: readonly Task[], p
 }
 
 /** Splits Today's tasks into 기한 지남, 오전 (00–11), 오후 (12–17), 저녁 (18–23), and 종일. */
-export function groupByTimeOfDay(overdue: readonly Task[], due: readonly Task[]): TodayGroup[] {
-  const morning: Task[] = [];
-  const afternoon: Task[] = [];
-  const evening: Task[] = [];
-  const allDay: Task[] = [];
-  for (const task of due) {
-    const { minutes } = dueParts(task);
-    if (minutes === null) allDay.push(task);
-    else if (minutes < 12 * 60) morning.push(task);
-    else if (minutes < 18 * 60) afternoon.push(task);
-    else evening.push(task);
+export function groupByTimeOfDay(
+  overdue: readonly Task[], due: readonly Task[], eveningIds?: ReadonlySet<string>,
+  habits: readonly Habit[] = [], habitGroups?: ReadonlyMap<string, HabitTimeOfDay>,
+): TodayGroup[] {
+  const slots = timeGroups();
+  for (const task of due) slots[taskTimeBucket(task, eveningIds)].due.push(task);
+  for (const habit of habits) {
+    const slot = habitGroups?.get(habit.id) ?? 'anytime';
+    (slots[slot === 'anytime' ? 'allday' : slot].beforeTasks ??= []).push(habit);
   }
   const groups: TodayGroup[] = [];
   if (overdue.length > 0) {
     groups.push({ key: 'time-overdue', projectId: null, title: '기한 지남', icon: 'alert-circle', danger: true, overdue: [...overdue], due: [] });
   }
-  if (morning.length > 0) {
-    groups.push({ key: 'time-morning', projectId: null, title: '오전', icon: 'sunrise', quickAddSlot: 'morning', overdue: [], due: morning });
-  }
-  if (afternoon.length > 0) {
-    groups.push({ key: 'time-afternoon', projectId: null, title: '오후', icon: 'sun', quickAddSlot: 'afternoon', overdue: [], due: afternoon });
-  }
-  if (evening.length > 0) {
-    groups.push({ key: 'time-evening', projectId: null, title: '저녁', icon: 'moon', quickAddSlot: 'evening', overdue: [], due: evening });
-  }
-  if (allDay.length > 0) {
-    groups.push({ key: 'time-allday', projectId: null, title: '종일', icon: 'calendar', overdue: [], due: allDay });
-  }
-  return groups;
+  return groups.concat(Object.values(slots).filter(group => group.due.length || group.beforeTasks?.length));
+}
+
+function timeGroups(): Record<TaskTimeBucket, TodayGroup> {
+  return {
+    morning: { key: 'time-morning', projectId: null, title: '오전', icon: 'sunrise', quickAddSlot: 'morning', overdue: [], due: [] },
+    afternoon: { key: 'time-afternoon', projectId: null, title: '오후', icon: 'sun', quickAddSlot: 'afternoon', overdue: [], due: [] },
+    evening: { key: 'time-evening', projectId: null, title: '저녁', icon: 'moon', quickAddSlot: 'evening', overdue: [], due: [] },
+    allday: { key: 'time-allday', projectId: null, title: '종일', icon: 'calendar', overdue: [], due: [] },
+  };
 }
 
 export type TodayTimeSlot = 'all' | 'morning' | 'afternoon' | 'evening';
@@ -422,6 +419,17 @@ function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
   if (a.length !== b.length) return false;
   for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return false;
   return true;
+}
+
+/** A minute tick should only invalidate sortable lists if a row's clock or wait label changed. */
+export function createRowContextReuser() {
+  let elapsed = new Set<string>();
+  let waitLabels = new Map<string, string>();
+  return (ids: Set<string>, labels: Map<string, string>) => {
+    if (ids.size !== elapsed.size || [...ids].some(id => !elapsed.has(id))) elapsed = ids;
+    if (labels.size !== waitLabels.size || [...labels].some(([id, label]) => waitLabels.get(id) !== label)) waitLabels = labels;
+    return { elapsed, waitLabels };
+  };
 }
 
 export function createTodayReuser(): (next: TodayData) => TodayData {

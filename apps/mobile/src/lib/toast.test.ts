@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   dismissToast, getToastSnapshot, newToastHostId, registerToastHost, showToast,
   TOAST_ACTION_DURATION, TOAST_DURATION, TOAST_ERROR_DURATION, TOAST_PLAIN_DURATION,
-  toastDurationFor, triggerActiveToastAction,
+  toastDurationFor, triggerActiveToastAction, warnLocalWrite,
 } from './toast.ts';
 
 function mountHost() {
@@ -173,4 +173,22 @@ test('deferIfAction flushes after action runs unless onAction shows its own toas
   dismissToast();
 
   host.unregister();
+});
+
+test('a failed local save shows the storage warning, at most once every 10 seconds, and never for reads', () => {
+  const host = mountHost();
+  try {
+    dismissToast();
+    warnLocalWrite('read', 1_000_000);
+    assert.equal(getToastSnapshot().toast, null);
+    warnLocalWrite('write', 1_000_000);
+    assert.equal(getToastSnapshot().toast?.message, '기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.');
+    assert.equal(getToastSnapshot().toast?.tone, 'error');
+    dismissToast();
+    warnLocalWrite('write', 1_005_000);
+    assert.equal(getToastSnapshot().toast, null);
+    warnLocalWrite('write', 1_010_000);
+    assert.equal(getToastSnapshot().toast?.tone, 'error');
+    dismissToast();
+  } finally { host.unregister(); }
 });

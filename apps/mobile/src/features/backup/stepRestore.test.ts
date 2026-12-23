@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+import { journal } from '../growth/journal.ts';
+import { exportPages, update } from '../growth/state.ts';
+import { editStep, exportSteps, viewSteps } from '../habitSteps/state.ts';
+import { buildBackup } from './format.ts';
+import { emptyData } from './offlineData.ts';
+import { decodeBackup, encodeBackup } from './streamFormat.ts';
+
+const id = () => crypto.randomUUID();
+const owner = id(), old = id(), to = id(), task = id(), step = id(), date = '2026-12-20';
+const created_at = date + 'T00:00:00Z';
+const habit = { id: old, name: 'A', cadence: 'daily' as const, target_count: 1, timezone: 'UTC', user_id: owner,
+  start_date: date, created_at, archived_at: null };
+const server = { ...emptyData(), habits: [habit],
+  habit_logs: [{ habit_id: old, user_id: owner, log_date: date, status: 'completed' as const, count: 1, created_at }],
+  focus_sessions: [{ id: id(), user_id: owner, habit_id: old, status: 'completed' as const, task_id: null,
+    started_at: created_at, ended_at: created_at, created_at, planned_seconds: 60 }] };
+
+// Keep the actual preview, restore, growth importer and send planner. Replace native stores and I/O.
+const mock = 'data:text/javascript,' + encodeURIComponent(`
+  export const state = {}, claimedAccountId = () => state.owner, onlineManager = { isOnline: () => state.online };
+  const none = () => ({}), empty = () => [];
+  export const accessSteps = (_, change) => change ? state.steps = change(state.steps) : state.steps,
+    accessGrowth = (_, change) => change ? state.growth = change(state.growth) : state.growth, stepProtection = () => new Set();
+  export const offlineSnapshot = () => state.live, stageOffline = (_, rows) => { state.pending = rows; return { added: 3 }; },
+    pendingRestore = () => state.pending, clearPendingRestore = () => { state.pending = null; }, mergeSnapshots = none;
+  export const recordDisk = { getAllKeys: empty, multiGet: empty, getStrict: () => null, setItem: (k,v) => state.device[k] = v },
+    restoreRecord = (_,k,prev,v) => state.device[k] = v, restorePreference = restoreRecord,
+    preferenceKeys = [], recordKeys = [], diaryKey = 'diary', rewriteKey = 'rewrite';
+  export const backupApi = () => ({ me: () => null, habits: () => state.live.habits, projects: empty, sections: empty,
+    tasks: empty, taskTags: empty, tags: empty, completionsSince: empty, focusSessions: empty, habitLogs: empty,
+    insert: (table, rows) => state.sent[table] = rows });
+  export const pickFile = () => state.file, exportWishes = () => ({ wishes: [], deletedIds: [] }), importWishes = () => ({ added: 0 });
+  export const accessPlanning = none, accessPlanningExtras = none, accessPlanningDrafts = none, accessReading = none,
+    accessSkin = none, accessWorkoutPair = none, accessWorkouts = none, exportPlanning = none, exportPlanningExtras = none,
+    exportPlanningDrafts = none, exportReading = none, exportSkin = none, exportWorkouts = none, exportPrograms = none,
+    importPlanning = none, importPlanningExtras = none, importPlanningDrafts = none, importReading = none, importSkin = none,
+    importWorkout = none, restoreProgramBackup = none, skinKey = 'skin', isSkinKey = () => false, isPlanningKey = isSkinKey,
+    isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isWorkoutKey = isSkinKey,
+    isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
+    invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
+    drainAccount = none, isUnreachable = none, saveFile = none;
+  export const queryClient = {}, activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
+`);
+
+test('v2 restore and later send preserve old habit IDs and practice writing whether the goal link arrives early or late', async () => {
+  const hooks = registerHooks({ resolve(s, ctx, next) {
+    if (!ctx.parentURL?.endsWith('/backup/backup.ts')) return next(s, ctx);
+    if (s.startsWith('@/features/growth/')) return next('../growth/' + s.split('/').pop() + '.ts', ctx);
+    if (['./device', './format', './offlineData', './serverRestore', '../habitSteps/state', '../habitSteps/copy'].includes(s))
+      return next(s + '.ts', ctx);
+    return { shortCircuit: true, url: mock };
+  } });
+  try {
+    const { state } = await import(mock);
+    const { pickBackup, restoreBackup, sendPending } = await import('./backup.ts');
+    const first = editStep(new Map(), old, date, { kind: 'add', name: 'A', step, title: 'X' }, id()).next;
+    const checked = editStep(first, old, date, { kind: 'set', step, checked: true }, id()).next;
+    const link = (book: typeof first) => editStep(book, old, date, { kind: 'link', to }, id()).next;
+    for (const early of [true, false]) {
+      const entry = (habitId: string) => ({ id: 'h:' + habitId + ':' + date, habitId, day: date, kind: 'entry' as const,
+        practiceId: 'p', createdAt: 1, updatedAt: 1, did: 'personal notes' });
+      const removed = entry(early ? old : to), written = entry(early ? to : old);
+      const growth = update(update(update(new Map(), undefined, removed), removed, undefined), undefined, written);
+      const device = {
+        'dayframe-reminder-overrides': JSON.stringify({ habits: { [old]: '08:00' } }),
+        'dayframe-task-links-v1': JSON.stringify({ [task]: { kind: 'habit', id: old } }),
+      };
+      const file = buildBackup(server, { ...device, ...exportSteps(early ? link(checked) : checked), ...exportPages(growth) },
+        { version: 'test', update: '' }, new Date(), { owner, bucket: [], deletedIds: [], partial: true });
+      const chunks = encodeBackup(file);
+      Object.assign(state, { owner, online: false, growth: new Map(), steps: new Map(), device: {}, sent: {},
+        live: { ...emptyData(), habits: [{ ...habit, id: to }] }, file: await decodeBackup(async () => chunks.next().value ?? new Uint8Array()) });
+      const preview = await pickBackup(owner);
+      assert.ok(preview);
+      for (let i = 0; i < 2; i++) {
+        assert.equal((await restoreBackup(owner, preview.file)).warning, '');
+        assert.deepEqual(state.pending, server);
+        assert.deepEqual(journal(state.growth).byPractice.get('p'), [written]);
+        assert.deepEqual(JSON.parse(state.device['dayframe-reminder-overrides']).habits, { [old]: '08:00' });
+        assert.equal(JSON.parse(state.device['dayframe-task-links-v1'])[task].id, old);
+      }
+      if (!early) state.steps = link(state.steps);
+      assert.equal(viewSteps(state.steps, to, date)[0].checked, true);
+      state.online = true;
+      assert.deepEqual(await sendPending(owner), { added: 3, failed: 0 });
+      assert.deepEqual(state.sent, { habits: [habit], habit_logs: server.habit_logs, focus_sessions: server.focus_sessions });
+      assert.equal(state.pending, null);
+    }
+  } finally { hooks.deregister(); }
+});

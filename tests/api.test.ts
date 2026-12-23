@@ -353,3 +353,63 @@ test("reserved tag variants use the canonical spelling for inserts and renames",
   assert.equal((await handler(request("tags/" + habitId, "PATCH", body))).status, 200);
   assert.deepEqual(names, ["__df_checkonly", "__df_checkonly"]);
 });
+
+test("direct step completion ignores duplicates and Undo atomically matches owner, date and tuple version", async () => {
+  const path = "habits/" + habitId + "/step-logs/2026-11-22";
+  const created_at = "2026-11-22T01:02:03.456789+00:00";
+  let exists = false, changed = true;
+  const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/auth/v1/user") return Response.json({ id: userId });
+    assert.equal(url.pathname, "/rest/v1/habit_logs");
+    const prefer = new Headers(init?.headers).get("Prefer");
+    if (init?.method === "POST") {
+      assert.equal(prefer, "resolution=ignore-duplicates,return=representation");
+      assert.equal(url.searchParams.get("on_conflict"), "user_id,habit_id,log_date");
+      assert.equal(url.searchParams.get("select"), "created_at,xmin");
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        user_id: userId, habit_id: habitId, log_date: "2026-11-22", status: "completed", count: 1,
+      });
+      if (exists) return Response.json([]);
+      exists = true;
+      return Response.json([{ created_at, xmin: "123" }]);
+    }
+    assert.equal(init?.method, "DELETE");
+    assert.equal(prefer, "return=representation");
+    assert.deepEqual(Object.fromEntries(url.searchParams), { user_id: "eq." + userId, habit_id: "eq." + habitId,
+      log_date: "eq.2026-11-22", created_at: "eq." + created_at, status: "eq.completed", count: "eq.1", xmin: "eq.123" });
+    return Response.json(changed ? [] : [{}]);
+  } });
+  const receipt = { created_at, version: "123" };
+  assert.deepEqual(await (await handler(request(path, "PUT"))).json(), { inserted: true, receipt });
+  assert.deepEqual(await (await handler(request(path, "PUT"))).json(), { inserted: false, receipt: null });
+  assert.equal((await handler(request(path, "DELETE"))).status, 400);
+  const undo = async () => (await handler(request(path + "?" + new URLSearchParams(receipt), "DELETE"))).json();
+  assert.deepEqual(await undo(), { deleted: false });
+  changed = false;
+  assert.deepEqual(await undo(), { deleted: true });
+});
+
+test("unavailable receipt columns fail closed in a single PostgREST write with no fallback", async () => {
+  const path = "habits/" + habitId + "/step-logs/2026-11-22";
+  const receipt = { created_at: "2026-11-22T01:02:03Z", version: "123" };
+  for (const code of ["42703", "PGRST204"]) {
+    const calls: string[] = [];
+    const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") return Response.json({ id: userId });
+      calls.push(init?.method ?? "GET");
+      assert.equal(url.pathname, "/rest/v1/habit_logs");
+      if (init?.method === "POST") {
+        assert.equal(url.searchParams.get("select"), "created_at,xmin");
+        assert.equal(new Headers(init.headers).get("Prefer"), "resolution=ignore-duplicates,return=representation");
+      } else assert.equal(url.searchParams.get("xmin"), "eq.123");
+      return Response.json({ code, message: "column xmin not found" }, { status: 400 });
+    } });
+    assert.deepEqual(await (await handler(request(path, "PUT"))).json(), { inserted: false, receipt: null });
+    assert.deepEqual(calls, ["POST"]);
+    const undo = await handler(request(path + "?" + new URLSearchParams(receipt), "DELETE"));
+    assert.deepEqual(await undo.json(), { deleted: false });
+    assert.deepEqual(calls, ["POST", "DELETE"]);
+  }
+});

@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { type RefObject, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   AppState, BackHandler, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View,
@@ -23,6 +23,7 @@ import { RewriteWeek } from './RewriteWeek';
 
 export type RewriteDiaryActions = {
   flush: () => void;
+  prepareForSheet: () => void;
   openMenu: () => void;
   openCalendar: () => void;
   scrollTo: () => void;
@@ -81,15 +82,18 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     editor.current?.flush();
     happiness.current?.flush();
   }, []);
-  const open = useCallback((name: Panel, id?: string) => {
+  const prepareForSheet = useCallback(() => {
     flush();
     hide();
     Keyboard.dismiss();
+  }, [flush, hide]);
+  const open = useCallback((name: Panel, id?: string) => {
+    prepareForSheet();
     if (id || name === 'delete') {
       const target = rewrites.get()[date];
       setSheet(target ? { name, target, id } : null);
     } else setSheet({ name });
-  }, [date, flush, hide]);
+  }, [date, prepareForSheet]);
 
   const select = useCallback((iso: string, id?: string) => {
     flush();
@@ -107,8 +111,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   }, [date, flush, hide, jumpRef, onSelectDate]);
 
   useImperativeHandle(actionsRef, () => ({
-    flush, openMenu: () => open('menu'), openCalendar: () => open('calendar'), scrollTo: () => select(today.toString()),
-  }), [flush, open, select, today]);
+    flush, prepareForSheet, openMenu: () => open('menu'), openCalendar: () => open('calendar'), scrollTo: () => select(today.toString()),
+  }), [flush, prepareForSheet, open, select, today]);
 
   useFocusEffect(useCallback(() => {
     const leave = () => {
@@ -291,9 +295,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
       <Sheet visible={panel === 'menu'} onClose={close} title="우정잉 일기">
         <ScrollView style={styles.shrink}>
-          <Row icon="calendar" label="날짜 선택" onPress={() => open('calendar')} />
-          <Row icon="search" label="우정잉 일기 검색" onPress={() => open('search')} />
-          {!isToday ? <Row icon="sun" label="오늘로 이동" onPress={() => select(today.toString())} /> : null}
+          <Row icon="settings" label="설정" onPress={() => { close(); router.push('/settings'); }} />
           {entries.length || line ? (
             <>
               <Divider />

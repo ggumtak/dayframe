@@ -1,3 +1,4 @@
+import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -1239,6 +1240,7 @@ function RoutineRunnerBody({
                       style={{ textAlign: 'center', marginTop: space.md }}>
                       <PriorityMark priority={habitPriority(current.item.meta)} />{current.item.habit.name}
                     </Txt>
+                    <HabitSteps habit={current.item.habit} date={current.item.date} checksOnly />
                     {current.item.meta?.quote ? (
                       <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>
                         “{current.item.meta.quote}”

@@ -1,6 +1,11 @@
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
+import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
+import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
+import { stepCopy } from '@/features/habitSteps/copy';
+import { activeStepHabit, viewSteps } from '@/features/habitSteps/state';
+import { uuid } from '@/lib/ids';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -136,7 +141,7 @@ import { planningEvidence } from '@/features/planning/coordination';
 import * as planningCopy from '@/features/planning/copy';
 import { buildDayUndo, buildPlanningAssist, useAssistantPlanning } from '@/features/planning/assistantApply';
 import { isPlanningOperation } from '@/features/ai/planningCommands';
-import { accessPlanning, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '@/features/sync/storage';
+import { accessPlanning, accessWorkoutPair, accessWorkouts, accessSteps, programProtection, recoveryRow } from '@/features/sync/storage';
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
@@ -163,8 +168,8 @@ import { habitOrder } from '@/features/habits/habitOrder';
 import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
-import { sortInsights } from '@/features/insights/model';
-import { addInsight, insights, removeInsight } from '@/features/insights/store';
+import { activeResolution, assistantInsights } from '@/features/insights/model';
+import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
@@ -645,6 +650,10 @@ function actionHistory(action: CommandAction, summary: ActionSummary): string {
 }
 
 function describeAction(action: CommandAction, context: DescribeContext): ActionSummary {
+  if (action.stepProposal) {
+    const { title, detail } = action.stepProposal;
+    return { title, detail, priority: null, subtasks: [], danger: isDeleteAction(action) };
+  }
   if (action.operation) {
     return { title: action.operation.title, detail: action.operation.detail, priority: null, subtasks: [], danger: isDeleteAction(action) };
   }
@@ -1176,7 +1185,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
     const modeLabel = action.diaryMode === 'replace' ? '덮어쓰기' : '이어 쓰기';
     return {
-      title: `${dateLabel} 생각일기`,
+      title: `${dateLabel} 관찰일기`,
       detail: [modeLabel, action.diaryContent].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
@@ -1658,19 +1667,6 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
 
 const chatMessageKey = (item: ChatMessage) => item.id;
 
-// Keep the complete directory separate from the bounded detail rows.
-const directorySources = new WeakMap<Habit[], { all: Workspace['habits']; details: Habit[] }>();
-function habitDirectorySource(habits: Habit[]) {
-  const cached = directorySources.get(habits);
-  if (cached) return cached;
-  let active = 0, archived = 0;
-  const details = habits.filter(h => h.archived_at ? archived++ < 15 : active++ < 80);
-  const all = habits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }));
-  const result = { all, details };
-  directorySources.set(habits, result);
-  return result;
-}
-
 export default function AskAssistant() {
   const { colors, mode: themeMode, setMode: setThemeMode, accent: themeAccent, setAccent: setThemeAccent } = useTheme();
   const isFocused = useScreenFocused();
@@ -2079,7 +2075,8 @@ export default function AskAssistant() {
       const createdTagsByName = new Map<string, Tag>();
       const createdHabitsByTitle = new Map<string, string>();
       const migratedHabitIds = new Map<string, string>();
-      const undoSteps: (() => void)[] = [];
+      const stepBatch: StepBatch = new Map();
+      const undoSteps: (() => unknown)[] = [];
       const dismissSteps: (() => void)[] = [];
       const completedInBatch = new Set<string>();
       const deletedInBatch = new Set<string>();
@@ -2165,7 +2162,22 @@ export default function AskAssistant() {
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
 
-        if (action.operation && isPlanningOperation(action.operation)) {
+        if (action.stepProposal) {
+          const { habit, change } = action.stepProposal;
+          if (!account || claimedAccountId() !== account.id || !change || autoChat) {
+            staleCount++;
+            continue;
+          }
+          try {
+            const target = activeStepHabit(await accessSteps(account.id), resolveActiveHabitId(habit), liveHabitById);
+            if (!target || target.archived_at) throw new Error(stepCopy.missing);
+            undoSteps.push(await applyStepProposal(account.id, target, action.stepProposal, stepBatch));
+            appliedCount++;
+          } catch {
+            staleCount++;
+            continue;
+          }
+        } else if (action.operation && isPlanningOperation(action.operation)) {
           const op = action.operation;
           const hour = getPersonalPrefs().dayStartHour;
           try {
@@ -3648,6 +3660,7 @@ export default function AskAssistant() {
 
       navigate?.();
       if (releasePending) {
+        dismissSteps.forEach(step => step());
         showToast(planningCopy.planningPending);
         return { appliedCount, showedToast: true };
       }
@@ -3658,8 +3671,11 @@ export default function AskAssistant() {
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
-          onAction: () => {
-            undoSteps.slice().reverse().forEach((step) => step());
+          onAction: async () => {
+            if (!await undoBatch(undoSteps)) {
+              showToast(stepCopy.stale);
+              return;
+            }
             appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
           },
           ...(dismissSteps.length > 0 ? { onDismiss: () => dismissSteps.forEach((step) => step()) } : {}),
@@ -3765,6 +3781,7 @@ export default function AskAssistant() {
     const liveRotations = pomodoroRotations.get();
     const liveDayTypes = dayTypes.get();
     const liveInsights = insights.get();
+    const active = activeResolution(liveInsights, resolutionSelection.get());
     const liveHapticsEnabled = getPreference(HAPTICS_PREF_KEY) !== '0';
 
     const tagNamesByTask = new Map<string, string[]>();
@@ -3862,7 +3879,20 @@ export default function AskAssistant() {
         list: task.project_id ? liveProjectById.get(task.project_id) ?? null : null,
       }));
 
-    const directoryHabits = habitDirectorySource(liveHabits);
+    const directoryHabits = {
+      all: liveHabits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at })),
+      details: habitDetailsForPrompt(liveHabits, origin.habitIds, text),
+    };
+    const stepBook = account && claimedAccountId() === account.id ? await accessSteps(account.id).catch(() => null) : null;
+    const steps: StepContext = (id, requested) => {
+      const habit = liveHabitById.get(id);
+      if (!account || !habit || !stepBook || claimedAccountId() !== account.id) return;
+      const today = stepToday(habit), date = requested ?? today;
+      if (date < habit.start_date || date > today) return;
+      try { assertReadable(account.id, date); } catch { return; }
+      return { name: habit.name, parentLabel: parentLabel(habit, liveHabits), today, date, archived: !!habit.archived_at, rows: viewSteps(stepBook, id, date), uuid };
+    };
+    let stepBudget = 48, targetedBudget = 40;
     const contextHabits: CommandHabitInput[] = directoryHabits.details.map((habit) => {
       const meta = liveHabitMeta[habit.id];
       const timeGroup = habitTimeGroup(habit.id, (id) => liveHabitMeta[id], liveKnownHabitIds);
@@ -3881,7 +3911,13 @@ export default function AskAssistant() {
           ? (habit.target_count > 1 ? `done(${todayLog.count}/${habit.target_count})` : 'done')
           : todayLog.status
         : 'open';
+      const source = steps(habit.id);
+      const targeted = origin.habitIds?.includes(habit.id) || text.includes(habit.name);
+      const rows = source?.rows.slice(0, targeted ? Math.min(targetedBudget, 20) : Math.min(stepBudget, 4));
+      if (targeted) targetedBudget -= rows?.length ?? 0;
+      else stepBudget -= rows?.length ?? 0;
       return {
+        ...(source && source.rows.length && rows ? { steps: { date: source.date, rows, total: source.rows.length } } : {}),
         id: habit.id,
         name: habit.name,
         cadence: habit.cadence,
@@ -3973,11 +4009,12 @@ export default function AskAssistant() {
       ai_auto_reset_days: liveChat.autoResetDays,
     };
 
-    const contextRecentInsights: CommandInsightInput[] = sortInsights(liveInsights)
-      .slice(0, 10)
+    const visibleInsights = assistantInsights(liveInsights, active);
+    const contextRecentInsights: CommandInsightInput[] = visibleInsights
       .map((item) => ({
         id: item.id,
         kind: item.kind === 'resolve' ? 'commitment' : 'insight',
+        activeResolution: item === active,
         text: item.text,
         pinned: item.pinned,
       }));
@@ -4015,7 +4052,7 @@ export default function AskAssistant() {
         mode: activeFocus.activeMode, minutes: activeFocus.effectiveMinutes, name: activeFocus.targetName,
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
-      insights: sortInsights(liveInsights).slice(0, 10),
+      insights: visibleInsights,
       diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
       mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
       shareWriting,
@@ -4064,7 +4101,9 @@ export default function AskAssistant() {
           tagNames: liveTags.map((tag) => tag.name),
           taskIds: collectCommandTaskIds(contextTasks),
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
+          steps,
           habitIds: contextHabits.map((habit) => habit.id),
+          stepHabitIds: liveKnownHabitIds,
           rotationIds: liveRotations.map((group) => group.id),
           today: currentToday,
           taskLinks: liveTaskLinks,
@@ -4082,7 +4121,13 @@ export default function AskAssistant() {
       }),
       onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
         if ((included || shareWriting) && claimedAccountId() !== account?.id) return false;
-        const actions = result.data.actions;
+        const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
+        const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
+        if (reads.length) {
+          appendChatToRoom(finishedRoomId, { role: 'assistant', text: reads.map(a =>
+            a.stepProposal?.title + '\n' + a.stepProposal?.detail).join('\n') });
+          if (!actions.length) return false;
+        }
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
@@ -4400,7 +4445,7 @@ export default function AskAssistant() {
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보냅니다.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 생각일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 관찰일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

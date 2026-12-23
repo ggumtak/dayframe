@@ -144,6 +144,21 @@ export function createMockApi() {
 
     if (resource === 'tasks') return handleTasks(method, parts, params, body);
     if (resource === 'habits') {
+      if (suffix === 'step-logs') {
+        const existing = db.habitLogs.find(l => l.habit_id === key && l.log_date === extra);
+        if (method === 'PUT') {
+          if (existing) return ok({ inserted: false, receipt: null });
+          const created_at = nowIso();
+          db.habitLogs.push({ user_id: USER_ID, habit_id: key, log_date: extra, status: 'completed', count: 1, created_at });
+          return ok({ inserted: true, receipt: { created_at, version: '1' } });
+        }
+        if (method === 'DELETE') {
+          const deleted = !!existing && existing.created_at === params.get('created_at') && params.get('version') === '1'
+            && existing.status === 'completed' && existing.count === 1;
+          if (deleted) db.habitLogs = db.habitLogs.filter(l => l !== existing);
+          return ok({ deleted });
+        }
+      }
       if (suffix === 'logs') {
         if (parts.length === 3 && method === 'GET') {
           return ok(page(db.habitLogs.filter((l) => l.habit_id === key).sort((a, b) => (a.log_date < b.log_date ? 1 : -1)), params));

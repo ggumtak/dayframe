@@ -1,4 +1,4 @@
-// Pure data model, date math, and state reducers for 생각일기 (Thought Diary) and 실수노트 (Dale Carnegie weekly mistake review).
+// Pure data model, date math, and state reducers for 관찰일기 (Thought Diary) and 실수노트 (Dale Carnegie weekly mistake review).
 // Free of React Native and storage imports so every rule can be unit-tested with `node:test`.
 import { Temporal } from '@js-temporal/polyfill';
 
@@ -9,6 +9,14 @@ import {
 import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts';
 
 export * from '../../../../../packages/shared/diary.ts';
+
+/** Only an omitted review date defaults to the user's logical day. */
+export function diaryLinkDate(params: { date?: string; review?: string; section?: string }, today: string) {
+  const review = params.review === '1' && (!params.section || params.section === 'thought');
+  const date = review && params.date === undefined ? today : params.date;
+  const iso = date && parsePlainDate(date) ? date : null;
+  return { iso, reviewTarget: review && iso && iso <= today ? iso : null };
+}
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const WEEKDAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'] as const;
@@ -25,7 +33,7 @@ export function parsePlainDate(value: unknown): Temporal.PlainDate | null {
 export const diaryWeekday = (date: Temporal.PlainDate): string => WEEKDAY_NAMES[date.dayOfWeek - 1];
 
 // ---------------------------------------------------------------------------------------------------------
-// 생각일기 (Thought Diary)
+// 관찰일기 (Thought Diary)
 
 // Reducers replace an edited entry. Reuse the JSON of untouched days on the
 // next autosave, keeping the on-disk backup and sync format byte-compatible.
@@ -923,11 +931,11 @@ export function collectWrittenPlansForMemo(
 }
 
 // ---------------------------------------------------------------------------
-// 생각일기 list height across the soft keyboard
+// 관찰일기 list height across the soft keyboard
 // ---------------------------------------------------------------------------
 
 /**
- * Minimum height of the 생각일기 list's bottom block (today, or the far-past day the stream is anchored at), so that
+ * Minimum height of the 관찰일기 list's bottom block (today, or the far-past day the stream is anchored at), so that
  * scrolling to the end puts its divider at the top of the list with the previous days just above.
  */
 export function diaryAnchorMinHeight(viewportHeight: number, bottomPadding: number): number | undefined {
@@ -949,7 +957,7 @@ export function keyboardFreeListHeight(previous: number, measured: number, keybo
 }
 
 // ---------------------------------------------------------------------------
-// 생각일기 caret comfort ("typewriter" scrolling, scrolloff style)
+// 관찰일기 caret comfort ("typewriter" scrolling, scrolloff style)
 // ---------------------------------------------------------------------------
 
 /**
@@ -968,7 +976,7 @@ export function diaryEndRoom(keyboardFreeHeight: number): number {
   return keyboardFreeHeight > 0 ? Math.round((1 - CARET_COMFORT_LINE) * keyboardFreeHeight) : 0;
 }
 
-/** Line height of the 생각일기 editor (`styles.editor`). */
+/** Line height of the 관찰일기 editor (`styles.editor`). */
 export const DIARY_EDITOR_LINE_HEIGHT = 28;
 
 /**

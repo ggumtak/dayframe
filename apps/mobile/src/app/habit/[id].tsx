@@ -1,3 +1,6 @@
+import { confirmCopy } from '@/components/confirmCopy';
+import { stepCopy } from '@/features/habitSteps/copy';
+import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -44,6 +47,7 @@ import type { LongBreakRule } from '@/features/routineRun/plan';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { HabitCadence, HabitLogStatus, Priority } from '@/lib/shared';
@@ -126,6 +130,7 @@ function DetailCheckInRing({
 export default function HabitDetail() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const prefs = usePersonalPrefs();
   const isFocused = useScreenFocused();
   useScreenContext('habit-detail', isFocused);
@@ -163,9 +168,10 @@ export default function HabitDetail() {
     setSavingGoal(false);
   }
 
+  const zoneDay = useLogicalTodayKey(prefs.dayStartHour, habit?.timezone);
   const day = useMemo(
-    () => (habit ? logicalToday(habit.timezone, prefs.dayStartHour) : null),
-    [habit, prefs.dayStartHour],
+    () => (habit ? Temporal.PlainDate.from(zoneDay) : null),
+    [habit, zoneDay],
   );
   const fallbackTodayIso = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
   const singleHabitList = useMemo(() => (habit && !habit.archived_at ? [habit] : []), [habit]);
@@ -337,7 +343,7 @@ export default function HabitDetail() {
       }
     } catch {
       haptic.warning();
-      showToast('목표를 바꾸지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.', { tone: 'error' });
+      showToast(stepCopy.migration, { tone: 'error' });
       if (mountedRef.current) setSavingGoal(false);
     }
   };
@@ -527,7 +533,6 @@ export default function HabitDetail() {
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
-  const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const summaryItems = [
     groupLabel,
     meta?.after === WAKE ? '기상 후' : parentHabit ? `↳ ${parentHabit.name}` : '',
@@ -631,6 +636,7 @@ export default function HabitDetail() {
             ) : null}
           </Card>
 
+          <Card><HabitSteps habit={habit} date={todayIso} full /></Card>
           <Segmented
             value={tab}
             onChange={setTab}
@@ -892,6 +898,7 @@ export default function HabitDetail() {
         title={daySheetDate ? `${daySheetDate.month}월 ${daySheetDate.day}일 기록` : undefined}>
         {daySheetDate ? (
           <View>
+            <HabitSteps habit={habit} date={daySheetDate.toString()} dated checksOnly />
             {isMultiDaily ? (
               <View style={{ gap: space.sm, paddingBottom: space.sm }}>
                 <View style={[styles.stepperBox, { backgroundColor: colors.surfaceMuted }]}>
@@ -1045,7 +1052,7 @@ export default function HabitDetail() {
       <ConfirmSheet
         visible={confirm}
         title="습관을 삭제할까요?"
-        message="기록이 모두 사라지며 되돌릴 수 없습니다."
+        message={confirmCopy.habitWarning}
         confirmLabel="삭제"
         confirmKind="danger"
         onConfirm={removeHabit}

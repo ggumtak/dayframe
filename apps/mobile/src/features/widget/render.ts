@@ -33,7 +33,7 @@ import { analyzeTask, type Habit, movedOccurrenceSlot, nextOccurrence, type Prio
 
 import {
   adjustCalendar, CALENDAR_RANGE, calendarDateLabel, calendarDateRows, calendarGrid,
-  focusState, habitToday, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
+  focusState, habitToday, sendSavedFirst, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
   upcomingRows, widgetCheckAllowed, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange } from './events';
@@ -687,9 +687,7 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
     priority: Number.isFinite(rawPriority) ? rawPriority : null,
     at: new Date().toISOString(),
   };
-  await changePendingAdds(items => [...items, item], true);
-  const outcome = await addQuickTask(item, prefs, true);
-  if (outcome === 'done' || outcome === 'dropped') await changePendingAdds(items => items.filter(other => other.owner !== owner || other.id !== item.id));
+  await sendSavedFirst(item, edit => changePendingAdds(edit, true), () => addQuickTask(item, prefs, true));
 }
 
 let retryingAdds: Promise<void> | null = null;

@@ -120,3 +120,33 @@ test('storage pressure falls back to a self-contained row and small clients neve
   assert.deepEqual(writes, [key, key, key, key]);
   assert.equal(mem.size, 1);
 });
+
+test('a restore never throws: a failed read is retried, an unreadable row is copied aside and nothing is removed', async () => {
+  const { cache, mem } = setup();
+  await cache.write(snapshot([], 2), day);
+  const saved = mem.get(key)!;
+  let failures = 1;
+  const flaky = {
+    async setItem(name: string, raw: string) { mem.set(name, raw); },
+    async getItem(name: string) {
+      if (failures-- > 0) throw new Error('read');
+      return mem.get(name) ?? null;
+    },
+    async removeItem(name: string) { mem.delete(name); },
+  };
+  const reopen = () => createCacheStorage(flaky, key, () => 'x');
+  // One rejected read, then the queued writes come back.
+  assert.deepEqual((await reopen().restoreClient())?.clientState, snapshot([], 2).clientState);
+  // A read that keeps failing starts empty and leaves the row where it was.
+  failures = 2;
+  assert.equal(await reopen().restoreClient(), undefined);
+  assert.equal(mem.get(key), saved);
+  // A truncated or malformed row is copied before anything can overwrite it.
+  for (const broken of [saved.slice(0, -5), JSON.stringify({ timestamp: 1, buster: 'v1' })]) {
+    mem.set(key, broken);
+    mem.delete(key + '/corrupt');
+    assert.equal(await reopen().restoreClient(), undefined);
+    assert.equal(mem.get(key + '/corrupt'), broken);
+    assert.equal(mem.get(key), broken);
+  }
+});

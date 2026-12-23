@@ -9,7 +9,7 @@ import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { getSessionModSnapshot } from '@/features/focus/prefs';
 import { router } from 'expo-router';
 import { useLayoutEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, Txt } from '@/components/ui';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -21,10 +21,10 @@ import { useTaskRun } from './controller';
 import { runCopy as copy } from './copy';
 import { taskRun } from './store';
 
-export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrder?: boolean }) {
+export function TaskRunBar({ rows }: { rows: readonly Task[] }) {
   const minute = useMinute();
   const { byId } = useTaskIndex();
-  const { checks, focusable } = useTaskKinds();
+  const { checks } = useTaskKinds();
   const { complete } = useTaskFlow();
   const { colors } = useTheme();
   const { run, setRows, execute, preview, pending, blocked } = useTaskRun();
@@ -45,11 +45,7 @@ export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrd
     if (!preview.count) return caption && <View style={[panel, styles.running]}>{caption}</View>;
     return (
       <>
-        {showOrder && <ScrollView style={{ maxHeight: 130 }} contentContainerStyle={styles.order}>
-          <Txt variant="smallStrong">{kindCopy.order}</Txt>
-          {rows.filter(t => focusable.has(t.id)).map((task, index) => <Txt key={task.id} variant="small">{index + 1}. {task.title}</Txt>)}
-        </ScrollView>}
-        {caption && <View style={styles.order}>{caption}</View>}
+        {caption && <View style={styles.caption}>{caption}</View>}
         <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
           style={({ pressed }) => [panel, styles.line, { opacity: pressed ? 0.65 : 1 }]}>
           <Icon name="play-circle" size={19} color={colors.accentText} />
@@ -118,7 +114,7 @@ export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrd
 }
 
 const styles = StyleSheet.create({
-  order: { paddingHorizontal: space.lg, paddingVertical: space.xs },
+  caption: { paddingHorizontal: space.lg, paddingVertical: space.xs },
   panel: { marginHorizontal: space.md, marginVertical: 3, paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   title: { flex: 1, minWidth: 0 },

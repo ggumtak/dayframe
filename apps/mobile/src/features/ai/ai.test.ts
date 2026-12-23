@@ -1,3 +1,4 @@
+import { stepCopy } from '../habitSteps/copy.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -77,6 +78,15 @@ test('usage line reads the way the screens show it', () => {
   assert.equal(usageLine('claude-opus-5-5', { input: 1234, output: 567 }), '입력 1,234 · 출력 567 토큰 · 약 $0.02');
   assert.equal(usageLine('claude-sonnet-5-5', { input: 800, output: 200 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
   assert.equal(usageLine('claude-haiku-5-5', { input: 900, output: 300 }), '입력 900 · 출력 300 토큰 · $0.001 미만');
+});
+
+test('web searches add $0.01 each and show as a count in the usage line', () => {
+  const tokens = estimateCostUsd('claude-sonnet-5-5', { input: 20_000, output: 1_000 });
+  const searched = estimateCostUsd('claude-sonnet-5-5', { input: 20_000, output: 1_000, webSearches: 3 });
+  assert.ok(Math.abs(searched - tokens - 0.03) < 1e-12);
+  assert.equal(estimateCostUsd('claude-sonnet-5-5', { input: 0, output: 0, webSearches: -2 }), 0);
+  assert.equal(usageLine('claude-sonnet-5-5', { input: 20_000, output: 1_000, webSearches: 3 }), '입력 20,000 · 출력 1,000 토큰 · 약 $0.08 · 검색 3회');
+  assert.equal(usageLine('claude-sonnet-5-5', { input: 800, output: 200, webSearches: 0 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
 });
 
 test('keys are cleaned, checked and masked without revealing them', () => {
@@ -530,7 +540,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 75);
+  assert.equal(COMMAND_KINDS.length, 81);
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.includes('reading')).sort(),
@@ -1248,7 +1258,7 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
 });
 
 test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
-  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type']);
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type']);
   assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit']);
 
   for (const kind of COMMAND_KINDS) {
@@ -1286,7 +1296,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
 
   const habitCopy = buildDeleteConfirmCopy([makeAction('delete_habit', { habitId: 'h1' })], lookup);
   assert.match(habitCopy.title, /아침 운동/);
-  assert.match(habitCopy.message, /모든 기록/);
+  assert.match(habitCopy.message, /습관 기록/);
   assert.match(habitCopy.message, /되돌릴 수 없어요./);
 
   const sectionCopy = buildDeleteConfirmCopy([makeAction('delete_section', { sectionId: 's1' })], lookup);
@@ -1316,7 +1326,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   ], lookup);
   assert.match(mixed.title, /2개 삭제/);
   assert.match(mixed.items![0], /#업무.*할 일 5개.*섹션 2개/);
-  assert.match(mixed.items![1], /아침 운동.*모든 기록/);
+  assert.match(mixed.items![1], /아침 운동.*습관 기록/);
   assert.match(mixed.message, /되돌릴 수 없어요./);
   assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);
   assert.match(mixed.message, /그 외 변경 2건/);
@@ -1330,7 +1340,7 @@ test('large habit confirmations preserve every name and state the shared warning
     const copy = buildDeleteConfirmCopy(actions, { habitName });
     assert.equal(copy.confirmLabel, count + '개 삭제');
     assert.deepEqual(copy.items, actions.map(action => '습관 ‘' + habitName(action.habitId!) + '’'));
-    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없어요.');
+    assert.equal(copy.message, '습관 기록이 사라지며 되돌릴 수 없어요. ' + stepCopy.detached);
   }
 });
 
@@ -1992,6 +2002,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
     kind: idx % 2 === 0 ? 'insight' as const : 'commitment' as const,
     text: `깨달음 ${idx + 1}`,
     pinned: idx === 0,
+    activeResolution: idx === 1,
   }));
   const prompt = commandUser('습관 분석하고 쉬는 날 버전 만들어줘', nowContext(NOW, TZ), {
     listNames: [],
@@ -2034,6 +2045,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
   assert.match(prompt, /<rotations>\nid=rot-1 \| name=저녁 교차 학습 \| 일본어 25m · 독서 25m · 휴식 5m · 2사이클\n<\/rotations>/);
   assert.match(prompt, /<insights>\n\[insight,pinned\] 깨달음 1/);
   assert.ok(prompt.includes('깨달음 10'));
+  assert.match(prompt, /\[commitment,active_resolution=하루의 다짐\] 깨달음 2/);
   assert.ok(!prompt.includes('깨달음 11'), 'recentInsights must be capped at 10 items');
   assert.ok(COMMAND_SYSTEM.includes('알잘딱'), 'COMMAND_SYSTEM should document proactive optimization');
   for (const key of AI_SETTING_KEYS) {
@@ -2274,4 +2286,17 @@ test('habit priorities use task command values and edits require a preview', () 
   }, ctx);
   assert.deepEqual(result?.actions.map(action => action.priority), [1, 4]);
   assert.equal(result?.autoAdd, undefined);
+});
+
+test('step prompt keeps habit metadata, whole rows, total and a usable continuation', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: crypto.randomUUID(), title: '<' + 'X'.repeat(110), checked: !!i }));
+  const prompt = commandUser('목록', nowContext(NOW, TZ), { listNames: [], tasks: [], habits: [{
+    id: 'h', name: 'X', cadence: 'weekly', target: 4, archived: true, reminderTime: null,
+    steps: { date: '2026-12-20', rows, total: 20 },
+  }] });
+  assert.match(prompt, /cadence=weekly.*target=4.*archived=true/);
+  const page = JSON.parse(prompt.split('<habit_steps>\n')[1].split('\n')[0]);
+  assert.equal(page.total, 20);
+  assert.ok(page.nextOffset > 0 && page.nextOffset < 20);
+  assert.deepEqual(page.rows, rows.slice(0, page.nextOffset));
 });

@@ -793,24 +793,16 @@ export const byPosition = (a: Task, b: Task) => a.position - b.position || (a.id
 
 /** Sorts scheduled work the way a day is read: by calendar day, timed items chronologically before all-day items, undated last. */
 export function bySchedule(a: Task, b: Task): number {
-  return compareSchedule(a, b, true);
-}
-
-export function byFocusSchedule(a: Task, b: Task): number {
-  return compareSchedule(a, b, false);
-}
-
-function compareSchedule(a: Task, b: Task, rank: boolean): number {
   const aDue = parsedDue(a);
   const bDue = parsedDue(b);
-  if (!aDue && !bDue) return (rank ? a.priority - b.priority : 0) || byPosition(a, b);
+  if (!aDue && !bDue) return a.priority - b.priority || byPosition(a, b);
   if (!aDue) return 1;
   if (!bDue) return -1;
   const dayOrder = aDue.epochDay - bDue.epochDay;
   if (dayOrder !== 0) return dayOrder;
   if (a.all_day !== b.all_day) return a.all_day ? 1 : -1;
   if (!a.all_day && aDue.epochMs !== bDue.epochMs) return aDue.epochMs - bDue.epochMs;
-  return (rank ? a.priority - b.priority : 0) || byPosition(a, b);
+  return a.priority - b.priority || byPosition(a, b);
 }
 
 /** Sorts highest priority first (P1 → P4), then earliest due date, then manual order. */
