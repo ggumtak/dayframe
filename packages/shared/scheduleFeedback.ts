@@ -114,14 +114,18 @@ export const importedFeedback = -1;
 
 /**
  * Merge a server row, allowing for a submission whose reply was lost. If that submission is what the server holds,
- * it is the common version. If the row right after it is something else, it was refused. Later rows can have followed
+ * copies included, it is the common version. With the same main text but a copy missing, another device may have
+ * written that text, so the copies still count as unsent. If the row right after it is something else, it was refused. Later rows can have followed
  * an accepted one: compare with the submission, so a later change or clear elsewhere stands, but keep its text as a
  * copy because it could also have been refused.
  */
 export function receiveFeedback(local: ScheduleFeedback, row: { revision: number; value: ScheduleFeedback },
   base: ScheduleFeedback | null, sent?: SentFeedback): ScheduleFeedback {
   if (!sent) return mergeFeedback(local, row.value, base);
-  if (sent.value.content === row.value.content) return mergeFeedback(local, row.value, sent.value);
+  if (sent.value.content === row.value.content) {
+    const { content, otherTexts = [] } = sent.value;
+    return mergeFeedback(local, row.value, otherTexts.every(text => row.value.otherTexts?.includes(text)) ? sent.value : { content });
+  }
   if (row.revision < sent.revision + 2) return mergeFeedback(local, row.value, base);
   const merged = mergeFeedback(local, row.value, { content: sent.value.content });
   return local.content === sent.value.content ? addFeedbackCopies(merged, [local.content]) : merged;

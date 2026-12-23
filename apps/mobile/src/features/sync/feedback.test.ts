@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 
 import {
-  feedbackDomain, feedbackKey, parseFeedbacks, resolveFeedbackCopy, type ScheduleFeedback, writeFeedback,
+  feedbackDomain, feedbackKey, parseFeedbacks, resolveFeedbackCopy, rewriteFeedback, type ScheduleFeedback, writeFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { mergeDevice } from '../backup/device.ts';
 
@@ -90,6 +90,10 @@ async function phone(name: string, owner = 'a', previous: string | null = null, 
     async type(content: string, date = day, expected?: string) {
       const map = parseFeedbacks(JSON.parse(await storage.recordStorage.getItem(feedbackDomain) ?? '{}'));
       await storage.recordStorage.setItem(feedbackDomain, JSON.stringify(writeFeedback(map, date, content, expected ?? map[date]?.content ?? '')));
+    },
+    async change(edit: (map: ReturnType<typeof parseFeedbacks>) => ReturnType<typeof parseFeedbacks>) {
+      const map = parseFeedbacks(JSON.parse(await storage.recordStorage.getItem(feedbackDomain) ?? '{}'));
+      await storage.recordStorage.setItem(feedbackDomain, JSON.stringify(edit(map)));
     },
     async sync(host: ReturnType<typeof server>, reply?: 'lost' | 'unsent') {
       if (reply) { await assert.rejects(storage.exchangeRecords(owner, host.exchange(reply))); return; }
@@ -361,28 +365,72 @@ test('unresolved conflicts and an import never push a text out', async () => {
   assert.equal(host.rows.get(key)!.revision, revision);
 });
 
+test('a refused restore whose reply was lost keeps the text only this phone had', async () => {
+  const host = server(), a = await phone(device('a')), b = await phone(device('b'));
+  await a.type('첫 글');
+  await a.sync(host);
+  await b.type('둘째 글');
+  await settle(host, a, b);
+  await a.type('폰에서만 쓴 새 글');
+  for (const p of [a, b]) await p.change(map => resolveFeedbackCopy(map, day, '첫 글', true));
+  await b.sync(host);
+  await a.sync(host, 'lost');
+  await a.restart();
+  await settle(host, a, b);
+  for (const p of [a, b]) {
+    const { content, otherTexts } = (await p.read())!;
+    assert.equal(content, '첫 글');
+    assert.deepEqual([...otherTexts!].sort(), ['둘째 글', '폰에서만 쓴 새 글'].sort());
+  }
+});
+
+test('an assistant clear refused with a lost reply keeps the text it cleared', async () => {
+  const host = server(), a = await phone(device('a')), b = await phone(device('b'));
+  await a.type('원래');
+  await settle(host, a, b);
+  await a.type('아직 안 보낸 글');
+  await a.change(map => ({ ...map, [day]: rewriteFeedback(map[day], '') }));
+  await b.type('');
+  await b.sync(host);
+  await a.sync(host, 'lost');
+  await settle(host, a, b);
+  for (const p of [a, b]) assert.deepEqual(await p.read(), { content: '', otherTexts: ['아직 안 보낸 글'] });
+});
+
 test('random two-device conflicts lose no text and settle on one version', async () => {
-  for (let seed = 0; seed < 40; seed++) {
+  for (let seed = 1; seed <= 100; seed++) {
     const host = server(), phones = [await phone(device('fa')), await phone(device('fb'))];
-    let state = seed * 6101 + 7;
+    let state = seed * 7919 + 1;
     const roll = (n: number) => (state = (state * 48271) % 2147483647) % n;
-    // A text is replaced only by the same phone's next edit of it. Anything else must stay somewhere.
+    // Only her own edit of the text on screen, or 지우기 on a copy, may remove a text. Anything else must stay somewhere.
     const alive = new Set<string>();
-    for (let step = 0; step < 24; step++) {
-      const p = phones[roll(2)], action = roll(6);
+    for (let step = 0; step < 16; step++) {
+      const p = phones[roll(2)], action = roll(12), seen = await p.read(), copies = seen?.otherTexts;
+      const text = roll(4) ? 's' + seed + ' ' + step : '';
       if (action < 3) {
-        const seen = (await p.read())?.content, text = 's' + seed + ' ' + step;
         await p.type(text);
-        if (seen) alive.delete(seen);
-        alive.add(text);
-      } else if (action === 3) await p.sync(host, roll(2) ? 'lost' : 'unsent');
-      else if (action === 4) await p.restart();
+        if (seen) alive.delete(seen.content);
+        if (text) alive.add(text);
+      } else if (action === 3) {
+        await p.change(map => ({ ...map, [day]: rewriteFeedback(map[day], text) }));
+        if (text) alive.add(text);
+      } else if (action === 4 && copies) {
+        const copy = copies[roll(copies.length)], restored = !!roll(2);
+        await p.change(map => resolveFeedbackCopy(map, day, copy, restored));
+        if (!restored) alive.delete(copy);
+      } else if (action === 5) {
+        // The connected assistant writes on the server itself.
+        const row = host.rows.get(key);
+        host.rows.set(key, { record_key: key, revision: (row?.revision ?? 0) + 1, payload: rewriteFeedback(row?.payload, text) });
+        if (text) alive.add(text);
+      } else if (action < 8) await p.sync(host, roll(4) ? 'lost' : 'unsent');
+      else if (action === 8) await p.restart();
       else await p.sync(host);
     }
     await settle(host, ...phones);
-    const [one, two] = [(await phones[0].read())!, (await phones[1].read())!];
+    const [one, two] = [await phones[0].read(), await phones[1].read()];
     assert.deepEqual(one, two, 'seed ' + seed);
-    const kept = new Set([one.content, ...one.otherTexts ?? []]);
+    const kept = new Set([one?.content, ...one?.otherTexts ?? []]);
     for (const text of alive) assert.ok(kept.has(text), 'seed ' + seed + ' lost ' + text);
   }
 });
