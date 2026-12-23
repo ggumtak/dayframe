@@ -86,6 +86,9 @@ let heldUndo: { toast: Toast; left: number } | null = null;
 let shownAt = 0;
 let endsAt = 0;
 let undoSince = 0;
+/** The newest action messages. One of them again after an error means the owner tried again. */
+let recentActions: string[] = [];
+let returnedErrorId = 0;
 let counter = 0;
 let hostCounter = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -146,6 +149,7 @@ function showNextIfIdle(): void {
   } else if (deferredToast) {
     const next = deferredToast;
     deferredToast = null;
+    if (next.tone === 'error') returnedErrorId = next.id;
     present(next);
   }
 }
@@ -187,19 +191,24 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
   }
   const active = snapshot.toast;
   const isError = toast.tone === 'error';
-  // An error covered before anyone could read it is shown again afterwards; only a newer error replaces it.
-  const unread = !!active && !isError && active.tone === 'error' && !hasAction(active)
-    && Date.now() - shownAt < TOAST_ERROR_READ;
+  const waits = deferIfAction || why === 'background';
+  // What failed may have worked since: the same action again, or a plain message that something is done.
+  const settled = hasAction(toast) ? recentActions.includes(toast.message) : !isError && !waits && why !== 'blocked';
+  // An error covered before anyone could read it is shown once more afterwards, unless it is settled or a newer one came.
+  const unread = !!active && !isError && !settled && active.tone === 'error' && !hasAction(active)
+    && active.id !== returnedErrorId && Date.now() - shownAt < TOAST_ERROR_READ;
+  if (settled && deferredToast?.tone === 'error') dropDeferred();
   if (hasAction(toast)) {
     // The newest action wins; a waiting message still gets its turn after it.
     dropHeldUndo();
     if (unread) setErrorAside();
     else close(true, false);
     undoSince = Date.now();
+    recentActions = [...recentActions, toast.message].slice(-5);
     present(toast);
     return;
   }
-  if (active && !isError && (deferIfAction || why === 'background')
+  if (active && !isError && waits
     && (heldUndo || hasAction(active) || active.tone === 'error')) {
     if (deferredToast?.tone === 'error') {
       toast.onDismiss?.();
