@@ -1724,6 +1724,11 @@ test("meditation settings are personal, revisioned, strict and never accept file
     assert.equal((await call("edit_item", { area, revision: 1, ...patch })).isError, true);
   }
   assert.equal((await read()).value.duration_minutes, 17);
+  assert.equal((await read()).value.fade_after_minutes, 4);
+  assert.equal((await call("edit_item", { area, revision: 1, fade_after_minutes: 0, interval_bell_minutes: 7 })).isError, false);
+  assert.equal((await call("edit_item", { area, revision: 2, fade_after_minutes: 181 })).isError, true);
+  const { fade_after_minutes, interval_bell_minutes } = (await read()).value;
+  assert.deepEqual([fade_after_minutes, interval_bell_minutes], [0, 7]);
 });
 
 test("MCP persists canonical meditation bindings for uppercase UUIDs", async () => {

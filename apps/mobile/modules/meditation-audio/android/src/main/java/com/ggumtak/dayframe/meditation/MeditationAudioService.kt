@@ -38,11 +38,13 @@ internal fun notification(c: Context, row: JSONObject? = null): Notification {
       "bgm_dawn" -> R.string.meditation_dawn
       else -> R.string.meditation_private
     }
-    b.setContentText(c.getString(R.string.meditation_title,c.getString(sound),total/60000))
+    val active = row.getLong("active") + if (paused) 0L else now()-row.getLong("anchor")
+    b.setContentText(c.getString(R.string.meditation_title,
+      c.getString(if (active >= silentAfter(fade(row))) R.string.meditation_silent else sound),total/60000))
     if (paused) b.setOngoing(false).setShowWhen(false).setTimeoutAfter(maxOf(1L,row.getLong("expires")-now()))
       .setContentTitle(c.getString(R.string.meditation_pause))
     else b.setUsesChronometer(true).setChronometerCountDown(true)
-      .setWhen(System.currentTimeMillis()+total-row.getLong("active")-(now()-row.getLong("anchor")))
+      .setWhen(System.currentTimeMillis()+total-active)
     fun action(name: String, label: Int) {
       val intent = Intent(c,MeditationActionReceiver::class.java).setAction(name)
         .setData(Uri.parse("meditation://action/"+row.getString("id")+"/"+row.getLong("generation")+"/"+name))

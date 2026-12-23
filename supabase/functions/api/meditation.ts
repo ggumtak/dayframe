@@ -7,6 +7,7 @@ import type { Supabase } from "./http.ts";
 export const meditationFields = {
   duration_minutes: { type: "integer", minimum: 1, maximum: 180 },
   interval_bell_minutes: { type: "integer", minimum: 0, maximum: 60 },
+  fade_after_minutes: { type: "integer", minimum: 0, maximum: 180, description: "Background fades to silence, bells continue. 0 = plays to the end." },
   end_bell: { type: "boolean" }, sound_id: { type: "string", enum: sounds },
   sound_volume: { type: "number", minimum: 0, maximum: 1 }, bell_volume: { type: "number", minimum: 0, maximum: 1 },
   completion_target: { oneOf: [
@@ -15,7 +16,7 @@ export const meditationFields = {
       required: ["kind", "id"], additionalProperties: false },
   ] },
 };
-const fields = { duration_minutes: "durationMinutes", interval_bell_minutes: "intervalBellMinutes", end_bell: "endBell",
+const fields = { duration_minutes: "durationMinutes", interval_bell_minutes: "intervalBellMinutes", fade_after_minutes: "fadeAfterMinutes", end_bell: "endBell",
   sound_id: "soundId", sound_volume: "soundVolume", bell_volume: "bellVolume", completion_target: "completionTarget" } as const;
 
 export function rejectMeditationFields(args: Record<string, unknown>) {

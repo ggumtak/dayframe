@@ -1,8 +1,9 @@
-import { bells, copy, soundNames } from './copy.ts';
+import { bells, copy, fadeAfter, soundNames } from './copy.ts';
 import { type Meditation, meditationKey, readMeditation, type Sound } from '../../../../../packages/shared/meditation.ts';
 
 export const meditationLabels = {
   meditation_duration_minutes: copy.time, meditation_interval_bell_minutes: copy.interval,
+  meditation_fade_after_minutes: copy.fade,
   meditation_end_bell: copy.final, meditation_sound: copy.sound, meditation_sound_volume: copy.volume,
   meditation_bell_volume: copy.bellVolume, meditation_completion_target: copy.bind,
 };
@@ -47,6 +48,12 @@ export function parseMeditation(kind: string, id: string, fields: ReadonlyMap<st
         before = s[which]; patch = { [which]: Number(value) };
         break;
       }
+      case 'meditation_fade_after_minutes':
+        if (!integer(value)) return null;
+        before = s.fadeAfterMinutes ? fadeAfter(s.fadeAfterMinutes) : copy.fadeOff;
+        patch = { fadeAfterMinutes: Number(value) };
+        after = Number(value) ? fadeAfter(Number(value)) : copy.fadeOff;
+        break;
       case 'meditation_end_bell':
         if (value !== 'true' && value !== 'false') return null;
         before = s.endBell; patch = { endBell: value === 'true' };

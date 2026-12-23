@@ -265,7 +265,7 @@ export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS, ...step
 export type CommandActionKind = typeof COMMAND_KINDS[number];
 
 export const AI_SETTING_KEYS = [
-  'meditation_duration_minutes', 'meditation_interval_bell_minutes', 'meditation_end_bell', 'meditation_sound',
+  'meditation_duration_minutes', 'meditation_interval_bell_minutes', 'meditation_fade_after_minutes', 'meditation_end_bell', 'meditation_sound',
   'meditation_sound_volume', 'meditation_bell_volume', 'meditation_completion_target',
   // Appearance
   'theme_mode',

@@ -12,6 +12,8 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.*
 
+internal fun fade(row: JSONObject) = row.getJSONObject("spec").getJSONObject("settings").optInt("fadeAfterMinutes")
+
 internal object Transport {
   private val serial = Executors.newSingleThreadScheduledExecutor()
   val observers = CopyOnWriteArraySet<() -> Unit>()
@@ -150,7 +152,7 @@ internal object Transport {
     val row = live?.let { JSONObject(it.toString()) }
     if (row != null) {
       val active = engine?.active() ?: row.getLong("active")
-      row.put("active",active).put("remaining",row.getLong("total")-active)
+      row.put("active",active).put("remaining",row.getLong("total")-active).put("silent",active >= silentAfter(fade(row)))
       if (row.optString("phase") == "paused" && warning(row)) row.put("reason","route")
     }
     val tracks = JSONObject(j.data.getJSONObject("tracks").toString())
@@ -201,9 +203,10 @@ internal object Transport {
     val local = source !in listOf("amb_rain","amb_waves","amb_drone","bgm_dawn","bell")
     lateinit var result: PcmRenderer
     result = PcmRenderer(ctx,source,if (local) j.source(source) else null,row.getLong("active"),row.getLong("total"),
-      if (previewing) 0 else settings.getInt("intervalBellMinutes"),!previewing && settings.getBoolean("endBell"),
-      row.getDouble("bed"),row.getDouble("bell"),previewing) { reason ->
+      if (previewing) 0 else row.optInt("interval",settings.getInt("intervalBellMinutes")),!previewing && settings.getBoolean("endBell"),
+      row.getDouble("bed"),row.getDouble("bell"),if (previewing) 0 else fade(row),previewing) { reason ->
       if (reason == "minute") submit { if (engine == result) keep(result) }
+      else if (reason == "silent") submit { if (engine == result) { show(); changed() } }
       else submit {
         if (preview == result) clearPreview()
         if (engine == result) {
@@ -360,7 +363,7 @@ internal object Transport {
           val sound = input.getString("source")
           val bell = settings.getDouble("bellVolume")
           val bed = if (sound == "bell") bell else settings.getDouble("soundVolume")
-          require(minutes in 1..180 && settings.getInt("intervalBellMinutes") in 0..60 && bed > 0 && bed <= 1 && bell in 0.0..1.0)
+          require(minutes in 1..180 && settings.getInt("intervalBellMinutes") in 0..60 && settings.optInt("fadeAfterMinutes") in 0..180 && bed > 0 && bed <= 1 && bell in 0.0..1.0)
           val row = JSONObject().put("id",id).put("spec",spec).put("source",sound).put("generation",data.getLong("generation")+1)
             .put("bed",bed).put("bell",bell).put("active",0).put("phase","preparing").put("boot",boot)
             .put("total",minutes*60000L).put("command",command)
@@ -402,8 +405,10 @@ internal object Transport {
           val a = input.getDouble("bed")
           val b = input.getDouble("bell")
           require(a > 0 && a <= 1 && b in 0.0..1.0)
-          mutate { it.put("bed",a).put("bell",b) }
-          engine?.timeline?.apply { bedLevel = a; bellLevel = b }
+          val every = if (input.has("interval")) input.getInt("interval") else null
+          require(every == null || every in 0..60)
+          mutate { it.put("bed",a).put("bell",b); if (every != null) it.put("interval",every) }
+          engine?.timeline?.apply { bedLevel = a; bellLevel = b; if (every != null) interval = every }
         }
         "stop" -> finish(input.getString("outcome").also { require(it in listOf("cancel","save","complete")) })
         "pending" -> { p.resolve(queue.toString()); return@submit }

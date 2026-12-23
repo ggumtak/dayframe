@@ -4,7 +4,11 @@ import type { Frozen, Receipt } from '../../src/features/meditation/settlement';
 
 export type Live = {
   id: string; generation: number; phase: 'playing' | 'paused' | 'preparing'; reason?: 'user' | 'route' | 'focus';
-  spec: Frozen; bed: number; bell: number; source: string; active: number; remaining: number; total: number;
+  spec: Frozen; bed: number; bell: number; source: string; active: number;
+  /** The background is over and only the bells go on. */
+  silent?: boolean;
+  /** Set when the bell interval was changed during this session. */
+  interval?: number; remaining: number; total: number;
 };
 export type Snapshot = {
   version: 1; owner: string; sequence: number; pending: number;

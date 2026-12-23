@@ -3,6 +3,7 @@ package com.ggumtak.dayframe.meditation
 import android.content.Context
 import android.media.*
 import android.os.*
+import android.util.Log
 import androidx.core.content.ContextCompat
 import android.content.BroadcastReceiver
 import android.content.Intent
@@ -19,7 +20,7 @@ internal fun now() = SystemClock.elapsedRealtimeNanos()/1000000L
 // Exactly one finite queue. The guard can silence it without waiting for the writer or decoder.
 internal class PcmRenderer(
   private val ctx: Context, private val source: String, file: File?, private val saved: Long,
-  @Volatile var total: Long, interval: Int, ending: Boolean, bed: Double, bell: Double,
+  @Volatile var total: Long, interval: Int, ending: Boolean, bed: Double, bell: Double, fade: Int,
   brief: Boolean, private val event: (String) -> Unit
 ) {
   private val manager = ctx.getSystemService(AudioManager::class.java)
@@ -58,7 +59,9 @@ internal class PcmRenderer(
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
     return ShortArray(outputFrames(buf.limit(), rate)) { buf.get((it.toLong()*RATE/rate).toInt()) }
   }
-  private val loop = when (source) {
+  private val silent = silentAfter(fade)
+  // Nothing is loaded or decoded for a background that is already over.
+  private val loop = if (saved >= silent) null else when (source) {
     "amb_rain" -> samples(R.raw.amb_rain)
     "amb_waves" -> samples(R.raw.amb_waves)
     "amb_drone" -> samples(R.raw.amb_drone)
@@ -66,7 +69,7 @@ internal class PcmRenderer(
     "bell" -> samples(R.raw.bell_interval)
     else -> null
   }
-  val timeline = Timeline(rate,interval,ending,samples(R.raw.bell_interval),samples(R.raw.bell_end),bed,bell)
+  val timeline = Timeline(rate,interval,ending,samples(R.raw.bell_interval),samples(R.raw.bell_end),bed,bell,fade,saved*rate/1000)
   private val size = max(rate*3/10, AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)/2)
   val queuedMs = size*1000L/rate
   private val block = ShortArray(rate/20)
@@ -83,6 +86,7 @@ internal class PcmRenderer(
   private var previousUnderruns = 0
   private var late = 0
   private var minute = saved+60000
+  private var hushed = saved >= silent
   @Volatile private var settled = false
   @Volatile private var driftFrames = 0L
   private var correction = 0L
@@ -94,7 +98,7 @@ internal class PcmRenderer(
       else manager.requestAudioFocus(lost,AudioManager.STREAM_MUSIC,gain)
     check(focus == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
     ContextCompat.registerReceiver(ctx,noisy,IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),ContextCompat.RECEIVER_NOT_EXPORTED)
-    if (imported != null) {
+    if (imported != null && saved < silent) {
       synchronized(this) {
         check(playback.running())
         song = Song(imported,info!!,saved)
@@ -131,6 +135,7 @@ internal class PcmRenderer(
             repeat(lag.toInt()) { check(playback.running()); song?.next() }
             playback.cursor += lag
           }
+          if (song != null && cursor >= timeline.silentFrom) synchronized(this) { song?.close(); song = null }
           write(output,block.size,false)
         }
       } catch (_: Throwable) { finish("stalled") }
@@ -154,7 +159,10 @@ internal class PcmRenderer(
           Tick.NATURAL -> finish("natural")
           Tick.STALLED -> finish("stalled")
           // Uses this running check, so nothing extra wakes the phone and it ends with the sound.
-          Tick.WAIT -> if (elapsed >= minute && elapsed < total) { minute = elapsed+60000; event("minute") }
+          Tick.WAIT -> {
+            if (elapsed >= minute && elapsed < total) { minute = elapsed+60000; event("minute") }
+            if (!hushed && elapsed >= silent) { hushed = true; event("silent") }
+          }
         }
       } catch (_: Throwable) { finish("stalled") }
     },50,50,TimeUnit.MILLISECONDS)
@@ -207,13 +215,27 @@ internal class PcmRenderer(
     for (i in 0 until count) {
       check(playback.running())
       val f = cursor+i
-      val sample = song?.next() ?: loop!![(f%loop.size).toInt()].toInt()
+      val sample = if (f >= timeline.silentFrom) 0 else song?.next() ?: loop!![(f%loop.size).toInt()].toInt()
       block[i] = timeline.mix(f + (correction * min(end-f, rate.toLong()) / rate),end,sample)
+      if (traced) trace(f,block[i])
     }
     // After play(), use backpressure. The independent guard pauses and flushes a stalled track.
     playback.submit(count) { offset, remaining ->
       out.write(block,offset,remaining,if (prime) AudioTrack.WRITE_NON_BLOCKING else AudioTrack.WRITE_BLOCKING)
     }
+  }
+
+  // The loudest sample of each second, for the emulator test: adb shell setprop log.tag.DayframeMeditation DEBUG
+  private val traced = Log.isLoggable("DayframeMeditation",Log.DEBUG)
+  private var second = -1L
+  private var peak = 0
+  private fun trace(frame: Long, sample: Short) {
+    if (frame/rate != second) {
+      if (second >= 0) Log.d("DayframeMeditation","second $second peak $peak")
+      second = frame/rate
+      peak = 0
+    }
+    peak = max(peak,abs(sample.toInt()))
   }
 
   private fun finish(reason: String) { if (silence(reason == "stalled")) event(reason) }

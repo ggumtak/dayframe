@@ -27,7 +27,7 @@ export function mergeSettings(before: Meditation, local: Meditation, server: Med
   local = readMeditation(key, local);
   server = readMeditation(key, server);
   const next = { ...server };
-  for (const field of ['durationMinutes', 'intervalBellMinutes', 'soundVolume', 'bellVolume', 'endBell', 'soundId'] as const) {
+  for (const field of ['durationMinutes', 'intervalBellMinutes', 'fadeAfterMinutes', 'soundVolume', 'bellVolume', 'endBell', 'soundId'] as const) {
     if (local[field] === before[field] || local[field] === server[field]) continue;
     if (server[field] === before[field]) Object.assign(next, { [field]: local[field] });
     else conflicts.forEach(fn => fn());

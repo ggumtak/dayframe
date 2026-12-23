@@ -518,6 +518,9 @@ test('meditation approval keeps private state out of the prompt and rejects mism
   assert.equal(parse([bind], w).actions.length, 1);
   assert.equal(parse([bind, start], w).actions.length, 0);
   assert.equal(parse([change('theme_mode', 'dark'), start], w).actions.length, 0);
+  const fade = change('meditation_fade_after_minutes', '0');
+  assert.ok(JSON.stringify(parse([fade], w).actions).includes('"fadeAfterMinutes":0'));
+  assert.equal(parse([change('meditation_fade_after_minutes', '181')], w).actions.length, 0);
   assert.equal(parse([change('meditation_sound', 'content://test')], w).actions.length, 0);
   assert.equal(parse([change('meditation_completion_target', 'habit', morningId)], w).actions.length, 0);
   assert.equal(parse([change('meditation_sound_volume', '0.25')], w).actions.length, 1);

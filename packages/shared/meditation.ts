@@ -4,10 +4,12 @@ export type Sound = typeof sounds[number];
 export type Binding = { kind: 'none' } | { kind: 'habit' | 'task'; id: string };
 export type Meditation = {
   version: 1; durationMinutes: number; intervalBellMinutes: number; endBell: boolean;
+  /** The background fades into silence after this many minutes. 0 plays it to the end. */
+  fadeAfterMinutes: number;
   soundId: Sound; soundVolume: number; bellVolume: number; completionTarget: Binding; bindingConflict: boolean;
 };
 export const defaults: Meditation = {
-  version: 1, durationMinutes: 10, intervalBellMinutes: 5, endBell: true,
+  version: 1, durationMinutes: 10, intervalBellMinutes: 5, endBell: true, fadeAfterMinutes: 4,
   soundId: 'amb_rain', soundVolume: 0.8, bellVolume: 0.9, completionTarget: { kind: 'none' }, bindingConflict: false,
 };
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
@@ -19,10 +21,13 @@ function valid(t: Binding) {
 }
 
 export function readMeditation(key: string, raw: unknown): Meditation {
-  const s = raw as Meditation;
+  // Settings from before the fade existed get the default, as a new session does.
+  const s = (raw && typeof raw === 'object' && !Object.hasOwn(raw, 'fadeAfterMinutes')
+    ? { ...raw, fadeAfterMinutes: defaults.fadeAfterMinutes } : raw) as Meditation;
   if (key !== meditationKey || !s || s.version !== 1 || Object.keys(s).some(k => !Object.hasOwn(defaults, k))
     || !Number.isInteger(s.durationMinutes) || s.durationMinutes < 1 || s.durationMinutes > 180
     || !Number.isInteger(s.intervalBellMinutes) || s.intervalBellMinutes < 0 || s.intervalBellMinutes > 60
+    || !Number.isInteger(s.fadeAfterMinutes) || s.fadeAfterMinutes < 0 || s.fadeAfterMinutes > 180
     || !sounds.includes(s.soundId) || !level(s.soundVolume) || !level(s.bellVolume) || typeof s.endBell !== 'boolean'
     || !valid(s.completionTarget) || typeof s.bindingConflict !== 'boolean'
     || (s.bindingConflict && s.completionTarget.kind !== 'none')) throw new Error('Invalid meditation settings');
