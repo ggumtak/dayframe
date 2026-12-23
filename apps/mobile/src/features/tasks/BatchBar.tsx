@@ -13,9 +13,10 @@ import { Button, Chip, Divider, Icon, type IconName, Row, Segmented, Sheet, Txt 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
-  hideTasks, nextPosition, unhideTasks, useProjectActions, useProjects, useSectionActions, useSections,
-  useCompletedTasks, useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags, withDescendants,
+  hideTasks, nextPosition, openFamily, unhideTasks, useProjectActions, useProjects, useSectionActions, useSections,
+  useCompletedTasks, useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags,
 } from '@/data/tasks';
+import { withDescendants, withOpenDescendants } from '@/data/taskTree';
 import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { orderProjects } from '@/features/drawer/model';
@@ -704,7 +705,7 @@ export function BatchBar({
       (item) => !idMap.has(item.id) && allFamilyIds.has(item.id),
     ).length;
 
-    const { rootIds, hiddenIds } = deletePlan(roots, (id) => withDescendants(open, id));
+    const { rootIds, hiddenIds } = deletePlan(roots, (id) => withOpenDescendants(open, completed, id));
     hideTasks(hiddenIds);
     const pending = deferDelete(rootIds, actions.remove);
 
@@ -1124,7 +1125,7 @@ export function BatchBar({
       return changed ? next : previous;
     });
 
-    const { rootIds, hiddenIds } = deletePlan(toPromote, (id) => withDescendants(open, id));
+    const { rootIds, hiddenIds } = deletePlan(toPromote, openFamily);
     hideTasks(hiddenIds);
     const pending = deferDelete(rootIds, actions.remove);
 
@@ -1283,8 +1284,7 @@ export function BatchBar({
   const batchDelete = () => {
     if (!count) return;
     haptic.warning();
-    const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const { rootIds, hiddenIds } = deletePlan(selected, (id) => withDescendants(allOpen, id));
+    const { rootIds, hiddenIds } = deletePlan(selected, openFamily);
     const deletedSet = new Set(hiddenIds);
     hideTasks(hiddenIds);
     const pending = deferDelete(rootIds, actions.remove);

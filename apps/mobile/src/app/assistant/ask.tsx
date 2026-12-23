@@ -38,6 +38,7 @@ import {
   isTaskHidden,
   nextDueAfterComplete,
   nextPosition,
+  openFamily,
   unhideTasks,
   useProjectActions,
   useProjects,
@@ -47,9 +48,9 @@ import {
   useTags,
   useTaskActions,
   useTasks,
-  withDescendants,
   setTaskKind,
 } from '@/data/tasks';
+import { withDescendants } from '@/data/taskTree';
 import { api } from '@/lib/api';
 import {
   appendChatToRoom,
@@ -195,6 +196,7 @@ import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
 import { activeResolution, assistantInsights } from '@/features/insights/model';
+import { addNote } from '@/features/notes/useNotes';
 import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
@@ -719,6 +721,7 @@ function describeTaskAfter(
 function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
   if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
+  if (action.kind === 'add_free_note') return COMMAND_KIND_LABEL[action.kind];
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
   if (isRecordKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
   if (isWritingKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
@@ -1285,6 +1288,16 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     return {
       title: label,
       detail: action.insightText,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'add_free_note') {
+    return {
+      title: action.noteTitle ?? COMMAND_KIND_LABEL.add_free_note,
+      detail: action.noteText,
       priority: null,
       subtasks: [],
       danger: false,
@@ -3008,7 +3021,7 @@ export default function AskAssistant() {
             return changed ? next : previous;
           });
 
-          const hidden = [...withDescendants(openSnapshot, existing.id)];
+          const hidden = [...openFamily(existing.id)];
           hidden.forEach((id) => deletedInBatch.add(id));
           hideTasks(hidden);
           const pendingDelete = deferDelete([existing.id], taskActions.remove);
@@ -3071,8 +3084,7 @@ export default function AskAssistant() {
               flowHandledToast = true;
               appliedCount += 1;
             } else {
-              const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
-              const ids = [...withDescendants(openSnapshot, openTarget.id)].filter((id) => !deletedInBatch.has(id));
+              const ids = [...openFamily(openTarget.id)].filter((id) => !deletedInBatch.has(id));
               if (!ids.length) continue;
               ids.forEach((id) => deletedInBatch.add(id));
               const deletedSet = new Set(ids);
@@ -3829,6 +3841,17 @@ export default function AskAssistant() {
               removeInsight(created.id);
             });
             appliedCount += 1;
+          }
+        } else if (action.kind === 'add_free_note' && (action.noteTitle || action.noteText)) {
+          try {
+            if (!account || claimedAccountId() !== account.id) throw new Error('Account changed');
+            undoSteps.push(await addNote(account.id, { title: action.noteTitle ?? '', text: action.noteText ?? '' }));
+            appliedCount += 1;
+          } catch {
+            // Not stored. Its text stays in the proposal.
+            unwritten.push(action);
+            staleCount += 1;
+            continue;
           }
         }
 

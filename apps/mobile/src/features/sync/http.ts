@@ -3,6 +3,8 @@
 
 import { fetchText } from '../../lib/supabaseFetch.ts';
 
+import { heardServerTime } from './serverTime.ts';
+
 export const SYNC_REQUEST_TIMEOUT_MS = 20_000;
 
 export interface SyncSession {
@@ -30,7 +32,7 @@ async function sendOnce(
   init: Omit<RequestInit, 'signal'>,
   parentSignal: AbortSignal,
   timeoutMs: number,
-): Promise<{ status: number; ok: boolean; text: string }> {
+): Promise<{ status: number; ok: boolean; text: string; date?: string | null }> {
   if (parentSignal.aborted) throw new Error('Sync request aborted');
   const controller = new AbortController();
   const onParentAbort = () => controller.abort();
@@ -80,5 +82,7 @@ export async function syncFetchJson<T>(options: SyncFetchOptions): Promise<T> {
     response = await requestWith(refreshed.session.access_token);
   }
   if (!response.ok) throw new Error(`${errorLabel} (${response.status})`);
-  return (response.text ? JSON.parse(response.text) : undefined) as T;
+  const result = (response.text ? JSON.parse(response.text) : undefined) as T;
+  heardServerTime(response.date);
+  return result;
 }

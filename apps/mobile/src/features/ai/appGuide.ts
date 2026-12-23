@@ -3,6 +3,7 @@ import type { IconName } from '@/components/ui';
 import { SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../skin/copy.ts';
 import { SECTION_LABELS } from '../diary/sections.ts';
 import * as reading from '../reading/copy.ts';
+import * as noteCopy from '../notes/copy.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
@@ -67,6 +68,7 @@ const other: GuideEntry[] = [
   { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 모아보기 → 깨달음', description: '깨달음과 다짐을 적고 고정하거나 하루의 다짐을 할 일에 표시해요.', route: '/diary?section=insight' },
   { id: 'rewrite', title: '우정잉 일기', icon: 'feather', location: '기록 → 우정잉 일기', description: '솔직한 마음을 덮고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
   { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 모아보기 → 버킷리스트', description: '해보고 싶은 일과 이룬 소망', route: '/diary?section=bucket' },
+  { id: 'note', title: noteCopy.title, icon: 'edit-3', location: '기록 → 모아보기 → ' + noteCopy.title, description: noteCopy.guide, search: noteCopy.guideSearch, route: '/diary?section=note' },
   { id: 'organize', title: '메모 정리', icon: 'edit-3', location: 'AI 비서', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
   { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: 'AI 비서', description: '할 일을 빈 시간에 배치해요.', route: AI_ROUTES.plan },
   { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: 'AI 비서', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },

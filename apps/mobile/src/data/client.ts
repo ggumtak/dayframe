@@ -18,7 +18,7 @@ import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
 import {
-  eraseGrowth, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReadingData, eraseSteps, eraseSkin, eraseWorkouts,
+  eraseGrowth, eraseNotes, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReadingData, eraseSteps, eraseSkin, eraseWorkouts,
 } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
@@ -323,7 +323,7 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
   await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
     eraseAccount ? Promise.all([
       eraseGrowth(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
-      eraseReadingData(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
+      eraseNotes(eraseAccount), eraseReadingData(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
       import('../features/planning/native').then(m => m.detachPlanning(eraseAccount, true)),
     ]) : undefined]);
 }

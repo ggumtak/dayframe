@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
+import { flushWriters } from '@/features/notes/writer';
 import { clearReminders } from '@/features/reminders/notify';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
@@ -43,6 +44,8 @@ async function storedAccount(): Promise<Account | null> {
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
 async function detachAccount(previous: string | null) {
+  // A note being typed is saved while its account is still the open one.
+  if (previous) await flushWriters(previous);
   await detachRecords(previous);
   if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
 }

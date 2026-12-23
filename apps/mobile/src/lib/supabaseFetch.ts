@@ -41,7 +41,7 @@ export function fetchText(
   return exchange(url, init, fetchImpl, async response => {
     const text = response.status === 204 ? '' : await response.text();
     return {
-      status: response.status, ok: response.ok, text,
+      status: response.status, ok: response.ok, text, date: response.headers?.get('date'),
       failure: !response.ok && failure ? failure(response.status, text) : undefined,
     };
   });

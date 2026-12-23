@@ -451,7 +451,7 @@ export function workspacePrompt(w: Workspace): string {
   const { id, ...focus } = w.focus;
   // The snapshot used to validate drafts is never serialized wholesale. Body sharing is per request.
   const data = {
-    origin: ['rewrite', 'bucket', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
+    origin: ['rewrite', 'bucket', 'note', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     templates: w.templates?.slice(0, 40).map(({ id, title, items, tags, builtin }) => ({ id, title, tags, builtin,
       items: items.slice(0, 20).map(item => cutText(item, 80)), itemCount: items.length })),

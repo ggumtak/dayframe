@@ -103,5 +103,5 @@ export const programAi = {
 } as const;
 
 export const programGuide = '프로그램의 오늘 운동, 4주 기록, 세트와 실제 RPE, 컨디션, 1RM은 자료 → ' + programAi.area + '을 첨부해요.';
-export const personalWorkoutAccess = '이 주소를 가진 사람이 관찰일기·실수노트·깨달음·버킷리스트·성장·피부 체크·운동 기록을 읽을 수 있어요. 주간 메모와 운동 프로그램 진도, 세트, 컨디션, 1RM도 읽거나 바꿀 수 있어요. 우정잉 일기는 제외돼요.';
+export const personalWorkoutAccess = '이 주소를 가진 사람이 관찰일기·실수노트·깨달음·버킷리스트·성장·피부 체크·운동 기록을 읽을 수 있어요. 주간 메모와 자유노트(독후감 포함), 운동 프로그램 진도, 세트, 컨디션, 1RM도 읽고 추가하거나 바꿀 수 있어요. 우정잉 일기와 최근 지운 글은 제외돼요.';
 export const exercisePosition = (n: number) => n + '번';
