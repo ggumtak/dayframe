@@ -208,7 +208,7 @@ function Workout({ owner }: { owner: string }) {
         {!past && <Button icon="plus" label="새 루틴" onPress={create} />}
       </Card> : showRoutines && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'space-between' }]}>
         <Txt variant="section" accessibilityRole="header">분할 순서</Txt>
-        <View style={styles.row}>
+        <View style={styles.wrap}>
           <Link text="+ 새 루틴" label="새 루틴" run={create} />
           {plans.length > 1 && <Link text="순서 바꾸기" label="루틴 순서 바꾸기" run={() => sorting(true)} />}
         </View>

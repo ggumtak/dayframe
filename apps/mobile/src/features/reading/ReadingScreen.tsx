@@ -36,7 +36,7 @@ function MonthCard({ summary, open }: { summary: ReadingSummary; open: Open }) {
     </View>
     <View style={s.between}>
       {summary.status === 'behind' && summary.anchor !== day ? <Pressable accessibilityRole="button" accessibilityLabel={c.status.behind}
-        onPress={() => open({ kind: 'goal' })} style={({ pressed }) => [s.flex, s.row, { minHeight: 44, gap: space.xs }, pressed && { opacity: 0.6 }]}>
+        onPress={() => open({ kind: 'goal' })} style={({ pressed }) => [s.own, s.row, { minHeight: 44, gap: space.xs }, pressed && { opacity: 0.6 }]}>
         <Txt variant="smallStrong" tone="accent" style={{ flexShrink: 1 }}>{c.status.behind}</Txt>
         <Icon name="chevron-right" size={15} color={colors.accentText} />
       </Pressable> : <Txt variant="smallStrong" style={s.flex} tone={summary.status === 'complete' ? 'accent' : 'muted'}>

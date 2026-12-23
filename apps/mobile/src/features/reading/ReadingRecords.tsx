@@ -99,8 +99,8 @@ export function ReadingHistory({ owner, view, show, close }: EditorProps) {
     {!rows.length && !finished.length ? <Txt tone="muted">{c.noHistory}</Txt> : null}
     {finished.length ? <Txt variant="smallStrong" tone="muted" accessibilityRole="header">
       {c.finished + ' ' + c.bookCount(view.finished.length)}</Txt> : null}
-    {finished.map(({ id, title, on, written }) => <View key={id} style={s.row}>
-      <View style={s.flex}><Row icon="check-circle" label={title} labelA11y={c.manageBook(title)} detail={day(on)} detailBelow
+    {finished.map(({ id, title, on, written }) => <View key={id} style={[s.wrap, { justifyContent: 'flex-end' }]}>
+      <View style={[s.own, { flexBasis: 190 }]}><Row icon="check-circle" label={title} labelA11y={c.manageBook(title)} detail={day(on)} detailBelow
         onPress={() => show({ kind: 'manage', bookId: id })} /></View>
       {written ? null : <Action label={writeReview} onPress={() => { close(); openNewNote({ id, title }); }} />}
     </View>)}
