@@ -551,7 +551,7 @@ export function MistakeNoteView({
     } else if (result.reason === 'empty') {
       showToast('정리할 개선 방법이나 메모가 아직 없어요.');
     } else if (result.reason === 'tooLong') {
-      showToast('메모가 너무 길어서 정리하지 않았어요. 메모는 그대로예요.');
+      showToast("주간 메모가 너무 길어 'AI로 정리'를 할 수 없어요. 아무것도 바뀌지 않았어요.");
     }
   }, [finishMemoEditing, selectedSaturdayIso]);
 

@@ -263,7 +263,7 @@ function DiaryVersionsSection({
                         onPress={() => {
                           const lastOne = otherTexts.length <= 1;
                           if (!moveOtherTextIntoDiary(dateIso, text, appendRef.current)) {
-                            showToast('일기가 길어서 붙일 수 없어요. 다른 기록은 그대로 뒀어요.');
+                            showToast('일기 본문에 다 들어가지 않아서 옮기지 않았어요. 붙이려던 글은 그대로 있어요.');
                             return;
                           }
                           if (lastOne) openVersions(false);

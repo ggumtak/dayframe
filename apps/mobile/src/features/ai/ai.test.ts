@@ -1415,11 +1415,11 @@ test('a diary or 깨달음 text from 에일리 is never cut: it is kept whole or
   assert.equal(ask('insight_text', '가'.repeat(2000)).actions[0].insightText, '가'.repeat(2000));
   const diary = ask('diary_content', '가'.repeat(50_001));
   assert.deepEqual(diary.actions, []);
-  assert.match(diary.reply, /^적어 둘게요\.\n.*일기.*길어서/);
-  assert.match(ask('diary_content', '가'.repeat(50_001), '').reply, /^에일리.*일기.*길어서/);
+  assert.match(diary.reply, /^적어 둘게요\.\n.*일기.*길어/);
+  assert.match(ask('diary_content', '가'.repeat(50_001), '').reply, /^에일리.*일기.*길어/);
   const insight = ask('insight_text', '가'.repeat(2001));
   assert.deepEqual(insight.actions, []);
-  assert.match(insight.reply, /깨달음.*길어서/);
+  assert.match(insight.reply, /깨달음.*길어/);
 });
 
 test('mistake memo organize schema condenses duplicate lines to plain bullets and rejects empty replies', () => {

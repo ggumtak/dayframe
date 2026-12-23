@@ -21,10 +21,10 @@ import { parsePlainDate } from './model';
 import { readyDiary, type ReadyDiary } from './store';
 
 type Picking = 'start' | 'from' | 'to';
-const PICK_TITLES: Record<Picking, string> = { start: '관찰일기 시작일', from: '첫날', to: '마지막 날' };
+const PICK_TITLES: Record<Picking, string> = { start: '관찰일기 시작일', from: '담을 첫날', to: '담을 마지막 날' };
 const UNREADABLE = {
-  failed: '일기를 불러오지 못했어요.',
-  damaged: '저장된 일기 일부를 읽지 못해서 아무것도 넘기지 않았어요. 앱이 지운 글은 없어요.',
+  failed: '일기를 불러오지 못해서 아무것도 넘기지 않았어요.',
+  damaged: '저장된 일기 일부를 읽지 못해 복사나 저장을 하지 않았어요. 앱이 지운 것은 없어요.',
 };
 type Unreadable = keyof typeof UNREADABLE;
 const whyUnreadable = (error: unknown): Unreadable => error instanceof DamagedRecord ? 'damaged' : 'failed';
@@ -57,7 +57,7 @@ async function handOver(action: 'copy' | 'save', { flush, start, range, dayStart
     const days = selectDays(diary.map, start, range);
     if (!days.length) return { done: false, diary };
     const missing = unreadableIn(diary.unreadable, range);
-    const missed = missing.length ? '\n' + unreadableText(missing.length) : '';
+    const missed = missing.length ? '\n' + unreadableText(missing.length, true) : '';
     const file = buildDiaryFile(days, start, dayStartHour, missing);
     if (action === 'copy') {
       if (file.text.length > COPY_LIMIT) {
@@ -138,7 +138,7 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
   const chooseStart = (value: string) => {
     haptic.tap();
     setPicking(null);
-    writePreference(diaryStartPreference, value).catch(() => showToast('시작일을 저장하지 못했어요.', { tone: 'error' }));
+    writePreference(diaryStartPreference, value).catch(() => showToast('관찰일기 시작일을 저장하지 못했어요.', { tone: 'error' }));
   };
 
   if (picking) {
@@ -155,7 +155,7 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
         </ScrollView>
         <View style={styles.actions}>
           {picking === 'start' && start ? (
-            <Button label="초기화" kind="ghost" onPress={() => chooseStart('')} style={{ flex: 1 }} />
+            <Button label="시작일 없애기" kind="ghost" onPress={() => chooseStart('')} style={{ flex: 1 }} />
           ) : null}
           <Button label="뒤로" kind="secondary" onPress={() => setPicking(null)} style={{ flex: 1 }} />
         </View>

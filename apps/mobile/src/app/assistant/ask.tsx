@@ -278,7 +278,7 @@ const MAX_CONTEXT_TASKS = 80;
 const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
 const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
-const DIARY_KEPT = '바꾸기 전 글은 그날의 다른 기록에 남겨 뒀어요.';
+const DIARY_KEPT = "에일리가 그날 일기를 바꿨어요. 이전 글은 '다른 기록'에 남겨 두었어요.";
 const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
 const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
@@ -1978,7 +1978,7 @@ export default function AskAssistant() {
       }
       if (!diaryWritesFit(getDiaryMap(), ordered, liveTodayIso)) {
         // Saving would cut the end off. Nothing is applied and the proposal stays.
-        showToast('일기가 길어서 다 쓸 수 없어요. 제안은 그대로 뒀어요.');
+        showToast('에일리 제안은 일기가 너무 길어 할 일까지 하나도 반영하지 않았어요. 대화에 남아 있어요.');
         return { appliedCount: 0, showedToast: true };
       }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
