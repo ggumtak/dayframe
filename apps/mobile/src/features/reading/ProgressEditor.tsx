@@ -112,16 +112,20 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
     setError('');
     choose(false);
   };
-  // `entry` is the typed page. Buttons that set a bookmark on their own say nothing about the format.
-  const annotate = (entry: boolean): EbookNote[] | undefined => {
-    if (!entry || note === null) return undefined;
+  // 'page' saves the typed page. 'goal' is the one-tap button: it names no e-reader page, but keeps a total typed beside it.
+  const annotate = (by?: 'page' | 'goal'): EbookNote[] | undefined => {
+    if (!by || note === null) return undefined;
+    if (by === 'goal') {
+      return onEbook && readerTotal && savedTotal !== readerTotal
+        ? [{ id: selected.id, edit: { total: readerTotal, format: 'ebook' } }] : undefined;
+    }
     if (!onEbook) return note && savedTotal !== null && ebookFormat(note) !== 'paper' ? [{ id: selected.id, edit: { format: 'paper' } }] : undefined;
     if (readerPage === null || !readerTotal || page === null) return undefined;
     return [{ id: selected.id, edit: {
       ...(savedTotal !== readerTotal && { total: readerTotal }), format: 'ebook', mark: { day: when, page: readerPage, total: readerTotal, through: page },
     } }];
   };
-  const commit = (through: number | null, finish = false, entry = false) => {
+  const commit = (through: number | null, finish = false, by?: 'page' | 'goal') => {
     if (through !== atDate && !selected.marks[when] && Object.keys(selected.marks).length >= READING_LIMITS.marks) {
       setError(c.limitError);
       return;
@@ -131,7 +135,7 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
         ...(through !== atDate ? { mark: { day: when, through } } : {}),
         ...(finish ? { finishedOn: when } : {}),
       }),
-    }], view.pages, annotate(entry));
+    }], view.pages, annotate(by));
   };
 
   if (choosing) return <>
@@ -159,13 +163,13 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
     </> : finishing ? <>
       <Txt>{c.finishCheck}</Txt>
       <Notice text={error} />
-      <Button label={c.finish} loading={saving} onPress={() => commit(page, true, true)} />
+      <Button label={c.finish} loading={saving} onPress={() => commit(page, true, 'page')} />
       <Button label={c.cancel} kind="ghost" onPress={() => { askFinish(false); setError(''); }} />
     </> : <>
       {excluded || unmeasured ? <Txt variant="small" tone="muted">{excluded ? c.outsidePlan : c.unmeasured}</Txt> : null}
       {canComplete ? <Button icon="check" kind="secondary" disabled={saving}
         label={readerGoal ? goal === totalPages ? c.fullBookEbook(readerGoal) : c.todayCompleteEbook(readerGoal)
-          : goal === totalPages ? c.fullBook(goal) : c.todayComplete(goal)} onPress={() => commit(goal)} /> : null}
+          : goal === totalPages ? c.fullBook(goal) : c.todayComplete(goal)} onPress={() => commit(goal, false, 'goal')} /> : null}
       <Ways value={way} onChange={change} options={[
         'through', ...(note !== null ? ['ebook' as const] : []), 'more', ...(totalPages ? ['percent' as const] : []),
       ]} />
@@ -177,18 +181,18 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
         <View style={styles.entry}>
           <Field titled={onEbook} key={way + when + selected.id} style={s.flex} label={titles[way]} placeholder=""
             value={input} onChangeText={v => { setInput(v); setError(''); }} maxLength={6} keyboardType={way === 'percent' ? 'decimal-pad' : 'number-pad'}
-            selectTextOnFocus returnKeyType="done" onSubmitEditing={() => { if (canSave) commit(page, false, true); }} />
+            selectTextOnFocus returnKeyType="done" onSubmitEditing={() => { if (canSave) commit(page, false, 'page'); }} />
           {onEbook ? <Field titled style={s.flex} label={c.ebookTotalShort} value={totalInput} maxLength={6} keyboardType="number-pad"
             selectTextOnFocus onChangeText={v => { setTotalInput(v); setError(''); }} /> : <>
             <Txt variant="bodyStrong" tone="muted" style={styles.unit}>{way === 'percent' ? '%' : c.unitPages}</Txt>
-            <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, true)} />
+            <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, 'page')} />
           </>}
         </View>
         {onEbook ? <View style={s.between}>
           <Txt variant={page !== null ? 'bodyStrong' : 'small'} tone={page !== null ? 'default' : 'muted'} style={s.flex} tabular>
             {page !== null ? c.ebookConverted(page) : readerTotal ? '' : totalInput ? c.ebookTotalError : c.ebookSetup}
           </Txt>
-          <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, true)} />
+          <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, 'page')} />
         </View> : null}
       </>}
       {way === 'percent' || (way === 'more' && valid) ? <Txt tone="muted" variant="small">
@@ -201,7 +205,7 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
         {!date ? <Action label={when === day ? c.moreLog : c.date(when)} open={details} onPress={() => expand(!details)} /> : null}
         <View style={s.flex} />
         {canFinish ? <Pressable style={[s.row, s.line]} accessibilityRole="button" accessibilityLabel={c.finish}
-          disabled={saving} onPress={() => { if (totalPages !== null && page < totalPages) askFinish(true); else commit(page, true, true); }}>
+          disabled={saving} onPress={() => { if (totalPages !== null && page < totalPages) askFinish(true); else commit(page, true, 'page'); }}>
           <Icon name="check-circle" color={colors.accentText} size={18} />
           <Txt tone="accent" variant="bodyStrong">{c.finish}</Txt>
         </Pressable> : null}

@@ -163,6 +163,8 @@ export default [
   shot('ebook-first', 'ebook-new', '/reading', [log, { snap: 'before' }, tap(c.ways.ebook), text(c.ebookSetup), { snap: 'switched' },
     fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'), text(c.ebookConverted(20)), { snap: 'typed' }, tap(c.save),
     text(c.amount(20, 100)), log, text(c.amount(20, 100) + ' · ' + c.ebookAt(40, 200)), text(c.todayCompleteEbook(80))]),
+  shot('ebook-goal', 'ebook-new', '/reading', [log, tap(c.ways.ebook), fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'),
+    tap(c.todayCompleteEbook(80)), text(c.amount(40, 100)), log, text(c.ebookInput), emptyPage]),
   ...[80, 120].map(total => shot('ebook-paper-corrected-' + total, 'ebook-paper-' + total, '/reading', [log, text(c.ebookInput), emptyPage,
     { rejectText: c.correction }, { rejectText: c.finish }])),
   shot('ebook-over', 'ebook-saved', '/reading', [log, fill(c.ebookInput, '240'), text(c.ebookOver(200))]),
