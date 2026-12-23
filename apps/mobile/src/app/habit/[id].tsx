@@ -994,7 +994,7 @@ export default function HabitDetail() {
             <Row
               icon="pause-circle"
               label="쉬어가기"
-              detail="연속 기록·달성률 모두 유지"
+              detail="연속 기록·달성률 모두 유지" detailBelow
               trailing={daySheetLog?.status === 'frozen' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
               onPress={() => {
                 haptic.tap();
@@ -1007,7 +1007,7 @@ export default function HabitDetail() {
             <Row
               icon="skip-forward"
               label="건너뛰기"
-              detail="달성률 제외 · 연속 기록은 초기화"
+              detail="달성률 제외 · 연속 기록은 초기화" detailBelow
               trailing={daySheetLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
               onPress={() => {
                 haptic.tap();
