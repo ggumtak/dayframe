@@ -478,6 +478,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const anchoredDate = hasAnchoredDate(parsedTokens);
   const draftDue = draft?.due_at ?? null;
   const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
+  const isTimedDraft = !!draftDue && !(draft?.all_day ?? true);
+  const draftMinutes = isTimedDraft && draftDue ? dueMinutes({ due_at: draftDue, timezone, all_day: false }) : null;
   const draftDateKey = draftPlainDate?.toString() ?? null;
   // Opening a blank sheet does not require sorting every possible predecessor.
   const startChoices = useStartChoices(undefined, draftDateKey, openPane === 'after' || !!afterChoice);
@@ -1241,8 +1243,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     ? projects?.find((project) => project.id === effectiveDefaultProjectId)?.name
     : undefined;
   const selectedSectionName = effectiveSectionId ? availableSections.find((s) => s.id === effectiveSectionId)?.name : undefined;
-  const isTimedDraft = !!draftDue && !(draft?.all_day ?? true);
-  const draftMinutes = isTimedDraft && draftDue ? dueMinutes({ due_at: draftDue, timezone, all_day: false }) : null;
   const quickReminders = isTimedDraft ? timedQuickReminders : allDayQuickReminders;
   const effectiveReminder = normalizeReminderForMode(reminderChoice, isTimedDraft);
   const reminderChipLabel = formatReminderChip(reminderChoice, isTimedDraft);
