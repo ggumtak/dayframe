@@ -42,7 +42,9 @@ beforeEach(() => {
     logs: ['01', '02', '03', '04'].map(day => ({ log_date: '2026-12-' + day, status: 'completed', count: 1 })) });
 });
 
-const render = () => useDayTypeFreezes([habit] as never, new Map([['commute', { logs: [], logsReady: true }]]), saturday);
+const useMarks = () => useDayTypeFreezes([habit] as never, new Map([['commute', { logs: [], logsReady: true }]]), saturday);
+// The mocked effect runs at once, so calling the hook is one render.
+const render = useMarks;
 const today = () => world.logs.find(log => log.log_date === saturday)?.status;
 const tap = (status?: string) => {
   world.logs = world.logs.filter(log => log.log_date !== saturday);
