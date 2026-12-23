@@ -123,7 +123,7 @@ export const NumberPad = memo(function NumberPad({ field, scale, record, ready =
       {k === 'backspace' || k === 'hide' ? <Icon name={k === 'hide' ? 'chevrons-down' : 'delete'} color={color} size={22} /> :
         <Txt variant={primary ? 'bodyStrong' : 'heading'} tabular numberOfLines={primary && record && !condensed ? 2 : 1}
           adjustsFontSizeToFit={primary && record}
-          style={{ color, textAlign: 'center', fontSize: Math.min(primary ? 17 : 22, (primary ? 24 : 30) / scale), lineHeight: Math.min(28, 36 / scale) }}>
+          style={{ color, textAlign: 'center', fontSize: primary && record && condensed ? Math.min(13, 14 / scale) : Math.min(primary ? 17 : 22, (primary ? 24 : 30) / scale), lineHeight: Math.min(28, 36 / scale) }}>
           {!primary ? k : !record ? '다음' : condensed ? '세트 기록' : '세트\n기록'}
         </Txt>}
     </Pressable>;
