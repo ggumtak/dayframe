@@ -22,10 +22,9 @@ import { env } from '@/lib/env';
 import { withJosa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
 
-// Placeholder wording, on the string list for the copy pass.
 const unsentCopy = {
-  title: (count: number) => `아직 보내지 못한 변경이 ${count}개 있어요`,
-  message: '지금 로그아웃하면 이 변경은 사라져요. 인터넷 연결을 확인하고 잠시 뒤에 다시 해 주세요.',
+  title: (count: number) => `바뀐 내용 ${count}개를 보내지 못했어요`,
+  message: '지금 로그아웃하면 이 내용은 영영 사라져요. 인터넷 연결을 확인하고 잠시 뒤에 다시 시도해 주세요.',
   confirm: '그래도 로그아웃',
 };
 
