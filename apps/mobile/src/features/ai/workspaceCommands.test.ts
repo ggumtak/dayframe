@@ -4,13 +4,13 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import { exerciseInfo, openDraft } from '../../../../../packages/shared/workout.ts';
+import { exerciseInfo, openDraft, routinesKey } from '../../../../../packages/shared/workout.ts';
 import { book as readingBook } from '../../../../../tests/readingFixtures.ts';
 import { readingAttachment } from '../reading/assistant.ts';
 import { saveReading } from '../reading/state.ts';
 import { diaryAttachment } from '../diary/handoff.ts';
 import { addMistakeEntry, EMPTY_MISTAKE_STATE, parseDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
-import { SECTION_OPTIONS } from '../diary/sections.ts';
+import { isCollection, SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
@@ -22,6 +22,9 @@ import { commandUserParts, needsScheduleFeedback, planUser } from './prompts.ts'
 import { nowContext } from './time.ts';
 import { planningAssist } from './planningCommands.ts';
 import type { Habit } from '../../lib/shared.ts';
+import { parseRoutine } from '../../../../../packages/shared/skincare.ts';
+import { previousRoutines } from './routineEditing.ts';
+import { skinAttachment } from './skinEditing.ts';
 import { createDirectoryReader, attachmentExcerpt, planChanged, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
@@ -184,7 +187,7 @@ test('기록 guide destinations and source labels stay available with a hidden t
   for (const { value, label } of SECTION_OPTIONS) {
     const entry = guideMatches(guide, label)[0];
     assert.equal(entry.id, value);
-    assert.equal(entry.location, (value === 'insight' || value === 'bucket' ? '기록 → 모아보기 → ' : '기록 → ') + label);
+    assert.equal(entry.location, (isCollection(value) ? '기록 → 모아보기 → ' : '기록 → ') + label);
     assert.equal(entry.route, '/diary?section=' + value);
     assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
   }
@@ -254,6 +257,14 @@ test('templates reach 에일리 with their items, only the owner’s own can be 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const reading = { ...workspace, attachment: readingAttachment(
     saveReading(new Map(), undefined, readingBook(1, 300, date)), 'paper-owner', date, '') };
+  const plan = (id: string, name: string) => ({ id, name, start: 0, end: 0, blocks: [[['별 접기', [['', '7', 60, false]]]]] }) as NonNullable<Parameters<typeof saveEntry>[1]>;
+  const twoPlans = saveEntry(saveEntry(book, plan('a', '하나')), plan('b', '둘'));
+  const page = twoPlans.get(routinesKey)!.pending!;
+  const gym = { ...workspace, attachment: workoutAttachment(twoPlans, 'paper-owner', date, 'UTC', 0,
+    previousRoutines({ revision: 2, base: page }, { payload: { version: 1, revision: 1, previous: page } })) };
+  const skin = { ...workspace, attachment: { area: '피부', date, ...skinAttachment(parseRoutine({ title: '솜별', week: Array(7).fill(['a', 'a']),
+    routines: [{ id: 'a', title: '구름', blocks: [{ steps: [{ id: 's', text: '별비 폼' }] }] }] }, () => 'x'), 'paper-owner', {}) } };
+  const focused = { ...workspace, focusRecords: [{ id: 'f', date, time: '09:00', minutes: 25, counted: true, started_at: nowIso, ended_at: nowIso }] };
   // 버킷리스트, 성장 and 피부 as attached. Each lets only what was shown be changed.
   const wishes = [{ id: 'w1', title: '바다 보기', done: false }, { id: 'w2', title: '별 보기', done: false }];
   const practice = { id: 'p1', kind: 'practice' as const, name: '기타', createdAt: 1, updatedAt: 1 };
@@ -272,6 +283,11 @@ test('every workspace action produces an identified preview and none can auto-ap
     add_reading_book: ['reading-plan', { title: 'Paper Moon' }, reading],
     log_reading: ['reading-0', { date, reading_mode: 'through', reading_value: '13' }, reading],
     update_reading_book: ['reading-0', { reading_shelf: 'paused' }, reading],
+    remove_reading_book: ['reading-0', {}, reading], delete_focus_record: ['f', {}, focused], delete_workout_record: ['log-0', {}, gym],
+    edit_skin_routine: ['s', { skin_action: 'replace', skin_text: '새 폼' }, skin],
+    edit_workout_routine: ['plan-0-0-0', { exercise_sets: '10x8' }, gym], delete_workout_routine: ['plan-0', {}, gym],
+    add_workout_routine: ['', { title: '셋', exercise_lines: '별 접기 | x10 | 60' }, gym],
+    reorder_workout_routines: ['', { ordered_ids: 'plan-1,plan-0' }, gym], restore_workout_routines: ['previous', {}, gym],
     complete_planning: [date, {}, planning],
     skip_planning: [date, { planning_role: 'evening' }, planned],
     bind_planning_habit: [freeId, { planning_role: 'morning' }, planned],
@@ -319,7 +335,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     const action = result.actions[0];
     assert.equal(action.operation?.kind, kind);
     assert.ok(action.operation?.title);
-    assert.equal(isDeleteAction(action), kind.startsWith('delete_') || kind === 'merge_day_type');
+    assert.equal(isDeleteAction(action), kind.startsWith('delete_') || kind === 'merge_day_type' || kind === 'remove_reading_book');
     if (isDeleteAction(action)) assert.ok(buildDeleteConfirmCopy([action], {}).message.includes(action.operation.title));
     assert.deepEqual(parse([raw], state, 'answer').actions, []);
     assert.equal(parse([make('add_task', '', { title: '운동' }), raw], state).autoAdd, undefined);

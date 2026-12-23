@@ -37,12 +37,14 @@ export function useRecordSync(id?: string) {
     const controller = new AbortController();
     let running = false;
     let again = false;
-    let delay: ReturnType<typeof setTimeout>;
+    let delay: ReturnType<typeof setTimeout> | undefined;
     let widgetRefreshNeeded = false;
     const unsubs = WIDGET_SYNC_KEYS.map((key) => onRecordChange(key, () => {
       if (running) widgetRefreshNeeded = true;
     }));
     const run = async () => {
+      clearTimeout(delay);
+      delay = undefined;
       if (controller.signal.aborted || AppState.currentState === 'background') return;
       if (!onlineManager.isOnline()) { setStatus('연결되면 동기화'); return; }
       if (running) { again = true; return; }
@@ -72,10 +74,12 @@ export function useRecordSync(id?: string) {
         if (!controller.signal.aborted) setStatus('동기화 대기 · 자동 재시도');
       } finally { running = false; }
     };
-    const edit = onRecordEdit(() => {
+    const edit = onRecordEdit(slow => {
       setStatus('동기화 대기');
+      // A long text being typed is sent every five seconds: each request also names every record known here. Anything else goes at once, and takes the text along.
+      if (slow && delay !== undefined) return;
       clearTimeout(delay);
-      delay = setTimeout(run, 450);
+      delay = setTimeout(run, slow ? 5000 : 450);
     });
     // Edits, coming to the front and reconnecting sync at once. The idle poll only brings other devices'
     // changes and retries a failed sync while the app stays open. Each poll wakes the radio, so keep it slow.

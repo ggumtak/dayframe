@@ -16,6 +16,7 @@ import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { importSteps, type StepBook } from '../habitSteps/state.ts';
 import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
+import { exportNotes, importNotes, isNoteKey, type NoteBook, readNote } from '../notes/state.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
 import { isEbookKey, readEbook } from '../reading/ebook.ts';
@@ -261,6 +262,14 @@ export function sanitizeDevice(device: Device): Device {
       try { kept[key] = JSON.stringify(readEbook(key, JSON.parse(raw))); } catch { /* Skip it. */ }
       continue;
     }
+    if (isNoteKey(key)) {
+      // One note this version can't read is left out, never the whole file. `validateBackup` reports it.
+      try {
+        const page = readNote(key, JSON.parse(raw));
+        if (!page.purged) kept[key] = JSON.stringify(page);
+      } catch { /* Skip it. */ }
+      continue;
+    }
     if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
@@ -397,6 +406,12 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
     if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
+      continue;
+    }
+    if (isNoteKey(key)) {
+      const book: NoteBook = current[key] ? new Map([[key, { revision: 0, pending: readNote(key, JSON.parse(current[key])) }]]) : new Map();
+      const updated = importNotes(book, [[key, raw]]).book;
+      if (updated !== book) writes[key] = exportNotes(updated)[key];
       continue;
     }
     if (isProgramBackupKey(key)) continue;

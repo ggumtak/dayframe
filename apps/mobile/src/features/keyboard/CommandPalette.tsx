@@ -399,6 +399,16 @@ function CommandPaletteOverlay() {
         run: () => navigateTab({ pathname: '/diary', params: { section: 'bucket', at: String(Date.now()) } }),
       },
       {
+        id: 'nav:note',
+        group: 'navigate',
+        icon: 'edit-3',
+        label: '자유노트',
+        detail: TAB_LABELS.diary,
+        searchOnly: true,
+        keywords: ['독후감', '메모', 'note'],
+        run: () => navigateTab({ pathname: '/diary', params: { section: 'note', at: String(Date.now()) } }),
+      },
+      {
         id: 'nav:drawer',
         group: 'navigate',
         icon: 'menu',

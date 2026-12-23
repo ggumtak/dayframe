@@ -31,6 +31,7 @@ import {
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Row, safeBack, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId, queryClient } from '@/data/client';
+import { useDeleteFocus } from '@/data/focus';
 import { requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import {
@@ -38,6 +39,7 @@ import {
   isTaskHidden,
   nextDueAfterComplete,
   nextPosition,
+  openFamily,
   unhideTasks,
   useProjectActions,
   useProjects,
@@ -47,9 +49,9 @@ import {
   useTags,
   useTaskActions,
   useTasks,
-  withDescendants,
   setTaskKind,
 } from '@/data/tasks';
+import { withDescendants } from '@/data/taskTree';
 import { api } from '@/lib/api';
 import {
   appendChatToRoom,
@@ -87,6 +89,7 @@ import {
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
+  blocksBatchUndo,
   isIrreversibleDeleteAction,
   requiresDeleteConfirmation,
 } from '@/features/ai/commandMeta';
@@ -162,6 +165,9 @@ import { accessPlanning, accessWorkoutPair, accessWorkouts, accessSteps, program
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
+import { focusRecords, sameFocus } from '@/features/ai/recordCommands';
+import { isRecordKind, recordCopy } from '@/features/ai/recordCopy';
+import { applyRecordEdits, isRecordEdit, restoreRoutines } from '@/features/ai/recordRuntime';
 import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
 import { undoFailed } from '@/features/ai/writingCopy';
 import { applyWriting } from '@/features/ai/writingRuntime';
@@ -191,6 +197,7 @@ import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
 import { activeResolution, assistantInsights } from '@/features/insights/model';
+import { addNote } from '@/features/notes/useNotes';
 import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
@@ -289,6 +296,7 @@ import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { say, sayDone } from '@/lib/say';
 import {
+  type FocusSession,
   type Habit,
   type HabitLog,
   type HabitLogStatus,
@@ -714,7 +722,9 @@ function describeTaskAfter(
 function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
   if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
+  if (action.kind === 'add_free_note') return COMMAND_KIND_LABEL[action.kind];
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
+  if (isRecordKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
   if (isWritingKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
@@ -1285,6 +1295,16 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     };
   }
 
+  if (action.kind === 'add_free_note') {
+    return {
+      title: action.noteTitle ?? COMMAND_KIND_LABEL.add_free_note,
+      detail: action.noteText,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
   // set_habit_reminder
   const existing = action.habitId ? habitById.get(action.habitId) : undefined;
   const previous = existing ? overrides.habits[existing.id] : undefined;
@@ -1784,6 +1804,7 @@ export default function AskAssistant() {
   const runRef = useRef(taskRun);
   useEffect(() => { runRef.current = taskRun; }, [taskRun]);
   const focus = useFocusStatus();
+  const deleteFocus = useDeleteFocus();
   const focusRef = useRef(focus);
   useEffect(() => { focusRef.current = focus; }, [focus]);
   const [origin] = useState(assistantSource);
@@ -2154,6 +2175,32 @@ export default function AskAssistant() {
         }
       }
 
+      const restore = ordered.find(a => a.kind === 'restore_workout_routines')?.operation;
+      if (restore?.kind === 'restore_workout_routines') {
+        if (ordered.length > 1) {
+          showToast(recordCopy.restoreAlone, { why: 'blocked' });
+          return { appliedCount: 0, showedToast: true };
+        }
+        const outcome = account && restore.routineOwner === account.id
+          ? await restoreRoutines(account.id, restore.previous).catch(() => 'unknown' as const) : 'stale';
+        // Done, out of date or unclear: none of them may be sent a second time.
+        appliedActions.current.add(ordered[0]);
+        setAskRoomDrafts(targetRoomId, null);
+        if (outcome !== 'saved') {
+          showToast(outcome === 'stale' ? recordCopy.staleWorkout : recordCopy.restoreUnknown, { tone: 'error' });
+          return { appliedCount: 0, showedToast: true };
+        }
+        appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: recordCopy.restoreDone });
+        sayDone(recordCopy.restoreDone);
+        return { appliedCount: 1, showedToast: true };
+      }
+      // Their cards promise an undo, and one permanent change in the batch would take it away.
+      if (ordered.some(a => a.kind === 'delete_workout_record' || a.kind === 'delete_workout_routine') && ordered.some(a => blocksBatchUndo(a, id => liveCompletedById.has(id)))) {
+        showToast(recordCopy.undoSplit, { why: 'blocked' });
+        return { appliedCount: 0, showedToast: true };
+      }
+      const records = await applyRecordEdits(ordered, autoChat ? undefined : account?.id);
+
       const singleFlowAction = ordered.length === 1
         && (ordered[0].kind === 'complete_task' || ordered[0].kind === 'delete_task');
 
@@ -2165,7 +2212,7 @@ export default function AskAssistant() {
       const createdHabitsByTitle = new Map<string, string>();
       const migratedHabitIds = new Map<string, string>();
       const stepBatch: StepBatch = new Map();
-      const undoSteps: (() => unknown)[] = [];
+      const undoSteps: (() => unknown)[] = [...records.undo];
       const dismissSteps: (() => void)[] = [];
       const completedInBatch = new Set<string>();
       const deletedInBatch = new Set<string>();
@@ -2299,6 +2346,12 @@ export default function AskAssistant() {
             staleCount += 1;
             continue;
           }
+        } else if (action.operation && isRecordEdit(action.operation)) {
+          if (!records.saved.has(action)) {
+            staleCount += 1;
+            continue;
+          }
+          appliedCount += 1;
         } else if (action.operation && isWritingOperation(action.operation)) {
           const undo = account && !autoChat
             ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
@@ -2331,6 +2384,11 @@ export default function AskAssistant() {
               return copy ? () => taskActions.remove(copy) : null;
             },
             reorderTasks: taskActions.reorder,
+            deleteFocus: (record) => {
+              if (!sameFocus(record, queryClient.getQueryData<FocusSession[]>(keys.focus) ?? [])) return false;
+              deleteFocus.mutate(record.id);
+              return true;
+            },
           });
           if (!outcome) {
             staleCount += 1;
@@ -2342,7 +2400,8 @@ export default function AskAssistant() {
           }
           if (outcome.undo) undoSteps.push(outcome.undo);
           if (outcome.navigate) navigate = outcome.navigate;
-          if (outcome.timer) allUndoable = false;
+          if (outcome.timer || outcome.permanent) allUndoable = false;
+          if (outcome.permanent) hadPermanentDelete = true;
           appliedCount += 1;
         } else if (action.kind === 'add_list' && action.title) {
           const cleanName = action.title.trim();
@@ -2963,7 +3022,7 @@ export default function AskAssistant() {
             return changed ? next : previous;
           });
 
-          const hidden = [...withDescendants(openSnapshot, existing.id)];
+          const hidden = [...openFamily(existing.id)];
           hidden.forEach((id) => deletedInBatch.add(id));
           hideTasks(hidden);
           const pendingDelete = deferDelete([existing.id], taskActions.remove);
@@ -3026,8 +3085,7 @@ export default function AskAssistant() {
               flowHandledToast = true;
               appliedCount += 1;
             } else {
-              const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
-              const ids = [...withDescendants(openSnapshot, openTarget.id)].filter((id) => !deletedInBatch.has(id));
+              const ids = [...openFamily(openTarget.id)].filter((id) => !deletedInBatch.has(id));
               if (!ids.length) continue;
               ids.forEach((id) => deletedInBatch.add(id));
               const deletedSet = new Set(ids);
@@ -3785,6 +3843,17 @@ export default function AskAssistant() {
             });
             appliedCount += 1;
           }
+        } else if (action.kind === 'add_free_note' && (action.noteTitle || action.noteText)) {
+          try {
+            if (!account || claimedAccountId() !== account.id) throw new Error('Account changed');
+            undoSteps.push(await addNote(account.id, { title: action.noteTitle ?? '', text: action.noteText ?? '' }));
+            appliedCount += 1;
+          } catch {
+            // Not stored. Its text stays in the proposal.
+            unwritten.push(action);
+            staleCount += 1;
+            continue;
+          }
         }
 
         if (appliedCount > countBefore) {
@@ -4232,6 +4301,9 @@ export default function AskAssistant() {
       templates: [...templates.custom, ...templates.builtin], breakIdeas: await breakIdeas.getWhenReady(), runLengths: await routineDurations.getWhenReady(),
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
+      focusRecords: focusRecords(queryClient.getQueryData<FocusSession[]>(keys.focus) ?? [],
+        { open: liveOpen, completed: liveCompletedSorted, habits: liveHabits },
+        zone, getPersonalPrefs().dayStartHour),
       dayData: { calendar: liveDayTypes, meta: liveHabitMeta },
       dayRevisions: account && dayKeys.map(key => recoveryRow(account.id, key)?.revision ?? 0) || undefined,
       focus: {
@@ -4321,7 +4393,7 @@ export default function AskAssistant() {
           if (!actions.length) return false;
         }
         const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
-        const privateRequest = extra?.reading || extra?.area === '운동' || feedbackWrite;
+        const privateRequest = extra?.reading || extra?.area === '운동' || extra?.area === '피부' || feedbackWrite;
         const privateReply = shareWriting || extra || hasFeedback || feedbackWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.

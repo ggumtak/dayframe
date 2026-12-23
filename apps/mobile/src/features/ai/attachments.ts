@@ -8,20 +8,27 @@ import { weekOf } from '../growth/journal';
 import { current } from '../growth/state';
 import { type Commitment, type Entry, type Practice, practicesKey } from '../growth/model';
 import { logicalToday } from '../../lib/dayMath';
+import { title as freeNotes } from '../notes/copy';
+import { notesAttachment } from '../notes/handoff';
+import { liveNotes } from '../notes/list';
+import { flushWriters } from '../notes/writer';
 import { readingAttachment } from '../reading/assistant';
 import { reading } from '../reading/copy';
 import { getPreference } from '../settings/accountPreferences';
 import type { StartOfWeek } from '../settings/prefs';
 import { checksOf, fileOf } from '../skin/state';
-import { accessBucket, accessEbooks, accessGrowth, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '../sync/storage';
+import { accessBucket, accessEbooks, accessGrowth, accessNotes, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, notesProtection, programProtection, recoveryRow } from '../sync/storage';
 import { programAi } from '../workout/program/copy';
 import { programAttachment } from './programWriting';
+import { previousRoutines } from './routineEditing';
+import { skinAttachment } from './skinEditing';
 import { workoutAttachment } from './workoutWriting';
 import type { WritingTargets } from './writingCommands';
 import { personalKey, personalValue } from '../../../../../packages/shared/personalRecords';
+import { routinesKey, workoutBackupKey } from '../../../../../packages/shared/workout';
 import type { Workspace } from './workspaceCommands';
 
-export const attachments = ['주간 메모', '관찰일기', '버킷리스트', '성장', '피부', '운동', programAi.area, reading] as const;
+export const attachments = ['주간 메모', '관찰일기', '버킷리스트', '성장', '피부', '운동', programAi.area, reading, freeNotes] as const;
 export type Attachment = typeof attachments[number];
 
 export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number, request = ''): Promise<Workspace['attachment']> {
@@ -68,14 +75,21 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
       week: personalValue('practice_week', week, current(book.get(personalKey('practice_week', week)))),
     };
   }
+  if (area === freeNotes) {
+    // What is still being typed belongs to the note as well.
+    await flushWriters(owner);
+    const book = await accessNotes(owner);
+    record = { ...notesAttachment(liveNotes(book), request), unreadable: notesProtection(owner)?.size || undefined };
+  }
   if (area === '피부') {
     const book = await accessSkin(owner);
     const document = fileOf(book)?.document, checks = checksOf(book, date);
-    record = { document, checks };
-    if (document) writing = { skin: { document, checks } };
+    if (document) return { area, date, ...skinAttachment(document, owner, checks), writing: { skin: { document, checks } } };
+    record = { checks };
   }
   if (area === '운동') {
-    return workoutAttachment(await accessWorkouts(owner), owner, date, zone, dayStart);
+    const book = await accessWorkouts(owner);
+    return workoutAttachment(book, owner, date, zone, dayStart, previousRoutines(book.get(routinesKey), recoveryRow(owner, workoutBackupKey)));
   }
   return { area, date, record, writing };
 }

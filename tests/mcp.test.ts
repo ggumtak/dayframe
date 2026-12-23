@@ -15,6 +15,7 @@ import { planningKey, planningDayKey, planningWindow, readPlanningDay, readPlann
 import { readPlanningDraft } from "../packages/shared/planningExtras.ts";
 import { type DayRef, encodeProgramPage, indexKey, logKey, maxKey, type ProgramTemplate, readinessKey,
   readProgramPage, templateKey } from "../packages/shared/workoutProgram.ts";
+import { newNote, NOTE_LIMITS, noteKey, removeNote } from "../packages/shared/notes.ts";
 import { emptyIndex, registerProgram } from "../packages/shared/workoutProgress.ts";
 
 const upstream = "https://project.supabase.invalid";
@@ -75,12 +76,12 @@ async function backend(options: { tags?: object[]; taskTags?: object[]; projects
       }
       if (filter?.startsWith("like.")) {
         assert.ok(filter.startsWith("like.dayframe-wp-v1-") ||
-          ["like.dayframe-reading-v1-*", "like.dayframe-reading-v1-book-*"].includes(filter));
+          ["like.dayframe-note-v1-*", "like.dayframe-reading-v1-*", "like.dayframe-reading-v1-book-*"].includes(filter));
         assert.equal(url.searchParams.get("order"), "record_key.asc");
         const after = url.searchParams.get("and")?.slice("(record_key.gt.".length, -1) ?? "";
         const offset = Number(url.searchParams.get("offset"));
         const keys = [...records.keys()].filter(k => k.startsWith(filter.slice(5, -1)) && k > after).sort();
-        return Response.json(keys.slice(offset, offset + Number(url.searchParams.get("limit")))
+        return Response.json(keys.slice(offset, offset + Math.min(Number(url.searchParams.get("limit")), options.rowCap ?? Infinity))
           .map(record_key => ({ record_key, ...records.get(record_key) })));
       }
       if (filter?.startsWith("in.(")) {
@@ -1227,14 +1228,14 @@ async function readingBackend(options: Parameters<typeof backend>[0] = {}) {
   };
 }
 
-test("reading is advertised only on the three existing tools and always checks personal access before data requests", async () => {
+test("reading is advertised only on the four tools that carry it and always checks personal access before data requests", async () => {
   const { rpc } = await backend();
   const listing = (await rpc("tools/list")).body.result.tools;
   const names = listing.filter((tool: typeof tools[number]) => {
     const properties = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
     return properties.area?.enum?.includes("reading");
   }).map((tool: typeof tools[number]) => tool.name);
-  assert.deepEqual(names, ["get_personal_record", "list_history", "edit_item"]);
+  assert.deepEqual(names, ["get_personal_record", "list_history", "delete_task", "edit_item"]);
   for (const legacy of [false, true]) {
     const { call, calls } = await backend({ personal: legacy, legacy });
     for (const name of names) {
@@ -2129,4 +2130,125 @@ test("step paging, day boundaries, skipped/frozen and multi-count parents, archi
   assert.equal(archived.records.size, 0);
   const other = await backend({ habits: [base], owner: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" });
   assert.deepEqual(JSON.parse((await other.call("list_habits", read)).text).steps, []);
+});
+
+const noteId = (n: number) => "00000000-0000-4000-8090-" + String(n).padStart(12, "0");
+const noteRow = (n: number, title: string, text: string, at = n) =>
+  ({ revision: 2, payload: newNote(noteId(n), noteId(n), at, { title, text }) as unknown });
+
+test("free notes: a library too large to scan says so, and one note can still be read", async () => {
+  const { call, records } = await backend({ personal: true });
+  const text = "글".repeat(NOTE_LIMITS.text);
+  const enough = Math.ceil(8_000_000 / NOTE_LIMITS.text);
+  for (let n = 1; n <= enough; n++) records.set(noteKey(noteId(n)), noteRow(n, "제목 " + n, text));
+  const reply = await call("get_personal_record", { area: "free_notes" });
+  assert.equal(reply.isError, true);
+  assert.match(reply.text, /Too many notes to list at once/);
+  assert.equal((await call("get_personal_record", { area: "free_notes", note_id: noteId(1) })).isError, false);
+});
+
+test("free notes: permission first, then a list that leaves out the trash and reports what it cannot read", async () => {
+  const locked = await backend();
+  for (const [tool, args] of [["get_personal_record", {}], ["edit_item", { action: "add_note", note_id: noteId(1), revision: 0, note_text: "a" }]] as const) {
+    assert.match((await locked.call(tool, { area: "free_notes", ...args })).text, /disabled/);
+  }
+  assert.equal(locked.calls.length, 0);
+
+  const { call, records } = await backend({ personal: true, rowCap: 2 });
+  for (let n = 1; n <= 53; n++) records.set(noteKey(noteId(n)), noteRow(n, "제목 " + n, "본문 " + n));
+  records.set(noteKey(noteId(90)), { revision: 1, payload: removeNote(newNote(noteId(90), noteId(90), 1, { text: "지운 글" }), noteId(91), 5) });
+  records.set(noteKey(noteId(92)), { revision: 1, payload: { ...newNote(noteId(92), noteId(92), 1), version: 2 } });
+  const read = async (args: object = {}) => {
+    const reply = await call("get_personal_record", { area: "free_notes", ...args });
+    assert.equal(reply.isError, false, reply.text);
+    return JSON.parse(reply.text);
+  };
+  const first = await read();
+  assert.deepEqual([first.total, first.notes.length, first.next_offset, first.in_trash, first.unreadable_notes], [53, 50, 50, 1, 1]);
+  assert.deepEqual([first.notes[0].title, first.notes[0].starts_with], ["제목 53", "본문 53"]);
+  assert.doesNotMatch(JSON.stringify(first), /지운 글/);
+  assert.deepEqual((await read({ offset: 50 })).notes.map((n: { title: string }) => n.title), ["제목 3", "제목 2", "제목 1"]);
+  for (const n of [90, 92, 99]) assert.equal((await call("get_personal_record", { area: "free_notes", note_id: noteId(n) })).isError, true);
+  for (const bad of [{ note_id: "x" }, { note_id: noteId(1), book_id: noteId(2) }, { date: "2026-12-01" }]) {
+    assert.equal((await call("get_personal_record", { area: "free_notes", ...bad })).isError, true);
+  }
+  assert.equal((await call("get_personal_record", { area: "reading", note_id: noteId(1) })).isError, true);
+});
+
+test("free notes: a long note is read in pieces that join to the whole text", async () => {
+  const { call, records } = await backend({ personal: true });
+  const text = "가나다 🙂 라마바\n".repeat(4500).slice(0, 49_000);
+  records.set(noteKey(noteId(1)), noteRow(1, "긴 글", text));
+  let whole = "", offset = 0, pieces = 0;
+  for (let next: number | null = 0; next !== null; pieces++) {
+    const reply = JSON.parse((await call("get_personal_record", { area: "free_notes", note_id: noteId(1), offset })).text);
+    whole += reply.text;
+    next = reply.next_offset;
+    offset = next ?? 0;
+  }
+  assert.equal(whole, text);
+  assert.equal(pieces, 3);
+});
+
+test("free notes: writing keeps what it replaces, survives a lost reply and never overwrites a newer edit", async () => {
+  const { call, records } = await backend({ personal: true });
+  const edit = async (args: object) => {
+    const reply = await call("edit_item", { area: "free_notes", ...args });
+    return { error: reply.isError ? reply.text : "", ...(reply.isError ? {} : JSON.parse(reply.text)) };
+  };
+  const { newNoteId: note_id } = JSON.parse((await call("get_personal_record", { area: "free_notes" })).text);
+  const added = { action: "add_note", note_id, revision: 0, note_title: "여행", note_text: "기차표" };
+  assert.deepEqual([(await edit(added)).revision, (await edit(added)).changed], [1, false]);
+  assert.match((await edit({ ...added, note_text: "다른 글" })).error, /changed/);
+
+  assert.equal((await edit({ action: "append_note", note_id, revision: 1, note_text: "우산" })).other_texts, 0);
+  const row = () => records.get(noteKey(note_id))!.payload as ReturnType<typeof newNote>;
+  assert.equal(row().text.value, "기차표\n우산");
+  const replaced = await edit({ action: "update_note", note_id, revision: 2, note_text: "숙소" });
+  assert.deepEqual([replaced.revision, replaced.other_texts, row().title.value], [3, 1, "여행"]);
+  assert.equal(row().copies[0].text, "기차표\n우산");
+
+  for (const [args, reason] of [
+    [{ action: "update_note", revision: 2, note_text: "늦은 글" }, /changed/],
+    [{ action: "update_note", revision: 3, note_title: "", note_text: " " }, /empty/],
+    [{ action: "update_note", revision: 3 }, /Nothing/],
+    [{ action: "update_note", revision: 3, note_text: null }, /Supply/],
+    [{ action: "update_note", revision: 3, note_text: "a\0" }, /character/],
+    [{ action: "update_note", revision: 3, note_title: "두\n줄" }, /one line/],
+    [{ action: "append_note", revision: 3, note_text: "a".repeat(49_999) }, /Too long/],
+    [{ action: "append_note", revision: 3, note_text: "a", note_title: "b" }, /only note_text/],
+    [{ action: "update_note", revision: 3, note_book_id: id(77) }, /Reading book/],
+    [{ action: "log", revision: 3, note_text: "a" }, /Supply/],
+  ] as const) assert.match((await edit({ note_id, ...args })).error, reason);
+  assert.equal(records.get(noteKey(note_id))!.revision, 3);
+
+  records.set(noteKey(noteId(5)), { revision: 1, payload: { ...newNote(noteId(5), noteId(5), 1), version: 2 } });
+  records.set(noteKey(noteId(6)), { revision: 1, payload: removeNote(newNote(noteId(6), noteId(6), 1, { text: "지운 글" }), noteId(7), 5) });
+  assert.match((await edit({ action: "update_note", note_id: noteId(5), revision: 1, note_text: "a" })).error, /newer/);
+  assert.match((await edit({ action: "update_note", note_id: noteId(6), revision: 1, note_text: "a" })).error, /trash/);
+
+  // A full note is refused rather than dropping one of its other texts.
+  for (let n = 0, revision = 3; n < 7; n++, revision++) assert.equal((await edit({ action: "update_note", note_id, revision, note_text: "글 " + n })).error, "");
+  assert.equal(row().copies.length, 8);
+  assert.match((await edit({ action: "update_note", note_id, revision: 10, note_text: "마지막" })).error, /too many/);
+
+  const race = await backend({ personal: true, race: true });
+  assert.match((await race.call("edit_item", { area: "free_notes", ...added })).text, /changed/);
+});
+
+test("free notes: a book is linked by its ID, kept with its title and unlinked with a word", async () => {
+  const { call, records } = await backend({ personal: true });
+  const page = book(3);
+  records.set(readingKey(page), { revision: 1, payload: page });
+  const save = async (args: object) => {
+    const reply = await call("edit_item", { area: "free_notes", note_id: noteId(1), ...args });
+    assert.equal(reply.isError, false, reply.text);
+    return JSON.parse(reply.text);
+  };
+  assert.deepEqual((await save({ action: "add_note", revision: 0, note_text: "독후감", note_book_id: page.id })).book,
+    { id: page.id, title: page.edition.head.value.title });
+  const listed = async () => JSON.parse((await call("get_personal_record", { area: "free_notes", book_id: page.id })).text).total;
+  assert.equal(await listed(), 1);
+  assert.equal((await save({ action: "update_note", revision: 1, note_book_id: "none" })).book, null);
+  assert.equal(await listed(), 0);
 });

@@ -186,7 +186,7 @@ export function Button({ label, onPress, kind = 'primary', icon, leading, loadin
       ]}>
       {loading ? <ActivityIndicator size="small" color={palette.foreground} />
         : leading ?? (icon ? <Icon name={icon} size={18} color={palette.icon} /> : null)}
-      <Text style={[type.bodyStrong as TextStyle, { color: palette.foreground }]}>{label}</Text>
+      <Text style={[type.bodyStrong as TextStyle, { color: palette.foreground, textAlign: 'center' }]}>{label}</Text>
     </Pressable>
   );
 }

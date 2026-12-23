@@ -27,6 +27,7 @@ import {
 } from './optimistic';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from './overdue';
 import { type BatchLine, rejectedLine, type RejectedLine } from './quickBatch';
+import { withDescendants, withOpenDescendants } from './taskTree';
 
 const scheduleEngine = { occurrenceFloor, nextOccurrence };
 
@@ -436,20 +437,9 @@ const subscribeHidden = (listener: () => void) => {
   return () => { hiddenListeners.delete(listener); };
 };
 
-/** A task together with every task nested beneath it. */
-export function withDescendants(tasks: Task[], id: string): Set<string> {
-  const ids = new Set([id]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const task of tasks) {
-      if (task.parent_task_id && ids.has(task.parent_task_id) && !ids.has(task.id)) {
-        ids.add(task.id);
-        grew = true;
-      }
-    }
-  }
-  return ids;
-}
+/** `withOpenDescendants` on the lists as they are now. */
+export const openFamily = (id: string) =>
+  withOpenDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks), id);
 
 queryClient.setMutationDefaults(writes.deleteTask, {
   scope,

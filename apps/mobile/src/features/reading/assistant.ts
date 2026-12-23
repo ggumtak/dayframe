@@ -31,7 +31,7 @@ export type ReadingEdit = {
 } & (
   | { kind: 'set_reading_goal'; edit: ReadingPlanEdit; prorate: boolean }
   | { kind: 'add_reading_book'; edition: ReadingEdition }
-  | { kind: 'log_reading' | 'update_reading_book'; book: ReadingBookPage; edit: ReadingBookEdit }
+  | { kind: 'log_reading' | 'update_reading_book' | 'remove_reading_book'; book: ReadingBookPage; edit: ReadingBookEdit }
 );
 
 /** The one paper and the one e-book total the owner stated. Unclear ones are left out, so Ailey has to ask. */
@@ -66,6 +66,11 @@ export function readingAttachment(book: ReadingReplica, owner: string, date: str
       ebookTotalPages, ebookPage: ebookTotalPages && ebookMark(ebook, date, currentPage)?.page,
       inPlan: summary?.queue.includes(page.id), recent: page === view.recent };
   });
+  const finished = view.finished.slice(0, 10).map((page, i) => {
+    const target_id = 'finished-' + i, { title, author, finishedOn } = readingBook(page);
+    books.set(target_id, page);
+    return { target_id, title, author, finishedOn };
+  });
   const stated = statedTotals(request);
   const reading: ReadingTargets = { owner, view, books, explicitTotal: stated.paper, ebooks, explicitEbookTotal: stated.ebook };
   const month = date.slice(0, 7) + '-01';
@@ -80,6 +85,7 @@ export function readingAttachment(book: ReadingReplica, owner: string, date: str
     },
     scheduled: scheduled && { month: scheduled.month, target: scheduled.target?.head.value },
     activeListComplete: active.length <= items.length, moreBooks: items.length < active.length + paused.length, items,
+    finished, moreFinished: finished.length < view.finished.length,
   };
   return { area: c.reading, date, record, reading };
 }
@@ -89,7 +95,12 @@ const integer = (s: string, max: number) => /^[1-9]\d{0,5}$/.test(s) && Number(s
 export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<string, unknown>,
   reading: ReadingTargets, today: string): ReadingEdit | null {
   const { view, books } = reading;
-  if (view.day !== today || view.conflicts.length || !fields.size) return null;
+  if (view.day !== today || view.conflicts.length) return null;
+  if (kind === 'remove_reading_book') {
+    const book = books.get(id);
+    return book && !fields.size ? { kind, reading, book, edit: { shelf: 'removed' }, title: readingBook(book).title, detail: c.removeUndo } : null;
+  }
+  if (!fields.size) return null;
   const get = (key: string) => {
     const text = fields.get(key);
     return typeof text === 'string' && !/[\r\n\0]/.test(text) ? text.trim() : '';
@@ -150,6 +161,11 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
   const edit: ReadingBookEdit = {};
   const lines: string[] = [];
   let ebook: EbookEdit | undefined;
+  if (info.finishedOn) {
+    // A finished book is only reopened here, as with 완독 취소 in the app.
+    if (kind !== 'update_reading_book' || fields.size !== 1 || get('reading_shelf') !== 'active') return null;
+    return { kind, reading, book, edit: { finishedOn: null, shelf: 'active' }, title: info.title, detail: c.reopenDetail };
+  }
   if (kind === 'update_reading_book') {
     if (!only('reading_total', 'reading_ebook_total', 'reading_shelf')) return null;
     if (total) {
@@ -206,6 +222,12 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
     if (!edit.mark && !edit.finishedOn && !ebook) return null;
   }
   return { kind, reading, book, edit, title: info.title, ...(ebook && { ebook }), detail: lines.join(' · ') };
+}
+
+/** Books just removed, back as they were. Only the shelf carries a new stamp, so the return also wins on other devices. */
+export function returnBooks(writes: readonly ReadingWrite[], stamp: ReadingStamp): ReadingWrite[] {
+  return writes.flatMap(({ before, after }) => before?.kind === 'book' && after.kind === 'book' && after.shelf.head.value === 'removed'
+    ? [{ before: after, after: { ...before, shelf: { ...before.shelf, head: { ...stamp, value: before.shelf.head.value } } } }] : []);
 }
 
 // All selected changes must come from the same request. Duplicate targets
