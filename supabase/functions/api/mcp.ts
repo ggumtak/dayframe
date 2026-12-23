@@ -247,6 +247,12 @@ const text = (value: unknown, field: string, max = 1000): string => {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new ToolFailure(field + " must be text of 1–" + max + " characters");
   return value.trim();
 };
+/** What a task holds. A longer text is refused: cut, it would pass for saved whole. */
+const taskNotes = (value: unknown): string | null => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (value.length > 10000) throw new ToolFailure("notes holds up to 10000 characters. Nothing was saved.");
+  return value;
+};
 /** A habit's cadence cannot be changed later, so anything other than daily or weekly is refused rather than guessed. */
 const cadence = (value: unknown): "daily" | "weekly" => {
   if (value === undefined) return "daily";
@@ -976,6 +982,7 @@ export const tools: Tool[] = [
       }
       const [{ timezone, new_task_date }, hour] = await Promise.all([api.me(), api.dayStart()]);
       const parsed = parseTask({ text: text(args.text, "text"), timezone });
+      const notes = taskNotes(args.notes);
       parsed.tags.forEach(publicTag);
       const override = taskKind(args.kind);
       const parent = args.parent_task_id === undefined ? null : identifier(args.parent_task_id, "parent_task_id");
@@ -999,7 +1006,7 @@ export const tools: Tool[] = [
         ...(parsed.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
         ...(parsed.recurrence_local_time ? { recurrence_local_time: parsed.recurrence_local_time } : {}),
         ...(parsed.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
-        ...(typeof args.notes === "string" && args.notes.trim() ? { notes: args.notes.slice(0, 10000) } : {}),
+        ...(notes ? { notes } : {}),
         ...(parent ? { parent_task_id: parent } : project ? { project_id: project.id } : {}),
         ...(details.patch.section_id ? { section_id: details.patch.section_id } : {}),
       });
@@ -1043,7 +1050,7 @@ export const tools: Tool[] = [
       if (!taskKind(current.kind)) throw new ToolFailure("Task kind unavailable");
       const patch: Json = {};
       if (args.title !== undefined) patch.title = text(args.title, "title", 500);
-      if (typeof args.notes === "string") patch.notes = args.notes.trim() ? args.notes.slice(0, 10000) : null;
+      if (typeof args.notes === "string") patch.notes = taskNotes(args.notes);
       if (args.priority !== undefined) {
         if (![1, 2, 3, 4].includes(args.priority as number)) throw new ToolFailure("priority must be 1, 2, 3 or 4");
         patch.priority = args.priority;

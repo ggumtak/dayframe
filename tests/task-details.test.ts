@@ -151,3 +151,16 @@ test("a new task takes its section, length, reminder and start condition", async
   await b.refused("add_task", { text: "반복 대기", start_after: { task_id: id(55) } });
   assert.deepEqual([b.tables.tasks.length, b.tables.projects.length], [count, 2]);
 });
+
+test("notes that do not fit are refused, not saved cut", async () => {
+  const b = await parityBackend({ tables: { tasks: [{ id: "11111111-1111-4111-8111-111111111111", title: "보고서", kind: "focus", notes: "처음 글", project_id: null, section_id: null,
+    parent_task_id: null, priority: 4, position: 1024, due_at: null, all_day: false, completed_at: null, timezone: "Asia/Seoul", recurrence_rule: null }] } });
+  const task_id = "11111111-1111-4111-8111-111111111111", long = "가".repeat(10_000) + "끝";
+  assert.match(await b.refused("add_task", { text: "독후감 쓰기", notes: long }), /10000/);
+  assert.match(await b.refused("update_task", { task_id, notes: long, title: "새 이름" }), /10000/);
+  assert.deepEqual(b.tables.tasks.map(row => [row.title, row.notes]), [["보고서", "처음 글"]]);
+  await b.ok("update_task", { task_id, notes: long.slice(1) });
+  assert.equal(b.tables.tasks[0].notes, long.slice(1));
+  await b.ok("update_task", { task_id, notes: "" });
+  assert.equal(b.tables.tasks[0].notes, null);
+});
