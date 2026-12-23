@@ -17,6 +17,7 @@ import { importSteps, type StepBook } from '../habitSteps/state.ts';
 import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
+import { isEbookKey, readEbook } from '../reading/ebook.ts';
 import { isReadingKey, readReading } from '../reading/state.ts';
 import { cleanReminder } from '../reminders/lead.ts';
 import { isReminderTime } from '../reminders/plan.ts';
@@ -253,6 +254,11 @@ export function sanitizeDevice(device: Device): Device {
       kept[key] = JSON.stringify(readReading(key, JSON.parse(raw)));
       continue;
     }
+    if (isEbookKey(key)) {
+      // Only a note beside the bookmark. One this version can't read never blocks the file.
+      try { kept[key] = JSON.stringify(readEbook(key, JSON.parse(raw))); } catch { /* Skip it. */ }
+      continue;
+    }
     if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
@@ -387,7 +393,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       if (next !== prior) writes[key] = JSON.stringify(next);
       continue;
     }
-    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
+    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }

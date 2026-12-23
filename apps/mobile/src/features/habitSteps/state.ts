@@ -2,7 +2,7 @@ import {
   appendStep, catalogKey, checksKey, emptySteps, isStepKey, projectSteps, readSteps, stepIndex, unionSteps,
   type StepAction, type StepPage,
 } from '../../../../../packages/shared/habitSteps.ts';
-import { type Book, type Incoming, pageStore } from '../sync/pages.ts';
+import { type Book, type Incoming, isolatedPages, pageStore } from '../sync/pages.ts';
 
 export type StepBook = Book<StepPage>;
 export const stepPrefix = (owner: string) => 'local/habit-steps-v1/' + encodeURIComponent(owner) + '/';
@@ -54,33 +54,7 @@ export function receiveSteps(book: StepBook, rows: Incoming[], _sent?: unknown, 
   return next;
 }
 
-const pages = pageStore<StepPage>(stepPrefix, isStepKey, readSteps, receiveSteps);
-export const stepPages = {
-  ...pages,
-  // The fast path is a single batch. Isolate bad local pages on failure only.
-  // A remote copy must never overwrite an unreadable local pending edit.
-  async loadBook(owner: string, disk: Parameters<typeof pages.loadBook>[1], blocked = new Set<string>(),
-    inventory?: readonly string[], damaged = new Set<string>()): Promise<StepBook> {
-    const prefix = stepPrefix(owner);
-    const keys = (inventory ?? await disk.getAllKeys()).filter(k => k.startsWith(prefix));
-    async function read(keys: readonly string[]): Promise<StepBook> {
-      try { return await pages.loadBook(owner, disk, blocked, keys); }
-      catch (error) {
-        if (keys.length < 2) {
-          const key = keys[0]?.slice(prefix.length);
-          if (!key || !isStepKey(key)) throw error;
-          damaged.add(key);
-          blocked.add(key);
-          return new Map();
-        }
-        const mid = Math.floor(keys.length / 2);
-        const left = await read(keys.slice(0, mid));
-        return new Map([...left, ...await read(keys.slice(mid))]);
-      }
-    }
-    return read(keys);
-  },
-};
+export const stepPages = isolatedPages(pageStore<StepPage>(stepPrefix, isStepKey, readSteps, receiveSteps));
 
 export function exportSteps(book: StepBook) {
   const data: Record<string, string> = {};

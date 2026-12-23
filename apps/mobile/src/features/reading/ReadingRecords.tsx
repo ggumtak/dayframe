@@ -5,21 +5,28 @@ import { Button, Divider, Row, Txt } from '@/components/ui';
 import { uuid } from '@/lib/ids';
 
 import * as c from './copy';
+import { ebookTotal } from './ebook';
 import {
   editReadingBook, newReadingBook, readingBook, type ReadingBookPage, type ReadingEdition, readingKey, readingLog,
   type ReadingShelf, type ReadingStart, type ReadingView, type ReadingWrite,
 } from './model';
 import { type EditorProps, Notice, s } from './parts';
 import { readingChoices } from './review';
-import { newStamp, useReadingSave } from './useReading';
+import { ebookFor, newStamp, useReadingSave } from './useReading';
 
-export function BookActions({ owner, view, close, show, book }: EditorProps & { book: ReadingBookPage }) {
+export function BookActions({ owner, view, close, show, book, ebooks }: EditorProps & { book: ReadingBookPage }) {
   const { error, saving, save } = useReadingSave(owner, view.day, close);
   const [removing, remove] = useState(false);
   const info = readingBook(book);
   const update = (shelf: ReadingShelf) => save(() => [{
     before: book, after: editReadingBook(book, newStamp(view.day), { shelf }),
   }]);
+  // A new reading of the same edition keeps the e-reader's page count.
+  const reread = () => {
+    const id = uuid(), total = ebookTotal(ebookFor(owner, ebooks, book.id) ?? undefined);
+    void save(() => [{ after: newReadingBook(id, newStamp(view.day), Date.now(), book.edition.head.value) }], view.pages,
+      total === null ? undefined : [{ id, edit: { total } }]);
+  };
   return <>
     <View style={s.tight}>
       <Txt variant="heading">{info.title}</Txt>
@@ -37,9 +44,7 @@ export function BookActions({ owner, view, close, show, book }: EditorProps & { 
       {!info.finishedOn && <Row icon="bookmark" label={c.log} onPress={() => show({ kind: 'log', bookId: book.id })} />}
       <Row icon="edit-2" label={c.editBook} onPress={() => show({ kind: 'edit', bookId: book.id })} />
       {info.finishedOn ? <>
-        <Row icon="refresh-cw" label={c.reread} onPress={() => save(() => [{
-          after: newReadingBook(uuid(), newStamp(view.day), Date.now(), book.edition.head.value),
-        }], view.pages)} />
+        <Row icon="refresh-cw" label={c.reread} onPress={reread} />
         <Row icon="corner-up-left" label={c.unfinish} onPress={() => save(() => [{
           before: book, after: editReadingBook(book, newStamp(view.day), { finishedOn: null, shelf: 'active' }),
         }])} />
