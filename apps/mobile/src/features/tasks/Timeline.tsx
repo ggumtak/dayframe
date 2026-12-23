@@ -1482,7 +1482,14 @@ export function Timeline({
                   onComplete(target);
                 }} />
               <Row
-                icon="calendar" label="종일로 빼기"
+                icon="calendar" label="일정 변경"
+                onPress={() => {
+                  const target = pickedTask;
+                  setPickedTaskId(null);
+                  onSchedule(target);
+                }} />
+              <Row
+                icon="slash" label="종일로 빼기"
                 detail={pickedTask.recurrence_rule ? '반복 전체' : undefined}
                 onPress={movePickedToAllDay} />
               <Row
