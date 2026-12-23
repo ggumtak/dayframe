@@ -51,6 +51,17 @@ export function seriesPatches(task: ScheduleFields & Pick<Task, 'timezone'>, pat
 }
 
 /**
+ * An edit that may set schedule fields next to others (에일리's), and the way back: `revert` holds the old values of the
+ * other fields it sets. A repeat whose current occurrence is moved keeps its own day both ways.
+ */
+export function scheduleEdit(
+  before: ScheduleFields & Pick<Task, 'timezone'>, patch: TaskPatch, revert: TaskPatch,
+): { patches: TaskPatch[]; back: TaskPatch[] } {
+  const [schedule, ...then] = restoredSchedule(before);
+  return { patches: seriesPatches(before, patch), back: [{ ...revert, ...schedule } as TaskPatch, ...then] };
+}
+
+/**
  * The patch that takes a task from `current` back to `before`. A repeating task whose series was left alone (only this
  * occurrence moved, such as 오늘로 or a spread of 지난 일) moves that occurrence back with `preserve_recurrence`, so the
  * series keeps its anchor; anything else restores every schedule field, repeat included.

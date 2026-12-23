@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { nextOccurrence, occurrenceFloor, movedOccurrenceSlot } from '../../../../../supabase/functions/api/schedule.ts';
 import { applyOptimisticTaskPatch } from '../../data/optimistic.ts';
 import type { Task, TaskPatch } from '../../lib/shared.ts';
-import { postponeTarget, restoredSchedule, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo.ts';
+import { postponeTarget, restoredSchedule, scheduleEdit, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo.ts';
 
 const oneOff = {
   due_at: '2026-11-30T00:00:00Z', all_day: true, recurrence_rule: null, recurrence_mode: 'schedule' as const,
@@ -88,6 +88,29 @@ test('a new time for a whole series keeps its day when the current occurrence ha
   assert.equal(seriesPatches(moved, { ...time, recurrence_rule: 'FREQ=DAILY' }).length, 1);
   assert.equal(seriesPatches({ ...moved, occurrence_at: null }, time).length, 1);
   assert.equal(seriesPatches({ ...moved, recurrence_rule: null }, time).length, 1);
+});
+
+test("에일리's edit of a repeat whose occurrence is moved keeps the series on its own day, and so does its undo", () => {
+  // Every Monday at 10:00, this week's put off to Tuesday.
+  const moved = {
+    ...weekly, id: 't', title: '청소', timezone: 'Asia/Seoul', recurrence_rule: 'FREQ=WEEKLY', recurrence_anchor_at: '2026-11-02T01:00:00Z',
+    due_at: '2026-12-01T01:00:00Z', occurrence_at: '2026-11-30T01:00:00Z',
+  } as Task;
+  const apply = (task: Task, patch: TaskPatch) => applyOptimisticTaskPatch(task, patch, movedOccurrenceSlot);
+  const after = (task: Task) => nextOccurrence(task.recurrence_rule!, task.timezone, task.recurrence_anchor_at!,
+    occurrenceFloor(task, Temporal.Instant.from('2026-12-01T00:00:00Z')), task.all_day, task.recurrence_local_time);
+  assert.equal(after(moved), '2026-12-07T01:00:00Z');
+  const changes: [TaskPatch, string][] = [
+    [{ title: '대청소', due_at: '2026-12-01T05:00:00Z', all_day: false, recurrence_local_time: '14:00:00' }, '2026-12-07T05:00:00Z'],
+    [{ title: '대청소', recurrence_mode: 'completion' }, '2026-12-07T01:00:00Z'],
+  ];
+  for (const [patch, next] of changes) {
+    const { patches, back } = scheduleEdit(moved, patch, { title: '청소' });
+    const edited = patches.reduce(apply, moved);
+    assert.deepEqual([edited.title, after(edited)], ['대청소', next]);
+    const undone = back.reduce(apply, edited);
+    assert.deepEqual([undone.title, undone.due_at, undone.recurrence_mode, after(undone)], ['청소', moved.due_at, 'schedule', '2026-12-07T01:00:00Z']);
+  }
 });
 
 test('a task gone from the open list still gets a full patch', () => {
