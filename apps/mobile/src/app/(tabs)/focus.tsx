@@ -30,6 +30,8 @@ import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { taskPomos } from '@/features/tasks/taskPomo';
 import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 import { computeFocusClock, useFocusClock, useFocusStatus } from '@/features/focus/runtime';
+import { focusSetCount } from '@/features/focus/setCount';
+import { SET_COUNTS } from '@/features/focus/setCountModel';
 import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
@@ -401,6 +403,7 @@ export default function Focus() {
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
   const savedPrefs = useFocusPrefs();
+  const setCount = focusSetCount.useValue();
   const personalPrefs = usePersonalPrefs();
 
   const status = useFocusStatus();
@@ -408,7 +411,7 @@ export default function Focus() {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
     setTarget, setDurationOverride, targetMode, setTargetMode, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
-    endRest, plan, skipPlan, runningSet,
+    endRest, plan, skipPlan, runningSet, countedSets,
   } = status;
   const prefs = targetMode ? { ...savedPrefs, mode: targetMode } : savedPrefs;
   const pickMode = (mode: FocusMode) => {
@@ -671,9 +674,9 @@ export default function Focus() {
     relink(task);
   };
 
-  const rounds = plan ? plan.rounds : prefs.roundsBeforeLongBreak;
+  const rounds = plan ? plan.rounds : countedSets ? countedSets.total : prefs.roundsBeforeLongBreak;
   const shortBreakMinutes = plan ? plan.rest : prefs.shortBreakMinutes;
-  const completedInCycle = plan ? plan.done : onBreak && rest?.long
+  const completedInCycle = plan ? plan.done : countedSets ? countedSets.total - countedSets.left : onBreak && rest?.long
     ? rounds
     : pomodoroRoundsToday % rounds;
 
@@ -964,15 +967,17 @@ export default function Focus() {
     ? pomoPresets.some((preset) => isPomoPreset(preset, effectiveMinutes, prefs))
     : timerPresets.some((preset) => preset === effectiveMinutes);
 
+  // With no count chosen nothing ends after these sets: they are the ones up to the long break, so the line says that.
+  const toLongBreak = !plan && !countedSets && !onBreak ? `긴 휴식까지 ${rounds - completedInCycle}세트` : null;
   const roundDots = (
     <View
       accessible style={styles.roundRow}
-      accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${shortBreakMinutes}분`}>
+      accessibilityLabel={`${toLongBreak ?? `${rounds}세트 중 ${completedInCycle}세트 완료`}, 휴식 ${shortBreakMinutes}분`}>
       <SetDots done={completedInCycle} total={rounds} />
       <Txt variant="caption" tone="muted" tabular>
         {onBreak
           ? `${completedInCycle}/${rounds}`
-          : `${completedInCycle}/${rounds}세트 완료 · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
+          : `${toLongBreak ?? `${completedInCycle}/${rounds}세트 완료`} · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
       </Txt>
     </View>
   );
@@ -1169,6 +1174,14 @@ export default function Focus() {
                         );
                       })}
                       <Chip icon="sliders" label="직접" accessibilityLabel="직접 설정" onPress={() => setConfiguring(true)} />
+                    </ScrollView>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}
+                      accessibilityRole="radiogroup" accessibilityLabel="집중 세트 수">
+                      {[null, ...SET_COUNTS].map((count) => (
+                        <Chip
+                          key={count ?? 0} radio label={count ? `${count}세트` : '계속 반복'} selected={setCount === count}
+                          onPress={() => focusSetCount.set(count)} />
+                      ))}
                     </ScrollView>
                     {roundDots}
                   </View>

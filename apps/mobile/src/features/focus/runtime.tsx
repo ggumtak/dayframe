@@ -60,6 +60,8 @@ import { breakBannerSchedule } from './breakPopupModel';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch, type TargetMode, targetModeFor } from './focusLaunch';
 import { showBreakPopup } from './PomodoroBreakPopup';
 import { type FocusRestState, restStore } from './rest';
+import { focusSetCount } from './setCount';
+import { habitSetTotal, type OpenSets, openSetsOf, setsForStart } from './setCountModel';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
 
 export type { FocusTarget };
@@ -75,6 +77,10 @@ export interface StartForOptions {
   totalRounds?: number | null;
   autoStart?: boolean;
 }
+
+/** The place in a finite chain a break holds. A task's own plan counts its sets from the records instead. */
+const heldSets = (rest: FocusRestState | null) => (rest && !holdsPlan(rest)
+  ? openSetsOf(rest, logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString()) : null);
 
 type RestOutcome = 'resting' | 'restarted' | 'skipped' | 'none';
 
@@ -171,6 +177,8 @@ export interface FocusStatusValue {
   skipPlan: () => void;
   /** The set now running of a task's own 뽀모도로. */
   planSet: { current: number; total: number } | null;
+  /** The sets a plain start runs with a set count chosen on this phone, and of how many; null without one. */
+  countedSets: { left: number; total: number } | null;
   /** Which 뽀모도로 set is running: of its own number of sets, else of the round up to the long break. */
   runningSet: { current: number; total: number } | null;
   day: PlainDate;
@@ -482,6 +490,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [savedPrefs.mode]);
   const [durationOverride, setDurationOverrideState] = useState<number | null>(null);
   const [planSkipped, setPlanSkipped] = useState<string | null>(null);
+  const setCount = focusSetCount.useValue();
+  const [openSets, setOpenSets] = useState<OpenSets | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
   const [pendingTaskComplete, setPendingTaskComplete] = useState<PendingTaskComplete | null>(null);
   const [pickTargetPending, setPickTargetPending] = useState(false);
@@ -739,6 +749,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [linkedTaskId, byId]);
 
   const endRest = useCallback(() => {
+    setOpenSets(heldSets(restStore.get()));
     restStore.set(null);
     void cancelAlert('rest');
   }, []);
@@ -905,10 +916,15 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         };
       }
     }
+    const useMode = override?.mode ?? (asked && 'target' in asked ? savedPrefs : prefs).mode;
+    // The count chosen on this phone goes with the owner's plain starts. A round that follows a break, a run or a habit's
+    // own sets names its mode, and brings its own number.
+    const plain = override?.mode === undefined && !override?.sessionId && (override?.targetRounds ?? null) === null;
+    const rounds = (plain && useMode === 'pomodoro' && setsForStart(focusSetCount.get(), restStore.get(), openSets, todayKey)) || override;
     haptic.medium();
     endRest();
+    setOpenSets(null);
     setFocusSessionMod(EMPTY_SESSION_MOD);
-    const useMode = override?.mode ?? (asked && 'target' in asked ? savedPrefs : prefs).mode;
     const isStopwatch = useMode === 'stopwatch';
     if (isStopwatch) setDurationOverrideState(null);
     const useMinutes = isStopwatch
@@ -928,14 +944,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(useTarget?.kind === 'task' && override?.targetRounds && taskPomos.get()[useTarget.id] ? noLongBreak : {}),
     };
     const remainingRounds = useMode === 'pomodoro'
-      && typeof override?.targetRounds === 'number'
-      && Number.isFinite(override.targetRounds)
-      && override.targetRounds >= 1
-      ? Math.floor(override.targetRounds)
+      && typeof rounds?.targetRounds === 'number'
+      && Number.isFinite(rounds.targetRounds)
+      && rounds.targetRounds >= 1
+      ? Math.floor(rounds.targetRounds)
       : undefined;
     const totalRounds = remainingRounds !== undefined
-      ? (typeof override?.totalRounds === 'number' && Number.isFinite(override.totalRounds) && override.totalRounds >= remainingRounds
-        ? Math.floor(override.totalRounds)
+      ? (typeof rounds?.totalRounds === 'number' && Number.isFinite(rounds.totalRounds) && rounds.totalRounds >= remainingRounds
+        ? Math.floor(rounds.totalRounds)
         : remainingRounds)
       : undefined;
     pendingStartMetaRef.current = {
@@ -976,7 +992,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       });
     }
     return true;
-  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, plan, planSkipped, pomodoroRoundsToday, metaReady, prefs, restoring, savedPrefs, scheduleRunningAlert, target]);
+  }, [actions, durationOverride, endRest, openSets, personalPrefs.focusQuiet, plan, planSkipped, pomodoroRoundsToday, metaReady, prefs, restoring, savedPrefs, scheduleRunningAlert, target, todayKey]);
   // The owner's own starts. Breaks ending and rounds caught up later call `start`, which opens no app.
   const startByHand = useOpenAppOnStart(start, target, running);
 
@@ -1033,6 +1049,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           roundsBefore: roundsBefore + 1,
         }) ? 'restarted' : 'skipped';
       }
+      setOpenSets(heldSets({ endsAt, seconds: earned.seconds, long: earned.long, ...sets, ...(taskId ? { taskId } : {}) }));
       return 'skipped';
     }
     if (taskMissing) return 'skipped';
@@ -1062,7 +1079,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (effectiveTarget?.kind !== 'habit') return null;
     const habit = habits?.find((item) => item.id === effectiveTarget.id);
     const habitMeta = getHabitMetaMap()[effectiveTarget.id];
-    const totalSets = explicitTotalRounds ?? habitPlannedTotalSets(habitMeta?.pomodoro);
+    const totalSets = habitSetTotal(focusSetCount.get(), explicitTotalRounds, habitPlannedTotalSets(habitMeta?.pomodoro));
     if (!totalSets || totalSets <= 1) return null;
     const date = logicalToday(habit?.timezone ?? timeZone, personalPrefs.dayStartHour).toString();
     const updated = recordHabitSetDone({ date, habitId: effectiveTarget.id, totalSets });
@@ -1087,6 +1104,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     return isFinalFiniteRound || !(cycleRounds > 1) ? null
       : { current: (pomodoroRoundsToday % cycleRounds) + 1, total: cycleRounds };
   }, [inPomodoro, setsLeft, setsTotal, isFinalFiniteRound, cycleRounds, pomodoroRoundsToday]);
+
+  const countedSets = useMemo(() => {
+    const sets = setsForStart(setCount, rest, openSets, todayKey);
+    return sets && { left: sets.targetRounds, total: sets.totalRounds };
+  }, [setCount, rest, openSets, todayKey]);
 
   const finishedRestEndsAtRef = useRef<number | null>(null);
   const latestRef = useRef({
@@ -1318,6 +1340,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           finishedRestEndsAtRef.current = state.breakEndsAt;
           const finishedRest = state.rest;
           const wasLong = finishedRest?.long ?? false;
+          setOpenSets(heldSets(finishedRest));
           restStore.set(null);
           void cancelAlert('rest');
           haptic.medium();
@@ -1703,6 +1726,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     plan,
     skipPlan,
     planSet,
+    countedSets,
     runningSet,
     day,
     timeZone,
@@ -1727,7 +1751,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     endRest,
   }), [
     running, activeMod, isActive, isPaused, isRunningStopwatch, activeMode, rest, onBreak, target, activeTarget,
-    durationOverride, effectiveMinutes, plan, skipPlan, planSet, runningSet, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
+    durationOverride, effectiveMinutes, plan, skipPlan, planSet, countedSets, runningSet, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
     pickTargetPending, clearPickTargetPending, nameOf, setTarget, setDurationOverride, targetMode, setTargetMode, startByHand, startFor,
     togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop, completeFromPill, endRest,
   ]);
@@ -1817,6 +1841,7 @@ export function useFocusStatus(): FocusStatusValue {
       plan: null,
       skipPlan: noop,
       planSet: null,
+      countedSets: null,
       runningSet: null,
       day: logicalToday(deviceTimeZone()),
       timeZone: deviceTimeZone(),
