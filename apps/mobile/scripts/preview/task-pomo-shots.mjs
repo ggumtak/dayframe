@@ -32,11 +32,14 @@ const see = (page, text) => page.getByText(text).filter({ visible: true }).first
 const press = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
 const rest = ms => new Promise(done => setTimeout(done, ms));
 /** The page's clock, moved by hand: a whole plan in seconds, from the app's own timers. */
-const clock = check(async page => {
-  await page.clock.install({ time: Date.now() });
+const clockAt = time => check(async page => {
+  await page.clock.install({ time: time() });
   await page.reload();
   await rest(2500);
 });
+const clock = clockAt(() => Date.now());
+/** Twenty minutes before the day ends, whatever hour the owner's day starts at (0 in the fixtures). */
+const late = clockAt(() => Date.parse(date + 'T23:40:00+09:00'));
 const pass = async (page, minutes) => {
   await page.clock.fastForward(minutes * min + 1500);
   await rest(1500);
@@ -96,6 +99,28 @@ const flows = [
     await see(page, copy.set(1, 3));
     await rest(1000);
     assert.deepEqual(rounds(), [on]);
+  })] },
+  // A round over the end of the day: the sets go on counting, and three are three.
+  { ...base, name: 'pomo-day-boundary', path: '/focus', steps: [late, link, check(async page => {
+    await press(page, '집중 시작');
+    await rest(1200);
+    for (const n of [2, 3]) {
+      await pass(page, 25);
+      await pass(page, 5);
+      await see(page, copy.set(n, 3));
+    }
+    await pass(page, 25);
+    await pass(page, 40);
+    assert.deepEqual(rounds(), [set, set, set]);
+  })] },
+  // The run belongs to its day. Over midnight it lets go, and the task's own sets still finish by themselves.
+  { ...base, name: 'pomo-run-day-boundary', steps: [late, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await pass(page, 25);
+    assert.equal(await saved(page), null);
+    await pass(page, 5);
+    assert.deepEqual(rounds(), [set, on]);
   })] },
   { ...base, name: 'pomo-focus-skip', path: '/focus', steps: [link, tap(copy.skip), check(async page => {
     assert.equal(await page.getByText(copy.note).filter({ visible: true }).count(), 0);

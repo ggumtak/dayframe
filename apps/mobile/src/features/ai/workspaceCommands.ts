@@ -94,7 +94,7 @@ type Operation =
   | { kind: 'hide_tab' | 'show_tab'; tab: MovableTab }
   | { kind: 'reorder_tabs'; order: MovableTab[]; previous: MovableTab[] }
   | { kind: keyof typeof runLabels; key: string }
-  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null }
+  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null; plan?: TaskPomo }
   | { kind: 'pause_focus' | 'resume_focus' | 'finish_focus'; session: string }
   | { kind: 'delete_diary'; entry: DiaryEntry }
   | { kind: 'delete_insight'; entry: Insight }
@@ -246,7 +246,7 @@ export function parseWorkspaceOperation(
     if (task?.checkOnly || (id && (!!task === !!habit))) return null;
     if (task && !fields.size) {
       const launch = resolveTaskFocusLaunch(task, !!task.pomodoro);
-      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
+      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name, ...(task.pomodoro ? { plan: task.pomodoro } : {}),
         detail: task.pomodoro ? pomoCopy.plan(task.pomodoro) : launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
     }
     const mode = get('focus_mode') ?? 'timer';

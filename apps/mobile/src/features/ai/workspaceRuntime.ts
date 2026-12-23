@@ -9,9 +9,11 @@ import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
 import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
+import { taskPomos } from '@/features/tasks/taskPomo';
 import { setTabHidden } from '@/features/settings/tabBar';
 import { getTabBarConfig, setTabBarConfig } from '@/features/settings/tabBarStore';
 
+import { samePomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { guideRoute } from './appGuide';
 import type { WorkspaceOperation } from './workspaceCommands';
 
@@ -107,6 +109,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'start_focus':
       if (isRoutineRunActive() || habitModalOpen() || focus.running || focus.onBreak || (op.target && !(op.target.kind === 'task'
         ? current.tasks : current.habits).has(op.target.id))) return null;
+      // The task's own 뽀모도로 changed after the card was shown.
+      if (op.minutes === null && op.target?.kind === 'task' && !samePomo(op.plan, taskPomos.get()[op.target.id])) return null;
       return focus.start({ mode: op.mode, minutes: op.minutes, target: op.target }) ? { timer: true } : null;
     case 'pause_focus':
     case 'resume_focus':

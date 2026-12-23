@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { finishedRounds, parseTaskPomo, parseTaskPomos, type Round } from '../../../../../packages/shared/taskPomodoro.ts';
+import { finishedRounds, parseTaskPomo, parseTaskPomos, type Round, samePomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { defaultFocusPrefs, nextBreak, nextRoundId, parseFocusRestState } from '../focus/model.ts';
 import { mergeRecord, recordKeys, taskPomosKey } from '../sync/records.ts';
@@ -19,6 +19,7 @@ test('a plan needs whole numbers in range, and one bad entry does not hide the o
     { ...plan, rounds: 13 }, { ...plan, rest: 2.5 }, { ...plan, focus: '50' }]) assert.equal(parseTaskPomo(bad), undefined);
   assert.deepEqual(parseTaskPomos({ a: plan, b: { focus: 25 }, c: null }), { a: plan });
   assert.deepEqual(parseTaskPomos(['x']), {});
+  assert.ok(samePomo(plan, { ...plan }) && samePomo(undefined, undefined) && !samePomo(plan, undefined) && !samePomo(plan, { ...plan, rest: 5 }));
 });
 
 test('sets come from the records of the owner’s day, start over after a full pass and follow a deleted record', () => {

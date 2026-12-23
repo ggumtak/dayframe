@@ -410,6 +410,11 @@ test('a task without explicit timer params uses its launch settings after previe
   assert.deepEqual(op.target, { kind: 'task', id: 't' });
   assert.equal(op.mode, 'timer');
   assert.equal(op.minutes, 17);
+  // A task's own 뽀모도로 is what the card names, and it goes along so a plan changed meanwhile is refused.
+  const pomodoro = { focus: 50, rest: 10, rounds: 2 };
+  const planned = parse([make('start_focus', 't')], { ...workspace, tasks: [{ ...workspace.tasks[0], duration_minutes: 30, pomodoro }] }).actions[0]?.operation;
+  assert.ok(planned?.kind === 'start_focus');
+  assert.deepEqual([planned.mode, planned.minutes, planned.plan, planned.detail], [undefined, null, pomodoro, '50분 집중 · 10분 휴식 · 2세트']);
   assert.equal(parse([make('start_focus', 'h')]).actions.length, 0);
 });
 

@@ -18,6 +18,9 @@ export function parseTaskPomo(x: unknown): TaskPomo | undefined {
     ? { focus, rest, rounds } : undefined;
 }
 
+export const samePomo = (a?: TaskPomo, b?: TaskPomo) =>
+  a?.focus === b?.focus && a?.rest === b?.rest && a?.rounds === b?.rounds;
+
 export function parseTaskPomos(x: unknown): TaskPomos {
   const plans: TaskPomos = {};
   if (object(x)) for (const [id, value] of Object.entries(x)) {
