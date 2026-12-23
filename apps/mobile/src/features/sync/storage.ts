@@ -1,3 +1,6 @@
+import {
+  feedbackDomain, importedFeedback, parseFeedback, receiveFeedback, type SentFeedback,
+} from '../../../../../packages/shared/scheduleFeedback.ts';
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
@@ -52,13 +55,15 @@ interface Replica {
    * Kept on disk until a pull has delivered everything, so an edit made meanwhile cannot hide the damage.
    */
   unreadable: Set<string>;
+  /** Schedule feedback submitted without a reply yet, by record key. Kept on disk across a restart. */
+  sent: Map<string, SentFeedback>;
   /** Unreadable domains whose acknowledged revisions were dropped, so the next complete pull restores them. */
   requested: Set<string>;
 }
 
 const allowed = new Set(recordKeys);
-const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey]);
-const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey].filter(key => allowed.has(key)));
+const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain]);
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
@@ -66,12 +71,15 @@ const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + k
 const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
 // One copy per detection, never overwritten, so a later fault can't replace an earlier one.
 const quarantineKey = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/' + Date.now();
-// Older builds change mirror-owner without moving the resolution. Keep it in
-// its owner's shadow even while signed in, using the normal wire key in memory.
-const mirrorKeys = recordKeys.filter(key => key !== activeResolutionKey);
-const diskKey = (id: string, key: string) => key === activeResolutionKey ? shadow(id, key) : key;
+const sentKey = (id: string) => 'account-sync/sent/' + id;
+// Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
+// feedback in their owner's shadow even while signed in, using the normal wire key in memory.
+const ownerKeys = new Set([activeResolutionKey, feedbackDomain]);
+const mirrorKeys = recordKeys.filter(key => !ownerKeys.has(key));
+const diskKey = (id: string, key: string) => ownerKeys.has(key) ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
 const edits = new Set<() => void>();
+const editors = new Set<() => void>();
 let replica: Replica | undefined;
 let queued: Promise<unknown> = Promise.resolve();
 function ordered<T>(op: () => Promise<T>): Promise<T> {
@@ -90,6 +98,19 @@ export function onRecordEdit(fn: () => void) {
   edits.add(fn);
   return () => { edits.delete(fn); };
 }
+
+/** An editor with a debounced draft saves it when asked, before its account is detached or backed up. */
+export function onRecordFlush(fn: () => void) {
+  editors.add(fn);
+  return () => { editors.delete(fn); };
+}
+export function flushRecordEditors() {
+  for (const fn of editors) {
+    try { fn(); } catch { /* One editor cannot keep the others, or a sign-out, from finishing. */ }
+  }
+}
+/** The account whose records are open here, or undefined between accounts. */
+export const recordOwner = () => replica?.id;
 
 export function acceptRecordRestore(key: string, raw: string) { publish(key, raw); }
 
@@ -123,7 +144,7 @@ function markUnreadable(r: Replica, key: string, raw: string | null) {
 function write(key: string, raw: string | null) {
   const r = replica;
   // Account store resets run after detach and must leave offline choices intact.
-  if (key === activeResolutionKey && !r) return Promise.resolve();
+  if (ownerKeys.has(key) && !r) return Promise.resolve();
   if (r && allowed.has(key)) {
     const before = r.raw.get(key) ?? null;
     if (raw === before && !r.pendingDisk.has(key)) return Promise.resolve();
@@ -143,8 +164,11 @@ function write(key: string, raw: string | null) {
 // Only apply a previewed account record if no local edit or incoming sync has changed it.
 export async function restoreRecord(owner: string, key: string, expected: string | null, raw: string): Promise<void> {
   const r = replica;
-  if (!r || r.id !== owner || !allowed.has(key) || (r.raw.get(key) ?? null) !== expected) {
-    throw new Error('changed');
+  const unchanged = () => replica === r && r?.id === owner && allowed.has(key) && (r.raw.get(key) ?? null) === expected;
+  if (!r || !unchanged()) throw new Error('changed');
+  if (key === feedbackDomain) {
+    await markImported(r, raw);
+    if (!unchanged()) throw new Error('changed');
   }
   await write(key, raw);
   if (replica === r && r.raw.get(key) === raw) publish(key, raw);
@@ -152,7 +176,7 @@ export async function restoreRecord(owner: string, key: string, expected: string
 
 export const recordStorage = {
   getItem: (key: string) => ordered(async () => {
-    if (key === activeResolutionKey && !replica) return null;
+    if (ownerKeys.has(key) && !replica) return null;
     return recordDisk.getItem(replica ? diskKey(replica.id, key) : key);
   }),
   setItem: (key: string, raw: string) => write(key, raw),
@@ -522,6 +546,9 @@ export const { snapshot: skinSnapshot, access: accessSkin, retry: retrySkin, era
 
 // Back up an outgoing account's local-only changes before clearing the shared legacy keys.
 export async function detachRecords(previous: string | null) {
+  flushRecordEditors();
+  // A last try for a failed save, while the disk key and account still belong together.
+  if (replica?.pendingDisk.size) void savePending(replica).catch(() => {});
   const account = replica?.id;
   replica = undefined;
   if (account) for (const book of books) publish(book.prefixFor(account), null);
@@ -563,7 +590,10 @@ export async function bindRecords(id: string, previous: string | null) {
     let damaged = new Map<string, string>();
     const raw = new Map(await recordDisk.multiGet(recordKeys, false, damaged));
     const resolutionKey = diskKey(id, activeResolutionKey);
-    const [[, marker], [, selection], [, flagged]] = await recordDisk.multiGet([ownerKey, resolutionKey, unreadableKey(id)]);
+    const feedbackShadow = diskKey(id, feedbackDomain);
+    const lostFeedback = new Map<string, string>();
+    const [[, marker], [, selection], [, flagged], [, feedback]] = await recordDisk.multiGet(
+      [ownerKey, resolutionKey, unreadableKey(id), feedbackShadow], false, lostFeedback);
     const unreadable = new Set<string>();
     try {
       const listed: unknown = flagged === null ? [] : JSON.parse(flagged);
@@ -592,6 +622,10 @@ export async function bindRecords(id: string, previous: string | null) {
         }
       }
     }
+    // Whatever is under the unscoped key has no trustworthy owner either.
+    raw.set(feedbackDomain, feedback);
+    damaged.delete(feedbackDomain);
+    if (lostFeedback.has(feedbackShadow)) damaged.set(feedbackDomain, lostFeedback.get(feedbackShadow)!);
     // Keep what could not be read before the shadows are removed or a store saves over the row.
     for (const [key, text] of damaged) {
       if (!allowed.has(key)) continue;
@@ -601,7 +635,7 @@ export async function bindRecords(id: string, previous: string | null) {
     if (damaged.size) await saveUnreadable(id, unreadable);
     if (switching) {
       const restored: [string, string][] = [];
-      raw.forEach((v,k) => { if (v !== null) restored.push([k,v]); });
+      raw.forEach((v,k) => { if (v !== null && !ownerKeys.has(k)) restored.push([k,v]); });
       const absent = mirrorKeys.filter(k => raw.get(k) === null);
       if (absent.length) await recordDisk.multiRemove(absent);
       await recordDisk.multiSet([...restored,[ownerKey,id]]);
@@ -623,6 +657,7 @@ export async function bindRecords(id: string, previous: string | null) {
       pendingDisk: new Set(),
       fromDisk: new Set([...raw].filter(([key, value]) => value !== null && !unreadable.has(key)).map(([key]) => key)),
       unreadable,
+      sent: new Map(),
       requested: new Set(),
     };
     raw.forEach((value, key) => publish(key, value));
@@ -657,6 +692,8 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
         }
       }
     }
+    await loadSent(r);
+    if (replica !== r) return;
     // Reuse the first exchange's inventory for unopened account stores.
     r.initialKeys = allKeys;
     r.baseLoaded = true;
@@ -748,6 +785,72 @@ async function settleUnreadable(r: Replica): Promise<boolean> {
   return true;
 }
 
+// A lost reply leaves two possible server versions. Without the submitted text, her next edit on this device
+// would look like a second device's and come back as a copy. The memo-like merge is in receiveFeedback.
+async function loadSent(r: Replica) {
+  const raw = await ordered(() => recordDisk.getItem(sentKey(r.id)));
+  try {
+    for (const [key, item] of Object.entries(JSON.parse(raw ?? '{}') as Record<string, SentFeedback>)) {
+      const value = parseFeedback(key.slice(feedbackDomain.length + 1), item?.value);
+      if (domainOf(key) === feedbackDomain && value && Number.isSafeInteger(item.revision)) r.sent.set(key, { revision: item.revision, value });
+    }
+  } catch { /* Only the hint is lost. The merge then keeps both texts. */ }
+}
+const packSent = (r: Replica, sent: ReadonlyMap<string, SentFeedback>): [string, string] =>
+  [sentKey(r.id), JSON.stringify(Object.fromEntries(sent))];
+const rememberSent = (r: Replica, added: ReadonlyMap<string, SentFeedback>) => ordered(async () => {
+  const sent = new Map([...r.sent, ...added]);
+  await recordDisk.multiSet([packSent(r, sent)]);
+  r.sent = sent;
+});
+/** Runs inside the disk queue, in the same batch as the rows that settled these submissions. */
+async function commitSettled(r: Replica, settled: ReadonlySet<string>, pairs: [string, string][]) {
+  const left = new Map([...r.sent].filter(([key]) => !settled.has(key)));
+  if (left.size !== r.sent.size) pairs.push(packSent(r, left));
+  if (pairs.length) await recordDisk.multiSet(pairs);
+  r.sent = left;
+}
+
+function mergeUnsettled(key: string, base: Json, local: Json, row: Row, sent?: SentFeedback): Json | undefined {
+  if (!sent || domainOf(key) !== feedbackDomain) return;
+  const date = key.slice(feedbackDomain.length + 1);
+  const here = parseFeedback(date, local), value = parseFeedback(date, row.payload);
+  return here && value ? receiveFeedback(here, { revision: row.revision, value }, parseFeedback(date, base), sent) : undefined;
+}
+
+// A backup can be opened before the server's row for a day has been downloaded. That row stays the main text.
+async function markImported(r: Replica, raw: string) {
+  await ensureBaseLoaded(r);
+  const before = unpack(feedbackDomain, r.raw.get(feedbackDomain) ?? null);
+  const added = new Map<string, SentFeedback>();
+  for (const [key, value] of Object.entries(unpack(feedbackDomain, raw))) {
+    const entry = parseFeedback(key.slice(feedbackDomain.length + 1), value);
+    if (entry && !before[key] && !r.base.has(key)) added.set(key, { revision: importedFeedback, value: entry });
+  }
+  if (added.size) await rememberSent(r, added);
+}
+
+function savePending(r: Replica) {
+  const pending = [...r.pendingDisk].map(key => [key,r.raw.get(key) ?? null] as const);
+  return ordered(async () => {
+    for (const [key,raw] of pending) {
+      if (r.raw.get(key) !== raw) continue;
+      if (raw === null) await recordDisk.removeItem(diskKey(r.id, key));
+      else await recordDisk.setItem(diskKey(r.id, key),raw);
+      if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
+    }
+  });
+}
+
+/** Puts what is still being typed, and anything a failed write left only in memory, on disk. Rejects if it can't. */
+export async function saveRecordEdits(owner: string) {
+  const r = replica;
+  if (r?.id !== owner) return;
+  flushRecordEditors();
+  await queued;
+  if (r.pendingDisk.size) await savePending(r);
+}
+
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;
 
 let exchangeQueue: Promise<unknown> = Promise.resolve();
@@ -765,17 +868,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   if (!r || r.id !== id) throw new Error('Account storage is not ready');
   await queued;
   // Retry a local I/O failure before acknowledging that version to the server.
-  if (r.pendingDisk.size) {
-    const pending = [...r.pendingDisk].map(key => [key,r.raw.get(key) ?? null] as const);
-    await ordered(async () => {
-      for (const [key,raw] of pending) {
-        if (r.raw.get(key) !== raw) continue;
-        if (raw === null) await recordDisk.removeItem(diskKey(id, key));
-        else await recordDisk.setItem(diskKey(id, key),raw);
-        if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
-      }
-    });
-  }
+  if (r.pendingDisk.size) await savePending(r);
   if (r !== replica) return false;
   await ensureBaseLoaded(r);
   if (r !== replica) return false;
@@ -832,11 +925,36 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     r.dirtyDomains.clear();
     r.dirtyRecords.clear();
   }
-  const hasMoreLocalChanges = remainingDirty.length > 0;
+  // Never send a newer text while an older submission is unresolved: either could be the server's. Ask first.
+  const asked: string[] = [];
   const restoreDirty = () => {
     for (const c of changes) if (c.key !== bucketRecord && !privateKey(c.key)) r.dirtyRecords.add(c.key);
-    for (const key of remainingDirty) r.dirtyRecords.add(key);
+    for (const key of [...remainingDirty, ...asked]) r.dirtyRecords.add(key);
   };
+  const unsettled = new Map(r.sent);
+  const feedback = changes.filter(change => domainOf(change.key) === feedbackDomain);
+  if (feedback.length) {
+    const sending = new Map<string, SentFeedback>();
+    for (const change of feedback) {
+      const earlier = r.sent.get(change.key);
+      if (!earlier) {
+        const value = parseFeedback(change.key.slice(feedbackDomain.length + 1), change.value);
+        if (value) sending.set(change.key, { revision: change.revision, value });
+      } else if (!same(earlier.value, change.value)) {
+        asked.push(change.key);
+        changes.splice(changes.indexOf(change), 1);
+      }
+    }
+    try {
+      if (sending.size) await rememberSent(r, sending);
+    } catch (error) {
+      // As with any other failed local save, nothing is sent until the disk works again.
+      restoreDirty();
+      throw error;
+    }
+    if (replica !== r) return false;
+  }
+  const hasMoreLocalChanges = remainingDirty.length > 0;
 
   let rows: Row[];
   try {
@@ -848,14 +966,17 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     throw error;
   }
   if (replica !== r) return false;
+  // A short page without the asked row means the server never took that submission.
+  const settledSent = new Set(rows.length < PAGE_LIMIT ? asked : []);
   if (!rows.length) {
     restoreDirty();
+    if (asked.length) await ordered(() => commitSettled(r, settledSent, []));
     const settled = await settleUnreadable(r);
     if (bucketError) throw bucketError;
-    return settled;
+    return settled || asked.length > 0;
   }
 
-  for (const key of remainingDirty) r.dirtyRecords.add(key);
+  for (const key of [...remainingDirty, ...asked]) r.dirtyRecords.add(key);
   const hadConcurrentEdit = r.changed.size > 0 || r.dirtyDomains.size > 0;
   refreshRecords(r);
   const nextRecords = { ...r.records };
@@ -874,7 +995,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     // An unreadable domain has no trustworthy base. Merge as with an unknown device: absence takes the server's copy.
     const base = r.unreadable.has(domain) ? null
       : submitted && same(submitted.value,row.payload) ? row.payload : (r.base.get(key)?.payload ?? null);
-    const merged = mergeRecord(key, base, current, row.payload);
+    const merged = mergeUnsettled(key, base, current, row, unsettled.get(key)) ?? mergeRecord(key, base, current, row.payload);
+    settledSent.add(key);
     if (key === mistakeMemoKey && typeof current === 'string' && current && current !== merged) {
       // Keep the old client's row a string; save the displaced text in the same disk batch.
       const copies = memoCopies(nextRecords[legacyMemoCopiesKey], [current]);
@@ -918,7 +1040,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       basePrefix(id) + row.record_key,
       JSON.stringify(needsAppliedMarker(row.record_key) ? { ...row, applied: true } : row),
     ]);
-    if (pairs.length) await recordDisk.multiSet(pairs);
+    await commitSettled(r, settledSent, pairs);
     for (const book of books) await book.receive(r, rows);
     if (replica === r && r.bucket && incomingBucket) {
       try {

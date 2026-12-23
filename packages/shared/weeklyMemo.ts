@@ -18,10 +18,14 @@ function memo(content: string, copies: string[]): WeeklyMemo {
   return otherTexts.length ? { content, otherTexts } : { content };
 }
 
-export function parseWeeklyMemo(week: string, value: unknown): WeeklyMemo | null {
+export function parseMemo(value: unknown): WeeklyMemo | null {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('content' in value)
-    || typeof value.content !== 'string' || parseRecordDate(week)?.getUTCDay() !== 6) return null;
+    || typeof value.content !== 'string') return null;
   return memo(value.content, memoCopies('otherTexts' in value ? value.otherTexts : []));
+}
+
+export function parseWeeklyMemo(week: string, value: unknown): WeeklyMemo | null {
+  return parseRecordDate(week)?.getUTCDay() === 6 ? parseMemo(value) : null;
 }
 
 export function parseWeeklyMemos(raw: string): WeeklyMemos {
