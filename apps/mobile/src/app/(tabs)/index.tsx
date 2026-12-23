@@ -860,7 +860,9 @@ export default function Today() {
             : '할 일 없음';
 
   // Only while the whole day fits a phone screen: in a longer list the new row may land below it.
-  const listDefaults = { ...slotDefaults, shownDay: timeTab === 'all' && !grouped && remaining < 6 ? dayIso : undefined };
+  const listDefaults = {
+    ...slotDefaults, shownDay: timeTab === 'all' && !grouped && !overdueOpen && todayEntries.length <= 6 ? dayIso : undefined,
+  };
   // The visible view's add button, also pressed by Ctrl+N.
   const addTask = mainView === 'list' ? selecting ? undefined : () => quickAdd.open(listDefaults)
     : mainView === 'matrix' && quickAdd.fabHidden ? undefined : () => quickAdd.open();
