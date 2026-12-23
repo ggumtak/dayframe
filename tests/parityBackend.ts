@@ -52,6 +52,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
       tables.tasks.push(...structuredClone(rows));
       return Response.json(rows);
     }
+    if (path === "/rest/v1/rpc/habit_stats") return Response.json([{ current_period_count: 0, current_streak: 0, longest_streak: 0 }]);
     if (path === "/rest/v1/users") {
       if (method === "PATCH") Object.assign(profile, body);
       return Response.json([profile]);

@@ -1,21 +1,18 @@
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
-export interface BreakIdea { id: string; text: string }
+import { type BreakIdea, MAX_BREAK_IDEA_CHARS, parseBreakIdeas } from '../../../../../packages/shared/breakIdeas.ts';
+
+export type { BreakIdea };
 
 /** Things to do on a break (stretch, water, a short walk). Synced with the account. */
 export const breakIdeas = createLocalStore<BreakIdea[]>({
   key: 'dayframe-break-ideas-v1', initial: [], accountScoped: true,
-  parse: raw => {
-    const value: unknown = JSON.parse(raw);
-    if (!Array.isArray(value)) return [];
-    return value.filter((item): item is BreakIdea => !!item && typeof item === 'object'
-      && typeof (item as BreakIdea).id === 'string' && typeof (item as BreakIdea).text === 'string');
-  },
+  parse: raw => parseBreakIdeas(JSON.parse(raw)),
 });
 
 export function addBreakIdea(text: string): void {
-  const body = text.trim().slice(0, 120);
+  const body = text.trim().slice(0, MAX_BREAK_IDEA_CHARS);
   if (body) breakIdeas.set((list) => [...list, { id: uuid(), text: body }]);
 }
 
