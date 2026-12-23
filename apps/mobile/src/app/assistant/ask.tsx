@@ -2,7 +2,7 @@ import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/as
 import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
+import { copySources, kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
 import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
 import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
 import { stepCopy } from '@/features/habitSteps/copy';
@@ -2784,7 +2784,7 @@ export default function AskAssistant() {
         } else if (action.kind === 'promote_subtask' && action.taskId) {
           const existing = liveTaskById.get(action.taskId);
           if (!existing || !existing.parent_task_id || deletedInBatch.has(existing.id)) continue;
-          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
+          const openSnapshot = copySources() ?? [];
           const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);

@@ -8,6 +8,7 @@ import { showToast } from '@/lib/toast';
 import { api } from '@/lib/api';
 import type { Tag, Task, TaskTag } from '@/lib/shared';
 
+import { openTree } from './subtaskPromotion';
 import { completedRows, pendingKind, projectKinds, readKinds, sourceIds } from './taskKind';
 
 export const TaskKinds = createContext(projectKinds(undefined, undefined, []));
@@ -48,11 +49,19 @@ export function refreshKinds() {
   } });
 }
 
+/** The open tasks to copy from (see openTree). Null when that cannot be told yet. */
+export const copySources = () => openTree(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks));
+
 /** Snapshot the exact copy sources before any changes, including descendants. */
 export function kindReader(roots: readonly Pick<Task, 'id'>[], children?: 'open' | ((id: string) => readonly Task[])) {
   const byParent = new Map<string, Task[]>();
   if (children === 'open') {
-    for (const task of queryClient.getQueryData<Task[]>(keys.tasks) ?? []) {
+    const open = copySources();
+    if (!open) {
+      refreshKinds();
+      return null;
+    }
+    for (const task of open) {
       if (!task.parent_task_id) continue;
       const list = byParent.get(task.parent_task_id) ?? [];
       list.push(task);
