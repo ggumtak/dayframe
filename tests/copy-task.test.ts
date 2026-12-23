@@ -17,7 +17,8 @@ const tables = (): Tables => ({
   tags: [{ id: id(21), name: "외출" }],
   task_tags: [{ id: "a", task_id: id(1), tag_id: id(21) }, { id: "b", task_id: id(2), tag_id: id(21) }, { id: "c", task_id: id(6), tag_id: id(21) }],
 });
-const apps = "dayframe-task-apps-v1", reminders = "dayframe-reminder-overrides", links = "dayframe-task-links-v1";
+const apps = "dayframe-task-apps-v1", reminders = "dayframe-reminder-overrides", links = "dayframe-task-links-v1",
+  pomodoros = "dayframe-task-pomodoro-v1";
 
 test("a copy brings the checklist unchecked and undated, and leaves the original alone", async () => {
   const b = await parityBackend({ personal: false, tables: tables() });
@@ -25,6 +26,8 @@ test("a copy brings the checklist unchecked and undated, and leaves the original
   b.records.set(apps, { revision: 1, payload: { [id(1)]: app, [id(6)]: app } });
   b.records.set(reminders, { revision: 1, payload: { tasks: { [id(1)]: 5 }, habits: {} } });
   const before = structuredClone(b.tables.tasks);
+  const plan = { focus: 50, rest: 10, rounds: 2 };
+  b.records.set(pomodoros, { revision: 1, payload: { [id(1)]: plan, [id(6)]: plan } });
   const { added, warning } = await b.ok("add_task", { copy_of: id(1) });
   assert.equal(warning, undefined);
   assert.equal(added.subtasks, 2);
@@ -36,6 +39,7 @@ test("a copy brings the checklist unchecked and undated, and leaves the original
     [["할 일 2", "check", added.id, 1024, undefined, undefined], ["할 일 3", "focus", added.id, 2048, undefined, undefined]]);
   assert.deepEqual(b.tables.task_tags.slice(3).map(row => [row.task_id, row.tag_id]), [[added.id, id(21)]]);
   assert.deepEqual(b.records.get(apps)!.payload, { [id(1)]: app, [id(6)]: app, [added.id]: app });
+  assert.deepEqual(b.records.get(pomodoros)!.payload, { [id(1)]: plan, [id(6)]: plan, [added.id]: plan });
   assert.equal(b.records.get(reminders)!.revision, 1);
 });
 
