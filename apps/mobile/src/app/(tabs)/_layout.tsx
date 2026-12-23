@@ -285,7 +285,8 @@ export default function TabsLayout() {
   // Loads the profile once per session, which also sets a new account's time zone.
   useProfile();
   return (
-    <Tabs backBehavior="history" screenOptions={TABS_SCREEN_OPTIONS} tabBar={renderTabBar}>
+    // Back never walks through visited tabs: with nothing open it asks before closing the app (lib/backExit.ts).
+    <Tabs backBehavior="none" screenOptions={TABS_SCREEN_OPTIONS} tabBar={renderTabBar}>
       <Tabs.Screen name="index" options={{ title: TAB_LABELS.index }} />
       <Tabs.Screen name="inbox" options={{ title: TAB_LABELS.inbox }} />
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />

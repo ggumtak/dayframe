@@ -251,6 +251,12 @@ export function triggerActiveToastAction(): boolean {
   return true;
 }
 
+/** Ends an undo now, on screen or set aside, so a delete it still holds back is sent. An error stays. */
+export function endUndo(): void {
+  dropHeldUndo();
+  if (hasAction(snapshot.toast)) close(true, true);
+}
+
 /** Hides the current toast now, running its `onDismiss`. */
 export function dismissToast(): void {
   close(true, true);
