@@ -111,6 +111,22 @@ export function toggleEvening(
   };
 }
 
+/**
+ * Undo of a change to one of the day's lists: `ids` are listed again exactly when `before` had them, each in its old
+ * place. It touches nothing else, so a change made since stays, and a day that has passed is left alone.
+ */
+export function restoreDailyMarks(
+  state: DailyFocusState, date: string, list: 'mitIds' | 'eveningIds', ids: readonly string[], before: readonly string[],
+): DailyFocusState {
+  if (state.date !== date) return state;
+  const kept = state[list].filter((id) => !ids.includes(id) || before.includes(id));
+  const back = before.filter((id) => ids.includes(id) && !kept.includes(id));
+  const room = list === 'mitIds' ? Math.max(0, MAX_MIT_COUNT - kept.length) : back.length;
+  const listed = new Set([...kept, ...back.slice(0, room)]);
+  const next = back.length ? [...new Set([...before, ...kept])].filter((id) => listed.has(id)) : kept;
+  return next.join('\n') === state[list].join('\n') ? state : { ...state, [list]: next };
+}
+
 /** Removes task IDs that are no longer valid (e.g. completed or deleted), and auto-resets stale dates. */
 export function pruneMitState(
   state: DailyFocusState,
