@@ -265,12 +265,13 @@ const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: {
   const { colors } = useTheme();
   const { data: logs, isError, isPaused } = useHabitLogs(habit.id);
   const habitActions = useHabitActions();
+  const { startOfWeek } = usePersonalPrefs();
   const date = logicalToday(habit.timezone, dayStartHour).toString();
   const resolvedLogs = logs ?? [];
   const byDate = logsByDate(resolvedLogs);
   const todayLog = byDate.get(date);
   const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
-  const progress = periodProgress(habit, resolvedLogs, date);
+  const progress = periodProgress(habit, resolvedLogs, date, startOfWeek);
   const done = dayMet(habit, todayLog);
   const weekly = habit.cadence === 'weekly';
   const weeklyGoalMet = weekly && progress >= habit.target_count;
