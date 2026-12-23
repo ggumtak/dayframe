@@ -218,6 +218,14 @@ export function SortableHandle({ children }: { children: ReactNode }) {
   );
 }
 
+const SortableHoldContext = createContext<(blocked: boolean) => void>(() => {});
+
+/**
+ * For a control with a long press of its own inside a row: `true` on press-in, `false` on press-out. A finger resting on
+ * it then never picks the row up; the rest of the row still does.
+ */
+export const useHoldBlock = () => useContext(SortableHoldContext);
+
 const noSubscribe = () => () => {};
 const notDragging = () => false;
 
@@ -304,6 +312,8 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
   /** The pending pick-up of a hold, and where its finger went down (window coordinates). */
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const downAt = useRef({ x: 0, y: 0 });
+  const holdBlocked = useRef(false);
+  const blockHold = useCallback((blocked: boolean) => { holdBlocked.current = blocked; }, []);
   const clearHold = useCallback(() => {
     if (holdTimer.current !== null) clearTimeout(holdTimer.current);
     holdTimer.current = null;
@@ -402,6 +412,7 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
           const due = performance.now() + HOLD_DELAY_MS;
           const activate = () => {
             holdTimer.current = null;
+            if (holdBlocked.current) return;
             trace?.(`${kind} activate row=${index} t=${Date.now()}`);
             manager.activate();
           };
@@ -669,7 +680,9 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
       {draggable ? (
         <SortableHandleContext.Provider value={handlePan}>
           <GestureDetector gesture={pan}>
-            <View collapsable={false}>{children}</View>
+            <View collapsable={false}>
+              <SortableHoldContext.Provider value={blockHold}>{children}</SortableHoldContext.Provider>
+            </View>
           </GestureDetector>
         </SortableHandleContext.Provider>
       ) : (
