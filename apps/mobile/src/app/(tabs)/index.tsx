@@ -82,6 +82,7 @@ import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { listCue } from '@/features/today/listCue';
 import { TodayTimeTabs } from '@/features/today/TodayTimeTabs';
 import { UpdateBanner } from '@/features/update/UpdateBanner';
+import { UnclaimedAdds } from '@/features/widget/UnclaimedAdds';
 import { taskDayDots } from '@/lib/calendarDots';
 import { useHabitDates, useLogicalTodayKey, useMinute } from '@/lib/clock';
 import { deviceTimeZone, formatTime, logicalDayStart, Temporal } from '@/lib/dates';
@@ -964,6 +965,7 @@ export default function Today() {
             <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
           ) : null}
           <HabitHistoryRetry details={habitDetails} />
+          <UnclaimedAdds />
           <UpdateBanner />
         </>
       )} />

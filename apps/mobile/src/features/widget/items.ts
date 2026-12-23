@@ -506,14 +506,18 @@ export function calendarDateRows(
  * Sends a widget quick add typed just now. The text is saved first, because Android can end the headless task
  * before a stalled request times out, and it stays saved until the server has it (tags included) or refuses it outright.
  * Every try uses the same task id, so a retry after a lost reply meets a 409 instead of adding a second task.
+ * When the text cannot be saved it is still sent, and `send` learns that this is the only try. An acknowledged add whose
+ * removal fails is settled by the next retry.
  */
 export async function sendSavedFirst<T extends { id: string }>(
   item: T,
   change: (edit: (items: T[]) => T[]) => Promise<void>,
-  send: () => Promise<CaptureOutcome>,
+  send: (saved: boolean) => Promise<CaptureOutcome>,
 ): Promise<CaptureOutcome> {
-  await change((items) => [...items.filter((other) => other.id !== item.id), item]);
-  const outcome = await send();
-  if (outcome === 'done' || outcome === 'dropped') await change((items) => items.filter((other) => other.id !== item.id));
+  const saved = await change((items) => [...items.filter((other) => other.id !== item.id), item]).then(() => true, () => false);
+  const outcome = await send(saved);
+  if (outcome === 'done' || outcome === 'dropped') {
+    await change((items) => items.filter((other) => other.id !== item.id)).catch(() => {});
+  }
   return outcome;
 }

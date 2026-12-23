@@ -1,4 +1,4 @@
-import { captureTask, checkpointCapture, drainCaptures, repairCheck, repairNotice } from './capture';
+import { type CaptureOutcome, captureTask, checkpointCapture, drainCaptures, repairCheck, repairNotice } from './capture';
 import { MutationAbortedError } from '@/lib/apiErrors';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
@@ -687,7 +687,7 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
     priority: Number.isFinite(rawPriority) ? rawPriority : null,
     at: new Date().toISOString(),
   };
-  await sendSavedFirst(item, edit => changePendingAdds(edit, true), () => addQuickTask(item, prefs, true));
+  await sendSavedFirst(item, edit => changePendingAdds(edit, true), saved => addQuickTask(item, prefs, true, saved));
 }
 
 let retryingAdds: Promise<void> | null = null;
@@ -709,9 +709,10 @@ export function retryPendingQuickAdds(): Promise<void> {
 
 /**
  * Creates one quick-add task. A first try (`fresh`) shows the task in the widget at once and takes it back if
- * the server does not accept it; 'retry' means it should be kept and sent again later.
+ * the server does not accept it; 'retry' means it should be kept and sent again later. An add that could not be `saved`
+ * has no later try, so its failure is shown as one.
  */
-async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean): Promise<'done' | 'retry' | 'tags' | 'dropped'> {
+async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean, saved = true): Promise<CaptureOutcome> {
   const { id, text: rawText, defaultDate } = item;
   const { owner } = item;
   if (!owner || owner !== await account()) return 'dropped';
@@ -786,7 +787,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
       ...(parsed?.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
     }, parsed?.project ?? null, parsed?.tags ?? [], accountApi(owner), () => recordStorage.getItem('dayframe-project-meta-v1'),
     async () => !!owner && owner === await account(),
-    () => changePendingAdds(items => checkpointCapture(items, item), true),
+    async () => { if (saved) await changePendingAdds(items => checkpointCapture(items, item), true); },
     async repair => {
       await updateOwned(current => ({ ...current, repairs: [...(current.repairs ?? []).filter(r => r.id !== id), { ...repair, owner }] }));
     });
@@ -803,7 +804,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     if (fresh) {
       await updateOwned((current) => ({
         ...current,
-        notice: again ? '연결되면 추가합니다' : '추가하지 못했습니다',
+        notice: again && saved ? '연결되면 추가합니다' : '추가하지 못했습니다',
         tasks: current.tasks.filter((task) => task.id !== id),
         calendar: optimistic ? adjustCalendar(current.calendar, optimistic, null) : current.calendar,
       }));
