@@ -160,7 +160,7 @@ shots.push({ ...shots[0], name: 'batch1-complete', steps: [
     assert.ok(draft.blocks[0][0].name.startsWith(first));
     assert.ok(draft.source.blocks[0][0][0].startsWith(choice));
   }, noSettle: true },
-  tap('마치기'), tap('기본 운동을 저장했어요., 닫기'),
+  tap('마치기'),
   { rejectText: '돌아가서 채우기', noSettle: true }, tap('기록만 저장'),
   tap('기록'), tap(plan.name + ' 기록 열기'), { expectText: first },
 ] });

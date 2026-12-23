@@ -92,7 +92,7 @@ const screens = [
   ['return', '/habits', roundTrip],
   ['legacy', '/skin', [...simple, bottomTab('집중'), bottomTab('습관'), { rejectText: '별사탕 폼' }]],
   ['readonly', '/habits?section=skin', [{ measure: page => page.getByRole('tab', { name: /^[월화수목금토일]요일$/ }).first().click({ timeout: 4000 }) },
-    { expectText: '읽기 전용' }, { measure: async page => {
+    { measure: async page => {
       if (await page.getByRole('checkbox').count()) throw Error('Another weekday was checkable');
     } }]],
   ['habits', '/habits', [{ expectText: '피부' }, { rejectText: '별사탕 폼' }]],
@@ -100,7 +100,7 @@ const screens = [
   ['empty', '/habits?section=skin', [{ expectText: '직접 작성' }]],
   ['protected', '/habits?section=skin', [{ expectText: '다시 시도' }, text('다시 시도'), { rejectText: '직접 작성' }]],
   ['details', '/skin', [...simple, text('자세히'), { expectText: '보라색 병부터' }]],
-  ['exercise', '/habits?section=skin', [tap('오늘 운동'), tap('운동 전 1. 바람꽃 미스트'), snap('top'),
+  ['exercise', '/habits?section=skin', [tap('오늘 운동하는 날 켜기·끄기'), tap('운동 전 1. 바람꽃 미스트'), snap('top'),
     tap('운동 후 1. 숲별 에센스'), tap('아침 루틴 1. 솜별 워터')]],
   ['week', '/habits?section=skin', [tap('저녁 1. 별사탕 폼'), snap('evening'), text('일주일')]],
   ['grid', '/skin', [text('자세히'), tap('구름섬 목록'), scrollReader]],

@@ -110,7 +110,7 @@ export default [
   ]), initScript: offline + rpc + releases + '\n;(' + instrument.toString() + ')();' },
   shot('home', [expect(today), snap('plan'), tap(lift + ' 4주 흐름'), wait(), expect('4주 흐름'), snap('weeks'),
     tap('프로그램 2'), wait(), snap('block'), closeSheet, wait(), tap('일차 변경'), wait(), snap('days'),
-    { click: { text: '5일차 · 선택' }, noSettle: true }, tap('이 일차 선택'), wait(), snap('optional'),
+    { click: { text: '5일차 · 선택' }, noSettle: true }, tap('이 일차로 선택'), wait(), snap('optional'),
     tap('선택 운동 건너뛰기'), expect('프로그램 1 · 4주차 · 1일차')]),
   shot('library', [tap('루틴 · 프로그램 전환'), wait(), snap('switch'), tap('구름 지도'),
     expect('프로그램 1 · 1주차 · 1일차'), tap('1RM'), wait(), snap('max'),
@@ -122,7 +122,7 @@ export default [
     })]),
   shot('live', [tap('운동 시작'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
     tap('저장'), wait(), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
-    tap('RPE 8.5'), tap('탑 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
+    tap('RPE 8.5'), tap('탑세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
     tap(lift + ' 2세트 상세'), wait(), snap('detail'), inSheet('RPE 7.5'), inSheet('저장'), wait(),
     tap(lift + ' 한 줄 메모'), fill(lift + ' 한 줄 메모', '별이 두 개'), reload, wait(), expect('@7.5'), snap('resumed'),
     next, next, wait(), snap('timed'), next, ...finish, expect('오늘 완료'), snap('done'),
@@ -146,7 +146,7 @@ export default [
       assert.equal(logged.blocks[0][0].sets[1].id, loggedSet);
       assert.equal(logged.blocks[0][0].sets[1].actualRpe, 9);
     }), tap('운동'), expect('오늘 완료'), expect('프로그램 1 · 3주차 · 2일차')]),
-  shot('routine', [tap('전체 루틴'), tap('새벽 안개 편집'), tap('달무리 펴기 1세트 상세'), tap('탑'), inSheet('저장'),
+  shot('routine', [tap('전체 루틴'), tap('새벽 안개 편집'), tap('달무리 펴기 1세트 상세'), tap('탑세트'), inSheet('저장'),
     tap('달무리 펴기 2세트 상세'), tap('백오프'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
     tap('새벽 안개 시작'), tap('건너뛰기'), wait(), next, tap('RPE 8'), wait(), snap('rest'), reload, expect('@8'), next, ...finish,
     expect(today), absent('오늘 완료'), tap('기록'), tap('새벽 안개 기록 열기'), tap('달무리 펴기 메뉴'),
@@ -164,7 +164,7 @@ export default [
     expect('프로그램 1 · 1주차 · 1일차')], base),
   shot('warmup', [...begin, tap('워밍업 1×8'), tap(lift + ' 1세트 완료'), wait(),
     absent('휴식 15초 늘리기'), expect('전체 0/4 완료'), snap('checked')]),
-  shot('protected', [expect('일부 운동 정보를 불러오지 못했어요. 원본을 보관하고 있어요.'), snap('notice'),
+  shot('protected', [expect('일부 운동 정보를 불러오지 못했어요. 원본은 그대로 두고 있어요.'), snap('notice'),
     tap('새벽 안개 시작'), tap('건너뛰기'), wait(), expect('전체 0/2 완료')],
     { ...storage, [prefix + templateKey(template.id)]: seed('{"version":2}') }),
 ];

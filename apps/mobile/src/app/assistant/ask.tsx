@@ -255,7 +255,7 @@ import type {
   TodayHabitsPosition,
 } from '@/features/settings/prefs';
 import { getPersonalPrefs, setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { completionPlan } from '@/features/tasks/completionPlan';
+import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColorEntry } from '@/features/tasks/listColors';
 import { getDailyFocus, toggleEveningTask, toggleMitTask } from '@/features/tasks/mitStore';
 import { deferDelete } from '@/features/tasks/pendingDeletes';

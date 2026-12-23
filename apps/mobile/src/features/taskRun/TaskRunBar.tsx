@@ -97,21 +97,24 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
     );
   }
   const total = rest?.totalRounds, left = rest?.remainingRounds;
-  const sets = resting ? (total && left ? pomoCopy.resting(total - left + 1, total) : null)
+  // The task was deleted in its set or break: no set of it is counted or offered. An undo brings its name and sets back.
+  const gone = !preview.current && !targetName;
+  const state = resting ? '휴식 중' : run.session ? (isPaused ? '일시정지 중' : '집중 중') : undefined;
+  const sets = gone ? null : resting ? (total && left ? pomoCopy.resting(total - left + 1, total) : null)
     : planSet && run.session ? pomoCopy.set(planSet.current, planSet.total) : null;
   const pause = isPaused ? (alert ? kindCopy.resume : copy.resume) : copy.pause;
   return (
     <View style={[panel, styles.running]}>
       <View style={styles.line}>
         <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(run.index + 1, run.steps.length)}</Txt>
-        <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName}</Txt>
+        <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName ?? state}</Txt>
       </View>
       {sets ? <Txt variant="meta" tone="muted" tabular>{sets}</Txt> : null}
       {caption}
       <View style={styles.actions} pointerEvents={pending ? 'none' : 'auto'}>
         {resting ? <>
-          <RunAction icon="play" label={pomoCopy.startNow} a11y={pomoCopy.startNow} accent
-            onPress={() => startFor({ taskId: run.steps[run.index].id, autoStart: true })} />
+          {gone ? null : <RunAction icon="play" label={pomoCopy.startNow} a11y={pomoCopy.startNow} accent
+            onPress={() => startFor({ taskId: run.steps[run.index].id, autoStart: true })} />}
           <RunAction icon="skip-forward" label={pomoCopy.nextTask} a11y={pomoCopy.nextTask} onPress={start} />
         </> : run.session ? <>
           <RunAction icon={isPaused ? 'play' : 'pause'} label={pause} a11y={pause} accent onPress={togglePause} />

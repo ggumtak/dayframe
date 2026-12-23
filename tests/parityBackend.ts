@@ -12,14 +12,14 @@ let owners = 0;
 
 type Row = Record<string, unknown> & { id: string };
 type Call = { method: string; path: string; query: URLSearchParams; body?: Record<string, any> };
-export type Tables = Partial<Record<"tasks" | "habits" | "projects" | "sections" | "tags" | "task_tags" | "focus_sessions", Row[]>>;
+export type Tables = Partial<Record<"tasks" | "habits" | "projects" | "sections" | "tags" | "task_tags" | "focus_sessions" | "task_completions", Row[]>>;
 
 export async function parityBackend(options: { personal?: boolean; tables?: Tables; metadata?: Record<string, unknown> } = {}) {
   // Sessions are cached per owner inside the API module, so each test gets its own.
   const owner = "bbbbbbbb-bbbb-4bbb-8bbb-" + String(++owners).padStart(12, "0");
   const hash = await hashToken(token);
   const records = new Map<string, { revision: number; payload: any }>();
-  const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], task_tags: [], focus_sessions: [], ...options.tables };
+  const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], task_tags: [], focus_sessions: [], task_completions: [], ...options.tables };
   const metadata: Record<string, any> = { ...options.metadata };
   const profile = { id: owner, timezone: "Asia/Seoul", new_task_date: "today" };
   const calls: Call[] = [];
@@ -69,6 +69,21 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
       tables.tasks.push(...structuredClone(rows));
       return Response.json(rows);
     }
+    // As in migrations/20261128000100_complete_task_completed_at.sql, without the rules on the next date.
+    if (path === "/rest/v1/rpc/complete_task") {
+      const { p_task, p_request, p_revision, p_next_due } = body!;
+      const previous = tables.task_completions.find(row => row.request_id === p_request);
+      if (previous) return Response.json(previous.result);
+      const row = tables.tasks.find(item => item.id === p_task);
+      if (!row) return Response.json({ code: "PT404" }, { status: 404 });
+      if (row.updated_at !== p_revision || row.completed_at) return Response.json({ code: "PT409" }, { status: 409 });
+      const occurrence_due_at = row.due_at, completed_at = new Date().toISOString();
+      Object.assign(row, p_next_due ? { due_at: p_next_due } : { completed_at },
+        { updated_at: new Date(Date.parse(String(row.updated_at)) + 1000).toISOString() });
+      const result = structuredClone({ task: row, completed_at, occurrence_due_at });
+      tables.task_completions.push({ id: p_request, request_id: p_request, task_id: p_task, result });
+      return Response.json(result);
+    }
     if (path === "/rest/v1/rpc/habit_stats") return Response.json([{ current_period_count: 0, current_streak: 0, longest_streak: 0 }]);
     if (path === "/rest/v1/users") {
       if (method === "PATCH") Object.assign(profile, body);
@@ -80,6 +95,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
     const matches = (row: Row) => [...query].every(([key, value]) => {
       if (value.startsWith("eq.")) return String(row[key]) === value.slice(3);
       if (value.startsWith("neq.")) return String(row[key]) !== value.slice(4);
+      if (value === "not.is.null") return row[key] != null;
       return value !== "is.null" || row[key] == null;
     });
     const found = table.filter(matches);

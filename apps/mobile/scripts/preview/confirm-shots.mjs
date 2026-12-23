@@ -48,7 +48,7 @@ export default [[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
       { expectText: more }, check,
       { measure: async page => {
         assert.equal(await page.getByText(/^• .*아침 운동 /).count(), 4);
-        assert.equal(await page.getByText('모든 기록이 사라지며 되돌릴 수 없습니다', { exact: true }).count(), 1);
+        assert.equal(await page.getByText('습관 기록이 사라지며 되돌릴 수 없어요.').count(), 1);
       }, noSettle: true }, { snap: 'collapsed' },
       { click: { text: more } }, { expectText: '접기' }, check, { snap: 'expanded' },
       { measure: async page => {

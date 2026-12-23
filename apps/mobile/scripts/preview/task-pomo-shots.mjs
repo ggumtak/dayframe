@@ -50,6 +50,25 @@ const link = check(async page => {
   await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
   await see(page, copy.note);
 });
+/** Opens the first task from the list. */
+const openFirst = async page => {
+  await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
+  await rest(1800);
+};
+const erase = async page => {
+  await openFirst(page);
+  await press(page, '더 보기');
+  await rest(600);
+  await page.getByText('할 일 삭제').last().click({ timeout: 4000 });
+  await rest(1500);
+};
+const shown = (page, text) => page.getByText(text, { exact: true }).filter({ visible: true }).count();
+// The system announces breaks by itself while the phone sleeps: what it was last told, in minutes from the set's start.
+const banners = `(() => {
+  const module = { setBreakBanners: json => { window.banners = JSON.parse(json); }, addListener: () => ({ remove() {} }) };
+  const modules = window.ExpoDomWebView?.expoModulesProxy ?? {};
+  window.ExpoDomWebView = { expoModulesProxy: { ...modules, DayframeFocusLiveNotification: module } };
+})();`;
 const rounds = () => db.focusSessions.map(s => [s.task_id, s.planned_seconds, s.status]).reverse();
 const set = [a.id, 1500, 'completed'], on = [a.id, 1500, 'running'];
 const id = n => '00000000-0000-4000-8006-0000000000' + n;
@@ -381,6 +400,56 @@ const chosen = [
     assert.equal((await saved(page)).session, before.session);
     await see(page, copy.set(2, 3));
   })] },
+  // Made 체크만 in a set: that set is recorded, but no break follows and none is announced, as nothing starts after it.
+  { ...base, name: 'pomo-run-check-only', initScript: base.initScript + banners, steps: [clock, check(async page => {
+    const told = () => page.evaluate(() => window.banners.length);
+    await press(page, run.start);
+    await rest(1500);
+    assert.equal(await told(), 2);
+    await pass(page, 5);
+    await openFirst(page);
+    const kind = async text => {
+      await page.getByText(text, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
+      await rest(1200);
+    };
+    await kind('체크만');
+    assert.equal(await told(), 0);
+    await kind('집중');
+    assert.equal(await told(), 2);
+    await kind('체크만');
+    await page.goBack();
+    await rest(1500);
+    await pass(page, 20);
+    assert.deepEqual(rounds(), [set]);
+    assert.equal(await stored(page, 'dayframe-focus-rest-v1').catch(() => null), null);
+    assert.equal(await told(), 0);
+    await pass(page, 30);
+    assert.deepEqual(rounds(), [set]);
+  })] },
+  // The running task deleted, in its set or in the break: no set of it is offered or counted, and undo brings all of it back.
+  ...['set', 'break'].map(part => ({ ...base, name: 'pomo-run-deleted-' + part, steps: [clock, check(async page => {
+    const inBreak = part === 'break', line = inBreak ? copy.resting(2, 3) : copy.set(1, 3);
+    await press(page, run.start);
+    await rest(1500);
+    if (inBreak) await pass(page, 25);
+    await see(page, line);
+    const before = await saved(page);
+    await erase(page);
+    assert.deepEqual([await shown(page, line), await shown(page, copy.startNow), await shown(page, inBreak ? '휴식 중' : '집중 중') > 0], [0, 0, true]);
+    await page.getByText('실행 취소').click({ timeout: 3000 });
+    await rest(1200);
+    await see(page, line);
+    if (inBreak) await see(page, copy.startNow);
+    assert.deepEqual(await saved(page), before);
+    await erase(page);
+  }), { snap: 'deleted' }, check(async page => {
+    await pass(page, 0.3);
+    await pass(page, part === 'break' ? 5 : 25);
+    await pass(page, 5);
+    assert.deepEqual(rounds().map(([, ...row]) => row), [set.slice(1)]);
+    assert.equal((await saved(page)).index, 1);
+    await see(page, run.next);
+  })] })),
   // A second device opened after midnight counts the sets from before it.
   { ...base, name: 'pomo-second-midnight', path: '/focus', steps: [check(async page => {
     const at = (n, ago, more) => session(n, ago + (Date.now() - night) / min, more);

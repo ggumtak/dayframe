@@ -13,7 +13,7 @@ import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { getToastSnapshot, showToast } from '@/lib/toast';
 
-import { completionPlan } from './completionPlan';
+import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { deferDelete } from './pendingDeletes';
 import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { taskWindow } from './nextTask';

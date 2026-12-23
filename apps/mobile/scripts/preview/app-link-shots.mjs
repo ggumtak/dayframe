@@ -23,7 +23,8 @@ const habit = ids.detailHabit;
 const tube = { app: 'com.google.android.youtube', appLabel: '유튜브' };
 const ridi = { app: 'com.ridi.books', appLabel: '리디북스' };
 const storage = { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
-  'dayframe-task-apps-v1': JSON.stringify({ [check.id]: { app: 'com.samsung.notes', appLabel: '삼성 노트' }, [focus.id]: tube,
+  // Kept under its owner (features/sync/storage.ts).
+  ['account-sync/local/' + USER_ID + '/dayframe-task-apps-v1']: JSON.stringify({ [check.id]: { app: 'com.samsung.notes', appLabel: '삼성 노트' }, [focus.id]: tube,
     [gone.id]: { app: 'com.gone', appLabel: '지운 앱' } }),
   'dayframe-habit-meta-v1': JSON.stringify({ [habit]: { ...ridi, minutes: 20 } }),
   'dayframe-focus-guard-v1': JSON.stringify({ apps: ['com.instagram.android', tube.app], scopes: ['pomodoro'] }) };

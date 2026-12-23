@@ -22,7 +22,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T1 add task|Quick add|task queue|`add_task` with `task_kind`|`add_task` with `kind`|none|yes (unambiguous adds may auto-apply)|no|app toast|queued|ai.test, mcp.test|implemented|
 |T2 edit task|Task detail|task queue|`update_task` with `task_kind`|`update_task` with `kind`|none|yes|no|app toast|queued|ai.test, mcp.test|implemented|
 |T3 task tags|Task detail tags|task tag queue|`update_task` add_tag/remove_tag|`update_task` add_tags/remove_tags (E)|none|yes|no|app toast|queued|mcp.test "tag only update works"|implemented|
-|T4 complete or reopen|Checkbox, completed list|task queue|`complete_task`, `reopen_task`|`complete_task`, `reopen_task`|none|yes|no|app toast|queued|mcp.test|implemented|
+|T4 complete or reopen|Checkbox, completed list|task queue|`complete_task`, `reopen_task`|`complete_task` (subtasks as in the app, counted in the answer), `reopen_task`|none|yes|no|app toast|queued|mcp.test, complete-task.test|implemented|
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|`update_task` skip_occurrence, guarded by the due value it skips|none|yes|no|app toast|queued|ai.test, task-details.test|implemented|
 |T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent; `add_task` copy_of + top_level, then `delete_task` for the original|none|yes|deleting the original: exact title + token|app toast; MCP none|queued|ai.test, copy-task.test|implemented|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|

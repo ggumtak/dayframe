@@ -11,7 +11,7 @@ const todayTitles = [
   '분기 보고서 초안 제출', '치과 예약 전화하기', '팀 스탠드업', '디자인 리뷰 피드백 정리', '우유랑 계란 사기', '저녁 운동 30분',
   '메일함 정리하고 답장하기',
 ];
-const completeAll = todayTitles.flatMap((title) => [{ click: { label: title + ' 완료' } }, { wait: 250 }]);
+const completeAll = [{ click: { text: '지난 일 2' } }, { wait: 600 }, ...todayTitles.flatMap((title) => [{ click: { label: title + ' 완료' } }, { wait: 250 }])];
 
 const newEmptyList = [
   { click: { label: '새 목록 만들기' } },

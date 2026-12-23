@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { completionPlan } from './completionPlan.ts';
+import { completionPlan } from '../../../../../packages/shared/completionPlan.ts';
 
 const t = (id: string, parent: string | null = null, repeat = false) => ({ id, parent_task_id: parent, recurrence_rule: repeat ? 'FREQ=DAILY' : null });
 const ids = (list: readonly { id: string }[]) => list.map((item) => item.id);

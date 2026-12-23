@@ -7,12 +7,13 @@ import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, project
 import { areas, type Area, memoChange, personalKey, personalValue, RecordError } from "../../../packages/shared/personalRecords.ts";
 import { DayError, dayKeys, dayTransaction, dayView, equalData, readDayData } from "../../../packages/shared/dayChanges.ts";
 import { Temporal } from "@js-temporal/polyfill";
-import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskCompletion, TaskTag, User } from "../../../packages/shared/types.ts";
+import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskTag, User } from "../../../packages/shared/types.ts";
 import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { MAX_DIARY_CHARS } from "../../../packages/shared/diary.ts";
 import { cleanHabit, cleanTasks } from "./cleanup.ts";
+import { completeWithSubtasks, CompletionFailure } from "./completion.ts";
 import { copyTask } from "./copyTask.ts";
 import { editHabit, editRunSetup, habitHelp, habitProperties, habitReader, hasHabitDetails, isRunArea, planHabit, readRunSetup, runAreas, runProperties } from "./habitDetails.ts";
 import { dayTypeActions, dayTypeFields, dayTypeHelp, editDayTypeRecord } from "./dayTypes.ts";
@@ -175,12 +176,15 @@ interface Context {
   call<T>(method: string, path: string, body?: Json): Promise<T>;
   all<T>(path: string, limit?: number): Promise<T[]>;
   timezone(): Promise<string>;
+  /** The hour the owner's day begins (0–5), read once per call. Today is `logicalDay(zone, hour)`, as in the app. */
+  dayStart(): Promise<number>;
   /** The owner's profile, read once per connection. */
   me(): Promise<User>;
 }
 
 function context(config: SupabaseConfig, { userId, personal }: { userId: string; personal: boolean }, api: Api): Context {
   let profile: Promise<User> | undefined;
+  let hour: Promise<number> | undefined;
   const send = async (method: string, path: string, body: Json | undefined, fresh: boolean) => api(new Request(
     "https://dayframe.internal/api/v1/" + path, {
       method,
@@ -230,6 +234,10 @@ function context(config: SupabaseConfig, { userId, personal }: { userId: string;
     async timezone() {
       return (await self.me()).timezone;
     },
+    dayStart() {
+      hour ??= self.records(dayStart);
+      return hour;
+    },
   };
   return self;
 }
@@ -257,10 +265,10 @@ function localDue(task: Pick<Task, "due_at" | "all_day" | "timezone">): string |
   return task.all_day ? at.toPlainDate().toString() : at.toPlainDate().toString() + " " + at.toPlainTime().toString().slice(0, 5);
 }
 
-function dueStatus(task: Pick<Task, "due_at" | "timezone">): "none" | "overdue" | "today" | "upcoming" {
+function dueStatus(task: Pick<Task, "due_at" | "timezone">, dayStartHour: number): "none" | "overdue" | "today" | "upcoming" {
   if (!task.due_at) return "none";
   const date = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
-  const order = Temporal.PlainDate.compare(date, Temporal.Now.plainDateISO(task.timezone));
+  const order = Temporal.PlainDate.compare(date, logicalDay(task.timezone, dayStartHour));
   return order < 0 ? "overdue" : order === 0 ? "today" : "upcoming";
 }
 
@@ -309,9 +317,9 @@ async function names(api: Context) {
   return { projects, tags, project: (id: string | null) => projects.find((item) => item.id === id)?.name ?? null, tagsOf: (id: string) => byTask.get(id) ?? [] };
 }
 
-function describe(task: Task, project: string | null, tags: string[]) {
+function describe(task: Task, project: string | null, tags: string[], dayStartHour: number) {
   return {
-    id: task.id, title: task.title, due: localDue(task), status: dueStatus(task), repeats: task.recurrence_rule, priority: "p" + task.priority,
+    id: task.id, title: task.title, due: localDue(task), status: dueStatus(task, dayStartHour), repeats: task.recurrence_rule, priority: "p" + task.priority,
     project, kind: task.kind ?? (tags.some(isHiddenTag) ? "check" : "focus"), tags: tags.filter(name => name && !isHiddenTag(name)),
     ...(task.recurrence_mode === "completion" ? { recurrence_mode: "completion" } : {}),
     ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
@@ -923,13 +931,14 @@ export const tools: Tool[] = [
       if (!["today", "overdue", "upcoming", "inbox", "all"].includes(view as string)) {
         throw new ToolFailure("view must be today, overdue, upcoming, inbox or all");
       }
-      const [tasks, lookup, details] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api), detailReader(api, record)]);
-      const wanted = typeof args.project === "string" ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id ?? "none" : null;
+      const [tasks, lookup, details, hour] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api), detailReader(api, record), api.dayStart()]);
+      const wanted = typeof args.project === "string" && args.project.trim() ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id : null;
+      if (wanted === undefined) throw new ToolFailure("No list has that name. Read list_projects.");
       const kind = taskKind(args.kind);
       const selected = tasks.filter((task) => {
         if (!taskKind(task.kind)) throw new ToolFailure("Task kind unavailable");
         if (kind && task.kind !== kind) return false;
-        const status = dueStatus(task);
+        const status = dueStatus(task, hour);
         if (wanted !== null && task.project_id !== wanted) return false;
         if (view === "today") return status === "today" || status === "overdue";
         if (view === "overdue" || view === "upcoming") return status === view;
@@ -939,8 +948,8 @@ export const tools: Tool[] = [
       const limit = typeof args.limit === "number" ? Math.min(200, Math.max(1, Math.floor(args.limit))) : 50;
       const timezone = await api.timezone();
       return {
-        today: Temporal.Now.plainDateISO(timezone).toString(), timezone, total: selected.length,
-        tasks: selected.slice(0, limit).map((task) => ({ ...describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id)), ...details(task) })),
+        today: logicalDay(timezone, hour), timezone, total: selected.length,
+        tasks: selected.slice(0, limit).map((task) => ({ ...describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...details(task) })),
       };
     },
   },
@@ -965,14 +974,14 @@ export const tools: Tool[] = [
         }
         return copyTask(api, record, id, args.top_level === true);
       }
-      const { timezone, new_task_date } = await api.me();
+      const [{ timezone, new_task_date }, hour] = await Promise.all([api.me(), api.dayStart()]);
       const parsed = parseTask({ text: text(args.text, "text"), timezone });
       parsed.tags.forEach(publicTag);
       const override = taskKind(args.kind);
       const parent = args.parent_task_id === undefined ? null : identifier(args.parent_task_id, "parent_task_id");
       // Like the app's quick entry: an undated top-level task lands on today unless the user chose otherwise.
       if (!parsed.due_at && !parent && new_task_date !== "none") {
-        Object.assign(parsed, { due_at: instantOn(Temporal.Now.plainDateISO(timezone), null, timezone).toInstant().toString(), all_day: true });
+        Object.assign(parsed, { due_at: instantOn(Temporal.PlainDate.from(logicalDay(timezone, hour)), null, timezone).toInstant().toString(), all_day: true });
       }
       const listed = parsed.project && !parent ? (await api.all<Project>("projects")).find(item => sameName(item.name, parsed.project!)) : undefined;
       const details = await planDetails(api, record, { project: listed?.id ?? null, parent }, null, args);
@@ -1005,10 +1014,10 @@ export const tools: Tool[] = [
           attached.push(name);
         }
       } catch {
-        return { added: describe(created, project?.name ?? null, attached),
+        return { added: describe(created, project?.name ?? null, attached, hour),
           warning: "Task saved. Verify kind and tags with list_tasks and repair with update_task. Do not add again." + (unsaved ? " " + unsaved : "") };
       }
-      return { added: describe(created, project?.name ?? null, attached), ...(unsaved ? { warning: unsaved } : {}) };
+      return { added: describe(created, project?.name ?? null, attached, hour), ...(unsaved ? { warning: unsaved } : {}) };
     },
   },
   {
@@ -1099,21 +1108,20 @@ export const tools: Tool[] = [
       }
       for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
       const missing = await details.finish(id);
-      const [lookup, extras] = await Promise.all([names(api), detailReader(api, record)]);
-      return { updated: { ...describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id)), ...extras(task) },
+      const [lookup, extras, hour] = await Promise.all([names(api), detailReader(api, record), api.dayStart()]);
+      return { updated: { ...describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...extras(task) },
         ...(missing.length ? { warning: "Saved, except " + missing.join(" and ") + ". Try that part again." } : {}) };
     },
   },
   {
     name: "complete_task", title: "Complete a task", annotations: { ...write, idempotentHint: false },
-    description: "Marks a task done (\"끝냈어\", \"했어\", \"완료\"). A repeating task moves to its next date instead of closing.",
+    description: "Marks a task done (\"끝냈어\", \"했어\", \"완료\"). A repeating task moves to its next date instead of closing. "
+      + "As in the app, a one-off task takes its open subtasks with it and a repeating checklist unchecks its subtasks for the next round. The answer counts them: tell the user. If it says it stopped halfway, follow what it says.",
     inputSchema: object({ task_id: taskId }, ["task_id"]),
     async run(api, args) {
-      const id = identifier(args.task_id, "task_id");
-      const task = await api.call<Task>("GET", "tasks/" + id);
-      const done = await api.call<TaskCompletion>("POST", "tasks/" + id + "/complete",
-        { request_id: crypto.randomUUID(), expected_updated_at: task.updated_at });
-      return done.task.completed_at ? { completed: task.title } : { completed: task.title, next_due: localDue(done.task) };
+      const { task, subtasks_completed, subtasks_reset } = await completeWithSubtasks(api, identifier(args.task_id, "task_id"));
+      return { completed: task.title, ...(task.completed_at ? {} : { next_due: localDue(task) }),
+        ...(subtasks_completed ? { subtasks_completed } : {}), ...(subtasks_reset ? { subtasks_reset } : {}) };
     },
   },
   {
@@ -1182,9 +1190,17 @@ export const tools: Tool[] = [
   },
   {
     name: "move_overdue_to_today", title: "Move overdue tasks to today", annotations: { ...write, idempotentHint: true },
-    description: "Moves every overdue task (밀린 할 일) to today, keeping each task's time of day. Only the latest batch can be restored in Settings → 외부 AI 연동 (MCP) while unchanged. Oversized batches and legacy servers cannot undo this. Report any warning.",
+    description: "Moves every overdue task (밀린 할 일) to today, keeping each task's time of day. Between midnight and the owner's 하루 시작 시각 it moves nothing and says from when it works. Only the latest batch can be restored in Settings → 외부 AI 연동 (MCP) while unchanged. Oversized batches and legacy servers cannot undo this. Report any warning.",
     inputSchema: object(),
     async run(api) {
+      // The database moves tasks to the calendar day. Until the owner's day begins that is tomorrow, so nothing is moved.
+      const [zone, hour] = await Promise.all([api.timezone(), api.dayStart()]);
+      const today = logicalDay(zone, hour), date = Temporal.Now.plainDateISO(zone).toString();
+      if (today !== date) {
+        const from = String(hour).padStart(2, "0") + ":00";
+        throw new ToolFailure("Nothing was moved. For the owner it is still " + today + " until the day begins at " + from
+          + " (하루 시작 시각), and moving now would put the tasks on " + date + ". This works from " + from + " (" + zone + ").");
+      }
       const count = await recoverableChange(api, { operation: "overdue" });
       if (count === null) {
         const result = await api.call<{ count: number }>("POST", "tasks/reschedule-overdue");
@@ -1217,11 +1233,11 @@ export const tools: Tool[] = [
         return readRunSetup(api, record);
       }
       if (Object.keys(args).length) return habitSteps(api, args, "list");
-      const [all, { details, warning }] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record)]);
+      const [all, { details, warning }, hour] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record), api.dayStart()]);
       const habits = all.filter((habit) => !habit.archived_at);
       return {
         habits: await Promise.all(habits.map(async (habit) => {
-          const today = Temporal.Now.plainDateISO(habit.timezone).toString();
+          const today = logicalDay(habit.timezone, hour);
           const [logs, stats] = await Promise.all([
             api.call<Page<HabitLog>>("GET", "habits/" + habit.id + "/logs?limit=7"), api.call<HabitStats>("GET", "habits/" + habit.id + "/stats"),
           ]);
@@ -1277,7 +1293,7 @@ export const tools: Tool[] = [
         throw new ToolFailure("date must be YYYY-MM-DD");
       }
       const habit = await api.call<Habit>("GET", "habits/" + id);
-      const date = Temporal.PlainDate.from(args.date ?? Temporal.Now.plainDateISO(habit.timezone), { overflow: "reject" }).toString();
+      const date = Temporal.PlainDate.from(args.date ?? logicalDay(habit.timezone, await api.dayStart()), { overflow: "reject" }).toString();
       const status = typeof args.status === "string" ? args.status : "completed";
       const step = deleteStep(args);
       if (status === "clear") {
@@ -1481,7 +1497,7 @@ async function dispatch(message: Message, api: () => Context): Promise<Json> {
         return done({ content: [{ type: "text", text: JSON.stringify(result) }] });
       } catch (error) {
         // Bad input is reported to the assistant so it can correct itself; anything else stays generic.
-        const reason = error instanceof ToolFailure || error instanceof ConfirmFailure || error instanceof RecordError || error instanceof DayError || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof ProgramFailure || error instanceof InvalidSchedule ? error.message
+        const reason = error instanceof ToolFailure || error instanceof ConfirmFailure || error instanceof CompletionFailure || error instanceof RecordError || error instanceof DayError || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof ProgramFailure || error instanceof InvalidSchedule ? error.message
           : error instanceof RangeError ? "That date or time does not exist" : "Dayframe could not complete this right now";
         return done({ content: [{ type: "text", text: reason }], isError: true });
       }
