@@ -9,7 +9,7 @@ import type { Task } from '../../lib/shared.ts';
 import { pageStore } from '../sync/pages.ts';
 import {
   draftConflictKey, draftConflictPrefix, DraftChanged, draftFocusToApply, draftKindToApply, importPlanningDrafts,
-  makePlanningDraft, planningDraft, planningDraftsPages, planningDraftsPrefix, putPlanningDraft, reconcileDraft, tomorrowOf,
+  draftTasksReady, makePlanningDraft, planningDraft, planningDraftsPages, planningDraftsPrefix, putPlanningDraft, reconcileDraft, tomorrowOf,
 } from './draft.ts';
 import {
   bindRole, isPlanningExtraKey, planningBindings, planningBindingsKey, planningDraftKey, planningExtrasPages,
@@ -329,4 +329,12 @@ test('old clients never break: 3.6.0 caches it, the bindings-only version quaran
     assert.equal(remote.rows.get(other)?.revision, 7);
     assert.ok(remote.rows.get(planningBindingsKey));
   } finally { hooks.deregister(); }
+});
+
+test('a first task fetch paused offline is not an empty task list: nothing can be judged gone or saved over', () => {
+  const some = [task(1, at(21))];
+  assert.equal(draftTasksReady({ tasks: [], isPending: true, isError: false }), false);
+  assert.equal(draftTasksReady({ tasks: [], isPending: false, isError: true }), false);
+  assert.equal(draftTasksReady({ tasks: [], isPending: false, isError: false }), true);
+  assert.equal(draftTasksReady({ tasks: some, isPending: false, isError: true }), true);
 });
