@@ -30,14 +30,14 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const uuid = () => 'id' + ++state.ids;
   export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {} };
   const noop = () => null;
-  export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as endLinkedRest,
+  export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
     noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget, noop as upcomingWidget };
   export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', '../../../modules/widget-quick-add',
   '../../../modules/focus-app-guard', '../../../modules/focus-live-notification',
-  '@/features/sync/storage', '@/features/focus/prefs', '@/features/focus/rest', '@/features/reminders/cancel',
+  '@/features/sync/storage', '@/features/focus/extend', '@/features/focus/prefs', '@/features/focus/rest', '@/features/reminders/cancel',
   '@/features/reminders/complete', '@/lib/alerts', '@/lib/api', '@/lib/ids', '@/lib/shared', './shared', './widgets']);
 const { state } = await import(mock);
 let tap: (text: string) => Promise<void>;

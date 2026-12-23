@@ -13,6 +13,7 @@ import {
   completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
+import { type ExtendedFocus, moveFocusEnd } from '@/features/focus/extend';
 import { releaseFocus } from '@/features/focus/release';
 import { endLinkedRest } from '@/features/focus/rest';
 import { allDayKinds, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
@@ -38,7 +39,7 @@ import {
   focusState, habitToday, sendSavedFirst, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
   upcomingRows, widgetCheckAllowed, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
-import { externalChange } from './events';
+import { externalChange, widgetAlerts } from './events';
 import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
 import { unclaimedCopy } from './unclaimedCopy';
@@ -308,6 +309,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     await Promise.allSettled([...saving]);
     await retryPendingQuickAdds().catch(() => {});
     const before = edits;
+    const planAlerts = await widgetAlerts.beforeFetch?.().catch(() => null);
     const zone = deviceTimeZone();
     const prefs = await readWidgetPrefs();
     const todayDate = logicalToday(zone, prefs.dayStartHour);
@@ -319,10 +321,10 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     };
     const [tasks, projects, completions] = await timeout(Promise.all([
       api.openTasks(),
-      api.projects().catch(() => []),
+      api.projects().catch(() => null),
       api.completionsSince(logicalDayStart(todayDate, zone, prefs.dayStartHour).toString()).catch(() => []),
     ]));
-    const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+    const projectMap = new Map(projects?.map((p) => [p.id, p.name]));
     const childCounts = new Map<string, number>();
     for (const item of tasks) {
       if (item.parent_task_id) childCounts.set(item.parent_task_id, (childCounts.get(item.parent_task_id) ?? 0) + 1);
@@ -393,8 +395,8 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     }
     const doneToday: WidgetDoneToday = { date: todayDate.toString(), count: doneCount };
 
-    let changed = false;
-    const latest = await update((current) => (changed = edits !== before) ? current : ({
+    const upToDate = () => edits === before;
+    const latest = await update((current) => !upToDate() ? current : ({
       ...current,
       notice: null,
       tasks: snapshotTasks(tasks, Date.now(), {
@@ -411,7 +413,12 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
       calendar,
       ...(freshHabits ? { habits: freshHabits } : {}),
     }), false);
-    return changed && again ? await fetched(latest, includeHabits, false) : latest;
+    // A task added or changed elsewhere rings although the app stays closed. Without every answer, no alert is touched.
+    if (upToDate() && projects) await planAlerts?.({ tasks, projects, current: upToDate }).catch(() => {});
+    if (upToDate()) return latest;
+    // A tap came in between: neither the picture nor the alerts may stay as they were before it.
+    const newest = await readSnapshot();
+    return again ? await fetched(newest, includeHabits, false) : newest;
   } catch {
     return snapshot;
   }
@@ -541,7 +548,7 @@ async function startFocus(minutes: number): Promise<void> {
       if (!open) throw error;
       const openMod = await readFocusMod(open.id);
       const openRunning = {
-        id: open.id, startedAt: open.started_at, taskId: open.task_id,
+        id: open.id, startedAt: open.started_at, taskId: open.task_id, habitId: open.habit_id,
         plannedSeconds: open.planned_seconds + (open.planned_seconds === STOPWATCH_MAX_SECONDS ? 0 : openMod.extraSeconds),
       };
       if (!staleFocusFinish(openRunning, openMod, Date.now())) {
@@ -570,6 +577,9 @@ async function startFocus(minutes: number): Promise<void> {
   externalChange();
 }
 
+/** The session a tap or a notification ended last: a +5분 still on its way must not set anything for it again. */
+let endedFocus = '';
+
 async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   const running = (await readSnapshot()).focus?.running;
   const matched = running && running.id === id ? running : null;
@@ -581,6 +591,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
     await update((current) => ({ ...current, notice: '연결되지 않아 중단하지 못했습니다' }));
     return;
   }
+  endedFocus = id;
   await cancelAlert('focus');
   await cancelAlert('rest');
   releaseFocus();
@@ -613,31 +624,27 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
 
 async function extendFocus(id: string, addSeconds: number): Promise<void> {
   const delta = Number.isFinite(addSeconds) && addSeconds > 0 ? Math.round(addSeconds) : 300;
-  const snapshot = await readSnapshot();
-  const running = snapshot.focus?.running;
-  if (!running || (id && running.id !== id) || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return;
-
-  const existingMod = await readFocusMod(running.id);
-  const nextMod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
-  setFocusSessionMod(nextMod);
-  await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(nextMod)).catch(() => {});
-
-  const nextPlannedSeconds = running.plannedSeconds + delta;
-  await update((current) => ({
-    ...current,
-    notice: null,
-    focus: current.focus?.running?.id === running.id
-      ? { ...current.focus, running: { ...current.focus.running, plannedSeconds: nextPlannedSeconds } }
-      : current.focus,
-  }));
-
-  const nextEndMs = Date.parse(running.startedAt) + nextPlannedSeconds * 1000 + existingMod.pausedMs;
-  const totalMinutes = Math.round(nextPlannedSeconds / 60);
-  if (existingMod.pausedAt === null && nextEndMs > Date.now()) {
-    await scheduleAlert('focus', nextEndMs, `집중 ${totalMinutes}분 완료`, `${totalMinutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
-  }
-  // The break alert the app scheduled with the round would now ring early; the app sets it again when the break starts.
-  await cancelAlert('rest');
+  let extended = null as ExtendedFocus | null;
+  // Read and written inside the queue, so a second quick tap adds to the first.
+  await update(async (current) => {
+    const running = current.focus?.running;
+    if (!running || (id && running.id !== id) || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return current;
+    const existingMod = await readFocusMod(running.id);
+    const mod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
+    setFocusSessionMod(mod);
+    await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(mod)).catch(() => {});
+    const plannedSeconds = running.plannedSeconds + delta;
+    extended = {
+      id: running.id, startedAt: running.startedAt, plannedSeconds, mod, addedMs: delta * 1000,
+      linked: running.taskId ? { kind: 'task', id: running.taskId } : running.habitId ? { kind: 'habit', id: running.habitId } : null,
+      nameOf: target => (target?.kind === 'task' ? current.tasks.find(task => task.id === target.id)?.title
+        : current.habits?.find(habit => habit.id === target?.id)?.name),
+      going: () => endedFocus !== running.id,
+    };
+    return { ...current, notice: null, focus: { ...current.focus!, running: { ...running, plannedSeconds } } };
+  });
+  if (!extended) return;
+  await moveFocusEnd(extended);
   externalChange();
 }
 
@@ -671,6 +678,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
     } };
   });
   if (!saved.focus?.running) {
+    endedFocus = running.id;
     await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
     releaseFocus();
     setFocusSessionMod(EMPTY_SESSION_MOD);
@@ -848,6 +856,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   }
 
   if (!created || owner !== await account()) return 'dropped';
+  await widgetAlerts.forTask?.(created).catch(() => {});
   const matchedProject = item.project;
   await updateOwned((current) => {
     const nextSnapshot = { ...withTask(current, id, created), notice: tagRefused ? kindCopy.tagRefused : null };
@@ -938,6 +947,7 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
     );
     const cancelTarget = occurrence || task.due_at;
     if (cancelTarget) await cancelOccurrence(id, cancelTarget);
+    await widgetAlerts.forTask?.(updated).catch(() => {});
     await update((current) => withTask(current, id, updated));
     externalChange();
   } catch (error) {
@@ -1106,6 +1116,8 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
     await endLinkedRest(id, Date.parse(completedAt));
   }
   await cancelOccurrence(id, occurrence);
+  // A repeat counted from its completion has only now a next date.
+  if (outcome.status === 'done' && outcome.task?.recurrence_mode === 'completion') await widgetAlerts.forTask?.(outcome.task).catch(() => {});
   externalChange();
 }
 
