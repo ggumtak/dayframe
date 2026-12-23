@@ -677,7 +677,8 @@ function SheetInner({ visible, onClose, onBack = onClose, onExited, title, child
   }));
 
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onBack} statusBarTranslucent navigationBarTranslucent>
+    // In a browser the key handler above already took this Escape; the Modal would answer its key-up as a second one.
+    <Modal visible transparent animationType="none" onRequestClose={Platform.OS === 'web' ? undefined : onBack} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={{ flex: 1 }} pointerEvents={visible ? 'auto' : 'none'}>
         {/* A Modal is its own window: it needs its own scope for Ctrl+Backspace (modules/hardware-keys). */}
         <HardwareKeyScope style={{ flex: 1 }}>
