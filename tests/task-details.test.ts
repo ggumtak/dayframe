@@ -113,7 +113,7 @@ test("position orders a section and the subtasks of a parent, and renumbers only
 
 test("a detail that cannot be saved after the task is reported, not hidden", async () => {
   const b = await parityBackend({ tables: tables([task(1)]) });
-  b.hooks.lose = call => call.path.endsWith("exchange_records");
+  b.hooks.before = call => { if (call.path.endsWith("exchange_records")) throw new TypeError("offline"); };
   const result = await b.ok("update_task", { task_id: id(1), title: "새 이름", reminder: 5 });
   assert.equal(result.updated.title, "새 이름");
   assert.match(result.warning, /except the reminder/);

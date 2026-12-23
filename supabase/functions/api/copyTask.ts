@@ -1,6 +1,7 @@
 import { parseTaskLinks } from "../../../packages/shared/taskLinks.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import type { Task, TaskTag } from "../../../packages/shared/types.ts";
+import { ApiProblem } from "./http.ts";
 import { asMap, editRecord, isObject, type Read } from "./records.ts";
 import type { TaskAccess } from "./taskDetails.ts";
 
@@ -26,15 +27,22 @@ export async function copyTask(api: TaskAccess, read: Read, id: string, alone: b
   const childrenOf = async (of: string) => (await api.all<Task>("tasks?include_kind=true&parent_task_id=" + of, MAX_TASKS + 1))
     .sort((a, b) => a.position - b.position);
 
-  // Parents first. A subtask set apart keeps its open subtasks at every level, with their dates. A plain copy takes the
-  // checklist: every direct subtask, done ones too, open again and without dates.
-  const found: Task[] = [source];
+  // Parents first. A subtask set apart keeps its open subtasks at every level, with their dates. One under a done subtask
+  // moves up to the nearest copied parent, or deleting the original would take it along. A plain copy takes the checklist:
+  // every direct subtask, done ones too, open again and without dates.
+  const found: Task[] = [source], walk: { id: string; under: string }[] = [{ id, under: id }];
+  const parentOf = new Map<string, string>();
   let left = 0;
-  for (let at = 0; at < (alone ? found.length : 1); at++) {
-    const children = await childrenOf(found[at].id);
-    found.push(...alone ? children.filter(child => !child.completed_at) : children);
-    if (alone) left += children.filter(child => child.completed_at).length;
-    if (found.length > MAX_TASKS) throw new RecordError("This has more than " + (MAX_TASKS - 1) + " subtasks. Copy it in the app.");
+  for (let at = 0; at < walk.length; at++) {
+    for (const child of await childrenOf(walk[at].id)) {
+      const kept = !alone || !child.completed_at;
+      if (kept) {
+        found.push(child);
+        parentOf.set(child.id, walk[at].under);
+      } else left++;
+      if (alone) walk.push({ id: child.id, under: kept ? child.id : walk[at].under });
+    }
+    if (walk.length > 200 || found.length > MAX_TASKS) throw new RecordError("This has more than " + (MAX_TASKS - 1) + " subtasks. Copy it in the app.");
   }
   if (found.some(task => task.kind !== "focus" && task.kind !== "check")) throw new RecordError("Task kind unavailable");
 
@@ -44,7 +52,7 @@ export async function copyTask(api: TaskAccess, read: Read, id: string, alone: b
   const ids = new Map(found.map(task => [task.id, crypto.randomUUID() as string]));
   const copies = found.map((task, index) => ({
     id: ids.get(task.id)!, ...content(task), ...(alone || !index ? timing(task) : {}),
-    ...(index ? { position: alone ? task.position : index * 1024, parent_task_id: ids.get(task.parent_task_id!)! } : {
+    ...(index ? { position: alone ? task.position : index * 1024, parent_task_id: ids.get(parentOf.get(task.id)!)! } : {
       position: siblings.reduce((max, item) => Math.max(max, item.position), 0) + 1024,
       ...(nested ? { parent_task_id: nested } : { project_id: parent.project_id, section_id: parent.section_id }),
     }),
@@ -54,7 +62,12 @@ export async function copyTask(api: TaskAccess, read: Read, id: string, alone: b
     await api.records(db => db.rest("rpc/create_tasks_with_kind", {}, "POST", { p_tasks: copies }));
   } catch (error) {
     // All or nothing. After a lost reply the new task tells which.
-    if (!await api.call<Task>("GET", "tasks/" + copy).catch(() => null)) throw error;
+    try {
+      await api.call<Task>("GET", "tasks/" + copy);
+    } catch (check) {
+      if (check instanceof ApiProblem && check.status === 404) throw error;
+      throw new RecordError("The copy may already exist. Look for it with list_tasks before copying again.");
+    }
   }
 
   const missing: string[] = [];
@@ -78,11 +91,14 @@ export async function copyTask(api: TaskAccess, read: Read, id: string, alone: b
       isObject(link) && link.kind === "task" && ids.has(link.id as string) ? { ...link, id: ids.get(link.id as string) } : link)));
   }
   const waiting = alone ? Object.entries(parseTaskLinks((await api.records(db => read(db, linksKey)).catch(() => undefined))?.payload))
-    .filter(([owner, link]) => link.kind === "task" && link.id === id && !ids.has(owner)).map(([owner]) => owner) : [];
+    .filter(([owner, link]) => link.kind === "task" && ids.has(link.id) && !ids.has(owner))
+    .map(([owner, link]) => ({ id: owner, copy_to_wait_for: ids.get(link.id) })) : [];
   return {
     added: { id: copy, title: source.title, subtasks: found.length - 1 },
     ...(alone ? { original: { id, title: source.title, still_there: true, done_subtasks_not_copied: left },
-      next: "The original subtask is still there. Preview delete_task for it, and delete it after the owner confirms.",
+      next: "The original subtask is still there. "
+        + (waiting.length ? "First set start_after of every task in waiting_for_original to its copy, or the delete drops that condition. " : "")
+        + "Then preview delete_task for the original, and delete it after the owner confirms.",
       ...(waiting.length ? { waiting_for_original: waiting } : {}) } : {}),
     ...(missing.length ? { warning: "Copied without its " + missing.join(" and ") + ". Do not copy again." } : {}),
   };

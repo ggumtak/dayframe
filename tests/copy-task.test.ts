@@ -48,11 +48,33 @@ test("a subtask copied out keeps its open subtasks, dates, reminder and start co
   assert.deepEqual([rest.length, root.parent_task_id, root.project_id, root.section_id, root.due_at, root.kind], [0, undefined, id(90), id(80), due.due_at, "check"]);
   assert.deepEqual([child.title, child.parent_task_id, child.position], ["할 일 4", root.id, 5]);
   assert.deepEqual(result.original, { id: id(2), title: "할 일 2", still_there: true, done_subtasks_not_copied: 1 });
-  assert.deepEqual(result.waiting_for_original, [id(6)]);
+  assert.deepEqual(result.waiting_for_original, [{ id: id(6), copy_to_wait_for: root.id }]);
+  assert.match(result.next, /start_after/);
   assert.ok(b.tables.tasks.some(row => row.id === id(2)));
   assert.deepEqual(b.records.get(reminders)!.payload, { tasks: { [id(2)]: "off", [id(6)]: 10, [root.id]: "off" }, habits: { h: "08:00" } });
   assert.deepEqual(b.records.get(links)!.payload[child.id], { kind: "task", id: root.id });
   assert.deepEqual(b.records.get(links)!.payload[id(6)], { kind: "task", id: id(2) });
+});
+
+test("an open subtask under a done one comes along, and a task waiting for a nested subtask is named", async () => {
+  const rows = tables();
+  rows.tasks!.push(task(7, 5, { title: "완료 아래 열린 일" }));
+  const b = await parityBackend({ personal: false, tables: rows });
+  b.records.set(links, { revision: 1, payload: { [id(6)]: { kind: "task", id: id(7) } } });
+  const result = await b.ok("add_task", { copy_of: id(2), top_level: true });
+  const kept = b.tables.tasks.find(row => row.title === "완료 아래 열린 일" && row.id !== id(7))!;
+  assert.equal(kept.parent_task_id, result.added.id);
+  assert.equal(result.added.subtasks, 2);
+  assert.equal(result.original.done_subtasks_not_copied, 1);
+  assert.deepEqual(result.waiting_for_original, [{ id: id(6), copy_to_wait_for: kept.id }]);
+});
+
+test("when nothing answers after the copy, the answer says it may exist", async () => {
+  const b = await parityBackend({ personal: false, tables: tables() });
+  let sent = false;
+  b.hooks.lose = call => sent ||= call.path.endsWith("create_tasks_with_kind");
+  assert.match(await b.refused("add_task", { copy_of: id(6) }), /may already exist/);
+  assert.equal(b.tables.tasks.length, 7);
 });
 
 test("a lost reply is not a second copy, a refused one is an error, and mixed calls write nothing", async () => {

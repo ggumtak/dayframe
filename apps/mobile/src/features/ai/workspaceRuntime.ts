@@ -27,10 +27,10 @@ interface Applied {
 }
 
 type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown>;
-  order: () => ItemOrder; duplicate: (id: string) => (() => void) | null; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
+  order: () => ItemOrder; duplicate: (id: string) => Promise<(() => void) | null>; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
-export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
+export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null | Promise<Applied | null> {
   switch (op.kind) {
     case 'complete_planning':
     case 'skip_planning':
@@ -60,10 +60,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       const applied = applyDayTypeEdit(op.edit);
       return applied && 'undo' in applied ? applied : null;
     }
-    case 'duplicate_task': {
-      const undo = current.duplicate(op.target.id);
-      return undo && { undo };
-    }
+    case 'duplicate_task':
+      return current.duplicate(op.target.id).then((undo) => undo && { undo });
     case 'reorder_tasks':
     case 'reorder_lists':
     case 'reorder_sections': {

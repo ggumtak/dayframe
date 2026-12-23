@@ -15,10 +15,17 @@ export async function editRecord(db: Supabase, read: Read, key: string, change: 
     const value = change(before);
     if (value === before || equalData(value, before)) return;
     const revision = row?.revision ?? 0;
-    const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
-      { known: {}, changes: [{ key, revision, value }] });
-    const saved = rows[0] ?? await read(db, key);
-    if (saved?.revision === revision + 1 && equalData(saved.payload, value)) return;
+    const landed = (row?: Row) => row?.revision === revision + 1 && equalData(row.payload, value);
+    let rows: Row[];
+    try {
+      rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
+        { known: {}, changes: [{ key, revision, value }] });
+    } catch (error) {
+      // The reply may be lost after the change was saved.
+      if (landed(await read(db, key).catch(() => undefined))) return;
+      throw error;
+    }
+    if (landed(rows[0] ?? await read(db, key))) return;
   }
   throw new RecordError("This kept changing on another device. Read again before retrying.");
 }

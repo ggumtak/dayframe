@@ -509,7 +509,8 @@ export function savePositions(kind: keyof typeof orderQueues, updates: ReorderVa
   queue.last = queue.last.then(async () => {
     let saved = true;
     try {
-      for (const { id, position } of updates) await (kind === 'projects' ? api.updateProject(id, { position }) : api.updateSection(id, { position }));
+      // From the last one up: if this stops half way, the rows not reached yet still stand in their order.
+      for (const { id, position } of [...updates].sort((x, y) => y.position - x.position)) await (kind === 'projects' ? api.updateProject(id, { position }) : api.updateSection(id, { position }));
     } catch {
       saved = false;
     }
