@@ -420,10 +420,14 @@ export default function Search() {
     const map: Record<QuickFilterKey, number> = {
       overdue: 0, today: 0, week: 0, p1: 0, repeating: 0, checklist: 0, stale: 0, unscheduled: 0,
     };
+    // A subtask is counted only where its parent is not, as the opened list shows it (withoutNestedSubtasks).
+    const listed = new Map<string, Set<QuickFilterKey>>();
+    const children: Task[] = [];
     const todayByZone = new Map<string, PlainDate>([[zone, nowDate]]);
     for (const task of tasks) {
+      const keys = new Set<QuickFilterKey>();
       if (!task.due_at) {
-        map.unscheduled += 1;
+        keys.add('unscheduled');
       } else {
         const due = dueDate(task);
         if (due) {
@@ -433,19 +437,26 @@ export default function Search() {
             todayByZone.set(task.timezone, taskToday);
           }
           const delta = taskToday.until(due, { largestUnit: 'days' }).days;
-          if (delta < 0) map.overdue += 1;
+          if (delta < 0) keys.add('overdue');
           else if (delta === 0) {
-            map.today += 1;
-            map.week += 1;
+            keys.add('today');
+            keys.add('week');
           } else if (delta <= 7) {
-            map.week += 1;
+            keys.add('week');
           }
         }
       }
-      if (task.priority === 1) map.p1 += 1;
-      if (task.recurrence_rule) map.repeating += 1;
-      if ((subtaskProgress.get(task.id)?.total ?? 0) > 0) map.checklist += 1;
-      if (isStaleTask(task, nowMs, 14, prefs.dayStartHour)) map.stale += 1;
+      if (task.priority === 1) keys.add('p1');
+      if (task.recurrence_rule) keys.add('repeating');
+      if ((subtaskProgress.get(task.id)?.total ?? 0) > 0) keys.add('checklist');
+      if (isStaleTask(task, nowMs, 14, prefs.dayStartHour)) keys.add('stale');
+      listed.set(task.id, keys);
+      if (task.parent_task_id) children.push(task);
+      for (const key of keys) map[key] += 1;
+    }
+    for (const child of children) {
+      const above = listed.get(child.parent_task_id!);
+      if (above) for (const key of listed.get(child.id)!) if (above.has(key)) map[key] -= 1;
     }
     return map;
   }, [tasks, zone, nowDate, nowInstant, nowMs, prefs.dayStartHour, subtaskProgress]);
