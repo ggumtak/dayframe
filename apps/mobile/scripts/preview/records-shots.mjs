@@ -12,6 +12,8 @@ const storage = {
     revision: 1, base: { wishes, deletedIds: [] }, blocked: [], imported: [],
   }),
 };
+const at = '2026-01-01T12:00:00.000Z';
+const diaryDays = more => JSON.stringify({ '2026-01-01': { date: '2026-01-01', content: '첫 일기', promptUsed: null, createdAt: at, updatedAt: at }, ...more });
 const bucket = {
   path: '/diary?section=bucket', storage,
   steps: [{ expectText: '버킷리스트' }, { expectText: wishes[0].title }, { expectText: '1개 완료' }],
@@ -69,6 +71,19 @@ export default [
       await page.getByLabel(label).fill('아직 안 남긴 글');
       await page.waitForTimeout(1500);
       if (!(await stored()).includes('아직 안 남긴 글')) throw Error('Only in memory');
+    } }],
+  })),
+  // A diary the phone can't read, or one day of it, is missing from a backup. The owner hears of it.
+  ...[
+    ['ok', diaryDays({}), /백업 파일을 저장했어요|기기에 있는 자료만 저장했어요/],
+    ['day', diaryDays({ '2026-01-02': { version: 9 } }), /일부 글은 읽을 수 없어/],
+    ['damaged', '{"broken', /일부 글은 읽을 수 없어/],
+  ].map(([name, diary, said]) => ({
+    name: 'records-backup-' + name, path: '/settings/data', initScript: rpc + releases,
+    storage: { 'account-sync/mirror-owner': USER_ID, 'dayframe-diary-entries-v1': diary },
+    steps: [{ measure: async page => {
+      await page.getByText('백업 내보내기', { exact: true }).click();
+      await page.getByText(said).first().waitFor({ timeout: 8000 });
     } }],
   })),
   { name: 'records-redirect', ...bucket, path: '/bucket-list' },

@@ -7,6 +7,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { claimedAccountId, invalidateAppQueries, queryClient } from '@/data/client';
 import { exportWishes, importWishes } from '@/features/bucket/bucket';
 import { countRewrites, parseRewriteMap } from '@/features/diary/rewrite';
+import { readyDiary } from '@/features/diary/store';
 import { appInfo } from '@/features/diagnostics/appInfo';
 import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
@@ -117,8 +118,9 @@ export async function exportBackup(owner: string) {
   checkAccount(owner);
   const stepBook = await accessSteps(owner);
   const incompleteSteps = !!stepProtection(owner)?.size;
-  // A note no one could read, or typed text the disk still refuses, is not in the file.
-  const incompleteNotes = !!notesProtection(owner)?.size || !await flushWriters(owner);
+  // A note or a diary day no one could read, or typed text the disk still refuses, is not in the file.
+  const incompleteDiary = await readyDiary().then(diary => diary.unreadable.length > 0, () => true);
+  const incompleteNotes = incompleteDiary || !!notesProtection(owner)?.size || !await flushWriters(owner);
   const partial = incompleteSteps || incompleteNotes || !remote || !drained || [...stepBook.values()].some(row => row.pending);
   const snapshot = remote ? mergeSnapshots(remote, cached) : cached;
   if (remote) applyKindMetadata(queryClient, owner, snapshot);
