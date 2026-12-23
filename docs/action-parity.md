@@ -240,4 +240,3 @@ The same gaps, one line each, are the `todo` entries of `packages/shared/operati
 1. Deleting a whole list through MCP (L1) waits for the owner's answer: it removes every task in it for good.
 2. A habit's goal through MCP (H1): the app moves the logs to a new habit, so it needs a server change.
 3. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
-4. Workout routines and the skincare document in 에일리 (X1, K1).

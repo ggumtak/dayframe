@@ -162,7 +162,6 @@ import { accessPlanning, accessWorkoutPair, accessWorkouts, accessSteps, program
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
-import type { FocusSession } from '@/lib/shared';
 import { focusRecords, sameFocus } from '@/features/ai/recordCommands';
 import { isRecordKind, recordCopy } from '@/features/ai/recordCopy';
 import { applyRecordEdits, isRecordEdit, restoreRoutines } from '@/features/ai/recordRuntime';
@@ -290,6 +289,7 @@ import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { say, sayDone } from '@/lib/say';
 import {
+  type FocusSession,
   type Habit,
   type HabitLog,
   type HabitLogStatus,

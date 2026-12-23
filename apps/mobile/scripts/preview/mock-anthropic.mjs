@@ -208,6 +208,22 @@ function command(user) {
       actions: [commandAction('set_schedule_feedback', today.date, [['diary_content', '오전에 산책했어요.']])] };
   }
 
+  if (requestText.startsWith('기록이랑 루틴 고쳐 줘')) {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    const link = state.attachment && JSON.parse(state.attachment.excerpt);
+    const line = (text) => link.sections.flatMap((section) => section.lines).find((item) => item.text === text).id;
+    return { intent: 'apply', reply: '이렇게 고칠게요.', actions: !link ? [commandAction('delete_focus_record', state.focusRecords[0].id, [])] : link.week ? [
+      commandAction('edit_skin_routine', line('구름콩 젤'), [['skin_action', 'replace'], ['skin_text', '구름콩 크림']]),
+      commandAction('edit_skin_routine', line('다 쓴 통은 바구니로'), [['skin_action', 'add_after'], ['skin_text', '새 통은 두 번째 서랍 맨 앞줄에']]),
+      commandAction('edit_skin_routine', line('꽃구름 밤'), [['skin_action', 'remove']]),
+      commandAction('edit_skin_routine', 'skin-week', [['skin_action', 'week'], ['skin_day', '3'], ['skin_half', 'morning'], ['skin_routine', 'c']]),
+    ] : [
+      commandAction('edit_workout_routine', 'plan-0-0-0', [['exercise_sets', '12.5x10, 12.5x8'], ['exercise_note', '천천히']]),
+      commandAction('add_workout_routine', '', [['title', '저녁별'], ['exercise_lines', '별 앉기 | 80x5, 80x5 | 180\n구름 들기 | x12 | 60 | 가볍게']]),
+      commandAction('delete_workout_record', 'log-0', []),
+    ] };
+  }
+
   if (requestText === '목록이랑 섹션 순서 바꾸고 복제도 해 줘') {
     const ids = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(user)?.[1] ?? '').split('\n')
       .map((row) => /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim());

@@ -49,7 +49,6 @@ const INCLUDED = none('에일리 receives this with every request');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
 const writing = todo('batch 5: writing, growth and skin checks');
-const later = todo('batch 6: remaining records');
 const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
 export const OPERATIONS: readonly Operation[] = [
