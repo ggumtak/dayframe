@@ -12,6 +12,7 @@ import {
   completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
+import { releaseFocus } from '@/features/focus/release';
 import { endLinkedRest } from '@/features/focus/rest';
 import { allDayKinds, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
@@ -579,6 +580,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   }
   await cancelAlert('focus');
   await cancelAlert('rest');
+  releaseFocus();
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   const zone = deviceTimeZone();
@@ -667,6 +669,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
   });
   if (!saved.focus?.running) {
     await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
+    releaseFocus();
     setFocusSessionMod(EMPTY_SESSION_MOD);
     await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   }

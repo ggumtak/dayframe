@@ -15,6 +15,10 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     async getItem(key) { state.read(key); return state.disk.get(key) ?? null; },
     async setItem(key, value) { state.disk.set(key, value); },
     async removeItem(key) { state.disk.delete(key); },
+    setFocusUntil(at) { state.android.push(['block', at]); },
+    setFocusQuietUntil() { throw new Error('gone'); },
+    setBreakBanners(json) { state.android.push(['banners', json]); },
+    dismiss() { state.android.push(['live']); },
     async multiGet(keys) { return keys.map(key => [key, state.disk.get(key) ?? null]); },
   };
   export const accountApi = owner => { state.owners.push(owner); return state.api; };
@@ -24,7 +28,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const analyzeTask = ({ text }) => ({ tokens: [],
     task: { title: text.replace(/ @.*/, ''), tags: text.split(' @').slice(1), priority: 4, project: null, due_at: null, all_day: false } });
   export const uuid = () => 'id' + ++state.ids;
-  export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null };
+  export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {} };
   const noop = () => null;
   export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
@@ -32,6 +36,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', '../../../modules/widget-quick-add',
+  '../../../modules/focus-app-guard', '../../../modules/focus-live-notification',
   '@/features/sync/storage', '@/features/focus/prefs', '@/features/focus/rest', '@/features/reminders/cancel',
   '@/features/reminders/complete', '@/lib/alerts', '@/lib/api', '@/lib/ids', '@/lib/shared', './shared', './widgets']);
 const { state } = await import(mock);
@@ -59,7 +64,7 @@ before(async () => {
 let created: string[];
 beforeEach(() => {
   created = [];
-  Object.assign(state, { disk: new Map([['dayframe-personal-prefs-v1', '{"dayStartHour":0}']]), read: () => {}, owners: [], ids: 0, api: {
+  Object.assign(state, { disk: new Map([['dayframe-personal-prefs-v1', '{"dayStartHour":0}']]), read: () => {}, owners: [], android: [], ids: 0, api: {
     createTask: async (input: Task) => { created.push(input.title); return input; },
     tags: async () => [],
     createTag: async (name: string) => {
@@ -179,4 +184,18 @@ test('a check-in tapped during a refresh keeps its count, so the next one adds t
   await phone.finish(refresh);
   await click('HABIT', { id: 'h' });
   assert.equal(phone.count(), 4);
+});
+
+test('ending the timer from the widget with the app closed also ends the blocking, the banners and the live notification', async () => {
+  const session = { id: 'f', startedAt: new Date(Date.now() - 300_000).toISOString(), plannedSeconds: 1500 };
+  for (const action of ['STOP_FOCUS', 'COMPLETE_FOCUS']) {
+    state.android = [];
+    state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], focus: { date: '', count: 0, seconds: 0, running: session } }));
+    state.api.finishFocus = async () => { throw new Error('offline'); };
+    await click(action, { id: 'f' });
+    assert.deepEqual(state.android, []);
+    state.api.finishFocus = async () => {};
+    await click(action, { id: 'f' });
+    assert.deepEqual(state.android, [['block', 0], ['banners', '[]'], ['live']]);
+  }
 });
