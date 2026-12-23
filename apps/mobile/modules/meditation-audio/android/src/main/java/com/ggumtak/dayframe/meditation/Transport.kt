@@ -34,6 +34,7 @@ internal object Transport {
   private var routeConfirmed = false
   private var promise: Promise? = null
   private var job: ImportJob? = null
+  private var importing: Promise? = null
   private val pendingWrites = linkedMapOf<Journal,() -> Unit>()
   private val commands = linkedMapOf<String,String>()
   private var lease: String? = null
@@ -53,8 +54,12 @@ internal object Transport {
   private fun show() { runCatching { manager.notify(SLOT,notification(ctx,live)) } }
   private fun clearPreview() { preview?.close(); preview = null }
   fun stopPreview() = submit { clearPreview() }
+  // The copying thread may still hang in another app's provider. It deletes its own file whenever it returns.
   private fun cancel() {
-    job?.let { it.cancelled = true; kotlin.concurrent.thread { runCatching { it.input?.close() } } }
+    job?.cancel()
+    job = null
+    importing?.reject("E_CANCELLED","Import cancelled",null)
+    importing = null
   }
   private fun persistTerminal(record: JSONObject?, interrupted: Boolean) {
     val journal = j
@@ -163,7 +168,7 @@ internal object Transport {
       .put("interrupted",j.data.optBoolean("interrupted")).put("rescued",j.data.opt("rescued"))
       .put("notifications",manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 26 ||
         manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE))
-      .put("tracks",tracks).put("local",selected).toString()
+      .put("tracks",tracks).put("local",selected).put("importing",job?.percent).toString()
   }
   private fun mutate(fn: (JSONObject) -> Unit) {
     j.edit { fn(it.getJSONObject("live")) }
@@ -431,21 +436,25 @@ internal object Transport {
         "cancelImport" -> cancel()
         "import" -> {
           check(job == null && live == null)
-          val task = ImportJob(j)
+          val task = ImportJob(j) { submit { changed() } }
           job = task
+          importing = p
+          changed()
           kotlin.concurrent.thread(name="meditation-import") {
             val result = runCatching { task.copy(context,android.net.Uri.parse(input.getString("uri"))) }
             submit {
+              if (job !== task) { task.cleanup(); return@submit } // Cancelled, and already answered.
+              job = null
+              importing = null
               try {
                 result.getOrThrow()
-                check(journal === task.journal)
                 task.publish(input.getString("name"))
-                p.resolve(snapshot())
+                p.resolve(JSONObject(snapshot()).put("trimmed",task.trimmed).toString())
               } catch (e: Throwable) {
                 Log.w("DayframeMeditation","refused import",e)
-                p.reject("E_IMPORT","Import failed",null)
+                p.reject((e as? Refused)?.code ?: "E_IMPORT","Import failed",null)
               }
-              finally { task.cleanup(); job = null; changed() }
+              finally { task.cleanup(); changed() }
             }
           }
           return@submit

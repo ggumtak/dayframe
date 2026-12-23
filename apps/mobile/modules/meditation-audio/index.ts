@@ -15,6 +15,10 @@ export type Snapshot = {
   /** The app was closed while playing. `rescued` is set when the minutes until then were saved: what was linked. */
   interrupted: boolean; rescued?: 'none' | 'habit' | 'task';
   notifications: boolean; tracks: Record<string, string>; local: string; live?: Live;
+  /** Percent of the file that is being copied in. */
+  importing?: number;
+  /** Only in the answer to `import`: just the first 40 minutes were kept. */
+  trimmed?: boolean;
 };
 type Operation = 'attach' | 'snapshot' | 'reserve' | 'release' | 'start' | 'pause' | 'resume' | 'extend' | 'levels' | 'stop'
   | 'checkpoint' | 'ack' | 'detach' | 'import' | 'cancelImport' | 'rename' | 'delete' | 'select'

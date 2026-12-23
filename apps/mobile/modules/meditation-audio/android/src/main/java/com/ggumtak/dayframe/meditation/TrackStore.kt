@@ -3,10 +3,13 @@ package com.ggumtak.dayframe.meditation
 import android.content.Context
 import android.media.*
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.SystemClock
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
@@ -15,39 +18,111 @@ import kotlin.math.*
 
 internal fun label(raw: String) = raw.replace(Regex("[\\p{C}/\\\\]"), "").trim().take(80).ifBlank { "♪" }
 
-internal class ImportJob(val journal: Journal) {
+/** What the app says about a file that was not added. Anything else is a file that cannot be played. */
+internal class Refused(val code: String) : Exception(code)
+internal const val TOO_LONG = "E_LONG"
+internal const val FULL = "E_FULL"
+private const val FILE_MAX = 500000000L
+private const val ALL_MAX = 2000000000L
+private const val PHONE_MIN = 100000000L
+
+// A length the cutter followed to the end is real. Any other one is only what the file says.
+internal fun tooLong(cutter: Cutter, statedMs: Long) =
+  cutter.end < 0 && (cutter.lost || cutter.ms == 0L) && statedMs > KEEP_MS+1000
+
+internal class ImportJob(val journal: Journal, private val progress: () -> Unit) {
   private val id = UUID.randomUUID().toString()
   private val part = File(journal.tracks, "$id.part")
-  @Volatile var cancelled = false
-  @Volatile var input: Closeable? = null
+  private val short = File(journal.tracks, "$id.short")
+  private val opening = CancellationSignal()
+  @Volatile private var cancelled = false
+  @Volatile private var input: Closeable? = null
+  /** Of the whole file, so a long song is done well before 100. */
+  @Volatile var percent = 0
+    private set
+  /** Only the first part of the song was kept. */
+  @Volatile var trimmed = false
+    private set
 
+  fun cancel() {
+    cancelled = true
+    // A slow provider must hold up neither the player nor the app.
+    kotlin.concurrent.thread { runCatching { opening.cancel() }; runCatching { input?.close() } }
+  }
+
+  // Only ever reads the owner's file. The copy is what gets shortened.
   fun copy(ctx: Context, uri: Uri) {
     require(uri.scheme == "content")
     val files = journal.tracks.listFiles() ?: error("directory")
-    check(files.size < 30)
-    val limit = min(100000000L, 1000000000L - files.sumOf { it.length() })
+    if (files.size >= 30) throw Refused(FULL)
+    val room = ALL_MAX - files.sumOf { it.length() }
+    val cutter = Cutter(KEEP_MS)
     var total = 0L
-    ctx.contentResolver.openInputStream(uri)!!.use { stream ->
-      input = stream
-      part.outputStream().use { out ->
-        val block = ByteArray(65536)
-        while (!cancelled) {
-          val n = stream.read(block)
-          if (n < 0) break
-          total += n
-          check(n > 0 && total <= limit && part.usableSpace > 16000000)
-          out.write(block,0,n)
+    ctx.contentResolver.openAssetFileDescriptor(uri,"r",opening)!!.use { source ->
+      val size = source.length
+      source.createInputStream().use { stream ->
+        input = stream
+        part.outputStream().use { out ->
+          val block = ByteArray(65536)
+          while (!cancelled) {
+            val n = stream.read(block)
+            if (n < 0) break
+            check(n > 0)
+            total += n
+            if (total > FILE_MAX) throw Refused(TOO_LONG)
+            if (total > room || part.usableSpace < PHONE_MIN) throw Refused(FULL)
+            out.write(block,0,n)
+            if (cutter.feed(block,n)) break
+            if (size > 0) (total*100/size).toInt().coerceAtMost(99).let { if (it >= percent+5) { percent = it; progress() } }
+          }
+          out.fd.sync()
         }
-        out.fd.sync()
       }
     }
     check(!cancelled)
-    val info = inspect(part)
+    if (cutter.end >= 0) {
+      RandomAccessFile(part,"rw").use { cutter.finish(it); it.fd.sync() }
+      trimmed = true
+    }
+    var info = inspect(part)
+    if (tooLong(cutter,info.frames*1000/info.rate)) {
+      if (!cutter.mp4) throw Refused(TOO_LONG)
+      shorten()
+      info = inspect(part)
+      trimmed = true
+    }
     probe(info,0)
     // The stated length is a guess for a variable-bitrate MP3 without a length header. If nothing plays there, read to
     // the real end. Playback finds that end by itself and repeats from there.
     if (runCatching { probe(info,info.frames-info.rate) }.isFailure)
       probe(info,checkNotNull(lateStart(info.frames,realFrames(info.rate),info.rate)))
+  }
+  // An MP4 file keeps its index in one place, so its first packets are written into a new file, unchanged.
+  private fun shorten() {
+    val ex = MediaExtractor()
+    var out: MediaMuxer? = null
+    try {
+      ex.setDataSource(part.path)
+      ex.selectTrack(0)
+      val format = ex.getTrackFormat(0)
+      if (part.usableSpace < PHONE_MIN) throw Refused(FULL)
+      val muxer = runCatching { MediaMuxer(short.path,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { out = it } }.getOrThrow()
+      val track = runCatching { muxer.addTrack(format) }.getOrElse { throw Refused(TOO_LONG) }
+      muxer.start()
+      val packet = ByteBuffer.allocateDirect(262144)
+      val about = MediaCodec.BufferInfo()
+      while (true) {
+        check(!cancelled)
+        val size = ex.readSampleData(packet,0)
+        if (size < 0 || ex.sampleTime >= KEEP_MS*1000) break
+        about.set(0,size,max(0L,ex.sampleTime),MediaCodec.BUFFER_FLAG_KEY_FRAME)
+        muxer.writeSampleData(track,packet,about)
+        if (!ex.advance()) break
+      }
+      muxer.stop()
+    } finally { runCatching { out?.release() }; ex.release() }
+    RandomAccessFile(short,"rw").use { it.fd.sync() }
+    check(short.renameTo(part))
   }
   private fun probe(info: AudioInfo, start: Long) {
     var frames = 0
@@ -74,7 +149,7 @@ internal class ImportJob(val journal: Journal) {
     check(!cancelled && part.renameTo(File(journal.tracks,id)))
     journal.edit { it.getJSONObject("tracks").put(id,label(name)); it.put("local",id) }
   }
-  fun cleanup() { part.delete() }
+  fun cleanup() { part.delete(); short.delete() }
 }
 
 internal data class AudioInfo(val rate: Int, val frames: Long)
@@ -103,6 +178,14 @@ internal fun loopEnd(frame: Long, start: Long, end: Long, rate: Int): Long? = wh
   frame >= end -> end
   frame - start < rate -> null
   else -> frame
+}
+
+// A song that was cut stops in the middle of the music. Let it die away and come back instead of jumping.
+internal fun seam(frame: Long, end: Long, rate: Int, again: Long): Double = when {
+  end < (KEEP_MS-1000)*rate/1000 -> 1.0
+  end-frame < 4L*rate -> (end-frame).toDouble()/(4*rate)
+  again >= 0 && frame-again < rate*3/2 -> (frame-again).toDouble()/(rate*3/2)
+  else -> 1.0
 }
 
 private fun interface SampleSink { fun emit(sample: Int) }
@@ -186,12 +269,13 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
       if (start >= end) start = overlap + (start-overlap)%(end-overlap)
       var buf = free.take()
       var at = 0
+      var again = -1L // Where this pass began, once the song repeats.
       while (!closed) {
         var frame = start
         decode(file,info,start,{ closed || frame >= end }) { value ->
           val j = (frame - (end-overlap)).toInt()
           val mixed = if (j < 0) value else (value*(overlap-j)+head[j]*j)/overlap
-          buf[at++] = (mixed * .42).toInt().toShort()
+          buf[at++] = (mixed * .42 * seam(frame,end,rate,again)).toInt().toShort()
           if (at == buf.size) {
             ready.put(buf)
             buf = free.take()
@@ -204,6 +288,7 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
         // A resume point can fall past the real end. Only the first pass may start anywhere but the beginning.
         if (real != null) end = real else check(start > overlap)
         start = overlap.toLong()
+        again = start
       }
     } catch (_: Throwable) { failed = true }
   }

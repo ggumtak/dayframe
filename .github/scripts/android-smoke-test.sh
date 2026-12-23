@@ -426,7 +426,7 @@ report_frames checklist
 
 # 명상: the app's own transport against the real player, with a made-up owner, no account and no network
 # (features/selfCheck/meditationSteps.ts). Each link runs one step and logs one line; a missing line is a failure.
-med_step() { # <step> [seconds to wait]
+med_step() { # <step> [seconds to wait] [soft]
   adb shell am start -W -a android.intent.action.VIEW -d "dayframe://self-check-drag?run=meditation-$1" -n "$package/.MainActivity" > /dev/null
   local line="" _
   for _ in $(seq 1 "${2:-60}"); do
@@ -435,7 +435,16 @@ med_step() { # <step> [seconds to wait]
     sleep 1
   done
   echo "${line:-meditation $1: no answer}"
+  [[ "${3:-}" == soft ]] && return
   [[ "$line" == *" $1 ok "* ]] || med_fail "$1: ${line:-no answer}"
+}
+med_file() { # A failure is reported at the end, with the other failures.
+  local line
+  line="$(med_step "$1" "$2" soft)"
+  echo "$line"
+  [[ "$line" == *" $1 ok "* ]] && return
+  drag_failures+=("Meditation $line")
+  adb logcat -d | grep -E "DayframeMeditation|NuMediaExtractor|MP3Extractor|mediaextractor" | tail -40 | tee -a "$out/meditation-import.txt" || true
 }
 med_fail() {
   adb logcat -d > "$out/logcat.txt"
@@ -509,6 +518,12 @@ med_reopen
 med_step empty
 med_step natural 100
 med_gone natural
+# Imported music. One refused file does not hide what happens to the next.
+med_file import 90
+med_file formats 90
+med_file mp3 90
+med_file vbr 90
+med_file long 120
 # Screen off and Doze for a whole session: fade, silence, bells, natural end. The player logs the loudest sample of
 # every second only while this property is set.
 adb shell setprop log.tag.DayframeMeditation DEBUG
@@ -534,8 +549,6 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 sleep 2
 med_step finished
-med_step import 90
-med_step vbr 90
 # The buttons in the shade. Android's shade differs by version, so a button that cannot be found or tapped only warns.
 med_step shade
 if med_tap 일시정지 && ! med_playing; then

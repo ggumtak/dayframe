@@ -9,8 +9,12 @@ export const OWNER = '00000000-0000-4000-8000-0000005e1fc4';
 const LONG = '4d454400-0000-8000-8000-0000005e1fc4';
 const SHORT = '4d454401-0000-8000-8000-0000005e1fc4';
 const LOCAL = '4d454402-0000-8000-8000-0000005e1fc4';
+const TIMELINE = '4d454403-0000-8000-8000-0000005e1fc4';
+// The player answers a repeated command with its first reply, so every session needs an ID of its own.
+let session = 0;
+const fresh = () => '4d4544' + (16 + ++session).toString(16) + '-' + Date.now().toString(16).slice(-4) + '-8000-8000-0000005e1fc4';
 
-type Files = { wav(): string; vbr(): string };
+type Files = Record<'wav' | 'plain' | 'mp3' | 'long' | 'vbr' | 'silent' | 'hollow', () => string>;
 type Report = Record<string, unknown>;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const read = () => invoke(OWNER, 'snapshot');
@@ -133,14 +137,14 @@ const steps = {
   /** Fades from minute 1 to 3, then only a bell each minute. The script turns the screen off and reads the player's log. */
   async timeline() {
     await attach(OWNER);
-    await start(SHORT, 5, { fadeAfterMinutes: 1, intervalBellMinutes: 1 });
+    await start(TIMELINE, 5, { fadeAfterMinutes: 1, intervalBellMinutes: 1 });
     return {};
   },
   /** It ended by itself with the screen off, and in the meantime told nobody that something was wrong. */
   async finished() {
     const opened = await attach(OWNER);
     expect(!opened.live && !opened.interrupted, 'did not end by itself', opened);
-    const { active, elapsed } = await settle(SHORT, 'natural');
+    const { active, elapsed } = await settle(TIMELINE, 'natural');
     expect(active === 300000, 'wrong minutes', { active });
     return { active, elapsed };
   },
@@ -151,7 +155,37 @@ const steps = {
     await invoke(OWNER, 'cancelImport');
     return playFile(files.wav());
   },
-  /** An MP3 that claims to be ten times longer than it is. */
+  /** Only imports. Android must take the ordinary files. What it says about the odd ones is in the report. */
+  async formats(files: Files) {
+    await attach(OWNER);
+    const seen: Record<string, string> = {};
+    for (const kind of ['plain', 'mp3', 'vbr', 'silent', 'hollow'] as const) {
+      seen[kind] = await invoke(OWNER, 'import', { name: kind, uri: files[kind]() }).then(
+        async ({ local }) => { await invoke(OWNER, 'delete', { id: local }); return 'ok'; },
+        (error: { code?: string }) => error.code ?? 'error');
+    }
+    expect(seen.plain === 'ok' && seen.mp3 === 'ok', 'an ordinary MP3 was refused', seen);
+    return seen;
+  },
+  async mp3(files: Files) {
+    await attach(OWNER);
+    return playFile(files.mp3());
+  },
+  /** 43 minutes: only the first 40 are kept, and they play. */
+  async long(files: Files) {
+    await attach(OWNER);
+    const uri = files.long(), from = performance.now();
+    const { local, trimmed } = await invoke(OWNER, 'import', { name: 'long', uri });
+    const took = Math.round(performance.now() - from);
+    expect(trimmed && !snapshot()?.importing, 'was not shortened', { trimmed });
+    const id = fresh();
+    await start(id, 45);
+    const seen = await advances();
+    await command(live(), 'stop', { outcome: 'cancel' });
+    await invoke(OWNER, 'delete', { id: local });
+    return { took, ...seen };
+  },
+  /** An MP3 that claims to be five times longer than it is. */
   async vbr(files: Files) {
     await attach(OWNER);
     return playFile(files.vbr());
@@ -172,9 +206,9 @@ const steps = {
   },
 };
 async function playFile(uri: string) {
-  const { tracks, local } = await invoke(OWNER, 'import', { name: 'self-check', uri });
-  expect(local && tracks[local] === 'self-check', 'the file was not imported', tracks);
-  await start(LOCAL, 1);
+  const { tracks, local, trimmed } = await invoke(OWNER, 'import', { name: 'self-check', uri });
+  expect(local && tracks[local] === 'self-check' && !trimmed, 'the file was not imported whole', { tracks, trimmed });
+  await start(fresh(), 1);
   const result = await advances(11000); // Past the end of the file, so that it repeats.
   await command(live(), 'stop', { outcome: 'cancel' });
   expect((await invoke(OWNER, 'rename', { id: local, name: 'renamed' })).tracks[local] === 'renamed', 'was not renamed');
