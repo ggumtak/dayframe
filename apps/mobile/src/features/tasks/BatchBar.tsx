@@ -73,13 +73,7 @@ const batchDurationChoices: { minutes: number | null; label: string }[] = [
   { minutes: null, label: '지우기' },
 ];
 
-const batchTimeChoices: { value: BatchTimeChoice; label: string }[] = [
-  { value: 'keep', label: '시간 유지' },
-  { value: 'all_day', label: '종일' },
-  { value: 9 * 60, label: '09:00' },
-  { value: 14 * 60, label: '14:00' },
-  { value: 19 * 60, label: '19:00' },
-];
+const batchTimeChoices: BatchTimeChoice[] = ['keep', 'all_day', 9 * 60, 14 * 60, 19 * 60];
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -1533,18 +1527,16 @@ export function BatchBar({
 
       <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={`할 일 ${count}개 일정 변경`}>
         <ScrollView style={{ maxHeight: Math.min(540, Math.max(300, windowHeight * 0.72)) }} showsVerticalScrollIndicator={false}>
-          <ScrollView
-            horizontal showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 6, paddingBottom: space.sm }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: space.sm }}>
             {batchTimeChoices.map((choice) => (
               <Chip
-                key={String(choice.value)}
-                icon={choice.value === 'keep' ? undefined : 'clock'}
-                label={choice.label}
-                selected={batchTime === choice.value}
-                onPress={() => setBatchTime(choice.value)} />
+                key={String(choice)}
+                icon={choice === 'keep' ? undefined : 'clock'}
+                label={choice === 'keep' ? '시간 유지' : choice === 'all_day' ? '종일' : formatTime(choice, timeFormat)}
+                selected={batchTime === choice}
+                onPress={() => setBatchTime(choice)} />
             ))}
-          </ScrollView>
+          </View>
           {batchTime !== 'keep' ? (
             <Button
               kind="secondary"
