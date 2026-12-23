@@ -581,6 +581,38 @@ test("SQL and JS agree on reserved variants, including legacy raw imports and mu
   } finally { await db.exec("rollback"); }
 });
 
+test("the kind migration changes no existing row or table, runs twice, and its rollback leaves the same data", async () => {
+  await db.exec("reset role; begin");
+  try {
+    const sql = await readFile(new URL("../supabase/migrations/20261223000000_task_kind.sql", import.meta.url), "utf8");
+    const rollback = sql.match(/^--   drop .*;/gm)!.map(line => line.slice(2)).join("\n");
+    const snapshot = async () => (await db.query(`select
+      (select jsonb_agg(to_jsonb(t)||jsonb_build_object('xmin',t.xmin::text) order by id) from public.tasks t) tasks,
+      (select jsonb_agg(to_jsonb(t)||jsonb_build_object('xmin',t.xmin::text) order by id) from public.tags t) tags,
+      (select jsonb_agg(to_jsonb(t)||jsonb_build_object('xmin',t.xmin::text) order by task_id,tag_id) from public.task_tags t) links,
+      (select jsonb_agg(to_jsonb(c) order by table_name,ordinal_position) from information_schema.columns c
+        where table_schema='public' and table_name<>'tasks_with_kind') columns,
+      (select jsonb_agg(tgname order by tgname) from pg_trigger) triggers,
+      (select jsonb_agg(policyname order by policyname) from pg_policies) policies`)).rows[0];
+    const objects = async () => (await db.query(`select to_regprocedure('public.create_tasks_with_kind(jsonb)') a,
+      to_regclass('public.tasks_with_kind') b, to_regclass('public.tags_check_only_owner') c,
+      to_regprocedure('public.is_check_only_tag(text)') d`)).rows[0] as object;
+    const before = await snapshot();
+    await db.exec(rollback);
+    assert.deepEqual(Object.values(await objects()), [null, null, null, null]);
+    assert.deepEqual(await snapshot(), before);
+    for (let run = 0; run < 2; run++) {
+      await db.exec(sql);
+      assert.deepEqual(await snapshot(), before);
+    }
+    assert.ok(Object.values(await objects()).every(Boolean));
+    // Every column of the table is in the view, plus the kind.
+    const names = async (table: string) => (await db.query<{ n: string }>(
+      "select column_name n from information_schema.columns where table_schema='public' and table_name=$1 order by ordinal_position", [table])).rows.map(row => row.n);
+    assert.deepEqual(await names("tasks_with_kind"), [...await names("tasks"), "kind"]);
+  } finally { await db.exec("rollback"); }
+});
+
 test("a deep joined open page probes task links by owner and marker or task, never by owner alone", async () => {
   const owner = crypto.randomUUID();
   await db.exec("reset role; begin");

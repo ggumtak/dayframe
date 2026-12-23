@@ -1,3 +1,14 @@
+-- 집중/체크만. Additive only: two functions, one view, one partial index. No table, column or row changes, and the
+-- deployed API and apps do not touch any of it. Deploy order: this, then the api function, then the app.
+-- Rollback, once no deployed api or app needs it (tasks, tags and links stay as they are):
+--   drop function public.create_tasks_with_kind(jsonb);
+--   drop view public.tasks_with_kind;
+--   drop index public.tags_check_only_owner;
+--   drop function public.is_check_only_tag(text);
+-- The view lists the columns `tasks` has now. A later migration that adds a column must recreate it.
+set local lock_timeout = '5s';
+set local statement_timeout = '60s';
+
 -- Match JS trim (ECMAScript WhiteSpace + LineTerminator), NFC and ASCII case.
 -- NFC also maps the Kelvin sign to K. Leave existing spellings and links intact.
 create or replace function public.is_check_only_tag(value text)
@@ -7,7 +18,8 @@ returns boolean language sql immutable strict parallel safe security invoker set
     'NFC') collate "C") = '__df_checkonly'
 $$;
 revoke all on function public.is_check_only_tag(text) from public, anon, authenticated;
-grant execute on function public.is_check_only_tag(text) to authenticated;
+-- Every role that writes tags evaluates the index predicate below.
+grant execute on function public.is_check_only_tag(text) to authenticated, service_role;
 
 -- Nonunique so an account with several legacy variants remains readable.
 create index if not exists tags_check_only_owner on public.tags(user_id,id)
