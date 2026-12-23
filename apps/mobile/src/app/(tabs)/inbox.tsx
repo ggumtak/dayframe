@@ -31,6 +31,7 @@ import {
 } from '@/features/keyboard';
 import { orderProjects } from '@/features/drawer/model';
 import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { DONE_WINDOW_LABELS, LIST_SORT_LABELS } from '@/features/settings/labels';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
@@ -93,13 +94,7 @@ function describeSavedFilter(filter: SavedFilter): string {
   return parts.join(' · ');
 }
 
-const sortLabels: Record<SortMode, string> = {
-  manual: '직접 정렬',
-  smart: '추천순',
-  schedule: '일정순',
-  priority: '우선순위순',
-  title: '이름순',
-};
+const sortLabels: Record<SortMode, string> = LIST_SORT_LABELS;
 
 const filterOptions: { value: ListFilter; label: string }[] = [
   { value: 'all', label: '전체' },
@@ -113,11 +108,11 @@ const taskIdOf = (task: Task) => task.id;
 
 type DoneWindow = 'today' | '3' | '7' | '30' | 'all';
 const doneWindows: { value: DoneWindow; label: string; short: string }[] = [
-  { value: 'today', label: '오늘', short: '오늘' },
-  { value: '3', label: '최근 3일', short: '3일' },
-  { value: '7', label: '최근 7일', short: '7일' },
-  { value: '30', label: '최근 30일', short: '30일' },
-  { value: 'all', label: '전체', short: '전체' },
+  { value: 'today', label: DONE_WINDOW_LABELS.today, short: '오늘' },
+  { value: '3', label: DONE_WINDOW_LABELS[3], short: '3일' },
+  { value: '7', label: DONE_WINDOW_LABELS[7], short: '7일' },
+  { value: '30', label: DONE_WINDOW_LABELS[30], short: '30일' },
+  { value: 'all', label: DONE_WINDOW_LABELS.all, short: '전체' },
 ];
 const isDoneWindow = (value: string): value is DoneWindow => doneWindows.some((item) => item.value === value);
 const isScope = (value: string): value is Scope => value.length > 0;

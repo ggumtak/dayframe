@@ -61,6 +61,16 @@ export default [
     { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(), { click: { text: '집중 시작' } },
     { click: { label: '자유 부탁' } }, { wait: 600 },
   ] },
+  { name: 'ai-view-settings', path: '/assistant', viewport: { width: 320, height: 900 }, steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '화면 보기 설정을 정리해 줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 }, { expectText: '→ 오전 8:30 ~ 자정' },
+  ] },
+  { name: 'ai-view-settings-applied', path: '/', steps: [
+    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(),
+    { fill: { label: '무엇을 도와드릴까요?', value: '화면 보기 설정을 정리해 줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 }, { click: { label: '선택한 7개 적용' } }, { wait: 700 },
+    { click: { label: '뒤로' } }, { click: { label: '뒤로' } }, { wait: 400 }, { expectText: '이번 주' },
+  ] },
   { name: 'ai-key-empty', path: '/ai-key' },
   { name: 'ai-key-saved', path: '/ai-key', steps: [{ fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }] },
   { name: 'ai-key-checked', path: '/ai-key', steps: [
