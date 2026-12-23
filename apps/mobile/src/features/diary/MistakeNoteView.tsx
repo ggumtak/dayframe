@@ -74,7 +74,7 @@ import {
 } from './sonnetOrganizer';
 import {
   createMistake,
-  editMistake,
+  saveOpenedMistake,
   getMistakeStore,
   getWeeklyMemo,
   removeMistake,
@@ -510,7 +510,7 @@ export function MistakeNoteView({
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
-  const keepDraft = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
+  const { keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
     if (!mistake || newRawText.current) return;
     newRawText.current = mistake;
     resetComposer(mistake);
@@ -697,7 +697,7 @@ export function MistakeNoteView({
     const trimmed = editDraft.current.trim();
     if (!trimmed) return;
     haptic.light();
-    editMistake(editingEntry.id, trimmed);
+    saveOpenedMistake(editingEntry, trimmed);
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
     if (isPastWeek) autoTriggered.current = true;
@@ -856,6 +856,7 @@ export function MistakeNoteView({
             maxLength={MAX_MISTAKE_RAW_CHARS}
             onChangeText={(text) => {
               newRawText.current = text;
+              typedDraft();
               composer.typedText(text);
               setCanAdd(Boolean(text.trim()));
             }}

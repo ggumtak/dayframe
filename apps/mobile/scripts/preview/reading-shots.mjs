@@ -96,7 +96,9 @@ function data(mode, date = now) {
 }
 
 function shot(name, mode, path, steps, view = {}) {
-  const date = mode === 'new' ? now.with({ day: 25 }) : mode === 'behind' ? now.with({ day: 19 }) : now;
+  // Today's pages depend on the days left in the month, so a scene that names them has a fixed day.
+  const day = { new: 25, behind: 19, 'ebook-new': 22 }[mode];
+  const date = day ? now.with({ day }) : now;
   const shift = date.since(now).days * 86400000;
   const clock = shift ? 'const baseDate = Date.now.bind(Date); Date.now = () => baseDate() + ' + shift + ';' : '';
   return { name: 'reading-' + name, storage: data(mode, date), path, steps,

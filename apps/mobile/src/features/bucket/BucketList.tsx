@@ -40,7 +40,9 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   const store = useMemo(() => bucketFor(owner), [owner]);
   const syncStatus = useRecordSyncStatus();
   const [rows, setRows] = useState<BucketWish[]>();
+  // The new wish keeps its text while another one is edited.
   const [draft, setDraft] = useState('');
+  const [edited, setEdited] = useState('');
   const [editing, setEditing] = useState<BucketWish>();
   const [deleting, setDeleting] = useState<BucketWish>();
   const [error, setError] = useState('');
@@ -77,16 +79,10 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
     return () => cancelAnimationFrame(frame);
   }, [ref, metrics, focused, rows, wishId, at]);
 
-  function beginEdit(row: BucketWish, title: string) {
-    if (saving.current) return;
-    setEditing(row);
-    setDraft(title);
-    setError('');
-  }
+  const text = editing ? edited : draft;
 
   const cancelEdit = useCallback(() => {
     setEditing(undefined);
-    setDraft('');
     Keyboard.dismiss();
   }, []);
 
@@ -105,10 +101,10 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
     return () => back.remove();
   }, [canCancel, cancelEdit]);
 
-  function failed(reason: unknown) {
+  const failed = useCallback((reason: unknown) => {
     setError(reason instanceof StaleWishError ? '다른 기기에서 변경됐어요. 최신 내용을 확인해 주세요.'
       : '저장하지 못했어요. 기기 저장 공간을 확인해 주세요.');
-  }
+  }, []);
 
   function confirmDelete() {
     if (!deleting) return;
@@ -119,15 +115,17 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   }
 
   async function save() {
-    if (!draft.trim() || saving.current) return;
+    if (!text.trim() || saving.current) return;
     const submitted = draftVersion.current;
     saving.current = true;
     setError('');
     try {
-      await (editing ? store.rename(editing.id, draft, editing) : store.add(uuid(), draft));
+      await (editing ? store.rename(editing.id, text, editing) : store.add(uuid(), text));
       if (!editing) resetScroll();
       // A slow disk write must not clear newer input.
-      if (submitted === draftVersion.current) cancelEdit();
+      if (submitted !== draftVersion.current) return;
+      if (!editing) setDraft('');
+      cancelEdit();
     } catch (error) {
       failed(error);
     } finally {
@@ -136,12 +134,33 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   }
 
   // With nothing to save yet, the key puts the cursor where the text goes.
-  useAddShortcut(!rows || editing ? undefined : draft.trim() ? save : () => input.current?.focus(), { typing: 'any' });
+  useAddShortcut(!rows || editing ? undefined : text.trim() ? save : () => input.current?.focus(), { typing: 'any' });
 
   const note = editing?.alternatives?.length ? '저장하면 지금 편집 중인 제목만 남아요.'
     : owner.startsWith('self-check-') ? '이 기기에만 저장'
       : syncStatus === SYNC_OFFLINE || syncStatus === SYNC_RETRY ? syncStatus : '';
   const completed = rows?.filter(row => row.done).length ?? 0;
+  const editingId = editing?.id;
+  // Kept between keystrokes: drawing hundreds of rows for every letter makes typing lag.
+  const list = useMemo(() => rows?.length ? (
+    <SortableList items={rows} keyOf={item => item.id}
+      onReorder={(next, moved) => {
+        const target = rows[next.indexOf(moved)];
+        setError('');
+        void reorderWish(owner, moved.id, target.id).catch(failed);
+      }}
+      renderItem={item => (
+        <WishRow item={item} linked={item.id === wishId ? linked : undefined} editing={editingId === item.id}
+          onEdit={title => {
+            if (saving.current) return;
+            setEditing(item);
+            setEdited(title);
+            setError('');
+          }}
+          onToggle={() => { setError(''); void store.toggle(item.id).catch(failed); }}
+          onDelete={() => { Keyboard.dismiss(); setDeleting(item); }} />
+      )} />
+  ) : null, [rows, owner, store, wishId, editingId, failed]);
   return (
     <>
       <ScreenKeyboardAvoid style={styles.page}>
@@ -154,13 +173,13 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
               <TextInput ref={input}
                 key={editing?.id ?? 'new'} autoFocus={!!editing} selectTextOnFocus={!!editing}
                 accessibilityLabel={editing ? '버킷리스트 수정' : '버킷리스트 입력'}
-                value={draft} placeholder="해보고 싶은 일"
-                onChangeText={value => { draftVersion.current++; setDraft(value); }}
+                value={text} placeholder="해보고 싶은 일"
+                onChangeText={value => { draftVersion.current++; (editing ? setEdited : setDraft)(value); }}
                 placeholderTextColor={colors.textMuted} maxLength={300}
                 style={[type.body, styles.field, { color: colors.text }]}
                 onSubmitEditing={save} returnKeyType="done" />
               {editing ? <IconButton name="x" label="수정 취소" onPress={cancelEdit} /> : null}
-              <Button label={editing ? '저장' : '추가'} disabled={!draft.trim()} onPress={save} style={styles.add} />
+              <Button label={editing ? '저장' : '추가'} disabled={!text.trim()} onPress={save} style={styles.add} />
             </View>
             {note ? <View style={styles.note}>
               <Icon name={editing?.alternatives?.length ? 'info' : 'cloud'} size={15} color={colors.textMuted} />
@@ -177,20 +196,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
                 scrollEnabled={scrollEnabled} onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag}
                 onLayout={onLayout} onContentSizeChange={onContentSizeChange} scrollEventThrottle={16}
                 contentContainerStyle={styles.list}>
-                {rows.length ? (
-                  <SortableList items={rows} keyOf={item => item.id}
-                    onReorder={(next, moved) => {
-                      const target = rows[next.indexOf(moved)];
-                      setError('');
-                      void reorderWish(owner, moved.id, target.id).catch(failed);
-                    }}
-                    renderItem={item => (
-                      <WishRow item={item} linked={item.id === wishId ? linked : undefined} editing={editing?.id === item.id}
-                        onEdit={title => beginEdit(item, title)}
-                        onToggle={() => { setError(''); void store.toggle(item.id).catch(failed); }}
-                        onDelete={() => { Keyboard.dismiss(); setDeleting(item); }} />
-                    )} />
-                ) : (
+                {list ?? (
                   <View style={styles.empty}>
                     <View style={[styles.star, { backgroundColor: colors.accentSoft }]}>
                       <Icon name="star" size={26} color={colors.accentText} />

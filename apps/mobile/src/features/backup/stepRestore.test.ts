@@ -38,7 +38,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const accessPlanning = none, accessPlanningExtras = none, accessPlanningDrafts = none, accessReading = none,
     accessSkin = none, accessWorkoutPair = none, accessWorkouts = none, exportPlanning = none, exportPlanningExtras = none,
     exportPlanningDrafts = none, exportReading = none, accessEbooks = none, ebookProtection = none, exportEbooks = none, importEbook = none,
-    accessNotes = (_, change) => change ? state.notes = change(state.notes) : state.notes, notesProtection = () => state.badNotes, flushWriters = () => !state.unwritten, backupLine = n => 'notes ' + n, backupPartial = 'skipped notes', exportSkin = none, exportWorkouts = none, exportPrograms = none,
+    accessNotes = (_, change) => change ? state.notes = change(state.notes) : state.notes, notesProtection = () => state.badNotes, readyDiary = async () => { if (state.diaryLost) throw Error('damaged'); return { map: {}, unreadable: state.badDays ?? [] }; }, flushWriters = () => !state.unwritten, backupLine = n => 'notes ' + n, backupPartial = 'skipped notes', exportSkin = none, exportWorkouts = none, exportPrograms = none,
     importPlanning = none, importPlanningExtras = none, importPlanningDrafts = none, importReading = none, importSkin = none,
     importWorkout = none, restoreProgramBackup = none, accessMeditation = none, exportMeditation = none, importMeditation = none,
     meditationKey = 'meditation', occupied = () => state.locked,
@@ -147,5 +147,11 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
     assert.equal((await exportBackup(owner)).incompleteNotes, true);
     Object.assign(state, { badNotes: undefined, unwritten: true });
     assert.equal((await exportBackup(owner)).incompleteNotes, true);
+    // Neither is a diary, or a day of it, that could not be read.
+    for (const lost of [{ badDays: ['2026-12-19'] }, { badDays: [], diaryLost: true }]) {
+      Object.assign(state, { unwritten: false, ...lost });
+      const result = await exportBackup(owner);
+      assert.deepEqual([result.incompleteNotes, result.partial], [true, true]);
+    }
   } finally { hooks.deregister(); }
 });

@@ -27,6 +27,11 @@ export function checkInLabel(habit: CheckInHabit, doneToday: boolean, weeklyGoal
   return weeklyGoalMet ? `${label}, 주간 목표 달성` : label;
 }
 
+/** A day marked done from a selection: at least the goal, and never fewer than were already checked in. */
+export function doneCount(habit: Pick<CheckInHabit, 'cadence' | 'target_count'>, checkedIn: number): number {
+  return habit.cadence === 'weekly' ? 1 : Math.max(checkedIn, habit.target_count);
+}
+
 /** Finishing a routine step fills a daily goal, unlike a single +1 check-in. */
 export function routineCompletion(habit: Pick<CheckInHabit, 'cadence' | 'target_count'>, todayCount: number, last: boolean) {
   const count = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);

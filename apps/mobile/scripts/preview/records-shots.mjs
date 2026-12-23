@@ -12,6 +12,8 @@ const storage = {
     revision: 1, base: { wishes, deletedIds: [] }, blocked: [], imported: [],
   }),
 };
+const at = '2026-01-01T12:00:00.000Z';
+const diaryDays = more => JSON.stringify({ '2026-01-01': { date: '2026-01-01', content: '첫 일기', promptUsed: null, createdAt: at, updatedAt: at }, ...more });
 const bucket = {
   path: '/diary?section=bucket', storage,
   steps: [{ expectText: '버킷리스트' }, { expectText: wishes[0].title }, { expectText: '1개 완료' }],
@@ -44,6 +46,46 @@ export default [
       await target.waitFor({ timeout: 3000 });
       if (!await target.evaluate(el => el.getBoundingClientRect().bottom < innerHeight)) throw Error('Wish out of view');
     } }, { snap: 'target' }, { click: { label: '기록으로 돌아가기' } }, { expectText: '관찰일기' }] },
+  // A half-typed wish waits while another one is edited.
+  { name: 'records-wish-draft', ...bucket, steps: [...bucket.steps, { measure: async page => {
+    const box = page.getByLabel('버킷리스트 입력');
+    await box.fill('아직 안 넣은 소망');
+    await page.getByLabel(wishes[0].title + ' 수정').click();
+    const edit = page.getByLabel('버킷리스트 수정');
+    if (await edit.inputValue() !== wishes[0].title) throw Error('Edit text');
+    await page.getByLabel('수정 취소').click();
+    if (await box.inputValue() !== '아직 안 넣은 소망') throw Error('Draft lost by a cancelled edit');
+    await page.getByLabel(wishes[0].title + ' 수정').click();
+    await edit.fill('제주 바닷가 걷기');
+    await page.getByText('저장', { exact: true }).click();
+    await page.getByText('제주 바닷가 걷기', { exact: true }).waitFor();
+    if (await box.inputValue() !== '아직 안 넣은 소망') throw Error('Draft lost by a saved edit');
+    await page.getByText('추가', { exact: true }).click();
+    await page.getByText('아직 안 넣은 소망', { exact: true }).waitFor();
+    if (await box.inputValue() !== '') throw Error('Box not cleared');
+  } }] },
+  // What is in the box is on the phone a second after the last key, not only once the app is left.
+  ...[['insight', '깨달음 입력'], ['mistake', '실수 입력']].map(([section, label]) => ({
+    name: 'records-draft-' + section, path: '/diary?section=' + section, steps: [{ measure: async page => {
+      const stored = () => page.evaluate(() => localStorage.getItem('dayframe-box-drafts-v1') ?? '');
+      await page.getByLabel(label).fill('아직 안 남긴 글');
+      await page.waitForTimeout(1500);
+      if (!(await stored()).includes('아직 안 남긴 글')) throw Error('Only in memory');
+    } }],
+  })),
+  // A diary the phone can't read, or one day of it, is missing from a backup. The owner hears of it.
+  ...[
+    ['ok', diaryDays({}), /백업 파일을 저장했어요|기기에 있는 자료만 저장했어요/],
+    ['day', diaryDays({ '2026-01-02': { version: 9 } }), /일부 글은 읽을 수 없어/],
+    ['damaged', '{"broken', /일부 글은 읽을 수 없어/],
+  ].map(([name, diary, said]) => ({
+    name: 'records-backup-' + name, path: '/settings/data', initScript: rpc + releases,
+    storage: { 'account-sync/mirror-owner': USER_ID, 'dayframe-diary-entries-v1': diary },
+    steps: [{ measure: async page => {
+      await page.getByText('백업 내보내기', { exact: true }).click();
+      await page.getByText(said).first().waitFor({ timeout: 8000 });
+    } }],
+  })),
   { name: 'records-redirect', ...bucket, path: '/bucket-list' },
   { name: 'records-remembered', ...bucket, path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'bucket' } },
   { name: 'records-inbox', path: '/inbox' },
