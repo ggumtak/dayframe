@@ -5,7 +5,7 @@ import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { ToastHost } from '@/components/ToastHost';
-import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
+import { Button, Card, Divider, Header, Icon, type IconName, Row, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
@@ -44,6 +44,15 @@ const byId = (v: { id: string }) => v.id;
 const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
   s.done ? (s.kg || copy.bodyOnly) + '×' + (s.reps || '–') + unit(s) : '–').join(' · ');
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
+function BarKey({ icon, text, label, scale, run }: { icon: IconName; text: string; label: string; scale: number; run: () => void }) {
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={run}
+    style={({ pressed }) => [styles.action, { width: 56, height: 54, borderRadius: radius.lg,
+      backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
+    <Icon name={icon} color={colors.textMuted} size={18} />
+    <Txt variant="smallStrong" numberOfLines={1} style={{ fontSize: Math.min(13, 18 / scale), lineHeight: Math.min(19, 23 / scale) }}>{text}</Txt>
+  </Pressable>;
+}
 function exerciseNames(entries: Entry[]) {
   const names = new Set<string>();
   for (const entry of entries) for (const group of entry.blocks) {
@@ -624,14 +633,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
-            {bulk ? <Action icon="rotate-ccw" label="모두 완료 취소" run={undoAll} /> :
-              d.undo && <Action icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
-            {spot && <Pressable accessibilityRole="button" accessibilityLabel="모두" onPress={() => askAll(true)}
-              style={({ pressed }) => [styles.action, { width: 56, height: 54, borderRadius: radius.lg,
-                backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
-              <Icon name="check-circle" color={colors.textMuted} size={18} />
-              <Txt variant="smallStrong" numberOfLines={1} style={{ fontSize: Math.min(13, 18 / scale), lineHeight: Math.min(19, 23 / scale) }}>모두</Txt>
-            </Pressable>}
+            {bulk ? <BarKey icon="rotate-ccw" text="취소" label="모두 완료 취소" scale={scale} run={undoAll} /> :
+              d.undo && <BarKey icon="rotate-ccw" text="취소" label="완료 취소" scale={scale} run={() => check(d.undo!.id)} />}
+            {spot && <BarKey icon="check-circle" text="모두" label="모두" scale={scale} run={() => askAll(true)} />}
             <Pressable accessibilityRole="button" accessibilityLabel={spot ? '다음 세트 기록' : '마치기'}
               onPress={() => spot ? check(spot.set.id) : go('finish')}
               style={({ pressed }) => [styles.fill, styles.action, { backgroundColor: colors.accent, minHeight: 54,
