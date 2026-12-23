@@ -260,6 +260,18 @@ function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
   );
 }
 
+/** One dot per 뽀모도로 set, filled up to the last finished one. */
+function SetDots({ done, total }: { done: number; total: number }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.dotsWrap}>
+      {Array.from({ length: total }, (_, index) => (
+        <View key={index} style={[styles.roundDot, { backgroundColor: index < done ? colors.accent : colors.border }]} />
+      ))}
+    </View>
+  );
+}
+
 /** Linked Habit card mirroring the linked Task card: round habit ring for quick check-in and progress bar. */
 const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: number }) {
   const { colors } = useTheme();
@@ -393,7 +405,7 @@ export default function Focus() {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
     setTarget, setDurationOverride, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
-    endRest, plan, skipPlan, planSet,
+    endRest, plan, skipPlan, runningSet,
   } = status;
 
   const meditation = useMeditationTab();
@@ -943,13 +955,7 @@ export default function Focus() {
     <View
       accessible style={styles.roundRow}
       accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${shortBreakMinutes}분`}>
-      <View style={styles.dotsWrap}>
-        {Array.from({ length: rounds }, (_, index) => (
-          <View
-            key={index}
-            style={[styles.roundDot, { backgroundColor: index < completedInCycle ? colors.accent : colors.border }]} />
-        ))}
-      </View>
+      <SetDots done={completedInCycle} total={rounds} />
       <Txt variant="caption" tone="muted" tabular>
         {onBreak
           ? `${completedInCycle}/${rounds}`
@@ -1078,7 +1084,12 @@ export default function Focus() {
                   {activeTarget ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
 
-                {planSet ? <Txt variant="caption" tone="muted" tabular>{pomoCopy.set(planSet.current, planSet.total)}</Txt> : null}
+                {runningSet ? (
+                  <View accessible style={styles.roundRow} accessibilityLabel={pomoCopy.set(runningSet.current, runningSet.total)}>
+                    <SetDots done={runningSet.current - 1} total={runningSet.total} />
+                    <Txt variant="caption" tone="muted" tabular>{pomoCopy.set(runningSet.current, runningSet.total)}</Txt>
+                  </View>
+                ) : null}
 
                 {!isRunningStopwatch ? (
                   <FocusAdjustChips onShorten={shortenFiveMin} onExtend={extendFiveMin} />

@@ -171,6 +171,8 @@ export interface FocusStatusValue {
   skipPlan: () => void;
   /** The set now running of a task's own 뽀모도로. */
   planSet: { current: number; total: number } | null;
+  /** Which 뽀모도로 set is running: of its own number of sets, else of the round up to the long break. */
+  runningSet: { current: number; total: number } | null;
   day: PlainDate;
   timeZone: string;
   todayStats: { count: number; seconds: number };
@@ -1066,6 +1068,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const { remainingRounds: setsLeft, totalRounds: setsTotal } = activeRoundsMeta ?? {};
   const planSet = useMemo(() => (running?.task_id && setsLeft && setsTotal && setsTotal > 1
     ? { current: setsTotal - setsLeft + 1, total: setsTotal } : null), [running?.task_id, setsLeft, setsTotal]);
+  const inPomodoro = !!running && activeMode === 'pomodoro';
+  const cycleRounds = activeSessionPrefs.roundsBeforeLongBreak;
+  const runningSet = useMemo(() => {
+    if (!inPomodoro) return null;
+    if (setsLeft && setsTotal) return setsTotal > 1 ? { current: setsTotal - setsLeft + 1, total: setsTotal } : null;
+    return isFinalFiniteRound || !(cycleRounds > 1) ? null
+      : { current: (pomodoroRoundsToday % cycleRounds) + 1, total: cycleRounds };
+  }, [inPomodoro, setsLeft, setsTotal, isFinalFiniteRound, cycleRounds, pomodoroRoundsToday]);
 
   const finishedRestEndsAtRef = useRef<number | null>(null);
   const latestRef = useRef({
@@ -1682,6 +1692,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     plan,
     skipPlan,
     planSet,
+    runningSet,
     day,
     timeZone,
     todayStats,
@@ -1703,7 +1714,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     endRest,
   }), [
     running, activeMod, isActive, isPaused, isRunningStopwatch, activeMode, rest, onBreak, target, activeTarget,
-    durationOverride, effectiveMinutes, plan, skipPlan, planSet, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
+    durationOverride, effectiveMinutes, plan, skipPlan, planSet, runningSet, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
     pickTargetPending, clearPickTargetPending, nameOf, setTarget, setDurationOverride, startByHand, startFor,
     togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop, completeFromPill, endRest,
   ]);
@@ -1793,6 +1804,7 @@ export function useFocusStatus(): FocusStatusValue {
       plan: null,
       skipPlan: noop,
       planSet: null,
+      runningSet: null,
       day: logicalToday(deviceTimeZone()),
       timeZone: deviceTimeZone(),
       todayStats: { count: 0, seconds: 0 },
