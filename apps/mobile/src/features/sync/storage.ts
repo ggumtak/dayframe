@@ -25,7 +25,7 @@ import { skinPages } from '../skin/state.ts';
 import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
 import {
-  domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
+  DamagedRecord, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
   pack, readRecords, recordKeys, rewriteKey, same, unpack, weeklyMemoKey,
 } from './records.ts';
 
@@ -192,6 +192,15 @@ export const recordStorage = {
   getItem: (key: string) => ordered(async () => {
     if (ownerKeys.has(key) && !replica) return null;
     return recordDisk.getItem(replica ? diskKey(replica.id, key) : key);
+  }),
+  /** For showing or handing over the whole record: rejects with DamagedRecord where `getItem` answers null for lost parts. */
+  getWhole: (key: string) => ordered(async () => {
+    // Marked: parts were lost, and the server's copy has not filled them in yet.
+    if (replica?.unreadable.has(key)) throw new DamagedRecord();
+    const damaged = new Map<string, string>();
+    const [[, raw]] = await recordDisk.multiGet([replica ? diskKey(replica.id, key) : key], false, damaged);
+    if (damaged.size) throw new DamagedRecord();
+    return raw;
   }),
   setItem: (key: string, raw: string) => write(key, raw),
   removeItem: (key: string) => write(key, null),

@@ -35,7 +35,7 @@ import {
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { recoveryAction } from './mcpRecovery.ts';
-import { diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
+import { DamagedRecord, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
 
 // Node loads one isolated module per simulated device or restart.
 const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => import('./storage.ts?' + query);
@@ -866,8 +866,11 @@ test('unreadable records · a missing part or corrupt row sends no deletion, kee
     const second = await loadStorage('device=unreadable-records&restart=1');
     await second.bindRecords('owner', 'owner');
     assert.equal(await second.recordStorage.getItem(diaryKey), null);
+    await assert.rejects(second.recordStorage.getWhole(diaryKey), DamagedRecord);
     const added = day('2026-12-03', '새 기록');
     await second.recordStorage.setItem(diaryKey, JSON.stringify({ '2026-12-03': added }));
+    // The row reads well again, but it holds only what was written since.
+    await assert.rejects(second.recordStorage.getWhole(diaryKey), DamagedRecord);
 
     sent.length = 0;
     const third = await loadStorage('device=unreadable-records&restart=2');
@@ -875,6 +878,7 @@ test('unreadable records · a missing part or corrupt row sends no deletion, kee
     await sync(third);
     assert.deepEqual(sent, [{ key: diaryKey + '/2026-12-03', value: added }]);
     assert.deepEqual(JSON.parse(await third.recordStorage.getItem(diaryKey) ?? '{}'), { ...days, '2026-12-03': added });
+    assert.equal(await third.recordStorage.getWhole(diaryKey), await third.recordStorage.getItem(diaryKey));
     assert.deepEqual(JSON.parse(await third.recordStorage.getItem(metaKey) ?? '{}'), meta);
     assert.deepEqual(rows.get(diaryKey + '/2026-12-01')?.payload, days['2026-12-01']);
     assert.deepEqual(rows.get(metaKey)?.payload, meta);

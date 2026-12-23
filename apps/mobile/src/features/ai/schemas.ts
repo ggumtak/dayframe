@@ -8,7 +8,8 @@ import { parseStepOperation, type Proposal, type StepContext, stepKinds } from '
 import type { Temporal } from '@js-temporal/polyfill';
 
 import { type BuiltinDayKind, type DayKind, normalizeHabitDays, normalizeWeekdays } from '../dayType/model.ts';
-import { MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
+import { MAX_DIARY_CHARS, MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
+import { MAX_INSIGHT_CHARS } from '../insights/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
@@ -496,7 +497,7 @@ export interface CommandAction {
   orderedIds: string[];
   /** YYYY-MM-DD for add_diary. */
   diaryDate: string | null;
-  /** Diary entry content (1..4000 chars) for add_diary. */
+  /** Diary entry content for add_diary, whole. diaryWritesFit decides whether the day has room. */
   diaryContent: string | null;
   /** 'append' | 'replace' for add_diary. */
   diaryMode: CommandDiaryMode | null;
@@ -1311,11 +1312,16 @@ function parseOrderedIdTokens(value: unknown): string[] | null {
   return null;
 }
 
-function parseMultilineText(value: unknown, max: number): string | null {
+function parseMultilineText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const cleaned = value.replace(/\r\n?/g, '\n').trim();
-  return cleaned ? cleaned.slice(0, max) : null;
+  return value.replace(/\r\n?/g, '\n').trim() || null;
 }
+
+/** A text past what can be stored is left out whole, never cut, and the reply says so. */
+const TOO_LONG = {
+  diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
+  insight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
+};
 
 function parseDiaryMode(value: unknown): CommandDiaryMode | null {
   if (typeof value !== 'string') return null;
@@ -1622,6 +1628,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
   const actions: CommandAction[] = [];
   let allAutoAddActionsValid = true;
+  const tooLong = new Set<keyof typeof TOO_LONG>();
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
@@ -2308,8 +2315,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (orderedIds.length < 2) continue;
       actions.push({ ...base, orderedIds });
     } else if (kind === 'add_diary') {
-      const diaryContent = parseMultilineText(getRaw('diary_content'), 4000);
+      const diaryContent = parseMultilineText(getRaw('diary_content'));
       if (!diaryContent) continue;
+      if (diaryContent.length > MAX_DIARY_CHARS) {
+        tooLong.add('diary');
+        continue;
+      }
       const rawDiaryDate = hasNonEmptyValue(getRaw('diary_date')) ? getRaw('diary_date') : getRaw('date');
       let diaryDate = todayIso;
       if (hasNonEmptyValue(rawDiaryDate)) {
@@ -2323,8 +2334,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const diaryMode: CommandDiaryMode = parsedMode ?? 'append';
       actions.push({ ...base, diaryDate, diaryContent, diaryMode });
     } else if (kind === 'add_insight') {
-      const insightText = parseMultilineText(getRaw('insight_text'), 500);
+      const insightText = parseMultilineText(getRaw('insight_text'));
       if (!insightText) continue;
+      if (insightText.length > MAX_INSIGHT_CHARS) {
+        tooLong.add('insight');
+        continue;
+      }
       const rawKind = getRaw('insight_kind');
       const parsedKind = parseInsightKind(rawKind);
       if (hasNonEmptyValue(rawKind) && parsedKind === null) continue;
@@ -2335,7 +2350,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = prose(raw.reply);
+  const reply = [prose(raw.reply), ...[...tooLong].map(kind => TOO_LONG[kind])].filter(Boolean).join('\n') || null;
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 
@@ -2489,5 +2504,6 @@ export function parseOrganizedMistakeMemo(raw: unknown): OrganizedMistakeMemo | 
     .filter(Boolean);
   const memo = [...new Set(lines)].map(line => '• ' + line).join('\n');
   if (!memo) return null;
-  return { memo: memo.slice(0, MAX_ORGANIZED_MEMO_CHARS) };
+  // Never cut: this replaces what the owner wrote. The organizer refuses a longer answer.
+  return { memo };
 }

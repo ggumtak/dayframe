@@ -52,6 +52,9 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
   return readRecords(key, raw) ?? {};
 }
 
+/** What is stored under a key is broken or incomplete. It must not pass for an empty record. */
+export class DamagedRecord extends Error {}
+
 /** Like `unpack`, but `undefined` when the stored text can't be read, which is not the same as a cleared record. */
 export function readRecords(key: string, raw: string | null): Record<string, Json> | undefined {
   if (raw === null) return {};

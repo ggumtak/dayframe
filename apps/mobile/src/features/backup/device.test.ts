@@ -42,6 +42,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     theme: 'dark', accent: 'amber', 'haptics-enabled': '1', 'today-view': 'matrix', 'today-sort': 'manual',
     'today-group': 'time', 'today-done': 'closed', 'upcoming-view': 'month', 'list-scope': 'view:s1', 'list-sort': 'title',
     'list-done-window': 'all', 'matrix-scope': 'all', 'matrix-collapsed': 'q3,q4', 'diary-section': 'insight',
+    'diary-observed-from': '2026-11-02',
     'personal-prefs-v1': DEFAULT_PERSONAL_PREFS, 'tab-bar-v1': DEFAULT_TAB_BAR, 'focus-prefs': defaultFocusPrefs,
     'ai-prefs-v1': { dayStart: 60, dayEnd: 1200 }, 'reminder-settings': { enabled: true, briefingHour: null },
     'diary-entries-v1': { [day]: { content: '기록' } }, 'mistake-notes-v1': { entries: [{ id: 'e', rawText: '회고', date: day }] },
@@ -151,6 +152,14 @@ test('keep portable preferences only, preserving existing choices and ignoring n
   assert.equal(writes['dayframe-theme'], undefined);
   assert.deepEqual(JSON.parse(writes[personal]), { completionEffect: 'off', quickAddKeepOpen: true, quickAddPresets: [] });
   assert.deepEqual(mergeDevice({ ...local, ...writes }, incoming), {});
+});
+
+test('the diary start date keeps a cleared choice and never replaces one made here', () => {
+  const key = 'dayframe-diary-observed-from';
+  assert.deepEqual(sanitizeDevice({ [key]: '' }), { [key]: '' });
+  assert.deepEqual(mergeDevice({}, { [key]: '' }), { [key]: '' });
+  for (const bad of ['2026-02-30', '어제', '2026-12-20T00:00']) assert.deepEqual(sanitizeDevice({ [key]: bad }), {});
+  assert.deepEqual(mergeDevice({ [key]: '' }, { [key]: '2026-11-02' }), {});
 });
 
 test('habit metadata, Pomodoro subjects and historical modes survive without launching apps or reviving sessions', () => {

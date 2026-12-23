@@ -149,7 +149,8 @@ import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
-import { getDiaryMap, getMistakeStore, removeDiaryEntry, saveDiaryContent, weeklyMemos } from '@/features/diary/store';
+import { diaryWritesFit } from '@/features/diary/model';
+import { getDiaryMap, getMistakeStore, weeklyMemos, writeDiary } from '@/features/diary/store';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
@@ -282,6 +283,7 @@ const MAX_CONTEXT_TASKS = 80;
 const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
 const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
+const DIARY_KEPT = "원래 있던 글은 '이 날짜의 다른 기록'에 그대로 남겨 두었어요.";
 const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
 const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
@@ -1992,6 +1994,11 @@ export default function AskAssistant() {
         appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: readingSaved });
         return { appliedCount: ordered.length, showedToast: true };
       }
+      if (!diaryWritesFit(getDiaryMap(), ordered, liveTodayIso)) {
+        // Saving would cut the end off. Nothing is applied and the proposal stays.
+        showToast('에일리 제안은 일기가 너무 길어 할 일까지 하나도 반영하지 않았어요. 대화에 남아 있어요.', { why: 'blocked' });
+        return { appliedCount: 0, showedToast: true };
+      }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
       if (program?.kind === 'set_workout_program') {
         try {
@@ -2088,6 +2095,8 @@ export default function AskAssistant() {
       let flowHandledToast = false;
       let navigate: (() => void) | undefined;
       let staleCount = 0;
+      let diaryKept = false;
+      const unwritten: CommandAction[] = [];
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -3602,17 +3611,15 @@ export default function AskAssistant() {
           const targetDate = action.diaryDate ?? liveTodayIso;
           const trimmedContent = action.diaryContent.trim();
           if (!trimmedContent) continue;
-          const prevEntry = getDiaryMap()[targetDate];
-          const prevContent = prevEntry?.content ?? '';
-          const prevPrompt = prevEntry?.promptUsed ?? null;
-          const nextContent = action.diaryMode === 'replace' || !prevContent.trim()
-            ? trimmedContent
-            : `${prevContent.trimEnd()}\n\n${trimmedContent}`;
-          saveDiaryContent(targetDate, nextContent);
-          undoSteps.push(() => {
-            if (prevContent.trim()) saveDiaryContent(targetDate, prevContent, prevPrompt);
-            else removeDiaryEntry(targetDate);
-          });
+          const written = writeDiary(targetDate, trimmedContent, action.diaryMode ?? 'append');
+          if (!written) {
+            // A sync filled the day after the check above. Its text stays in the proposal.
+            unwritten.push(action);
+            staleCount += 1;
+            continue;
+          }
+          diaryKept ||= written.kept;
+          undoSteps.push(written.undo);
           appliedCount += 1;
         } else if (action.kind === 'add_insight' && action.insightText) {
           const trimmedText = action.insightText.trim();
@@ -3634,8 +3641,9 @@ export default function AskAssistant() {
         }
       }
 
+      const left = unwritten.length ? unwritten.map((action, key) => ({ action, key, include: true })) : null;
       if (appliedCount === 0) {
-        setAskRoomDrafts(targetRoomId, null);
+        setAskRoomDrafts(targetRoomId, left);
         if (autoChat) {
           appendChatToRoom(
             targetRoomId,
@@ -3650,7 +3658,7 @@ export default function AskAssistant() {
 
       if (hadPermanentDelete) haptic.warning();
       else haptic.success();
-      setAskRoomDrafts(targetRoomId, null);
+      setAskRoomDrafts(targetRoomId, left);
 
       if (autoChat) {
         appendChatToRoom(
@@ -3671,7 +3679,8 @@ export default function AskAssistant() {
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
       const onlyDeletes = appliedCommands.every(isDeleteAction);
-      const toastMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
+      const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
+      const toastMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
@@ -4146,7 +4155,8 @@ export default function AskAssistant() {
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
-          && !hasDuplicateAddHabit(actions, freshHabits);
+          && !hasDuplicateAddHabit(actions, freshHabits)
+          && diaryWritesFit(getDiaryMap(), actions, currentToday.toString());
 
         if (canAutoApply) {
           const outcome = await applyActions(actions, {
