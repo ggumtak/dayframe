@@ -71,7 +71,7 @@ const cases = [
   { name: 'signout-both', path: '/', storage: { ...base.storage, [queueKey]: '[{"id":"cut' }, steps: [
     { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() === 'POST' ? undefined : route.fallback()) },
     ...[tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기' } }, tap('할 일 추가'), { wait: 500 }, open('/settings/account'), { wait: 800 },
-      ...signOut({ waiting: 1, rejected: 0, unreadable: true })].map(step => ({ ...step, noSettle: true }))] },
+      ...signOut({ waiting: 1, rejected: 0, unreadable: true }), { wait: 800 }].map(step => ({ ...step, noSettle: true }))] },
   // Leaving the screen while a write is still being sent, or opening another on top of it, keeps the account signed in.
   ...[['left', open('/')], ['covered', { press: '/' }]].map(([name, leave]) => ({ name: 'signout-' + name, steps: [
     { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() === 'POST' ? undefined : route.fallback()) },
