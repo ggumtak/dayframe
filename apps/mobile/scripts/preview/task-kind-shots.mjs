@@ -1,6 +1,8 @@
 import { listKindSteps } from './quick-add-shots.mjs';
 import assert from 'node:assert/strict';
 import { CHECK_ONLY_TAG } from '../../../../packages/shared/taskKind.ts';
+import { unsentCopy } from '../../src/features/settings/signOutCheck.ts';
+import { kindCopy } from '../../src/features/tasks/taskKindCopy.ts';
 import { unclaimedCopy } from '../../src/features/widget/unclaimedCopy.ts';
 import { createFixtures, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
@@ -36,7 +38,30 @@ const old = ['a', 'b'].map(id => ({ id, text: '비밀 ' + id, defaultDate: 'toda
 const queue = check => ({ measure: async page => check(JSON.parse(await page.evaluate(key => localStorage.getItem(key), queueKey) ?? '[]')) });
 const asked = { measure: page => page.getByText(unclaimedCopy.left(2)).waitFor({ timeout: 3000 }) }; // the action shares the line
 const unclaimed = { ...base.storage, [queueKey]: JSON.stringify(old) };
+// Yesterday's rows: the first `checks` of them 체크만.
+const overdue = checks => db => {
+  setup()(db);
+  db.tasks.forEach(task => Object.assign(task, { due_at: new Date(Date.now() - 864e5).toISOString(), all_day: true, parent_task_id: null }));
+  db.taskTags = db.tasks.slice(0, checks).map(t => ({ user_id: USER_ID, tag_id: tag, task_id: t.id }));
+};
+const signOut = left => [tap('로그아웃'), { measure: page => page.getByRole('button', { name: '로그아웃', exact: true }).last().click() },
+  { measure: page => page.getByText(unsentCopy.title(left)).waitFor({ timeout: 12000 }) },
+  { measure: async page => assert.ok((await page.locator('body').innerText()).includes(unsentCopy.message(left).split('\n')[0])) }];
+const mine = [{ ...old[0], owner: USER_ID }, old[1], { ...old[0], id: 'c', owner: USER_ID, created: true }];
 const cases = [
+  { name: 'overdue-mixed', prepare: overdue(2), steps: [{ measure: page => page.getByText(kindCopy.moveAll(4, 2)).waitFor({ timeout: 3000 }) }] },
+  { name: 'overdue-checks', prepare: overdue(4), steps: [{ measure: page => page.getByText(kindCopy.moveAll(4, 4)).waitFor({ timeout: 3000 }) }] },
+  { name: 'signout-widget', path: '/settings/account', storage: { ...base.storage, [queueKey]: JSON.stringify(mine) },
+    steps: signOut({ waiting: 1, rejected: 0, unreadable: false }) },
+  // Lines the server refuses, then a sign-out in the same visit.
+  { name: 'signout-rejected', steps: [
+    { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() !== 'POST' ? route.fallback()
+      : route.fulfill({ status: 400, headers: { 'Access-Control-Allow-Origin': '*' }, json: { error: { code: 'INVALID_INPUT', message: '' } } })) },
+    tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기\n비누 사기' } }, tap('할 일 추가'), { wait: 1500 },
+    { measure: page => page.evaluate(() => { history.pushState(null, '', '/settings/account'); dispatchEvent(new PopStateEvent('popstate')); }) }, { wait: 800 },
+    ...signOut({ waiting: 0, rejected: 2, unreadable: false })] },
+  { name: 'signout-unreadable', path: '/settings/account', storage: { ...base.storage, [queueKey]: '[{"id":"cut' },
+    steps: signOut({ waiting: 0, rejected: 0, unreadable: true }) },
   { name: 'unclaimed', storage: unclaimed, steps: [asked, { rejectText: '비밀' }, { snap: 'row' },
     { click: { text: unclaimedCopy.open } }, { expectText: unclaimedCopy.title }, { rejectText: '비밀' }, { snap: 'sheet' },
     { measure: page => page.getByRole('button', { name: unclaimedCopy.add, exact: true }).click() }, { rejectText: unclaimedCopy.left(2) },
@@ -69,7 +94,7 @@ export default [
     initScript: base.initScript + (width === 320 ? largeText : '') }))),
   { ...base, name: 'kind-resumed', prepare: setup(false, 8), steps: [
     start, { measure: page => page.getByText('약속 시간이에요', { exact: true }).waitFor({ timeout: 12000 }) },
-    tap('완료'), tap('이어서 시작'), { expectText: '일시정지' }, { rejectText: '약속 시간이에요' },
+    tap('완료'), tap(kindCopy.resume), { expectText: '일시정지' }, { rejectText: '약속 시간이에요' },
   ] },
   { ...base, name: 'kind-render', prepare: setup(), initScript: base.initScript + ';(' + instrument.toString() + ')();',
     steps: [start, { measure: async page => {
