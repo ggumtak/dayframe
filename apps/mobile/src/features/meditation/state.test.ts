@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { prepareInsert } from '../../lib/backupAccess.ts';
 import { writes } from '../../data/keys.ts';
 import { conflicts, refreshPlan } from './pending.ts';
-import { completed, type Receipt, reconcile } from './settlement.ts';
+import { completed, type Receipt, reconcile, waiting } from './settlement.ts';
 import { changeSettings, defaults, exportMeditation, importMeditation, isMeditation, meditationId, meditationKey,
   mergeSettings, readMeditation, settings } from './state.ts';
 
@@ -43,6 +43,14 @@ test('mixed-case stored bindings resolve and merge without spurious conflicts', 
   const mixed = { ...defaults, completionTarget: { kind: 'task' as const, id: id.toUpperCase() } };
   assert.deepEqual(readMeditation(meditationKey, mixed), canonical);
   assert.deepEqual(mergeSettings(defaults, mixed, canonical), canonical);
+});
+
+test('a record waiting for the owner keeps no timer running, an unsent or unwritten one does', () => {
+  const at = (step: Receipt['step']) => ({ ...r, step });
+  assert.equal(waiting(0, []), false);
+  assert.equal(waiting(2, [at('review'), at('review')]), false);
+  assert.equal(waiting(2, [at('review'), at('sending')]), true);
+  assert.equal(waiting(2, [at('review')]), true); // The phone was full: one is still only in memory.
 });
 
 test('only conflicting writes hold a receipt and optimistic lists are left intact', () => {

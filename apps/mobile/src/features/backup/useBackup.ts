@@ -7,6 +7,7 @@ import { ApiFailure, errorMessage } from '@/lib/api';
 import { dismissToast, getToastSnapshot, showToast } from '@/lib/toast';
 
 import { stepCopy } from '../habitSteps/copy';
+import { copy as meditationCopy } from '../meditation/copy';
 import type { BackupFile } from './format';
 import { transferKey } from './offlineHistory';
 
@@ -17,6 +18,7 @@ const messages = new Map([
   ['too-large', '백업 크기 제한을 넘었습니다. 원본 파일을 보관해 주세요.'],
   ['owner', '백업을 만든 계정으로 로그인해 주세요.'],
   ['changed', '기록이 바뀌어 중단했어요. 같은 파일로 다시 시도해 주세요.'],
+  ['busy', meditationCopy.busy],
   ['offline', '인터넷 연결 후 다시 시도해 주세요.'],
 ]);
 type Action = 'export' | 'pick' | 'import' | 'send';

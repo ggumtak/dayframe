@@ -7,11 +7,13 @@ export type Live = {
   spec: Frozen; bed: number; bell: number; source: string; active: number; remaining: number; total: number;
 };
 export type Snapshot = {
-  version: 1; owner: string; sequence: number; pending: number; interrupted: boolean;
+  version: 1; owner: string; sequence: number; pending: number;
+  /** The app was closed while playing. `rescued` means the minutes until then were saved. */
+  interrupted: boolean; rescued: boolean;
   notifications: boolean; tracks: Record<string, string>; local: string; live?: Live;
 };
 type Operation = 'attach' | 'snapshot' | 'reserve' | 'release' | 'start' | 'pause' | 'resume' | 'extend' | 'levels' | 'stop'
-  | 'interrupt' | 'checkpoint' | 'ack' | 'detach' | 'import' | 'cancelImport' | 'rename' | 'delete' | 'select'
+  | 'checkpoint' | 'ack' | 'detach' | 'import' | 'cancelImport' | 'rename' | 'delete' | 'select'
   | 'preview' | 'clearNotice';
 type Native = {
   call(op: Operation | 'pending', payload: string): Promise<string>;

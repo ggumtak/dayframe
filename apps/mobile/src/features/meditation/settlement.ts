@@ -21,6 +21,9 @@ export function completed(r: Receipt): FocusSession | undefined {
     ended_at: new Date(r.started + r.active).toISOString(), planned_seconds: r.total / 1000,
     task_id: t?.kind === 'task' ? t.id : null, habit_id: t?.kind === 'habit' ? t.id : null };
 }
+/** Anything still to send. A row waiting for the owner needs no timer, and one not yet on the disk is only counted. */
+export const waiting = (pending: number, receipts: readonly Receipt[]) =>
+  pending > receipts.filter(r => r.step === 'review').length;
 function matches(a: FocusSession, b: FocusSession) {
   return a.user_id === b.user_id && a.id === b.id && a.status === b.status && a.planned_seconds === b.planned_seconds
     && a.task_id === b.task_id && a.habit_id === b.habit_id && Date.parse(a.started_at) === Date.parse(b.started_at)

@@ -11,13 +11,12 @@ import { useHabitMetaHydrated } from '@/features/habits/habitMeta';
 import { accessMeditation } from '@/features/sync/storage';
 import { taskRun } from '@/features/taskRun/store';
 import { accountInsert, accountRead, ApiFailure, settleMeditation } from '@/lib/api';
-import { josa } from '@/lib/josa';
 import type { FocusSession } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { copy } from './copy';
 import { conflicts, refreshPlan } from './pending';
-import { reconcile, type Receipt } from './settlement';
+import { reconcile, type Receipt, waiting } from './settlement';
 import { onSettingConflict } from './state';
 import { ready } from './targets';
 import { attach, audio, command, invoke, report, useMeditation } from './transport';
@@ -77,7 +76,7 @@ function resultMessage(r: Receipt) {
   if (r.result === 'review') return copy.review;
   if (r.result === 'skipped') return copy.changed;
   return r.result === 'applied' && name
-    ? mins + '분 명상을 마치고 ‘' + name + '’' + josa(name, '을/를') + ' 완료했어요.'
+    ? mins + '분 명상을 마치고 ‘' + name + '’도 완료했어요.'
     : mins + '분 명상을 마쳤어요.';
 }
 
@@ -114,6 +113,8 @@ export function MeditationBridge() {
         bound = true;
         if (!value.pending) return;
         await drain(owner, valid);
+        const left = await invoke(owner, 'snapshot');
+        if (!valid() || !waiting(left.pending, await audio.pending(owner))) return;
       } catch {
         if (!bound && !warned && valid()) { warned = true; showToast(copy.error); }
       }

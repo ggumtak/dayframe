@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
@@ -20,6 +21,7 @@ test('a phone that cannot open its meditation journal never locks other timers, 
     native.call = async () => { throw Error('unreadable'); };
     const opening = m.attach('a');
     assert.equal(m.occupied(), true); // Unknown until native answers.
+    assert.equal(m.meditating(), false); // Buttons on a running focus notification still work.
     await assert.rejects(opening);
     assert.equal(m.occupied(), false);
     await m.detachMeditation('a', false);
@@ -31,10 +33,47 @@ test('a phone that cannot open its meditation journal never locks other timers, 
     native.call = async (owner: string) => ({ ...idle(owner), sequence: 2, live: { id: 'x', generation: 1 } });
     await m.invoke('b', 'snapshot');
     assert.equal(m.blockMeditation(), true);
+    assert.equal(m.meditating(), true);
     // A late reply for the previous account is dropped.
     native.call = async () => { await m.detachMeditation('', false); return idle('a'); };
     await assert.rejects(m.invoke('b', 'snapshot'), /Detached/);
     assert.equal(m.snapshot()?.owner, 'b');
     assert.deepEqual(calls, ['b attach']);
   } finally { hooks.deregister(); }
+});
+
+test('a widget start that cannot begin always reports why, and never hides an error from the start itself', async () => {
+  const hooks = registerHooks({ resolve: (s, ctx, next) =>
+    ctx.parentURL?.includes('/meditation/transport.ts') ? { shortCircuit: true, url: mock } : next(s, ctx) });
+  try {
+    const { native, audio } = await import(mock);
+    const m: typeof import('./transport.ts') = await import('./transport.ts?widget' as './transport.ts');
+    let started = 0;
+    const start = async () => { started++; };
+    native.call = async () => ({});
+    assert.equal(await m.widgetStart(async () => undefined, start), 'offline');
+    assert.equal(await m.widgetStart(async () => { throw Error('network'); }, start), 'offline');
+    native.call = async (_: string, op: string) => { if (op === 'reserve') throw Error('live'); return {}; };
+    assert.equal(await m.widgetStart(async () => 'a', start), 'busy');
+    assert.equal(started, 0);
+    native.call = async () => ({});
+    assert.equal(await m.widgetStart(async () => 'a', start), undefined);
+    assert.equal(started, 1);
+    await assert.rejects(m.widgetStart(async () => 'a', async () => { throw Error('start'); }), /start/);
+    audio.available = false; // The web and older builds never ask for the account first.
+    assert.equal(await m.widgetStart(async () => undefined, start), undefined);
+    assert.equal(started, 2);
+    audio.available = true;
+  } finally { hooks.deregister(); }
+});
+
+test('the phone module answers every operation the app can send', () => {
+  const root = new URL('../../../modules/meditation-audio/', import.meta.url);
+  const union = /type Operation =([^;]+);/.exec(readFileSync(new URL('index.ts', root), 'utf8'))![1];
+  const kotlin = readFileSync(new URL('android/src/main/java/com/ggumtak/dayframe/meditation/Transport.kt', root), 'utf8');
+  const handled = new Set([...kotlin.matchAll(/^ {8}((?:"\w+",?)+) -> /gm)].flatMap(m => m[1].match(/\w+/g)!));
+  handled.add('detach'); // Returns before the table.
+  const operations = [...union.matchAll(/'(\w+)'/g)].map(m => m[1]);
+  assert.ok(operations.length > 15);
+  assert.deepEqual(operations.filter(op => !handled.has(op)), []);
 });

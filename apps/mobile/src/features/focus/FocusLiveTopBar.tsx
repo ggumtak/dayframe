@@ -1,5 +1,5 @@
 import { MeditationPill } from '@/features/meditation/Meditation';
-import { occupied, useLiveId, useMeditation } from '@/features/meditation/transport';
+import { meditating, useLiveId, useMeditation } from '@/features/meditation/transport';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -167,7 +167,7 @@ function FocusLiveNotificationBridgeInner() {
   useEffect(() => {
     if (!FocusLiveNotification) return;
     const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => {
-      if (occupied()) return;
+      if (meditating()) return;
       const h = handlersRef.current;
       if (action === 'pause' && !h.isPaused) h.togglePause();
       else if (action === 'resume' && h.isPaused) h.togglePause();

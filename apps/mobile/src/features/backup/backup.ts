@@ -219,7 +219,8 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
  * Re-selecting it after interruption computes the remaining additions from disk. */
 export async function restoreBackup(owner: string, file: BackupFile) {
   const { audio, occupied } = await import('../meditation/transport');
-  if (occupied() || (audio.available && (await audio.call(owner, 'snapshot')).pending)) throw Error('busy');
+  // A finished session waiting to be sent has its own evidence and never overwrites a restored row.
+  if (occupied() || (audio.available && (await audio.call(owner, 'snapshot').catch(() => undefined))?.live)) throw Error('busy');
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);

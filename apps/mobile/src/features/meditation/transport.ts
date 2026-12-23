@@ -18,6 +18,8 @@ const notify = () => listeners.forEach(fn => fn());
 const listen = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const snapshot = () => current;
 export const useMeditation = () => useSyncExternalStore(listen, snapshot, snapshot);
+/** A meditation is on right now. Unlike `occupied`, false while the journal is still opening. */
+export const meditating = () => !!current?.live;
 // Unknown until the first snapshot. A failed attach must not keep every other timer locked.
 export const occupied = () => locked || !!current?.live || (!!attached && audio.available && !current && !failed);
 // Primitive selectors keep the app shell and Today from rendering on every snapshot.
@@ -67,7 +69,7 @@ export async function detachMeditation(owner: string, erase: boolean) {
   try { await audio.call(owner, 'detach', { erase }); }
   catch (error) { if (erase) throw error; }
 }
-export async function command(live: Live, op: 'pause' | 'resume' | 'stop' | 'extend' | 'levels' | 'interrupt', input = {}) {
+export async function command(live: Live, op: 'pause' | 'resume' | 'stop' | 'extend' | 'levels', input = {}) {
   if (!current?.live || current.live.id !== live.id || live.generation !== current.live.generation) throw Error('Stale');
   return invoke(current.owner, op, { id: live.id, generation: live.generation, command: uuid(), ...input });
 }
@@ -85,5 +87,14 @@ export async function reserve<T>(owner: string, work: (token: string) => Promise
     locked = false;
     notify();
   }
+}
+/** Starts a timer from the home-screen widget. Returns why it could not begin, or undefined once `start` has run. */
+export async function widgetStart(account: () => Promise<string | undefined>, start: () => Promise<void>) {
+  if (!audio.available) { await start(); return; }
+  const owner = await account().catch(() => undefined);
+  if (!owner) return 'offline';
+  let started = false;
+  try { await reserve(owner, () => { started = true; return start(); }, true); }
+  catch (error) { if (started) throw error; return 'busy'; }
 }
 export const report = (job: Promise<unknown>) => { void job.catch(() => showToast(copy.error)); };
