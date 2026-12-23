@@ -208,7 +208,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   </View>;
   const stop = (outcome: 'cancel' | 'save' | 'complete') => { if (live) report(command(live, 'stop', { outcome }).then(close)); };
   return <View style={stack}>
-    {native?.interrupted && <Action label={c.interrupted + ' · ' + c.check} onPress={() => report(invoke(owner, 'clearNotice'))} />}
+    {native?.interrupted && <Action label={(native.rescued ? c.rescued : c.interrupted) + ' · ' + c.check} onPress={() => report(invoke(owner, 'clearNotice'))} />}
     {native?.pending ? review?.owner === owner ? <Action label={c.review} onPress={() => open(c.review)} /> : <Txt tone="muted">{c.pending} · {c.offline}</Txt> : null}
     <Pressable disabled={!!live} onPress={() => open(c.time)} accessibilityRole={live ? 'timer' : 'button'}>
       <Clock state={native} minutes={s.durationMinutes} />
@@ -253,7 +253,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
         {(duration || sheet === c.bell) && <>
           {!duration && <Txt>{c.interval}</Txt>}
           {presets(duration ? [5,10,15,20,30] : [0,1,3,5,10])}
-          <TextInput accessibilityLabel={c.direct} placeholder={duration ? '1–180분' : '0–60분'} keyboardType="number-pad"
+          <TextInput accessibilityLabel={c.direct} placeholder={duration ? c.inputDuration : c.inputInterval} keyboardType="number-pad"
             style={{ color: colors.text, minHeight: 48, borderBottomWidth: 1, borderColor: colors.border, fontSize: 18 }}
             placeholderTextColor={colors.textMuted} value={text} onChangeText={input} />
           <Action label={c.saved} disabled={!/^\d+$/.test(text) || custom < (duration ? 1 : 0) || custom > (duration ? 180 : 60)} onPress={() => choice(custom)} />

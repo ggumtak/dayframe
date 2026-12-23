@@ -45,13 +45,15 @@ const large = { measure: page => page.evaluate(() => {
   new MutationObserver(adjust).observe(document.body, { subtree: true, childList: true });
   adjust();
 }) };
+const problems = rescued => ({ measure: page => page.evaluate(rescued => window.fixture({
+  interrupted: true, rescued, notifications: false, pending: 1, local: 'missing' }), rescued) });
 const imported = { measure: page => page.evaluate(() => window.fixture({
   tracks: { demo: '새벽 바다 위로 번지는 햇살과 느린 피아노 연주곡' }, local: 'demo',
 })) };
 const sheets = [click('명상'), snap('idle'), click('배경 소리'), snap('sound'), close,
-  click('종소리'), snap('bells'), close, click('자동 기록'), snap('binding'), close, click('직접'), { measure: page => page.getByPlaceholder('1–180분').focus({ timeout: 6000 }) }];
+  click('종소리'), snap('bells'), close, click('할 일·습관'), snap('binding'), close, click('직접 입력'), { measure: page => page.getByPlaceholder('1~180분').focus({ timeout: 6000 }) }];
 const session = [click('명상'), click('명상 시작'), { expectText: '명상 중' }, snap('playing'), click('일시정지'),
-  snap('paused'), click('완료'), snap('finish'), close, click('취소')];
+  snap('paused'), click('명상 마치기'), snap('finish'), close, click('취소')];
 export default [
   { ...fixture, name: 'modes', steps: [snap('pomodoro'), click('타이머'), snap('timer'), click('스톱워치')] },
   { ...fixture, name: 'settings', steps: sheets },
@@ -63,11 +65,13 @@ export default [
   }, click('이어하기')] },
   { ...fixture, name: 'short', steps: [click('명상'), click('명상 시작'), { expectText: '명상 중' }, {
     measure: page => page.evaluate(() => window.shortSession()),
-  }, click('완료')] },
-  { ...fixture, name: 'notice', steps: [click('명상'), { measure: page => page.evaluate(() => window.fixture({ interrupted: true, notifications: false, local: 'missing' })) }] },
+  }, click('명상 마치기')] },
+  { ...fixture, name: 'notice', steps: [click('명상'), problems(false), snap('lost'), problems(true)] },
   { ...fixture, name: 'landscape', viewport: { width: 640, height: 320 }, steps: [click('명상')] },
   { ...fixture, name: 'pill', steps: [click('명상'), click('명상 시작'), { expectText: '명상 중' },
     { measure: page => page.mouse.click(22, 794) },
     { measure: page => page.getByText(/08:\d\d · 명상/).first().click({ trial: true, timeout: 6000 }) }] },
-  ...[sheets, session].map((steps, i) => ({ ...fixture, name: 'large-' + i, viewport: { width: 320, height: 760 }, steps: [large, ...steps] })),
+  // Doubled text on the narrowest and the usual phone width.
+  ...[320, 360].flatMap(width => [sheets, session, [click('명상'), problems(false), snap('lost'), problems(true)]].map((steps, i) =>
+    ({ ...fixture, name: 'large-' + width + '-' + i, viewport: { width, height: 760 }, steps: [large, ...steps] }))),
 ];
