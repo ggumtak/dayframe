@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View,
+  BackHandler, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -61,6 +61,9 @@ function decorateCompletion(iso: string, zone: string, dayStartHour: number): { 
  */
 export default function Completed() {
   const { colors, isDark } = useTheme();
+  // At large text it would cut the title. The 이번 주 filter below says the same number.
+  const { width, fontScale } = useWindowDimensions();
+  const roomForCount = width / Math.max(1, fontScale) >= 260;
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
   useScreenContext('completed', isFocused);
@@ -446,7 +449,7 @@ export default function Completed() {
           </View>
         ) : allEntries.length > 0 ? (
           <View style={styles.headerActions}>
-            <Txt variant="small" tone="faint" tabular>이번 주 {weekDoneCount}</Txt>
+            {roomForCount ? <Txt variant="small" tone="faint" tabular>이번 주 {weekDoneCount}</Txt> : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="완료 기록 여러 개 선택"
