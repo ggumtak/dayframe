@@ -40,7 +40,7 @@ import { taskA11yLabel } from '@/features/tasks/priority';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { type HabitMeta, type HabitTimeOfDay, useHabitMetaMap } from './habitMeta';
 import {
-  activePomodoroSubject, advanceTimerPhase, defaultTimerFor, nextPomodoroSubject, phaseDurationSeconds,
+  activePomodoroSubject, advanceTimerPhase, defaultTimerFor, keepsGoing, nextPomodoroSubject, phaseDurationSeconds,
   rotationTimerFor, type TimerMode, timerPhaseLabel,
 } from './routineTimer';
 
@@ -249,6 +249,8 @@ function RoutineRunnerBody({
     });
   });
   const [timerRunning, setTimerRunning] = useState(false);
+  // Set when a step ends (`keepsGoing`); a step picked by hand starts from rest again.
+  const going = useRef(false);
   // Whole seconds while the timer runs, so the runner renders once a second. The ref keeps the rest for 재개.
   const [elapsedMs, setElapsedMs] = useState(0);
   const exactElapsed = useRef(0);
@@ -424,6 +426,12 @@ function RoutineRunnerBody({
     say(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작합니다.`);
   };
 
+  /** To the next step after this one was done or skipped, with its own timer (if it has one) carried on. */
+  const moveOnTo = (index: number) => {
+    going.current = keepsGoing({ hasTimer: !!timerMode, running: timerRunning, going: going.current });
+    selectStepAt(index, { autoStart: going.current });
+  };
+
   const findNextStep = (fromIndex: number, justCompletedId?: string, nextSkipped?: Set<string>): number => {
     const skipSet = nextSkipped ?? skippedIds;
     const isPending = (index: number) => {
@@ -449,6 +457,7 @@ function RoutineRunnerBody({
     if (!repeatAll && !canRun(states[index].item, orderedItems, undefined, skippedIds)) return;
     haptic.tap();
     setFinished(false);
+    going.current = false;
     selectStepAt(index);
   };
 
@@ -546,7 +555,7 @@ function RoutineRunnerBody({
     const nextSkipped = skippedIds.has(habit.id) ? new Set([...skippedIds].filter((id) => id !== habit.id)) : skippedIds;
     const next = findNextStep(safeIndex, habit.id, nextSkipped);
     if (next >= 0) {
-      selectStepAt(next);
+      moveOnTo(next);
     } else {
       resetTimer();
       setFinished(true);
@@ -756,7 +765,7 @@ function RoutineRunnerBody({
       const nextSkipped = skippedIds.has(habit.id) ? new Set([...skippedIds].filter((id) => id !== habit.id)) : skippedIds;
       const next = findNextStep(safeIndex, habit.id, nextSkipped);
       if (next >= 0) {
-        selectStepAt(next);
+        moveOnTo(next);
       } else {
         resetTimer();
         setFinished(true);
@@ -781,7 +790,7 @@ function RoutineRunnerBody({
     setSkippedIds(nextSkipped);
     const next = findNextStep(safeIndex, undefined, nextSkipped);
     if (next >= 0) {
-      selectStepAt(next);
+      moveOnTo(next);
     } else {
       resetTimer();
       setFinished(true);

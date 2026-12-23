@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from './focusLaunch.ts';
+import { resolveHabitFocusLaunch, resolveTaskFocusLaunch, targetModeFor } from './focusLaunch.ts';
 
 test('resolveTaskFocusLaunch uses timer mode when task has duration_minutes and inherits mode when unset', () => {
   assert.deepEqual(resolveTaskFocusLaunch({ duration_minutes: 25 }), { mode: 'timer', minutes: 25 });
@@ -102,4 +102,15 @@ test('resolveHabitFocusLaunch selects timer for plain minutes and pomodoro with 
       isMultiSubject: true,
     },
   );
+});
+
+test('the mode of a chosen task counts for that task only', () => {
+  const chosen = { id: 'a', mode: 'timer', saved: 'pomodoro' } as const;
+  assert.equal(targetModeFor(chosen, 'a', 'pomodoro'), 'timer');
+  assert.equal(targetModeFor(chosen, 'b', 'pomodoro'), null);
+  assert.equal(targetModeFor(chosen, undefined, 'pomodoro'), null);
+  // The owner picked another mode since, or it was theirs already.
+  assert.equal(targetModeFor(chosen, 'a', 'stopwatch'), null);
+  assert.equal(targetModeFor({ ...chosen, saved: 'timer' }, 'a', 'timer'), null);
+  assert.equal(targetModeFor(null, 'a', 'pomodoro'), null);
 });

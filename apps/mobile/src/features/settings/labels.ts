@@ -69,10 +69,10 @@ export const SWIPE_BUTTON_2_OPTIONS: Options<SwipeRightSecondary> = [
 export const FOCUS_GOAL_OPTIONS: Options<number> = [
   { value: 0, label: '끄기' },
   { value: 30, label: '30분' },
-  { value: 60, label: '60분' },
-  { value: 90, label: '90분' },
-  { value: 120, label: '120분' },
-  { value: 180, label: '180분' },
+  { value: 60, label: '1시간' },
+  { value: 90, label: '1시간 30분' },
+  { value: 120, label: '2시간' },
+  { value: 180, label: '3시간' },
 ];
 
 export const FOCUS_QUIET_OPTIONS: Options<FocusQuiet> = [
