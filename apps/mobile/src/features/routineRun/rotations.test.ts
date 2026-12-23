@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  deleteRotationGroup, restoreRotationGroup,
+  deleteRotationGroup, restoreRotationGroup, undoRotationChange,
   normalizeRotationGroup,
   normalizeRotationGroups,
   type PomodoroRotationGroup,
@@ -141,4 +141,20 @@ test('undo reinserts the removed rotation and respects a concurrent restore', ()
   assert.deepEqual(restoreRotationGroup([newer], group, 0), [newer]);
   const other = { ...group, id: 'b' };
   assert.deepEqual(restoreRotationGroup([other], group, 1), [other, group]);
+});
+
+test('undoing one edit of a rotation keeps what was changed since', () => {
+  const item = (name: string) => ({ name });
+  const before: PomodoroRotationGroup = { id: 'a', name: '아침', items: [item('독서'), item('단어')], focus: 25, rest: 5, repeatMode: 'loop' };
+  const after: PomodoroRotationGroup = { ...before, focus: 50, repeatMode: 'cycles', cycles: 2 };
+  const other = { ...before, id: 'b' };
+  assert.deepEqual(undoRotationChange([other, after], before, after), { groups: [other, before], complete: true });
+  // Renamed and given another subject meanwhile: only the length and the rounds go back.
+  const renamed = { ...after, name: '새벽', items: [item('독서'), item('듣기')] };
+  assert.deepEqual(undoRotationChange([renamed], before, after), {
+    groups: [{ ...before, name: '새벽', items: [item('독서'), item('듣기')] }], complete: true });
+  // The length was set again meanwhile: it stays, and the undo says it is not whole.
+  assert.deepEqual(undoRotationChange([{ ...after, focus: 40 }], before, after), { groups: [{ ...before, focus: 40 }], complete: false });
+  assert.deepEqual(undoRotationChange([], before, after), { groups: [], complete: false });
+  assert.deepEqual(undoRotationChange([before], before, after), { groups: [before], complete: true });
 });

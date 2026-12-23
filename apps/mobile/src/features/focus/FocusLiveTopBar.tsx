@@ -1,3 +1,4 @@
+import { claimedAccountId } from '@/data/client';
 import { MeditationPill } from '@/features/meditation/Meditation';
 import { meditating, useLiveId, useMeditation } from '@/features/meditation/transport';
 import { router, useSegments } from 'expo-router';
@@ -207,8 +208,9 @@ function FocusLiveNotificationBridgeInner() {
     }
   }, [running, activeMod, isRunningStopwatch, activeMode, rest, targetName, colors.accent, progressTick]);
 
+  // Only for a sign-out: the session goes on when the app is swiped away, and so does its notification.
   useEffect(() => () => {
-    FocusLiveNotification?.dismiss();
+    if (!claimedAccountId()) FocusLiveNotification?.dismiss();
   }, []);
 
   return null;

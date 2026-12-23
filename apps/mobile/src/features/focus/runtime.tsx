@@ -655,7 +655,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (sessionsLoaded || until > 0) guard?.setFocusUntil(until);
   }, [sessionsLoaded, until]);
-  useEffect(() => () => guard?.setFocusUntil(0), []);
+  // Only for a sign-out. Swiping the app away also takes the screens down while the session goes on.
+  useEffect(() => () => { if (!claimedAccountId()) guard?.setFocusUntil(0); }, []);
 
   // The focus-only Do Not Disturb of earlier versions is no longer driven from here; anything it had turned on ends
   // at the deadline it was given (its own alarm). Do Not Disturb now belongs to the one controller for focus and runs.
@@ -674,7 +675,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (sessionsLoaded || quietUntil > 0) guard?.setFocusQuietUntil?.(quietUntil);
   }, [sessionsLoaded, quietUntil]);
-  useEffect(() => () => guard?.setFocusQuietUntil?.(0), []);
+  useEffect(() => () => { if (!claimedAccountId()) guard?.setFocusQuietUntil?.(0); }, []);
 
   useEffect(() => {
     FocusLiveNotification?.setOverlayEnabled?.(personalPrefs.focusOverlay);
@@ -751,7 +752,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const resolvedLogs = await loadHabitHistory(habit.id, date) ?? requireHabitHistory(habit.id, date);
     if (!resolvedLogs) return;
     const todayCount = logsByDate(resolvedLogs).get(date)?.count ?? 0;
-    const progress = periodProgress(habit, resolvedLogs, date);
+    const progress = periodProgress(habit, resolvedLogs, date, getPersonalPrefs().startOfWeek);
     const next = nextCheckIn(habit, todayCount, progress);
     if (next.status === null) {
       showToast(`‘${habit.name}’${josa(habit.name, '은/는')} 이미 오늘 목표를 달성했습니다.`, { why: 'blocked' });
