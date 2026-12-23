@@ -404,7 +404,7 @@ test('overdue move count includes appointments and nested rows, separate from vi
   const checks = new Set(['appointment']);
   const count = overdueMoveCount(tasks, checks, nowMs, 0);
   assert.deepEqual(count, { total: 2, appointments: 1 });
-  assert.match(kindCopy.moveAll(count.total, count.appointments), /약속.*1개.*2개/);
+  assert.match(kindCopy.moveAll(count.total, count.appointments), /^2개.*약속.*1개/);
   assert.equal(overdueMoveCount([...tasks, makeTask('child', { ...past, parent_task_id: 'work' })], checks, nowMs, 0).total, 3);
 });
 
