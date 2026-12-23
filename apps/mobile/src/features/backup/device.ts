@@ -1,3 +1,4 @@
+import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
@@ -56,6 +57,7 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
   'dayframe-diary-section': isDiarySection,
+  'dayframe-diary-observed-from': raw => raw === '' || !!parseRecordDate(raw),
   'dayframe-last-tab-v1': raw => !!resumeTab(raw),
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };

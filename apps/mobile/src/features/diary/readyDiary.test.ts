@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+import { buildDiaryFile, diaryAttachment, selectDays } from './handoff.ts';
+
+const at = '2026-12-20T00:00:00.000Z';
+const rows = {
+  'dayframe-diary-entries-v1': JSON.stringify({ '2026-12-20': { content: '관찰한 글', createdAt: at, updatedAt: at } }),
+  'dayframe-diary-rewrites-v1': JSON.stringify({ '2026-12-20': {
+    date: '2026-12-20', original: '우정잉 원문', rewrite: '우정잉 글', createdAt: at, updatedAt: at, happiness: { text: '우정잉 한 줄', updatedAt: at } } }),
+};
+
+test('handing over the diary waits for writes, reports a damaged one, writes nothing and never sees 우정잉 일기', async t => {
+  const mocks = new Map([
+    ['@/lib/toast', 'export const warnLocalWrite = () => {}; export const showToast = () => {};'],
+    ['@/lib/ids', 'export const uuid = () => "id";'],
+    ['@/data/client', 'export const claimedAccountId = () => "A";'],
+    ['@/features/sync/storage', `
+      export const disk = new Map(Object.entries(${JSON.stringify(rows)}));
+      export const state = { writes: 0, fail: false, failWrite: false };
+      let queue = Promise.resolve();
+      const ordered = job => { const result = queue.then(() => new Promise(r => setTimeout(r, 1))).then(job); queue = result.catch(() => {}); return result; };
+      export const recordStorage = {
+        getItem: key => ordered(() => { if (state.fail) throw new Error('disk'); return disk.get(key) ?? null; }),
+        setItem: (key, value) => ordered(() => { state.writes++; if (state.failWrite) throw new Error('full'); disk.set(key, value); }),
+      };
+      export const onRecordChange = () => {};
+    `],
+  ]);
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    const mock = mocks.get(specifier);
+    if (mock) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
+    if (specifier.startsWith('@/')) return next(new URL('../../' + specifier.slice(2) + '.ts', import.meta.url).href, context);
+    if (/^\.\.?\//.test(specifier) && !specifier.endsWith('.ts') && context.parentURL?.includes('/src/')) return next(specifier + '.ts', context);
+    return next(specifier, context);
+  } });
+  t.after(() => hooks.deregister());
+  const { readyDiary, saveDiaryContent, getDiaryMap } = await import('./store.ts');
+  const { disk, state } = await import('@/features/sync/storage' as string);
+
+  // Cold: the synchronous read is still empty, the ready one is not.
+  assert.deepEqual(getDiaryMap(), {});
+  const cold = await readyDiary();
+  assert.deepEqual(Object.keys(cold), ['2026-12-20']);
+  assert.equal(state.writes, 0);
+
+  const text = buildDiaryFile(selectDays(cold, '2026-12-20', {}), '2026-12-20', 0).text;
+  assert.match(text, /관찰한 글/);
+  assert.doesNotMatch(text + JSON.stringify(diaryAttachment(cold, '2026-12-20', 0)), /우정잉/);
+
+  saveDiaryContent('2026-12-21', '방금 쓴 글');
+  assert.equal((await readyDiary())['2026-12-21'].content, '방금 쓴 글');
+  assert.equal(state.writes, 1);
+
+  state.failWrite = true;
+  saveDiaryContent('2026-12-22', '저장 실패한 글');
+  assert.equal((await readyDiary())['2026-12-22'].content, '저장 실패한 글');
+  state.failWrite = false;
+
+  const before = state.writes;
+  for (const broken of ['{"2026-12-20":', '[]', '"글"']) {
+    disk.set('dayframe-diary-entries-v1', broken);
+    await assert.rejects(readyDiary());
+    assert.equal(disk.get('dayframe-diary-entries-v1'), broken);
+  }
+  state.fail = true;
+  await assert.rejects(readyDiary());
+  assert.equal(state.writes, before);
+});
