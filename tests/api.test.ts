@@ -322,6 +322,38 @@ test("invalid JSON, oversized streaming input and malformed methods receive stab
   assert.equal((await handler(request("tasks", "OPTIONS", undefined, ""))).status, 204);
 });
 
+test("kind-aware create is one RPC, legacy create and patch contracts are unchanged", async () => {
+  const calls: string[] = [];
+  const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/auth/v1/user") return Response.json({ id: userId });
+    calls.push(path);
+    const body = JSON.parse(String(init?.body));
+    return Response.json(body.p_tasks ?? [body]);
+  } });
+  const row = { title: "test", timezone: "UTC", id: habitId };
+  assert.deepEqual(await (await handler(request("tasks", "POST", row))).json(), row);
+  const check = { ...row, kind: "check" };
+  assert.deepEqual(await (await handler(request("tasks", "POST", check))).json(), check);
+  assert.equal((await handler(request("tasks", "POST", { ...row, kind: "other" }))).status, 400);
+  assert.equal((await handler(request("tasks/" + habitId, "PATCH", { kind: "check" }))).status, 400);
+  assert.deepEqual(calls, ["/rest/v1/tasks", "/rest/v1/rpc/create_tasks_with_kind"]);
+});
+
+test("reserved tag variants use the canonical spelling for inserts and renames", async () => {
+  const names: string[] = [];
+  const handler = createHandler({ url: upstream, key: "test", fetch: async (input, init) => {
+    if (new URL(String(input)).pathname === "/auth/v1/user") return Response.json({ id: userId });
+    const row = JSON.parse(String(init?.body));
+    names.push(row.name);
+    return Response.json([row]);
+  } });
+  const body = { name: "\t__DF_CHECKONLY\u00a0" };
+  assert.equal((await handler(request("tags", "POST", body))).status, 201);
+  assert.equal((await handler(request("tags/" + habitId, "PATCH", body))).status, 200);
+  assert.deepEqual(names, ["__df_checkonly", "__df_checkonly"]);
+});
+
 test("direct step completion ignores duplicates and Undo atomically matches owner, date and tuple version", async () => {
   const path = "habits/" + habitId + "/step-logs/2026-11-22";
   const created_at = "2026-11-22T01:02:03.456789+00:00";

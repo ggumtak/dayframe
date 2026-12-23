@@ -168,9 +168,17 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
     base = undefined;
     lastPending = 0;
     hasReads = false;
-    // An explicit clear also drops an unread row in use: it must never open under the next account.
-    row ??= await readRow();
-    try { await disk.removeItem(rowName(row)); } finally { await disk.removeItem(readsKey); }
+    // An explicit clear also drops an unread row in use and every row left behind: none may open under the next account,
+    // not even in an older build, which only knows row 1. The number goes last, so a failed clear keeps pointing past them.
+    // Asked again, since a sign-in as someone else can get here before the first restore.
+    row = await readRow();
+    try {
+      for (let n = row; n >= 1; n -= 1) await disk.removeItem(rowName(n));
+    } finally {
+      await disk.removeItem(readsKey);
+    }
+    if (row > 1) await disk.removeItem(rowKey);
+    row = 1;
     unread = false;
   }
   return { write, restoreClient, removeClient };

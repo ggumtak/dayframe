@@ -1045,6 +1045,11 @@ paths:
               - open
               - completed
           description: Filter by completion state.
+        - name: include_kind
+          in: query
+          schema:
+            type: boolean
+          description: Read each kind with its task.
         - &a9
           name: due_from
           in: query
@@ -1174,6 +1179,11 @@ paths:
         - Tasks
       parameters:
         - *a1
+        - name: include_kind
+          in: query
+          schema:
+            type: boolean
+          description: Read each kind with its task.
       responses:
         "200":
           description: Successful response.
@@ -3261,6 +3271,10 @@ components:
             - *a6
             - type: "null"
         updated_at: *a6
+        kind:
+          enum:
+            - focus
+            - check
       required:
         - id
         - user_id
@@ -3798,6 +3812,11 @@ components:
               format: uuid
               pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
             - type: "null"
+        kind:
+          type: string
+          enum:
+            - focus
+            - check
       required:
         - title
       additionalProperties: false

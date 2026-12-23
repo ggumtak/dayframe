@@ -168,3 +168,13 @@ test('stale dated habit-stats queries keep only the newest through date per habi
     ],
   );
 });
+
+test('upgrade discards only legacy completed-parent reads and retains the outbox', () => {
+  const old = query(['tasks', 'completed', 'parent', 'p'], [{ id: 'c' }]);
+  const joined = query(['tasks', 'completed', 'parent', 'other'], [{ id: 'x', kind: 'check' }]);
+  const current = query(['tasks', 'completed'], [{ id: 'c', kind: 'focus' }]);
+  const writes = [{ mutationKey: ['write', 'task', 'create'], state: { variables: { id: 'new' } } }];
+  const restored = restoreHistory(read(serializePersistedClient(client([old, joined, current], writes), '2026-12-20')));
+  assert.deepEqual(restored.clientState.queries, [joined, current]);
+  assert.deepEqual(restored.clientState.mutations, writes);
+});

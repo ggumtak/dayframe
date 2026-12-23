@@ -1,3 +1,6 @@
+import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
 import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
 import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
 import { stepCopy } from '@/features/habitSteps/copy';
@@ -39,6 +42,7 @@ import {
   useTaskActions,
   useTasks,
   withDescendants,
+  setTaskKind,
 } from '@/data/tasks';
 import {
   appendChatToRoom,
@@ -221,6 +225,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import {
   deleteProjectMeta,
+  listChecks,
   patchProjectMeta,
   PROJECT_COLORS,
   type ProjectMeta,
@@ -673,6 +678,14 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   } = context;
 
   if (action.kind === 'add_task') {
+    const listId = action.projectId ?? (action.sectionId && action.sectionId !== 'clear'
+      ? sectionById.get(action.sectionId)?.project_id
+      : [...projectById].find(([, name]) => name.toLowerCase() === action.list?.toLowerCase())?.[0]);
+    const kind = inferTaskKind({
+      override: action.taskKind, timed: typeof action.minutes === 'number',
+      durationMinutes: typeof action.durationMinutes === 'number' ? action.durationMinutes : null,
+      listDefault: !action.parentTaskId && listChecks(listId),
+    });
     const parentTitle = action.parentTaskId ? taskById.get(action.parentTaskId)?.title : null;
     const listLabel = action.list && action.list !== 'inbox'
       ? `#${action.list}`
@@ -693,6 +706,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
       listLabel,
       sectionLabel ? `섹션 ${sectionLabel}` : null,
+      kindCopy[kind],
       action.addTags.length ? action.addTags.map((t) => `@${t}`).join(' ') : null,
       action.isMit ? '오늘의 핵심' : null,
       action.isEvening ? '오늘 저녁' : null,
@@ -725,6 +739,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     else if (action.projectId && projectById.has(action.projectId)) parts.push(`#${projectById.get(action.projectId)}`);
     if (action.sectionId === 'clear') parts.push('섹션 해제');
     else if (action.sectionId && sectionById.has(action.sectionId)) parts.push(`섹션 ${sectionById.get(action.sectionId)!.name}`);
+    if (action.taskKind) parts.push(kindCopy[action.taskKind]);
     if (action.addTags.length) parts.push(action.addTags.map((t) => `+@${t}`).join(' '));
     if (action.removeTags.length) parts.push(action.removeTags.map((t) => `-@${t}`).join(' '));
     if (action.isMit === true) parts.push('오늘의 핵심 지정');
@@ -790,6 +805,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const parts = [
       colorEntry ? `색상 ${colorEntry.label}` : null,
       action.listIcon ? `아이콘 ${action.listIcon}` : null,
+      action.listCheckOnlyDefault ? kindCopy.listDefault : null,
       action.listChecklistMode ? '체크리스트 모드' : null,
       action.listPinned ? '상단 고정' : null,
       action.listShowProgress ? '진행률 표시' : null,
@@ -810,6 +826,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       action.title && action.title !== currentName ? `이름 → #${action.title}` : null,
       colorEntry ? `색상 ${colorEntry.label}` : null,
       action.listIcon ? `아이콘 ${action.listIcon}` : null,
+      action.listCheckOnlyDefault === undefined ? null : action.listCheckOnlyDefault ? kindCopy.listDefault : kindCopy.clearDefault,
       action.listChecklistMode !== null ? (action.listChecklistMode ? '체크리스트 켜기' : '체크리스트 끄기') : null,
       action.listPinned !== null ? (action.listPinned ? '상단 고정' : '고정 해제') : null,
       action.listShowProgress !== null ? (action.listShowProgress ? '진행률 표시' : '진행률 숨김') : null,
@@ -1875,7 +1892,7 @@ export default function AskAssistant() {
       .slice()
       .sort((a, b) => a.position - b.position);
     const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
-    const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
+    const liveTags = visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags);
     const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
     const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
@@ -1939,7 +1956,7 @@ export default function AskAssistant() {
       const liveProjectById = new Map(liveProjects.map((project) => [project.id, project]));
       const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
       const liveSectionById = new Map(liveSections.map((section) => [section.id, section]));
-      const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
+      const liveTags = visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags);
       const liveTagByName = new Map(liveTags.map((tag) => [normalizeNameKey(tag.name), tag]));
       const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
       const liveTaskTags = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? [];
@@ -2229,10 +2246,12 @@ export default function AskAssistant() {
           }
           const colorStored = action.listColor ? (listColorEntry(action.listColor)?.stored ?? PROJECT_COLORS[0]) : PROJECT_COLORS[0];
           const hasMeta = action.listColor !== null || action.listIcon !== null || action.listChecklistMode !== null
-            || action.listPinned !== null || action.listShowProgress !== null;
+            || action.listPinned !== null || action.listShowProgress !== null || action.listCheckOnlyDefault !== undefined;
           if (hasMeta && targetProjectId) {
             const prevMeta = projectMetaRef.current[targetProjectId];
             const nextMeta: ProjectMeta = {
+              ...prevMeta,
+              ...(action.listCheckOnlyDefault !== undefined ? { checkOnlyDefault: action.listCheckOnlyDefault } : {}),
               color: action.listColor ? colorStored : (prevMeta?.color ?? PROJECT_COLORS[0]),
               icon: action.listIcon ?? prevMeta?.icon ?? 'hash',
               ...(action.listChecklistMode !== null ? { checklistMode: action.listChecklistMode } : prevMeta?.checklistMode !== undefined ? { checklistMode: prevMeta.checklistMode } : {}),
@@ -2273,6 +2292,7 @@ export default function AskAssistant() {
           if (action.listIcon !== null) metaPatch.icon = action.listIcon;
           if (action.listChecklistMode !== null) metaPatch.checklistMode = action.listChecklistMode;
           if (action.listPinned !== null) metaPatch.pinned = action.listPinned;
+          if (action.listCheckOnlyDefault !== undefined) metaPatch.checkOnlyDefault = action.listCheckOnlyDefault;
           if (action.listShowProgress !== null) metaPatch.showProgress = action.listShowProgress;
           if (Object.keys(metaPatch).length > 0) {
             const prevMeta = projectMetaRef.current[existing.id];
@@ -2405,6 +2425,7 @@ export default function AskAssistant() {
           const effectiveDate = date ?? (recurrenceRule ? todayNow : null);
 
           const createdId = taskActions.create({
+            taskKind: action.taskKind,
             input: {
               title: cleanTitle,
               priority: action.priority ?? 4,
@@ -2464,6 +2485,8 @@ export default function AskAssistant() {
           undoSteps.push(() => localUndo.forEach((step) => step()));
           appliedCount += 1;
         } else if (action.kind === 'update_task' && action.taskId) {
+          const kindOf = action.taskKind ? kindReader([{ id: action.taskId }]) : null;
+          if (action.taskKind && !kindOf) continue;
           const existing = liveTaskById.get(action.taskId);
           if (!existing) continue;
 
@@ -2576,6 +2599,11 @@ export default function AskAssistant() {
           if (Object.keys(patch).length > 0) {
             taskActions.update(existing.id, patch);
             localUndo.push(() => taskActions.update(existing.id, revert));
+          }
+          if (action.taskKind && kindOf) {
+            const previous = kindOf(existing.id);
+            setTaskKind(existing.id, action.taskKind);
+            localUndo.push(() => setTaskKind(existing.id, previous));
           }
           if (action.subtasks.length > 0) {
             const base = nextPosition(liveOpen.filter((task) => task.parent_task_id === existing.id));
@@ -2742,7 +2770,9 @@ export default function AskAssistant() {
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
-          const copyId = taskActions.create({ input, tagNames: liveTagNamesByTaskId.get(existing.id) });
+          const kindOf = kindReader([existing], 'open');
+          if (!kindOf) continue;
+          const copyId = taskActions.create({ input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id) });
 
           const idMap = new Map<string, string>([[existing.id, copyId]]);
           const cloneDescendants = (oldParentId: string, newParentId: string) => {
@@ -2763,7 +2793,7 @@ export default function AskAssistant() {
                   ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
                   ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
                 },
-                tagNames: liveTagNamesByTaskId.get(child.id),
+                taskKind: kindOf(child.id), tagNames: liveTagNamesByTaskId.get(child.id),
               });
               idMap.set(child.id, clonedChildId);
               cloneDescendants(child.id, clonedChildId);
@@ -3731,7 +3761,7 @@ export default function AskAssistant() {
     const liveSectionById = new Map(liveSections.map((section) => [section.id, section]));
     const sectionProjectMap = Object.fromEntries(liveSections.map((section) => [section.id, section.project_id]));
 
-    const liveTags = (queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags)
+    const liveTags = (visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags))
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
     const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
@@ -3781,6 +3811,7 @@ export default function AskAssistant() {
       sectionCountByProject.set(section.project_id, (sectionCountByProject.get(section.project_id) ?? 0) + 1);
     }
 
+    const { checks } = liveKinds();
     const contextLists: CommandListInput[] = liveProjects.map((project) => {
       const meta = liveProjectMeta[project.id];
       const colorEntry = listColorEntry(meta?.color);
@@ -3793,7 +3824,7 @@ export default function AskAssistant() {
         icon: meta?.icon ?? null,
         checklistMode: meta?.checklistMode,
         pinned: meta?.pinned,
-        showProgress: meta?.showProgress,
+        showProgress: meta?.showProgress, checkOnlyDefault: meta?.checkOnlyDefault === true,
       };
     });
 
@@ -3832,7 +3863,7 @@ export default function AskAssistant() {
           recurrenceRule: task.recurrence_rule,
           recurrenceMode: task.recurrence_rule ? task.recurrence_mode : null,
           notes: task.notes,
-          tags: tagNamesByTask.get(task.id),
+          tags: tagNamesByTask.get(task.id), checkOnly: checks.has(task.id),
           isMit: liveMitSet.has(task.id),
           isEvening: liveEveningSet.has(task.id),
           afterLabel,
@@ -4018,7 +4049,7 @@ export default function AskAssistant() {
       dayUndo: account ? buildDayUndo(account.id, liveHabits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }))) : undefined,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
       taskRun: runRef.current.preview,
-      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes })),
+      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id) })),
       habits: directoryHabits.all, lists: contextLists, filters,
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,

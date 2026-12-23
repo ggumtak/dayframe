@@ -38,7 +38,7 @@ const taskFields = z.strictObject({
     try { recurrence(rule); return true; } catch { return false; }
   }, "Use a supported daily, weekly, monthly or yearly RRULE").nullable().optional(),
 });
-export const task = taskFields.extend({ id, parent_task_id: link });
+export const task = taskFields.extend({ id, parent_task_id: link, kind: z.enum(["focus", "check"]).optional() });
 export const taskPatch = z.union([taskFields.partial(), z.strictObject({
   preserve_recurrence: z.literal(true).describe("Move only the current occurrence."),
   expected_due_at: instant.describe("Current occurrence's due time."),

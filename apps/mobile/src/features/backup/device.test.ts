@@ -298,6 +298,12 @@ test('evening drafts travel in device backups additively, and an unreadable one 
   assert.deepEqual(mergeDevice({ [key]: JSON.stringify({ ...draft, mitIds: [], occurrences: [] }) }, clean), {});
 });
 
+test('list defaults survive backup only as booleans', () => {
+  const key = 'dayframe-project-meta-v1';
+  const value = { one: { color: 'red', icon: 'hash', pinned: true, checkOnlyDefault: true }, two: { icon: 'hash', checkOnlyDefault: 'true' } };
+  assert.deepEqual(JSON.parse(sanitizeDevice({ [key]: json(value) })[key]), { one: value.one, two: { icon: 'hash' } });
+});
+
 test('import restores a choice independently of existing IDs and keeps a local choice or clear', () => {
   const key = 'dayframe-insights-v1', marker = 'dayframe-active-resolution-v1';
   const at = '2026-12-12T09:00:00.000Z';

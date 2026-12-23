@@ -3,7 +3,7 @@ import { exportSteps } from '../habitSteps/state';
 import { drainAccount } from '../sync/assistantSave';
 import { onlineManager } from '@tanstack/react-query';
 
-import { claimedAccountId, invalidateAppQueries } from '@/data/client';
+import { claimedAccountId, invalidateAppQueries, queryClient } from '@/data/client';
 import { exportWishes, importWishes } from '@/features/bucket/bucket';
 import { countRewrites, parseRewriteMap } from '@/features/diary/rewrite';
 import { appInfo } from '@/features/diagnostics/appInfo';
@@ -39,7 +39,7 @@ import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback'
 import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
 import { clearPendingRestore, mergeSnapshots, offlineSnapshot, pendingRestore, stageOffline } from './offline';
-import { additions, assertOwner, countRows } from './offlineData';
+import { additions, applyKindMetadata, assertOwner, countRows } from './offlineData';
 import { insertMissing } from './serverRestore';
 import { pickFile, saveFile } from './streamIO';
 
@@ -114,7 +114,9 @@ export async function exportBackup(owner: string) {
   const stepBook = await accessSteps(owner);
   const incompleteSteps = !!stepProtection(owner)?.size;
   const partial = incompleteSteps || !remote || !drained || [...stepBook.values()].some(row => row.pending);
-  const backup = buildBackup(remote ? mergeSnapshots(remote, cached) : cached, device, appInfo(), new Date(), {
+  const snapshot = remote ? mergeSnapshots(remote, cached) : cached;
+  if (remote) applyKindMetadata(queryClient, owner, snapshot);
+  const backup = buildBackup(snapshot, device, appInfo(), new Date(), {
     owner, bucket: list.wishes, deletedIds: list.deletedIds, partial,
   });
   return { ...await saveFile(backup, () => checkAccount(owner)), partial, incompleteSteps };
@@ -127,7 +129,7 @@ export async function pickBackup(owner: string) {
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);
-  const [current, list, device] = await Promise.all([offlineSnapshot(owner), exportWishes(owner), deviceData(owner)]);
+  const [current, list, device] = await Promise.all([offlineSnapshot(owner, 'restore'), exportWishes(owner), deviceData(owner)]);
   checkAccount(owner);
   const known = new Set([...list.deletedIds, ...list.wishes.map(row => row.id)]);
   const newWishes = file.bucket.filter(row => !known.has(row.id)).length;

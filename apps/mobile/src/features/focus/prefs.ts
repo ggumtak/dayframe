@@ -88,7 +88,7 @@ function subscribeSessionMod(listener: () => void): () => void {
   return () => { modListeners.delete(listener); };
 }
 
-function getSessionModSnapshot(): FocusSessionMod {
+export function getSessionModSnapshot(): FocusSessionMod {
   ensureModLoaded();
   return currentMod;
 }

@@ -1,3 +1,4 @@
+import { kindCopy } from '../tasks/taskKindCopy';
 import { FlexWidget, ListWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 
 import { type AccentId, accentPalette, DEFAULT_ACCENT } from '../settings/palettes';
@@ -445,6 +446,7 @@ export const focusWidget = (props: FocusWidgetProps) => both(Focus, props);
 // ---- 빠른 추가 (4×1 홈 화면 빠른 실행 바)
 
 export interface QuickAddWidgetProps {
+  repairId?: string;
   accent?: AccentId;
   focusMinutes?: number;
   notice?: string | null;
@@ -464,7 +466,7 @@ function QuickBarIcon({ svgXml, uri, action, data, label, palette }: {
   );
 }
 
-function QuickAdd({ focusMinutes = 25, notice, palette }: QuickAddWidgetProps & { palette: Palette }) {
+function QuickAdd({ focusMinutes = 25, notice, repairId, palette }: QuickAddWidgetProps & { palette: Palette }) {
   const addUri = overlayQuickAddUri('task', 'QuickAdd', 'today');
   return (
     <FlexWidget
@@ -483,7 +485,12 @@ function QuickAdd({ focusMinutes = 25, notice, palette }: QuickAddWidgetProps & 
             style={{ fontSize: 11, color: notice ? palette.danger : palette.faint }} />
         </FlexWidget>
       </FlexWidget>
-      <QuickBarIcon svgXml={searchIcon(palette.muted)} uri="dayframe:///search" label="할 일 검색" palette={palette} />
+      {repairId ? (
+        <FlexWidget clickAction={ACTIONS.repairKind} clickActionData={{ id: repairId }}
+          accessibilityLabel={kindCopy.retry} style={{ padding: 6 }}>
+          <TextWidget text={kindCopy.retry} style={{ color: palette.accent, fontSize: 12 }} />
+        </FlexWidget>
+      ) : <QuickBarIcon svgXml={searchIcon(palette.muted)} uri="dayframe:///search" label="할 일 검색" palette={palette} />}
       <QuickBarIcon
         svgXml={focusIcon(palette.muted)}
         action={ACTIONS.startFocus}

@@ -182,5 +182,18 @@ test('a restore never throws, and a row it could not read is never saved over', 
   await leaving.restoreClient();
   await leaving.removeClient();
   assert.equal(await reopen().restoreClient(), undefined);
-  assert.ok(!mem.has(key + '/6'));
+  // Nor does an older build, which only knows the first row.
+  assert.deepEqual([...mem.keys()], []);
+  await leaving.write(snapshot([], 1), day);
+  assert.deepEqual([...mem.keys()], [key]);
+
+  // A clear that fails halfway still points past whatever is left.
+  mem.set(key + '/row', '3');
+  for (const name of [key, key + '/2', key + '/3']) mem.set(name, saved);
+  const stuck = createCacheStorage({ ...flaky, async removeItem(name) {
+    if (name === key) throw new Error('busy');
+    mem.delete(name);
+  } }, key, () => 'x');
+  await assert.rejects(stuck.removeClient());
+  assert.equal(await reopen().restoreClient(), undefined);
 });

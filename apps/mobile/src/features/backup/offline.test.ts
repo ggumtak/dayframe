@@ -1,12 +1,15 @@
-import { QueryClient } from '@tanstack/react-query';
+import { restoreHistory, serializePersistedClient } from '../../data/persistTrim.ts';
+import { dehydrate, hydrate, QueryClient } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { availableHistory, trackHabitHistory } from '../../data/habitHistory.ts';
 import { keys } from '../../data/keys.ts';
 import type { HabitLog, Task, TaskCompletion } from '../../lib/shared.ts';
-import { buildBackup, parseBackup, type BackupServerData } from './format.ts';
-import { additions, countRows, emptyData, mergeSnapshots } from './offlineData.ts';
+import { decodeBackup, encodeBackup } from './streamFormat.ts';
+import { insertMissing } from './serverRestore.ts';
+import { buildBackup, parseBackup, planRestore, type BackupServerData } from './format.ts';
+import { additions, applyKindMetadata, cachedData, countRows, emptyData, mergeSnapshots } from './offlineData.ts';
 import { type CompletionArchive, historyKey, transferKey, withArchivedDay } from './offlineHistory.ts';
 import { createOfflineStore } from './offlineStore.ts';
 
@@ -81,8 +84,8 @@ test('offline cache → validated file → fresh authenticated cache → restart
   const restarted = device(target.disk);
   await restarted.hydrateTransfer(owner);
   const restored = restarted.client;
-  assert.deepEqual(restored.getQueryData(keys.tasks), [task('t'), repeat]);
-  assert.deepEqual(restored.getQueryData(keys.completedTasks), [finished]);
+  assert.deepEqual(restored.getQueryData(keys.tasks), [task('t'), repeat].map(t => ({ ...t, kind: 'focus' })));
+  assert.deepEqual(restored.getQueryData(keys.completedTasks), [{ ...finished, kind: 'focus' }]);
   assert.deepEqual(restored.getQueryData<CompletionArchive>(historyKey)?.rows, rows.task_completions);
   assert.deepEqual(restored.getQueryData(keys.habitLogs('h')), rows.habit_logs);
   assert.deepEqual(restored.getQueryData(keys.focus), rows.focus_sessions);
@@ -181,7 +184,7 @@ test('network refresh retains missing offline rows, prefers server edits, and hi
   const c = target.client;
   const updated = task('t', { title: '서버에서 변경' });
   await c.fetchQuery({ queryKey: keys.tasks, queryFn: async () => [updated] });
-  assert.deepEqual(c.getQueryData(keys.tasks), [updated, repeat]);
+  assert.deepEqual(c.getQueryData(keys.tasks), [updated, { ...repeat, kind: 'focus' }]);
   await c.fetchQuery({ queryKey: keys.completedTasks, queryFn: async () => [task('repeat', { completed_at: stamp })] });
   assert.deepEqual(c.getQueryData(keys.tasks), [updated]);
   await c.fetchQuery({ queryKey: keys.habitLogs('h'), queryFn: async () => [] });
@@ -233,4 +236,109 @@ test('cold start loads only the newest completion page, older days share a singl
   await read;
   assert.deepEqual(restart.client.getQueryData<CompletionArchive>(historyKey)?.rows, times);
   assert.equal(await restart.pendingRestore(owner), null);
+});
+
+test('restore reuses the real check-only tag ID across devices', () => {
+  const tags = [{ ...rows.tags[0], name: '__df_checkonly' }];
+  const merged = mergeSnapshots({ ...emptyData(), tags: [{ ...tags[0], id: 'remote' }] }, { ...rows, tags });
+  assert.equal(merged.tags.length, 1);
+  assert.equal(merged.task_tags[0].tag_id, 'remote');
+});
+
+test('pending checks export only real IDs and a later focus edit keeps all ordinary tags', () => {
+  const { client } = device();
+  client.setQueryData(keys.tasks, rows.tasks);
+  client.setQueryData(keys.tags, rows.tags);
+  client.setQueryData(keys.taskTags, rows.task_tags);
+  const queue = (kind: string) => client.getMutationCache().build(client,
+    { mutationKey: ['write', 'task', 'tags'], gcTime: Infinity }, {
+      status: 'pending', variables: { taskId: 't', kind }, submittedAt: 1, isPaused: true,
+      data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+    });
+  queue('check');
+  assert.deepEqual(cachedData(client, owner).task_tags, rows.task_tags);
+  client.setQueryData(keys.tags, [...rows.tags, { ...base, name: '__df_checkonly', id: 'real' }]);
+  assert.deepEqual(cachedData(client, owner).task_tags, [...rows.task_tags, { user_id: owner, task_id: 't', tag_id: 'real' }]);
+  queue('focus');
+  assert.deepEqual(cachedData(client, owner).task_tags, rows.task_tags);
+  client.clear();
+});
+
+test('import preserves destination focus even after lost insert reply, and still merges ordinary links', async () => {
+  const hidden = { ...base, name: '__df_checkonly', id: 'hidden' };
+  const incoming = { ...emptyData(), tasks: [task('t')], tags: [...rows.tags, hidden],
+    task_tags: [...rows.task_tags, { user_id: owner, task_id: 't', tag_id: hidden.id }] };
+  const current = { ...emptyData(), tasks: [task('t')], tags: incoming.tags };
+  assert.deepEqual(additions(current, incoming).task_tags, rows.task_tags);
+  assert.deepEqual(planRestore(incoming, current).taskTags, rows.task_tags);
+  const target = device();
+  target.client.setQueryData(keys.tasks, current.tasks);
+  await target.stageOffline(owner, incoming);
+  assert.deepEqual(target.client.getQueryData(keys.taskTags), rows.task_tags);
+  await assert.rejects(insertMissing(owner, incoming, { ...current, tasks: [] }, {
+    insert: async (table: string, saved: Task[]) => {
+      assert.equal(table, 'tasks');
+      assert.equal(saved[0].kind, 'check');
+      throw Error('lost');
+    },
+  }, () => {}), /lost/);
+  const calls: unknown[] = [];
+  await insertMissing(owner, incoming, current, { insert: async (key, batch) => { calls.push([key, batch]); } }, () => {});
+  assert.deepEqual(calls, [['task_tags', rows.task_tags]]);
+});
+
+test('first offline check survives streamed backup, staging and restart without a fabricated tag', async () => {
+  const { client } = device();
+  client.setQueryData(keys.tasks, [task('t')]);
+  client.getMutationCache().build(client, { mutationKey: ['write', 'task', 'create'], gcTime: Infinity }, {
+    status: 'pending', variables: { id: 't', taskKind: 'check' }, submittedAt: 1, isPaused: true,
+    data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+  });
+  const online = mergeSnapshots({ ...emptyData(), tasks: [task('t', { kind: 'focus' })] }, cachedData(client, owner));
+  applyKindMetadata(client, owner, online);
+  assert.equal(online.tasks[0].kind, undefined);
+  assert.deepEqual(online.task_tags, []);
+  const file = buildBackup(cachedData(client, owner), {}, { version: 'test', update: 'test' }, new Date(stamp));
+  const chunks = [...encodeBackup(file)];
+  const { server } = await decodeBackup(async () => chunks.shift() ?? new Uint8Array());
+  assert.deepEqual(server.task_tags, []);
+  assert.deepEqual(server.tags, []);
+  const target = device();
+  await target.stageOffline(owner, server);
+  const next = device(target.disk);
+  await next.hydrateTransfer(owner);
+  assert.equal(next.client.getQueryData<Task[]>(keys.tasks)?.[0].kind, 'check');
+  assert.equal(planRestore((await next.pendingRestore(owner))!, emptyData()).tasks[0].kind, 'check');
+  client.clear();
+});
+
+test('a trimmed, rehydrated outbox cannot produce an empty backup for a pending check', () => {
+  const { client } = device();
+  client.setQueryData(keys.tasks, [task('t', { kind: 'check' })]);
+  client.getMutationCache().build(client, { mutationKey: ['write', 'task', 'create'], gcTime: Infinity }, {
+    status: 'pending', variables: { id: 't', taskKind: 'check', input: { title: 'offline', due_at: stamp } },
+    submittedAt: 1, isPaused: true, data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+  });
+  const disk = serializePersistedClient({ timestamp: 1, buster: 'v1', clientState: dehydrate(client) }, '2026-12-20', 450);
+  const restored = device().client;
+  hydrate(restored, restoreHistory(JSON.parse(disk)).clientState);
+  assert.equal(restored.getQueryData(keys.tasks), undefined);
+  assert.equal(restored.getMutationCache().getAll().length, 1);
+  assert.throws(() => cachedData(restored, owner), /pending-task/);
+  client.clear();
+  restored.clear();
+});
+
+test('a lost focus create reply cannot remove a joined check link from online export', () => {
+  const { client } = device();
+  const hidden = { ...base, name: '__df_checkonly', id: 'hidden' };
+  const link = { user_id: owner, task_id: 't', tag_id: hidden.id };
+  const data = { ...emptyData(), tasks: [task('t', { kind: 'check' })], tags: [hidden], task_tags: [link] };
+  client.getMutationCache().build(client, { mutationKey: ['write', 'task', 'create'], gcTime: Infinity }, {
+    status: 'pending', variables: { id: 't', taskKind: 'focus' }, submittedAt: 1, isPaused: true,
+    data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+  });
+  applyKindMetadata(client, owner, data);
+  assert.deepEqual(data.task_tags, [link]);
+  client.clear();
 });

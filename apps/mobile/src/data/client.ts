@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import {
-  defaultShouldDehydrateQuery, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
+  defaultShouldDehydrateQuery, dehydrate, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
 import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
 import { useSyncExternalStore } from 'react';
@@ -177,6 +177,13 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
   },
 };
 
+/** Snapshot in-place progress before the next attachment can fail, even without a query notification. */
+export async function checkpointWrites() {
+  persister.persistClient({ timestamp: Date.now(), buster: persistOptions.buster ?? '',
+    clientState: dehydrate(queryClient, persistOptions.dehydrateOptions) });
+  if (!await flushPersistedClient()) throw new Error('Write checkpoint failed');
+}
+
 type Key = readonly unknown[];
 const settleQueue = new SettleQueue();
 
@@ -266,15 +273,17 @@ export function usePendingWriteCount(): number {
 }
 
 /**
- * Before a sign-out, which discards the queue: tries to send what is waiting, for at most `ms`, and resolves with how
- * many writes are still unsent. Offline it doesn't wait.
+ * Before a sign-out, which discards the queue: tries to send what is waiting, for at most `ms`, and resolves with the
+ * ids of the writes still unsent. Offline it doesn't wait.
  */
-export async function sendPendingWrites(ms: number): Promise<number> {
+export async function sendPendingWrites(ms: number): Promise<string[]> {
   const waiting = () => queryClient.isMutating({ mutationKey: ['write'] });
-  if (!waiting() || !onlineManager.isOnline()) return waiting();
+  const unsent = () => queryClient.getMutationCache().findAll({ mutationKey: ['write'], status: 'pending' })
+    .map((mutation) => String(mutation.mutationId));
+  if (!waiting() || !onlineManager.isOnline()) return unsent();
   resumePendingWritesIfReady();
   await untilNone(waiting, (notify) => queryClient.getMutationCache().subscribe(notify), ms);
-  return waiting();
+  return unsent();
 }
 
 /** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */
