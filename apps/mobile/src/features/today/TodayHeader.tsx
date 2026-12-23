@@ -37,11 +37,11 @@ export function TodayHeader({
   const { colors } = useTheme();
   const weekday = weekdayName(date);
   const spoken = `${date.month}월 ${date.day}일 ${weekday}요일`;
-  // Keep the Korean date at standard widths. Collapse the day chip before shortening the date.
+  // The short date leaves room for the day type in words: an icon alone does not say 출근 or 쉬는 날.
   const { width, fontScale } = useWindowDimensions();
   const effectiveWidth = (width - (routineLauncher ? 44 : 0)) / Math.max(1, fontScale);
   const narrow = effectiveWidth < 395;
-  const shortDate = !isToday || effectiveWidth < 365;
+  const shortDate = !isToday || effectiveWidth < 445;
   const tight = !isToday && effectiveWidth < 350;
   // Another day carries the 오늘 chip as well. Where the magnifier does not fit, the ⋯ menu still has 검색.
   const showSearch = effectiveWidth >= (isToday ? 332 : narrow ? 378 : 420);
@@ -62,7 +62,7 @@ export function TodayHeader({
               <Txt variant="caption" tone="accent" style={styles.todayText}>오늘</Txt>
             </Pressable>
           )}
-          {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={effectiveWidth < 445} iconOnly={!!numericDate} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
+          {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={effectiveWidth < (isToday ? 358 : 445)} iconOnly={!!numericDate} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
         </View>
       )}
       right={(
