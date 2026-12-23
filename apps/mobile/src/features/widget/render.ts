@@ -616,27 +616,25 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
 
 async function extendFocus(id: string, addSeconds: number): Promise<void> {
   const delta = Number.isFinite(addSeconds) && addSeconds > 0 ? Math.round(addSeconds) : 300;
-  const snapshot = await readSnapshot();
-  const running = snapshot.focus?.running;
-  if (!running || (id && running.id !== id) || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return;
+  const extended: { startedAt?: string; plannedSeconds?: number; mod?: FocusSessionMod } = {};
+  // Read and written inside the queue, so a second quick tap adds to the first.
+  await update(async (current) => {
+    const running = current.focus?.running;
+    if (!running || (id && running.id !== id) || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return current;
+    const existingMod = await readFocusMod(running.id);
+    const mod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
+    setFocusSessionMod(mod);
+    await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(mod)).catch(() => {});
+    const plannedSeconds = running.plannedSeconds + delta;
+    Object.assign(extended, { startedAt: running.startedAt, plannedSeconds, mod });
+    return { ...current, notice: null, focus: { ...current.focus!, running: { ...running, plannedSeconds } } };
+  });
+  const { startedAt, plannedSeconds, mod } = extended;
+  if (!startedAt || !plannedSeconds || !mod) return;
 
-  const existingMod = await readFocusMod(running.id);
-  const nextMod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
-  setFocusSessionMod(nextMod);
-  await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(nextMod)).catch(() => {});
-
-  const nextPlannedSeconds = running.plannedSeconds + delta;
-  await update((current) => ({
-    ...current,
-    notice: null,
-    focus: current.focus?.running?.id === running.id
-      ? { ...current.focus, running: { ...current.focus.running, plannedSeconds: nextPlannedSeconds } }
-      : current.focus,
-  }));
-
-  const nextEndMs = Date.parse(running.startedAt) + nextPlannedSeconds * 1000 + existingMod.pausedMs;
-  const totalMinutes = Math.round(nextPlannedSeconds / 60);
-  if (existingMod.pausedAt === null && nextEndMs > Date.now()) {
+  const nextEndMs = Date.parse(startedAt) + plannedSeconds * 1000 + mod.pausedMs;
+  const totalMinutes = Math.round(plannedSeconds / 60);
+  if (mod.pausedAt === null && nextEndMs > Date.now()) {
     await scheduleAlert('focus', nextEndMs, `집중 ${totalMinutes}분 완료`, `${totalMinutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
   }
   // The break alert the app scheduled with the round would now ring early; the app sets it again when the break starts.
