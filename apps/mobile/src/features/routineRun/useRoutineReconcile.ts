@@ -229,8 +229,10 @@ export function useRoutineReconcile(): void {
           // Written as one finished session, straight to the server: put through the focus timer's own queue it
           // would show up as a running session for a moment, and the timer would take it for its own.
           if (!entry.focusDone && entry.focusId) {
-            // The answer can take a while. The check-in is on the disk first, so a process killed now does not repeat it.
-            await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
+            // The check-in above is on the disk. Noted first, since the app may be closed while the server is slow to answer.
+            if (entry.checked && !initialQueue[i].checked) {
+              await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
+            }
             const sent = await sendFocus(entry);
             if (sent.focusDone && !entry.focusDone) focusWritten = true;
             entry = sent;
