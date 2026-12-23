@@ -261,13 +261,13 @@ export function LinkRow({ icon, leading, label, detail, href, onPress, navigate,
   );
 }
 
-/** A plain value line (no action): a name and its value on the right. */
+/** A plain value line (no action): a name and its value on the right, or below when both do not fit on one line. */
 export function InfoRow({ icon, label, value }: { icon?: IconName; label: string; value: string }) {
   return (
     <View style={styles.info} accessible accessibilityLabel={`${label} ${value}`}>
       {icon ? <IconTile name={icon} /> : null}
-      <Txt variant="body" style={{ flexShrink: 0 }}>{label}</Txt>
-      <Txt variant="small" tone="muted" numberOfLines={1} style={styles.infoValue} selectable>{value}</Txt>
+      <Txt variant="body" style={{ flexShrink: 1 }}>{label}</Txt>
+      <Txt variant="small" tone="muted" style={styles.infoValue} selectable>{value}</Txt>
     </View>
   );
 }
@@ -358,7 +358,10 @@ const styles = StyleSheet.create({
   },
   disabledRow: { opacity: 0.5 },
   linkText: { flex: 1, minWidth: 0, gap: 2 },
-  info: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 50, paddingVertical: space.sm },
-  infoValue: { flex: 1, textAlign: 'right' },
+  info: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', columnGap: space.lg, rowGap: space.xs,
+    minHeight: 50, paddingVertical: space.sm,
+  },
+  infoValue: { flexGrow: 1, flexShrink: 1, minWidth: 0, textAlign: 'right' },
 });
 

@@ -1,8 +1,9 @@
 // Extra shots for reviewing the screens added in the list-and-calendar upgrade.
+import assert from 'node:assert/strict';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
-import { largeText, rpc } from './record-preview.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
 
 const today = Temporal.Now.plainDateISO(TIME_ZONE);
 const weekSaturday = today.subtract({ days: today.dayOfWeek % 7 + 1 }).toString();
@@ -52,6 +53,22 @@ export default [
   { name: 'tab-bar', path: '/tab-bar' },
   { name: 'settings-search', path: '/settings', steps: [{ fill: { label: '설정 검색', value: '알림' } }, { wait: 400 }] },
   { name: 'settings-account', path: '/settings/account' },
+  // Every value of an info row is read whole, down to 320 dp and with doubled text. At 360 it stays beside its name.
+  ...[[360, ''], [320, ''], [320, largeText]].map(([width, large]) => ({
+    name: 'settings-account-' + width + (large && '-large'), path: '/settings/account', viewport: { width, height: 900 },
+    initScript: rpc + releases + large, storage: { 'account-sync/mirror-owner': USER_ID }, steps: [{ measure: async page => {
+      await page.getByText(/^최근 확인/).first().waitFor({ timeout: 8000 });
+      await new Promise(done => setTimeout(done, 300));
+      const rows = await page.evaluate(() => [...document.querySelectorAll('[aria-label]')].filter(el => el.children.length === 3
+        && /^(이메일|시간대|할 일 · 습관|마지막 동기화|일기 · 개인 기록) /.test(el.ariaLabel)).map(el => {
+        const [name, value] = [...el.children].slice(1).map(child => child.getBoundingClientRect()), text = el.children[2];
+        return { row: el.ariaLabel, cut: text.scrollWidth > text.clientWidth || value.right > innerWidth || name.right > innerWidth,
+          narrow: value.height > 100, beside: Math.abs(name.top + name.bottom - value.top - value.bottom) < 4 };
+      }));
+      assert.equal(rows.length, 5);
+      assert.deepEqual(rows.filter(row => row.cut || row.narrow || (width === 360 && !row.beside)), []);
+    } }],
+  })),
   { name: 'settings-today', path: '/settings/today' },
   { name: 'settings-gestures', path: '/settings/gestures' },
   { name: 'settings-focus', path: '/settings/focus' },
