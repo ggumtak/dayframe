@@ -1716,7 +1716,8 @@ test("existing archive calls retain the habit and never erase history", async ()
   const { call, calls } = await backend({ habits: [{ id: taskId, name: "A" }] });
   const result = await call("remove_habit", { habit_id: taskId, mode: "archive" });
   assert.deepEqual(JSON.parse(result.text), { archived: "A" });
-  assert.deepEqual(calls.map(c => c.method), ["GET", "PATCH"]);
+  // The reads after the PATCH only look for records that point at the habit.
+  assert.deepEqual(calls.map(c => c.method).filter(m => m !== "GET"), ["PATCH"]);
   const preview = JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete" })).text);
   assert.deepEqual([preview.preview, preview.deleted, preview.habit.name], [true, false, "A"]);
   const token = preview.confirm_token;
@@ -1725,8 +1726,9 @@ test("existing archive calls retain the habit and never erase history", async ()
   assert.match(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_token: "ff", confirm_delete: true })).text).refused, /Changed/);
   assert.equal(calls.some(c => c.method === "DELETE"), false);
   assert.deepEqual(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_token: token, confirm_delete: true })).text), { deleted: "A" });
-  assert.equal(calls.at(-1)?.method, "DELETE");
-  assert.equal(calls.at(-1)?.query.get("name"), "eq.A");
+  const writes = calls.filter(c => c.method === "PATCH" || c.method === "DELETE");
+  assert.deepEqual(writes.map(c => c.method), ["PATCH", "DELETE"]);
+  assert.equal(writes[1].query.get("name"), "eq.A");
   for (const name of ["delete_task", "remove_habit"]) {
     assert.match(tools.find(tool => tool.name === name)!.description, /cannot be undone/);
   }

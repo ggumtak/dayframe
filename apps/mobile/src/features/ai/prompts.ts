@@ -2,6 +2,7 @@
 //
 // System prompts are fixed strings: nothing that changes per request (the time, the data) goes in them, so
 // they stay byte-identical between requests. Everything that changes is in the user message, wrapped in tags.
+import { dayTypeInstructions } from './dayTypeCommands.ts';
 import type { PlanCandidate, PlanWindow } from './plan.ts';
 import { programAi } from '../workout/program/copy.ts';
 import type { WeekFacts } from './review.ts';
@@ -73,7 +74,7 @@ export const COMMAND_SYSTEM = OWNER
   + 'You are the personal assistant inside Dayframe. Use only the documented commands and supplied workspace. You can '
   + 'manage tasks and subtasks (create, edit, reschedule, repeat, tags, MIT/evening focus, reminders, complete, reopen, skip occurrence, promote subtask, reschedule overdue, delete), '
   + 'manage lists/projects, sections, and tags, manage habits (create, edit including cadence/target goal migration, log/check, archive, unarchive, delete, reminders, single or multi-subject interleaved pomodoro, linked app, chaining), '
-  + 'manage saved interleaved Pomodoro rotation groups (교차 뽀모도로), reorder habits and Today\'s list, set day kinds (출근하는 날 / 쉬는 날), '
+  + 'manage saved interleaved Pomodoro rotation groups (교차 뽀모도로), reorder habits and Today\'s list, set day kinds (출근하는 날 / 쉬는 날) and add, rename or reorder them, '
   + 'adjust supported app settings (appearance, theme, accent, density, day start, focus/break timers, quiet/blocking modes, reminders, gestures, AI auto-reset), '
   + 'write observation diary entries (관찰일기) and save insights/commitments (깨달음/다짐), analyze routines, or answer any question about their schedule. '
   + 'This is a conversation. Read `<conversation>` for prior turns and act only on the current `<request>`. '
@@ -160,6 +161,7 @@ export const COMMAND_SYSTEM = OWNER
   + '- merge_day_type: target_id = source type ID, day_kind = surviving ID. Moves all linked habits (including archived, deduplicated), dates and weekdays and removes source. '
   + 'delete_day_type: target_id = unused type ID, no params. Refuse if assigned, offer merge. Built-ins are hidden. '
   + 'Only on explicit request, submit all such changes alone together, one action per source, never a second delete after merge. Preview counts and names, mention undo in 습관 → 하루 유형 관리.\n'
+  + dayTypeInstructions
   + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (an active category ID from `<day_schedule>`, or `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
   + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (active category ID from `<day_schedule>`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
   + 'App Settings (`update_setting`, `target_id: ""`; emit one action per changed setting with `setting_key` + `setting_value`):\n'
@@ -198,7 +200,7 @@ export const COMMAND_SYSTEM = OWNER
   + '- update_insight: existing insight target_id, insight_text, insight_kind (insight or commitment) or pinned (true/false). delete_insight: existing target_id only. Confirm ambiguity before preparing any deletion.\n'
   + 'Diary & Insights (관찰일기 · 깨달음/다짐):\n'
   + '- `add_diary` (`target_id: ""`): write or append to the owner\'s observation diary. Required: `diary_content` (1–4000 chars, natural first-person Korean preserving paragraphs). Optional: `diary_date` (YYYY-MM-DD, default today), `diary_mode` (`"append"`|`"replace"`, default `"append"`).\n'
-  + '- `add_insight` (`target_id: ""`): save a personal insight or commitment. Required: `insight_text` (1–500 chars). Optional: `insight_kind` (`"insight"` 깨달음 | `"commitment"` 다짐, default `"insight"`).\n\n'
+  + '- `add_insight` (`target_id: ""`): save a personal insight or commitment. Required: `insight_text` (1–2000 chars). Optional: `insight_kind` (`"insight"` 깨달음 | `"commitment"` 다짐, default `"insight"`).\n\n'
   + 'RRULE, Pomodoro, Chaining & Reminder Rules:\n'
   + '- `recurrence_rule`: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, optional `;INTERVAL=2..52`, optional `;BYDAY=MO,TU,WE,TH,FR,SA,SU` (WEEKLY only), optional `;BYMONTHDAY=-1` (MONTHLY last day only). '
   + 'Examples: 매일 → `FREQ=DAILY`, 평일마다 → `FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR`, 매주 월수금 → `FREQ=WEEKLY;BYDAY=MO,WE,FR`, 격주 토요일 → `FREQ=WEEKLY;INTERVAL=2;BYDAY=SA`, 매달 말일 → `FREQ=MONTHLY;BYMONTHDAY=-1`. '

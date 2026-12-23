@@ -540,7 +540,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 82);
+  assert.equal(COMMAND_KINDS.length, 86);
   assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
@@ -2333,4 +2333,12 @@ test('step prompt keeps habit metadata, whole rows, total and a usable continuat
   assert.equal(page.total, 20);
   assert.ok(page.nextOffset > 0 && page.nextOffset < 20);
   assert.deepEqual(page.rows, rows.slice(0, page.nextOffset));
+});
+
+test('add_insight keeps as much text as the app and update_insight do', () => {
+  const text = '가'.repeat(1999) + '끝';
+  const reply = parseCommandReply({ reply: '', actions: [
+    { kind: 'add_insight', target_id: '', params: [{ key: 'insight_text', value: text }] },
+  ] }, { listNames: [], taskIds: [], habitIds: [], today: TODAY });
+  assert.equal(reply?.actions[0].insightText, text);
 });

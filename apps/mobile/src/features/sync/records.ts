@@ -1,3 +1,4 @@
+import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
 import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
@@ -144,6 +145,14 @@ function reviewTimestamp(value: Obj): string | null {
  * modern side so an outdated phone can never wipe another device's custom day kinds.
  */
 function mergeDayTypeRecord(base: Json, local: Obj, remote: Obj): Obj {
+  const merged = joinDayTypeRecords(base, local, remote);
+  const custom = merged.custom;
+  const named = (item: Json): item is Obj & { id: string; label: string } => obj(item) && typeof item.id === 'string' && typeof item.label === 'string';
+  if (!Array.isArray(custom) || !custom.every(named)) return merged;
+  return { ...merged, custom: withFreeLabels(custom, parseHiddenBuiltins(merged.hiddenBuiltins)) };
+}
+
+function joinDayTypeRecords(base: Json, local: Obj, remote: Obj): Obj {
   const localModern = Object.hasOwn(local, 'custom');
   const remoteModern = Object.hasOwn(remote, 'custom');
   if (localModern && !remoteModern) {

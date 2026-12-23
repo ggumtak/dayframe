@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 
 import { createMistake, editMistake, getDiaryMap, getMistakeStore, removeDiaryEntry, removeMistake,
   restoreDeletedDiary, restoreMistakeChange, saveMistakeFixPlan, toggleMistakeDone } from '@/features/diary/store';
+import { applyDayTypeEdit } from '@/features/dayType/store';
 import { isRoutineRunActive } from '@/features/routineRun/run';
 import { habitModalOpen } from '@/features/taskRun/store';
 import type { useTaskRun } from '@/features/taskRun/controller';
@@ -46,6 +47,13 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'delete_day_type':
       // These must be applied together by the guarded account transaction.
       return null;
+    case 'add_day_type':
+    case 'restore_day_type':
+    case 'update_day_type':
+    case 'reorder_day_types': {
+      const applied = applyDayTypeEdit(op.edit);
+      return applied && 'undo' in applied ? applied : null;
+    }
     case 'search_tasks':
       return { navigate: () => router.push({ pathname: '/search', params: { q: op.query } }) };
     case 'open_filter':

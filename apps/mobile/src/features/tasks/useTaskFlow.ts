@@ -17,8 +17,9 @@ import { completionPlan } from './completionPlan';
 import { deferDelete } from './pendingDeletes';
 import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { taskWindow } from './nextTask';
-import { followersOf, type TaskLink } from './taskChain';
+import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
+import { withoutLinks } from '../../../../../packages/shared/recordCleanup';
 
 export { timeChangeScope };
 
@@ -151,18 +152,7 @@ export function useTaskFlow() {
     const pending = deferDelete([task.id], actions.remove);
     const commitDelete = () => {
       pending.commit();
-      taskLinks.set((previous) => {
-        let changed = false;
-        const next: Record<string, TaskLink> = {};
-        for (const [ownerId, link] of Object.entries(previous)) {
-          if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
-            changed = true;
-            continue;
-          }
-          next[ownerId] = link;
-        }
-        return changed ? next : previous;
-      });
+      taskLinks.set((links) => withoutLinks(links, 'task', deletedSet));
       for (const id of ids) setTaskReminder(id, null);
     };
     showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했습니다.` : '삭제했습니다.', {

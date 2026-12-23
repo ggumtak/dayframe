@@ -9,7 +9,6 @@ import type { Temporal } from '@js-temporal/polyfill';
 
 import { type BuiltinDayKind, type DayKind, normalizeHabitDays, normalizeWeekdays } from '../dayType/model.ts';
 import { MAX_DIARY_CHARS, MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
-import { MAX_INSIGHT_CHARS } from '../insights/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
@@ -20,6 +19,7 @@ import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type Workspac
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
+import { MAX_INSIGHT_CHARS } from '../../../../../packages/shared/insights.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
 export interface AiSchema<T> {
@@ -358,6 +358,7 @@ export const COMMAND_PARAM_KEYS = [
   'habit_log_status',
   'habit_log_count',
   'day_kind',
+  'day_icon',
   'day_weekdays',
   'setting_key',
   'setting_value',
@@ -505,7 +506,7 @@ export interface CommandAction {
   diaryMode: CommandDiaryMode | null;
   /** 'insight' | 'commitment' for add_insight. */
   insightKind: CommandInsightKind | null;
-  /** Insight/commitment text (1..500 chars) for add_insight. */
+  /** Insight/commitment text (1..MAX_INSIGHT_CHARS) for add_insight. */
   insightText: string | null;
 }
 

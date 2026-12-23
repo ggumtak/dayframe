@@ -1,4 +1,6 @@
-export const WAKE = 'wake';
+import { WAKE } from '../../../../../packages/shared/habitLinks.ts';
+
+export { WAKE };
 type Links = Record<string, { after?: string } | undefined>;
 
 export function canFollow(id: string, parent: string, links: Links): boolean {

@@ -2,7 +2,7 @@
 
 This is the engineering matrix behind "everything the owner can do in the app, 에일리 and a connected MCP client can
 do too", apart from the hard boundaries. The Korean, user-facing overview is `docs/ai-mcp-coverage.md`. Two tests keep
-this file honest: `tests/action-parity.test.ts` (every MCP tool and area) and
+this file honest, and `packages/shared/operations.ts` holds the same decisions as data (`tests/operations-parity.test.ts`): `tests/action-parity.test.ts` (every MCP tool and area) and
 `apps/mobile/src/features/ai/parity.test.ts` (every 에일리 command and every synced record key).
 
 Statuses:
@@ -26,9 +26,9 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|none yet|none|yes|no|app toast|queued|ai.test|next|
 |T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent only|none|yes|no|app toast|queued|ai.test|next|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|
-|T8 delete task|Swipe, detail|task delete|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
+|T8 delete task|Swipe, detail|task delete, then its start conditions, reminder, priorities and Today order|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
 |T9 오늘의 핵심 and 오늘 저녁|Today, detail|`dayframe-daily-focus-v1`|`update_task` is_mit/is_evening|`edit_item` area daily_focus (E)|personal|yes|no|app toast|record sync|mcp.test "stale revision cannot overwrite"|implemented|
-|T10 Today order|Drag on Today|`dayframe-today-order-v1`|`reorder_today`|`edit_item` area today_order (E); the phone applies it only under manual sort (`applies_when`)|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
+|T10 Today order|Drag on Today|`dayframe-today-order-v1`|`reorder_today`|`edit_item` area today_order (E); applies only under manual sort (`applies_when`); the sort itself is a synced setting|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
 |T11 start conditions|Detail|`dayframe-task-links-v1`|`update_task` task_after|none yet|none|yes|no|app toast|record sync|ai.test|next|
 |T12 per-task reminders|Detail|`dayframe-reminder-overrides`|`update_task` reminder_minutes|none yet|none|yes|no|app toast|record sync|ai.test|next|
 |T13 checklist templates|List menu|`dayframe-checklist-templates`|none yet|none yet|none|—|—|direct|record sync|—|next|
@@ -41,18 +41,18 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`|`list_projects`, `edit_item` projects (create, rename), `project_meta` (check_only_default)|none|yes|delete confirms|app toast; delete none|queued|ai.test, mcp.test|next|
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`|`edit_item` sections (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
-|H1 habit create and edit|Habit tab|habit queue, `dayframe-habit-meta-v1`|`add_habit`, `update_habit`|`add_habit`, `list_habits`, `edit_item` habits (rename)|none|yes|cadence/target change warns|app toast|queued|ai.test, mcp.test|implemented|
+|H1 habit create and edit|Habit tab|habit queue, `dayframe-habit-meta-v1`|`add_habit`, `update_habit`|`add_habit`, `list_habits`, `edit_item` habits (rename)|none|yes|cadence/target change warns|app toast|queued|ai.test, mcp.test|next|
 |H2 log habit|Habit row|habit log queue|`log_habit`|`log_habit` (clear on a legacy server needs the delete confirmation, E)|none|yes|legacy clear confirms (E)|app toast, MCP recovery RPC|queued|mcp.test "fallback only on missing migration"|implemented|
-|H3 archive and restore habit|Habit detail|habit queue|`archive_habit`, `unarchive_habit`|`remove_habit` archive, `edit_item` habits archive|none|yes|no|app toast|queued|mcp.test|implemented|
-|H4 delete habit|Habit detail|habit delete|`delete_habit` (irreversible confirm)|`remove_habit` delete with preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP exact name + preview token + confirm_delete (E)|none|online only|mcp.test "existing archive calls retain the habit"|implemented|
+|H3 archive and restore habit|Habit detail|habit queue, `dayframe-habit-meta-v1` links|`archive_habit`, `unarchive_habit`|`remove_habit` archive, `edit_item` habits archive (relinks followers; their place in the manual Today order stays)|none|yes|no|app toast|queued|mcp.test|implemented|
+|H4 delete habit|Habit detail|habit delete, then its meta, reminder, order and start conditions|`delete_habit` (irreversible confirm)|`remove_habit` delete with preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP exact name + preview token + confirm_delete (E)|none|online only|mcp.test "existing archive calls retain the habit"|implemented|
 |H5 habit reminders|Habit detail|habit meta|`set_habit_reminder`|none yet|personal|yes|no|app toast|record sync|ai.test|next|
 |H6 habit order|Drag on habit tab|`dayframe-habit-order-v1`|`reorder_habits`|`edit_item` habits position|personal|yes|no|app toast|record sync|mcp.test|implemented|
-|H7 habit schedule and extras (days, weekdays, time of day, app, emoji, quote, focus links)|Habit detail|`dayframe-habit-meta-v1`, `dayframe-routine-apps-v1`, `dayframe-routine-durations-v1`|`update_habit` params|read in `get_day_types`; writes none yet|personal|yes|no|app toast|record sync|ai.test|next|
+|H7 habit schedule and extras (days, weekdays, time of day, the habit's own app, emoji, quote, pomodoro)|Habit detail|`dayframe-habit-meta-v1` (`dayframe-routine-apps-v1` is the allow-list for every run, `dayframe-routine-durations-v1` the run lengths)|`update_habit` params|read in `get_day_types`; writes none yet|personal|yes|no|app toast|record sync|ai.test|next|
 |H8 routine steps|Today, habits, detail and runner|`dayframe-habit-steps-v1`, `dayframe-habit-step-checks-v1` by day|`list_habit_steps`, `add_habit_step`, `rename_habit_step`, `move_habit_step`, `delete_habit_step`, `set_habit_step`|`list_habits` include_steps, `edit_item` area `habit_steps`, `remove_habit` delete_step|none|yes|delete preview and token|app toast|record sync|habitSteps.test, mcp.test|implemented|
-|D1 set a day's type|Day chip, week pattern|`dayframe-day-type-v1`|`set_day_kind`, `set_weekday_kind`|none yet|personal|yes|no|app toast|record sync|ai.test|next|
-|D2 merge or delete a day type|하루 유형 관리|RPC dayframe_save_day_types|`merge_day_type`, `delete_day_type`|`get_day_types`, `merge_day_type`, `delete_day_type` with preview_only (E)|personal|yes, MCP dry run (E)|merge confirms|day-type recovery frames|online only|mcp.test "day type dry runs save nothing"|implemented|
-|D3 undo the latest day-type change|하루 유형 관리|RPC dayframe_save_day_types, `dayframe-day-previous-v1`|`undo_day_type_change` (E)|`get_day_types` recovery (read, E); undo itself none yet|personal|yes|no|it is the undo|online only|workspaceCommands.test "E: day-type undo"|next|
-|D4 custom day types (create, rename, icon)|하루 유형 관리|`dayframe-day-type-v1`|none yet|none yet|personal|—|—|—|record sync|—|next|
+|D1 set a day's or a weekday's type|Day chip, week pattern|`dayframe-day-type-v1`|`set_day_kind`, `set_weekday_kind`|`edit_item` area `day_types` set_date (up to 62 dates in one call), set_weekday|none|yes|no|app toast|record sync|ai.test, dayTypeEdits.test|implemented|
+|D2 merge or delete a day type|하루 유형 관리|RPC dayframe_save_day_types|`merge_day_type`, `delete_day_type`|`get_day_types`, `merge_day_type`, `delete_day_type` with preview_only (E)|none|yes, MCP dry run (E)|merge confirms|day-type recovery frames|online only|mcp.test "day type dry runs save nothing"|implemented|
+|D3 undo the latest day-type change|하루 유형 관리|RPC dayframe_save_day_types, `dayframe-day-previous-v1`|`undo_day_type_change` (E)|`merge_day_type` undo with the current revisions|none|yes|no|it is the undo|online only|workspaceCommands.test "E: day-type undo", dayTypeEdits.test|implemented|
+|D4 custom day types (create, rename, icon, order, restore a built-in)|하루 유형 관리|`dayframe-day-type-v1`|`add_day_type`, `update_day_type`, `reorder_day_types`, `restore_day_type`|`edit_item` area `day_types` add, update, reorder, restore|none|yes|no|app toast|record sync|dayTypeEdits.test, dayTypeCommands.test|implemented|
 |P1 planning settings|Settings → 하루 계획|planning book|`update_setting` planning_*|`edit_item` planning_settings|personal|yes|no|—|planning book sync|mcp.test|implemented|
 |P2 morning planning done or skip|Morning plan screen|bound habit log, then planning day|`complete_planning`, `skip_planning` (E: through the bound habit)|`edit_item` planning_day (E: bound habit logged once, then the day settles)|personal|yes|no|no|habit queue + planning book|mcp.test "planning uses logical date and absolute count", workspaceCommands.test "E: planning roles"|implemented|
 |P3 evening planning done or skip|Evening review|bound evening habit log|`complete_planning`/`skip_planning` planning_role evening (E)|`edit_item` planning_day role evening (E)|personal|yes|no|no|habit queue|mcp.test, workspaceCommands.test|implemented|
@@ -63,7 +63,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |P8 release quiet mode today|Morning plan screen|native module|none|none|—|—|—|—|device|—|phone-only|
 |P9 스케줄 피드백|Today below 할 일, evening review|`dayframe-schedule-feedback-v1` by day|`set_schedule_feedback` (write or clear, both keep the old text under 다른 기록; clear needs the delete confirm)|`get_personal_record` and `edit_item` area schedule_feedback|personal; 에일리 reads it only with that request's 일기·피드백 switch|yes|clear confirms|none|record sync|sync/feedback.test, workspaceCommands.test, mcp.test|implemented|
 |F1 focus timer|Focus tab|focus runtime, `dayframe-focus-session-mod`, `dayframe-focus-rest-v1`|`start_focus`, `pause_focus`, `resume_focus`, `finish_focus`|none (live timer)|—|yes|no|no|local|workspaceCommands.test|phone-only|
-|F2 focus guard and blocking|Focus settings|`dayframe-focus-guard-v1`, Android access|none|none|—|—|—|—|device|—|phone-only|
+|F2 focus guard and blocking|Focus settings|`dayframe-focus-guard-v1` (the blocked apps and when, synced), Android access (per device)|`update_setting` for when it holds; the apps themselves none|none: an outside assistant must not weaken the guard|—|—|—|—|record sync; access per device|—|phone-only|
 |F3 focus history and stats|Focus tab|`dayframe-focus-meta-v1`|context only|`list_history` focus|none|—|—|—|—|mcp.test|implemented|
 |F4 interleaved pomodoro|Focus tab|`dayframe-pomodoro-rotations-v1`, `dayframe-pomodoro-progress-v1`|`add_rotation`, `update_rotation`, `delete_rotation`|none yet|personal|yes|delete confirms|app toast|record sync|ai.test|next|
 |F5 break ideas|Focus break|`dayframe-break-ideas-v1`|none yet|none yet|personal|—|—|—|record sync|—|next|
@@ -77,13 +77,13 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |W8 AI review notes|Review screen|`dayframe-ai-review-v1`|none|none|—|—|—|—|record sync|—|excluded: produced by the in-app review itself|
 |W9 에일리 chat|Ask screen|ask chat record|none|none|—|—|—|—|record sync|—|excluded: the assistant's own conversation|
 |R1 reading|Reading tab|reading book|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`|`get_personal_record` reading, `edit_item` reading, `list_history` reading|personal|yes|no|revision guard|online only|mcp.test, workspaceCommands.test|implemented|
-|K1 skincare routine and checks|Skin tab|skin records|read via attachment|`get_skincare_routine`, `set_skincare_routine`, `get_personal_record` skin_checks|personal|yes|no|older text kept|record sync|mcp.test|next|
-|X1 workout routines|Workout tab|workout book|none yet|`get_workout_routines`, `set_workout_routines`|personal|yes|no|previous copy|record sync|mcp.test|next|
-|X2 workout memos and tips|Workout session|workout book|`set_workout_memo`, `set_workout_tip`|`get_personal_record` workout_month, workout_memos, workout_tips (read only)|personal|yes|no|older text kept|record sync|workspaceCommands.test|next|
-|X3 workout program|Program screen|program pages|`set_workout_program`|`get_personal_record` workout_program, workout_readiness, workout_1rm, workout_sets (read only)|personal|yes|no|revision guard|online only|workspaceCommands.test, mcp.test|next|
+|K1 skincare routine and checks|Skin tab|skin records|read via attachment|`get_skincare_routine`, `set_skincare_routine`, `get_personal_record` skin_checks (read only)|personal for checks on other days; the routine none|yes|no|older text kept|record sync|mcp.test|next|
+|X1 workout routines|Workout tab|workout book|none yet|`get_workout_routines`, `set_workout_routines`|none|yes|no|previous copy|record sync|mcp.test|next|
+|X2 workout memos and tips|Workout session|workout book|`set_workout_memo`, `set_workout_tip`|`get_personal_record` workout_month, workout_memos, workout_tips, `set_workout_routines` memo, tip|personal|yes|no|older text kept|record sync|workspaceCommands.test, mcp.test|implemented|
+|X3 workout program|Program screen|program pages|`set_workout_program`|`get_personal_record` workout_program, workout_readiness, workout_1rm, workout_sets, `set_workout_routines` program|personal|yes|no|revision guard|online only|workspaceCommands.test, mcp.test|implemented|
 |A1 navigation|Every screen|router|`open_screen`, `open_task`, `open_list`, `open_habit`|none|—|yes|no|—|local|workspaceCommands.test|phone-only|
-|A2 tab bar|Settings → 탭|device prefs, `dayframe-last-tab-v1`|`hide_tab`, `show_tab`, `reorder_tabs`|none|—|yes|no|app toast|local|workspaceCommands.test|phone-only|
-|A3 app settings|Settings|device prefs|`update_setting`|none|—|yes|no|app toast|local|ai.test|phone-only|
+|A2 tab bar|Settings → 탭|settings synced per field with the account (`dayframe-last-tab-v1` stays on the device)|`hide_tab`, `show_tab`, `reorder_tabs`|none yet|personal|yes|no|app toast|settings sync|workspaceCommands.test|next|
+|A3 app settings|Settings|settings synced per field with the account|`update_setting`|none yet|personal|yes|no|app toast|settings sync|ai.test|next|
 |A4 onboarding hints|First run|`dayframe-onboarding-dismissed-v1`|none|none|—|—|—|—|record sync|—|excluded: one-time hint state|
 |A5 history and stats|History screens|—|context|`list_history`|reading needs personal|—|—|—|—|mcp.test|implemented|
 |A6 backup, account and sign-in|Settings|files, auth|none|none|—|—|—|—|—|—|excluded: credentials and whole-account files stay with the owner|
@@ -115,6 +115,7 @@ Every command, with its matrix row.
 |`set_habit_reminder`|H5|
 |`reorder_habits`|H6|
 |`set_day_kind`, `set_weekday_kind`|D1|
+|`add_day_type`, `restore_day_type`, `update_day_type`, `reorder_day_types`|D4|
 |`merge_day_type`, `delete_day_type`|D2|
 |`undo_day_type_change`|D3 (E)|
 |`update_setting`|A3, P1|
@@ -159,13 +160,13 @@ params or new `area` values.
 |`list_habits`, `add_habit`|H1|
 |`log_habit`|H2|
 |`remove_habit`|H3, H4|
-|`edit_item`|L1–L3, H1, H3, H6, P1–P5, T9, T10, R1|
+|`edit_item`|L1–L3, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1|
 
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
 `workout_sets`, `reading`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
 `schedule_feedback`, `daily_focus` (E), `today_order` (E); history areas `focus`, `completions`, `completed`, `habit`; edit areas
-`projects`, `project_meta`, `sections`, `tags`, `habits`.
+`projects`, `project_meta`, `sections`, `tags`, `habits`, `day_types`.
 
 ## Synced record inventory
 
@@ -225,11 +226,11 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 
 ## Next batch (P1)
 
-1. Day types: custom create, rename and icon (D4), setting a day's type (D1), and an MCP undo of the latest change (D3).
-2. Insights, mistakes, bucket list and saved filters: MCP writes (W3, W4, W6, T14), and filter writes for MCP.
-3. `thought` diary append and replace over MCP (W1). Rewrite diary stays excluded (W2).
-4. Pomodoro, workout and reading gaps: rotations over MCP (F4), workout routines and memos in 에일리 and MCP (X1–X3), skincare writes in 에일리 (K1).
+The same gaps, one line each, are the `todo` entries of `packages/shared/operations.ts`.
 
-Later: occurrence skip and subtask promotion over MCP (T5, T6), start conditions and reminders over MCP (T11, T12,
-H5), the app a task opens over MCP (T19), habit schedule writes over MCP (H7), checklist templates (T13), list/section/tag deletion over MCP (L1–L3) with
-the same hard confirmation, break ideas (F5).
+1. Settings, tabs, order, sort and views (A2, A3).
+2. Lists, sections, tags, filters, templates and the remaining task fields (L1, L2, L3, T5, T6, T11, T12, T13, T14).
+   Deleting a whole list through MCP waits for the owner's answer: it removes every task in it for good.
+3. Habit fields, reminders, rotations and break ideas (H1, H5, H7, F4, F5), then app links for habits, subjects and tasks (T19).
+4. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
+5. Workout routines and the skincare document in 에일리 (X1, K1).

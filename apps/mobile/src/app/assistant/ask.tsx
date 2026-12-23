@@ -113,6 +113,7 @@ import {
   type CommandInstalledApp,
   commandSchema,
 } from '@/features/ai/schemas';
+import { appsForPrompt } from '@/features/ai/installedApps';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
 import {
   allDayKinds,
@@ -189,6 +190,7 @@ import {
   rotationSummaryLabel,
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
+import { keepSubjectLinks } from '@/features/routineRun/subjectApps';
 import { getPreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
@@ -302,7 +304,7 @@ function getCachedInstalledApps(): CommandInstalledApp[] {
     return installedAppsCache.apps;
   }
   try {
-    const apps = (guard?.listApps?.() ?? []).slice(0, MAX_CONTEXT_APPS).map((app) => ({
+    const apps = (guard?.listApps?.() ?? []).map((app) => ({
       package: app.package,
       label: app.label,
     }));
@@ -516,14 +518,17 @@ function enrichPomodoroSubjects(
   subjects: readonly PomodoroSubject[],
   habits: Iterable<Habit>,
   habitMetaMap: Record<string, HabitMeta>,
+  previous?: readonly PomodoroSubject[],
 ): PomodoroSubject[] {
   const activeByName = new Map<string, Habit>();
+  const active = new Set<string>();
   for (const habit of habits) {
     if (habit.archived_at) continue;
+    active.add(habit.id);
     const key = normalizeNameKey(habit.name);
     if (!activeByName.has(key)) activeByName.set(key, habit);
   }
-  return subjects.map((subject) => {
+  return keepSubjectLinks(subjects.map((subject) => {
     const matched = activeByName.get(normalizeNameKey(subject.name));
     if (!matched) return { ...subject };
     const meta = habitMetaMap[matched.id];
@@ -533,7 +538,7 @@ function enrichPomodoroSubjects(
       ...(meta?.app ? { app: meta.app } : {}),
       ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
     };
-  });
+  }), previous, (id) => active.has(id));
 }
 
 function formatOrderedPreview(names: readonly string[]): string {
@@ -3140,7 +3145,7 @@ export default function AskAssistant() {
             metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
               ? {
                 ...action.habitPomodoro,
-                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta),
+                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects),
               }
               : action.habitPomodoro;
             metaPatch.minutes = undefined;
@@ -3539,7 +3544,7 @@ export default function AskAssistant() {
           if (!prevGroup) continue;
           const nextRepeatMode = action.rotationRepeatMode ?? (action.rotationCycles !== null ? 'cycles' : prevGroup.repeatMode);
           const nextItems = action.rotationSubjects
-            ? enrichPomodoroSubjects(action.rotationSubjects, liveHabitById.values(), getHabitMetaMap())
+            ? enrichPomodoroSubjects(action.rotationSubjects, liveHabitById.values(), getHabitMetaMap(), prevGroup.items)
             : prevGroup.items;
           const updated = updateRotationGroup(prevGroup.id, {
             name: action.rotationName ?? prevGroup.name,
@@ -4092,7 +4097,9 @@ export default function AskAssistant() {
       daySchedule: contextDaySchedule,
       settings: contextSettings,
       recentInsights: contextRecentInsights,
-      ...(wantsApps && schemaApps.length > 0 ? { installedApps: schemaApps } : {}),
+      ...(wantsApps && schemaApps.length > 0 ? { installedApps: appsForPrompt(schemaApps,
+        [text, ...targetRoom.messages.slice(-4).map(message => message.text)].join('\n'),
+        new Set(Object.values(liveHabitMeta).flatMap(meta => meta?.app ?? [])), MAX_CONTEXT_APPS) } : {}),
       shareWriting,
       workspace: workspacePrompt(workspace),
       history: targetRoom.messages.filter(message => !message.localOnly),

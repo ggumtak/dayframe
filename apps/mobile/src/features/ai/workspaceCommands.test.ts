@@ -40,6 +40,8 @@ const workspace: Workspace = {
   dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [{ id: 'x', label: 'X' }] }, meta: {} },
   shareWriting: false,
 };
+const hiddenWork = { ...workspace, dayData: { ...workspace.dayData!, calendar: { ...workspace.dayData!.calendar, hiddenBuiltins: ['work' as const] } } };
+const twoTypes = { ...workspace, dayData: { ...workspace.dayData!, calendar: { ...workspace.dayData!.calendar, custom: [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }] } } };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
 const startable = { ...workspace, taskRun: { key: 'snapshot', current: 'A', next: 'A', count: 2, active: false, canStart: true } };
 const inRun = { ...running, taskRun: { ...startable.taskRun, active: true, next: 'B' } };
@@ -226,6 +228,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     set_workout_memo: ['memo-0', { diary_content: '세 번째 별이 선명했다', date }, attached],
     set_workout_tip: ['tip-0', { diary_content: '종이 끝을 맞추기' }, attached],
     merge_day_type: ['work', { day_kind: 'rest' }], delete_day_type: ['x'],
+    add_day_type: ['', { title: '휴가', day_icon: 'sun' }], update_day_type: ['x', { title: '휴가' }], restore_day_type: ['work', {}, hiddenWork],
+    reorder_day_types: ['', { ordered_ids: 'y' }, twoTypes],
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
