@@ -20,3 +20,14 @@ export function positionsFor(
     .filter((item) => item.position !== item.previous)
     .map(({ id, position }) => ({ id, position }));
 }
+
+/** Positions that put `ids` first in `group`, in that order, and leave everything else where it is. Null when `ids` is no such list or already leads. */
+export function placeFirst(group: readonly Placed[], ids: readonly string[]): Placed[] | null {
+  const now = [...group].sort((a, b) => a.position - b.position);
+  if (ids.length < 2 || new Set(ids).size !== ids.length || !ids.every((id) => group.some((item) => item.id === id))) return null;
+  const rest = now.filter((item) => !ids.includes(item.id));
+  const start = rest.length ? rest[0].position - ids.length * 1024 : 1024;
+  // Two items on one position have no order of their own, so an equal pair counts as moved.
+  if (ids.every((id, at) => now[at].id === id && (at + 1 >= now.length || now[at].position < now[at + 1].position))) return null;
+  return ids.map((id, at) => ({ id, position: start + at * 1024 }));
+}

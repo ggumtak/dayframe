@@ -15,6 +15,8 @@ const store = createLocalStore<ChecklistTemplate[]>({
   accountScoped: true,
 });
 
+export const getCustomTemplates = () => store.get();
+
 export function saveCustomTemplate(template: rules.NewTemplate<IconName>): ChecklistTemplate {
   const created = rules.newTemplate(template);
   store.set((prev) => [created, ...prev]);

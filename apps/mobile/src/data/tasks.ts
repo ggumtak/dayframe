@@ -496,6 +496,29 @@ queryClient.setMutationDefaults(writes.reorderTasks, {
   onSettled: () => settle(keys.tasks),
 });
 
+const orderQueues = { projects: { last: Promise.resolve(true), latest: 0 }, sections: { last: Promise.resolve(true), latest: 0 } };
+
+/** Shows a new order of lists or sections at once and saves it after any earlier one. False when saving failed; the server's order is read again. */
+export function savePositions(kind: keyof typeof orderQueues, updates: ReorderVars): Promise<boolean> {
+  const key = keys[kind];
+  const positions = new Map(updates.map((item) => [item.id, item.position]));
+  queryClient.setQueryData<(Project | Section)[]>(key, (list) =>
+    list?.map((item) => (positions.has(item.id) ? { ...item, position: positions.get(item.id)! } : item)));
+  const queue = orderQueues[kind];
+  const mine = ++queue.latest;
+  queue.last = queue.last.then(async () => {
+    let saved = true;
+    try {
+      for (const { id, position } of updates) await (kind === 'projects' ? api.updateProject(id, { position }) : api.updateSection(id, { position }));
+    } catch {
+      saved = false;
+    }
+    if (!saved || queue.latest === mine) await queryClient.invalidateQueries({ queryKey: key }).catch(() => undefined);
+    return saved;
+  });
+  return queue.last;
+}
+
 const dayStartHour = () => getPersonalPrefs().dayStartHour;
 
 queryClient.setMutationDefaults(writes.rescheduleOverdue, {
