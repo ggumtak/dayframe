@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Chip, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { ResolutionPicker, ResolutionRow } from '@/features/insights/TodayResolution';
 import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
+import { TODAY_GROUP_LABELS, TODAY_SORT_LABELS, TODAY_VIEW_LABELS } from '@/features/settings/labels';
 import type { TodayGrouping } from '@/features/tasks/todayList';
 import type { Task } from '@/lib/shared';
 import { formatDurationMinutes } from '@/lib/dates';
@@ -12,26 +13,16 @@ import { radius, space, useTheme } from '@/theme';
 
 export type TodayView = 'list' | 'timeline' | 'matrix';
 export const VIEW_LABELS: Record<TodayView, { label: string; icon: IconName }> = {
-  list: { label: '목록', icon: 'list' },
-  timeline: { label: '타임라인', icon: 'clock' },
-  matrix: { label: '매트릭스', icon: 'grid' },
+  list: { label: TODAY_VIEW_LABELS.list, icon: 'list' },
+  timeline: { label: TODAY_VIEW_LABELS.timeline, icon: 'clock' },
+  matrix: { label: TODAY_VIEW_LABELS.matrix, icon: 'grid' },
 };
 
 export type TodaySort = 'schedule' | 'smart' | 'priority' | 'manual';
 
-export const sortLabels: Record<TodaySort, string> = {
-  schedule: '일정순',
-  smart: '추천순',
-  priority: '우선순위순',
-  manual: '직접 정렬',
-};
+const sortLabels: Record<TodaySort, string> = TODAY_SORT_LABELS;
 
-export const groupLabels: Record<TodayGrouping, string> = {
-  none: '그룹 없음',
-  project: '목록별',
-  time: '시간대별',
-  priority: '우선순위별',
-};
+const groupLabels: Record<TodayGrouping, string> = TODAY_GROUP_LABELS;
 
 const habitPositionLabels: Record<TodayHabitsPosition, string> = {
   top: '동그라미 위',
