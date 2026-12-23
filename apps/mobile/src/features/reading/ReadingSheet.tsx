@@ -1,7 +1,8 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView } from 'react-native';
 
-import { Sheet } from '@/components/ui';
+import { Row, Sheet } from '@/components/ui';
 
 import { BookEditor } from './BookEditor';
 import * as c from './copy';
@@ -19,8 +20,8 @@ const titles = {
 
 // Freeze the editor's input until close. An incoming sync updates the
 // dashboard behind it, never the draft or the expected revision of a save.
-export function ReadingSheet({ owner, initial, view, close }: {
-  owner: string; initial: Panel; view: ReadingView; close: () => void;
+export function ReadingSheet({ owner, initial, view, close, fromToday }: {
+  owner: string; initial: Panel; view: ReadingView; close: () => void; fromToday?: boolean;
 }) {
   const [panel, show] = useState(initial);
   const [visible, setVisible] = useState(true);
@@ -36,6 +37,11 @@ export function ReadingSheet({ owner, initial, view, close }: {
       {panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} /> : null}
       {panel.kind === 'history' ? <ReadingHistory {...props} /> : null}
       {panel.kind === 'review' && view.conflicts.length ? <ReadingReview {...props} /> : null}
+      {/* Not beside the new-book form, where leaving would drop what was typed. */}
+      {fromToday && panel.kind !== 'add' ? <Row icon="book-open" label={c.open} onPress={() => {
+        props.close();
+        router.push('/reading');
+      }} /> : null}
     </ScrollView>
   </Sheet>;
 }
@@ -44,7 +50,7 @@ function TodayEditor({ owner, view, close }: { owner: string; view: ReadingView;
   const [first] = useState(view);
   const initial: Panel = first.conflicts.length ? { kind: 'review' } : first.recent
     ? { kind: 'log', bookId: first.recent.id } : { kind: 'add' };
-  return <ReadingSheet owner={owner} view={first} initial={initial} close={close} />;
+  return <ReadingSheet owner={owner} view={first} initial={initial} close={close} fromToday />;
 }
 
 // Loaded only in response to the strip tap. No route change or calendar task.
