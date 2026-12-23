@@ -941,7 +941,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
   assert.equal(addTask.recurrenceRule, 'FREQ=WEEKLY;BYDAY=MO,WE,FR');
   assert.equal(addTask.recurrenceMode, 'completion');
   assert.equal(addTask.sectionId, secUuid);
-  assert.deepEqual(addTask.subtasks, ['데이터 수집', '요약 정리']);
+  assert.deepEqual(addTask.subtasks, [], 'a subtask is saved without subtasks of its own');
   assert.deepEqual(addTask.addTags, ['긴급', '리포트']);
   assert.equal(addTask.isMit, true);
   assert.equal(addTask.isEvening, false);
@@ -2441,4 +2441,16 @@ test('notes written by the assistant are kept whole, and a habit quote is shown 
   const { prefix } = commandUserParts('지금', nowContext(NOW, TZ), { listNames: [], tasks: [], habits: [
     { id: 'h', name: '물', cadence: 'daily', target: 1, priority: 4, quote }] } as never);
   assert.ok(prefix.includes('quote=' + quote));
+});
+
+test('a new subtask with its own subtasks shows only what is saved and waits for approval', () => {
+  const ask = (params: { key: string; value: string }[]) => parseCommandReply({ intent: 'apply', reply: '추가했어요.', actions: [
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '자료 모으기' }, ...params] },
+  ] }, { listNames: [], taskIds: ['parent'], habitIds: [], today: TODAY })!;
+  const parent = { key: 'parent_task_id', value: 'parent' }, own = { key: 'subtask', value: '표 만들기' };
+  assert.equal(ask([parent]).autoAdd, true);
+  assert.deepEqual(ask([own]).actions[0].subtasks, ['표 만들기']);
+  assert.equal(ask([own]).autoAdd, true);
+  assert.deepEqual(ask([parent, own]).actions[0].subtasks, []);
+  assert.equal(ask([parent, own]).autoAdd, undefined);
 });

@@ -1859,7 +1859,10 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const notes = parseCommandNotes(rawNotes, false);
       if (hasNonEmptyValue(rawNotes) && notes === null) paramsValid = false;
 
-      const subtasks = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+      // A subtask is saved without its own subtasks, so the proposal must not show them.
+      const wanted = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+      const subtasks = parentTaskId ? [] : wanted;
+      if (wanted.length > subtasks.length) paramsValid = false;
       const { tags: addTags, hadInvalid: badAddTags } = parseTagValues(input.addTags, canonicalTags);
       if (badAddTags) paramsValid = false;
 

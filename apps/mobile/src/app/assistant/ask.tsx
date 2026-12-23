@@ -2592,7 +2592,12 @@ export default function AskAssistant() {
           const cleanTitle = action.title?.trim();
           if (!cleanTitle) continue;
           const cleanSubtasks = action.subtasks.map((sub) => sub.trim()).filter(Boolean);
-          const isSubtask = !!action.parentTaskId && liveTaskById.has(action.parentTaskId);
+          const isSubtask = !!action.parentTaskId;
+          // Its parent was finished or deleted since. Alone in a list it would not be what was approved.
+          if (action.parentTaskId && !liveTaskById.has(action.parentTaskId)) {
+            staleCount += 1;
+            continue;
+          }
           let sectionId: string | null = !isSubtask && action.sectionId && action.sectionId !== 'clear'
             ? (liveSectionById.has(action.sectionId) ? action.sectionId : null)
             : null;
