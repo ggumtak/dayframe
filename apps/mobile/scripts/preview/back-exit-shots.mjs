@@ -129,7 +129,7 @@ export default [
   first('mistake-memo', mistakes, [click('이번 주 메모'), { fill: { label: '이번 주 메모', value: '가방은 전날 밤에 싸기' } }]),
   at('back-memo-saved', mistakes, [click('이번 주 메모'), { fill: { label: '이번 주 메모', value: '가방은 전날 밤에 싸기' }, noSettle: true },
     press, expect('', 0), holds('이번 주 메모', '가방은 전날 밤에 싸기'), killed, holds('이번 주 메모', '가방은 전날 밤에 싸기')]),
-  first('mistake-box', mistakes, [{ click: { text: '지난 복습 남음' } }, click('실수 추가')], review),
+  first('mistake-box', mistakes, [{ click: { text: /남은 \d+개 보기/ } }, click('실수 추가')], review),
   at('back-draft-mistake', mistakes, [{ fill: { label: '실수 입력', value: '우산을 두고 나왔다' } }, killed, holds('실수 입력', '우산을 두고 나왔다'),
     click('기록하기'), holds('실수 입력', ''), killed, holds('실수 입력', '')]),
   at('back-draft-insight', insight, [{ measure: (page) => page.getByText('다짐', { exact: true }).first().click() },

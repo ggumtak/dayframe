@@ -6,7 +6,7 @@ const path = '/diary?section=mistake';
 const today = Temporal.Now.plainDateISO(TIME_ZONE);
 const saturday = today.subtract({ days: today.dayOfWeek % 7 + 1 });
 const year = saturday.year === today.year ? '' : `${saturday.year}년 `;
-const cue = `지난 복습 남음 · ${year}${saturday.month}월 ${saturday.day}일 (토) · 2개`;
+const cue = `${saturday.month}월 ${saturday.day}일 남은 2개 보기`;
 const tap = label => ({ click: { label } });
 const notes = ['회의 자료를 미리 공유하지 못했다.', '장바구니를 두고 나왔다.', '약속 시간에 늦었다.'];
 const entries = notes.map((rawText, index) => {

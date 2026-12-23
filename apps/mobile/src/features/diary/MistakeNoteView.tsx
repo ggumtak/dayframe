@@ -809,8 +809,8 @@ export function MistakeNoteView({
 
         {unfinished ? (
           <Chip
-            label={`지난 복습 남음 · ${formatSaturdayTitle(Temporal.PlainDate.from(unfinished.weekSaturday), today)} · ${unfinished.remaining}개`}
-            style={{ alignSelf: 'center', marginBottom: space.xs }}
+            label={`${+unfinished.weekSaturday.slice(5, 7)}월 ${+unfinished.weekSaturday.slice(8)}일 남은 ${unfinished.remaining}개 보기`}
+            style={{ maxWidth: '100%', alignSelf: 'center', marginBottom: space.xs }}
             onPress={() => {
               finishMemoEditing();
               onChangeWeekSaturday(unfinished.weekSaturday);
@@ -904,7 +904,7 @@ export function MistakeNoteView({
         {/* Numbered Saturday Review Bucket Header */}
         <View style={styles.bucketHeader}>
           <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
-            {reviewFocusMode ? '복습 목록' : '토요일 복습함'}
+            {reviewFocusMode ? '복습 목록' : '토요일에 돌아볼 기록'}
           </Txt>
           {weekEntries.length > 0 ? (
             <Txt variant="meta" tone="faint" tabular>{weekEntries.length}</Txt>
@@ -1020,7 +1020,6 @@ export function MistakeNoteView({
                         ) : null}
                         <Txt variant="meta" tone="faint" tabular style={{ flexShrink: 1 }}>
                           {metaParts}
-                          {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
                         </Txt>
                         {hasSummary ? (
                           <Pressable
