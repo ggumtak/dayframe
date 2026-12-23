@@ -62,7 +62,7 @@ function cleanupDeps(owner: string): CleanupDeps {
     habits: async () => {
       // A habit created or archived offline is not on the server yet: its name and status would be wrong in the preview.
       // Pending check-ins (habit logs) do not matter here.
-      const pending = [writes.createHabit, writes.updateHabit, writes.deleteHabit]
+      const pending = [writes.createHabit, writes.updateHabit, writes.deleteHabit, writes.replaceHabit]
         .some((mutationKey) => queryClient.isMutating({ mutationKey }) > 0);
       if (pending) throw new Error('Unsynced edit');
       return (await api.habits()).map((h) => ({ id: h.id, name: h.name, archived: !!h.archived_at }));

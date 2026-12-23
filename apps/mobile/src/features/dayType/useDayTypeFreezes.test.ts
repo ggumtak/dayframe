@@ -58,7 +58,18 @@ test('a day off checked by mistake and cleared again sits out once more, so the 
   tap('completed');
   assert.equal(today(), 'completed');
   tap();
+  // The forgotten mark changes the store, which draws the screen again.
+  render();
   assert.equal(today(), 'frozen');
+});
+
+test('실행 취소 of a check gives the automatic mark back, and it still goes when the day becomes a day of the habit', () => {
+  render();
+  tap('completed');
+  tap('frozen');
+  world.meta = { commute: { weekdays: [6] } };
+  render();
+  assert.equal(today(), undefined);
 });
 
 test('a mark the owner takes off by hand stays off', () => {

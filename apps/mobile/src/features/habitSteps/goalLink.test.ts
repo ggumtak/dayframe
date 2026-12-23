@@ -27,8 +27,10 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       habitLogs: async () => { run('read'); return store.reads?.shift() ?? [{ log_date: '2026-12-20', status: 'completed', count: 1 }]; },
       createHabit: async h => { run('create'); store.created = h; return h; },
       setHabitLog: async () => { run('replay'); return {}; },
-      deleteHabit: async id => run(id === store.created.id ? 'rollback' : 'delete'),
+      deleteHabit: async () => { if (store.offline) throw Error('offline'); run('rollback'); },
     };
+    export const logLine = log => log.log_date + ' ' + log.status + ' ' + log.count;
+    export const replaceHabit = async vars => { if (store.offline) throw Error('offline'); store.replaced = vars; run('delete'); };
     export const accessSteps = async (owner, edit) => {
       if (owner !== 'owner') throw Error('owner');
       run('link'); store.book = edit(store.book); run('reply');
@@ -54,7 +56,7 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
   } });
   try {
     const { changeHabitGoal } = await import('../habits/habitGoalChange.ts');
-    const { trace, store, api } = await import(url);
+    const { trace, store } = await import(url);
     const run = () => changeHabitGoal(habit, { cadence: 'daily', target_count: 2 });
     store.fail = 'read';
     await assert.rejects(run());
@@ -78,8 +80,7 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       trace.length = 0;
     }
     // No connection when the copy has to go, or a create whose reply was lost: the deletion waits in the write queue.
-    const removeNow = api.deleteHabit;
-    api.deleteHabit = async () => { throw Error('offline'); };
+    store.offline = true;
     for (const fail of ['create', 'replay']) {
       Object.assign(store, { fail, queued: undefined, created: undefined });
       await assert.rejects(run());
@@ -88,8 +89,8 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
     }
     store.fail = 'none';
     await run();
-    assert.equal(store.queued, old);
-    api.deleteHabit = removeNow;
+    assert.deepEqual(store.queued, { from: old, to: store.created.id, copied: [date + ' completed 1'] });
+    store.offline = false;
     trace.length = 0;
     // Checks still on their way are sent first; while they can't be, nothing is copied.
     Object.assign(store, { fail: 'none', waiting: 1, stuck: 1 });

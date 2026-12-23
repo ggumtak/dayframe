@@ -23,7 +23,7 @@ test('taking back 보관 puts the habits that followed it behind it again', asyn
       none as cleanupDeletedHabit, none as habitOrder, none as orderByIds, none as periodProgress, none as periodStart,
       none as api, none as ApiFailure, none as useLogicalTodayKey, none as deviceTimeZone, none as logicalToday, none as uuid,
       none as showToast, none as hold, none as settle, none as availableHistory, none as historyFrom, none as inheritHistory,
-      none as markHistory, none as applyOptimisticHabitLog, none as applyOptimisticHabitStats };
+      none as markHistory, none as replaceHabit, none as applyOptimisticHabitLog, none as applyOptimisticHabitStats };
   `;
   const url = 'data:text/javascript,' + encodeURIComponent(source);
   const hooks = registerHooks({ resolve: (s, ctx, next) =>

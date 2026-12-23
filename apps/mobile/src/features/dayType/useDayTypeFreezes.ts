@@ -11,6 +11,8 @@ import { allDayKinds, autoKey, type DayKind, dayKindOn, freezePlan, releaseDates
 import { dayTypes, recordAutoFreezes } from './store';
 
 const LOOK_BACK_DAYS = 7;
+/** Automatic marks with a check over them. Their day may be given back (실행 취소) or cleared. */
+const checkedOver = new Set<string>();
 
 type HabitLogEntry = { logs: readonly HabitLog[]; logsReady?: boolean };
 
@@ -98,21 +100,23 @@ export function useDayTypeFreezes(
 
     const { freeze } = freezePlan(freezeHabits, recentDates, resolveKind, logged, autoSet, activeIds);
     const release: { habitId: string; date: string }[] = [];
-    const checked: string[] = [];
+    const cleared: string[] = [];
     for (const habit of freezeHabits) {
       const habitAutoDates = autoDatesByHabit.get(habit.id);
       if (!habitAutoDates?.size) continue;
       const plan = freezePlan([habit], [...habitAutoDates], resolveKind, logged, autoSet, activeIds);
       for (const item of plan.release) release.push(item);
-      // A check takes the mark's place. Forgotten here, the day sits out again once that check is cleared.
+      // A check took the mark's place and is gone again, with no mark back: forgotten here, the day sits out once more.
       for (const date of habitAutoDates) {
-        if (logged(habit.id, date) === 'completed') checked.push(autoKey(habit.id, date));
+        const key = autoKey(habit.id, date), status = logged(habit.id, date);
+        if (status === 'completed') checkedOver.add(key);
+        else if (checkedOver.delete(key) && !status) cleared.push(key);
       }
     }
 
-    if (!freeze.length && !release.length && !checked.length) return;
+    if (!freeze.length && !release.length && !cleared.length) return;
     const frozen = freeze.filter(mark => actions.setLog({ habitId: mark.habitId, date: mark.date, status: 'frozen', count: 0 }, false));
     const released = release.filter(mark => actions.setLog({ habitId: mark.habitId, date: mark.date, status: null, count: 0 }, false));
-    recordAutoFreezes(frozen.map(mark => autoKey(mark.habitId, mark.date)), [...released.map(mark => autoKey(mark.habitId, mark.date)), ...checked]);
+    recordAutoFreezes(frozen.map(mark => autoKey(mark.habitId, mark.date)), [...released.map(mark => autoKey(mark.habitId, mark.date)), ...cleared]);
   }, [dayTypesHydrated, metaHydrated, planning, habits, details, meta, state, actions, effectiveTodayIso]);
 }

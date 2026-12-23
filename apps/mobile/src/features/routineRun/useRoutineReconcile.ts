@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
-import { queryClient } from '@/data/client';
+import { checkpointWrites, queryClient } from '@/data/client';
 import { loadHabitHistory, useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
 import { dayMet } from '@/features/habits/goal';
@@ -217,6 +217,8 @@ export function useRoutineReconcile(): void {
                     const count = (log?.status === 'completed' ? log.count : 0) + 1;
                     // Queued with the app's other writes, which go out when the phone is back online.
                     tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
+                    // On the disk before the entry says so: a process killed in between would lose the check-in.
+                    await checkpointWrites().catch(() => {});
                     names.push(habit.name);
                   }
                   entry = { ...entry, checked: true };

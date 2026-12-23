@@ -436,6 +436,7 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
 }) {
   const { colors } = useTheme();
   const blockHold = useHoldBlock();
+  useEffect(() => () => blockHold(false), [blockHold]);
   const tone = priorityTone(colors, priority);
   const scale = useSharedValue(1);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));

@@ -14,6 +14,7 @@ import type { Habit, HabitInput, HabitLog, HabitLogStatus, HabitStats } from '@/
 
 import { hold, queryClient, settle } from './client';
 import { availableHistory, historyFrom, inheritHistory, markHistory } from './habitHistory';
+import { replaceHabit, type ReplaceHabitVars } from './habitReplace';
 import { keys, writes } from './keys';
 import { applyOptimisticHabitLog, applyOptimisticHabitStats } from './optimistic';
 
@@ -93,6 +94,12 @@ queryClient.setMutationDefaults(writes.deleteHabit, {
     queryClient.setQueryData<Habit[]>(keys.habits, (habits) => habits?.filter((habit) => habit.id !== id));
   },
   onSettled: () => settle(keys.habits),
+});
+
+queryClient.setMutationDefaults(writes.replaceHabit, {
+  scope,
+  mutationFn: replaceHabit,
+  onSettled: (_data, _error, { to }: ReplaceHabitVars) => settle(keys.habits, keys.habitLogs(to), keys.habitStats(to)),
 });
 
 /** Sets one day's total. A null status clears the day. */
@@ -290,7 +297,10 @@ export function useHabitActions() {
       update({ id, archive: true });
       return () => {
         update({ id, archive: false });
-        for (const { id: follower } of moved) {
+        const now = getHabitMetaMap();
+      for (const { id: follower } of moved) {
+        // Chained elsewhere since: that choice stays.
+        if (now[follower]?.after !== after[follower]?.after) continue;
           setHabitMeta(follower, { after: id, timeOfDay: before[follower]?.timeOfDay });
         }
       };

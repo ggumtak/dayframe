@@ -5,6 +5,7 @@ import { accessMeditation, accessSteps } from '@/features/sync/storage';
 import { logicalToday } from '@/lib/dayMath';
 import { queryClient, sendPendingWrites } from '@/data/client';
 import { markHistory } from '@/data/habitHistory';
+import { logLine, replaceHabit, type ReplaceHabitVars } from '@/data/habitReplace';
 import { keys, writes } from '@/data/keys';
 import { loadReminderOverrides, setHabitReminder } from '@/features/reminders/overrides';
 import { pomodoroRotations } from '@/features/routineRun/rotations';
@@ -63,7 +64,7 @@ const checksWaiting = (id: string) => queryClient.isMutating({
   predicate: (mutation) => (mutation.state.variables as { habitId?: string } | undefined)?.habitId === id,
 }) > 0;
 
-/** Deletes the copy that is not kept. Without a connection it waits in the write queue, so no second habit stays behind. */
+/** Deletes a copy that is not kept. Without a connection it waits in the write queue, so no second habit stays behind. */
 async function discard(id: string): Promise<void> {
   try {
     await api.deleteHabit(id);
@@ -75,8 +76,22 @@ async function discard(id: string): Promise<void> {
   }
 }
 
+/** Lets go of the replaced habit now, or once there is a connection again. False while it still waits. */
+async function finish(vars: ReplaceHabitVars): Promise<boolean> {
+  try {
+    await replaceHabit(vars);
+    return true;
+  } catch {
+    const waiting = queryClient.getMutationCache().build<void, Error, ReplaceHabitVars, unknown>(queryClient, {
+      mutationKey: writes.replaceHabit, meta: { silentError: true },
+    });
+    void waiting.execute(vars).catch(() => {});
+    return false;
+  }
+}
+
 const logsKey = (logs: readonly HabitLog[]) =>
-  logs.map((log) => `${log.log_date} ${log.status} ${log.count}`).sort().join('\n');
+  logs.map(logLine).sort().join('\n');
 
 async function runHabitGoalMigration(
   habit: Habit,
@@ -251,8 +266,8 @@ async function runHabitGoalMigration(
     console.warn('[habitGoalChange] Could not move the meditation target');
   }
 
-  // Step 5: Delete the old habit on the server, now or once there is a connection again.
-  await discard(oldId);
+  // Step 5: Delete the old habit on the server. A check made on it since the copy moves over first.
+  const gone = await finish({ from: oldId, to: newId, copied: existingLogs.map(logLine) });
 
   // Step 6: Update & invalidate React Query caches.
   await queryClient.cancelQueries({ queryKey: keys.habits });
@@ -268,7 +283,8 @@ async function runHabitGoalMigration(
   void queryClient.invalidateQueries({ queryKey: keys.habitLogs(newId) });
   queryClient.removeQueries({ queryKey: keys.habitLogs(oldId) });
   queryClient.removeQueries({ queryKey: keys.habitStats(oldId) });
-  void queryClient.invalidateQueries({ queryKey: keys.habits });
+  // While its deletion waits, a reload would show the old habit beside the new one.
+  if (gone) void queryClient.invalidateQueries({ queryKey: keys.habits });
   void queryClient.invalidateQueries({ queryKey: keys.habitStats(newId) });
 
   return { id: newId, migrated: true };

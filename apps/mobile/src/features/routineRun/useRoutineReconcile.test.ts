@@ -9,13 +9,14 @@ const disk = new Map<string, string>();
 const world = {
   disk, habits: [habit] as object[], zone: 'Asia/Seoul', finished: '[]', history: null as object[] | null,
   logs: [] as { date: string; count: number }[], meta: null as ActiveRunMeta | null, resets: [] as (() => void)[],
-  startFocus: async () => {}, app: (_state: string) => {}, sets: { read: { pomodoro: { focus: 25, rest: 5, rounds: 3 } } },
+  saved: [] as [number, string][], startFocus: async () => {}, app: (_state: string) => {}, sets: { read: { pomodoro: { focus: 25, rest: 5, rounds: 3 } } },
 };
 Object.assign(globalThis, { routineWorld: world });
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   const w = globalThis.routineWorld;
   export const useRef = current => ({ current }), useEffect = run => { run(); }, useSyncExternalStore = (_, get) => get();
   export const AppState = { addEventListener: (_, fn) => { w.app = fn; return { remove() {} }; } };
+  export const checkpointWrites = async () => { w.saved.push([w.logs.length, w.disk.get('dayframe-routine-pending-v1') ?? '']); };
   export const queryClient = { getQueryData: () => w.habits, invalidateQueries: async () => {} };
   export const loadHabitHistory = async () => w.history;
   export const useHabitActions = () => ({ setLog: entry => { w.logs.push(entry); } });
@@ -61,7 +62,7 @@ before(async () => {
 beforeEach(async () => {
   disk.clear();
   await progress.pomodoroProgressStore.reset();
-  Object.assign(world, { habits: [habit], zone: 'Asia/Seoul', finished: '[]', history: null, logs: [], startFocus: async () => {}, meta: null });
+  Object.assign(world, { habits: [habit], zone: 'Asia/Seoul', finished: '[]', history: null, logs: [], saved: [], startFocus: async () => {}, meta: null });
 });
 
 const settle = () => new Promise(done => setTimeout(done, 20));
@@ -106,6 +107,19 @@ test('a process killed while the focus time is being sent does not check the sam
   useRoutineReconcile();
   await settle();
   assert.deepEqual(world.logs.map(log => log.count), [1]);
+  world.sets = { read: { pomodoro: { focus: 25, rest: 5, rounds: 3 } } };
+});
+
+test('a check-in is on the disk before its entry says it is checked', async () => {
+  world.sets = {} as never;
+  world.history = [];
+  world.finished = JSON.stringify([done('2026-12-24T03:00:00Z')]);
+  useRoutineReconcile();
+  await settle();
+  assert.equal(world.saved.length, 1);
+  const [logs, entry] = world.saved[0];
+  assert.equal(logs, 1);
+  assert.doesNotMatch(entry, /"checked":true/);
   world.sets = { read: { pomodoro: { focus: 25, rest: 5, rounds: 3 } } };
 });
 
