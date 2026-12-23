@@ -37,7 +37,7 @@ function IconTile({ name, tone = 'default' }: { name: IconName; tone?: 'default'
 export function SettingsPage({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
     <Screen>
-      <Header title={title} left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} right={right} />
+      <Header title={title} wrapTitle left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} right={right} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <SpotScroll
           keyboardShouldPersistTaps="handled"

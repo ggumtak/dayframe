@@ -18,7 +18,7 @@ import { useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTas
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
+import { completionDismissKey, repeatedOccurrence, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
@@ -150,8 +150,9 @@ export default function Completed() {
       entries.push({ key: task.id, task, completedAt: task.completed_at, isRecurring: false, logicalDayKey, timeMinutes });
     }
     const seenRecurring = new Set<string>();
+    const met = new Set<string>();
     for (const completion of completions) {
-      if (!completion.task.recurrence_rule) continue;
+      if (!completion.task.recurrence_rule || repeatedOccurrence(met, completion)) continue;
       const current = openById.get(completion.task.id);
       // Skip a recurring occurrence whose completion was undone (the task moved back to that slot).
       if (current && sameInstant(current.due_at, completion.occurrence_due_at)) continue;
@@ -305,7 +306,7 @@ export default function Completed() {
         const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const entry of targets) {
           const current = open.find((item) => item.id === entry.task.id);
-          if (current) taskActions.complete(current);
+          if (current) taskActions.complete(current, entry.completedAt);
         }
       },
     });

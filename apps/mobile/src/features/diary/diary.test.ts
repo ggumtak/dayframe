@@ -132,6 +132,12 @@ test('thought diary sorting, searching, calendar dots, recent themes and deletio
   assert.deepEqual([...diaryDatesSet(map)].sort(), ['2026-11-25', '2026-11-27', '2026-11-29']);
   assert.deepEqual(searchDiaryEntries(map, '산책').map((e) => e.date), ['2026-11-25']);
   assert.deepEqual(searchDiaryEntries(map, '2026-11-27').map((e) => e.date), ['2026-11-27']);
+  // Text kept beside a day is found too, and shown as what matched; a match in the day itself comes first.
+  const kept = { ...map, '2026-11-27': { ...map['2026-11-27'], otherTexts: ['다른 폰에서 쓴 산책 이야기'] },
+    '2026-11-25': { ...map['2026-11-25'], otherTexts: ['산책 초안'] } };
+  assert.deepEqual(searchDiaryEntries(kept, '산책').map((e) => [e.date, e.content]),
+    [['2026-11-27', '다른 폰에서 쓴 산책 이야기'], ['2026-11-25', '회의 끝나고 산책했다.']]);
+  assert.equal(kept['2026-11-27'].content, '책 읽고 생각 정리.');
   assert.deepEqual(recentDiaryThemes(map, '2026-11-29', 2).map((t) => t.date), ['2026-11-27', '2026-11-25']);
 
   const afterDelete = deleteDiaryEntry(map, '2026-11-27');

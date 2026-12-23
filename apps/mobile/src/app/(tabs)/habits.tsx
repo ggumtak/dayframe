@@ -226,6 +226,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   const isFocused = focused && !covered;
   const { width, fontScale } = useWindowDimensions();
   const compact = width / Math.max(1, fontScale) < 380;
+  const showGear = width / Math.max(1, fontScale) >= 350;
   const { colors } = useTheme();
   const prefs = usePersonalPrefs();
   const { data, isLoading, refetch } = useHabits();
@@ -849,7 +850,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
               onPress={() => setMenuOpen(true)}
               color={selecting ? colors.accentText : colors.textMuted}
             />
-            {!compact ? <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} /> : null}
+            {showGear ? <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} /> : null}
           </View>
         )} />
       {switcher}
@@ -1516,7 +1517,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 onPress={() => fromMenu(() => router.push({ pathname: '/habit-order', params: { kind: kindFilter } }))}
               />
             ) : null}
-            {/* The header hides its 설정 gear at compact widths; keep it reachable here. */}
+            {/* The header has no room for its 설정 gear on the narrowest screens; keep it reachable here. */}
             {compact ? <Row icon="settings" label="설정" onPress={() => fromMenu(() => router.push('/settings'))} /> : null}
             <Divider />
             <Txt variant="eyebrow" tone="muted" style={styles.menuHead}>루틴 실행</Txt>

@@ -8,6 +8,7 @@ import {
   parseDailyFocus,
   pruneMitState,
   replaceMitIds,
+  restoreDailyMarks,
   toggleEvening,
   toggleMit,
 } from './mit.ts';
@@ -126,4 +127,23 @@ test('replaceMitIds applies a reviewed list once, keeps the evening list and cap
   // Yesterday's state never leaks into the new day.
   assert.deepEqual(replaceMitIds(state, '2026-12-22', ['a']), { date: '2026-12-22', mitIds: ['a'], eveningIds: [] });
   assert.equal(replaceMitIds(state, date, ['a', 'b', 'c', 'd']).mitIds.length, MAX_MIT_COUNT);
+});
+
+test('undo of a daily mark puts back what was there, whatever happened since, and never touches another day', () => {
+  const date = '2026-12-24';
+  const day = (mitIds: string[], eveningIds: string[] = []) => ({ date, mitIds, eveningIds });
+  // Pinned, then unpinned by hand (or on another device): undo leaves it unpinned.
+  const unpinned = day(['a']);
+  assert.equal(restoreDailyMarks(unpinned, date, 'mitIds', ['b'], ['a']), unpinned);
+  assert.deepEqual(restoreDailyMarks(day(['a', 'b', 'c']), date, 'mitIds', ['b'], ['a']), day(['a', 'c']));
+  // Taken off, then put back: undo keeps it once, and otherwise returns it to its place.
+  const again = day(['b', 'a']);
+  assert.deepEqual(restoreDailyMarks(again, date, 'mitIds', ['a'], ['a', 'b']).mitIds.length, 2);
+  assert.deepEqual(restoreDailyMarks(day(['b', 'c'], ['e']), date, 'mitIds', ['a'], ['a', 'b']), day(['a', 'b', 'c'], ['e']));
+  // Never more than three, and picks made since are not pushed out.
+  assert.deepEqual(restoreDailyMarks(day(['b', 'c', 'd']), date, 'mitIds', ['a'], ['a', 'b']).mitIds.toSorted(), ['b', 'c', 'd']);
+  assert.deepEqual(restoreDailyMarks(day([], ['x']), date, 'eveningIds', ['x', 'y'], ['y']), day([], ['y']));
+  // After the day has changed, yesterday's undo leaves the new day's picks alone.
+  const next = { date: '2026-12-25', mitIds: ['n'], eveningIds: [] };
+  assert.equal(restoreDailyMarks(next, date, 'mitIds', ['a'], ['a']), next);
 });

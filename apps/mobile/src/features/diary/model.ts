@@ -235,15 +235,22 @@ export function diaryDatesSet(map: DiaryMap): Set<string> {
   return set;
 }
 
+/** A day found only by its 이 날짜의 다른 기록 comes back with that text as its content, for the result line to show. */
 export function searchDiaryEntries(map: DiaryMap, query: string): DiaryEntry[] {
   const needle = query.trim().toLowerCase();
-  const entries = sortedDiaryEntries(map);
-  if (!needle) return entries;
-  return entries.filter((entry) =>
-    entry.content.toLowerCase().includes(needle)
-    || entry.date.includes(needle)
-    || (entry.promptUsed?.toLowerCase().includes(needle) ?? false),
-  );
+  if (!needle) return sortedDiaryEntries(map);
+  const found: DiaryMap = {};
+  for (const [date, entry] of Object.entries(map)) {
+    const written = entry.content.trim().length > 0;
+    if (written && (entry.content.toLowerCase().includes(needle)
+      || entry.date.includes(needle)
+      || entry.promptUsed?.toLowerCase().includes(needle))) found[date] = entry;
+    else {
+      const other = entry.otherTexts?.find((text) => text.toLowerCase().includes(needle));
+      if (other) found[date] = { ...entry, content: other };
+    }
+  }
+  return sortedDiaryEntries(found);
 }
 
 export interface DiarySearchSnippet {

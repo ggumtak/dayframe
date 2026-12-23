@@ -47,7 +47,7 @@ import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColor } from './listColors';
 import { MAX_MIT_COUNT } from './mit';
 import { useDailyFocus } from './mitStore';
-import { deferDelete } from './pendingDeletes';
+import { deferDelete, dropOriginals } from './pendingDeletes';
 import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
 import { useProjectMetaMap } from './projectMeta';
@@ -57,6 +57,7 @@ import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
+import { restoredSchedule, seriesPatches } from './scheduleUndo';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
 import type { TaskSelection } from './useTaskSelection';
 
@@ -433,7 +434,10 @@ export function BatchBar({
     }
 
     haptic.success();
-    for (const entry of entries) actions.update(entry.id, entry.patch);
+    for (const entry of entries) {
+      const task = selected.find((item) => item.id === entry.id)!;
+      for (const patch of seriesPatches(task, entry.patch)) actions.update(entry.id, patch);
+    }
     showToast(toastMessage(entries.length), {
       actionLabel: '실행 취소',
       onAction: () => {
@@ -448,17 +452,7 @@ export function BatchBar({
             });
             patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at ?? null, entry.previous.due_at);
           } else {
-            const revertPatch: TaskPatch = {
-              due_at: entry.previous.due_at,
-              all_day: entry.previous.all_day,
-              recurrence_rule: entry.previous.recurrence_rule,
-              recurrence_mode: entry.previous.recurrence_mode,
-              recurrence_local_time: entry.previous.recurrence_local_time,
-            };
-            actions.update(entry.id, revertPatch);
-            if (entry.previous.occurrence_at) {
-              patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at, entry.previous.due_at);
-            }
+            for (const patch of restoredSchedule(entry.previous)) actions.update(entry.id, patch);
           }
         }
       },
@@ -560,16 +554,7 @@ export function BatchBar({
         actionLabel: '실행 취소',
         onAction: () => {
           for (const entry of entries) {
-            actions.update(entry.id, {
-              due_at: entry.previous.due_at,
-              all_day: entry.previous.all_day,
-              recurrence_rule: entry.previous.recurrence_rule,
-              recurrence_mode: entry.previous.recurrence_mode,
-              recurrence_local_time: entry.previous.recurrence_local_time,
-            });
-            if (entry.previous.occurrence_at) {
-              patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at, entry.previous.due_at);
-            }
+            for (const patch of restoredSchedule(entry.previous)) actions.update(entry.id, patch);
           }
         },
       },
@@ -626,28 +611,28 @@ export function BatchBar({
     const idMap = new Map<string, string>();
     const clonedTopIds: string[] = [];
 
-    const cloneDescendants = (oldParentId: string, newParentId: string) => {
+    const cloneDescendants = (oldParentId: string, newParentId: string, copyOf: string) => {
       const directChildren = open
         .filter((item) => item.parent_task_id === oldParentId)
         .sort((a, b) => a.position - b.position);
       for (const child of directChildren) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, child.position),
-          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id), copyOf,
         });
         idMap.set(child.id, clonedChildId);
-        cloneDescendants(child.id, clonedChildId);
+        cloneDescendants(child.id, clonedChildId, copyOf);
       }
     };
 
     roots.forEach((root, index) => {
       const clonedId = actions.create({
         input: groupedChildInput(root, targetParentId, startPosition + index * 1024),
-        taskKind: kindOf(root.id), tagNames: tagNames.get(root.id),
+        taskKind: kindOf(root.id), tagNames: tagNames.get(root.id), copyOf: root.id,
       });
       clonedTopIds.push(clonedId);
       idMap.set(root.id, clonedId);
-      cloneDescendants(root.id, clonedId);
+      cloneDescendants(root.id, clonedId, root.id);
     });
 
     copyTaskApps(idMap);
@@ -731,19 +716,7 @@ export function BatchBar({
         }
       },
       onDismiss: () => {
-        pending.commit();
-        for (const oldId of hiddenIds) setTaskReminder(oldId, null);
-        taskLinks.set((current) => {
-          let changed = false;
-          const cleaned = { ...current };
-          for (const oldId of hiddenIds) {
-            if (oldId in cleaned) {
-              delete cleaned[oldId];
-              changed = true;
-            }
-          }
-          return changed ? cleaned : current;
-        });
+        dropOriginals(hiddenIds, pending.commit(), idMap);
       },
     });
     onCancel();
@@ -918,14 +891,13 @@ export function BatchBar({
     if (!eligibleDailyRoots.length) return;
     if (allEligibleMit) {
       const ids = eligibleDailyRoots.map((task) => task.id);
+      const undo = dailyFocus.undoOf('mitIds', ids);
       for (const id of ids) dailyFocus.toggleMit(id);
       haptic.tap();
       setSheet(null);
       showToast(`할 일 ${ids.length}개를 오늘의 핵심에서 해제했습니다.`, {
         actionLabel: '실행 취소',
-        onAction: () => {
-          for (const id of ids) dailyFocus.toggleMit(id);
-        },
+        onAction: undo,
       });
       onCancel();
       return;
@@ -938,15 +910,14 @@ export function BatchBar({
       return;
     }
     const pinned = toPin.slice(0, remaining).map((task) => task.id);
+    const undo = dailyFocus.undoOf('mitIds', pinned);
     for (const id of pinned) dailyFocus.toggleMit(id);
     haptic.tap();
     setSheet(null);
     const trimmedNotice = pinned.length < toPin.length ? ` (최대 ${MAX_MIT_COUNT}개)` : '';
     showToast(`할 일 ${pinned.length}개를 오늘의 핵심으로 고정했습니다.${trimmedNotice}`, {
       actionLabel: '실행 취소',
-      onAction: () => {
-        for (const id of pinned) dailyFocus.toggleMit(id);
-      },
+      onAction: undo,
     });
     onCancel();
   };
@@ -958,6 +929,7 @@ export function BatchBar({
       ? eligibleDailyRoots.map((task) => task.id)
       : eligibleDailyRoots.filter((task) => !dailyFocus.isEvening(task.id)).map((task) => task.id);
     if (!targetIds.length) return;
+    const undo = dailyFocus.undoOf('eveningIds', targetIds);
     for (const id of targetIds) dailyFocus.toggleEvening(id);
     haptic.tap();
     setSheet(null);
@@ -967,9 +939,7 @@ export function BatchBar({
         : `할 일 ${targetIds.length}개를 오늘 저녁으로 옮겼습니다.`,
       {
         actionLabel: '실행 취소',
-        onAction: () => {
-          for (const id of targetIds) dailyFocus.toggleEvening(id);
-        },
+        onAction: undo,
       },
     );
     onCancel();
@@ -1049,17 +1019,17 @@ export function BatchBar({
     const createdRootIds: string[] = [];
     const idMap = new Map<string, string>();
 
-    const cloneDescendants = (oldParentId: string, newParentId: string) => {
+    const cloneDescendants = (oldParentId: string, newParentId: string, copyOf: string) => {
       const directChildren = open
         .filter((item) => item.parent_task_id === oldParentId)
         .sort((a, b) => a.position - b.position);
       for (const child of directChildren) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, child.position),
-          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id), copyOf,
         });
         idMap.set(child.id, clonedChildId);
-        cloneDescendants(child.id, clonedChildId);
+        cloneDescendants(child.id, clonedChildId, copyOf);
       }
     };
 
@@ -1075,10 +1045,10 @@ export function BatchBar({
         ...promotedSubtaskInput(sub, owner, []),
         position: basePos,
       };
-      const copyId = actions.create({ input, taskKind: kindOf(sub.id), tagNames: tagNames.get(sub.id) });
+      const copyId = actions.create({ input, taskKind: kindOf(sub.id), tagNames: tagNames.get(sub.id), copyOf: sub.id });
       createdRootIds.push(copyId);
       idMap.set(sub.id, copyId);
-      cloneDescendants(sub.id, copyId);
+      cloneDescendants(sub.id, copyId, sub.id);
     }
 
     copyTaskApps(idMap);
@@ -1147,19 +1117,7 @@ export function BatchBar({
         }
       },
       onDismiss: () => {
-        pending.commit();
-        for (const oldId of hiddenIds) setTaskReminder(oldId, null);
-        taskLinks.set((current) => {
-          let changed = false;
-          const cleaned = { ...current };
-          for (const oldId of hiddenIds) {
-            if (oldId in cleaned) {
-              delete cleaned[oldId];
-              changed = true;
-            }
-          }
-          return changed ? cleaned : current;
-        });
+        dropOriginals(hiddenIds, pending.commit(), idMap);
       },
     });
     onCancel();

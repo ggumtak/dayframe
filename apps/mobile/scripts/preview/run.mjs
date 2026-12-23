@@ -176,7 +176,7 @@ async function runStep(page, step) {
 async function takeShot(browser, baseUrl, shot, options) {
   const { api, outDir, dark } = options;
   const log = { consoleErrors: [], pageErrors: [], aborted: [], unknownRoutes: [], mockErrors: [], anthropic: [] };
-  api.reset();
+  api.reset(shot.now);
   shot.prepare?.(api.db);
   const context = await browser.newContext({
     viewport: shot.viewport ?? VIEWPORT, deviceScaleFactor: shot.deviceScaleFactor ?? 2, isMobile: true, hasTouch: true, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
@@ -194,6 +194,9 @@ async function takeShot(browser, baseUrl, shot, options) {
         // storage unavailable: the app will show sign-in and the shot reports it
       }
     }, seed);
+    // `now` (epoch ms): the page's clock starts there, as the sample data did, and runs on. Before the shot's own script,
+    // so one that wraps the timers (task-run-render) sees the ones the app uses.
+    if (shot.now) await context.clock.install({ time: shot.now });
     // A shot may stand in for what only the APK has, e.g. a native module looked up through `globalThis.expo.modules`.
     if (shot.initScript) await context.addInitScript(shot.initScript);
 

@@ -4,7 +4,9 @@ import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { registerWidgetTaskHandler } from 'react-native-android-widget';
 
-import { handleReminderAction } from '@/features/reminders/notify';
+import { beforeFetch } from '@/features/reminders/fetched';
+import { handleReminderAction, scheduleSingleTaskAlert } from '@/features/reminders/notify';
+import { widgetAlerts } from '@/features/widget/events';
 import { widgetTaskHandler } from '@/features/widget/render';
 
 const NOTIFICATION_TASK = 'dayframe-notification-actions';
@@ -19,4 +21,5 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
 });
 
+Object.assign(widgetAlerts, { beforeFetch, forTask: scheduleSingleTaskAlert });
 registerWidgetTaskHandler(widgetTaskHandler);

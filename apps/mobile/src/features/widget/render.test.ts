@@ -30,14 +30,14 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const uuid = () => 'id' + ++state.ids;
   export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {} };
   const noop = () => null;
-  export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as endLinkedRest,
+  export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
     noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget, noop as upcomingWidget };
   export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', '../../../modules/widget-quick-add',
   '../../../modules/focus-app-guard', '../../../modules/focus-live-notification',
-  '@/features/sync/storage', '@/features/focus/prefs', '@/features/focus/rest', '@/features/reminders/cancel',
+  '@/features/sync/storage', '@/features/focus/extend', '@/features/focus/prefs', '@/features/focus/rest', '@/features/reminders/cancel',
   '@/features/reminders/complete', '@/lib/alerts', '@/lib/api', '@/lib/ids', '@/lib/shared', './shared', './widgets']);
 const { state } = await import(mock);
 let tap: (text: string) => Promise<void>;
@@ -147,6 +147,17 @@ function server() {
     } };
 }
 const openIds = () => snapshot().tasks.map((task: Task) => task.id);
+
+test('a repeat checked off, undone and checked off again is one finished task on the widget', async () => {
+  const phone = server();
+  const repeat = { ...row('r'), recurrence_rule: 'FREQ=DAILY' };
+  const now = Date.now();
+  state.api.openTasks = async () => [{ ...repeat, due_at: new Date(now + 86_400_000).toISOString() }];
+  state.api.completionsSince = async () => [now, now - 1000].map(at => (
+    { task: repeat, completed_at: new Date(at).toISOString(), occurrence_due_at: repeat.due_at }));
+  await phone.finish(click('REFRESH'));
+  assert.equal(snapshot().doneToday.count, 1);
+});
 
 test('a list the server sent before a tap never brings the finished task back', async () => {
   const phone = server();

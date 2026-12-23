@@ -174,6 +174,10 @@ import { isRecordKind, recordCopy } from '@/features/ai/recordCopy';
 import { applyRecordEdits, isRecordEdit, restoreRoutines } from '@/features/ai/recordRuntime';
 import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
 import { undoFailed } from '@/features/ai/writingCopy';
+import { AppliedRow } from '@/features/ai/AppliedRow';
+import type { AppliedItem } from '@/features/ai/laterUndo';
+import { takeBackIn, takeBackOrder, takeBackWeek } from '@/features/ai/takeBack';
+import { useLaterUndo } from '@/features/ai/useLaterUndo';
 import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -270,6 +274,8 @@ import {
   PROJECT_COLORS,
   type ProjectMeta,
   setProjectMeta,
+  getProjectMeta,
+  undoProjectMeta,
   useProjectMetaMap,
 } from '@/features/tasks/projectMeta';
 import { promotedSubtaskInput, rootSiblingsIn } from '@/features/tasks/subtaskPromotion';
@@ -1806,6 +1812,7 @@ export default function AskAssistant() {
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
+  const later = useLaterUndo(account?.id);
   const taskRun = useTaskRun();
   const runRef = useRef(taskRun);
   useEffect(() => { runRef.current = taskRun; }, [taskRun]);
@@ -2211,6 +2218,8 @@ export default function AskAssistant() {
         && (ordered[0].kind === 'complete_task' || ordered[0].kind === 'delete_task');
 
       const applied: string[] = [];
+      const appliedItems: Omit<AppliedItem, 'line'>[] = [];
+      const madeIds = new Map<CommandAction, string>();
       const appliedCommands: CommandAction[] = [];
       const placed = new Map<string, number>();
       const createdListsByName = new Map<string, string>();
@@ -2303,7 +2312,7 @@ export default function AskAssistant() {
       const describeCtx = buildLiveDescribeContext(todayNow, liveOverrides);
 
       for (const action of ordered) {
-        const countBefore = appliedCount;
+        const countBefore = appliedCount, stepsBefore = undoSteps.length;
         describeCtx.habitMeta = getHabitMetaMap();
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
@@ -2442,7 +2451,7 @@ export default function AskAssistant() {
           const hasMeta = action.listColor !== null || action.listIcon !== null || action.listChecklistMode !== null
             || action.listPinned !== null || action.listShowProgress !== null || action.listCheckOnlyDefault !== undefined;
           if (hasMeta && targetProjectId) {
-            const prevMeta = projectMetaRef.current[targetProjectId];
+            const prevMeta = getProjectMeta(targetProjectId);
             const nextMeta: ProjectMeta = {
               ...prevMeta,
               ...(action.listCheckOnlyDefault !== undefined ? { checkOnlyDefault: action.listCheckOnlyDefault } : {}),
@@ -2455,10 +2464,7 @@ export default function AskAssistant() {
             setProjectMeta(targetProjectId, nextMeta);
             if (!newlyCreated) {
               const id = targetProjectId;
-              undoSteps.push(() => {
-                if (prevMeta) setProjectMeta(id, prevMeta);
-                else deleteProjectMeta(id);
-              });
+              undoSteps.push(() => undoProjectMeta(id, prevMeta, nextMeta));
             }
           }
           if (newlyCreated && targetProjectId) {
@@ -2472,11 +2478,14 @@ export default function AskAssistant() {
         } else if (action.kind === 'update_list' && action.projectId) {
           const existing = liveProjectById.get(action.projectId);
           if (!existing) continue;
-          const localUndo: (() => void)[] = [];
+          const localUndo: (() => unknown)[] = [];
           if (action.title && action.title !== existing.name) {
-            const prevName = existing.name;
-            projectActions.rename(existing.id, action.title);
-            localUndo.push(() => projectActions.rename(existing.id, prevName));
+            const prevName = existing.name, nextName = action.title;
+            projectActions.rename(existing.id, nextName);
+            localUndo.push(() => {
+              if (queryClient.getQueryData<Project[]>(keys.projects)?.find((list) => list.id === existing.id)?.name.trim() !== nextName.trim()) return false;
+              return projectActions.rename(existing.id, prevName);
+            });
           }
           const metaPatch: Partial<ProjectMeta> = {};
           if (action.listColor !== null) {
@@ -2489,15 +2498,13 @@ export default function AskAssistant() {
           if (action.listCheckOnlyDefault !== undefined) metaPatch.checkOnlyDefault = action.listCheckOnlyDefault;
           if (action.listShowProgress !== null) metaPatch.showProgress = action.listShowProgress;
           if (Object.keys(metaPatch).length > 0) {
-            const prevMeta = projectMetaRef.current[existing.id];
+            const prevMeta = getProjectMeta(existing.id);
+            const nextMeta: ProjectMeta = { ...(prevMeta ?? { color: PROJECT_COLORS[0], icon: 'hash' }), ...metaPatch };
             patchProjectMeta(existing.id, metaPatch);
-            localUndo.push(() => {
-              if (prevMeta) setProjectMeta(existing.id, prevMeta);
-              else deleteProjectMeta(existing.id);
-            });
+            localUndo.push(() => undoProjectMeta(existing.id, prevMeta, nextMeta));
           }
           if (localUndo.length > 0) {
-            undoSteps.push(() => localUndo.forEach((step) => step()));
+            undoSteps.push(() => undoBatch(localUndo));
             appliedCount += 1;
           }
         } else if (action.kind === 'delete_list' && action.projectId) {
@@ -2642,6 +2649,7 @@ export default function AskAssistant() {
             ...(action.addTags.length ? { tagNames: action.addTags } : {}),
           });
 
+          madeIds.set(action, createdId);
           if (!isSubtask) {
             cleanSubtasks.forEach((subTitle, index) => {
               taskActions.create({
@@ -2940,7 +2948,7 @@ export default function AskAssistant() {
           const existing = liveCompletedById.get(action.taskId);
           if (!existing) continue;
           taskActions.reopen(existing);
-          undoSteps.push(() => taskActions.complete({ ...existing, completed_at: null }));
+          undoSteps.push(() => taskActions.complete({ ...existing, completed_at: null }, existing.completed_at));
           appliedCount += 1;
         } else if (action.kind === 'skip_task_occurrence' && action.taskId) {
           const existing = liveTaskById.get(action.taskId);
@@ -3155,6 +3163,7 @@ export default function AskAssistant() {
             target_count: target,
             timezone: zone,
           });
+          madeIds.set(action, habitId);
           createdHabitsByTitle.set(normalizeNameKey(action.title), habitId);
           batchKnownHabitIds.add(habitId);
           liveHabitById.set(habitId, {
@@ -3437,12 +3446,12 @@ export default function AskAssistant() {
         } else if (action.kind === 'archive_habit' && action.habitId) {
           const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
           if (!existing || existing.archived_at) continue;
-          habitActions.archive(existing.id);
+          const unarchive = habitActions.archive(existing.id);
           undoSteps.push(() => {
             const currentHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? liveHabits;
             const liveIds = new Set(currentHabits.filter((h) => !h.archived_at).map((h) => h.id));
             relinkUnarchivedHabit(existing.id, liveIds);
-            habitActions.unarchive(existing.id);
+            unarchive();
           });
           appliedCount += 1;
         } else if (action.kind === 'unarchive_habit' && action.habitId) {
@@ -3483,12 +3492,9 @@ export default function AskAssistant() {
           && action.dayWeekdays?.length
         ) {
           const prevState = dayTypes.get();
-          const prevWeek = { ...prevState.week };
-          const prevKinds = { ...prevState.kinds };
           for (const wd of action.dayWeekdays) setWeekdayKind(wd, action.dayKind);
-          undoSteps.push(() => {
-            dayTypes.set((current) => ({ ...current, week: prevWeek, kinds: prevKinds }));
-          });
+          const nextState = dayTypes.get();
+          undoSteps.push(() => takeBackIn(dayTypes, (now) => takeBackWeek(now, prevState, nextState)));
           appliedCount += 1;
         } else if (action.kind === 'update_setting' && action.settingKey && action.settingValue !== null) {
           const key = action.settingKey;
@@ -3824,9 +3830,10 @@ export default function AskAssistant() {
           const fullHabitOrder = [...nextHead, ...trailing];
           habitOrder.set(fullHabitOrder);
           todayOrder.set((order) => syncHabitsInTodayOrder(order, fullHabitOrder));
+          const nextTodayOrder = [...todayOrder.get()];
           undoSteps.push(() => {
-            habitOrder.set(prevHabitOrder);
-            todayOrder.set(prevTodayOrder);
+            const habitsBack = takeBackIn(habitOrder, (now) => takeBackOrder(now, prevHabitOrder, fullHabitOrder));
+            return takeBackIn(todayOrder, (now) => takeBackOrder(now, prevTodayOrder, nextTodayOrder)) && habitsBack;
           });
           appliedCount += 1;
         } else if (action.kind === 'reorder_today' && action.orderedIds.length >= 2) {
@@ -3849,7 +3856,7 @@ export default function AskAssistant() {
           const prevTodayOrder = [...todayOrder.get()];
           const nextOrder = [...resolvedKeys, ...prevTodayOrder.filter((key) => !seen.has(key))];
           todayOrder.set(nextOrder);
-          undoSteps.push(() => todayOrder.set(prevTodayOrder));
+          undoSteps.push(() => takeBackIn(todayOrder, (now) => takeBackOrder(now, prevTodayOrder, nextOrder)));
           appliedCount += 1;
         } else if (action.kind === 'add_diary' && action.diaryContent) {
           const targetDate = action.diaryDate ?? liveTodayIso;
@@ -3890,6 +3897,8 @@ export default function AskAssistant() {
         }
 
         if (appliedCount > countBefore) {
+          appliedItems.push({ action, day: liveTodayIso, steps: undoSteps.slice(stepsBefore),
+            id: madeIds.get(action) ?? (action.habitId ? resolveActiveHabitId(action.habitId) : action.taskId ?? '') });
           appliedActions.current.add(action);
           appliedCommands.push(action);
           applied.push(actionHistory(action, mitRefused.has(action) ? describeAction({ ...action, isMit: null }, describeCtx) : summary));
@@ -3941,7 +3950,12 @@ export default function AskAssistant() {
       const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
       const madeMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
       const toastMessage = mitRefused.size ? madeMessage + ' ' + MIT_FULL : madeMessage;
-      if (allUndoable && undoSteps.length > 0) {
+      // While the chat is in front its newest message offers the undo, so no toast has to cover the composer.
+      const undoInChat = await later.keep(targetRoomId, appliedItems.map((item, index) => ({ ...item, line: applied[index] })), {
+        undoable: allUndoable, before: liveTaskById, toast: toastMessage,
+        inFront: () => !navigate && !!requestScope.current && activeRoomIdRef.current === targetRoomId,
+      });
+      if (allUndoable && undoSteps.length > 0 && !undoInChat) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
           onAction: async () => {
@@ -4700,14 +4714,16 @@ export default function AskAssistant() {
     [messages, visibleCount],
   );
 
-  const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (
+  const { change: appliedChange, busy: undoing, run: undoApplied } = later;
+  const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (<>
     <ChatBubble
       message={item}
       activeDraft={!!showDrafts && item.status === 'pending' && item.id === messages.at(-1)?.id}
       stamp={formatMessageTime(item.at, zone, now, todayIso, timeFormat, dayStartHour)}
       onCopy={handleCopyMessage}
     />
-  ), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages]);
+    {item.id === appliedChange?.messageId ? <AppliedRow change={appliedChange} busy={undoing} onUndo={() => void undoApplied()} /> : null}
+  </>), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages, appliedChange, undoing, undoApplied]);
 
   const handleChatScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
     followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;

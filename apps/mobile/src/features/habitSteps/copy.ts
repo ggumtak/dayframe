@@ -4,6 +4,8 @@ export const stepCopy = {
   fold: (habit: string, open: boolean) => `${habit} 하위 목록 ${open ? '접기' : '펼치기'}`,
   more: (n: number) => `${n}개 더 보기`,
   add: '+ 항목 추가',
+  /** The same button on a habit's row, after a plus sign. */
+  addShort: '하위 항목',
   addFor: (habit: string) => `${habit} 하위 목록에 항목 추가`,
   title: '항목 이름',
   check: (date: string, habit: string, step: string) => `${step} · ${habit} (${date})`,

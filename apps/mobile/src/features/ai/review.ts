@@ -4,6 +4,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { logicalDateForInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Habit, HabitLog, Priority, Task, TaskCompletion } from '../../lib/shared';
 import { weeklyFocusStats } from '../focus/model.ts';
+import { repeatedOccurrence } from '../tasks/dismissedCompletionsModel.ts';
 import type { WeeklyReview } from './schemas.ts';
 import { formatKoreanDate } from './time.ts';
 
@@ -61,10 +62,12 @@ export function gatherWeek(input: {
   const { range, timeZone, listNames, dayStartHour = 0 } = input;
   const listOf = (task: Task) => (task.project_id ? listNames.get(task.project_id) ?? null : null);
 
+  const met = new Set<string>();
   const completed = input.completions
     .flatMap((item) => {
       const date = localDate(item.completed_at, timeZone, dayStartHour);
-      return date && inRange(date, range) ? [{ title: item.task.title, date, list: listOf(item.task) }] : [];
+      if (!date || !inRange(date, range) || (item.task.recurrence_rule && repeatedOccurrence(met, item))) return [];
+      return [{ title: item.task.title, date, list: listOf(item.task) }];
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 

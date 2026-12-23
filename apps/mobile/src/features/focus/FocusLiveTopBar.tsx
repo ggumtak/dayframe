@@ -218,8 +218,8 @@ function FocusLiveNotificationBridgeInner() {
 
 /**
  * Clock-app-inspired top-left live timer pill rendered above non-Focus screens whenever a Pomodoro, Timer,
- * Stopwatch, or Rest break is active: compact by default, expands horizontally on body tap to reveal check/stop/open
- * controls, and can be dragged down to the bottom target to hide for the current session.
+ * Stopwatch, or Rest break is active: compact by default, a body tap opens a second line with its other actions in
+ * words, and can be dragged down to the bottom target to hide for the current session.
  */
 export function FocusLiveTopBar() {
   const visible = useFocusTopBarVisible();
@@ -281,6 +281,25 @@ function FocusPillDismissTarget({ overTarget }: { overTarget: boolean }) {
         숨기기
       </Txt>
     </Animated.View>
+  );
+}
+
+/** What the check does, by what the session is linked to. */
+const COMPLETE_LABEL = { task: '할 일 완료', habit: '습관 완료', none: '집중 완료' } as const;
+
+function PillWord({ label, accessibilityLabel, strong, background, onPress }: {
+  label: string; accessibilityLabel?: string;
+  /** The one that finishes what the session is for, with a check mark. */
+  strong?: boolean; background: string; onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} hitSlop={4} onPress={onPress}
+      style={({ pressed }) => [styles.word, { backgroundColor: strong ? colors.accentSoft : background, opacity: pressed ? 0.72 : 1 }]}>
+      {strong ? <Icon name="check" size={13} color={colors.accentText} /> : null}
+      <Txt variant="smallStrong" tone={strong ? 'accent' : 'default'} numberOfLines={1} style={styles.wordText}>{label}</Txt>
+    </Pressable>
   );
 }
 
@@ -497,7 +516,6 @@ function FocusLiveTopBarInner() {
   const ringArc = onBreak ? colors.accentText : isPaused ? colors.textFaint : colors.accent;
   const actionBg = onBreak ? colors.surfaceElevated : colors.surfaceMuted;
   const actionIconColor = colors.accentText;
-  const buttonHitSlop = expanded ? 4 : 8;
 
   return (
     <View
@@ -522,8 +540,10 @@ function FocusLiveTopBarInner() {
                 borderColor: pillBorder,
                 shadowColor: colors.shadow,
               },
+              expanded && styles.pillOpen,
               isDragging && styles.pillDragging,
             ]}>
+            <View style={styles.pillRow}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${accessSummary}, ${expanded ? '컨트롤 접기' : '컨트롤 펼치기'}`}
@@ -571,108 +591,40 @@ function FocusLiveTopBarInner() {
               </Txt>
             </Pressable>
 
-            <View style={styles.actionsRow}>
-              {running ? (
-                <>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={isPaused ? '집중 이어하기' : '집중 일시정지'}
-                    hitSlop={buttonHitSlop}
-                    onPress={handlePauseToggle}
-                    style={({ pressed }) => [
-                      styles.microBtn,
-                      { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
-                    ]}>
-                    <Icon name={isPaused ? 'play' : 'pause'} size={14} color={actionIconColor} />
-                  </Pressable>
-                  {expanded ? (
-                    <Animated.View
-                      entering={reduced ? undefined : FadeIn.duration(160)}
-                      exiting={reduced ? undefined : FadeOut.duration(120)}
-                      layout={reduced ? undefined : LinearTransition.duration(200)}
-                      style={styles.extraActions}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={activeTarget ? '집중 마치고 완료' : '집중 완료'}
-                        hitSlop={buttonHitSlop}
-                        onPress={handleComplete}
-                        style={({ pressed }) => [
-                          styles.microBtn,
-                          { backgroundColor: colors.accentSoft, opacity: pressed ? 0.72 : 1 },
-                        ]}>
-                        <Icon name="check" size={14} color={colors.accentText} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="집중 정지"
-                        hitSlop={buttonHitSlop}
-                        onPress={handleCancel}
-                        style={({ pressed }) => [
-                          styles.microBtn,
-                          { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.72 : 1 },
-                        ]}>
-                        <Icon name="square" size={12} color={colors.danger} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="집중 화면 열기"
-                        hitSlop={buttonHitSlop}
-                        onPress={handleOpenFocus}
-                        style={({ pressed }) => [
-                          styles.microBtn,
-                          { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.72 : 1 },
-                        ]}>
-                        <Icon name="maximize-2" size={13} color={colors.textMuted} />
-                      </Pressable>
-                    </Animated.View>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="휴식 종료"
-                    hitSlop={buttonHitSlop}
-                    onPress={handleEndRest}
-                    style={({ pressed }) => [
-                      styles.microBtn,
-                      { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
-                    ]}>
-                    <Icon name="x" size={14} color={actionIconColor} />
-                  </Pressable>
-                  {expanded ? (
-                    <Animated.View
-                      entering={reduced ? undefined : FadeIn.duration(160)}
-                      exiting={reduced ? undefined : FadeOut.duration(120)}
-                      layout={reduced ? undefined : LinearTransition.duration(200)}
-                      style={styles.extraActions}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="휴식 5분 연장"
-                        hitSlop={buttonHitSlop}
-                        onPress={handleExtendBreak}
-                        style={({ pressed }) => [
-                          styles.microBtn,
-                          { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
-                        ]}>
-                        <Icon name="plus" size={14} color={actionIconColor} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="집중 화면 열기"
-                        hitSlop={buttonHitSlop}
-                        onPress={handleOpenFocus}
-                        style={({ pressed }) => [
-                          styles.microBtn,
-                          { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
-                        ]}>
-                        <Icon name="maximize-2" size={13} color={colors.textMuted} />
-                      </Pressable>
-                    </Animated.View>
-                  ) : null}
-                </>
-              )}
+              {running || !expanded ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={!running ? '휴식 건너뛰기' : isPaused ? '집중 이어하기' : '집중 일시정지'}
+                  hitSlop={expanded ? 4 : 8}
+                  onPress={running ? handlePauseToggle : handleEndRest}
+                  style={({ pressed }) => [
+                    styles.microBtn,
+                    { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
+                  ]}>
+                  <Icon name={!running ? 'x' : isPaused ? 'play' : 'pause'} size={14} color={actionIconColor} />
+                </Pressable>
+              ) : null}
             </View>
+
+            {expanded ? (
+              <Animated.View
+                entering={reduced ? undefined : FadeIn.duration(160)}
+                exiting={reduced ? undefined : FadeOut.duration(120)}
+                style={styles.words}>
+                {running ? (
+                  <>
+                    <PillWord strong label={COMPLETE_LABEL[activeTarget?.kind ?? 'none']} background={actionBg} onPress={handleComplete} />
+                    <PillWord label="기록하고 종료" background={actionBg} onPress={handleCancel} />
+                  </>
+                ) : (
+                  <>
+                    <PillWord label="휴식 건너뛰기" background={actionBg} onPress={handleEndRest} />
+                    <PillWord label="+5분" accessibilityLabel="휴식 5분 연장" background={actionBg} onPress={handleExtendBreak} />
+                  </>
+                )}
+                <PillWord label="타이머 열기" background={actionBg} onPress={handleOpenFocus} />
+              </Animated.View>
+            ) : null}
           </Animated.View>
         </Animated.View>
       </GestureDetector>
@@ -697,20 +649,20 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
     maxWidth: '100%',
     borderRadius: radius.pill,
     borderWidth: 1,
     paddingLeft: 10,
     paddingRight: 4,
     paddingVertical: 3,
-    gap: 8,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.16,
     shadowRadius: 6,
     elevation: 3,
   },
+  // Two lines need a corner that does not cut into the lower one.
+  pillOpen: { borderRadius: radius.xl, paddingRight: 10, paddingBottom: 10 },
+  pillRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   pillDragging: {
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.24,
@@ -757,18 +709,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0,
   },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
+  words: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+  word: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
+    minHeight: 40, paddingHorizontal: 10, borderRadius: radius.pill,
   },
-  extraActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
-  },
+  wordText: { flexShrink: 1 },
   microBtn: {
     minWidth: 36,
     minHeight: 36,

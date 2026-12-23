@@ -70,6 +70,11 @@ export function loadReminderOverrides(): Promise<ReminderOverrides> {
   return loaded;
 }
 
+/** For planning while no screen has read it: rejects when it cannot be read, so an alert turned off never rings by default. */
+export async function storedReminderOverrides(): Promise<ReminderOverrides> {
+  return ready && lastRaw !== undefined ? current : normalizeOverrides(await recordStorage.getWhole(KEY));
+}
+
 onRecordChange(KEY, raw => {
   if (ready && lastRaw !== undefined && raw === lastRaw) return;
   lastRaw = raw;

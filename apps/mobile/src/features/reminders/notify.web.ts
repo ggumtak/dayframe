@@ -18,13 +18,15 @@ export const POSTPONE = 'postpone';
 export async function prepareReminders(): Promise<void> {}
 export async function reminderPermission(): Promise<PermissionState> { return 'denied'; }
 export async function alertsAllowedSincePlan(): Promise<boolean> { return false; }
+export const alertsHeldForFetch = () => false;
 export async function requestReminderPermission(_force?: boolean): Promise<PermissionState> { return 'denied'; }
 export interface HabitReminderInfo {
   id: string; name: string; time: string; timezone: string; doneThrough: string | null; progress: string; dayStartHour?: number;
 }
 export async function syncReminders(
   _tasks: Task[] | undefined, _settings: ReminderSettings, _context: ReminderContext,
-  _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number; rewriteDoneOn?: string | null },
+  _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number; rewriteDoneOn?: string | null;
+    list?: { at: number; known: ReadonlySet<string> } },
 ): Promise<void> {}
 export async function clearReminders(): Promise<void> {}
 export async function handleReminderAction(_response: unknown): Promise<void> {}

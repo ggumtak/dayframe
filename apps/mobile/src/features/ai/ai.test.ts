@@ -406,6 +406,16 @@ test('the week is gathered per local day', () => {
   assert.equal(facts.focus.length, 7);
 });
 
+test('a repeat checked off, undone and checked off again is one finished task in the weekly review', () => {
+  const watering = task({ title: '화분 물 주기', recurrence_rule: 'FREQ=DAILY' });
+  const row = (date: string, minutes: number): TaskCompletion => ({ task: watering, completed_at: at(date, minutes), occurrence_due_at: at(date, null) });
+  const facts = gatherWeek({
+    range: reviewRange(TODAY), timeZone: TZ, completions: [row('2026-11-24', 600), row('2026-11-24', 599), row('2026-11-23', 600)],
+    openTasks: [], habits: [], habitLogs: new Map(), listNames: new Map(), focusSessions: [],
+  });
+  assert.deepEqual(facts.completed.map(item => item.date), ['2026-11-23', '2026-11-24']);
+});
+
 test('default model is Sonnet 5.5 and listed first', () => {
   assert.equal(DEFAULT_MODEL, 'claude-sonnet-5-5');
   assert.equal(AI_MODELS[0].id, 'claude-sonnet-5-5');

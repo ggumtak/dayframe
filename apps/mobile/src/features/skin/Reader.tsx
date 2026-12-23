@@ -17,6 +17,7 @@ export const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   target: { minHeight: 48, justifyContent: 'center' },
   step: { minHeight: 44, paddingVertical: space.xs, gap: space.sm },
+  all: { minHeight: 44, paddingLeft: space.sm },
   wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm },
   cell: { paddingVertical: space.sm, paddingHorizontal: space.xs, flexGrow: 1 },
   measure: { position: 'absolute', left: 0, right: 0, height: 1, overflow: 'hidden', opacity: 0 },
@@ -149,8 +150,9 @@ export function DayPicker({ order, today, day, pick }: Pick<CalendarProps, 'orde
   </View>;
 }
 
-export function Reader({ doc, checks, today, day, half, detailed, toggle }: {
+export function Reader({ doc, checks, today, day, half, detailed, toggle, toggleAll }: {
   doc: Routine; checks: Checks; today: number; day: number; half: number; detailed: boolean; toggle: (id?: string) => void;
+  toggleAll: (half: number, steps: string[]) => void;
 }) {
   const active = today === day;
   const { colors } = useTheme();
@@ -168,10 +170,18 @@ export function Reader({ doc, checks, today, day, half, detailed, toggle }: {
       const shown = full?.groups ?? products(doc, day, period, exercising)
         .map(({ label, steps }) => ({ label, blocks: [{ steps }] }));
       const current = active && period === half;
+      const all = active ? plan(doc, day, period, exercising).steps.map(step => mark(period, step)) : [];
+      const allDone = all.every(id => checks.checked.includes(id));
       return <Card key={period} style={{ gap: space.xs, paddingVertical: space.sm }}>
         <View style={[styles.row, { paddingVertical: space.xs }]}>
           <Icon name={period ? 'moon' : 'sun'} size={18} color={current ? colors.accentText : colors.textMuted} />
-          <Txt accessibilityRole="header" variant="heading" tone={current ? 'accent' : 'default'}>{time}</Txt>
+          <Txt accessibilityRole="header" variant="heading" tone={current ? 'accent' : 'default'} style={styles.flex}>{time}</Txt>
+          {all.length > 1 ? <Pressable accessibilityRole="checkbox" accessibilityLabel={time + ' ' + copy.ALL_DONE}
+            accessibilityState={{ checked: allDone }} onPress={() => toggleAll(period, all)}
+            style={({ pressed }) => [styles.row, styles.all, pressed && { opacity: 0.6 }]}>
+            <Txt variant="smallStrong" tone="muted">{copy.ALL_DONE}</Txt>
+            <CheckMark checked={allDone} size={24} />
+          </Pressable> : null}
         </View>
         {full && <>
           <Txt variant="bodyStrong">{full.routine.title}</Txt>

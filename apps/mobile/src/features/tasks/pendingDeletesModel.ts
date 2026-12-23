@@ -1,5 +1,7 @@
 // The ids of deletes still waiting behind an undo toast, kept free of React Native so node:test can check them.
 
+import type { TaskLink } from './taskChain.ts';
+
 /** `pending` with `ids` added once each, in order. */
 export function withPending(pending: readonly string[], ids: readonly string[]): string[] {
   const next = [...pending];
@@ -17,4 +19,26 @@ export function withoutPending(pending: readonly string[], ids: readonly string[
 export function parsePending(raw: string): string[] {
   const value: unknown = JSON.parse(raw);
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/**
+ * The start-after links once copies took the place of tasks. A task that is gone has none, and what followed it follows
+ * its copy. One that stayed, since a copy was refused, keeps its own, and what was moved to its copy follows it again.
+ */
+export function linksAfterCopy(
+  links: Record<string, TaskLink>, gone: readonly string[], stayed: ReadonlySet<string>, copies: ReadonlyMap<string, string>,
+): Record<string, TaskLink> {
+  const deleted = new Set(gone), goesTo = new Map<string, string>();
+  for (const [original, copy] of copies) {
+    if (stayed.has(original)) goesTo.set(copy, original);
+    else if (deleted.has(original)) goesTo.set(original, copy);
+  }
+  let changed = false;
+  const next: Record<string, TaskLink> = {};
+  for (const [owner, link] of Object.entries(links)) {
+    const target = link.kind === 'task' ? goesTo.get(link.id) : undefined;
+    if (deleted.has(owner) || target) changed = true;
+    if (!deleted.has(owner)) next[owner] = target ? { kind: 'task', id: target } : link;
+  }
+  return changed ? next : links;
 }

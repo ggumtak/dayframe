@@ -27,7 +27,8 @@ export interface WeekBar<H> {
  * The 습관 tab's week: one bar per day and the week's %. A day counts only the habits it asked for: not before a
  * habit started, not a skipped or frozen day, not a day the habit is not for (`scheduled`: 출근 / 쉬는 날, 요일 지정;
  * checked in there anyway, it shows on that day's bar but is no miss elsewhere), and a weekly habit only on a day it
- * was ticked (its other days are not misses). In the %, a weekly habit is scored by its week instead: check-ins so far
+ * was ticked (its other days are not misses). Today is the one exception: a weekly habit still to do today stands in
+ * today's bar as open, so the bar's n/m is the same as the list of today's habits below it. In the %, a weekly habit is scored by its week instead: check-ins so far
  * against its target. Pass every habit the view keeps, not only today's: each day asks its own.
  */
 export function weekHabitSummary<H extends SummaryHabit>(
@@ -42,6 +43,8 @@ export function weekHabitSummary<H extends SummaryHabit>(
   const todayKey = today.toString();
   // One date lookup per habit, built once, instead of searching every habit's logs for every day.
   const indexes = habits.map((habit) => logsByDate(logsFor(habit)));
+  const weekProgress = (habit: H) => periodProgress(habit, logsFor(habit), todayKey, startOfWeek);
+  const weekGoalMet = (habit: H) => weekProgress(habit) >= Math.max(1, habit.target_count);
   let metTotal = 0;
   let eligibleTotal = 0;
 
@@ -59,7 +62,7 @@ export function weekHabitSummary<H extends SummaryHabit>(
       const isMet = dayMet(habit, log);
       const weekly = habit.cadence === 'weekly';
       const due = scheduled(habit, key);
-      if ((weekly || !due) && !isMet) return;
+      if (!isMet && (!due || (weekly && (key !== todayKey || weekGoalMet(habit))))) return;
       eligible += 1;
       if (isMet) met += 1;
       eligibleHabits.push({ habit, met: isMet, log });
@@ -75,7 +78,7 @@ export function weekHabitSummary<H extends SummaryHabit>(
     if (habit.cadence !== 'weekly' || todayKey < habit.start_date) return;
     const target = Math.max(1, habit.target_count);
     eligibleTotal += target;
-    metTotal += Math.min(target, periodProgress(habit, logsFor(habit), todayKey, startOfWeek));
+    metTotal += Math.min(target, weekProgress(habit));
   });
 
   return { bars, pct: eligibleTotal > 0 ? Math.round((metTotal / eligibleTotal) * 100) : 0 };

@@ -24,7 +24,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const apiBase = 'https://example.invalid', env = { supabaseKey: 'anon' };
   export const showToast = (text, options) => { state.toast = options; };
   export const getPersonalPrefs = () => ({ dayStartHour: 0 }), usePersonalPrefs = getPersonalPrefs;
-  export const completionDismissKey = () => '', useDismissedCompletions = () => new Set();
+  export const completionDismissKey = () => '', repeatedOccurrence = () => false, useDismissedCompletions = () => new Set();
   export const deviceTimeZone = () => 'Asia/Seoul', logicalDayStart = () => {}, parsedDue = () => {}, sameInstant = () => true;
   export const logicalToday = () => '2026-12-23', Temporal = { Instant: { from: at => at }, Now: { instant: () => 0 } };
   export const uuid = () => 'id';
@@ -53,6 +53,7 @@ before(async () => {
     client = (await import(mock)).queryClient;
     ({ setTaskKind } = await import('./tasks.ts'));
     ({ api } = await import('../lib/api.ts'));
+    await import('./focus.ts');
     ({ liveKinds, refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
   } finally { hooks.deregister(); }
 });
@@ -266,4 +267,66 @@ test('one kind refresh asks again for the shared lists only', async () => {
   state.toast.onAction();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(fetched.sort(), ['tags', 'task-tags', 'tasks/completed', 'tasks/open']);
+});
+
+test('a session started on a task or habit deleted elsewhere is kept without its link', async () => {
+  // Deleting the task later clears the link too, so the server holds the same record either way.
+  const session = { id: 's', started_at: '2026-12-23T01:00:00Z', planned_seconds: 1500 };
+  let gone = 'INVALID_REFERENCE';
+  reply = (request, body) => (request === 'POST /focus-sessions' && (body.task_id || body.habit_id) ? failure(400, gone)
+    : Response.json({ ...session, ...body }));
+  for (const link of [{ task_id: 't' }, { habit_id: 'h' }]) {
+    calls = [];
+    const saved = await run(writes.startFocus, { ...session, ...link }) as { id: string };
+    assert.equal(saved.id, 's');
+    assert.deepEqual(calls.map(call => [call.request, call.body.task_id ?? call.body.habit_id ?? null, call.body.started_at]),
+      [['POST /focus-sessions', Object.values(link)[0], session.started_at], ['POST /focus-sessions', null, session.started_at]]);
+  }
+  // Any other refusal, or one without a link to blame, still fails.
+  gone = 'INVALID_INPUT';
+  await assert.rejects(run(writes.startFocus, { ...session, task_id: 't' }));
+  reply = () => failure(400, 'INVALID_REFERENCE');
+  calls = [];
+  await assert.rejects(run(writes.startFocus, session));
+  assert.equal(calls.length, 1);
+});
+
+test('a refused copy keeps the original it was to replace', async () => {
+  // 분리 and 묶기 make a copy and delete the original. Its new parent or list may be gone by the time the copy is sent.
+  for (const refused of ['copy', 'copy-child']) {
+    const rows = [row('old'), row('old-child', { parent_task_id: 'old' }), row('other')];
+    client.setQueryData(keys.tasks, rows);
+    calls = [];
+    reply = (request, body) => (request.startsWith('DELETE') ? new Response(null, { status: 204 })
+      : body.id === refused ? failure(400, 'INVALID_REFERENCE') : Response.json(row(String(body.id))));
+    const make = (id: string, extra = {}) => run(writes.createTask, { id, input: { title: id }, copyOf: 'old', ...extra }).catch(() => 'refused');
+    const copies = [make('copy'), make('copy-child')];
+    const dropped = run(writes.deleteTask, 'old');
+    const other = run(writes.deleteTask, 'other');
+    assert.equal((await Promise.all(copies)).filter(result => result === 'refused').length, 1);
+    await other;
+    assert.deepEqual(calls.filter(call => call.request.startsWith('DELETE')).map(call => call.request), ['DELETE /tasks/other'], refused);
+    // Whoever waits for the queue is not left waiting for the delete that was dropped.
+    await dropped;
+    assert.ok(!client.getMutationCache().getAll().some(item => item.state.variables === 'old'));
+    client.getMutationCache().clear();
+  }
+});
+
+test('모두 오늘로 sent a day late leaves what was due on the day of the tap', async () => {
+  const day = 86_400_000;
+  const tapped = Date.now() - day;
+  const due = (at: number) => ({ due_at: new Date(at).toISOString(), timezone: 'Asia/Seoul', all_day: true });
+  const rows = [row('late', due(tapped - 2 * day)), row('that-day', due(tapped))];
+  reply = (request) => (request === 'GET /tasks' ? Response.json({ items: rows, nextOffset: null }) : Response.json(rows[0]));
+  await run(writes.rescheduleOverdue, { at: tapped });
+  assert.deepEqual(calls.map(call => call.request), ['GET /tasks', 'PATCH /tasks/late']);
+});
+
+test('taking back 다시 열기 keeps the time a task was done', async () => {
+  const { completionVars } = await import('./tasks.ts');
+  const doneAt = '2026-12-01T03:00:00Z';
+  assert.equal(completionVars(row('t', { completed_at: doneAt })).completed_at, doneAt);
+  assert.equal(completionVars(row('t'), doneAt).completed_at, doneAt);
+  assert.ok(Date.now() - Date.parse(completionVars(row('t')).completed_at!) < 5000);
 });

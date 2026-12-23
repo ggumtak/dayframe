@@ -15,7 +15,7 @@ import { getToastSnapshot, showToast } from '@/lib/toast';
 
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { deferDelete } from './pendingDeletes';
-import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
+import { postponeTarget, restoredSchedule, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo';
 import { taskWindow } from './nextTask';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -215,8 +215,9 @@ export function useTaskFlow() {
    */
   const restoreSchedule = useCallback((task: Task) => () => {
     const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
-    const { patch, occurrenceAt } = scheduleUndo(task, current);
+    const { patch, then, occurrenceAt } = scheduleUndo(task, current);
     actions.update(task.id, patch);
+    if (then) actions.update(task.id, then);
     if (patch.preserve_recurrence || occurrenceAt !== undefined) {
       patchCachedOccurrenceAt(task.id, occurrenceAt ?? null, task.due_at);
     }
@@ -290,7 +291,7 @@ export function useTaskFlow() {
       }
       movedDueAt = 'due_at' in nextPatch ? (nextPatch.due_at ?? null) : null;
       movedAllDay = 'all_day' in nextPatch ? !!nextPatch.all_day : false;
-      actions.update(task.id, nextPatch);
+      for (const patch of seriesPatches(task, nextPatch)) actions.update(task.id, patch);
     }
 
     const undo = () => {
@@ -307,18 +308,8 @@ export function useTaskFlow() {
         }
         return;
       }
-      const revertPatch: TaskPatch = {
-        due_at: previousSnapshot.due_at,
-        all_day: previousSnapshot.all_day,
-        recurrence_rule: previousSnapshot.recurrence_rule,
-        recurrence_mode: previousSnapshot.recurrence_mode,
-        recurrence_local_time: previousSnapshot.recurrence_local_time,
-        ...(durationChanged ? { duration_minutes: previousSnapshot.duration_minutes } : {}),
-      };
-      actions.update(task.id, revertPatch);
-      if (previousSnapshot.occurrence_at) {
-        patchCachedOccurrenceAt(task.id, previousSnapshot.occurrence_at, previousSnapshot.due_at);
-      }
+      for (const patch of restoredSchedule(previousSnapshot)) actions.update(task.id, patch);
+      if (durationChanged) actions.update(task.id, { duration_minutes: previousSnapshot.duration_minutes });
     };
 
     if (options?.silent) return undo;
@@ -424,7 +415,7 @@ export function useTaskFlow() {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const sub of targets) {
           const current = openTasks.find((item) => item.id === sub.id) ?? { ...sub, completed_at: null };
-          actions.complete(current);
+          actions.complete(current, sub.completed_at);
         }
       },
     });

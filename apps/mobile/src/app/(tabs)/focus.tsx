@@ -1,5 +1,4 @@
 import { MeditationPanel, ModePicker, useMeditationTab } from '@/features/meditation/Meditation';
-import { isMeditation } from '@/features/meditation/state';
 import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,7 +11,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
-  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, SelectBox, Sheet, Txt,
+  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, Segmented, SelectBox, Sheet, Txt,
 } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { periodProgress, requireHabitDay, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
@@ -20,7 +19,9 @@ import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
+import { FocusBreakdown, useFocusRecordName } from '@/features/focus/FocusBreakdown';
 import { FocusStarter } from '@/features/focus/FocusStarter';
+import { focusBreakdown } from '@/features/focus/breakdown';
 import { MinuteControl } from '@/features/focus/MinuteControl';
 import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import {
@@ -30,6 +31,8 @@ import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { taskPomos } from '@/features/tasks/taskPomo';
 import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 import { computeFocusClock, useFocusClock, useFocusStatus } from '@/features/focus/runtime';
+import { focusSetCount } from '@/features/focus/setCount';
+import { SET_COUNTS } from '@/features/focus/setCountModel';
 import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
@@ -401,6 +404,7 @@ export default function Focus() {
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
   const savedPrefs = useFocusPrefs();
+  const setCount = focusSetCount.useValue();
   const personalPrefs = usePersonalPrefs();
 
   const status = useFocusStatus();
@@ -408,7 +412,7 @@ export default function Focus() {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
     setTarget, setDurationOverride, targetMode, setTargetMode, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
-    endRest, plan, skipPlan, runningSet,
+    endRest, plan, skipPlan, runningSet, countedSets,
   } = status;
   const prefs = targetMode ? { ...savedPrefs, mode: targetMode } : savedPrefs;
   const pickMode = (mode: FocusMode) => {
@@ -435,6 +439,7 @@ export default function Focus() {
   const [confirmCompleteSessionId, setConfirmCompleteSessionId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [inspectedBarDate, setInspectedBarDate] = useState<string | null>(null);
+  const [historyRange, setHistoryRange] = useState<'week' | 'month'>('week');
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
   const [confirmRecordDelete, setConfirmRecordDelete] = useState<FocusSession | null>(null);
@@ -526,6 +531,14 @@ export default function Focus() {
     () => weeklyFocusStats(sessions ?? [], day, timeZone, personalPrefs.dayStartHour),
     [sessions, day, timeZone, personalPrefs.dayStartHour],
   );
+
+  const weekFirst = useMemo(() => day.subtract({ days: 6 }), [day]);
+  const monthFirst = useMemo(() => day.with({ day: 1 }), [day]);
+  const month = useMemo(() => (historyOpen && historyRange === 'month'
+    ? focusBreakdown(sessions ?? [], monthFirst, day, timeZone, personalPrefs.dayStartHour, () => '') : null),
+  [historyOpen, historyRange, sessions, monthFirst, day, timeZone, personalPrefs.dayStartHour]);
+  const nameFor = useFocusRecordName(historyOpen, Temporal.PlainDate.compare(weekFirst, monthFirst) < 0 ? weekFirst : monthFirst,
+    personalPrefs.dayStartHour, nameOf);
 
   const requestCancel = () => {
     if (!running) return;
@@ -671,9 +684,9 @@ export default function Focus() {
     relink(task);
   };
 
-  const rounds = plan ? plan.rounds : prefs.roundsBeforeLongBreak;
+  const rounds = plan ? plan.rounds : countedSets ? countedSets.total : prefs.roundsBeforeLongBreak;
   const shortBreakMinutes = plan ? plan.rest : prefs.shortBreakMinutes;
-  const completedInCycle = plan ? plan.done : onBreak && rest?.long
+  const completedInCycle = plan ? plan.done : countedSets ? countedSets.total - countedSets.left : onBreak && rest?.long
     ? rounds
     : pomodoroRoundsToday % rounds;
 
@@ -734,6 +747,7 @@ export default function Focus() {
     sayDone(targets.length === 1 ? '집중 기록을 삭제했습니다.' : `집중 기록 ${targets.length}개를 삭제했습니다.`);
   };
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
+  const inspectedDay = useMemo(() => (inspectedBarDate ? Temporal.PlainDate.from(inspectedBarDate) : null), [inspectedBarDate]);
   const canConfigure = !running && !onBreak && !plan && prefs.mode !== 'stopwatch';
 
   const goalMinutes = personalPrefs.focusDailyGoalMinutes;
@@ -964,15 +978,17 @@ export default function Focus() {
     ? pomoPresets.some((preset) => isPomoPreset(preset, effectiveMinutes, prefs))
     : timerPresets.some((preset) => preset === effectiveMinutes);
 
+  // With no count chosen nothing ends after these sets: they are the ones up to the long break, so the line says that.
+  const toLongBreak = !plan && !countedSets && !onBreak ? `긴 휴식까지 ${rounds - completedInCycle}세트` : null;
   const roundDots = (
     <View
       accessible style={styles.roundRow}
-      accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${shortBreakMinutes}분`}>
+      accessibilityLabel={`${toLongBreak ?? `${rounds}세트 중 ${completedInCycle}세트 완료`}, 휴식 ${shortBreakMinutes}분`}>
       <SetDots done={completedInCycle} total={rounds} />
       <Txt variant="caption" tone="muted" tabular>
         {onBreak
           ? `${completedInCycle}/${rounds}`
-          : `${completedInCycle}/${rounds}세트 완료 · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
+          : `${toLongBreak ?? `${completedInCycle}/${rounds}세트 완료`} · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
       </Txt>
     </View>
   );
@@ -1156,7 +1172,7 @@ export default function Focus() {
                   </View>
                 ) : prefs.mode === 'pomodoro' ? (
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRail} contentContainerStyle={{ gap: 6 }}>
                       {pomoPresets.map((preset) => {
                         const selected = isPomoPreset(preset, effectiveMinutes, prefs);
                         return (
@@ -1170,11 +1186,19 @@ export default function Focus() {
                       })}
                       <Chip icon="sliders" label="직접" accessibilityLabel="직접 설정" onPress={() => setConfiguring(true)} />
                     </ScrollView>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRail} contentContainerStyle={{ gap: 6 }}
+                      accessibilityRole="radiogroup" accessibilityLabel="집중 세트 수">
+                      {[null, ...SET_COUNTS].map((count) => (
+                        <Chip
+                          key={count ?? 0} radio label={count ? `${count}세트` : '계속 반복'} selected={setCount === count}
+                          onPress={() => focusSetCount.set(count)} />
+                      ))}
+                    </ScrollView>
                     {roundDots}
                   </View>
                 ) : prefs.mode === 'timer' ? (
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRail} contentContainerStyle={{ gap: 6 }}>
                       {timerPresets.map((preset) => (
                         <Chip
                           key={preset} label={`${preset}분`} selected={effectiveMinutes === preset}
@@ -1290,7 +1314,12 @@ export default function Focus() {
           ?? (!activeTarget && sessions?.[0]?.status === 'completed' ? sessions[0].id : undefined)} />
 
         {isFocused && sessions && habits && !running && !onBreak && !activeTarget && !showDone && !selectingRecords ? (
-          <FocusStarter tasks={tasks} habits={habits} />
+          <FocusStarter tasks={tasks} habits={habits} onLink={(kind, id) => {
+            const task = kind === 'task' ? byId.get(id) : undefined;
+            const habit = kind === 'habit' ? habits.find(item => item.id === id) : undefined;
+            if (task) selectPickerItem({ key: 'task:' + id, kind: 'task', task });
+            else if (habit) selectPickerItem({ key: 'habit:' + id, kind: 'habit', habit });
+          }} />
         ) : null}
 
         </>}
@@ -1299,10 +1328,20 @@ export default function Focus() {
           <SectionCard flush style={{ alignSelf: 'stretch' }} folded={!historyOpen} header={historyHeader}>
             {historyOpen ? (
               <View style={styles.historyBody}>
-                {weekly.totalCount > 0 ? (
+                <Segmented
+                  value={historyRange} options={[{ value: 'week', label: '최근 7일' }, { value: 'month', label: '이번 달' }]}
+                  onChange={(range) => {
+                    setHistoryRange(range);
+                    setInspectedBarDate(null);
+                  }} />
+                {month ? (
+                  <View style={styles.monthTotal} accessible>
+                    <Txt variant="heading" tabular>{formatMinutes(month.seconds)}</Txt>
+                    <Txt variant="small" tone="muted" tabular>{`${day.month}월 · ${month.count}회`}</Txt>
+                  </View>
+                ) : weekly.totalCount > 0 ? (
                   <View style={styles.chartSection}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 7일</Txt>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: space.sm }}>
                       <Txt variant="smallStrong" tone={inspectedBar ? 'accent' : 'muted'} tabular numberOfLines={1}>
                         {inspectedBar
                           ? (() => {
@@ -1367,7 +1406,11 @@ export default function Focus() {
                   </View>
                 ) : null}
 
-                {weekly.totalCount > 0 && allRecent.length > 0 ? <Divider /> : null}
+                <FocusBreakdown
+                  key={historyRange} sessions={sessions ?? []} dayStartHour={personalPrefs.dayStartHour} nameFor={nameFor}
+                  first={inspectedDay ?? (month ? monthFirst : weekFirst)} last={inspectedDay ?? day} />
+
+                {allRecent.length > 0 ? <Divider /> : null}
 
                 {allRecent.length > 0 ? (
                   <View style={styles.recentSection}>
@@ -1455,8 +1498,8 @@ export default function Focus() {
                             accessibilityRole={selectingRecords ? 'checkbox' : 'button'}
                             accessibilityState={selectingRecords ? { checked: isSelected } : undefined}
                             accessibilityLabel={selectingRecords
-                              ? (isMeditation(session.id) ? '명상' : nameOf(session) ?? '자유 집중')
-                              : (isMeditation(session.id) ? '명상' : nameOf(session) ?? '자유 집중') + ' 기록 보기'}
+                              ? nameFor(session)
+                              : nameFor(session) + ' 기록 보기'}
                             onPress={() => {
                               if (selectingRecords) {
                                 toggleRecordSelect(session.id);
@@ -1478,7 +1521,7 @@ export default function Focus() {
                                 color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
                             )}
                             <View style={{ flex: 1 }}>
-                              <Txt numberOfLines={1}>{isMeditation(session.id) ? '명상' : nameOf(session) ?? '자유 집중'}</Txt>
+                              <Txt numberOfLines={1}>{nameFor(session)}</Txt>
                               <Txt variant="small" tone="muted" tabular>{rangeText}</Txt>
                             </View>
                             <Txt variant="smallStrong" tone={session.status === 'completed' ? 'default' : 'faint'} tabular>
@@ -1710,7 +1753,7 @@ export default function Focus() {
           return (
             <View style={{ gap: space.sm }}>
               <View style={styles.recordHead}>
-                <Txt variant="bodyStrong" style={{ flex: 1 }}>{isMeditation(pickedRecord.id) ? '명상' : nameOf(pickedRecord) ?? '자유 집중'}</Txt>
+                <Txt variant="bodyStrong" style={{ flex: 1 }}>{nameFor(pickedRecord)}</Txt>
                 <View style={[styles.statusBadge, { backgroundColor: completed ? colors.accentSoft : colors.surfaceMuted }]}>
                   <Icon name={completed ? 'check-circle' : 'x-circle'} size={13} color={completed ? colors.accentText : colors.textMuted} />
                   <Txt variant="caption" tone={completed ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
@@ -1796,6 +1839,9 @@ const styles = StyleSheet.create({
     paddingBottom: space.xs,
     gap: space.md,
   },
+  monthTotal: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: space.sm },
+  // Centred while it fits, and no wider than the screen, so its first chip is never cut off.
+  chipRail: { maxWidth: '100%' },
   chartSection: { gap: space.md },
   chartWrap: { position: 'relative' },
   goalHairline: {

@@ -15,6 +15,7 @@ import {
 import {
   bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskIndex,
 } from '@/data/tasks';
+import { SearchScreens, useSearchScreens } from '@/features/ai/SearchScreens';
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
 import { RecordsLink } from '@/features/records/RecordsLink';
@@ -375,6 +376,7 @@ export default function Search() {
     return dateLabel || cue?.text || undefined;
   }, [zone, prefs.dayStartHour, nowDate, query, searchCtx]);
 
+  const screens = useSearchScreens(query, results.length > 0 || completedEntries.length > 0);
   const doneSelecting = doneSelectedKeys !== null && completedEntries.length > 0;
   const doneSelectedEntries = useMemo(
     () => (doneSelecting ? completedEntries.filter((entry) => doneSelectedKeys.has(entry.key)) : []),
@@ -703,6 +705,7 @@ export default function Search() {
         <ScrollView
           ref={scrollRef} onScrollBeginDrag={closeActiveSwipe} keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
+          {openSelection.selecting || doneSelecting ? null : <SearchScreens screens={screens} onOpen={() => recordRecent(query)} />}
           {!active ? (
             <View style={styles.cards}>
               {recent.length > 0 ? (
