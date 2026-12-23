@@ -146,7 +146,7 @@ export function parsePlanningOperation(kind: PlanningCommandKind, id: string, ge
     const text = only('diary_mode') && get('diary_mode') === 'clear' ? '' : only('diary_content') ? get('diary_content') : undefined;
     if (!day || id > today || !validFeedbackText(text) || text === day.text) return null;
     return { kind, owner: day.owner, date: id, text, expected: day.text, title: feedbackCopy.aiTitle(id, text, day.text),
-      detail: feedbackCopy.aiDetail(text) };
+      detail: feedbackCopy.aiDetail(text, day.text) };
   }
   if (kind === 'save_planning_draft') {
     const d = p.draft;

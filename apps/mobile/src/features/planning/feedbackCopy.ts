@@ -10,4 +10,6 @@ export const discard = '지우기';
 export const aiLabel = '스케줄 피드백';
 export const aiTitle = (date: string, text: string, before: string) =>
   date + (!text ? ' 기록 지우기' : before.trim() ? ' 기록 바꾸기' : ' 기록');
-export const aiDetail = (text: string) => text || '지금 글은 ‘다른 기록’에 남아요.';
+// Before the new text, so it can't be read as part of what will be written.
+export const aiDetail = (text: string, before: string) => !text ? '지워도 원래 글은 ‘다른 기록’에 남아요.'
+  : before.trim() ? '원래 글은 ‘다른 기록’에 남아요.\n\n' + text : text;

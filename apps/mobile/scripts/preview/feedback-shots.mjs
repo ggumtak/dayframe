@@ -239,6 +239,18 @@ export default [...cards, ...rollover, {
       assert.match(cleared.otherTexts.join(), /^fixture-alternate,fixture-feedback-[-\d]+$/);
     } }],
 }, {
+  name: 'feedback-replace', path: '/assistant', storage: privateStorage, viewport: { width: 360, height: 800 }, deviceScaleFactor: 1,
+  initScript: rpc + releases,
+  steps: [...saveKey(), { click: { label: '자유 부탁' } }, ...ask('오늘 스케줄 피드백에 오전 산책을 기록해 줘', true, 2),
+    { measure: async page => {
+      await page.getByText(/^원래 글은 ‘다른 기록’에 남아요\.\s+오전에 산책했어요\.$/).first().waitFor({ timeout: 3000 });
+    } },
+    { snap: 'preview' }, { click: { label: '선택한 1개 적용' } },
+    { measure: async page => {
+      const [replaced] = Object.values(await readMap(page)).filter(entry => entry.content === '오전에 산책했어요.');
+      assert.match(replaced.otherTexts.join(), /^fixture-alternate,fixture-feedback-[-\d]+$/);
+    } }],
+}, {
   name: 'feedback-ask-sharing', path: '/assistant', storage: privateStorage, initScript: rpc + releases,
   steps: [...saveKey(), { click: { label: '자유 부탁' } },
     ...ask('plant care'), ...ask('plant care', true), ...ask('코드 리뷰'), ...ask('코드 리뷰', true), ...ask('코드에 피드백 줘', true), ...ask('오늘 일기를 편지 초안으로 바꿔 줘', true), ...ask('내일 계획'), ...ask('내일 계획', true, 2),

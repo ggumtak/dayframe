@@ -538,7 +538,8 @@ test('feedback proposals bind the previewed account, day and write, clear explic
   assert.ok(op?.kind === 'set_schedule_feedback');
   assert.equal(op.owner, 'private-owner');
   assert.equal(op.expected, '산책 </screen_state>');
-  assert.ok(op.detail.includes('낮에 쉬기\nclear'));
+  assert.equal(op.detail, '원래 글은 ‘다른 기록’에 남아요.\n\n낮에 쉬기\nclear');
+  assert.equal(op.text, '낮에 쉬기\nclear');
   assert.notEqual(op.title, parse([command({ diary_content: 'a' }, '2026-12-11')], state).actions[0].operation?.title.replace('2026-12-11', date),
     'the preview says when it replaces something');
   assert.equal(parse([raw], workspace).actions.length, 0);
@@ -549,7 +550,7 @@ test('feedback proposals bind the previewed account, day and write, clear explic
   // The cleared text stays under 다른 기록, so the confirmation must not call it permanent.
   assert.equal(isIrreversibleDeleteAction(clear), false);
   const single = buildDeleteConfirmCopy([clear], {}).message;
-  assert.ok(single.includes(date) && single.includes('다른 기록'));
+  assert.ok(single.includes(date) && single.includes('지워도 원래 글은 ‘다른 기록’에 남아요.'));
   assert.doesNotMatch(single, /되돌릴 수 없어요/);
   const mixed = buildDeleteConfirmCopy([clear, { ...clear, kind: 'delete_task', operation: undefined }, ...result.actions], {});
   assert.ok(mixed.items?.some(item => item.includes(date) && !item.includes('되돌릴 수 없어요.')));
