@@ -679,6 +679,20 @@ test("meditation settlement only ever adds one, and every other row and column s
   assert.deepEqual(await everything(), before);
   await db.exec(sql);
   assert.deepEqual(await everything(), before);
+
+  // A repeated run keeps recorded outcomes, so a replay still cannot credit twice, and it never waits long for a lock.
+  assert.match(sql, /set local lock_timeout = '5s';\s+set local statement_timeout = '60s';/);
+  const repeat = await make(alice), once = await sit(repeat);
+  assert.equal(await settle(alice, once, repeat), "applied");
+  const credited = await everything();
+  await db.exec("begin;" + sql + "commit;");
+  assert.deepEqual(await everything(), credited);
+  assert.equal(await count(`meditation_habit_outcomes where session_id='${once}'`), 1);
+  assert.equal(await settle(alice, once, repeat, { observed: 1 }), "applied");
+  assert.deepEqual(await everything(), credited);
+  await db.exec("reset role");
+  assert.deepEqual((await db.query(`select has_table_privilege('authenticated','meditation_habit_outcomes','insert') as w,
+    has_function_privilege('anon',oid,'execute') as f from pg_proc where proname='settle_meditation_habit'`)).rows, [{ w: false, f: false }]);
 });
 
 test("step log insert preserves other writers and xmin blocks undo even after same-value manual upsert", async () => {

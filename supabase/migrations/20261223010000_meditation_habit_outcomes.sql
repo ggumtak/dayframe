@@ -1,5 +1,9 @@
+-- Additive and safe to run again. The foreign key briefly locks public.users: give up rather than block the app.
+set local lock_timeout = '5s';
+set local statement_timeout = '60s';
+
 -- Keep outcomes even if the user deletes a log or a focus row. Only account deletion cascades.
-create table public.meditation_habit_outcomes (
+create table if not exists public.meditation_habit_outcomes (
   user_id uuid not null references public.users(id) on delete cascade,
   session_id uuid not null,
   habit_id uuid not null,
@@ -12,10 +16,10 @@ create table public.meditation_habit_outcomes (
 );
 alter table public.meditation_habit_outcomes enable row level security;
 revoke all on public.meditation_habit_outcomes from public, anon, authenticated;
-create index meditation_habit_day on public.meditation_habit_outcomes (user_id, habit_id, log_date)
+create index if not exists meditation_habit_day on public.meditation_habit_outcomes (user_id, habit_id, log_date)
   where result = 'applied';
 
-create function public.settle_meditation_habit(
+create or replace function public.settle_meditation_habit(
   p_session uuid, p_habit uuid, p_date date, p_hour integer, p_zone text,
   p_observed integer, p_created timestamptz, p_eligible boolean
 ) returns text language plpgsql security definer set search_path = '' as $$
