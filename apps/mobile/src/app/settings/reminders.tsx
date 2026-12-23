@@ -16,8 +16,8 @@ import { setReminderSettings, useReminderSettings } from '@/features/reminders/s
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, LinkRow, ResetDefaults, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import type { Habit } from '@/lib/shared';
-import { endUndo } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 /** A habit's alert when it is switched on here without a time yet. */
@@ -158,7 +158,7 @@ export default function ReminderSettings() {
         isDefault={isDefaultTaskReminders}
         onReset={() => {
           setReminderSettings(defaultReminderSettings);
-          endUndo();
+          sayDone('할 일 알림 설정을 기본값으로 되돌렸습니다.');
         }}
       />
     </SettingsPage>

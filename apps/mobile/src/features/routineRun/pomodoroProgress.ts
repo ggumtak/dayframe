@@ -10,6 +10,7 @@ import {
   recordHabitSet,
   resetGroupProgressInState,
   resetHabitProgressInState,
+  restoreGroupProgressInState,
 } from './pomodoroProgressModel';
 
 export {
@@ -99,8 +100,15 @@ export function recordHabitSetDone(params: {
   return updated;
 }
 
-export function clearGroupProgress(date: string, groupId: string, linkedHabitIds?: readonly string[]): void {
+/** Returns the progress as it was, for `restoreGroupProgress`. */
+export function clearGroupProgress(date: string, groupId: string, linkedHabitIds?: readonly string[]): DailyPomodoroProgress {
+  const before = pomodoroProgressStore.get();
   pomodoroProgressStore.set((prev) => resetGroupProgressInState(prev, date, groupId, linkedHabitIds));
+  return before;
+}
+
+export function restoreGroupProgress(before: DailyPomodoroProgress, groupId: string, linkedHabitIds: readonly string[]): void {
+  pomodoroProgressStore.set((prev) => restoreGroupProgressInState(prev, before, groupId, linkedHabitIds));
 }
 
 export function clearHabitProgress(date: string, habitId: string): void {

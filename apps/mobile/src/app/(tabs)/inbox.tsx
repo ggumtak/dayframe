@@ -1,5 +1,6 @@
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
+import { onlineManager } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -57,11 +58,12 @@ import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayS
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { usePersistentState } from '@/lib/persist';
+import { say, sayDone } from '@/lib/say';
 import { applyQuickFilters, searchTasks } from '@/lib/search';
 import type { Project, Section, Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 type Scope = 'all' | 'inbox' | string;
@@ -536,11 +538,13 @@ export default function Inbox() {
         setProjectMeta(created.id, { color: chosenColor, icon: chosenIcon });
         selectScope(created.id);
       });
-      showToast(`#${trimmed} 목록을 만들었습니다.`);
+      // Online the new list opens. Offline nothing appears before it is sent.
+      if (onlineManager.isOnline()) sayDone(`#${trimmed} 목록을 만들었습니다.`);
+      else showToast(`인터넷에 연결되면 #${trimmed} 목록이 표시됩니다.`, { why: 'unseen' });
     } else {
       projectActions.rename(editor.id, trimmed);
       patchProjectMeta(editor.id, { color: chosenColor, icon: chosenIcon });
-      endUndo();
+      sayDone(`#${trimmed} 목록을 수정했습니다.`);
     }
     setEditor(null);
   };
@@ -553,7 +557,7 @@ export default function Inbox() {
     selectScope('inbox');
     projectActions.remove(removedId);
     deleteProjectMeta(removedId);
-    endUndo();
+    sayDone(`#${removedName} 목록을 삭제했습니다.`);
   };
 
   const openEditSavedFilter = (target: SavedFilter) => {
@@ -571,7 +575,7 @@ export default function Inbox() {
     haptic.success();
     renameFilter(editingFilter.id, trimmed, filterEditIcon);
     setEditingFilter(null);
-    endUndo();
+    sayDone(`‘${trimmed}’ 필터를 수정했습니다.`);
   };
 
   // The drawer opens a list, a saved filter, 미분류 or 전체 here (`scope`), or 새 목록 (`create`); `at` differs on every tap,
@@ -681,10 +685,10 @@ export default function Inbox() {
     if (sectionEditor.mode === 'create') {
       const nextPos = projectSections.reduce((max, s) => Math.max(max, s.position), 0) + 1024;
       sectionActions.create(selected.id, trimmed, nextPos);
-      showToast(`‘${trimmed}’ 섹션을 만들었습니다.`, { why: 'unseen' });
+      showToast(onlineManager.isOnline() ? `‘${trimmed}’ 섹션을 만들었습니다.` : `인터넷에 연결되면 ‘${trimmed}’ 섹션이 표시됩니다.`, { why: 'unseen' });
     } else {
       sectionActions.rename(sectionEditor.section.id, trimmed);
-      endUndo();
+      sayDone(`섹션 이름을 ‘${trimmed}’${josa(trimmed, '으로/로')} 바꿨습니다.`);
     }
     setSectionEditor(null);
   };
@@ -788,7 +792,7 @@ export default function Inbox() {
     if (nextQueue.length === 0) {
       setTriageQueue(null);
       setTriageStartCount(0);
-      // Defer if the final item raised an Undo toast (complete/delete), so the safety net is never clobbered (UX law 5).
+      say('미분류 정리를 마쳤습니다.');
     } else {
       setTriageQueue(nextQueue);
     }
@@ -898,6 +902,7 @@ export default function Inbox() {
     if (matchesCombo(event, 'r')) {
       if (!event.repeat) {
         void refresh();
+        say('새로고침 중입니다.');
       }
       return true;
     }
@@ -1092,7 +1097,7 @@ export default function Inbox() {
       ) : null}
 
       {!selecting && !activeSavedFilter ? (
-        <PasteBanner accept="tasks" locationLabel={pasteLoc} onPaste={handlePaste} />
+        <PasteBanner accept="tasks" inView locationLabel={pasteLoc} onPaste={handlePaste} />
       ) : null}
 
       {isLoading ? <Loading /> : (
@@ -1680,6 +1685,7 @@ export default function Inbox() {
                 setSavedViewMenu(false);
                 haptic.tap();
                 toggleSavedFilterPin(target.id);
+                say(willPin ? `‘${target.name}’ 필터를 목록에 고정했습니다.` : `‘${target.name}’ 고정을 해제했습니다.`);
               }} />
             <Row
               icon="trash-2" label="필터 삭제" tone="danger"
@@ -1780,7 +1786,7 @@ export default function Inbox() {
           if (!confirmSectionDelete) return;
           haptic.warning();
           sectionActions.remove(confirmSectionDelete.id);
-          endUndo();
+          sayDone(`‘${confirmSectionDelete.name}’ 섹션을 삭제했습니다.`);
         }}
         onClose={() => setConfirmSectionDelete(null)} />
       <ConfirmSheet
@@ -1792,7 +1798,7 @@ export default function Inbox() {
           haptic.warning();
           if (activeSavedFilter?.id === confirmFilterDelete.id) selectScope('inbox');
           deleteSavedFilter(confirmFilterDelete.id);
-          endUndo();
+          sayDone(`‘${confirmFilterDelete.name}’ 필터를 삭제했습니다.`);
         }}
         onClose={() => setConfirmFilterDelete(null)} />
       {managingTags ? <TagManageSheet visible onClose={() => setManagingTags(false)} /> : null}

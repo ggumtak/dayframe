@@ -93,6 +93,7 @@ import { PANE_FRAME_MAX } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
 import { usePersistentState } from '@/lib/persist';
 import { repeatsOn } from '@/lib/occurrences';
+import { say } from '@/lib/say';
 import { type Habit, nextOccurrence, type Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -693,6 +694,7 @@ export default function Today() {
     if (matchesCombo(event, 'r')) {
       if (!event.repeat) {
         void refresh();
+        say('새로고침 중입니다.');
       }
       return true;
     }

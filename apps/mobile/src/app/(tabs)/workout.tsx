@@ -23,6 +23,7 @@ import {
   saveEntry, tipsOf, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { useTabScrollTop } from '@/lib/tabScroll';
+import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { useTheme } from '@/theme';
 
@@ -54,7 +55,8 @@ const RestoreRotation = memo(function RestoreRotation({ owner, book }: { owner: 
       const revision = await accountRpc(owner, 'dayframe_save_workout_routines', { expected: row.revision, page });
       if (revision !== row.revision + 1) throw new Error('Changed');
       const pulled = await refreshAccount(owner).then(() => true, () => false);
-      showToast(pulled ? '운동 루틴을 되돌렸어요.' : '복원했어요. 동기화를 기다리고 있어요.');
+      if (pulled) sayDone('운동 루틴을 되돌렸어요.');
+      else showToast('복원했어요. 동기화를 기다리고 있어요.', { why: 'background' });
     } catch { showToast('동기화 후 루틴을 확인해 주세요.', { tone: 'error' }); }
     finally { setBusy(false); }
   }

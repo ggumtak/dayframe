@@ -59,8 +59,9 @@ import { showCopied } from '@/lib/copiedToast';
 import { describeRecurrence, deviceTimeZone, dueBucket, dueDate, formatDue, formatDurationMinutes, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
+import { sayDone } from '@/lib/say';
 import { analyzeTask, type Priority, type RecurrenceMode, type Section, type Task, type TaskPatch } from '@/lib/shared';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 function extractUrls(raw: string): string[] {
@@ -563,7 +564,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       haptic.success();
       setSubtaskText('');
       setSubtaskParse(false);
-      if (lines.length > 1) endUndo();
+      if (lines.length > 1) sayDone(`하위 작업 ${lines.length}개를 추가했습니다.`);
       subtaskInput.current?.focus();
       return;
     }
@@ -583,7 +584,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         haptic.success();
         setSubtaskText('');
         setSubtaskParse(false);
-        endUndo();
+        sayDone(`하위 작업 ${lines.length}개를 추가했습니다.`);
         subtaskInput.current?.focus();
         return;
       }
@@ -774,7 +775,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     setSheet(null);
     void Clipboard.setStringAsync(latest.title)
       .then(() => showCopied('제목을 복사했습니다.'))
-      .catch(() => {});
+      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
   };
 
   const copyMarkdown = () => {
@@ -783,7 +784,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     const md = toMarkdownChecklist(latest, subtasks, completedSubtasks);
     void Clipboard.setStringAsync(md)
       .then(() => showCopied('체크리스트를 복사했습니다.'))
-      .catch(() => {});
+      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
   };
 
   const openFocus = (autostart = true) => {

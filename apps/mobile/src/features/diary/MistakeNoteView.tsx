@@ -35,8 +35,9 @@ import { addInsight, removeInsight } from '@/features/insights/store';
 import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import type { Task } from '@/lib/shared';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import {
@@ -705,7 +706,7 @@ export function MistakeNoteView({
     const targetWeek = confirmDelete.weekSaturday;
     removeMistake(confirmDelete.id);
     setConfirmDelete(null);
-    endUndo();
+    sayDone('실수 기록을 삭제했습니다.');
     const remaining = mistakesForWeek(getMistakeStore(), targetWeek);
     // Deleting a mistake must never re-trigger AI organization/splitting; only cancel if the week became empty.
     if (remaining.length === 0) {
@@ -1306,7 +1307,7 @@ export function MistakeNoteView({
                   <Row icon="link" label="할 일 연결 해제" onPress={() => {
                     saveMistakeTask(menuEntry.id, undefined, menuEntry.taskId);
                     setMenuEntry(null);
-                    endUndo();
+                    sayDone('연결을 해제했어요. 할 일은 그대로 남아요.');
                   }} />
                 ) : null}
                 <Row

@@ -1274,7 +1274,7 @@ export function BatchBar({
     haptic.tap();
     void Clipboard.setStringAsync(payload)
       .then(() => showCopied('체크리스트를 복사했습니다.'))
-      .catch(() => {});
+      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
     onCancel();
   };
 

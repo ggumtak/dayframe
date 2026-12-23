@@ -29,8 +29,9 @@ import { dueDate, dueMinutes, formatDurationMinutes, formatTime, logicalToday, T
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { repeatsOn } from '@/lib/occurrences';
+import { sayDone } from '@/lib/say';
 import { type FocusSession, nextOccurrence, type Task } from '@/lib/shared';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
@@ -1524,7 +1525,7 @@ export function Timeline({
         onConfirm={() => {
           if (!confirmFocusDelete) return;
           deleteFocus.mutate(confirmFocusDelete.id);
-          endUndo();
+          sayDone('집중 기록을 삭제했습니다.');
         }}
         onClose={() => setConfirmFocusDelete(null)} />
     </View>

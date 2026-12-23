@@ -29,8 +29,9 @@ import { deviceTimeZone, formatMinutes, logicalDayStart, logicalToday, type Plai
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
+import { say } from '@/lib/say';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { showToast, toastOverSheet } from '@/lib/toast';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
@@ -111,6 +112,11 @@ function parseTargetOverride(raw: unknown): TargetOverride | undefined {
     }
   }
   return undefined;
+}
+
+/** The popup at the top says that a break ended. Only a sheet in front of it leaves that to a toast. */
+function tellBreakEnd(message: string): void {
+  if (toastOverSheet()) showToast(message, { why: 'background' });
 }
 
 const metaStore = createLocalStore<FocusMetaStoreState>({
@@ -1240,13 +1246,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           const message = finishedFiniteTarget && effectiveTarget?.kind !== 'task'
             ? `목표 뽀모도로 세트를 모두 마쳤습니다.${setDetail}`
             : restOutcome === 'resting'
-              ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail} 휴식을 시작합니다.`
+              // The popup at the top says that the break began, unless a sheet covers it.
+              ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail}${toastOverSheet() ? ' 휴식을 시작합니다.' : ''}`
               : restOutcome === 'restarted'
                 ? `${formatMinutes(planned)} 집중과 휴식을 마쳐 다음 집중을 시작했습니다.`
                 : restOutcome === 'skipped'
                   ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail}`
                   : `${formatMinutes(planned)} 타이머가 끝났습니다.`;
-          showToast(message, state.finishToastOptions(effectiveSession));
+          showToast(message, { ...state.finishToastOptions(effectiveSession), why: 'background' });
           return;
         }
 
@@ -1265,7 +1272,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               setTargetState(null);
             }
             showBreakPopup({ event: 'end', long: wasLong });
-            showToast(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
+            tellBreakEnd(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
             return;
           }
           if (finishedRest?.autoNextFocus !== false) {
@@ -1288,19 +1295,19 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             if (!started) {
               showBreakPopup({ event: 'end', long: wasLong });
               if (nextTarget?.kind === 'task' && liveKinds().checks.has(nextTarget.id)) {
-                showToast(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
+                tellBreakEnd(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
               }
               return;
             }
             showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작합니다' });
-            showToast(
+            tellBreakEnd(
               wasLong
                 ? '긴 휴식이 끝나 다음 집중을 자동으로 시작했습니다.'
                 : '휴식이 끝나 다음 집중을 자동으로 시작했습니다.',
             );
           } else {
             showBreakPopup({ event: 'end', long: wasLong, detail: '준비되면 다음 집중을 시작해 보세요' });
-            showToast(wasLong ? '긴 휴식이 끝났습니다. 준비되면 새 사이클을 시작해 보세요.' : '휴식이 끝났습니다. 다음 집중을 시작해 보세요.');
+            tellBreakEnd(wasLong ? '긴 휴식이 끝났습니다. 준비되면 새 사이클을 시작해 보세요.' : '휴식이 끝났습니다. 다음 집중을 시작해 보세요.');
           }
           return;
         }
@@ -1430,6 +1437,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const nextRemaining = Math.max(0, nextPlanned - currentElapsed);
       scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     }
+    say('집중 시간을 5분 연장했습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
 
   const shortenFiveMin = useCallback(() => {
@@ -1447,6 +1455,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const nextRemaining = Math.max(0, nextPlanned - currentElapsed);
       scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     }
+    say('집중 시간을 5분 줄였습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
 
   const extendBreak = useCallback((minutes: number) => {
@@ -1461,6 +1470,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     restStore.set((prev) => (prev ? { ...prev, endsAt: nextEndsAt, seconds: nextSeconds } : prev));
     void scheduleRestAlert(nextEndsAt, rest.long, rest.autoNextFocus !== false);
     emitFocusClock(nowMs);
+    say(`휴식 시간을 ${minutes}분 연장했습니다.`);
   }, [running, rest]);
 
   const stop = useCallback((status: 'completed' | 'cancelled', options?: { skipRest?: boolean; taskCompletedAt?: number; silent?: boolean }) => {
@@ -1510,7 +1520,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)` : '';
       showToast(
         `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.${setDetail}`,
-        finishToastOptions(effectiveSession),
+        { ...finishToastOptions(effectiveSession), why: 'background' },
       );
       if (!isRunningStopwatch && !options?.skipRest && !finishedFiniteTarget) {
         beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget, nextRoundsMeta);

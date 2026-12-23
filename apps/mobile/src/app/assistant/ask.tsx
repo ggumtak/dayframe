@@ -264,6 +264,7 @@ import {
 import { COMPLETION_LABELS } from '@/features/settings/prefs';
 import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
+import { say, sayDone } from '@/lib/say';
 import {
   type Habit,
   type HabitLog,
@@ -278,7 +279,7 @@ import {
   type TaskPatch,
   type TaskTag,
 } from '@/lib/shared';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
@@ -2036,6 +2037,7 @@ export default function AskAssistant() {
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: writing.title + ' 저장 완료' });
+          say(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast('최신 운동 자료를 다시 확인해 주세요.', { tone: 'error' });
@@ -2052,7 +2054,8 @@ export default function AskAssistant() {
           const pulled = await saveMemo(account.id, memo);
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', text: memo.title + '를 저장했어요.' });
-          showToast(pulled ? '주간 메모를 저장했어요.' : '저장했어요. 동기화를 기다리고 있어요.');
+          if (pulled) sayDone('주간 메모를 저장했어요.');
+          else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast('동기화 후 주간 메모를 다시 확인해 주세요.', { tone: 'error' });
@@ -2073,7 +2076,8 @@ export default function AskAssistant() {
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied',
             text: '반영했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
-          showToast(pulled ? '하루 유형을 변경했어요.' : '저장했어요. 동기화를 기다리고 있어요.');
+          if (pulled) sayDone('하루 유형을 변경했어요.');
+          else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: ordered.length, showedToast: true };
         } catch {
           showToast('동기화 후 하루 유형과 연결을 다시 확인해 주세요.', { tone: 'error' });
@@ -3706,7 +3710,9 @@ export default function AskAssistant() {
         });
       } else {
         dismissSteps.forEach((step) => step());
-        showToast(toastMessage);
+        // The chat lists what was done. Not what was left out, nor once another screen covers it.
+        if (staleCount || navigate || diaryKept) showToast(toastMessage, { why: 'unseen' });
+        else sayDone(toastMessage);
       }
       return { appliedCount, showedToast: true };
     } finally {
@@ -4318,13 +4324,13 @@ export default function AskAssistant() {
   const handleClearCurrentRoom = () => {
     clearChatRoom(roomId);
     setVisibleCount(40);
-    endUndo();
+    sayDone('현재 대화를 초기화했습니다.');
   };
 
   const handleDeleteRoom = (target: ChatRoom) => {
     deleteChatRoom(target.id);
     setVisibleCount(40);
-    endUndo();
+    sayDone('대화방을 삭제했습니다.');
   };
 
   const copyMessage = useCallback(async (text: string) => {
@@ -4734,6 +4740,7 @@ export default function AskAssistant() {
                     selected={chatState.autoResetDays === option.days}
                     onPress={() => {
                       setAutoResetDays(option.days);
+                      say(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
                     }} />
                 ))}
               </View>

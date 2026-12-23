@@ -26,6 +26,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
+import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
@@ -420,6 +421,7 @@ function RoutineRunnerBody({
     setBetweenHabitRest(null);
     if (pending.wrapped) setCycleCount((prev) => prev + 1);
     selectStepAt(pending.nextIndex, { autoStart: true, fallbackMode: pending.fallbackMode });
+    say(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작합니다.`);
   };
 
   const findNextStep = (fromIndex: number, justCompletedId?: string, nextSkipped?: Set<string>): number => {
@@ -493,6 +495,7 @@ function RoutineRunnerBody({
       ...(timerMode.isLongRest !== undefined ? { isLongRest: false } : {}),
     });
     setElapsedMs(0);
+    say(`‘${upcoming.name}’ 과목으로 넘어갔어요.`);
   };
 
   const checkInCurrentIfNeeded = () => {
@@ -623,6 +626,7 @@ function RoutineRunnerBody({
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
+      say(result.toast);
       return;
     }
 
@@ -632,6 +636,7 @@ function RoutineRunnerBody({
       const total = phaseDurationSeconds(activeMode);
       if (total !== null) setElapsedMs(total * 1000);
       setFinished(true);
+      say('번갈아 뽀모도로를 모두 마쳤어요.');
       return;
     }
 
@@ -827,6 +832,7 @@ function RoutineRunnerBody({
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
+      say(result.toast);
     } else if (isStandaloneRotation) {
       setTimerRunning(false);
       setFinished(true);

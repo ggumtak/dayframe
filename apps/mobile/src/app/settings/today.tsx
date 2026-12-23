@@ -13,7 +13,7 @@ import { groupDefaults, groupIsDefault, type StartOfWeek, type TimeFormat } from
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, LinkRow, ResetDefaults, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { redrawWidgets } from '@/features/widget/render';
-import { endUndo } from '@/lib/toast';
+import { sayDone } from '@/lib/say';
 import { space } from '@/theme';
 
 const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
@@ -135,7 +135,7 @@ export default function TodaySettings() {
           setPersonalPrefs(groupDefaults('today'));
           dayTypes.set((previous) => ({ ...previous, week: {}, kinds: {} }));
           redrawSoon();
-          endUndo();
+          sayDone('할 일 · 시간 기준을 기본값으로 되돌렸습니다.');
         }} />
       <DayKindCalendarSheet visible={calendarOpen} onClose={() => setCalendarOpen(false)} />
       <DayKindManageSheet visible={manageOpen} onClose={() => setManageOpen(false)} />

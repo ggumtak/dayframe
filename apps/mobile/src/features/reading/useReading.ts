@@ -68,7 +68,7 @@ export async function persistReading(owner: string, day: string, writes: Reading
     ? accessReadingWithEbooks(owner, change, book => noteEbooks(book, notes, newStamp(day).op)) : accessReading(owner, change));
   const event = before && finishEvent(before, after, day, writes);
   if (event && readingSnapshot(owner)) {
-    showToast(event.reached ? c.monthToast(event.title, event.count) : c.finishToast(event.title), { cheer: true });
+    showToast(event.reached ? c.monthToast(event.title, event.count) : c.finishToast(event.title), { cheer: true, why: 'unseen' });
   }
   return !!event;
 }

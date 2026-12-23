@@ -32,8 +32,9 @@ import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { usePersistentState } from '@/lib/persist';
+import { sayDone } from '@/lib/say';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
 export default function DiaryTab() {
@@ -260,7 +261,7 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.discard(deleteTargetDateIso);
     removeDiaryEntry(deleteTargetDateIso);
     setDeleteTargetDateIso(null);
-    endUndo();
+    sayDone('일기를 삭제했습니다.');
   }, [deleteTargetDateIso]);
 
   useKeyHandler(

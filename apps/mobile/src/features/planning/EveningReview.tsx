@@ -9,8 +9,9 @@ import { accessPlanningDrafts, changePlanningDraftConflict } from '@/features/sy
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, dueMinutes, formatTime, logicalDayStart, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
+import { say, sayDone } from '@/lib/say';
 import { nextOccurrence, type Task } from '@/lib/shared';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
 import * as copy from './copy';
@@ -138,7 +139,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
     setBusy('skip');
     try {
       if (await finishRole(source, 'evening', 'skipped', evening.id) === 'ok') {
-        endUndo();
+        sayDone(copy.eveningSkipped);
         safeBack();
       }
     } finally {
@@ -168,6 +169,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
       setStart(kept);
       setKind(kept?.dayKind ?? null);
       setPicks(kept?.mitIds ?? []);
+      say(copy.draftRestored);
     } catch (e) {
       showToast(e instanceof DraftChanged ? copy.eveningChanged : copy.eveningSaveFailed, { tone: 'error' });
     } finally {

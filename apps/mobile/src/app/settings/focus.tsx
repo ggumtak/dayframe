@@ -13,7 +13,8 @@ import { FOCUS_GOAL_OPTIONS, FOCUS_SOUND_OPTIONS } from '@/features/settings/lab
 import { groupDefaults, groupIsDefault } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, InfoRow, LinkRow, ResetDefaults, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
-import { endUndo, showToast } from '@/lib/toast';
+import { sayDone } from '@/lib/say';
+import { showToast } from '@/lib/toast';
 import { space } from '@/theme';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
@@ -144,7 +145,7 @@ export default function FocusSettings() {
         onReset={() => {
           setFocusPrefs(Object.fromEntries(TIMER_LENGTHS.map((key) => [key, defaultFocusPrefs[key]])));
           setPersonalPrefs(groupDefaults('focus'));
-          endUndo();
+          sayDone('집중 설정을 기본값으로 되돌렸습니다.');
         }} />
 
       <BreakIdeasSheet visible={editingIdeas} onClose={() => setEditingIdeas(false)} />

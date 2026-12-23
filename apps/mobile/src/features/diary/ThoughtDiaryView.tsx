@@ -20,6 +20,7 @@ import {
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
+import { claimedAccountId } from '@/data/client';
 import { runAi } from '@/features/ai/client';
 import { ErrorDetail } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
@@ -67,7 +68,7 @@ import {
   searchDiaryEntries,
 } from './model';
 import { useWritingInput } from './useWritingInput';
-import { clearDiaryOtherTexts, getDiaryMap, moveOtherTextIntoDiary, saveDiaryContent, useDiaryMap } from './store';
+import { dismissOtherTexts, getDiaryMap, moveOtherTextIntoDiary, saveDiaryContent, useDiaryMap } from './store';
 
 const needsWebHeightFallback = Platform.OS === 'web' && typeof document !== 'undefined'
   && !globalThis.CSS?.supports('field-sizing', 'content');
@@ -235,6 +236,11 @@ function DiaryVersionsSection({
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const [versionsOpen, openVersions] = useState(false);
+  const dismiss = (message: string, text?: string) => {
+    const owner = claimedAccountId();
+    const undo = dismissOtherTexts(dateIso, text);
+    if (undo) showToast(message, { actionLabel: '실행 취소', onAction: () => { if (claimedAccountId() === owner) undo(); } });
+  };
 
   return (
     <>
@@ -277,9 +283,8 @@ function DiaryVersionsSection({
                         tone="danger"
                         onPress={() => {
                           const lastOne = otherTexts.length <= 1;
-                          clearDiaryOtherTexts(dateIso, i);
+                          dismiss('다른 기록을 지웠습니다.', text);
                           if (lastOne) openVersions(false);
-                          showToast('다른 기록을 지웠습니다.');
                         }}
                       />
                     </View>
@@ -293,9 +298,8 @@ function DiaryVersionsSection({
                   label="모두 지우기"
                   kind="ghost"
                   onPress={() => {
-                    clearDiaryOtherTexts(dateIso);
+                    dismiss('다른 기록을 모두 지웠습니다.');
                     openVersions(false);
-                    showToast('다른 기록을 모두 지웠습니다.');
                   }}
                 />
               </View>

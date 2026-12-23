@@ -237,7 +237,7 @@ export function useRoutineReconcile(): void {
           const uniqueNames = [...new Set(names)];
           // A timer finishing in the background must leave a recent manual check's Undo available.
           showToast(uniqueNames.length === 1 ? `‘${uniqueNames[0]}’ 루틴을 기록했어요.` : `루틴 ${uniqueNames.length}개를 기록했어요.`,
-            { deferIfAction: true });
+            { why: 'background' });
         }
       } finally {
         busy = false;

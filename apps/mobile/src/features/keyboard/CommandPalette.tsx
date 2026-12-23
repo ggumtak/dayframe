@@ -37,6 +37,7 @@ import { priorityMark } from '@/features/tasks/priority';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { formatDue, isPastDue } from '@/lib/dates';
 import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
+import { say } from '@/lib/say';
 import { matchScore, searchTasks } from '@/lib/search';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -277,6 +278,7 @@ function CommandPaletteOverlay() {
         run: () => {
           const next = isDark ? 'light' : 'dark';
           setMode(next);
+          say(next === 'dark' ? '다크 모드로 전환했습니다.' : '라이트 모드로 전환했습니다.');
         },
       },
       {

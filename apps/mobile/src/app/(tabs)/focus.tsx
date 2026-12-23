@@ -47,9 +47,10 @@ import {
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
+import { sayDone } from '@/lib/say';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 const SIZE = 248;
@@ -606,7 +607,7 @@ export default function Focus() {
   // A focus record is deleted on the server for good, so it is confirmed first rather than offered an undo.
   const deleteRecord = (record: FocusSession) => {
     deleteFocus.mutate(record.id);
-    endUndo();
+    sayDone('집중 기록을 삭제했습니다.');
   };
 
   const linkedTaskId = activeTarget?.kind === 'task' ? activeTarget.id : null;
@@ -702,7 +703,7 @@ export default function Focus() {
       deleteFocus.mutate(record.id);
     }
     setSelectedRecordIds(null);
-    endUndo();
+    sayDone(targets.length === 1 ? '집중 기록을 삭제했습니다.' : `집중 기록 ${targets.length}개를 삭제했습니다.`);
   };
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
   const canConfigure = !running && !onBreak && prefs.mode !== 'stopwatch';

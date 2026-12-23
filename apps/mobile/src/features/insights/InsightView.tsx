@@ -11,6 +11,7 @@ import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { showCopied } from '@/lib/copiedToast';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 
@@ -276,7 +277,10 @@ export function InsightView({
     keepDraft();
     composer.replaceText('');
     setCanSave(false);
-    showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
+    const message = `${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`;
+    // A search or the other kind's filter leaves the new note out of the list below.
+    if ((filter && filter !== kind) || !searchInsights([item], query).length) showToast(message, { why: 'unseen' });
+    else sayDone(message);
   };
   // Nothing to save yet: the key puts the cursor where the text goes.
   useAddShortcut(canSave ? save : () => composerInput.current?.focus(), { typing: composerInput });

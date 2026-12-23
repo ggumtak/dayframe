@@ -15,6 +15,7 @@ import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { recordStorage } from '@/features/sync/storage';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { registerAccountStoreReset } from '@/lib/localStore';
+import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
@@ -649,6 +650,7 @@ export function skipRunStep(run: RunState): void {
     if (remaining.length > 0 && guard?.routineStart) {
       activeSteps = remaining;
       guard.routineStart(JSON.stringify(remaining), allowedPackages());
+      say(`‘${run.name}’ 단계를 건너뛰었어요.`);
     } else {
       activeSteps = [];
       guard?.routineStop?.();

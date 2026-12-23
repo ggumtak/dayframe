@@ -47,12 +47,13 @@ import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import type { PomodoroSubject } from '@/features/routineRun/durations';
 import type { LongBreakRule } from '@/features/routineRun/plan';
 import {
-  clearGroupProgress, formatGroupItemBreakdown, formatGroupProgressSummary, getGroupProgress,
+  formatGroupItemBreakdown, formatGroupProgressSummary, getGroupProgress,
   useTodayPomodoroProgress,
 } from '@/features/routineRun/pomodoroProgress';
 import {
   type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel,
 } from '@/features/routineRun/rotations';
+import { resetGroupToday } from '@/features/routineRun/resetGroup';
 import { RotationSheet } from '@/features/routineRun/RotationSheet';
 import { routineRunsAvailable, startRotationRun } from '@/features/routineRun/run';
 import { HABITS_LABEL, SKIN_LABEL } from '@/features/skin/copy';
@@ -68,6 +69,7 @@ import { useHabitDates, useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
+import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
@@ -709,6 +711,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           void refresh();
+          say('새로고침 중입니다.');
         }
         return true;
       }
@@ -1248,9 +1251,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                           color={colors.textFaint}
                           onPress={() => {
                             haptic.tap();
-                            const linkedIds = group.items.flatMap((item) => (item.habitId ? [item.habitId] : []));
-                            clearGroupProgress(todayKey, group.id, linkedIds);
-                            showToast(`‘${group.name}’ 오늘 세트 기록을 초기화했어요.`);
+                            resetGroupToday(group, todayKey);
                           }}
                           style={styles.rotationEditBtn}
                         />
