@@ -3,7 +3,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import {
-  MAX_COMMITMENT_CHARS, MAX_DIARY_CHARS, MAX_FIX_PLAN_CHARS, MAX_MISTAKE_RAW_CHARS,
+  joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS,
   type DiaryEntry, type DiaryMap, type MistakeEntry, type MistakeStoreState, type SaturdayReviewMeta,
 } from '../../../../../packages/shared/diary.ts';
 import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts';
@@ -343,13 +343,6 @@ export function applyDiaryQuickInsert(
   return { text: nextText, cursor: before.length + fitted.length };
 }
 
-/** Adds text to the end of an entry. Null when all of it doesn't fit: a caller must then keep the text where it was. */
-export function joinDiaryText(current: string, addition: string): string | null {
-  const text = addition.trim();
-  const next = !text ? current : current.trim() ? `${current.trimEnd()}\n\n${text}` : text;
-  return next.length > MAX_DIARY_CHARS ? null : next;
-}
-
 /** Whether every 일기 쓰기 of one 에일리 batch fits its day, in the order they are written. */
 export function diaryWritesFit(
   map: DiaryMap,
@@ -573,73 +566,6 @@ export function priorWeekMistakeContext(
     }));
 }
 
-export function addMistakeEntry(
-  state: MistakeStoreState,
-  input: { id: string; date: string; rawText: string; nowIso: string },
-): MistakeStoreState {
-  const dateObj = parsePlainDate(input.date);
-  const trimmed = input.rawText.trim().slice(0, MAX_MISTAKE_RAW_CHARS);
-  if (!dateObj || !trimmed) return state;
-  const weekSaturday = weekSaturdayFor(dateObj).toString();
-  const entry: MistakeEntry = {
-    id: input.id,
-    date: dateObj.toString(),
-    weekSaturday,
-    rawText: trimmed,
-    aiStatus: 'pending',
-    aiSummary: null,
-    aiCategory: null,
-    aiOrder: null,
-    aiRepeated: false,
-    aiRepeatNote: null,
-    aiOrganizedAt: null,
-    fixPlan: '',
-    reviewed: false,
-    createdAt: input.nowIso,
-    updatedAt: input.nowIso,
-  };
-  return { ...state, entries: [...state.entries, entry] };
-}
-
-export function updateMistakeRawText(
-  state: MistakeStoreState,
-  id: string,
-  rawText: string,
-  nowIso: string,
-): MistakeStoreState {
-  const trimmed = rawText.trim().slice(0, MAX_MISTAKE_RAW_CHARS);
-  if (!trimmed) return state;
-  let changed = false;
-  const entries = state.entries.map((entry) => {
-    if (entry.id !== id || entry.rawText === trimmed) return entry;
-    changed = true;
-    return {
-      ...entry,
-      rawText: trimmed,
-      aiRawPart: undefined,
-      aiStatus: 'pending' as const,
-      updatedAt: nowIso,
-    };
-  });
-  return changed ? { ...state, entries } : state;
-}
-
-export function updateMistakeFixPlan(
-  state: MistakeStoreState,
-  id: string,
-  fixPlan: string,
-  nowIso: string,
-): MistakeStoreState {
-  const bounded = fixPlan.slice(0, MAX_FIX_PLAN_CHARS);
-  let changed = false;
-  const entries = state.entries.map((entry) => {
-    if (entry.id !== id || entry.fixPlan === bounded) return entry;
-    changed = true;
-    return { ...entry, fixPlan: bounded, updatedAt: nowIso };
-  });
-  return changed ? { ...state, entries } : state;
-}
-
 /** Re-read the stored entry on every press, even before the row has re-rendered. */
 export function mistakeTask(entry: MistakeEntry | undefined) {
   if (entry?.taskId) return { kind: 'open' as const, id: entry.taskId };
@@ -648,69 +574,6 @@ export function mistakeTask(entry: MistakeEntry | undefined) {
   // Fix plans may be 2,000 characters. Keep the full plan at its source and respect the task title limit.
   const title = plan.length <= 500 ? plan : plan.slice(0, 499).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…';
   return { kind: 'create' as const, title };
-}
-
-export function linkMistakeTask(
-  state: MistakeStoreState, id: string, taskId: string | undefined, expected: string | undefined, nowIso: string,
-): MistakeStoreState {
-  const target = state.entries.find(entry => entry.id === id);
-  if (!target || target.taskId !== expected) return state;
-  return { ...state, entries: state.entries.map(entry => entry !== target ? entry : { ...entry, taskId, updatedAt: nowIso }) };
-}
-
-export function toggleMistakeReviewed(state: MistakeStoreState, id: string, nowIso: string): MistakeStoreState {
-  let changed = false;
-  const entries = state.entries.map((entry) => {
-    if (entry.id !== id) return entry;
-    changed = true;
-    return { ...entry, reviewed: !entry.reviewed, updatedAt: nowIso };
-  });
-  return changed ? { ...state, entries } : state;
-}
-
-export function deleteMistakeEntry(state: MistakeStoreState, id: string): MistakeStoreState {
-  const target = state.entries.find((entry) => entry.id === id);
-  if (!target) return state;
-  const entries = state.entries.filter((entry) => entry.id !== id);
-  const stillHasWeekEntries = entries.some((entry) => entry.weekSaturday === target.weekSaturday);
-  const existingMeta = state.reviews[target.weekSaturday];
-  if (stillHasWeekEntries || !existingMeta?.weeklyInsight) {
-    return { ...state, entries };
-  }
-  return {
-    entries,
-    reviews: {
-      ...state.reviews,
-      [target.weekSaturday]: { ...existingMeta, weeklyInsight: null, organizedAt: null },
-    },
-  };
-}
-
-export function setWeeklyCommitment(
-  state: MistakeStoreState,
-  weekSaturday: string,
-  weeklyCommitment: string,
-  nowIso: string,
-): MistakeStoreState {
-  const sat = parsePlainDate(weekSaturday);
-  if (!sat) return state;
-  const key = weekSaturdayFor(sat).toString();
-  const bounded = weeklyCommitment.slice(0, MAX_COMMITMENT_CHARS);
-  const existing = state.reviews[key];
-  if (existing && existing.weeklyCommitment === bounded) return state;
-  return {
-    ...state,
-    reviews: {
-      ...state.reviews,
-      [key]: {
-        weekSaturday: key,
-        weeklyInsight: existing?.weeklyInsight ?? null,
-        weeklyCommitment: bounded,
-        organizedAt: existing?.organizedAt ?? null,
-        updatedAt: nowIso,
-      },
-    },
-  };
 }
 
 /** Merges stored diary entries with early writes made before disk hydration finished (current wins per date). */
