@@ -126,6 +126,8 @@ export const eveningKindMissing = '고른 하루 유형이 삭제됐어요. 다�
 export const eveningLeftovers = '오늘 남은 일';
 export const eveningLeftoversNone = '남은 일 없이 깔끔해요.';
 export const eveningMoveTomorrow = '내일로';
+export const eveningMoveAll = (n: number) => `${n}개 모두 내일로`;
+export const eveningMovedAll = (n: number) => `할 일 ${n}개를 내일로 옮겼어요.`;
 export const eveningMoveLabel = (title: string) => `${title} 내일로 옮기기`;
 export const eveningMoveHint = '내일로 옮기면 바로 반영돼요. 나머지 계획은 아침에 확인하면 적용돼요.';
 export const eveningSchedule = '내일 일정';

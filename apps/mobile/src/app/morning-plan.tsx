@@ -246,7 +246,7 @@ function Review({ date }: { date: string }) {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: CARD_INSET, paddingVertical: space.sm, gap: space.md, paddingBottom: space.xxl },
+  content: { paddingHorizontal: CARD_INSET, paddingVertical: space.sm, gap: space.md, paddingBottom: 96 },
   card: { gap: space.sm, padding: space.md },
   row: { flexDirection: 'row', gap: space.md, alignItems: 'center', justifyContent: 'space-between' },
   kinds: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, justifyContent: 'flex-end' },
