@@ -14,6 +14,7 @@ import { MAX_CONNECTIONS, useConnections, useCreateConnection, useRemoveConnecti
 import { useScreenContext } from '@/features/keyboard';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
 import type { McpConnection, NewMcpConnection } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -50,7 +51,7 @@ function formatMoment(iso: string, timeFormat: TimeFormat): string {
 async function copyAddress(url: string) {
   try {
     await Clipboard.setStringAsync(url);
-    showToast('연결 주소를 복사했습니다.');
+    showCopied('연결 주소를 복사했습니다.');
   } catch {
     showToast('복사에 실패했습니다. 주소를 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
   }
@@ -130,7 +131,7 @@ function McpRecovery({ owner }: { owner: string }) {
       for (const queryKey of habit ? [keys.habitLogs(habit), keys.habitStats(habit)] : [keys.tasks]) {
         void queryClient.invalidateQueries({ queryKey });
       }
-      showToast('이전 상태로 되돌렸어요.');
+      showToast('이전 상태로 되돌렸어요.', { why: 'unseen' });
     } catch {
       if (claimedAccountId() === owner) showToast('복원을 확인하지 못했어요. 이후 변경은 덮어쓰지 않아요. 동기화 후 확인해 주세요.', { tone: 'error' });
     } finally {

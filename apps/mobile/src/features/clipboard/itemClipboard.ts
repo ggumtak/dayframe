@@ -10,6 +10,7 @@ import { saveHabitReminder } from '@/features/reminders/ReminderChips';
 import { haptic } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import type { Habit, Task } from '@/lib/shared';
+import { say } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 
 import {
@@ -54,6 +55,14 @@ function setPayload(next: ClipboardPayload | null): void {
   if (Object.is(payload, next)) return;
   payload = next;
   notify();
+}
+
+/** Paste bars on the screen in front that always stay in view (목록, 예정 · 주). The other lists scroll theirs away. */
+let barsInView = 0;
+
+export function countBarInView(): () => void {
+  barsInView += 1;
+  return () => { barsInView -= 1; };
 }
 
 export function getItemClipboard(): ClipboardPayload | null {
@@ -121,11 +130,9 @@ export function copyTasksToClipboard(
 
   setPayload({ kind: 'tasks', items, copiedAt: Date.now() });
   haptic.light();
-  showToast(
-    items.length === 1
-      ? `‘${items[0].title}’ 복사했습니다.`
-      : `할 일 ${items.length}개 복사했습니다.`,
-  );
+  const message = items.length === 1 ? `‘${items[0].title}’ 복사했습니다.` : `할 일 ${items.length}개 복사했습니다.`;
+  if (barsInView) say(message);
+  else showToast(message, { why: 'unseen' });
 }
 
 /** Snapshots one or more habits (with metadata and reminder times) into the in-app clipboard. */
@@ -150,6 +157,7 @@ export function copyHabitsToClipboard(
     items.length === 1
       ? `‘${items[0].name}’ 습관을 복사했습니다.`
       : `습관 ${items.length}개 복사했습니다.`,
+    { why: 'unseen' },
   );
 }
 

@@ -110,7 +110,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
 
   function execute(action: Action, key: string) {
     if (pending) {
-      showToast(copy.loading);
+      showToast(copy.loading, { why: 'blocked' });
       return false;
     }
     if (claimedAccountId() !== owner || key !== preview.key || stored !== taskRun.get() || !sessions
@@ -119,7 +119,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     if (action === 'start_run_focus' ? active : !active) return false;
     if (!stop && (blocked || isRoutineRunActive() || habitModalOpen())) {
       if (blocked === 'loading') refreshKinds();
-      else showToast(copy[blocked ?? 'routine']);
+      else showToast(copy[blocked ?? 'routine'], { why: 'blocked' });
       return false;
     }
     if (!stop) {
@@ -170,7 +170,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     if (inBreak && step === taskId) return false;
     if (!step || (step === taskId && !advanceRun)) return false;
     if (step === taskId) execute('advance_run_focus', preview.key);
-    else showToast(copy.inRun);
+    else showToast(copy.inRun, { why: 'blocked' });
     return true;
   }
   useEffect(() => lendRunTap(claim));

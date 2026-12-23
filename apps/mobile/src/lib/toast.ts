@@ -26,8 +26,6 @@ export type ToastReason = 'blocked' | 'background' | 'unseen';
 
 export interface ShowToastOptions extends Omit<Toast, 'id' | 'message'> {
   why?: ToastReason;
-  /** Older spelling of `why: 'background'`: wait until the undo or error on screen has gone. */
-  deferIfAction?: boolean;
 }
 
 /** What every `ToastHost` renders: the current toast and which host (the top-most mounted one) shows it. */
@@ -105,6 +103,11 @@ function emit(next: ToastSnapshot): void {
 
 function topHost(): number | null {
   return hosts.length > 0 ? hosts[hosts.length - 1] : null;
+}
+
+/** Whether a sheet or another modal is in front, so that something drawn on the page behind it is not seen. */
+export function toastOverSheet(): boolean {
+  return hosts.length > 1;
 }
 
 function clearTimer(): void {
@@ -185,7 +188,7 @@ function stillFits(undo: Toast, isError: boolean, why?: ToastReason): boolean {
 
 /** Shows a short message from anywhere, including outside React (query caches, timers). See `ToastReason` for when. */
 export function showToast(message: string, options: ShowToastOptions = {}): void {
-  const { deferIfAction = false, why, ...rest } = options;
+  const { why, ...rest } = options;
   const toast: Toast = { id: ++counter, message, ...rest };
   if (hosts.length === 0) {
     // Nobody can see it, so it must not cost an undo that a host may still show.
@@ -194,7 +197,7 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
   }
   const active = snapshot.toast;
   const isError = toast.tone === 'error';
-  const waits = deferIfAction || why === 'background';
+  const waits = why === 'background';
   // What failed may have worked since: the same action again, or a plain message that something is done.
   const settled = hasAction(toast) ? recentActions.includes(toast.message) : !isError && !waits && why !== 'blocked';
   // An error covered before anyone could read it is shown once more afterwards, unless it is settled or a newer one came.

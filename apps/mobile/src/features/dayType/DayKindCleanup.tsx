@@ -13,6 +13,7 @@ import { refreshAccount, saveDays, useRecovery } from '@/features/sync/assistant
 import { syncedRows } from '@/features/sync/storage';
 import { api } from '@/lib/api';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
@@ -125,13 +126,14 @@ export function useDayCleanupFlow(owner: string, callbacks: {
     }
     haptic.medium();
     if (chosen.kind === 'undo') {
-      showToast(outcome.value ? copy.toast.undone : copy.toast.pending);
+      if (outcome.value) sayDone(copy.toast.undone);
     } else {
       const [first] = chosen.value.results;
-      showToast(!outcome.value ? copy.toast.pending
-        : first.targetName ? copy.toast.merged(first.name, first.targetName) : copy.toast.deleted(first.name));
+      if (outcome.value) sayDone(first.targetName ? copy.toast.merged(first.name, first.targetName) : copy.toast.deleted(first.name));
       for (const { source, target } of chosen.value.changes) latest.current.onRemoved?.(source, target);
     }
+    // Applied, but the list shows it only after the next sync.
+    if (!outcome.value) showToast(copy.toast.pending, { why: 'background' });
     latest.current.onApplied?.();
   }), [owner, run]);
 

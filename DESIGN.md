@@ -12,7 +12,8 @@ stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
 |---|---|---|---|
 | Canvas | `background` | `#F3F4F6` | `#121316` |
 | Section / list card, tab bar, task toolbar | `surface` | `#FDFDFE` | `#1C1D22` |
-| Drawer, sheet, modal, toast | `surfaceElevated` | `#FEFEFF` | `#25272E` |
+| Drawer, sheet, modal | `surfaceElevated` | `#FEFEFF` | `#25272E` |
+| Toast | `toast`, line `toastBorder` | `#DDE1E9`, `#C3C9D5` | `#363A45` |
 | Inputs, search bar, secondary buttons, pressed | `surfaceMuted` | `#EBEDF2` | `#2C2F38` |
 | Hairline | `border` | `#E2E5EC` | `#323540` |
 | No-priority checkbox outline, switch off | `control` | `#707786` | `#858B99` |
@@ -168,6 +169,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
    and a second tap runs one — a swipe alone never deletes. A subtask's right→left shows `[삭제]` only.
 5. **Every delete has a safety net.** Soft-deletable items vanish at once with a `실행 취소` toast; permanent or
    container deletes (목록, 섹션, 태그, 저장 필터, 습관, 집중 기록, 일기, 실수노트) ask in a confirm sheet (or offer undo).
+6. **A toast tells only what the screen does not.** It stays for an error, an undo, a refusal and a result out of sight
+   (`why` in `showToast`); a change in plain view gets `say` or `sayDone`, which only a screen reader hears.
 
 ## Rules (규칙)
 

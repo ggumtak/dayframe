@@ -57,7 +57,7 @@ export function useBackup() {
       const transfer = await import('./backup');
       if (action === 'export') {
         const result = await transfer.exportBackup(owner);
-        if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.');
+        if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.', { why: 'unseen' });
       } else if (action === 'pick') {
         const preview = await transfer.pickBackup(owner);
         if (preview && getToastSnapshot().toast?.tone === 'error') dismissToast();
@@ -65,10 +65,10 @@ export function useBackup() {
       } else if (action === 'import' && pending) {
         const result = await transfer.restoreBackup(owner, pending.file);
         setPending(null);
-        showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.'));
+        showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.'), { why: 'unseen' });
       } else if (action === 'send') {
         const result = await transfer.sendPending(owner);
-        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`, { tone: result.failed ? 'error' : 'default' });
+        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`, { tone: result.failed ? 'error' : 'default', why: 'unseen' });
       }
     } catch (error) {
       if (action === 'import') setPending(null);

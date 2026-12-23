@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AileyCheer } from '@/components/AileyCheer';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { getSpoken, subscribeSpoken } from '@/lib/say';
 import {
   dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, toastLinesFor, triggerActiveToastAction,
 } from '@/lib/toast';
@@ -168,6 +169,7 @@ export function ToastHost({
 
   const toast = snapshot.hostId === hostId ? snapshot.toast : null;
   const hasAction = !!(toast?.onAction && toast.actionLabel);
+  const spoken = useSyncExternalStore(subscribeSpoken, getSpoken, getSpoken);
   const isError = toast?.tone === 'error';
   // Stay out of the check column, for an undo and for a plain message. An error is rare and needs the width to be read.
   const clear = isError ? undefined : clearChecks;
@@ -185,6 +187,8 @@ export function ToastHost({
       style={inline
         ? [styles.aboveSheet, { paddingTop: insets.top + space.xs }]
         : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left, right }]}>
+      {/* `say`: read out, never drawn. It stays mounted, because a live region reports a change of its text. */}
+      <Text accessibilityLiveRegion="polite" pointerEvents="none" style={styles.spoken}>{snapshot.hostId === hostId ? spoken : ''}</Text>
       {toast ? (
         <>
           {!inline ? <ToastKeyboardTracker onHeight={setKeyboardHeight} /> : null}
@@ -198,6 +202,7 @@ export function ToastHost({
 
 const styles = StyleSheet.create({
   aboveSheet: { alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },
+  spoken: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', color: 'transparent' },
   wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
   toastOuter: { maxWidth: '100%' },
   toast: { flexDirection: 'row', alignItems: 'center', gap: space.sm, maxWidth: 420, paddingHorizontal: PILL_INSET },

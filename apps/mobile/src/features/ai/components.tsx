@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { showCopied } from '@/lib/copiedToast';
 import { formatTime } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
@@ -111,7 +112,7 @@ export function ErrorDetail({ detail, align = 'center' }: { detail: string | nul
     try {
       const Clipboard = await import('expo-clipboard');
       await Clipboard.setStringAsync(detail);
-      showToast('오류 정보를 복사했습니다.');
+      showCopied('오류 정보를 복사했습니다.');
     } catch {
       showToast('복사하지 못했습니다. 내용을 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
     }

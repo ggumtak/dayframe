@@ -45,6 +45,7 @@ import { gridColumns } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
 import { occurrenceDates } from '@/lib/occurrences';
 import { usePersistentState } from '@/lib/persist';
+import { say } from '@/lib/say';
 import { nextOccurrence, type Task } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
@@ -427,7 +428,7 @@ export function UpcomingScreen({ view, setStoredView }: {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           void refresh();
-          showToast('새로고침했습니다.');
+          say('새로고침 중입니다.');
         }
         return true;
       }
@@ -505,7 +506,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     );
   }, [canPasteTasks, pasteTargetIso, zone, taskActions.create, taskActions.remove, pasteLoc]);
   const pasteBanner = !selecting && view !== 'year' ? (
-    <PasteBanner accept="tasks" locationLabel={pasteLoc} onPaste={handlePaste} />
+    <PasteBanner accept="tasks" inView={view === 'week'} locationLabel={pasteLoc} onPaste={handlePaste} />
   ) : null;
 
   return (

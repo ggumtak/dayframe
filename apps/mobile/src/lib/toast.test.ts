@@ -108,7 +108,7 @@ test('a short plain toast leaves in 2 s, a longer one gets reading time, an undo
   host.unregister();
 });
 
-test('deferIfAction queues a plain toast behind an active action toast until expiry or dismiss', (t) => {
+test('a background message queues a plain toast behind an active action toast until expiry or dismiss', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const host = mountHost();
   const calls: string[] = [];
@@ -119,7 +119,7 @@ test('deferIfAction queues a plain toast behind an active action toast until exp
     onDismiss: () => calls.push('dismiss-action'),
   });
   showToast('동기화를 완료했습니다', {
-    deferIfAction: true,
+    why: 'background',
     onDismiss: () => calls.push('dismiss-deferred'),
   });
 
@@ -141,13 +141,13 @@ test('deferIfAction queues a plain toast behind an active action toast until exp
   host.unregister();
 });
 
-test('deferIfAction flushes after action runs unless onAction shows its own toast, and never defers error/action toasts', () => {
+test('a background message flushes after action runs unless onAction shows its own toast, and never defers error/action toasts', () => {
   const host = mountHost();
   const calls: string[] = [];
 
   // 1) Action runs without showing a toast -> deferred toast shows next.
   showToast('삭제됨', { actionLabel: '실행 취소', onAction: () => calls.push('undo-1') });
-  showToast('백그라운드 완료', { deferIfAction: true, onDismiss: () => calls.push('dismiss-bg') });
+  showToast('백그라운드 완료', { why: 'background', onDismiss: () => calls.push('dismiss-bg') });
   assert.equal(triggerActiveToastAction(), true);
   assert.deepEqual(calls, ['undo-1']);
   assert.equal(getToastSnapshot().toast?.message, '백그라운드 완료');
@@ -159,20 +159,20 @@ test('deferIfAction flushes after action runs unless onAction shows its own toas
     actionLabel: '실행 취소',
     onAction: () => showToast('되돌렸습니다'),
   });
-  showToast('밀린 알림', { deferIfAction: true, onDismiss: () => calls.push('dropped-deferred') });
+  showToast('밀린 알림', { why: 'background', onDismiss: () => calls.push('dropped-deferred') });
   assert.equal(triggerActiveToastAction(), true);
   assert.equal(getToastSnapshot().toast?.message, '되돌렸습니다');
   assert.deepEqual(calls, ['undo-1', 'dismiss-bg', 'dropped-deferred']);
   dismissToast();
 
-  // 3) Error or action toasts are never deferred even when deferIfAction is set.
+  // 3) Error or action toasts are never deferred even when `why` is background.
   showToast('삭제됨 3', { actionLabel: '실행 취소', onAction: () => {} });
-  showToast('오류가 발생했습니다', { tone: 'error', deferIfAction: true });
+  showToast('오류가 발생했습니다', { tone: 'error', why: 'background' });
   assert.equal(getToastSnapshot().toast?.message, '오류가 발생했습니다');
   dismissToast();
   dismissToast();
 
-  // 4) Default (deferIfAction omitted/false) shows at once.
+  // 4) Default (no reason) shows at once.
   showToast('삭제됨 4', { actionLabel: '실행 취소', onAction: () => {} });
   showToast('즉시 표시');
   assert.equal(getToastSnapshot().toast?.message, '즉시 표시');
