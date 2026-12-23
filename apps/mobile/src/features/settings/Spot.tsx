@@ -5,7 +5,7 @@ import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, wi
 
 import { radius, space, useMotion, useTheme } from '@/theme';
 
-const SHOWN_MS = 1800;
+const SHOWN_MS = 2400;
 
 interface SpotTarget { name: string; found: (row: ViewInstance) => void }
 const SpotContext = createContext<SpotTarget | null>(null);
