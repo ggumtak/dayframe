@@ -434,8 +434,11 @@ export function HabitAdjustSheet({
 }
 
 /** The check-in button: a ring that fills toward the goal and pops when it is reached. */
-const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, onPress, label }: {
-  priority: Priority; progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; label: string;
+const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, excused, onPress, label }: {
+  priority: Priority; progress: number; target: number; missing?: boolean; done: boolean;
+  /** 건너뜀 or 쉬어감 today: the week strip's own mark, so it does not look still to do. */
+  excused?: 'skipped' | 'frozen';
+  onPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
   const tone = priorityTone(colors, priority);
@@ -455,7 +458,10 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
       }}>
       <Animated.View style={[{ width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' }, style]}>
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
-          {done || ratio === 0 ? (
+          {excused ? (
+            <Circle cx={SIZE / 2} cy={SIZE / 2} r={thinR} stroke={excused === 'skipped' ? colors.control : colors.accentRamp[1]}
+              strokeWidth={THIN} strokeDasharray={excused === 'skipped' ? '4 4' : undefined} fill={excused === 'frozen' ? colors.accentSoft : 'none'} />
+          ) : done || ratio === 0 ? (
             // Done and empty are thin outlines (DESIGN rule 3: the FAB is the only filled accent control).
             <Circle cx={SIZE / 2} cy={SIZE / 2} r={thinR} stroke={done ? tone.fill : tone.mark} strokeWidth={THIN} fill={priority === 4 ? 'none' : done ? tone.fill : tone.soft} />
           ) : (
@@ -467,7 +473,9 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
             </>
           )}
         </Svg>
-        {missing ? <Txt variant="smallStrong" tone="muted">–</Txt> : done ? <Icon name="check" size={24} color={priority === 4 ? colors.accent : colors.onAccent} />
+        {missing ? <Txt variant="smallStrong" tone="muted">–</Txt>
+          : excused ? <Icon name={excused === 'skipped' ? 'minus' : 'pause'} size={20} color={excused === 'skipped' ? colors.textMuted : colors.accentText} />
+          : done ? <Icon name="check" size={24} color={priority === 4 ? colors.accent : colors.onAccent} />
           : target > 1 ? <Txt variant="smallStrong" tone="muted" tabular>{progress}/{target}</Txt>
             : <Icon name="plus" size={20} color={colors.textMuted} />}
       </Animated.View>
@@ -758,14 +766,14 @@ const HabitCardMain = memo(function HabitCardMain({
   const priority = habitPriority(meta);
   const look = habitLook(habit.name, meta);
   const streakText = streak > 1 ? `${streak}${weekly ? '주' : '일'} 연속` : '';
-  const isExcused = todayLog?.status === 'skipped' || todayLog?.status === 'frozen';
+  const excused = todayLog?.status === 'skipped' || todayLog?.status === 'frozen' ? todayLog.status : undefined;
   const weekdayText = weekdaysLabel(meta?.weekdays, prefs.startOfWeek);
   const chainText = meta?.after === WAKE ? '기상 후' : parentName ? `↳ ${parentName} 다음` : '';
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
   const totalSets = habitPlannedTotalSets(meta?.pomodoro);
   const setProgress = !done ? getHabitSetProgress(pomodoroProgress, activeDate, habit.id, totalSets) : null;
   const partialSetBadge = formatHabitSetBadge(setProgress);
-  const hasStatusRow = (weekly && !missing) || isExcused || !!streakText || !!partialSetBadge;
+  const hasStatusRow = (weekly && !missing) || excused || !!streakText || !!partialSetBadge;
   const durationText = pomodoro
     ? (pomodoro.subjects && pomodoro.subjects.length >= 2
       ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
@@ -807,6 +815,15 @@ const HabitCardMain = memo(function HabitCardMain({
     }
     const prevStatus = todayLog?.status ?? null;
     const prevCount = todayLog?.count ?? 0;
+    // 건너뜀 and 쉬어감 come off where they show: the ring goes back to open, and the next tap ticks it.
+    if (prevStatus === 'skipped' || prevStatus === 'frozen') {
+      haptic.light();
+      actions.setLog({ habitId: habit.id, date: activeDate, status: null, count: 0 });
+      showHabitUndoToast(`‘${habit.name}’ 오늘 기록을 초기화했습니다.`, () => {
+        actions.setLog({ habitId: habit.id, date: activeDate, status: prevStatus, count: prevCount });
+      });
+      return;
+    }
     const next = nextCheckIn(habit, todayCount, progress);
     if (next.reaches) haptic.success();
     else haptic.light();
@@ -883,10 +900,10 @@ const HabitCardMain = memo(function HabitCardMain({
                       )
                     ) : null}
                     {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so clearly here. */}
-                    {isExcused ? (
+                    {excused ? (
                       <View style={[styles.statusBadge, { backgroundColor: colors.surfaceMuted }]}>
-                        <Icon name={todayLog.status === 'skipped' ? 'skip-forward' : 'pause'} size={10} color={colors.textMuted} />
-                        <Txt variant="meta" tone="muted">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
+                        <Icon name={excused === 'skipped' ? 'skip-forward' : 'pause'} size={10} color={colors.textMuted} />
+                        <Txt variant="meta" tone="muted">{DAY_STATE_LABEL[excused]}</Txt>
                       </View>
                     ) : null}
                     {streakText ? (
@@ -934,7 +951,8 @@ const HabitCardMain = memo(function HabitCardMain({
                 <View style={styles.ring}>
                   <CheckIn
                     priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
-                    label={taskA11yLabel(checkInLabel(habit, done, weeklyGoalMet), priority)} />
+                    excused={excused}
+                    label={taskA11yLabel(excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 지우기` : checkInLabel(habit, done, weeklyGoalMet), priority)} />
                   {noStrip && !missing ? <AdjustButton name={habit.name} onPress={openMenu} style={styles.adjustUnderRing} /> : null}
                 </View>
               </View>
