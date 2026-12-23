@@ -118,6 +118,18 @@ export function guideMatches(guide: readonly GuideEntry[], query: string): Guide
   return guide.filter(entry => words.every(word => text(entry).includes(word))).sort((a, b) => named(a) - named(b));
 }
 
+/**
+ * The screens the task search offers beside its results: with tasks found only those whose name begins with what was
+ * typed, two at most, so that tasks stay what the page is about; with none, whatever 화면 찾기 would find.
+ */
+export function screensForSearch(guide: readonly GuideEntry[], query: string, found: boolean): GuideEntry[] {
+  const q = query.toLowerCase().replace(/\s/g, '');
+  // #목록, @태그 and "-" words filter tasks.
+  if (q.length < 2 || /(^|\s)-?[#@]/.test(query)) return [];
+  const others = guideMatches(guide, query).filter(entry => entry.id !== 'search');
+  return found ? others.filter(entry => entry.title.toLowerCase().replace(/\s/g, '').startsWith(q)).slice(0, 2) : others.slice(0, 5);
+}
+
 export function guidePrompt(guide: readonly GuideEntry[]): string {
   return guide.map(entry => entry.id + ' | ' + entry.title + ' | ' + entry.location + ' | ' + entry.description).join('\n');
 }

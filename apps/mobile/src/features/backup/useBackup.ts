@@ -10,6 +10,7 @@ import { stepCopy } from '../habitSteps/copy';
 import { copy as meditationCopy } from '../meditation/copy';
 import * as noteCopy from '../notes/copy';
 import type { BackupFile } from './format';
+import { readLastBackup, saveLastBackup } from './lastBackup';
 import { transferKey } from './offlineHistory';
 
 const messages = new Map([
@@ -43,9 +44,12 @@ export function useBackup() {
   const [busy, setBusy] = useState<Action | null>(null);
   const [pending, setPending] = useState<{ file: BackupFile; summary: string } | null>(null);
   const [hasPending, setHasPending] = useState(false);
+  /** Undefined until read, null when this phone remembers none. */
+  const [lastBackup, setLastBackup] = useState<number | null>();
   useEffect(() => {
     if (!owner) return;
     let active = true;
+    void readLastBackup(owner).then(at => { if (active) setLastBackup(at); });
     void readPending(owner).then(value => {
       if (active) setHasPending(value);
     }).catch(() => showToast('보관한 기록을 읽지 못했어요. 원본 파일을 보관해 주세요.', { tone: 'error' }));
@@ -60,6 +64,11 @@ export function useBackup() {
       const transfer = await import('./backup');
       if (action === 'export') {
         const result = await transfer.exportBackup(owner);
+        if (result.saved) {
+          const at = Date.now();
+          saveLastBackup(owner, at);
+          setLastBackup(at);
+        }
         if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.incompleteNotes ? noteCopy.backupPartial : result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.', { why: 'unseen' });
       } else if (action === 'pick') {
         const preview = await transfer.pickBackup(owner);
@@ -88,7 +97,7 @@ export function useBackup() {
   };
 
   return {
-    busy, hasPending,
+    busy, hasPending, lastBackup,
     pending: pending?.file.owner === owner ? pending?.summary : undefined,
     exportNow: () => void run('export'),
     pick: () => void run('pick'),

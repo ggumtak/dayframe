@@ -10,6 +10,7 @@ import { ConfirmReview, editingDraft } from '@/features/planning/ConfirmReview';
 import * as copy from '@/features/planning/copy';
 import { EveningReview } from '@/features/planning/EveningReview';
 import { finishPlanning, type PlanningOutcome } from '@/features/planning/native';
+import { changePlanning } from '@/features/planning/state';
 import { reviewTasks } from '@/features/planning/review';
 import { resolveMorningSettlement } from '@/features/planning/settlement';
 import { usePlanning } from '@/features/planning/usePlanning';
@@ -19,6 +20,7 @@ import { useFinishPlanningRole } from '@/features/planning/useFinishPlanningRole
 import { usePlanningRoles } from '@/features/planning/usePlanningRoles';
 import { TodayPlans } from '@/features/reading/TodayPlans';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { accessPlanning } from '@/features/sync/storage';
 import { MAX_MIT_COUNT } from '@/features/tasks/mit';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
@@ -83,6 +85,18 @@ function MorningPlan() {
   // Until both the draft and the morning's state are known, neither screen (nor 완료) shows: a quick 완료 must not
   // skip last night's draft, and switching screens afterwards would drop edits. No draft: the review as before.
   const waiting = !edit && ((draft === undefined && settled !== true) || (!!draft && settled === undefined));
+  /** The same as the switch on 하루 계획 설정: the one setting, no permission and nothing about today. */
+  async function turnOn() {
+    if (saving.current || !owner) return;
+    saving.current = true;
+    try {
+      await accessPlanning(owner, book => changePlanning(book, { enabled: true }));
+    } catch {
+      showToast(copy.planningError, { tone: 'error' });
+    } finally {
+      saving.current = false;
+    }
+  }
   /** The card on 할 일 shows the outcome. The task run bar and the banner open this screen from elsewhere too. */
   function leave(message: string) {
     const stack = navigation.getState();
@@ -136,7 +150,7 @@ function MorningPlan() {
           <Button label={copy.planningRetry} onPress={retry} />
         </> : !settings ? <Txt>{copy.planningLoad}</Txt> : !settings.enabled && !habit ? <>
           <Txt>{copy.planningOff}</Txt>
-          <Button label={copy.planningGoSettings} onPress={openSettings} />
+          <Button icon="sunrise" label={copy.planningTurnOn} onPress={turnOn} />
         </> : <>
           {habit && morning.name ? <Txt variant="bodyStrong">{morning.name}</Txt> : null}
           {waiting ? <>

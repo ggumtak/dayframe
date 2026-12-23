@@ -9,6 +9,30 @@ import { fontFamily, radius, space, useTheme } from '@/theme';
 
 import { type GuideEntry, guideMatches, guideRoute } from './appGuide';
 
+export function openGuide(item: GuideEntry) {
+  const today = item.id === 'dayReview' ? logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() : undefined;
+  router.navigate(guideRoute(item, today) as never);
+}
+
+/** One screen: where it is, its name and, unless `brief`, what it does. */
+export function GuideRow({ item, brief, last, onPress }: { item: GuideEntry; brief?: boolean; last?: boolean; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={item.title + ' 화면 열기'}
+      accessibilityHint={item.location + '. ' + item.description} onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: 'row', gap: space.md, alignItems: 'center', paddingVertical: space.md,
+        borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth, borderColor: colors.border, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name={item.icon} size={19} color={colors.accentText} />
+      <View style={{ flex: 1, gap: 3 }}>
+        <Txt variant="meta" tone="muted">{item.location}</Txt>
+        <Txt variant="bodyStrong">{item.title}</Txt>
+        {brief ? null : <Txt variant="small" tone="muted">{item.description}</Txt>}
+      </View>
+      <Icon name="chevron-right" color={colors.textMuted} size={16} />
+    </Pressable>
+  );
+}
+
 /** A local directory. Looking up a screen never sends a request or changes the tab bar. */
 export function ScreenFinder({ guide }: { guide: GuideEntry[] }) {
   const { colors } = useTheme();
@@ -17,8 +41,7 @@ export function ScreenFinder({ guide }: { guide: GuideEntry[] }) {
   const matches = guideMatches(guide, query);
   const go = (item: GuideEntry) => {
     setOpen(false);
-    const today = item.id === 'dayReview' ? logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() : undefined;
-    router.navigate(guideRoute(item, today) as never);
+    openGuide(item);
   };
   return (
     <>
@@ -40,20 +63,7 @@ export function ScreenFinder({ guide }: { guide: GuideEntry[] }) {
           {query ? <IconButton name="x" label="검색어 지우기" onPress={() => setQuery('')} /> : null}
         </View>
         {matches.length === 0 ? <Txt tone="muted" style={{ paddingVertical: space.xl }}>일치하는 기능이 없습니다.</Txt> : null}
-        {matches.map(item => (
-          <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.title + ' 화면 열기'}
-            accessibilityHint={item.location + '. ' + item.description} onPress={() => go(item)}
-            style={({ pressed }) => ({ flexDirection: 'row', gap: space.md, alignItems: 'center', paddingVertical: space.md,
-              borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border, opacity: pressed ? 0.6 : 1 })}>
-            <Icon name={item.icon} size={19} color={colors.accentText} />
-            <View style={{ flex: 1, gap: 3 }}>
-              <Txt variant="meta" tone="muted">{item.location}</Txt>
-              <Txt variant="bodyStrong">{item.title}</Txt>
-              <Txt variant="small" tone="muted">{item.description}</Txt>
-            </View>
-            <Icon name="chevron-right" color={colors.textMuted} size={16} />
-          </Pressable>
-        ))}
+        {matches.map(item => <GuideRow key={item.id} item={item} onPress={() => go(item)} />)}
       </Sheet>
     </>
   );

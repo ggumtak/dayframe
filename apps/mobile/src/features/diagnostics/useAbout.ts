@@ -49,6 +49,8 @@ export function useAbout() {
     version: info.version,
     update: info.update,
     lastSync: lastSync === null ? '없음' : relativeTime(lastSync, Math.max(now, lastSync)),
+    /** Refreshed twice a minute, for other times on the same page. */
+    now,
     errorCount: errors.length,
     copyLog: () => void copyLog(),
     chip: chip.label,
