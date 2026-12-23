@@ -10,7 +10,7 @@ import { readingAttachment } from '../reading/assistant.ts';
 import { saveReading } from '../reading/state.ts';
 import { diaryAttachment } from '../diary/handoff.ts';
 import { addMistakeEntry, EMPTY_MISTAKE_STATE, parseDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
-import { SECTION_OPTIONS } from '../diary/sections.ts';
+import { isCollection, SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
@@ -184,7 +184,7 @@ test('기록 guide destinations and source labels stay available with a hidden t
   for (const { value, label } of SECTION_OPTIONS) {
     const entry = guideMatches(guide, label)[0];
     assert.equal(entry.id, value);
-    assert.equal(entry.location, (value === 'insight' || value === 'bucket' ? '기록 → 모아보기 → ' : '기록 → ') + label);
+    assert.equal(entry.location, (isCollection(value) ? '기록 → 모아보기 → ' : '기록 → ') + label);
     assert.equal(entry.route, '/diary?section=' + value);
     assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
   }

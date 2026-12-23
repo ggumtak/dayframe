@@ -6,6 +6,7 @@ import type {
   TaskTag, User, UserPatch,
 } from '../../lib/shared.ts';
 import { parseList, type BucketWish } from '../bucket/list.ts';
+import { isNoteKey } from '../../../../../packages/shared/notes.ts';
 import { sanitizeDevice, transferableDeviceKey } from './device.ts';
 import { checkedServer, object, validId } from './serverRows.ts';
 
@@ -43,6 +44,8 @@ export interface BackupFile {
   partial: boolean;
   /** Local decode warning. Never supplied by the file. */
   skippedSteps?: string[];
+  /** Local decode warning: some notes in the file are damaged or from a newer version. */
+  skippedNotes?: true;
 }
 
 export const isDeviceStoreKey = transferableDeviceKey;
@@ -95,6 +98,8 @@ export function validateBackup(value: unknown): ParseResult {
       ? Object.fromEntries(Object.entries(value.device).filter((pair): pair is [string, string] => typeof pair[1] === 'string')) : {};
     const skippedSteps = Object.keys(device).filter(key => isStepKey(key) && device[key].length > maxStepPageLength);
     for (const key of skippedSteps) delete device[key];
+    const clean = sanitizeDevice(device);
+    const skippedNotes = Object.keys(device).some(key => isNoteKey(key) && !Object.hasOwn(clean, key));
     const list = legacy ? { wishes: [], deletedIds: [] } : parseList({ wishes: value.bucket, deletedIds: value.deletedIds });
     // An ownerless legacy file can be inspected by the parser, but never accepted for import.
     let rows: BackupServerData;
@@ -111,9 +116,9 @@ export function validateBackup(value: unknown): ParseResult {
     return { ok: true, backup: {
       format: BACKUP_FORMAT, version: value.version, exported_at: typeof value.exported_at === 'string' ? value.exported_at : '',
       app: { version: String(app.version ?? ''), update: String(app.update ?? '') },
-      owner: typeof owner === 'string' ? owner : '', partial: value.partial === true || !!skippedSteps.length,
-      ...(skippedSteps.length ? { skippedSteps } : {}),
-      server: rows, device: sanitizeDevice(device), bucket: list.wishes, deletedIds: list.deletedIds,
+      owner: typeof owner === 'string' ? owner : '', partial: value.partial === true || !!skippedSteps.length || skippedNotes,
+      ...(skippedSteps.length ? { skippedSteps } : {}), ...(skippedNotes && { skippedNotes }),
+      server: rows, device: clean, bucket: list.wishes, deletedIds: list.deletedIds,
     } };
   } catch {
     return invalid;

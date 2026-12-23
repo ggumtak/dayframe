@@ -23,6 +23,7 @@ import { WRITING_PARAMS } from './writingCommands.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 import { MAX_INSIGHT_CHARS } from '../../../../../packages/shared/insights.ts';
+import { cleanNoteText, NOTE_LIMITS } from '../../../../../packages/shared/notes.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
 export interface AiSchema<T> {
@@ -263,6 +264,7 @@ export const CORE_COMMAND_KINDS = [
   // Diary & Insights (관찰일기 · 깨달음/다짐)
   'add_diary',
   'add_insight',
+  'add_free_note',
 ] as const;
 
 export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS, ...stepKinds] as const;
@@ -384,6 +386,8 @@ export const COMMAND_PARAM_KEYS = [
   'diary_mode',
   'insight_kind',
   'insight_text',
+  'note_title',
+  'note_text',
   'focus_mode', 'pinned', 'mistake_text', 'fix_plan', 'reviewed', 'query', 'quick_filters',
   // E: planning roles
   'planning_role', 'clear_binding',
@@ -519,6 +523,9 @@ export interface CommandAction {
   insightKind: CommandInsightKind | null;
   /** Insight/commitment text (1..MAX_INSIGHT_CHARS) for add_insight. */
   insightText: string | null;
+  /** One line and the whole text for add_free_note. One of them can be empty, never both. */
+  noteTitle: string | null;
+  noteText: string | null;
 }
 
 export interface CommandReply {
@@ -1361,6 +1368,7 @@ const UNREAD = {
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const LEFT_OUT = {
   ...unseenCopy,
+  note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   longInsight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
 };
@@ -1539,6 +1547,8 @@ function emptyCommandAction(kind: CommandActionKind): CommandAction {
     diaryMode: null,
     insightKind: null,
     insightText: null,
+    noteTitle: null,
+    noteText: null,
   };
 }
 
@@ -2414,6 +2424,15 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (hasNonEmptyValue(rawKind) && parsedKind === null) continue;
       const insightKind: CommandInsightKind = parsedKind ?? 'insight';
       actions.push({ ...base, insightKind, insightText });
+    } else if (kind === 'add_free_note') {
+      const noteText = parseMultilineText(getRaw('note_text')), title = parseMultilineText(getRaw('note_title'));
+      const noteTitle = title && (cleanNoteText(title).replace(/\s+/g, ' ').trim() || null);
+      if (!noteText && !noteTitle) continue;
+      if ((noteText?.length ?? 0) > NOTE_LIMITS.text || (noteTitle?.length ?? 0) > NOTE_LIMITS.title) {
+        leftOut.add('note');
+        continue;
+      }
+      actions.push({ ...base, noteTitle, noteText: noteText && cleanNoteText(noteText) });
     }
 
     if (actions.length >= MAX_COMMAND_ACTIONS) break;

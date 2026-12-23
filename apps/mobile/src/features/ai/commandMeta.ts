@@ -89,6 +89,7 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   reorder_today: '오늘 순서 변경',
   add_diary: '일기 기록',
   add_insight: '깨달음 기록',
+  add_free_note: '새 자유노트 추가',
 };
 
 export interface DeleteConfirmLookup {

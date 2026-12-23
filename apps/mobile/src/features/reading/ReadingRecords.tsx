@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button, Divider, Row, Txt } from '@/components/ui';
+import { BookNotes } from '@/features/notes/BookNotes';
 import { uuid } from '@/lib/ids';
 
 import * as c from './copy';
@@ -50,6 +51,8 @@ export function BookActions({ owner, view, close, show, book, ebooks }: EditorPr
         }])} />
       </> : info.status === 'paused' ? <Row icon="play" label={c.resume} onPress={() => update('active')} />
         : <Row icon="pause" label={c.pause} onPress={() => update('paused')} />}
+      <Divider />
+      <BookNotes owner={owner} book={{ id: book.id, title: info.title }} leave={close} />
       <Divider />
       <Row icon="minus-circle" label={c.remove} onPress={() => remove(true)} />
     </View>}
