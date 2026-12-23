@@ -39,6 +39,11 @@ export function periodProgress(
  */
 export type DayState = 'met' | 'partial' | 'skipped' | 'frozen' | 'empty';
 
+/** How a screen says each state, also to a screen reader. */
+export const DAY_STATE_LABEL: Record<DayState, string> = {
+  met: '달성', partial: '일부 달성', skipped: '건너뜀', frozen: '쉬어감', empty: '기록 없음',
+};
+
 export function dayState(habit: Pick<Habit, 'cadence' | 'target_count'>, log: Pick<HabitLog, 'status' | 'count'> | undefined): DayState {
   if (!log) return 'empty';
   if (log.status === 'skipped') return 'skipped';

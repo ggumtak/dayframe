@@ -40,7 +40,7 @@ import { priorityTone, radius, space, useMotion, useTheme } from '@/theme';
 import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
 import { habitLook, startDateLabel } from './display';
-import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
+import { DAY_STATE_LABEL, dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
 import { getHabitMetaMap, type HabitMeta, setHabitMeta, useHabitMetaMap } from './habitMeta';
 import { habitPriority } from './priority';
 import { weekdaysLabel } from './schedule';
@@ -503,9 +503,8 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
         const unscheduled = !outside && !log && !onWeekday(weekdays, key);
         // A day short of a daily goal (2 of 4) is lighter than a day that met it.
         const state = dayState(habit, log);
-        const met = state === 'met';
         // One accent ramp: met is full accent, partial lighter; frozen soft accent border, skipped dashed muted outline.
-        const fill = met
+        const fill = state === 'met'
           ? colors.accent
           : state === 'partial'
             ? colors.accentRamp[1]
@@ -529,7 +528,7 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
             hitSlop={DAY_CELL_HIT_SLOP}
             delayLongPress={320}
             accessibilityRole="button"
-            accessibilityLabel={`${habit.name} ${item.month}월 ${item.day}일 ${met ? '완료됨' : '미완료'}`}
+            accessibilityLabel={`${habit.name} ${item.month}월 ${item.day}일 ${DAY_STATE_LABEL[state]}`}
             accessibilityHint={outside ? undefined : '길게 눌러 이 날짜의 기록을 남기거나 지울 수 있습니다'}
             onPress={onPressCell}
             onLongPress={outside ? undefined : () => {
