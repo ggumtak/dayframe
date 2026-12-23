@@ -76,7 +76,9 @@ const cases = [
   // Looking at the first sheet keeps the undo. Confirming it ends the undo, so the delete is sent (no answer here) and counted.
   { name: 'signout-delete', path: '/task/' + fixture[3].id, steps: [
     { measure: page => page.route(url => url.pathname.includes('/tasks/'), route => route.request().method() === 'DELETE' ? undefined : route.fallback()) },
-    ...[tap('더 보기'), { wait: 300 }, { click: { text: '할 일 삭제' } }, { wait: 200 }, open('/settings/account'), { wait: 500 }, tap('로그아웃'), { wait: 300 },
+    ...[tap('더 보기'), { wait: 300 }, { click: { text: '할 일 삭제' } }, { wait: 200 }, open('/settings/account'), { wait: 500 },
+      // At 320 dp with large text the page scrolls, and the undo covers the lower half of its last button.
+      { measure: page => page.getByLabel('로그아웃').last().click({ position: { x: 40, y: 10 }, timeout: 3000 }) }, { wait: 300 },
       // Outside the sheet: the undo covers its cancel button.
       { measure: page => page.mouse.click(20, 60) }, { wait: 300 },
       { measure: page => page.getByText('실행 취소').waitFor({ timeout: 1000 }) },
