@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { Chip, Icon, type IconName, Txt } from '@/components/ui';
+import { AppSwitch, Chip, Icon, type IconName, Txt } from '@/components/ui';
 import { useScreenContext } from '@/features/keyboard';
 import { groupDefaults, groupIsDefault, type StartupTab } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -43,16 +43,22 @@ export default function TabBarSettings() {
           accessible
           accessibilityLabel={`${TAB_LABELS.index} 탭, 고정`}
           style={styles.row}>
-          <View style={styles.leadingSlot}>
-            <Icon name="lock" size={16} color={colors.textFaint} />
-          </View>
           <Icon name={TAB_ICONS.index} size={20} color={colors.textMuted} />
           <Txt style={{ flex: 1 }}>{TAB_LABELS.index}</Txt>
+          <Icon name="lock" size={16} color={colors.textFaint} />
           <Txt variant="small" tone="faint">고정</Txt>
         </View>
         {config.order.map((tab, index) => {
           const hidden = config.hidden.includes(tab);
           const label = TAB_LABELS[tab];
+          const toggle = () => {
+            const hiding = !hidden;
+            setTabBarConfig(setTabHidden(config, tab, hiding));
+            if (hiding && personalPrefs.startupTab === tab) {
+              setPersonalPrefs({ startupTab: 'index' });
+              showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`, { why: 'background' });
+            }
+          };
           return (
             <View key={tab} style={[styles.row, { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
               <Pressable
@@ -60,23 +66,17 @@ export default function TabBarSettings() {
                 hitSlop={6}
                 onPress={() => {
                   haptic.tap();
-                  const hiding = !hidden;
-                  setTabBarConfig(setTabHidden(config, tab, hiding));
-                  if (hiding && personalPrefs.startupTab === tab) {
-                    setPersonalPrefs({ startupTab: 'index' });
-                    showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`, { why: 'background' });
-                  }
+                  toggle();
                 }}
                 style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }]}>
-                <View style={styles.leadingSlot}>
-                  <Icon name={hidden ? 'circle' : 'check-circle'} size={22} color={hidden ? colors.textFaint : colors.accentText} />
-                </View>
                 <Icon name={TAB_ICONS[tab]} size={20} color={hidden ? colors.textFaint : colors.textMuted} />
                 <Txt tone={hidden ? 'faint' : 'default'} style={{ flex: 1 }}>{label}</Txt>
-                {hidden ? <Txt variant="small" tone="faint">숨김</Txt> : null}
               </Pressable>
-              <MoveButton tab={tab} label={label} direction={-1} disabled={index === 0} />
-              <MoveButton tab={tab} label={label} direction={1} disabled={index === last} />
+              <View style={styles.moves}>
+                <MoveButton tab={tab} label={label} direction={-1} disabled={index === 0} />
+                <MoveButton tab={tab} label={label} direction={1} disabled={index === last} />
+              </View>
+              <AppSwitch label={`${label} 탭 표시`} value={!hidden} onValueChange={toggle} />
             </View>
           );
         })}
@@ -157,9 +157,9 @@ function BarPreview() {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
-  leadingSlot: { width: 22, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 52 },
   toggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
+  moves: { flexDirection: 'row', gap: space.xs },
   move: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   // Mirrors the real bar: tabs share the width but stop growing, so a short bar stays centred.
