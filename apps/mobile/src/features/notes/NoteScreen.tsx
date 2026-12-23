@@ -49,8 +49,9 @@ function useWriter(owner: string, id: string, page: NotePage | undefined, link: 
       app.remove();
       stop();
       void releaseWriter(owner, writer).then(saved => {
-        if (saved) syncSoon();
-        else showToast(c.saveFailed, { tone: 'error' });
+        if (!saved) showToast(c.saveFailed, { tone: 'error' });
+        // Only reading a note sends nothing.
+        else if (writer.wrote) syncSoon();
       });
     };
   }, [owner, writer]);
@@ -145,7 +146,8 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
               <Icon name="chevron-right" size={18} color={colors.accentText} />
             </Pressable>
           ) : null}
-          <TextInput {...title.inputProps} multiline scrollEnabled={false} onChangeText={value => write('title', value)} onBlur={() => { void writer.flush(); }}
+          <TextInput {...title.inputProps} multiline scrollEnabled={false} onChangeText={value => write('title', value)}
+            onFocus={() => writer.focus('title')} onBlur={() => { void writer.blur('title'); }}
             maxLength={NOTE_LIMITS.title} placeholder={c.titleHint} placeholderTextColor={colors.textFaint} accessibilityLabel={c.titleLabel}
             returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => body.current?.focus()}
             selectionColor={colors.accent} style={[styles.title, { color: colors.text }]} />
@@ -158,7 +160,7 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
             </Pressable>
           ) : null}
           <TextInput ref={body} {...text.inputProps} multiline autoFocus={!first.text && !view.removed} onChangeText={value => write('text', value)}
-            onBlur={() => { void writer.flush(); }} maxLength={NOTE_LIMITS.text} textAlignVertical="top" placeholder={link ? c.reviewHint : c.textHint}
+            onFocus={() => writer.focus('text')} onBlur={() => { void writer.blur('text'); }} maxLength={NOTE_LIMITS.text} textAlignVertical="top" placeholder={link ? c.reviewHint : c.textHint}
             placeholderTextColor={colors.textFaint} accessibilityLabel={c.textLabel} selectionColor={colors.accent}
             style={[styles.text, { color: colors.text }]} />
         </View>

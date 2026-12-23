@@ -87,7 +87,9 @@ export function editNote(page: NotePage, op: string, now: number, fields: Partia
 
 export function removeNote(page: NotePage, op: string, now: number): NotePage {
   if (page.removed.value !== null) return page;
-  return { ...page, removed: { op, at: Math.max(now, newest(page) + 1), value: now } };
+  // Not a clock that is behind: the 30 days start no earlier than the note's own writing.
+  const at = Math.max(now, newest(page) + 1);
+  return { ...page, removed: { op, at, value: at } };
 }
 export function restoreNote(page: NotePage, op: string, now: number): NotePage {
   if (page.removed.value === null || page.purged) return page;
@@ -223,11 +225,18 @@ export const noteBook = (id: unknown, title: string): NoteBookLink | null =>
 
 /**
  * A note from a backup file beside the one that is here. The file only adds: its writing joins the copies unless it can
- * be read here already, and a note deleted here stays deleted. What finds no room stays in the file only.
+ * be read here already, and a note deleted here stays deleted. What finds no room stays in the file only. A note whose
+ * writing was removed for good gets it back in the trash, as if deleted now, never in the list by itself.
  */
-export function addFileNote(page: NotePage, file: NotePage): { page: NotePage; left: number } {
+export function addFileNote(page: NotePage, file: NotePage, now = Date.now()): { page: NotePage; left: number } {
   if (page.id !== file.id) throw new Error('Note mismatch');
-  if (page.removed.value !== null || file.purged) return { page, left: 0 };
+  if (file.purged || noteBlank(file)) return { page, left: 0 };
+  if (page.purged) {
+    const at = Math.max(now, newest(page) + 1);
+    const cell = <T>(value: T) => ({ op: file.text.op, at, value });
+    return { left: 0, page: { version: 1, id: page.id, createdAt: file.createdAt, title: cell(file.title.value), text: cell(file.text.value),
+      book: cell(file.book.value), removed: cell(at), copies: file.copies } };
+  }
   const had = (copy: NoteCopy) => page.copies.some(c => c.op === copy.op && c.at === copy.at);
   const own: NoteCopy[] = [
     { op: file.text.op, at: file.text.at, title: file.title.value, text: file.text.value },
