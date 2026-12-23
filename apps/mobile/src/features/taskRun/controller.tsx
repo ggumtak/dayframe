@@ -14,6 +14,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys, writes } from '@/data/keys';
 import { resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
+import { metaStore } from '@/features/focus/meta';
 import { restStore } from '@/features/focus/rest';
 import type { FocusStatusValue } from '@/features/focus/runtime';
 import { resolveMorningSettlement } from '@/features/planning/settlement';
@@ -70,7 +71,9 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const saved = stored && plan ? follow(stored, focus.running ?? undefined, focus.rest, plan.rounds) : stored;
   const starting = useIsMutating({ mutationKey: writes.startFocus, predicate: m =>
     (m.state.variables as { id: string } | undefined)?.id === saved?.session }) > 0;
-  const setsLeft = !!plan && !!step && !!sessions && roundsToday(plan, step, sessions) > 0;
+  // A set left for something else is not done either, even when it was the first.
+  const cut = metaStore.useValue().cut;
+  const setsLeft = !!plan && !!step && !!sessions && (roundsToday(plan, step, sessions) > 0 || !!(saved?.session && cut[saved.session]));
   const ownedBreak = !!saved?.session && saved.session === focus.rest?.nextSessionId
     && focus.rest.taskId === saved.steps[saved.index].id;
   const ready = hydrated && restReady && !!owner && !!tasks && !!sessions;
@@ -143,7 +146,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     if (resting) focus.endRest();
     else if (queue.session) {
       if (focus.running?.id !== queue.session || linked !== queue.steps[queue.index].id) return false;
-      focus.stop('completed', { skipRest: true });
+      focus.stop('completed', { skipRest: true, left: !stop && !!next && next.id !== queue.steps[queue.index].id });
     }
     if (stop) {
       taskRun.set(null);
