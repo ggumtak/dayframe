@@ -136,7 +136,7 @@ const sizes = [320, 360].flatMap(width => [false, true].map(large => ({ width, l
 export default [
   shot('growth', 'active', '/growth', [text(c.plans), text('수채화 그리기')]),
   shot('on-track', 'active', '/reading', [text(c.status.onTrack)]),
-  shot('behind', 'behind', '/reading', [text(c.replan), oneLine]),
+  shot('behind', 'behind', '/reading', [tap(c.status.behind), text(c.goalName), oneLine]),
   shot('empty', 'empty', '/reading', [text(c.status.chooseBook)]),
   shot('unknown', 'unknown', '/reading', [text(c.unknownPages)]),
   shot('today', 'active', '/', [text(c.amountShort(12, 30)), checkStrip]),

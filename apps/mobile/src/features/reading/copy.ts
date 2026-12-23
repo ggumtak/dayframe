@@ -54,7 +54,6 @@ export const status = {
   complete, chooseBook: firstBook, unknownTotal: unknown, confirmFinish: '마지막 쪽까지 읽었어요',
 } as const;
 export const gentleStart = '오늘부터 가볍게 시작해요';
-export const replan = '계획 조정하기';
 export const log = '읽은 곳 기록하기';
 export const editLog = '그날 독서 기록 고치기';
 export const progress = '읽은 곳 기록하기';
