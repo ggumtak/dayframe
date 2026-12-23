@@ -12,7 +12,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, w
 import Svg, { Circle } from 'react-native-svg';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { useSortableRow } from '@/components/SortableList';
+import { useHoldBlock, useSortableRow } from '@/components/SortableList';
 import { Button, Divider, Icon, IconButton, Row, SelectBox, Sheet, Txt, useOnCard } from '@/components/ui';
 import { requireHabitDay, useHabitActions } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
@@ -435,6 +435,7 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
   priority: Priority; progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; onLongPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
+  const blockHold = useHoldBlock();
   const tone = priorityTone(colors, priority);
   const scale = useSharedValue(1);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -447,6 +448,8 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
       accessibilityRole="checkbox" aria-checked={done || (progress > 0 ? 'mixed' : false)}
       accessibilityLabel={label} accessibilityHint="길게 눌러 기록 조절이나 건너뛰기를 선택할 수 있습니다" hitSlop={6}
       delayLongPress={350}
+      onPressIn={() => blockHold(true)}
+      onPressOut={() => blockHold(false)}
       onLongPress={onLongPress}
       onPress={() => {
         scale.set(withSequence(withTiming(0.86, { duration: 80 }), withSpring(1, { damping: 8, stiffness: 300 })));
