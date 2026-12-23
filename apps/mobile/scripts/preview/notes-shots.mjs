@@ -67,8 +67,11 @@ export default [
   { ...base, name: 'notes-book', path: open(2), steps: [tap('이 글 관리'), { click: { text: '책 연결하기' } }, see(book.title), { snap: 'pick' }, { click: { text: book.title } }, see('연결한 책: ' + book.title)] },
   { ...base, name: 'notes-copies', path: open(5), steps: [see('다른 기기에서 쓴 글 2개'), { snap: 'editor' }, { click: { text: '다른 기기에서 쓴 글 2개' } }, see('아래에 이어 붙이기')] },
   { ...base, ...size(320), ...large, name: 'notes-copies-320-large', path: open(5), steps: [{ click: { text: '다른 기기에서 쓴 글 2개' } }, see('이 글로 바꾸기'), fits] },
-  { ...base, name: 'notes-delete', path: '/diary?section=note', steps: [{ click: { text: '오늘 떠오른 문장' } }, tap('이 글 관리'), { click: { text: '이 글 지우기' } }, see('글을 지웠어요'), { snap: 'gone' }, { click: { text: '실행 취소' } }, see('오늘 떠오른 문장')] },
-  { ...base, name: 'notes-search', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '걸어간 이유' } }, see('…'), fits] },
+  { ...base, name: 'notes-delete', path: '/diary?section=note', steps: [{ click: { text: '오늘 떠오른 문장' } }, tap('이 글 관리'), { click: { text: '이 글 지우기' } }, see('글을 지웠어요. 30일 동안 되살릴 수 있어요.'), { snap: 'gone' }, { click: { text: '실행 취소' } }, see('오늘 떠오른 문장')] },
+  { ...base, name: 'notes-search', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '걸어간 이유' } }, { wait: 300 }, { measure: async page => {
+    assert.equal(await page.getByText(/^….*걸어간 이유/).count(), 1);
+    assert.equal(await page.getByText('오늘 떠오른 문장').count(), 0);
+  } }, fits] },
   { ...base, name: 'notes-search-none', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '없는 말' } }, see('찾는 글이 없어요')] },
   { ...base, name: 'notes-deleted', steps: [{ click: { text: '최근 지운 글 2개' } }, see('지운 글 예시'), fits, { snap: 'list' },
     { click: { text: '완전히 지우기' } }, see('이 글을 완전히 지울까요?')] },

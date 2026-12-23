@@ -76,10 +76,10 @@ export function useRecordSync(id?: string) {
     };
     const edit = onRecordEdit(slow => {
       setStatus('동기화 대기');
-      // A long text being typed is sent every two seconds. Anything else goes at once, and takes the text along.
+      // A long text being typed is sent every five seconds: each request also names every record known here. Anything else goes at once, and takes the text along.
       if (slow && delay !== undefined) return;
       clearTimeout(delay);
-      delay = setTimeout(run, slow ? 2000 : 450);
+      delay = setTimeout(run, slow ? 5000 : 450);
     });
     // Edits, coming to the front and reconnecting sync at once. The idle poll only brings other devices'
     // changes and retries a failed sync while the app stays open. Each poll wakes the radio, so keep it slow.

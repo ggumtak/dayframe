@@ -352,7 +352,7 @@ export default function DiaryTab() {
                 onPress={handleOpenMenu}
               />
             ) : null}
-            {collection || activeSection === 'mistake' ? (
+            {(collection && activeSection !== 'note') || activeSection === 'mistake' ? (
               <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => router.push('/settings')} />
             ) : null}
           </View>

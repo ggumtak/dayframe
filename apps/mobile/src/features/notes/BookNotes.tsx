@@ -17,7 +17,7 @@ export function BookNotes({ owner, book, leave }: { owner: string; book: { id: s
     <View>
       <Row icon="edit-3" label={c.writeReview} onPress={() => { leave(); openNewNote(book); }} />
       {pages.length ? <Txt variant="smallStrong" tone="muted" accessibilityRole="header">{c.bookNotes}</Txt> : null}
-      {pages.map(page => <Row key={page.id} label={noteLines(page).heading || c.blank} detail={c.date(noteTime(page))}
+      {pages.map(page => <Row key={page.id} label={noteLines(page).heading || c.blank} detail={c.date(noteTime(page))} detailBelow
         onPress={() => { leave(); openNote(page.id); }} />)}
     </View>
   );

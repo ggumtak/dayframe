@@ -78,7 +78,7 @@ export const notePages = {
   ...isolatedPages(pageStore(notePrefix, isNoteKey, readNote, receiveNotes), true),
   /** Long texts share one request with everything else, which has 20 seconds. */
   weight: (page: NotePage) => page.text.value.length + page.copies.reduce((sum, copy) => sum + (copy.text?.length ?? 0), 0),
-  /** Typing goes on for minutes. Send it every two seconds, not at every pause. */
+  /** Typing goes on for minutes. Send it every five seconds, not at every pause. Leaving the note sends it at once. */
   slow: true as const,
 };
 
