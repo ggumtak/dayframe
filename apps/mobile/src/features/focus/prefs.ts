@@ -33,6 +33,8 @@ const MOD_KEY = 'dayframe-focus-session-mod';
 let currentMod: FocusSessionMod = EMPTY_SESSION_MOD;
 let modLoaded = false;
 let modRead: Promise<void> = Promise.resolve();
+/** The stored value has been read (never true when that failed), so changing it loses no earlier pause or extension. */
+let modReady = false;
 const modListeners = new Set<() => void>();
 
 function normalizeSessionMod(raw: string | null): FocusSessionMod {
@@ -60,18 +62,16 @@ function ensureModLoaded() {
   modLoaded = true;
   modRead = recordStorage.getItem(MOD_KEY)
     .then((raw) => {
-      if (!raw) return;
+      modReady = true;
       const next = normalizeSessionMod(raw);
-      if (next.id) {
-        currentMod = next;
-        modListeners.forEach((listener) => listener());
-      }
+      if (next.id) currentMod = next;
+      modListeners.forEach((listener) => listener());
     })
     .catch(() => {});
 }
 
 onRecordChange(MOD_KEY, raw => {
-  modLoaded = true;
+  modLoaded = modReady = true;
   currentMod = normalizeSessionMod(raw);
   modListeners.forEach(listener => listener());
 });
@@ -108,3 +108,6 @@ function getSessionModServerSnapshot(): FocusSessionMod {
 export function useFocusSessionMod(): FocusSessionMod {
   return useSyncExternalStore(subscribeSessionMod, getSessionModSnapshot, getSessionModServerSnapshot);
 }
+
+const getModReady = () => modReady;
+export const useFocusSessionModReady = () => useSyncExternalStore(subscribeSessionMod, getModReady, getModReady);
