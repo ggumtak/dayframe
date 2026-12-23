@@ -368,7 +368,7 @@ export const editRunSetup = (api: TaskAccess, read: Read, area: typeof runAreas[
 
 /** For delete_task: where each kind is stored, and how an entry reads in the preview. */
 export const deletableRuns = {
-  rotations: { key: rotationsKey, warning: "The rotation is erased, with where it stopped. Its habits and their records stay.",
+  rotations: { key: rotationsKey, warning: "The rotation is erased. Its habits and their records stay.",
     list: (stored: readonly unknown[], personal: boolean) => normalizeRotationGroups(stored).map(group => showRotation(group, personal)) },
   break_ideas: { key: ideasKey, warning: "The idea is taken off the list for breaks.",
     list: (stored: readonly unknown[]) => parseBreakIdeas(stored).map(({ id, text }) => ({ id, name: text })) },
