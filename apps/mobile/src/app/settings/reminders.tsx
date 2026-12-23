@@ -13,6 +13,7 @@ import { setHabitReminder, useReminderOverrides } from '@/features/reminders/ove
 import { defaultReminderSettings, type ReminderSettings as ReminderPlanSettings } from '@/features/reminders/plan';
 import { HabitReminderChips, REMINDERS_SUPPORTED, timeLabel } from '@/features/reminders/ReminderChips';
 import { setReminderSettings, useReminderSettings } from '@/features/reminders/settings';
+import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, LinkRow, ResetDefaults, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
 import { haptic } from '@/lib/haptics';
@@ -31,8 +32,12 @@ const LEAD_OPTIONS: readonly { value: ReminderPlanSettings['leadMinutes']; label
   { value: 30, label: '30분 전' },
   { value: 60, label: '1시간 전' },
 ];
-const ALL_DAY_HOURS: readonly (number | null)[] = [null, 7, 8, 9, 10, 18];
-const BRIEFING_HOURS: readonly (number | null)[] = [null, 7, 8, 9, 21];
+/** Every hour from 5 to 23, and the one set now if it is another (AI 비서 can set any). */
+const hourOptions = (current: number | null, timeFormat: TimeFormat): { value: number | null; label: string }[] => {
+  const hours = Array.from({ length: 19 }, (_, index) => index + 5);
+  if (current !== null && !hours.includes(current)) hours.unshift(current);
+  return [{ value: null, label: '끄기' }, ...hours.map((hour) => ({ value: hour, label: hourLabel(hour, timeFormat) }))];
+};
 
 /** 할 일 · 습관 알림: the task alert settings, and every habit's daily alert in one list. */
 export default function ReminderSettings() {
@@ -56,14 +61,9 @@ export default function ReminderSettings() {
     return () => subscription.remove();
   }, [check]);
 
-  const allDayOptions = useMemo(
-    () => ALL_DAY_HOURS.map((hour) => ({ value: hour, label: hour === null ? '끄기' : hourLabel(hour, timeFormat) })),
-    [timeFormat],
-  );
-  const briefingOptions = useMemo(
-    () => BRIEFING_HOURS.map((hour) => ({ value: hour, label: hour === null ? '끄기' : hourLabel(hour, timeFormat) })),
-    [timeFormat],
-  );
+  const currentBriefing = settings.briefingHour === undefined ? 8 : settings.briefingHour;
+  const allDayOptions = useMemo(() => hourOptions(settings.allDayHour, timeFormat), [settings.allDayHour, timeFormat]);
+  const briefingOptions = useMemo(() => hourOptions(currentBriefing, timeFormat), [currentBriefing, timeFormat]);
 
   if (!REMINDERS_SUPPORTED) {
     return (
@@ -73,7 +73,6 @@ export default function ReminderSettings() {
     );
   }
 
-  const currentBriefing = settings.briefingHour === undefined ? 8 : settings.briefingHour;
   const isDefaultTaskReminders = settings.enabled === defaultReminderSettings.enabled
     && settings.leadMinutes === defaultReminderSettings.leadMinutes
     && settings.allDayHour === defaultReminderSettings.allDayHour

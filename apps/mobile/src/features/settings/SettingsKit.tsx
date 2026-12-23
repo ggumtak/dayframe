@@ -1,6 +1,6 @@
 import { type Href, router } from 'expo-router';
-import { type ReactNode, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { type ReactNode, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { confirmCopy } from '@/components/confirmCopy';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -9,6 +9,8 @@ import {
 } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
+
+const SHEET_LIST_MAX = 400;
 
 function IconTile({ name, tone = 'default' }: { name: IconName; tone?: 'default' | 'accent' | 'danger' }) {
   const { colors } = useTheme();
@@ -163,14 +165,22 @@ export function ChoiceSheet<T extends string | number | null>({
   disabled?: readonly T[];
 }) {
   const { colors } = useTheme();
+  const list = useRef<ScrollViewInstance>(null);
+  const chosen = useRef({ y: 0, height: 0 });
+  // A long list opens with the current choice in view.
+  const reveal = () => {
+    const { y, height } = chosen.current;
+    if (y + height > SHEET_LIST_MAX) list.current?.scrollTo({ y: y - (SHEET_LIST_MAX - height) / 2, animated: false });
+  };
   return (
     <Sheet visible={visible} title={label} onClose={onClose}>
-      <ScrollView style={styles.sheetList} bounces={false}>
+      <ScrollView ref={list} style={styles.sheetList} bounces={false} onContentSizeChange={reveal}>
         {options.map((option, index) => {
           const selected = option.value === value;
           const off = !!disabled?.includes(option.value) && !selected;
           return (
-            <View key={String(option.value)} style={off ? styles.disabledOption : undefined}>
+            <View key={String(option.value)} style={off ? styles.disabledOption : undefined}
+              onLayout={selected ? ({ nativeEvent }) => { chosen.current = nativeEvent.layout; reveal(); } : undefined}>
               {index > 0 ? <Divider /> : null}
               <Row
                 icon={option.icon}
@@ -333,7 +343,7 @@ const styles = StyleSheet.create({
   choiceLabel: { flexShrink: 1 },
   choiceTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, marginLeft: 'auto' },
   valueBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, flexShrink: 1 },
-  sheetList: { maxHeight: 400 },
+  sheetList: { maxHeight: SHEET_LIST_MAX },
   sheetDesc: { paddingTop: space.md, paddingBottom: space.xs },
   disabledOption: { opacity: 0.45 },
   toggleRow: {
