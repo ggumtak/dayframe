@@ -208,6 +208,17 @@ function command(user) {
       actions: [commandAction('set_schedule_feedback', today.date, [['diary_content', '오전에 산책했어요.']])] };
   }
 
+  if (requestText === '목록이랑 섹션 순서 바꾸고 복제도 해 줘') {
+    const ids = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(user)?.[1] ?? '').split('\n')
+      .map((row) => /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim());
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('reorder_lists', '', [['ordered_ids', ids('lists').slice(1).join(',')]]),
+      commandAction('reorder_sections', '', [['ordered_ids', ids('sections').reverse().join(',')]]),
+      commandAction('duplicate_task', firstTask.id),
+      commandAction('add_template', '', [['title', '주말 청소'], ['subtask', '창문 닦기'], ['subtask', '이불 빨기']]),
+    ] };
+  }
+
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };

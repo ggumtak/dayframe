@@ -122,6 +122,8 @@ test('mixed assistant batch waits for stale inverse and still reverses deferred 
   }]);
   assert.equal(ok, false);
   assert.deepEqual(results, ['step', 'task']);
+  assert.equal(await undoBatch([async () => false]), false);
+  assert.equal(await undoBatch([() => undefined]), true);
 });
 
 test('protected and overflowing unions keep valid local inputs, unrelated rows and device settings available', () => {

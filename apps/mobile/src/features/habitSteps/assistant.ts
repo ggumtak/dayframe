@@ -93,7 +93,7 @@ export function habitDetailsForPrompt<T extends Parent & { archived_at: string |
 export async function undoBatch(actions: (() => unknown)[]) {
   let complete = true;
   for (const undo of actions.slice().reverse()) {
-    try { await undo(); } catch { complete = false; }
+    try { if (await undo() === false) complete = false; } catch { complete = false; }
   }
   return complete;
 }
