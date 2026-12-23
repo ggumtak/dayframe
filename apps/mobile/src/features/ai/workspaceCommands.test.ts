@@ -264,7 +264,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     previousRoutines({ revision: 2, base: page }, { payload: { version: 1, revision: 1, previous: page } })) };
   const skin = { ...workspace, attachment: { area: '피부', date, ...skinAttachment(parseRoutine({ title: '솜별', week: Array(7).fill(['a', 'a']),
     routines: [{ id: 'a', title: '구름', blocks: [{ steps: [{ id: 's', text: '별비 폼' }] }] }] }, () => 'x'), 'paper-owner', {}) } };
-  const focused = { ...workspace, focusRecords: [{ id: 'f', date, time: '09:00', minutes: 25, started_at: nowIso, ended_at: nowIso }] };
+  const focused = { ...workspace, focusRecords: [{ id: 'f', date, time: '09:00', minutes: 25, counted: true, started_at: nowIso, ended_at: nowIso }] };
   // 버킷리스트, 성장 and 피부 as attached. Each lets only what was shown be changed.
   const wishes = [{ id: 'w1', title: '바다 보기', done: false }, { id: 'w2', title: '별 보기', done: false }];
   const practice = { id: 'p1', kind: 'practice' as const, name: '기타', createdAt: 1, updatedAt: 1 };

@@ -1,6 +1,7 @@
 import { type Block, type File, parseRoutine, type Routine, type Section } from '../../../../../packages/shared/skincare.ts';
 import { uid } from '../../../../../packages/shared/workout.ts';
 import { same } from '../sync/records.ts';
+import { AFTER_EXERCISE, BEFORE_EXERCISE } from '../skin/copy.ts';
 import { fileOf, restoreSkin, save, type SkinBook } from '../skin/state.ts';
 import { recordCopy as c } from './recordCopy.ts';
 
@@ -9,7 +10,7 @@ import { recordCopy as c } from './recordCopy.ts';
 type Kind = 'title' | 'subtitle' | 'paragraph' | 'bullet' | 'step' | 'cell' | 'closing';
 type Line = { n: number; kind: Kind; where: string; text: string; id?: string };
 type Change = { text?: string; remove?: boolean; after?: string[] };
-export type SkinTargets = { owner: string; document: Routine; lines: Map<string, { line: Line; view: unknown }>; routines: Section[] };
+export type SkinTargets = { owner: string; document: Routine; lines: Map<string, { line: Line; view: unknown }>; routines: Pick<Section, 'id' | 'title'>[] };
 export type SkinEdit = { kind: 'edit_skin_routine'; owner: string; seen: Routine; title: string; detail: string } & (
   { line: number; edit: Change } | { day: number; half: number; routine: string });
 
@@ -19,6 +20,15 @@ const days = ['월', '화', '수', '목', '금', '토', '일'];
 const halves = ['아침', '저녁'];
 /** Only a list can take a new line or lose one: a paragraph or a table cell is reworded. */
 const listed = (kind: Kind) => kind === 'step' || kind === 'bullet';
+
+/** What the request and the cards call a section. Two with the same title are told apart by their order. */
+function sectionNames(doc: Routine) {
+  const all = [...doc.routines, ...(doc.exercise ? [doc.exercise] : []), ...(doc.alternative ? [doc.alternative] : []), ...(doc.references ?? [])];
+  return (row: { title: string }) => {
+    const twins: { title: string }[] = all.filter(other => other.title === row.title);
+    return twins.length > 1 ? c.nth(row.title, twins.indexOf(row) + 1) : row.title;
+  };
+}
 
 /** Every text of the document in reading order, and the same walk to rebuild it with some of them changed. */
 function rebuild(doc: Routine, change: (line: Line) => Change | undefined) {
@@ -43,13 +53,15 @@ function rebuild(doc: Routine, change: (line: Line) => Change | undefined) {
     const steps = list(block.steps, 'step', where, (value, step) => step ? { ...step, text: value } : value);
     return steps.length ? [{ steps }] : [];
   });
-  const section = (row: Section) => ({ id: row.id, ...heading(row, row.title), blocks: blocks(row.blocks, row.title) });
+  const name = sectionNames(doc);
+  const section = (row: Section) => ({ id: row.id, ...heading(row, name(row)), blocks: blocks(row.blocks, name(row)) });
   return {
     ...heading(doc, ''),
     ...(doc.intro && { intro: blocks(doc.intro, '') }),
     routines: doc.routines.map(section), week: doc.week,
-    ...(doc.exercise && { exercise: { ...heading(doc.exercise, doc.exercise.title),
-      before: blocks(doc.exercise.before, doc.exercise.title), after: blocks(doc.exercise.after, doc.exercise.title) } }),
+    ...(doc.exercise && { exercise: { ...heading(doc.exercise, name(doc.exercise)),
+      before: blocks(doc.exercise.before, name(doc.exercise) + ' · ' + BEFORE_EXERCISE),
+      after: blocks(doc.exercise.after, name(doc.exercise) + ' · ' + AFTER_EXERCISE) } }),
     ...(doc.alternative && { alternative: section(doc.alternative) }),
     ...(doc.references && { references: doc.references.map(section) }),
     ...(doc.closing !== undefined && { closing: text('closing', '', doc.closing) }),
@@ -70,13 +82,14 @@ export function skinAttachment(document: Routine, owner: string, checks: unknown
     }
     return undefined;
   });
-  const names = new Map(document.routines.map(row => [row.id, row.title]));
+  const name = sectionNames(document), routines = document.routines.map(row => ({ id: row.id, title: name(row) }));
+  const names = new Map(routines.map(row => [row.id, row.title]));
   const record = {
-    routines: document.routines.map(row => ({ id: row.id, title: row.title })),
+    routines,
     week: document.week.map(([morning, evening], day) => [days[day], names.get(morning), names.get(evening)]),
     checks, sections,
   };
-  return { record, skin: { owner, document, lines, routines: document.routines } satisfies SkinTargets };
+  return { record, skin: { owner, document, lines, routines } satisfies SkinTargets };
 }
 
 export function parseSkinEdit(id: string, fields: ReadonlyMap<string, unknown>, { owner, document, lines, routines }: SkinTargets,
@@ -99,16 +112,19 @@ export function parseSkinEdit(id: string, fields: ReadonlyMap<string, unknown>, 
   const target = lines.get(id);
   if (!target || !shown(target.view)) return null;
   const { line } = target, text = get('skin_text');
+  // The same words twice under one heading: the card says which of them.
+  const twins = [...lines.values()].filter(other => other.line.where === line.where && other.line.text === line.text);
+  const shownText = twins.length > 1 ? c.nth(line.text, twins.indexOf(target) + 1) : line.text;
   if (action === 'remove') {
     if (!only('skin_action') || !listed(line.kind)) return null;
-    return valid({ ...base, line: line.n, edit: { remove: true }, title: line.where, detail: c.skinRemove(line.text) });
+    return valid({ ...base, line: line.n, edit: { remove: true }, title: line.where, detail: c.skinRemove(shownText) });
   }
   if (!only('skin_action', 'skin_text')) return null;
   if (action === 'add_after' && listed(line.kind)) {
-    return valid({ ...base, line: line.n, edit: { after: [text] }, title: [line.where, text].filter(Boolean).join(' · '), detail: c.skinAdd(line.text) });
+    return valid({ ...base, line: line.n, edit: { after: [text] }, title: [line.where, text].filter(Boolean).join(' · '), detail: c.skinAdd(shownText) });
   }
   if (action !== 'replace' || text === line.text) return null;
-  return valid({ ...base, line: line.n, edit: { text }, title: line.where || line.text, detail: line.text + ' → ' + text });
+  return valid({ ...base, line: line.n, edit: { text }, title: line.where || line.text, detail: shownText + ' → ' + text });
 }
 
 /** All chosen edits at once, on the document they were made from. Two that touch the same place are refused. */
@@ -136,7 +152,7 @@ export function applySkin(book: SkinBook, owner: string, edits: SkinEdit[]) {
   if (!before || !seen || edits.some(edit => edit.owner !== owner) || !same(before.document, seen)) throw new RoutineChanged();
   const next = save(book, before.document, editSkin(seen, edits));
   const after = fileOf(next)!;
-  return { book: next, undo: (now: SkinBook) => undoSkin(now, before, after) };
+  return { book: next, undo: [(now: SkinBook) => undoSkin(now, before, after)] };
 }
 
 function undoSkin(book: SkinBook, before: File, after: File) {

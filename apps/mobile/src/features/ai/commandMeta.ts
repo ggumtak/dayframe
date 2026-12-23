@@ -2,6 +2,7 @@ import { stepCopy } from '../habitSteps/copy.ts';
 // Safety classification, Korean display labels, and deletion permission copy for AI 자유 부탁 actions.
 // Pure: zero React Native imports so Node can test it directly.
 import { confirmCopy } from '../../components/confirmCopy.ts';
+import { isPlanningOperation } from './planningCommands.ts';
 import { WORKSPACE_LABELS } from './workspaceCommands.ts';
 import type { CommandAction, CommandActionKind } from './schemas.ts';
 
@@ -45,7 +46,8 @@ export function isDeleteAction(input: CommandAction | CommandActionKind): boolea
 
 /** Applied with others, this leaves the whole batch without an undo. */
 export const blocksBatchUndo = (action: CommandAction, completed?: (id: string) => unknown) =>
-  isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') ||
+  isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') || isPlanningOperation(action) ||
+  (action.kind === 'update_setting' && !!action.settingKey?.startsWith('planning_')) ||
   (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
   (action.kind === 'delete_task' && !!action.taskId && !!completed?.(action.taskId));
 

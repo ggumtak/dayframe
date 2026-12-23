@@ -7,8 +7,8 @@ import { parseReadingEdit, readingAttachment, readingBatch, returnBooks } from '
 import { editReadingBook, readingMonth, readingView, type ReadingPage } from '../reading/model.ts';
 import { type ReadingReplica, saveReading } from '../reading/state.ts';
 import { DEFAULT_TAB_BAR } from '../settings/tabBar.ts';
-import { history, saveEntry } from '../workout/state.ts';
-import { buildDeleteConfirmCopy, isIrreversibleDeleteAction, requiresDeleteConfirmation } from './commandMeta.ts';
+import { history, routines, saveEntry } from '../workout/state.ts';
+import { blocksBatchUndo, buildDeleteConfirmCopy, isIrreversibleDeleteAction, requiresDeleteConfirmation } from './commandMeta.ts';
 import { focusRecords, sameFocus } from './recordCommands.ts';
 import { recordCopy } from './recordCopy.ts';
 import { applyRoutines, type RoutineEdit } from './routineEditing.ts';
@@ -28,18 +28,27 @@ const ask = (w: Workspace, kind: string, target_id: string, params: Record<strin
 const session = (n: number, patch: Partial<FocusSession> = {}) => ({ id: id(n), status: 'completed', task_id: null, habit_id: null,
   started_at: day + 'T0' + n + ':00:00Z', ended_at: day + 'T0' + n + ':25:00Z', ...patch }) as FocusSession;
 
+const nothing = { open: [], completed: [], habits: [] };
+
 test('one ended focus record can be named, is confirmed as permanent, and is matched again before it is deleted', () => {
-  const sessions = [session(1), session(3, { status: 'running', ended_at: null }), session(2)];
-  const records = focusRecords(sessions, row => row.id === id(2) ? '보고서' : undefined, 'UTC', 0);
+  const sessions = [session(1), session(3, { status: 'running', ended_at: null }), session(2, { task_id: id(31) })];
+  const records = focusRecords(sessions, { ...nothing, completed: [{ id: id(31), title: '보고서' }] }, 'UTC', 0);
   assert.deepEqual(records.map(row => row.id), [id(2), id(1)]);
   const w = { ...base, focusRecords: records };
   assert.match(workspacePrompt(w), /"time":"02:00","minutes":25,"name":"보고서"/);
   const [action] = ask(w, 'delete_focus_record', id(2)).actions;
   assert.equal(action.operation?.title, day + ' 02:00 · 25분 · 보고서');
-  assert.equal(action.operation?.detail, recordCopy.focusForever);
+  assert.equal(action.operation?.detail, recordCopy.focusDone);
+  assert.match(recordCopy.focusDone, /합계/);
+  const stopped = focusRecords([session(4, { status: 'cancelled' })], nothing, 'UTC', 0);
+  assert.equal(ask({ ...base, focusRecords: stopped }, 'delete_focus_record', id(4)).actions[0].operation?.detail, recordCopy.focusStopped);
   assert.ok(requiresDeleteConfirmation([action]) && isIrreversibleDeleteAction(action));
   assert.match(buildDeleteConfirmCopy([action], {}).message, /되돌릴 수 없/);
-  for (const other of [id(3), id(9), '']) assert.deepEqual(ask(w, 'delete_focus_record', other).actions, []);
+  for (const other of [id(3), id(9), '']) {
+    const reply = ask(w, 'delete_focus_record', other);
+    assert.deepEqual(reply.actions, []);
+    assert.ok(reply.reply.includes(recordCopy.focusMissing));
+  }
   assert.deepEqual(ask(w, 'delete_focus_record', id(2), { date: day }).actions, []);
   assert.ok(sameFocus(records[0], sessions));
   assert.ok(!sameFocus(records[0], sessions.filter(row => row.id !== id(2))));
@@ -58,7 +67,7 @@ test('deleting one workout record leaves the others and comes back exactly', () 
   const op = action.operation as RoutineEdit;
   const { book: after, undo } = applyRoutines(before, owner, [op]);
   assert.deepEqual(history(after).map(row => row.name), ['구름']);
-  assert.deepEqual(history(undo(after)), history(before));
+  assert.deepEqual(history(undo[0](after)), history(before));
   // Edited or already gone: nothing is deleted.
   const edited = saveEntry(before, { ...entry('종이하늘', 0), name: '바뀐 이름' }, entry('종이하늘', 0));
   assert.throws(() => applyRoutines(edited, owner, [op]));
@@ -105,4 +114,29 @@ test('a finished book is only reopened, and keeps its reading', () => {
   const view = readingView(write(shelf(goal(2), done), writes), day);
   assert.equal(view.finished.length, 0);
   assert.deepEqual(view.active[0].marks, done.marks);
+});
+
+test('a batch that would lose the promised undo is recognised, planning included', () => {
+  const planning = { ...base, planning: { date: day, hour: 4, enabled: true, status: 'pending' as const } };
+  const blocks = (w: Workspace, kind: string, target: string, params?: Record<string, string>) => blocksBatchUndo(ask(w, kind, target, params).actions[0]);
+  assert.ok(blocks(planning, 'complete_planning', day));
+  assert.ok(blocks(planning, 'update_setting', '', { setting_key: 'planning_enabled', setting_value: 'false' }));
+  assert.ok(!blocks(planning, 'update_setting', '', { setting_key: 'haptics_enabled', setting_value: 'false' }));
+});
+
+test('one part of a workout batch that changed since does not hold back the undo of the others', () => {
+  const at = Date.parse(day + 'T01:00:00Z');
+  const sets = [[['별 접기', [['', '7', 60, false]]]]];
+  const log = { id: 'log', name: '종이하늘', start: at, end: at + 60_000, blocks: sets } as Parameters<typeof saveEntry>[1] & object;
+  const plan = { id: 'plan', name: '하루', start: 0, end: 0, blocks: sets } as typeof log;
+  const before = saveEntry(saveEntry(new Map(), plan), log);
+  const w = { ...base, attachment: workoutAttachment(before, owner, day, 'UTC', 0) };
+  const ops = [ask(w, 'delete_workout_record', 'log-0'), ask(w, 'edit_workout_routine', 'plan-0', { title: '이틀' })].map(r => r.actions[0].operation as RoutineEdit);
+  const { book: after, undo } = applyRoutines(before, owner, ops);
+  const changed = saveEntry(after, { ...plan, name: '다른 기기' }, routines(after)[0]);
+  let now = changed, failed = 0;
+  for (const step of [...undo].reverse()) try { now = step(now); } catch { failed++; }
+  assert.equal(failed, 1);
+  assert.deepEqual(history(now), history(before));
+  assert.deepEqual(routines(now).map(row => row.name), ['다른 기기']);
 });

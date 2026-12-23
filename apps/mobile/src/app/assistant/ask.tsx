@@ -2169,10 +2169,6 @@ export default function AskAssistant() {
         }
         const outcome = account && restore.routineOwner === account.id
           ? await restoreRoutines(account.id, restore.previous).catch(() => 'unknown' as const) : 'stale';
-        if (outcome === 'offline') {
-          showToast(recordCopy.restoreOffline, { tone: 'error' });
-          return { appliedCount: 0, showedToast: true };
-        }
         // Done, out of date or unclear: none of them may be sent a second time.
         appliedActions.current.add(ordered[0]);
         setAskRoomDrafts(targetRoomId, null);
@@ -4282,7 +4278,7 @@ export default function AskAssistant() {
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
       focusRecords: focusRecords(queryClient.getQueryData<FocusSession[]>(keys.focus) ?? [],
-        (session) => liveOpen.find((task) => task.id === session.task_id)?.title ?? liveHabits.find((habit) => habit.id === session.habit_id)?.name,
+        { open: liveOpen, completed: liveCompletedSorted, habits: liveHabits },
         zone, getPersonalPrefs().dayStartHour),
       dayData: { calendar: liveDayTypes, meta: liveHabitMeta },
       dayRevisions: account && dayKeys.map(key => recoveryRow(account.id, key)?.revision ?? 0) || undefined,

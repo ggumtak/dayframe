@@ -185,7 +185,7 @@ export function parseWorkspaceOperation(
   if (isRecordKind(kind)) {
     if (kind === 'delete_focus_record') {
       const record = w.focusRecords?.find(row => row.id === id);
-      return record && !fields.size ? { kind, record, title: focusRecordView(record), detail: recordCopy.focusForever } : null;
+      return record && !fields.size ? { kind, record, title: focusRecordView(record), detail: record.counted ? recordCopy.focusDone : recordCopy.focusStopped } : null;
     }
     // A long attachment is cut. Only what was shown whole can be named, and the rest is never part of the change.
     const link = w.attachment, shown = (view: unknown) => attachmentExcerpt(link!).excerpt.includes(JSON.stringify(view));

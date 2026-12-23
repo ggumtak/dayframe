@@ -212,5 +212,6 @@ export function applyRoutines(book: WorkoutBook, owner: string, edits: RoutineEd
       return saveEntry(now, plan, value);
     });
   }
-  return { book: next, undo: (now: WorkoutBook) => undo.reduceRight((book, step) => step(book), now) };
+  // Each on its own, to be run from the last: one that no longer fits does not hold back the others.
+  return { book: next, undo };
 }

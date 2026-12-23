@@ -12,6 +12,8 @@ import { applySkin, skinAttachment, type SkinEdit } from './skinEditing.ts';
 import { workoutAttachment } from './workoutWriting.ts';
 import { attachmentExcerpt, type Workspace } from './workspaceCommands.ts';
 
+/** All undo steps from the last, as the toast runs them. */
+const back = <T>(undo: ((now: T) => T)[], now: T) => undo.reduceRight((book, step) => step(book), now);
 const day = '2026-12-14', owner = 'paper-owner';
 const base: Workspace = {
   origin: { screen: 'inbox' }, guide: [], tabs: DEFAULT_TAB_BAR, tasks: [], lists: [], habits: [], filters: [], diaries: [], mistakes: [], insights: [],
@@ -45,7 +47,7 @@ test('피부 · one line is changed and every other text, order and step ID stay
   const { book, undo } = applySkin(skin, owner, [op]);
   const want = JSON.parse(JSON.stringify(doc).replace('가루별 밤', '새 크림'));
   assert.deepEqual(fileOf(book)!.document, want);
-  assert.deepEqual(fileOf(undo(book)), fileOf(skin));
+  assert.deepEqual(fileOf(back(undo, book)), fileOf(skin));
 });
 
 test('피부 · every kind of text can be reworded alone, and two edits of one line are refused', () => {
@@ -86,7 +88,7 @@ test('피부 · a changed document, a later change before undo, and a line that 
   assert.throws(() => applySkin(newer, owner, ops));
   assert.throws(() => applySkin(skin, 'other', ops));
   const { book, undo } = applySkin(skin, owner, ops);
-  assert.throws(() => undo(save(book, fileOf(book)!.document, { ...fileOf(book)!.document, closing: '그 뒤' })));
+  assert.throws(() => back(undo, save(book, fileOf(book)!.document, { ...fileOf(book)!.document, closing: '그 뒤' })));
 
   const long = parseRoutine({ ...doc, routines: doc.routines.map(row => row.id === 'night'
     ? { ...row, blocks: [{ paragraph: '가'.repeat(15000) }, ...row.blocks] } : row), closing: '긴 끝'.repeat(600) }, () => 'x' + ++n);
@@ -117,7 +119,7 @@ test('운동 · one exercise changes, and its memo, the other exercises and the 
   assert.deepEqual(routines(book), [plan('p1', '미는 날',
     [[push.blocks[0][0][0], [['62.5', '10', 90, false], ['62.5', '8', 90, false], ['60', '8', 90, false]]]],
     [push.blocks[1][0]], [[exerciseLabel('새 운동', '가볍게'), [['20', '12', 45, false], ['20', '12', 45, false]]]]), pull]);
-  assert.deepEqual(routines(undo(book)), routines(gym));
+  assert.deepEqual(routines(back(undo, book)), routines(gym));
 });
 
 test('운동 · add, delete and reorder routines, each with an undo that restores exactly', () => {
@@ -128,7 +130,7 @@ test('운동 · add, delete and reorder routines, each with an undo that restore
   ] as [Raw, string[]][]) {
     const { book, undo } = applyRoutines(gym, owner, gymOps(action));
     assert.deepEqual(routines(book).map(row => row.name), names);
-    assert.deepEqual(routines(undo(book)), routines(gym));
+    assert.deepEqual(routines(back(undo, book)), routines(gym));
   }
 });
 
@@ -138,7 +140,7 @@ test('운동 · a routine that changed since is never overwritten or copied, and
   assert.throws(() => applyRoutines(newer, owner, [edit]));
   const { book, undo } = applyRoutines(gym, owner, [edit]);
   const now = routines(book)[0];
-  assert.throws(() => undo(saveEntry(book, { ...now, name: '그 뒤' }, now)));
+  assert.throws(() => back(undo, saveEntry(book, { ...now, name: '그 뒤' }, now)));
   const wrong: Raw[] = [
     ['edit_workout_routine', 'plan-0-0-0', { exercise_sets: '열 번' }], ['edit_workout_routine', 'plan-0-0-0', { exercise_sets: '60x10', exercise_rest: '1,2' }],
     ['edit_workout_routine', 'plan-1-0-0', { exercise_remove: 'true' }], ['edit_workout_routine', 'plan-0-9-0', { exercise_rest: '10' }],
@@ -172,4 +174,28 @@ test('운동 · the previous routines are offered only while nothing was changed
   assert.equal(action.operation?.title, '밀기');
   // Only the screen restores, on the server. It is never part of a local change.
   assert.throws(() => applyRoutines(gym, owner, [action.operation as RoutineEdit]));
+});
+
+test('피부 · a step before and after exercise, twin lines and sections with one title can be told apart on the card', () => {
+  const twin = parseRoutine({ title: '솜별', week: Array(7).fill(['a', 'b']), routines: [
+    { id: 'a', title: '구름', blocks: [{ steps: ['폼'] }] }, { id: 'b', title: '구름', blocks: [{ steps: ['폼'] }, { steps: ['폼'] }] }],
+  exercise: { title: '운동하는 날', before: [{ steps: ['폼'] }], after: [{ steps: ['폼'] }] } }, () => 't' + ++n);
+  const w = { ...base, attachment: { area: '피부', date: day, ...skinAttachment(twin, owner, {}) } };
+  const cards = [...w.attachment.skin.lines].filter(([, { line }]) => line.kind === 'step')
+    .map(([id]) => ask(w, ['edit_skin_routine', id, { skin_action: 'add_after', skin_text: '새 폼' }]).actions[0].operation!).map(op => op.title.replace(' · 새 폼', '') + ' | ' + op.detail);
+  assert.deepEqual(cards, ['구름 · 1번째 | "폼" 아래에 새 항목을 추가해요.', '구름 · 2번째 | "폼 · 1번째" 아래에 새 항목을 추가해요.', '구름 · 2번째 | "폼 · 2번째" 아래에 새 항목을 추가해요.',
+    '운동하는 날 · 운동 전 | "폼" 아래에 새 항목을 추가해요.', '운동하는 날 · 운동 후 | "폼" 아래에 새 항목을 추가해요.']);
+  assert.deepEqual(w.attachment.record.sections.map(section => section.in).filter(title => title.startsWith('운동')),
+    ['운동하는 날', '운동하는 날 · 운동 전', '운동하는 날 · 운동 후']);
+  const [week] = ask(w, ['edit_skin_routine', 'skin-week', { skin_action: 'week', skin_day: '1', skin_half: 'morning', skin_routine: 'b' }]).actions;
+  assert.equal(week.operation!.title, '구름 · 1번째 → 구름 · 2번째');
+});
+
+test('피부 · one attachment lets a step be checked and reworded', () => {
+  const checks = { version: 1 as const, exercise: false, checked: [] };
+  const link = { area: '피부', date: day, ...skinAttachment(doc, owner, checks), writing: { skin: { document: doc, checks } } };
+  const w = { ...base, newId: () => 'new', attachment: link };
+  const id = lineOf('가루별 밤');
+  assert.deepEqual(ask(w, ['check_skin', id, { half: 'morning', checked: 'true' }],
+    ['edit_skin_routine', id, { skin_action: 'replace', skin_text: '새 크림' }]).actions.map(a => a.kind), ['check_skin', 'edit_skin_routine']);
 });

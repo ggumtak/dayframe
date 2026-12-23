@@ -27,7 +27,7 @@ test("a focus record is deleted alone, after its preview, and never while it run
   const b = await parityBackend({ personal: false, tables });
   const { preview, args } = await confirm(b, { area: "focus_sessions", id: id(1) });
   assert.deepEqual([preview.item.task, preview.item.minutes, preview.permanent], ["보고서", 25, true]);
-  assert.match(preview.warning, /cannot be restored/);
+  assert.match(preview.warning, /cannot be restored.*focus totals/);
   await b.refused("delete_task", { ...args, expected: "2026-12-02T01:00:00Z" });
   assert.equal(b.writes().length, 0);
   assert.deepEqual(await b.ok("delete_task", args), { deleted: "2026-12-01T01:00:00Z", area: "focus_sessions" });
@@ -37,6 +37,13 @@ test("a focus record is deleted alone, after its preview, and never while it run
   await b.refused("delete_task", { area: "focus_sessions", id: id(2), date: "2026-12-02" });
   await b.refused("delete_task", { area: "focus_sessions", id: id(2), task_id: id(31) });
   assert.equal(b.tables.focus_sessions.length, 2);
+});
+
+test("only a completed focus record is said to leave the totals", async () => {
+  const b = await parityBackend({ tables: { focus_sessions: [focus(1, { status: "cancelled" })] } });
+  const { preview } = await confirm(b, { area: "focus_sessions", id: id(1) });
+  assert.match(preview.warning, /cannot be restored/);
+  assert.doesNotMatch(preview.warning, /leave the day/);
 });
 
 test("a lost reply after a focus delete is told as deleted, and an unknown end as unknown", async () => {

@@ -1730,7 +1730,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
       if (!operation) {
         // The reply may already speak of it as prepared.
-        if (isRecordKind(kind) && !unread.includes(recordCopy.leftOut)) unread.push(recordCopy.leftOut);
+        const left = kind === 'delete_focus_record' ? recordCopy.focusMissing : recordCopy.leftOut;
+        if (isRecordKind(kind) && !unread.includes(left)) unread.push(left);
         continue;
       }
       if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;

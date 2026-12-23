@@ -47,7 +47,9 @@ async function deleteFocus(api: TaskAccess, args: Args, id: string) {
   return confirmDelete(args, {
     area: "focus_sessions", id, name: started_at, state: session,
     item: { id, started_at, ended_at, minutes, status: session.status, ...(task ? { task } : {}), ...(habit ? { habit } : {}) },
-    warning: "Permanent: the focus record is erased and cannot be restored. Its minutes leave the day's and the week's focus totals. "
+    // Only completed records are counted (features/focus/model.ts).
+    warning: "Permanent: the focus record is erased and cannot be restored. "
+      + (session.status === "completed" ? "Its minutes leave the day's and the week's focus totals. " : "It was stopped early, so no focus total changes. ")
       + "The task, the habit's checks and any practice entry made from it stay.",
     // A lost reply is settled by looking: gone means deleted.
     remove: () => api.records(async db => {
