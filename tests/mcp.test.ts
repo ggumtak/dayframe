@@ -288,8 +288,9 @@ test("clients that cut the instructions at 2,048 characters still get the privat
 test("schedule feedback schema and handler agree on mixed Unicode code points", async () => {
   const { rpc, call } = await backend({ personal: true });
   const schema = (await rpc("tools/list")).body.result.tools[22].inputSchema.properties.content;
-  assert.equal(schema.maxLength, 2000);
-  assert.match(schema.description, /Unicode code points/);
+  // The diary shares the field and takes more. The description and the handler keep the 2,000 of this area.
+  assert.equal(schema.maxLength, 50000);
+  assert.match(schema.description, /schedule_feedback up to 2000 Unicode code points/);
   const content = "a".repeat(1999) + "🌙";
   const request = { area: "schedule_feedback", date: logicalToday(), revision: 0, content };
   // Some validators reject surrogate escapes in a pattern, and with it the whole tool. The handler checks instead.

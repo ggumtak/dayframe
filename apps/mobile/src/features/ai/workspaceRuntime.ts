@@ -49,6 +49,24 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'undo_day_type_change':
       // The asynchronous native release, habit logs and durable account writes run in ask.tsx.
       return null;
+    case 'choose_resolution':
+    case 'clear_resolution':
+    case 'set_week_commitment':
+    case 'link_mistake_task':
+    case 'add_wish':
+    case 'update_wish':
+    case 'reorder_wishes':
+    case 'delete_wish':
+    case 'add_practice':
+    case 'update_practice':
+    case 'log_practice':
+    case 'update_practice_log':
+    case 'delete_practice_log':
+    case 'set_practice_pledge':
+    case 'delete_practice_pledge':
+    case 'check_skin':
+      // Kept per account: writingRuntime.ts applies them.
+      return null;
     case 'set_reading_goal':
     case 'add_reading_book':
     case 'log_reading':
@@ -165,7 +183,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
         : setTabHidden(before, op.tab, op.kind === 'hide_tab');
       setTabBarConfig(next);
       return { undo: () => {
-        if (JSON.stringify(getTabBarConfig()) === JSON.stringify(next)) setTabBarConfig(before);
+        if (JSON.stringify(getTabBarConfig()) !== JSON.stringify(next)) return false;
+        setTabBarConfig(before);
       } };
     }
     case 'start_run_focus':
@@ -197,7 +216,10 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       }
       updateInsight(op.entry.id, op.patch);
       const edited = insights.get().find(item => item.id === op.entry.id);
-      return { undo: () => insights.set(list => list.map(item => item === edited ? op.entry : item)) };
+      return { undo: () => {
+        if (!edited || !insights.get().includes(edited)) return false;
+        insights.set(list => list.map(item => item === edited ? op.entry : item));
+      } };
     }
     case 'add_mistake':
     case 'update_mistake':

@@ -10,6 +10,7 @@ import { useHabitLogs, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import { type CompleteTaskVars, type CreateTaskVars, useTasks } from '@/data/tasks';
 import { useAiPrefs } from '@/features/ai/prefs';
+import { writingCopy } from '@/features/ai/writingCopy';
 import { useMistakeStore } from '@/features/diary/store';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -28,7 +29,7 @@ import { type Commitment, type Practice, weeksKey } from './model';
 import { freeSlots, placeOnce, practiceTaskTitle, slotRange, type Slot } from './schedule';
 import { Changed, current, update } from './state';
 
-const results = { done: '해냈어요', some: '조금 했어요', closed: '여기서 마칠게요' } as const;
+const { results } = writingCopy;
 export type WeekDraft = { week: string; before?: Commitment; text?: string; practice: Practice };
 type Props = { owner: string; close: () => void };
 

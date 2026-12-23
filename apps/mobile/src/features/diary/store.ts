@@ -32,7 +32,6 @@ import {
   updateMistakeRawText,
   upsertDiaryEntry,
 } from './model';
-import { rewrites } from './rewriteStore';
 import { hydrateWeeklyMemos, memoCopies, parseWeeklyMemos, type WeeklyMemos, writeWeeklyMemo } from './weeklyMemo';
 
 export const DIARY_STORAGE_KEY = diaryKey;
@@ -96,12 +95,14 @@ const mistakeStore = createLocalStore<MistakeStoreState>({
   onError: warnLocalWrite,
 });
 
-/** Triggers AsyncStorage hydration early during app startup so saved diaries are warm before the tab opens. */
-export function preloadDiaryStores(): void {
+/**
+ * For a caller that reads 관찰일기 and 실수노트 at once, without a screen that has loaded them. Reads end in order, so when
+ * the last one is back the stores hold what is on disk.
+ */
+export async function loadDiaryStores(): Promise<void> {
   diaryStore.get();
   mistakeStore.get();
-  weeklyMemos.get();
-  rewrites.get();
+  await recordStorage.getItem(DIARY_STORAGE_KEY).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -174,13 +175,17 @@ export function removeDiaryEntry(date: string): void {
 }
 
 /** A command undo must never overwrite more recent edits or lose a conflict copy. */
-export function restoreDeletedDiary(entry: DiaryMap[string]): void {
-  diaryStore.set(prev => prev[entry.date] ? prev : { ...prev, [entry.date]: entry });
+export function restoreDeletedDiary(entry: DiaryMap[string]): boolean {
+  if (diaryStore.get()[entry.date]) return false;
+  diaryStore.set(prev => ({ ...prev, [entry.date]: entry }));
+  return true;
 }
 
-/** The last mistake in a week can carry a review. Restore both, only if no further change was made. */
-export function restoreMistakeChange(before: MistakeStoreState, after: MistakeStoreState): void {
-  mistakeStore.set(current => current === after ? before : current);
+/** The last mistake in a week can carry a review. Restore both, only if no further change was made. False when there was one. */
+export function restoreMistakeChange(before: MistakeStoreState, after: MistakeStoreState): boolean {
+  if (mistakeStore.get() !== after) return false;
+  mistakeStore.set(() => before);
+  return true;
 }
 
 /**

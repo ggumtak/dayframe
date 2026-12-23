@@ -235,6 +235,17 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '이번 주 다짐은 그림으로 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_practice_pledge', '00000000-0000-4000-8010-000000000004', [['pledge_text', '하루에 한 장씩 그리기']])] };
+  if (requestText === '다음 주 한 가지 다짐 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_week_commitment', '', [['commitment', '물도 마시기']])] };
+  if (requestText === '오늘 연습이랑 이번 주 다짐 적어 줘' || requestText === '발표는 이뤘고 바다는 지워 줘') {
+    const id = '00000000-0000-4000-8010-000000000001';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: requestText.startsWith('발표')
+      ? [commandAction('update_wish', 'talk', [['wish_done', 'true']]), commandAction('delete_wish', 'sea')]
+      : [commandAction('log_practice', id, [['did', '두 번째 문단까지 말하기'], ['next', '세 번째 문단'], ['duration_minutes', '15'], ['measured', '95']]),
+        commandAction('set_practice_pledge', id, [['pledge_text', '발표 첫 이 분을 원고 없이 녹음하기']]),
+        commandAction('update_practice', id, [['goal', '영어로 십 분 발표하기'], ['target_date', '2099-05-01']])] };
   if (requestText === '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘') {
     const idea = JSON.parse(/"breakIdeas":(\[.*?\])/.exec(user)?.[1] ?? '[]')[0];
     return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
