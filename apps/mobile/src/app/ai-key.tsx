@@ -259,7 +259,7 @@ export default function AiKeySettings() {
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="send" size={16} color={colors.textMuted} />
           <Txt variant="small" style={{ flex: 1 }}>
-            대화할 때 화면 정보와 선택 항목, 할 일·습관, 저장 필터, 설정, 최근 깨달음·다짐 등을 Anthropic에 보냅니다. 대화에는 ‘일기 본문’을 켜거나 ‘자료’에서 관찰일기를 골랐을 때만 일기와 실수노트 본문을 포함합니다. 키를 저장하면 자동 요약을 위해 실수노트 본문을 Anthropic에 별도로 보냅니다.
+            대화할 때 화면 정보와 선택 항목, 할 일·습관, 저장 필터, 설정, 최근 깨달음·다짐 등을 Anthropic에 보냅니다. 대화에는 ‘일기 본문’을 켰을 때만 관찰일기와 실수노트 본문을 포함하고, ‘자료’에서 관찰일기를 고르면 관찰일기 본문만 포함합니다. 키를 저장하면 자동 요약을 위해 실수노트 본문을 Anthropic에 별도로 보냅니다.
           </Txt>
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
