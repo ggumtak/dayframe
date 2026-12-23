@@ -1791,7 +1791,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               {!parent ? (
                 <Chip
                   icon="link"
-                  label="시작 조건"
+                  label="먼저 끝낼 일"
                   selected={!!validAfterChoice}
                   onPress={() => togglePane('after')} />
               ) : null}
