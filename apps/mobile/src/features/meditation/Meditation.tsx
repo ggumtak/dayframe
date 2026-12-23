@@ -198,11 +198,11 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       const picked = await audio.pick();
       if (!picked) return;
       const { trimmed } = await invoke(owner, 'import', picked);
-      if (trimmed) showToast(c.trimmed);
+      if (trimmed) showToast(c.trimmed, { why: 'unseen' });
       close();
     } catch (error) {
       const text = importError((error as { code?: string }).code);
-      if (text) showToast(text);
+      if (text) showToast(text, { tone: 'error' });
     } finally { wait(false); }
   };
   const bind = (completionTarget: Meditation['completionTarget']) => save({ completionTarget }, true);
