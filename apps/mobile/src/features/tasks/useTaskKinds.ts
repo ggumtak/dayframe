@@ -18,12 +18,14 @@ export function useKindProjection(tasks: Task[] | undefined, failed: boolean) {
   const { data: tags, isError: tagsFailed } = useQuery({ queryKey: keys.tags, queryFn: api.tags });
   const { data: links, isError: linksFailed } = useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
   const pending = useMutationState({
-    filters: { mutationKey: ['write', 'task'], status: 'pending' },
+    // Other writes would only change the length of this list, and with it every reader of the kinds.
+    filters: { mutationKey: ['write', 'task'], status: 'pending', predicate: m => !!pendingKind(m.options.mutationKey?.[2], m.state.variables) },
     select: m => pendingKind(m.options.mutationKey?.[2], m.state.variables),
   });
-  const unavailable = restoring || failed || tagsFailed || linksFailed || !tasks;
-  return useMemo(() => projectKinds(unavailable ? undefined : tags, links, pending, tasks),
-    [unavailable, tags, links, pending, tasks]);
+  const unavailable = restoring || !tasks;
+  const stale = failed || tagsFailed || linksFailed;
+  return useMemo(() => projectKinds(unavailable ? undefined : tags, links, pending, tasks, stale),
+    [unavailable, tags, links, pending, tasks, stale]);
 }
 
 /** For action boundaries only. React may not yet have committed the latest write. */
@@ -34,8 +36,8 @@ export function liveKinds(includeCompleted = false) {
     ? [...completedRows(queryClient), ...open]
     : open;
   const failed = [keys.tasks, keys.tags, keys.taskTags].some(key => queryClient.getQueryState(key)?.status === 'error');
-  return projectKinds(!tasks || failed ? undefined : queryClient.getQueryData<Tag[]>(keys.tags), queryClient.getQueryData<TaskTag[]>(keys.taskTags),
-    pending.map(m => pendingKind(m.options.mutationKey?.[2], m.state.variables)), tasks);
+  return projectKinds(tasks && queryClient.getQueryData<Tag[]>(keys.tags), queryClient.getQueryData<TaskTag[]>(keys.taskTags),
+    pending.map(m => pendingKind(m.options.mutationKey?.[2], m.state.variables)), tasks, failed);
 }
 
 export function refreshKinds() {

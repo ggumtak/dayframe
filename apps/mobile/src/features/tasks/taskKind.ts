@@ -9,8 +9,8 @@ export * from '../../../../../packages/shared/taskKind.ts';
 export type KindChange = { taskId: string; kind: TaskKind };
 
 export function pendingKind(action: unknown, variables: unknown): (KindChange & { initial?: boolean }) | undefined {
-  const v = variables as { id?: string; created?: boolean; taskKind?: TaskKind; tagNames?: string[] } | undefined;
-  if (action === 'kind') return variables as KindChange;
+  const v = variables as { id?: string; created?: boolean; taskKind?: TaskKind; tagNames?: string[] } & Partial<KindChange> | undefined;
+  if (action === 'tags' && v?.taskId && v.kind) return { taskId: v.taskId, kind: v.kind };
   if (action === 'create' && v?.id && !v.created) {
     const kind = v.taskKind ?? (v.tagNames?.some(isHiddenTag) ? 'check' : undefined);
     if (kind) return { taskId: v.id, kind, initial: true };
@@ -18,7 +18,9 @@ export function pendingKind(action: unknown, variables: unknown): (KindChange & 
 }
 
 export function projectKinds(tags: readonly Tag[] | undefined, links: readonly TaskTag[] | undefined,
-  pending: readonly ReturnType<typeof pendingKind>[], tasks?: readonly { id: string; kind?: TaskKind }[]) {
+  pending: readonly ReturnType<typeof pendingKind>[], tasks?: readonly { id: string; kind?: TaskKind; user_id?: string }[],
+  /** The last refresh failed: good enough to start a focus session, not to copy a kind. */
+  stale = false) {
   const hidden = new Set(tags?.filter(tag => isHiddenTag(tag.name)).map(tag => tag.id));
   const checks = new Set<string>();
   const focusable = new Set<string>();
@@ -26,7 +28,7 @@ export function projectKinds(tags: readonly Tag[] | undefined, links: readonly T
   const ids = new Set<string>();
   const known = new Set(tags?.map(t => t.id));
   const unclassifiedLinks = new Set<string>();
-  const ready = !!tags && !!links;
+  const ready = !!tags && !!links && !stale;
   for (const link of links ?? []) {
     if (!known.has(link.tag_id)) unclassifiedLinks.add(link.task_id);
     if (!tasks && hidden.has(link.tag_id)) checks.add(link.task_id);
@@ -46,6 +48,15 @@ export function projectKinds(tags: readonly Tag[] | undefined, links: readonly T
     else {
       checks.delete(id);
       focusable.add(id);
+    }
+  }
+  // Rows saved by 3.6.0, or answered by a server that does not send the kind yet: the marker link decides, so they can be
+  // started offline. `kinds` stays without them. A draft still waiting for its list's default has no answer.
+  if (tags && links && tasks?.some(task => !kinds.has(task.id))) {
+    const marked = new Set(links.filter(link => hidden.has(link.tag_id)).map(link => link.task_id));
+    for (const { id, user_id } of tasks) {
+      if (kinds.has(id) || unclassifiedLinks.has(id) || user_id === '') continue;
+      (marked.has(id) ? checks : focusable).add(id);
     }
   }
   return { checks, focusable, kinds, ready, unclassifiedLinks };

@@ -251,7 +251,7 @@ test('pending checks export only real IDs and a later focus edit keeps all ordin
   client.setQueryData(keys.tags, rows.tags);
   client.setQueryData(keys.taskTags, rows.task_tags);
   const queue = (kind: string) => client.getMutationCache().build(client,
-    { mutationKey: ['write', 'task', 'kind'], gcTime: Infinity }, {
+    { mutationKey: ['write', 'task', 'tags'], gcTime: Infinity }, {
       status: 'pending', variables: { taskId: 't', kind }, submittedAt: 1, isPaused: true,
       data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
     });

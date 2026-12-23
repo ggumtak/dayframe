@@ -85,7 +85,8 @@ test('an offline reopen preserves joined kind and unrelated unknowns leave owner
   assert.equal(row.kind, 'check');
   const open = [row, { ...task('a'), kind: 'check' as const }, { ...task('work'), kind: 'focus' as const }, task('unknown')];
   const projection = projectKinds([], [], [], open);
-  assert.ok(!projection.focusable.has('unknown'));
+  // The loaded links say it is not 체크만, which is enough to start it.
+  assert.ok(projection.focusable.has('unknown'));
   assert.equal(reconcile(run, new Map(open.map(t => [t.id, t])),
     [{ id: 'mine', status: 'running', task_id: 'work' }], 'work', false, projection.checks), run);
   assert.ok(appointments(open, projection.checks, 0, 500).some(item => item.id === 'a'));

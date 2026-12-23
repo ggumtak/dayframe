@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { afterEach, before, beforeEach, test } from 'node:test';
-import { QueryClient } from '@tanstack/react-query';
+import { dehydrate, hydrate, QueryClient } from '@tanstack/react-query';
 
 import { cachedData, emptyData } from '../features/backup/offlineData.ts';
 import { planRestore } from '../features/backup/format.ts';
@@ -37,6 +37,8 @@ const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared
 const { state, reset } = await import(mock);
 let api: typeof import('../lib/api.ts').api;
 let refreshKinds: () => void;
+let liveKinds: typeof import('../features/tasks/useTaskKinds.ts').liveKinds;
+let setTaskKind: typeof import('./tasks.ts').setTaskKind;
 before(async () => {
   const src = new URL('../', import.meta.url).href;
   const hooks = registerHooks({ resolve(name, context, next) {
@@ -49,9 +51,9 @@ before(async () => {
     // The handlers register on the client that exists at import time.
     reset(new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity, networkMode: 'always' } } }));
     client = (await import(mock)).queryClient;
-    await import('./tasks.ts');
+    ({ setTaskKind } = await import('./tasks.ts'));
     ({ api } = await import('../lib/api.ts'));
-    ({ refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
+    ({ liveKinds, refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
   } finally { hooks.deregister(); }
 });
 
@@ -73,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => { globalThis.fetch = originalFetch; client.clear(); });
 
+const kindChange = (kind: TaskKind) => ({ taskId: 't', attach: [], detach: [], kind });
 const run = (key: readonly string[], vars: unknown) =>
   client.getMutationCache().build<unknown, Error, unknown, unknown>(client, { mutationKey: key }).execute(vars);
 const row = (id: string, extra: Partial<Task> = {}) => ({
@@ -148,7 +151,7 @@ test('an account change between two requests of one write stops it, and a mere s
   Object.assign(state, { claimed: null, session: null });
   late.release();
   await assert.rejects(write, error => error instanceof ApiFailure && error.status === 401 && shouldRetryWrite(error));
-  await assert.rejects(run(writes.setTaskKind, { taskId: 't', kind: 'check' }), shouldRetryWrite);
+  await assert.rejects(run(writes.setTaskTags, kindChange('check')), shouldRetryWrite);
   Object.assign(state, { claimed: 'A', session: 'A' });
   calls = [];
   await run(writes.createTask, queued);
@@ -168,7 +171,7 @@ test('a kind change answered after the task was completed reaches every copy, bo
     client.setQueryData(keys.doneOn('2026-12-23', 0), []);
     reply = request => (request === 'GET /tags' ? Response.json({ items: [tag], nextOffset: null }) : new Response(null, { status: 204 }));
     const late = delayed((to === 'check' ? 'PUT' : 'DELETE') + ' /tasks/t/tags/marker', new Response(null, { status: 204 }));
-    const change = run(writes.setTaskKind, { taskId: 't', kind: to });
+    const change = run(writes.setTaskTags, kindChange(to));
     await late.waiting;
     // The completion stalls offline behind the change, in the shared order of writes.
     const completion = client.getMutationCache().build(client, { mutationKey: writes.completeTask, retry: false });
@@ -192,6 +195,31 @@ test('a kind change answered after the task was completed reaches every copy, bo
     await assert.rejects(run(writes.reopenTask, row('t', { kind: from, completed_at: 'now' })));
     assert.equal(open().find(task => task.id === 't')?.kind, to);
   }
+});
+
+test('a kind change saved offline is an empty tag edit to a build that does not know it, and still lands here', async () => {
+  const tag = { id: 'marker', user_id: 'A', name: CHECK_ONLY_TAG, created_at: '' };
+  client.setQueryData(keys.tasks, [row('t')]);
+  client.setQueryData(keys.tags, [tag]);
+  client.setQueryData(keys.taskTags, []);
+  reply = () => new Promise(() => {}); // no answer yet
+  setTaskKind('t', 'check');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...liveKinds().checks], ['t']);
+  const disk = JSON.parse(JSON.stringify(dehydrate(client, { shouldDehydrateMutation: () => true }))).mutations;
+  assert.equal(disk.length, 1);
+  // App 3.6.0 has a handler for exactly this key and does nothing for empty lists, so nothing waits behind it.
+  assert.deepEqual(disk[0].mutationKey, ['write', 'task', 'tags']);
+  assert.deepEqual(disk[0].state.variables, { taskId: 't', attach: [], detach: [], kind: 'check' });
+
+  client.getMutationCache().clear();
+  reply = () => new Response(null, { status: 204 });
+  hydrate(client, { queries: [], mutations: [{ ...disk[0], state: { ...disk[0].state, isPaused: true } }] });
+  assert.deepEqual([...liveKinds().checks], ['t']);
+  calls = [];
+  await client.getMutationCache().getAll()[0].continue();
+  assert.deepEqual(calls.map(call => call.request), ['PUT /tasks/t/tags/marker']);
+  assert.equal(open()[0].kind, 'check');
 });
 
 test('a backup between finding the list and creating the task keeps the list', async () => {

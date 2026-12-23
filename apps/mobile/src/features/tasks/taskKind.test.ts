@@ -14,9 +14,9 @@ test('persisted offline creation and the last pending kind win before any real l
   const pending = [pendingKind('create', queued)];
   assert.ok(projectKinds([], [], pending).checks.has('t'));
   assert.equal(pendingKind('create', { ...queued, created: true }), undefined);
-  pending.push(pendingKind('kind', { taskId: 't', kind: 'focus' }));
+  pending.push(pendingKind('tags', { taskId: 't', kind: 'focus' }));
   assert.ok(!projectKinds([tag], [link], pending).checks.has('t'));
-  pending.push(pendingKind('kind', { taskId: 't', kind: 'check' }));
+  pending.push(pendingKind('tags', { taskId: 't', kind: 'check' }));
   assert.ok(projectKinds([], [], pending).checks.has('t'));
   assert.equal(projectKinds(undefined, [], pending).ready, false);
   assert.equal(readKinds(projectKinds([], [link], [], [{ id: 't', kind: 'check' }]), ['t']), null);
@@ -72,7 +72,7 @@ test('unanswered creation cannot overrule a joined kind but a later edit can', (
   const snapshot = projectKinds([tag], [link], pending, joined);
   assert.ok(snapshot.checks.has('t'));
   assert.ok(!snapshot.focusable.has('t'));
-  pending.push(pendingKind('kind', { taskId: 't', kind: 'focus' }));
+  pending.push(pendingKind('tags', { taskId: 't', kind: 'focus' }));
   assert.ok(projectKinds([tag], [link], pending, joined).focusable.has('t'));
 });
 
@@ -84,6 +84,20 @@ test('source lookup ignores stale unclassified duplicates and unrelated rows but
     assert.equal(readKinds(snapshot, ['t', 'missing']), null);
     assert.equal(readKinds(snapshot, ['t', 'other']), null);
   }
+});
+
+test('rows saved by 3.6.0 can be started offline, while copying still waits for a joined kind', () => {
+  const rows = [{ id: 'plain', user_id: 'me' }, { id: 't', user_id: 'me' }, { id: 'draft', user_id: '' }, { id: 'odd', user_id: 'me' }];
+  const links = [link, { ...link, task_id: 'odd', tag_id: 'not loaded' }];
+  for (const stale of [false, true]) {
+    const saved = projectKinds([tag], links, [], rows, stale);
+    assert.deepEqual([[...saved.focusable], [...saved.checks]], [['plain'], ['t']]);
+    assert.equal(readKinds(saved, ['plain']), null);
+  }
+  // A known kind on either copy of a row still decides, and no tags means no answer.
+  const known = projectKinds([tag], [], [], [{ id: 'plain' }, { id: 'plain', kind: 'check' }]);
+  assert.deepEqual([[...known.focusable], [...known.checks]], [[], ['plain']]);
+  assert.equal(projectKinds(undefined, links, [], rows).focusable.size, 0);
 });
 
 test('copy preflight includes grandchildren before any root is created', () => {

@@ -141,15 +141,15 @@ async function writeKind({ taskId, kind }: KindChange) {
   queryClient.setQueryData<TaskTag[]>(keys.taskTags, links => links && applyOptimisticTaskTags(links, change));
 }
 
-queryClient.setMutationDefaults(writes.setTaskKind, {
-  scope, mutationFn: writeKind, onSettled: () => settle(keys.tasks, keys.tags, keys.taskTags),
-});
-
+/**
+ * Queued as a tag edit that changes no tag. A build without 집중/체크만 (an OTA rollback) runs it as that and goes on;
+ * a key it does not know would never finish and hold up every write behind it.
+ */
 export function setTaskKind(taskId: string, kind: TaskKind) {
-  const mutation = queryClient.getMutationCache().build<void, Error, KindChange, unknown>(queryClient, {
-    mutationKey: writes.setTaskKind, scope,
+  const mutation = queryClient.getMutationCache().build<void, Error, SetTaskTagsVars, unknown>(queryClient, {
+    mutationKey: writes.setTaskTags, scope,
   });
-  void mutation.execute({ taskId, kind }).catch(() => {}); // shared mutation error UI
+  void mutation.execute({ taskId, attach: [], detach: [], kind }).catch(() => {}); // shared mutation error UI
 }
 
 export interface CreateTaskVars extends TagProgress {
@@ -532,11 +532,16 @@ queryClient.setMutationDefaults(writes.rescheduleOverdue, {
   onSettled: () => settle(keys.tasks),
 });
 
-export interface SetTaskTagsVars { taskId: string; attach: string[]; detach: string[] }
+export interface SetTaskTagsVars {
+  taskId: string; attach: string[]; detach: string[];
+  /** A 집중/체크만 change instead of a tag edit: see `setTaskKind`. */
+  kind?: TaskKind;
+}
 
 queryClient.setMutationDefaults(writes.setTaskTags, {
   scope,
   mutationFn: async (vars: SetTaskTagsVars) => {
+    if (vars.kind) return writeKind({ taskId: vars.taskId, kind: vars.kind });
     validateTagIds([...vars.attach, ...vars.detach]);
     const { api } = accountWrite();
     const detachSet = new Set(vars.detach);
@@ -555,7 +560,7 @@ queryClient.setMutationDefaults(writes.setTaskTags, {
     await hold(keys.taskTags);
     queryClient.setQueryData<TaskTag[]>(keys.taskTags, (links) => links && applyOptimisticTaskTags(links, vars));
   },
-  onSettled: () => settle(keys.taskTags),
+  onSettled: (_data, _error, { kind }: SetTaskTagsVars) => (kind ? settle(keys.tasks, keys.tags, keys.taskTags) : settle(keys.taskTags)),
 });
 
 export interface UpdateSectionVars { id: string; patch: SectionPatch }
