@@ -188,7 +188,7 @@ function HabitReminderRow({ habit }: { habit: Habit }) {
           style={({ pressed }) => [styles.label, pressed && { opacity: 0.6 }]}>
           <HabitAvatar name={habit.name} emoji={look.emoji} size={32} />
           <View style={styles.habitText}>
-            <Txt variant="body" numberOfLines={1}>{habit.name}</Txt>
+            <Txt variant="body" numberOfLines={2}>{habit.name}</Txt>
             <Txt variant="small" tone={time ? 'accent' : 'muted'}>{formattedTime}</Txt>
           </View>
           <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />

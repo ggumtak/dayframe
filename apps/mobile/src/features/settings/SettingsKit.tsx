@@ -132,7 +132,7 @@ export function ChoiceBlock<T extends string | number | null>({
             <Txt variant="body" style={styles.choiceLabel}>{label}</Txt>
             <View style={styles.choiceTrailing}>
               <View style={[styles.valueBadge, { backgroundColor: isMutedValue ? colors.surfaceMuted : colors.accentSoft }]}>
-                <Txt variant="smallStrong" tone={isMutedValue ? 'muted' : 'accent'} numberOfLines={1}>
+                <Txt variant="smallStrong" tone={isMutedValue ? 'muted' : 'accent'} numberOfLines={2}>
                   {currentLabel}
                 </Txt>
               </View>
@@ -219,8 +219,8 @@ export function ToggleRow({ icon, label, description, value, onValueChange }: {
 }
 
 /**
- * A row that opens a screen: rounded icon tile, its name, and under the name what it is set to now (one line, cut at
- * the end), so a long name never pushes the value off a narrow phone.
+ * A row that opens a screen: rounded icon tile, its name, and under the name what it is set to now, so a long name
+ * never pushes the value off a narrow phone. Each may take a second line.
  */
 export function LinkRow({ icon, leading, label, detail, href, onPress, navigate, external, tone = 'default', disabled }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; href?: Href; onPress?: () => void;
@@ -251,8 +251,8 @@ export function LinkRow({ icon, leading, label, detail, href, onPress, navigate,
       ]}>
       {leading ?? (icon ? <IconTile name={icon} tone={tone} /> : null)}
       <View style={styles.linkText}>
-        <Txt variant="body" tone={tone === 'danger' ? 'danger' : 'default'} numberOfLines={1}>{label}</Txt>
-        {detail ? <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt> : null}
+        <Txt variant="body" tone={tone === 'danger' ? 'danger' : 'default'} numberOfLines={2}>{label}</Txt>
+        {detail ? <Txt variant="small" tone="muted" numberOfLines={2}>{detail}</Txt> : null}
       </View>
       {tone === 'danger' ? null : (
         <Icon name={external ? 'external-link' : 'chevron-right'} size={17} color={colors.textFaint} />
@@ -328,9 +328,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   choiceBody: { flex: 1, minWidth: 0, gap: 3 },
-  choiceMain: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  choiceLabel: { flex: 1, minWidth: 88 },
-  choiceTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, maxWidth: '52%' },
+  // The value goes under the name when both do not fit on one line, instead of being cut.
+  choiceMain: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: 4 },
+  choiceLabel: { flexShrink: 1 },
+  choiceTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, marginLeft: 'auto' },
   valueBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, flexShrink: 1 },
   sheetList: { maxHeight: 400 },
   sheetDesc: { paddingTop: space.md, paddingBottom: space.xs },

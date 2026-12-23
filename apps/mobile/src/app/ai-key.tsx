@@ -315,7 +315,7 @@ export default function AiKeySettings() {
 }
 
 const styles = StyleSheet.create({
-  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.sm },
+  sectionHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: space.sm },
   // With large text 붙여넣기 goes under the field, which would otherwise have no room left.
   field: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', borderRadius: radius.md, borderWidth: 1, paddingLeft: space.md, minHeight: 48 },
   input: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0, fontSize: 16, paddingVertical: space.sm },
