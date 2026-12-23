@@ -1,3 +1,5 @@
+import { setTaskApp, taskApps } from '@/features/appLink/taskApps';
+import { kindReader, refreshKinds } from '@/features/tasks/useTaskKinds';
 import { useSyncExternalStore } from 'react';
 
 import type { useHabitActions } from '@/data/habits';
@@ -106,9 +108,14 @@ export function copyTasksToClipboard(
   }
 
   const sourceTasks = topTasks.length > 0 ? topTasks : unique;
-  const items = sourceTasks.map((task) => snapshotTask(task, {
-    tagNames: lookup?.tagsOf?.(task.id),
-    subtasks: lookup?.childrenOf?.(task.id) ?? selectedChildren.get(task.id),
+  const sources = sourceTasks.map(task => ({ task,
+    subtasks: (lookup?.childrenOf?.(task.id) ?? selectedChildren.get(task.id) ?? []).filter(t => !t.completed_at),
+  }));
+  const kindOf = kindReader(sources.flatMap(({ task, subtasks }) => [task, ...subtasks]));
+  if (!kindOf) return;
+  const items = sources.map(({ task, subtasks }) => snapshotTask(task, {
+    kindOf, appOf: id => taskApps.get()[id], tagNames: lookup?.tagsOf?.(task.id),
+    subtasks,
   }));
 
   setPayload({ kind: 'tasks', items, copiedAt: Date.now() });
@@ -162,17 +169,24 @@ export function pasteTasksFromClipboard(
   const current = payload;
   if (!current || current.kind !== 'tasks' || current.items.length === 0) return [];
 
+  // The portable snapshot already owns its kinds, even after the source disappears.
+  if (current.items.some(item => !item.taskKind || item.subtasks.some(child => !child.taskKind))) {
+    refreshKinds();
+    return [];
+  }
   const createdParentIds: string[] = [];
   for (const item of current.items) {
     const spec = resolveTaskPasteSpec(item, target);
     const parentId = deps.create({
-      input: spec.input,
+      input: spec.input, taskKind: item.taskKind,
       tagNames: spec.tagNames.length > 0 ? spec.tagNames : undefined,
     });
     createdParentIds.push(parentId);
+    if (item.app) setTaskApp(parentId, item.app);
 
     spec.subtasks.forEach((sub, index) => {
-      deps.create({
+      const subtaskId = deps.create({
+        taskKind: sub.taskKind,
         input: {
           title: sub.title,
           notes: sub.notes,
@@ -185,6 +199,7 @@ export function pasteTasksFromClipboard(
           section_id: null,
         },
       });
+      if (sub.app) setTaskApp(subtaskId, sub.app);
     });
   }
 

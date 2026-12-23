@@ -1,3 +1,4 @@
+import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -25,7 +26,7 @@ import {
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
-  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
+  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { orderProjects } from '@/features/drawer/model';
 import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -835,6 +836,8 @@ export default function Inbox() {
     || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue || !!dateQueue
     || !!sheets.scheduling || !!sheets.menu;
 
+  useAddShortcut(quickAdd.fabHidden ? undefined : () => quickAdd.open(), { typing: 'any' });
+
   const cursor = useListCursor(visibleTasks, taskIdOf, {
     enabled: isFocused && !anySheetOpen,
     scrollRef,
@@ -1624,6 +1627,10 @@ export default function Inbox() {
                   patchProjectMeta(selected.id, { pinned: val });
                 }} />
             )} />
+          <Row icon="check-square" label={kindCopy.listDefault} trailing={(
+            <AppSwitch value={selectedMeta?.checkOnlyDefault === true}
+              onValueChange={val => { if (selected) patchProjectMeta(selected.id, { checkOnlyDefault: val }); }} />
+          )} />
           <Row
             icon="bar-chart-2" label="진행률 표시"
             trailing={(

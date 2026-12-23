@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { accessReading, onRecordChange, readingSnapshot, retryReading } from '@/features/sync/storage';
+import { accessEbooks, accessReading, accessReadingWithEbooks, ebookProtection, ebookSnapshot, onRecordChange, readingSnapshot, retryReading } from '@/features/sync/storage';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
 
 import * as c from './copy';
+import { ebookKey, type EbookNote, ebookPage, type EbookReplica, noteEbooks } from './ebook';
 import {
   finishEvent, type ReadingPage, readingStamp, readingView, type ReadingWrite, saveChanges,
 } from './model';
@@ -36,15 +37,35 @@ export function useReading(owner: string, day: string) {
     failed: book === undefined && !!failure, oversized: book === undefined && failure === 'oversized', retry };
 }
 
+// The e-book rows for one open sheet: read once and kept, like the sheet's reading view.
+// Undefined while loading. Null means unavailable, and the sheet then works on original pages only.
+export function useEbooks(owner: string) {
+  const [book, set] = useState<EbookReplica | null | undefined>(() => ebookSnapshot(owner));
+  useEffect(() => {
+    if (book !== undefined) return;
+    let live = true;
+    accessEbooks(owner).then(loaded => { if (live) set(loaded); }, () => { if (live) set(null); });
+    return () => { live = false; };
+  }, [owner, book]);
+  return book;
+}
+
+/** Null when this book's row can't be used here, for example one from a newer version. */
+export const ebookFor = (owner: string, book: EbookReplica | null, id: string) =>
+  !book || ebookProtection(owner)?.has(ebookKey(id)) ? null : ebookPage(book, id);
+
 // Called only by a user save or an explicitly approved assistant preview.
 // Neither mounting an already-finished book nor receiving a sync can cheer.
-export async function persistReading(owner: string, day: string, writes: ReadingWrite[], guard?: ReadingPage[]) {
+export async function persistReading(owner: string, day: string, writes: ReadingWrite[], guard?: ReadingPage[],
+  notes: EbookNote[] = []) {
   let before: ReadingReplica | undefined;
-  const after = await accessReading(owner, replica => {
+  const change = (replica: ReadingReplica) => {
     if (logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() !== day) throw new ReadingChanged();
     before = replica;
     return saveChanges(replica, writes, guard);
-  });
+  };
+  const after = await (notes.length
+    ? accessReadingWithEbooks(owner, change, book => noteEbooks(book, notes, newStamp(day).op)) : accessReading(owner, change));
   const event = before && finishEvent(before, after, day, writes);
   if (event && readingSnapshot(owner)) {
     showToast(event.reached ? c.monthToast(event.title, event.count) : c.finishToast(event.title), { cheer: true });
@@ -56,13 +77,13 @@ export function useReadingSave(owner: string, day: string, close: () => void) {
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const save = async (build: () => ReadingWrite[], guard?: ReadingPage[]) => {
+  const save = async (build: () => ReadingWrite[], guard?: ReadingPage[], notes?: EbookNote[]) => {
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
     setError('');
     try {
-      await persistReading(owner, day, build(), guard);
+      await persistReading(owner, day, build(), guard, notes);
       close();
     } catch (e) {
       setError(e instanceof ReadingChanged ? c.stale : e instanceof RangeError ? c.limitError : c.saveError);

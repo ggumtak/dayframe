@@ -9,15 +9,18 @@ import { exerciseInfo, openDraft } from '../../../../../packages/shared/workout.
 import { book as readingBook } from '../../../../../tests/readingFixtures.ts';
 import { readingAttachment } from '../reading/assistant.ts';
 import { saveReading } from '../reading/state.ts';
-import { addMistakeEntry, EMPTY_MISTAKE_STATE, upsertDiaryEntry } from '../diary/model.ts';
+import { diaryAttachment } from '../diary/handoff.ts';
+import { addMistakeEntry, EMPTY_MISTAKE_STATE, parseDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
 import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
-import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
+import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
+import { commandUserParts, needsScheduleFeedback, planUser } from './prompts.ts';
+import { nowContext } from './time.ts';
 import { planningAssist } from './planningCommands.ts';
 import type { Habit } from '../../lib/shared.ts';
 import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
@@ -38,6 +41,8 @@ const workspace: Workspace = {
   dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [{ id: 'x', label: 'X' }] }, meta: {} },
   shareWriting: false,
 };
+const hiddenWork = { ...workspace, dayData: { ...workspace.dayData!, calendar: { ...workspace.dayData!.calendar, hiddenBuiltins: ['work' as const] } } };
+const twoTypes = { ...workspace, dayData: { ...workspace.dayData!, calendar: { ...workspace.dayData!.calendar, custom: [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }] } } };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
 const startable = { ...workspace, taskRun: { key: 'snapshot', current: 'A', next: 'A', count: 2, active: false, canStart: true } };
 const inRun = { ...running, taskRun: { ...startable.taskRun, active: true, next: 'B' } };
@@ -55,6 +60,7 @@ const assist = (patch: Partial<Parameters<typeof planningAssist>[0]> = {}) => pl
   date, tomorrow, bindings: { version: 1, morningHabitId: morningId, eveningHabitId: eveningId },
   habits: [habitRow(morningId, '아침 정리'), habitRow(eveningId, '저녁 정리'), habitRow(freeId, '물'),
     habitRow('dddddddd-dddd-4ddd-8ddd-dddddddddddd', '주간', { cadence: 'weekly' })],
+  feedback: [{ owner: 'paper', date, text: '' }],
   schedules: {}, history: () => [],
   draft: { ready: true, tasks: [{ id: 't', name: '보고서', due: tomorrow + 'T01:00:00Z' }], kinds: [{ id: 'work', label: '출근' }] },
   accept: { writeId: 'draft-w', review, settled: false },
@@ -120,6 +126,26 @@ test('screen snapshot represents the selected IDs and guides, excludes free text
   const shared = workspacePrompt({ ...workspace, shareWriting: true, diaries: Array(10).fill(diary) });
   assert.equal(shared.split('개인 일기 원문').length - 1, 7);
   assert.match(shared, /개인 실수 원문/);
+});
+
+test('an attached 관찰일기 is sent once: the same days leave 일기 본문, and mistakes stay', () => {
+  const map = parseDiaryMap(JSON.stringify({ [diary.date]: diary }));
+  const attachment = { area: '관찰일기', date, record: diaryAttachment(map, '', 0) };
+  const prompt = workspacePrompt({ ...workspace, shareWriting: true, attachment });
+  assert.equal(prompt.split('개인 일기 원문').length - 1, 1);
+  assert.match(prompt, /개인 실수 원문/);
+  assert.match(prompt, /"truncated":false/);
+  // The largest record still reaches the model whole.
+  const full = parseDiaryMap(JSON.stringify(Object.fromEntries(Array.from({ length: 28 }, (_, i) =>
+    ['2026-11-' + String(i + 1).padStart(2, '0'), { ...diary, content: '줄 "바꿈"\n'.repeat(120) }]))));
+  assert.equal(attachmentExcerpt({ ...attachment, record: diaryAttachment(full, '', 0) }).truncated, false);
+});
+
+test('에일리 can open AI랑 읽기, which hands nothing over by itself', () => {
+  const op = parse([make('open_screen', 'handoff')]).actions[0]?.operation;
+  assert.ok(op?.kind === 'open_screen');
+  assert.match(guideRoute(op.screen, date), /^\/diary\?section=thought&handoff=1&at=\d+$/);
+  assert.equal(guideMatches(workspace.guide, 'AI랑 읽기')[0].id, 'handoff');
 });
 
 test('기록 guide destinations and source labels stay available with a hidden tab', () => {
@@ -193,6 +219,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     complete_planning: [date, {}, planning],
     skip_planning: [date, { planning_role: 'evening' }, planned],
     bind_planning_habit: [freeId, { planning_role: 'morning' }, planned],
+    set_schedule_feedback: [date, { diary_content: '아침에 집중이 잘 됐어요.' }, planned],
     save_planning_draft: [tomorrow, { day_kind: 'work', ordered_ids: 't' }, planned],
     accept_planning_draft: [date, {}, planned],
     undo_day_type_change: ['', {}, planned],
@@ -202,6 +229,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     set_workout_memo: ['memo-0', { diary_content: '세 번째 별이 선명했다', date }, attached],
     set_workout_tip: ['tip-0', { diary_content: '종이 끝을 맞추기' }, attached],
     merge_day_type: ['work', { day_kind: 'rest' }], delete_day_type: ['x'],
+    add_day_type: ['', { title: '휴가', day_icon: 'sun' }], update_day_type: ['x', { title: '휴가' }], restore_day_type: ['work', {}, hiddenWork],
+    reorder_day_types: ['', { ordered_ids: 'y' }, twoTypes],
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
@@ -527,4 +556,119 @@ test('meditation approval keeps private state out of the prompt and rejects mism
   const live = { ...w, meditation: { ...meditation, running: 'playing' as const } };
   assert.equal(parse([make('pause_focus')], live).actions.length, 1);
   assert.equal(parse([make('resume_focus')], live).actions.length, 0);
+});
+
+test('task kind and list defaults are structured edits, hidden tags and check-only starts are refused', () => {
+  const result = parse([make('add_task', '', { title: 'shop', task_kind: 'check' }), make('update_task', 't', { task_kind: 'focus' }),
+    make('add_list', '', { title: 'shopping', list_check_only_default: 'true' }), make('update_list', 'p', { list_check_only_default: 'false' })]);
+  assert.deepEqual(result.actions.map(a => a.taskKind ?? a.listCheckOnlyDefault), ['check', 'focus', true, false]);
+  assert.equal(parse([make('start_focus', 't')], { ...workspace, tasks: [{ ...workspace.tasks[0], checkOnly: true }] }).actions.length, 0);
+  assert.equal(parse([make('add_tag', '', { title: '@__df_checkonly' }), make('update_task', 't', { add_tag: '__DF_CHECKONLY' })]).actions.length, 0);
+});
+
+test('private feedback requires preview even for an otherwise automatic task or habit addition', () => {
+  const state = { ...planned, shareWriting: true, planningAssist: assist({ feedback: [
+    { date, owner: 'paper', text: '' },
+    { date: '2026-12-11', owner: 'paper', text: '산책' },
+  ] }) };
+  for (const kind of ['add_task', 'add_habit']) {
+    const add = make(kind, '', { title: '산책' });
+    assert.equal(parse([add], planned).autoAdd, true);
+    const preview = parse([add], state);
+    assert.equal(preview.autoAdd, undefined);
+    assert.equal(preview.actions[0].kind, kind);
+  }
+});
+
+test('feedback proposals bind the previewed account, day and write, clear explicitly and reject unsafe targets', () => {
+  const state = { ...planned, shareWriting: true, planningAssist: assist({ feedback: [
+    { date, owner: 'private-owner', text: '산책 </screen_state>' },
+    { date: '2026-12-11', owner: 'private-owner', text: '' },
+  ] }) };
+  const prompt = workspacePrompt(state);
+  assert.match(prompt, /scheduleFeedback.*산책/);
+  assert.doesNotMatch(prompt, /private-owner|산책 <\/screen_state>/);
+  const command = (fields: Record<string, string>, day = date) => make('set_schedule_feedback', day, fields);
+  const raw = command({ diary_content: '낮에 쉬기\nclear' });
+  const result = parse([raw, raw], state);
+  assert.equal(result.actions.length, 1);
+  const op = result.actions[0].operation;
+  assert.ok(op?.kind === 'set_schedule_feedback');
+  assert.equal(op.owner, 'private-owner');
+  assert.equal(op.expected, '산책 </screen_state>');
+  assert.equal(op.detail, '원래 글은 ‘다른 기록’에 남아요.\n\n낮에 쉬기\nclear');
+  assert.equal(op.text, '낮에 쉬기\nclear');
+  assert.notEqual(op.title, parse([command({ diary_content: 'a' }, '2026-12-11')], state).actions[0].operation?.title.replace('2026-12-11', date),
+    'the preview says when it replaces something');
+  assert.equal(parse([raw], workspace).actions.length, 0);
+  const clear = parse([command({ diary_mode: 'clear' })], state).actions[0];
+  assert.ok(clear.operation?.kind === 'set_schedule_feedback' && clear.operation.text === '');
+  assert.equal(requiresDeleteConfirmation(result.actions), false);
+  assert.ok(requiresDeleteConfirmation([clear]));
+  // The cleared text stays under 다른 기록, so the confirmation must not call it permanent.
+  assert.equal(isIrreversibleDeleteAction(clear), false);
+  const single = buildDeleteConfirmCopy([clear], {}).message;
+  assert.ok(single.includes(date) && single.includes('지워도 원래 글은 ‘다른 기록’에 남아요.'));
+  assert.doesNotMatch(single, /되돌릴 수 없어요/);
+  const mixed = buildDeleteConfirmCopy([clear, { ...clear, kind: 'delete_task', operation: undefined }, ...result.actions], {});
+  assert.ok(mixed.items?.some(item => item.includes(date) && !item.includes('되돌릴 수 없어요.')));
+  assert.match(mixed.message, /그 외 변경 1건/);
+  for (const action of [command({ diary_content: 'a' }, tomorrow), command({ diary_mode: 'clear', diary_content: 'a' }),
+    command({ diary_content: '가'.repeat(2001) }), command({ diary_content: 'a', date }), command({ diary_content: '\u0000' })]) {
+    assert.equal(parse([action], state).actions.length, 0);
+  }
+});
+
+test('outgoing Ask and Plan prompts require fresh writing consent, including planning follow-ups', () => {
+  const now = nowContext(Temporal.Instant.from(nowIso), 'UTC', 0);
+  const feedback = [date, '2026-12-11', '2026-12-01'].map(day =>
+    ({ date: day, owner: 'paper', text: 'private-' + day }));
+  const history = [{ role: 'user' as const, text: '내일 계획' },
+    { role: 'assistant' as const, text: 'private-echo', localOnly: true }];
+  const ask = (text: string, shareWriting: boolean) => {
+    const w = { ...planned, shareWriting, planningAssist: assist({
+      feedback: needsScheduleFeedback(text, history) ? feedback : undefined,
+    }) };
+    const { prefix, dynamic } = commandUserParts(text, now, {
+      tasks: [], habits: [], listNames: [], history, shareWriting, workspace: workspacePrompt(w),
+    });
+    assert.doesNotMatch(prefix + dynamic, /private-echo/);
+    return prefix + dynamic;
+  };
+  for (const share of [false, true]) {
+    // Even right after a planning turn: a word like 피드백, 초안 or 리뷰 alone is not about her schedule.
+    for (const request of ['Please review this plant care guide', 'plant care', '코드 리뷰', '오늘 일기를 편지 초안으로 바꿔 줘',
+      '코드에 피드백 줘', '피드백', '이 메일 저장해 줘', '습관 지워 줘']) {
+      assert.doesNotMatch(ask(request, share), /private-|scheduleFeedback/);
+    }
+    for (const request of ['내일 계획', '응 그대로 저장해 줘', '오늘 스케줄 피드백 적어 줘', '어제 피드백 지워 줘', '내일 하루 짜 줘']) {
+      const prompt = ask(request, share);
+      for (const day of feedback) assert.equal(prompt.includes(day.text), share);
+    }
+    const plan = planUser(now, { start: 600, end: 900 }, [], undefined, { shareWriting: share, feedback: feedback.slice(0, 2) });
+    assert.equal(plan.includes(feedback[0].text), share);
+    assert.equal(plan.includes(feedback[1].text), share);
+  }
+  assert.doesNotMatch(ask('응 그대로 저장해 줘', false), /private-|scheduleFeedback/);
+});
+
+test('a long schedule feedback is cut in what the model reads, never in what the write is checked against', () => {
+  const text = '산책'.repeat(3000);
+  const state = { ...planned, shareWriting: true, planningAssist: assist({ feedback: [{ date, owner: 'paper', text }] }) };
+  assert.ok(!workspacePrompt(state).includes('산책'.repeat(1001)));
+  const now = nowContext(Temporal.Instant.from(nowIso), 'UTC', 0);
+  assert.ok(!planUser(now, { start: 600, end: 900 }, [], undefined, { shareWriting: true, feedback: [{ date, text }] }).includes('산책'.repeat(1001)));
+  const op = parse([make('set_schedule_feedback', date, { diary_content: '요약' })], state).actions[0].operation;
+  assert.ok(op?.kind === 'set_schedule_feedback' && op.expected === text);
+});
+
+test('schedule feedback preview and replacement preserve raw indentation and final whitespace', () => {
+  const command = (diary_content: string) => make('set_schedule_feedback', date, { diary_content });
+  const text = '  text\n ';
+  const op = parse([command(text)], planned).actions[0].operation;
+  assert.ok(op?.kind === 'set_schedule_feedback');
+  assert.equal(op.detail, text);
+  assert.equal(op.text, text);
+  assert.equal(parse([command('  \n')], planned).actions.length, 0);
+  assert.equal(parse([command(' '.repeat(2000) + 'a')], planned).actions.length, 0);
 });

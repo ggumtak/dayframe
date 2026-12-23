@@ -1,3 +1,7 @@
+import { copyTaskApps } from '@/features/appLink/taskApps';
+import { isHiddenTag } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { kindReader, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import * as Clipboard from 'expo-clipboard';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -140,6 +144,7 @@ export function BatchBar({
   const projectActions = useProjectActions();
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
+  const { focusable } = useTaskKinds();
   const startTaskFocus = useStartTaskFocus();
   const { tasks: allOpenTasks, children } = useTaskIndex();
   const { completedChildren } = useSubtaskProgress();
@@ -612,6 +617,7 @@ export function BatchBar({
    * hides & defers deletion of originals, and provides 1-tap 실행 취소.
    */
   const adoptIntoParent = (
+    kindOf: NonNullable<ReturnType<typeof kindReader>>,
     roots: readonly Task[],
     targetParentId: string,
     startPosition: number,
@@ -630,7 +636,7 @@ export function BatchBar({
       for (const child of directChildren) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, child.position),
-          tagNames: tagNames.get(child.id),
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
         });
         idMap.set(child.id, clonedChildId);
         cloneDescendants(child.id, clonedChildId);
@@ -640,13 +646,14 @@ export function BatchBar({
     roots.forEach((root, index) => {
       const clonedId = actions.create({
         input: groupedChildInput(root, targetParentId, startPosition + index * 1024),
-        tagNames: tagNames.get(root.id),
+        taskKind: kindOf(root.id), tagNames: tagNames.get(root.id),
       });
       clonedTopIds.push(clonedId);
       idMap.set(root.id, clonedId);
       cloneDescendants(root.id, clonedId);
     });
 
+    copyTaskApps(idMap);
     const copiedReminders: string[] = [];
     for (const [oldId, newId] of idMap.entries()) {
       const ownReminder = reminderOverrides.tasks[oldId];
@@ -746,6 +753,8 @@ export function BatchBar({
   };
 
   const groupIntoNewParent = () => {
+    const kindOf = kindReader(groupTargets.roots, 'open');
+    if (!kindOf) return;
     const trimmed = groupParentTitle.trim();
     const roots = groupTargets.roots;
     if (!trimmed || !roots.length) return;
@@ -765,7 +774,7 @@ export function BatchBar({
     });
     const what = roots.length === 1 ? `‘${roots[0].title}’` : `할 일 ${roots.length}개`;
     adoptIntoParent(
-      roots,
+      kindOf, roots,
       parentId,
       1024,
       parentId,
@@ -774,13 +783,15 @@ export function BatchBar({
   };
 
   const groupUnderExistingParent = (target: Task) => {
+    const kindOf = kindReader(groupTargets.roots, 'open');
+    if (!kindOf) return;
     const roots = groupTargets.roots;
     if (!roots.length) return;
     haptic.success();
     const existingSubs = children.get(target.id) ?? [];
     const what = roots.length === 1 ? `‘${roots[0].title}’` : `할 일 ${roots.length}개`;
     adoptIntoParent(
-      roots,
+      kindOf, roots,
       target.id,
       nextPosition(existingSubs),
       null,
@@ -870,6 +881,7 @@ export function BatchBar({
 
   const addBatchTag = () => {
     const name = newTag.trim().replace(/^@/, '');
+    if (isHiddenTag(name)) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!name || !count) return;
     setNewTag('');
     const existing = (tags ?? []).find((tag) => sameName(tag.name, name));
@@ -1022,6 +1034,8 @@ export function BatchBar({
   };
 
   const batchPromoteSubtasks = () => {
+    const kindOf = kindReader(selectedSubtasks, 'open');
+    if (!kindOf) return;
     if (!selectedSubtasks.length) return;
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
@@ -1045,7 +1059,7 @@ export function BatchBar({
       for (const child of directChildren) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, child.position),
-          tagNames: tagNames.get(child.id),
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
         });
         idMap.set(child.id, clonedChildId);
         cloneDescendants(child.id, clonedChildId);
@@ -1064,12 +1078,13 @@ export function BatchBar({
         ...promotedSubtaskInput(sub, owner, []),
         position: basePos,
       };
-      const copyId = actions.create({ input, tagNames: tagNames.get(sub.id) });
+      const copyId = actions.create({ input, taskKind: kindOf(sub.id), tagNames: tagNames.get(sub.id) });
       createdRootIds.push(copyId);
       idMap.set(sub.id, copyId);
       cloneDescendants(sub.id, copyId);
     }
 
+    copyTaskApps(idMap);
     const copiedReminders: string[] = [];
     for (const [oldId, newId] of idMap.entries()) {
       const ownReminder = reminderOverrides.tasks[oldId];
@@ -1154,6 +1169,10 @@ export function BatchBar({
   };
 
   const batchDuplicate = () => {
+    const kindOf = kindReader(groupTargets.roots, id => [
+      ...(children.get(id) ?? []), ...(completedChildren.get(id) ?? []),
+    ]);
+    if (!kindOf) return;
     const targets = groupTargets.roots;
     if (!targets.length) return;
     haptic.success();
@@ -1161,6 +1180,7 @@ export function BatchBar({
     const nextPosByBucket = new Map<string, number>();
     const createdRootIds: string[] = [];
     let totalSubs = 0;
+    const copies: [from: string, to: string][] = [];
 
     const cloneSubtreeChildren = (oldParentId: string, newParentId: string) => {
       const openSubs = (children.get(oldParentId) ?? []);
@@ -1169,17 +1189,18 @@ export function BatchBar({
       for (const child of openSubs) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, pos),
-          tagNames: tagNames.get(child.id),
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
         });
+        copies.push([child.id, clonedChildId]);
         pos += 1024;
         totalSubs += 1;
         cloneSubtreeChildren(child.id, clonedChildId);
       }
       for (const child of doneSubs) {
-        actions.create({
+        copies.push([child.id, actions.create({
           input: groupedChildInput(child, newParentId, pos),
-          tagNames: tagNames.get(child.id),
-        });
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
+        })]);
         pos += 1024;
         totalSubs += 1;
       }
@@ -1212,12 +1233,14 @@ export function BatchBar({
           ...(task.recurrence_local_time ? { recurrence_local_time: task.recurrence_local_time } : {}),
           ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
         },
-        tagNames: tagNames.get(task.id),
+        taskKind: kindOf(task.id), tagNames: tagNames.get(task.id),
       });
       createdRootIds.push(newId);
+      copies.push([task.id, newId]);
       cloneSubtreeChildren(task.id, newId);
     }
 
+    copyTaskApps(copies);
     setSheet(null);
     showToast(
       totalSubs > 0
@@ -1297,7 +1320,7 @@ export function BatchBar({
   };
 
   const focus = () => {
-    if (!single) return;
+    if (!single || !focusable.has(single.id)) return;
     haptic.tap();
     startTaskFocus(single);
     onCancel();
@@ -1485,7 +1508,7 @@ export function BatchBar({
         <View style={[styles.actions, { borderTopColor: colors.border, opacity: count ? 1 : 0.45 }]} pointerEvents={count ? 'auto' : 'none'}>
           {single ? (
             <>
-              <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />
+              {focusable.has(single.id) && <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />}
               <BatchButton icon="calendar" label="일정" accessibilityLabel="날짜·시간" onPress={() => setScheduling(single)} />
               <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
               <BatchButton icon="folder" label="이동" disabled={!movable.length} onPress={() => setSheet('move')} />

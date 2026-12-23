@@ -343,6 +343,30 @@ export function applyDiaryQuickInsert(
   return { text: nextText, cursor: before.length + fitted.length };
 }
 
+/** Adds text to the end of an entry. Null when all of it doesn't fit: a caller must then keep the text where it was. */
+export function joinDiaryText(current: string, addition: string): string | null {
+  const text = addition.trim();
+  const next = !text ? current : current.trim() ? `${current.trimEnd()}\n\n${text}` : text;
+  return next.length > MAX_DIARY_CHARS ? null : next;
+}
+
+/** Whether every 일기 쓰기 of one 에일리 batch fits its day, in the order they are written. */
+export function diaryWritesFit(
+  map: DiaryMap,
+  actions: readonly { kind: string; diaryContent: string | null; diaryDate: string | null; diaryMode: string | null }[],
+  todayIso: string,
+): boolean {
+  const days = new Map<string, string>();
+  for (const { kind, diaryContent, diaryDate, diaryMode } of actions) {
+    if (kind !== 'add_diary' || !diaryContent) continue;
+    const date = diaryDate ?? todayIso;
+    const next = joinDiaryText(diaryMode === 'replace' ? '' : days.get(date) ?? map[date]?.content ?? '', diaryContent);
+    if (next === null) return false;
+    days.set(date, next);
+  }
+  return true;
+}
+
 /** Inserts an AI topic prompt gently into the current diary text without wiping what is already written. */
 export function insertPromptIntoContent(current: string, prompt: string): string {
   const clean = prompt.trim();

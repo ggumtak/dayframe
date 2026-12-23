@@ -34,6 +34,8 @@ export type SectionInput = ProjectInput & Pick<Section, "project_id">;
 export type TagInput = Pick<Tag, "name">;
 
 export interface Task extends OwnedRow {
+  /** Present on classified reads and kind-aware creates only. */
+  kind?: import("./taskKind.ts").TaskKind;
   project_id: UUID | null;
   section_id: UUID | null;
   parent_task_id: UUID | null;
@@ -60,7 +62,7 @@ type TaskFields = Partial<Pick<Task, "project_id" | "section_id" | "title" | "no
   "recurrence_local_time" | "duration_minutes">>;
 export type TaskPatch = (TaskFields & { preserve_recurrence?: never; expected_due_at?: never })
   | { due_at: Instant; expected_due_at: Instant; preserve_recurrence: true };
-export type TaskInput = TaskFields & Pick<Task, "title"> & Partial<Pick<Task, "id" | "parent_task_id">>;
+export type TaskInput = TaskFields & Pick<Task, "title"> & Partial<Pick<Task, "id" | "parent_task_id" | "kind">>;
 export interface TaskTag { user_id: UUID; task_id: UUID; tag_id: UUID }
 export interface CompleteTaskInput {
   request_id: UUID;

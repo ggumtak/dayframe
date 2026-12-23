@@ -11,6 +11,8 @@ import { activeResolution, MAX_INSIGHT_CHARS, sortInsights } from './model';
 import { type DraftMode, type ResolutionTarget, sameSelection } from './resolutionDraft';
 import { clearResolution, insights, replaceTodayResolution, resolutionSelection, saveInsightText, setResolution } from './store';
 
+const PICK_TITLE = '하루의 다짐 정하기';
+
 type Panel = { mode: 'actions' | DraftMode; target: ResolutionTarget };
 
 // Keep the sheet mounted across selection changes, independent of the live card.
@@ -22,7 +24,7 @@ export const TodayResolution = memo(function TodayResolution() {
   const [panel, setPanel] = useState<Panel | null>(null);
   const close = () => setPanel(null);
   const hide = (target: ResolutionTarget) => {
-    const undo = clearResolution(target.selection);
+    const undo = target.selection && clearResolution(target.selection);
     close();
     if (undo) showToast('하루의 다짐 표시를 해제했어요.', { actionLabel: '실행 취소', onAction: () => { undo(); } });
   };
@@ -50,31 +52,59 @@ export const TodayResolution = memo(function TodayResolution() {
             <Row icon="eye-off" label="표시 해제" onPress={() => hide(panel.target)} />
           </>
         ) : panel ? (
-          <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-            <ResolutionEditor mode={panel.mode} target={panel.target} close={close} />
-            {panel.mode === 'replace' && sameSelection(list, selection, panel.target)
-              ? <ResolutionChoices current={panel.target} close={close} /> : null}
-          </ScrollView>
+          <ResolutionPanel mode={panel.mode} target={panel.target} close={close} />
         ) : null}
       </Sheet>
     </>
   );
 });
 
+/** The 할 일 ⋯ menu's row. Shown only while no 다짐 is active, once the stored ones are read. */
+export function ResolutionRow({ onPress }: { onPress: () => void }) {
+  const list = insights.useValue();
+  const selection = resolutionSelection.useValue();
+  const ready = [insights.useHydrated(), resolutionSelection.useHydrated()].every(Boolean);
+  if (!ready || activeResolution(list, selection)) return null;
+  return <Row icon="sun" label={PICK_TITLE} onPress={onPress} />;
+}
+
+/** Writes or picks the 하루의 다짐 while none is active, in the same sheet the card uses to replace one. */
+export function ResolutionPicker({ onExited }: { onExited: () => void }) {
+  const [target] = useState<ResolutionTarget>(() => ({ selection: resolutionSelection.get() }));
+  const [visible, setVisible] = useState(true);
+  const close = () => setVisible(false);
+  return (
+    <Sheet visible={visible} onClose={close} onExited={onExited} title={PICK_TITLE}>
+      <ResolutionPanel mode="replace" target={target} close={close} />
+    </Sheet>
+  );
+}
+
+function ResolutionPanel({ mode, target, close }: { mode: DraftMode; target: ResolutionTarget; close: () => void }) {
+  const same = sameSelection(insights.useValue(), resolutionSelection.useValue(), target);
+  return (
+    <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ResolutionEditor mode={mode} target={target} close={close} />
+      {mode === 'replace' && same ? <ResolutionChoices current={target} close={close} /> : null}
+    </ScrollView>
+  );
+}
+
 function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: ResolutionTarget; close: () => void }) {
   const { colors } = useTheme();
   const list = insights.useValue();
-  const editing = mode === 'edit';
-  const current = editing ? list.find(row => row.id === target.item.id && row.kind === 'resolve') : undefined;
+  const original = mode === 'edit' ? target.item : undefined;
+  const editing = !!original;
+  const current = original ? list.find(row => row.id === original.id && row.kind === 'resolve') : undefined;
   const selectionChanged = !sameSelection(list, resolutionSelection.useValue(), target);
-  const opening = useRef(target.item);
-  const draft = useRef(editing ? target.item.text : '');
-  const { inputProps, replaceText, typedText } = useWritingInput(editing ? target.item.text : '');
+  const opening = useRef(original);
+  const draft = useRef(original?.text ?? '');
+  const { inputProps, replaceText, typedText } = useWritingInput(original?.text ?? '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
 
   // Let Android own IME composition. Only replace text while the editor is clean.
   useLayoutEffect(() => {
-    if (current && change === 'clean' && current.text !== opening.current.text) {
+    if (current && change === 'clean' && current.text !== opening.current?.text) {
       opening.current = current;
       draft.current = current.text;
       replaceText(current.text);
@@ -82,7 +112,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   }, [current, change, replaceText]);
 
   const submit = () => {
-    const separate = editing ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
+    const separate = opening.current ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
     if (separate) {
       showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.');
     }
@@ -104,7 +134,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
         onChangeText={text => {
           draft.current = text;
           typedText(text);
-          const unchanged = editing && text.trim() === opening.current.text.trim();
+          const unchanged = text.trim() === opening.current?.text.trim();
           setChange(unchanged ? 'clean' : text.trim() ? 'dirty' : 'empty');
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
@@ -116,7 +146,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
 function ResolutionChoices({ current, close }: { current: ResolutionTarget; close: () => void }) {
   const { colors } = useTheme();
   const all = insights.useValue();
-  const choices = sortInsights(all.filter(row => row.kind === 'resolve' && row.id !== current.item.id && row.text.trim()));
+  const choices = sortInsights(all.filter(row => row.kind === 'resolve' && row.id !== current.item?.id && row.text.trim()));
   if (!choices.length) return null;
   return (
     <>

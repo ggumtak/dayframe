@@ -91,7 +91,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   reducing title type or removing controls. Wider tablet panes, the timeline, and the matrix keep their own layouts.
   The list starts with the routine bar · (today only) 지난 일 card (a 40 dp folding header with 일정 분산 and 모두 오늘로) · one
   sortable list card (habit rows share the same drag order) · 습관 card (above or
-  below, by setting) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
+  below, by setting) · 스케줄 피드백 card (today and past days, autosaves) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
@@ -129,7 +129,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
-  관찰일기 puts the current time first on its writing toolbar. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
+  관찰일기 puts the current time first on its writing toolbar. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.

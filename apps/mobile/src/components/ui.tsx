@@ -191,8 +191,10 @@ export function Button({ label, onPress, kind = 'primary', icon, leading, loadin
   );
 }
 
-export function Chip({ label, icon, selected, tone, color, onPress, style, accessibilityLabel, disabled }: {
+export function Chip({ label, icon, selected, radio, tone, color, onPress, style, accessibilityLabel, disabled }: {
   label: string; icon?: IconName; selected?: boolean;
+  /** One choice of a radiogroup. */
+  radio?: boolean;
   /** Not available right now: faint, with no press (a value another control already holds). */
   disabled?: boolean;
   /** Screen-reader label when the visible word alone is too short ("이번 주" → "이번 주 할 일만 보기"). */
@@ -227,7 +229,8 @@ export function Chip({ label, icon, selected, tone, color, onPress, style, acces
   }
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ selected: !!selected }}
+      accessibilityRole={radio ? 'radio' : 'button'} accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ selected: !!selected }} aria-checked={radio ? !!selected : undefined}
       hitSlop={CHIP_HIT_SLOP}
       onPress={() => {
         haptic.tap();
@@ -568,8 +571,8 @@ const FrozenSheetContent = memo(
 const SHEET_OPEN = { open: true };
 const SHEET_CLOSING = { open: false };
 
-function SheetInner({ visible, onClose, onExited, title, children }: {
-  visible: boolean; onClose: () => void; onExited: () => void; title?: string; children: ReactNode;
+function SheetInner({ visible, onClose, onBack = onClose, onExited, title, children }: {
+  visible: boolean; onClose: () => void; onBack?: () => void; onExited: () => void; title?: string; children: ReactNode;
 }) {
   const { colors, isDark } = useTheme();
   const { reduced, sheetDuration } = useMotion();
@@ -624,7 +627,7 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
   useKeyHandler(
     (event) => {
       if (matchesCombo(event, 'escape')) {
-        if (!event.repeat) onClose();
+        if (!event.repeat) onBack();
         return true;
       }
       return false;
@@ -674,7 +677,8 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
   }));
 
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    // In a browser the key handler above already took this Escape; the Modal would answer its key-up as a second one.
+    <Modal visible transparent animationType="none" onRequestClose={Platform.OS === 'web' ? undefined : onBack} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={{ flex: 1 }} pointerEvents={visible ? 'auto' : 'none'}>
         {/* A Modal is its own window: it needs its own scope for Ctrl+Backspace (modules/hardware-keys). */}
         <HardwareKeyScope style={{ flex: 1 }}>
@@ -715,9 +719,10 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
  * A bottom sheet that slides up smoothly and dismisses by dragging its handle down or tapping the backdrop. It never
  * grows past the window (with the keyboard up, its scroll view shrinks instead) and, on a tablet, is at most
  * `SHEET_MAX` wide and centred. Closed sheets stay unmounted until opened so screens pay zero modal/gesture overhead.
+ * `onBack` is for Back and Escape on a page inside the sheet; dragging and the backdrop still close it.
  */
-export function Sheet({ visible, onClose, onExited, title, children }: {
-  visible: boolean; onClose: () => void; onExited?: () => void; title?: string; children: ReactNode;
+export function Sheet({ visible, onClose, onBack, onExited, title, children }: {
+  visible: boolean; onClose: () => void; onBack?: () => void; onExited?: () => void; title?: string; children: ReactNode;
 }) {
   const [mounted, setMounted] = useState(visible);
   if (visible && !mounted) setMounted(true);
@@ -727,7 +732,7 @@ export function Sheet({ visible, onClose, onExited, title, children }: {
   }, [onExited]);
   if (!mounted) return null;
   return (
-    <SheetInner visible={visible} onClose={onClose} onExited={handleExited} title={title}>
+    <SheetInner visible={visible} onClose={onClose} onBack={onBack} onExited={handleExited} title={title}>
       {children}
     </SheetInner>
   );

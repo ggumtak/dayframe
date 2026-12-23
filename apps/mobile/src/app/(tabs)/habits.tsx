@@ -39,7 +39,7 @@ import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/Routine
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, viewStep } from '@/features/keyboard';
 import * as planningCopy from '@/features/planning/copy';
 import { usePlanningExtras } from '@/features/planning/usePlanningRoles';
 import { useFocusPrefs } from '@/features/focus/prefs';
@@ -193,7 +193,7 @@ export default function Habits() {
   useAssistantSource(focused && skin, { screen: 'skin' });
   useKeyHandler(event => {
     if (event.editing || event.modal || (skin && edit)) return false;
-    if (!['tab', '[', ']'].some(key => matchesCombo(event, key))) return false;
+    if (!viewStep(event)) return false;
     if (!event.repeat) select(!skin);
     return true;
   }, { priority: KEY_PRIORITY.screen, enabled: focused });
@@ -672,6 +672,9 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     setRefreshing(false);
   };
 
+  const addHabit = () => router.push('/habit/new');
+  useAddShortcut(selecting ? undefined : addHabit, { enabled: !covered });
+
   const kbdMenuDate = kbdMenuHabit ? habitDateFor(kbdMenuHabit) : '';
   const kbdMenuLogs = kbdMenuHabit ? (details.get(kbdMenuHabit.id)?.logs ?? NO_LOGS) : NO_LOGS;
   const kbdMenuTodayLog = kbdMenuHabit ? logsByDate(kbdMenuLogs).get(kbdMenuDate) : undefined;
@@ -701,10 +704,6 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       }
       if (matchesCombo(event, 'g')) {
         if (!event.repeat) router.push('/routines');
-        return true;
-      }
-      if (matchesCombo(event, 'n')) {
-        if (!event.repeat) router.push('/habit/new');
         return true;
       }
       if (matchesCombo(event, 'r')) {
@@ -827,7 +826,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
           <View style={styles.headerActions}>
             <AssistantButton />
             {!selecting ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="습관 추가" onPress={() => router.push('/habit/new')}
+              <Pressable accessibilityRole="button" accessibilityLabel="습관 추가" onPress={addHabit}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, minWidth: 40, justifyContent: 'center', paddingHorizontal: 6, opacity: pressed ? 0.6 : 1 })}>
                 <Icon name="plus" size={16} color={colors.accentText} />
                 {width / Math.max(1, fontScale) >= 405 ? <Txt variant="smallStrong" tone="accent">새 습관</Txt> : null}

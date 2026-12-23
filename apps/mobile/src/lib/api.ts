@@ -3,7 +3,7 @@ import { readHabitHistory } from '../data/habitHistory';
 
 import { ApiFailure } from './apiErrors';
 import { accessToken, refreshedToken } from './auth';
-import { type BackupRows, type BackupTable, prepareInsert } from './backupAccess';
+import { backupPages, type BackupRows, type BackupTable, prepareInsert } from './backupAccess';
 import { apiBase, env } from './env';
 import type {
   ApiError, AppVersion, CompleteTaskInput, FinishFocusInput, FocusInput, FocusSession, Habit, HabitInput, HabitLog,
@@ -11,6 +11,7 @@ import type {
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
 import { fetchText } from './supabaseFetch';
+import { tokenOwner } from './tokenOwner';
 
 export {
   ApiFailure, isPermanentFailure, isServerError, isUnreachable, MutationAbortedError, rejectsField, shouldRetryWrite,
@@ -42,7 +43,7 @@ export function errorMessage(error: unknown): string {
 type Query = Record<string, string | number | undefined>;
 interface Options {
   method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number;
-  owner?: string; insertTable?: BackupTable; retryUnauthorized?: boolean;
+  owner?: string; insertTable?: BackupTable | 'rpc/create_tasks_with_kind'; retryUnauthorized?: boolean;
 }
 
 function parsePayload(text: string): unknown {
@@ -50,7 +51,7 @@ function parsePayload(text: string): unknown {
   catch { return undefined; }
 }
 
-function apiFailure(status: number, text: string, insert?: BackupTable): ApiFailure {
+function apiFailure(status: number, text: string, insert?: Options['insertTable']): ApiFailure {
   const payload = parsePayload(text);
   if (insert) {
     // A foreign-key rejection and a duplicate can both be HTTP 409. Only 23505 is a duplicate.
@@ -97,7 +98,8 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
   let response = await send(path, options, token);
   if (response.status === 401 && !options.anonymous && options.retryUnauthorized !== false) {
     // The token can expire between the local check and the server's; refresh once and retry.
-    token = await refreshedToken(options.owner);
+    // The retry must go to the same account: the owner may have signed out and someone else in while this waited.
+    token = await refreshedToken(options.owner ?? (token ? tokenOwner(token) : undefined));
     if (token) response = await send(path, options, token);
   }
   if (response.failure) throw response.failure;
@@ -119,7 +121,12 @@ export function settleMeditation(owner: string, body: Settlement) {
 export async function accountInsert<K extends BackupTable>(
   owner: string, table: K, rows: BackupRows[K] | readonly BackupRows[K][],
 ): Promise<void> {
-  return request<void>('', { owner, insertTable: table, method: 'POST', body: prepareInsert(owner, table, rows) });
+  const checked = prepareInsert(owner, table, rows);
+  if (table === 'tasks' && (checked as Task[]).some(t => t.kind === 'check')) {
+    const p_tasks = (checked as Task[]).map(t => ({ ...t, kind: t.kind ?? 'focus' }));
+    return request<void>('', { owner, insertTable: 'rpc/create_tasks_with_kind', method: 'POST', body: { p_tasks } });
+  }
+  return request<void>('', { owner, insertTable: table, method: 'POST', body: checked });
 }
 
 /** Follows `nextOffset` until the collection is exhausted. */
@@ -179,6 +186,25 @@ async function sincePages<T>(
 
 const json = <T>(path: string, method: string, body?: object) => request<T>(path, { method, body: body ?? {} });
 
+/**
+ * What creating a task touches, bound to the account that wrote it: every page, conflict read and link stops, 401
+ * retries included, once another account is signed in. Used by the app's own task writes and by the widget.
+ */
+export function accountApi(owner: string) {
+  if (!owner) throw new ApiFailure(401, 'UNAUTHORIZED', 'Missing account');
+  const pages = <T>(path: string) => backupPages<T>((offset, limit) => accountRead(owner, path, { offset, limit }));
+  return {
+    projects: () => pages<Project>('/projects'),
+    createProject: (input: ProjectInput) => request<Project>('/projects', { owner, method: 'POST', body: input }),
+    tags: () => pages<Tag>('/tags'),
+    createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
+    task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
+    createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
+    attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
+    detachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'DELETE' }),
+  };
+}
+
 export const api = {
   me: () => request<User>('/me'),
   updateMe: (patch: UserPatch) => json<User>('/me', 'PATCH', patch),
@@ -191,23 +217,24 @@ export const api = {
   createSection: (input: SectionInput) => json<Section>('/sections', 'POST', input),
   updateSection: (id: string, patch: SectionPatch) => json<Section>('/sections/' + id, 'PATCH', patch),
   deleteSection: (id: string) => request<void>('/sections/' + id, { method: 'DELETE' }),
-  tags: () => all<Tag>('/tags'),
+  tags: () => backupPages<Tag>((offset, limit) => request('/tags', { query: { offset, limit } })),
   createTag: (name: string) => json<Tag>('/tags', 'POST', { name }),
   updateTag: (id: string, name: string) => json<Tag>('/tags/' + id, 'PATCH', { name }),
   deleteTag: (id: string) => request<void>('/tags/' + id, { method: 'DELETE' }),
 
-  openTasks: () => all<Task>('/tasks', { state: 'open' }),
-  completedTasks: () => all<Task>('/tasks', { state: 'completed' }),
-  completedSubtasks: (parentId: string) => all<Task>('/tasks', { state: 'completed', parent_task_id: parentId }),
+  openTasks: () => backupPages<Task>((offset, limit) =>
+    request('/tasks', { query: { include_kind: 'true', state: 'open', offset, limit } })),
+  completedTasks: () => all<Task>('/tasks', { include_kind: 'true', state: 'completed' }),
+  completedSubtasks: (parentId: string) => all<Task>('/tasks', { include_kind: 'true', state: 'completed', parent_task_id: parentId }),
   completionsSince: (from: string) => all<TaskCompletion>('/task-completions', { from }),
-  task: (id: string) => request<Task>('/tasks/' + id),
+  task: (id: string) => request<Task>('/tasks/' + id, { query: { include_kind: 'true' } }),
   createTask: (input: TaskInput) => json<Task>('/tasks', 'POST', input),
   updateTask: (id: string, patch: TaskPatch) => json<Task>('/tasks/' + id, 'PATCH', patch),
   deleteTask: (id: string) => request<void>('/tasks/' + id, { method: 'DELETE' }),
   completeTask: (id: string, input: CompleteTaskInput) => json<TaskCompletion>('/tasks/' + id + '/complete', 'POST', input),
   reopenTask: (id: string) => request<Task>('/tasks/' + id + '/reopen', { method: 'POST' }),
   rescheduleOverdue: () => request<RescheduleResult>('/tasks/reschedule-overdue', { method: 'POST' }),
-  taskTags: () => all<TaskTag>('/task-tags'),
+  taskTags: () => backupPages<TaskTag>((offset, limit) => request('/task-tags', { query: { offset, limit } })),
   attachTag: (taskId: string, tagId: string) => request<void>('/tasks/' + taskId + '/tags/' + tagId, { method: 'PUT' }),
   detachTag: (taskId: string, tagId: string) => request<void>('/tasks/' + taskId + '/tags/' + tagId, { method: 'DELETE' }),
 

@@ -1,4 +1,5 @@
 import { parseMeditation } from '../meditation/assistant.ts';
+import { isHiddenTag, type TaskKind } from '../tasks/taskKind.ts';
 import { parseStepOperation, type Proposal, type StepContext, stepKinds } from '../habitSteps/assistant.ts';
 // The JSON shape each feature asks for (sent as `output_config.format`) and the code that checks a reply
 // against it before anything else reads it. Structured outputs make a matching reply very likely, not
@@ -8,7 +9,7 @@ import { parseStepOperation, type Proposal, type StepContext, stepKinds } from '
 import type { Temporal } from '@js-temporal/polyfill';
 
 import { type BuiltinDayKind, type DayKind, normalizeHabitDays, normalizeWeekdays } from '../dayType/model.ts';
-import { MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
+import { MAX_DIARY_CHARS, MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
@@ -19,6 +20,7 @@ import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type Workspac
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
+import { MAX_INSIGHT_CHARS } from '../../../../../packages/shared/insights.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
 export interface AiSchema<T> {
@@ -333,12 +335,15 @@ export const COMMAND_PARAM_KEYS = [
   'remove_tag',
   'is_mit',
   'is_evening',
+  'task_kind',
+  'task_app',
   'task_after',
   'reminder_minutes',
   'list_color',
   'list_icon',
   'list_checklist_mode',
   'list_pinned',
+  'list_check_only_default',
   'list_show_progress',
   'habit_cadence',
   'habit_target',
@@ -357,6 +362,7 @@ export const COMMAND_PARAM_KEYS = [
   'habit_log_status',
   'habit_log_count',
   'day_kind',
+  'day_icon',
   'day_weekdays',
   'setting_key',
   'setting_value',
@@ -434,6 +440,9 @@ export interface CommandAction {
   removeTags: string[];
   isMit: boolean | null;
   isEvening: boolean | null;
+  taskKind?: TaskKind;
+  taskApp?: CommandHabitApp | 'clear';
+  listCheckOnlyDefault?: boolean;
   /** Task dependency: { kind: 'task' | 'habit', id }, 'none' (update_task only), or null. */
   taskAfter: CommandTaskAfter | null;
   /** Lead minutes (0..43200), 'off' (from -1 or 'off'), or null. */
@@ -495,13 +504,13 @@ export interface CommandAction {
   orderedIds: string[];
   /** YYYY-MM-DD for add_diary. */
   diaryDate: string | null;
-  /** Diary entry content (1..4000 chars) for add_diary. */
+  /** Diary entry content for add_diary, whole. diaryWritesFit decides whether the day has room. */
   diaryContent: string | null;
   /** 'append' | 'replace' for add_diary. */
   diaryMode: CommandDiaryMode | null;
   /** 'insight' | 'commitment' for add_insight. */
   insightKind: CommandInsightKind | null;
-  /** Insight/commitment text (1..500 chars) for add_insight. */
+  /** Insight/commitment text (1..MAX_INSIGHT_CHARS) for add_insight. */
   insightText: string | null;
 }
 
@@ -547,7 +556,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ADD_TASK_ALLOWED_PARAMS = new Set<CommandParamKey>([
   'title', 'parent_task_id', 'date', 'time', 'recurrence_rule', 'recurrence_mode',
   'duration_minutes', 'priority', 'list', 'project_id', 'section_id', 'notes',
-  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_after', 'reminder_minutes',
+  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_kind', 'task_app', 'task_after', 'reminder_minutes',
 ]);
 
 const ADD_HABIT_ALLOWED_PARAMS = new Set<CommandParamKey>([
@@ -715,7 +724,7 @@ function parseListIcon(value: unknown): CommandListIcon | null {
 function cleanTagName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const cleaned = value.replace(/\s+/g, ' ').trim().replace(/^@+/, '').trim();
-  return cleaned ? cleaned.slice(0, 120) : null;
+  return cleaned && !isHiddenTag(cleaned) ? cleaned.slice(0, 120) : null;
 }
 
 function parseTagValues(rawValues: readonly unknown[], canonicalTags: readonly string[]): { tags: string[]; hadInvalid: boolean } {
@@ -1314,11 +1323,16 @@ function parseOrderedIdTokens(value: unknown): string[] | null {
   return null;
 }
 
-function parseMultilineText(value: unknown, max: number): string | null {
+function parseMultilineText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const cleaned = value.replace(/\r\n?/g, '\n').trim();
-  return cleaned ? cleaned.slice(0, max) : null;
+  return value.replace(/\r\n?/g, '\n').trim() || null;
 }
+
+/** A text past what can be stored is left out whole, never cut, and the reply says so. */
+const TOO_LONG = {
+  diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
+  insight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
+};
 
 function parseDiaryMode(value: unknown): CommandDiaryMode | null {
   if (typeof value !== 'string') return null;
@@ -1625,6 +1639,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
   const actions: CommandAction[] = [];
   let allAutoAddActionsValid = true;
+  const tooLong = new Set<keyof typeof TOO_LONG>();
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
@@ -1646,6 +1661,20 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     const input = extractActionInput(item);
     const getRaw = (key: CommandParamKey) => input.scalars.get(key);
     const base = emptyCommandAction(kind);
+    if (kind === 'add_task' || kind === 'update_task') {
+      const value = getRaw('task_kind');
+      if (value === 'focus' || value === 'check') base.taskKind = value;
+      else if (hasNonEmptyValue(value)) continue;
+      const app = parseHabitApp(getRaw('task_app'), installedApps, kind === 'update_task');
+      if (app) base.taskApp = app;
+      else if (kind === 'add_task' && hasNonEmptyValue(getRaw('task_app'))) allAutoAddActionsValid = false;
+    }
+    if (kind === 'add_list' || kind === 'update_list') {
+      const value = getRaw('list_check_only_default');
+      const flag = parseCommandBool(value);
+      if (flag !== null) base.listCheckOnlyDefault = flag;
+      else if (hasNonEmptyValue(value)) continue;
+    }
 
     if ((stepKinds as readonly string[]).includes(kind)) {
       if (!context.steps || typeof item.target_id !== 'string' || !(context.stepHabitIds?.has(item.target_id) ?? habitIds.includes(item.target_id))) continue;
@@ -1661,7 +1690,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);
       if (planningStep(kind) && actions.some(a => planningStep(a.kind))) continue;
       if ((kind === 'undo_day_type_change' || kind === 'accept_planning_draft') && raw.actions.length !== 1) continue;
-      if (kind === 'save_planning_draft' && actions.some(a => a.kind === kind)) continue;
+      if ((kind === 'save_planning_draft' || kind === 'set_schedule_feedback') && actions.some(a => a.kind === kind)) continue;
       // Each binding is previewed against the roles as they are now: one change per role, never a swap in one step.
       if (operation.kind === 'bind_planning_habit' && actions.some(a => a.operation?.kind === 'bind_planning_habit'
         && (a.operation.role === operation.role || (!!operation.habitId && a.operation.habitId === operation.habitId)))) continue;
@@ -1841,7 +1870,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         || recurrenceMode !== null || durationMinutes !== null || priority !== null || listName !== null
         || projectId !== null || sectionId !== null || notes !== null || subtasks.length > 0
         || addTags.length > 0 || removeTags.length > 0 || isMit !== null || isEvening !== null
-        || taskAfter !== null || reminderMinutes !== null;
+        || taskAfter !== null || reminderMinutes !== null || base.taskKind !== undefined
+        || base.taskApp !== undefined;
       if (!hasChange) continue;
 
       if (taskAfter === 'none') delete workingTaskLinks[taskId];
@@ -1907,7 +1937,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const listPinned = parseCommandBool(getRaw('list_pinned'));
       const listShowProgress = parseCommandBool(getRaw('list_show_progress'));
       const hasChange = title !== null || listColor !== null || listIcon !== null
-        || listChecklistMode !== null || listPinned !== null || listShowProgress !== null;
+        || listChecklistMode !== null || listPinned !== null || listShowProgress !== null || base.listCheckOnlyDefault !== undefined;
       if (!hasChange) continue;
       actions.push({
         ...base,
@@ -2312,8 +2342,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (orderedIds.length < 2) continue;
       actions.push({ ...base, orderedIds });
     } else if (kind === 'add_diary') {
-      const diaryContent = parseMultilineText(getRaw('diary_content'), 4000);
+      const diaryContent = parseMultilineText(getRaw('diary_content'));
       if (!diaryContent) continue;
+      if (diaryContent.length > MAX_DIARY_CHARS) {
+        tooLong.add('diary');
+        continue;
+      }
       const rawDiaryDate = hasNonEmptyValue(getRaw('diary_date')) ? getRaw('diary_date') : getRaw('date');
       let diaryDate = todayIso;
       if (hasNonEmptyValue(rawDiaryDate)) {
@@ -2327,8 +2361,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const diaryMode: CommandDiaryMode = parsedMode ?? 'append';
       actions.push({ ...base, diaryDate, diaryContent, diaryMode });
     } else if (kind === 'add_insight') {
-      const insightText = parseMultilineText(getRaw('insight_text'), 500);
+      const insightText = parseMultilineText(getRaw('insight_text'));
       if (!insightText) continue;
+      if (insightText.length > MAX_INSIGHT_CHARS) {
+        tooLong.add('insight');
+        continue;
+      }
       const rawKind = getRaw('insight_kind');
       const parsedKind = parseInsightKind(rawKind);
       if (hasNonEmptyValue(rawKind) && parsedKind === null) continue;
@@ -2339,13 +2377,14 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = prose(raw.reply);
+  const reply = [prose(raw.reply), ...[...tooLong].map(kind => TOO_LONG[kind])].filter(Boolean).join('\n') || null;
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 
   // STRICT SAFETY INVARIANT: autoAdd is ONLY allowed for unambiguous add_task / add_habit actions
   // when every raw action was accepted with all provided parameters valid.
   const readyToAdd = raw.intent === 'apply'
+    && !context.workspace?.planningAssist?.feedback?.some(day => day.text)
     && actions.length > 0
     && actions.length === raw.actions.length
     && allAutoAddActionsValid
@@ -2492,5 +2531,6 @@ export function parseOrganizedMistakeMemo(raw: unknown): OrganizedMistakeMemo | 
     .filter(Boolean);
   const memo = [...new Set(lines)].map(line => '• ' + line).join('\n');
   if (!memo) return null;
-  return { memo: memo.slice(0, MAX_ORGANIZED_MEMO_CHARS) };
+  // Never cut: this replaces what the owner wrote. The organizer refuses a longer answer.
+  return { memo };
 }

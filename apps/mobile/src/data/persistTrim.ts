@@ -56,6 +56,10 @@ function capHabitLogs(query: Query, cutoff: string): Query {
 // Restore proven coverage for manual taps on recent days. Automatic changes require a new full read.
 // Old caches had no coverage marker. In either case force revalidation on mount once writes have replayed.
 export function restoreHistory(client: PersistedClient): PersistedClient {
+  // Drop pre-kind parent lookups only. The cache buster would also discard the outbox.
+  client.clientState.queries = client.clientState.queries.filter(({ queryKey: key, state }) =>
+    key[0] !== 'tasks' || key[1] !== 'completed' || key[2] !== 'parent'
+    || (Array.isArray(state.data) && state.data.every(t => t?.kind === 'check' || t?.kind === 'focus')));
   for (const query of client.clientState.queries) {
     if (!isHabitLogs(query) || query.queryKey.length !== 2) continue;
     const { data } = query.state;

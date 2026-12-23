@@ -6,6 +6,7 @@ export * from './useListCursor';
 export * from './useTaskShortcuts';
 export * from './submitShortcut';
 export * from './useSubmitShortcut';
+export * from './useAddShortcut';
 export * from './ShortcutHelpSheet';
 export * from './CommandPalette';
 export * from './GlobalShortcuts';

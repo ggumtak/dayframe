@@ -1,0 +1,15 @@
+export const appLinkCopy = {
+  link: '앱 연결',
+  none: '고르기',
+  onStart: '집중을 시작하면 함께 열려요',
+  pick: '연결할 앱 고르기',
+  unlink: '앱 연결 끊기',
+  open: (app: string) => app + ' 열기',
+  openOnly: '타이머 없이 앱만 열려요',
+  openLabel: (app: string) => '타이머 없이 ' + app + ' 열기',
+  linkHabit: '앱 연결하기',
+  missing: (app: string) => app + ' 앱을 열지 못했어요. 설치돼 있는지 확인해 주세요.',
+  change: '앱 바꾸기',
+  ai: (app: string) => app + ' 연결',
+  aiClear: '앱 연결 끊기',
+};

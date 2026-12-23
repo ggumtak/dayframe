@@ -6,6 +6,8 @@ export interface Toast {
   tone?: 'default' | 'error';
   actionLabel?: string;
   onAction?: () => void;
+  /** Milliseconds on screen, when the usual time does not fit. */
+  duration?: number;
   /** Runs when the toast goes away without its action being used. */
   onDismiss?: () => void;
 }
@@ -57,7 +59,8 @@ function hasAction(toast: Pick<Toast, 'actionLabel' | 'onAction'> | null | undef
 }
 
 /** Display duration in milliseconds for a given toast. */
-export function toastDurationFor(toast: Pick<Toast, 'message' | 'tone' | 'actionLabel' | 'onAction'>): number {
+export function toastDurationFor(toast: Pick<Toast, 'message' | 'tone' | 'actionLabel' | 'onAction' | 'duration'>): number {
+  if (toast.duration) return toast.duration;
   if (hasAction(toast)) return TOAST_ACTION_DURATION;
   if (toast.tone === 'error') return TOAST_ERROR_DURATION;
   return Math.min(TOAST_MAX_DURATION, TOAST_PLAIN_DURATION + Math.max(0, toast.message.length - SHORT_MESSAGE) * PER_CHARACTER);
@@ -86,6 +89,9 @@ let heldUndo: { toast: Toast; left: number } | null = null;
 let shownAt = 0;
 let endsAt = 0;
 let undoSince = 0;
+/** The newest action messages. One of them again after an error means the owner tried again. */
+let recentActions: string[] = [];
+let returnedErrorId = 0;
 let counter = 0;
 let hostCounter = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -146,6 +152,7 @@ function showNextIfIdle(): void {
   } else if (deferredToast) {
     const next = deferredToast;
     deferredToast = null;
+    if (next.tone === 'error') returnedErrorId = next.id;
     present(next);
   }
 }
@@ -187,19 +194,24 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
   }
   const active = snapshot.toast;
   const isError = toast.tone === 'error';
-  // An error covered before anyone could read it is shown again afterwards; only a newer error replaces it.
-  const unread = !!active && !isError && active.tone === 'error' && !hasAction(active)
-    && Date.now() - shownAt < TOAST_ERROR_READ;
+  const waits = deferIfAction || why === 'background';
+  // What failed may have worked since: the same action again, or a plain message that something is done.
+  const settled = hasAction(toast) ? recentActions.includes(toast.message) : !isError && !waits && why !== 'blocked';
+  // An error covered before anyone could read it is shown once more afterwards, unless it is settled or a newer one came.
+  const unread = !!active && !isError && !settled && active.tone === 'error' && !hasAction(active)
+    && active.id !== returnedErrorId && Date.now() - shownAt < TOAST_ERROR_READ;
+  if (settled && deferredToast?.tone === 'error') dropDeferred();
   if (hasAction(toast)) {
     // The newest action wins; a waiting message still gets its turn after it.
     dropHeldUndo();
     if (unread) setErrorAside();
     else close(true, false);
     undoSince = Date.now();
+    recentActions = [...recentActions, toast.message].slice(-5);
     present(toast);
     return;
   }
-  if (active && !isError && (deferIfAction || why === 'background')
+  if (active && !isError && waits
     && (heldUndo || hasAction(active) || active.tone === 'error')) {
     if (deferredToast?.tone === 'error') {
       toast.onDismiss?.();
@@ -245,6 +257,15 @@ export function triggerActiveToastAction(): boolean {
 /** Hides the current toast now, running its `onDismiss`. */
 export function dismissToast(): void {
   close(true, true);
+}
+
+/**
+ * Ends the undo on screen, or the one that stepped aside, sending what it held back: once signed out or closed the app
+ * no longer could. Other messages, an error too, stay.
+ */
+export function endUndo(): void {
+  dropHeldUndo();
+  if (hasAction(snapshot.toast)) close(true, true);
 }
 
 export function getToastSnapshot(): ToastSnapshot {

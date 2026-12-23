@@ -8,6 +8,7 @@ import { parseWorkspaceOperation, type Workspace, workspacePrompt } from '../ai/
 import { DEFAULT_TAB_BAR } from '../settings/tabBar.ts';
 
 import { parseReadingEdit, readingAttachment, readingBatch, type ReadingEdit } from './assistant.ts';
+import { ebookPage, type EbookReplica, noteEbooks } from './ebook.ts';
 import { editReadingBook, type ReadingPage, readingKey, readingMonth, readingView, saveChanges } from './model.ts';
 import { ReadingChanged, type ReadingReplica, saveReading } from './state.ts';
 
@@ -76,7 +77,7 @@ test('reading on the command wire yields a visible preview, never a generated ta
   const result = parseCommandReply(raw, context)!;
   assert.equal(result.autoAdd, undefined);
   assert.deepEqual(result.actions.map(a => a.kind), ['log_reading']);
-  assert.match(result.actions[0].operation!.detail, /2028-04-25 · 10 → 24/);
+  assert.match(result.actions[0].operation!.detail, /2028-04-25 · 책갈피를 10쪽에서 24쪽으로/);
   assert.equal(readingView(before, day).summary?.creditedPages, 10);
   assert.deepEqual(parseCommandReply({ ...raw, intent: 'answer' }, context)!.actions, []);
 });
@@ -95,6 +96,75 @@ test('a single approved setup persists the offered first month, recurring goal a
   assert.equal(view.recent!.edition.head.value.totalPages, 320);
   assert.equal(view.recent!.edition.head.value.pageSource, 'manual');
   assert.equal(empty.size, 0);
+});
+
+test('an e-reader page is converted by the app, previews both pages and saves as one bookmark plus its note', () => {
+  const replica = synthetic(mark(book(1, 100), day, 10), book(2, null));
+  const notes = noteEbooks(new Map(), [{ id: id(1), edit: { total: 200 } }, { id: id(2), edit: { total: 200 } }], id(90));
+  const read = (request = '', ebooks: EbookReplica | undefined = notes) => readingAttachment(replica, owner, day, request, ebooks);
+  const source = read();
+  assert.equal(source.record.items[0].ebookTotalPages, 200);
+  const log = (value: string, on = source, extra = {}) =>
+    op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: value, ...extra }, on);
+  const forty = log('40')!;
+  assert.match(forty.detail, /전자책 200쪽 중 40쪽.*종이책으로 20쪽.*.*10쪽에서 20쪽으로/);
+  const { writes, guard, notes: saved } = batch([forty]);
+  assert.equal(readingView(saveChanges(replica, writes, guard), day).active[0].marks[day].head.value, 20);
+  assert.deepEqual(saved, [{ id: id(1), edit: { format: 'ebook', mark: { day, page: 40, total: 200, through: 20 } } }]);
+  // Page 21 is still original page 10: no bookmark write, only the note.
+  const same = batch([log('21')!]);
+  assert.equal(same.writes.length, 0);
+  assert.equal(same.notes[0].edit.mark!.page, 21);
+  assert.equal(op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: '200', reading_finish: 'true' }, source)!.ebook!.mark!.through, 100);
+  for (const bad of ['201', '-1', '4.5', '']) assert.equal(log(bad), null);
+  // Never without both totals, and never a total the owner didn't state.
+  assert.equal(op('log_reading', 'reading-1', { date: day, reading_mode: 'ebook', reading_value: '40' }, source), null);
+  assert.equal(log('40', link(replica)), null);
+  assert.equal(log('40', read('', new Map())), null);
+  assert.equal(log('40', read('', new Map()), { reading_ebook_total: '200' }), null);
+  assert.equal(log('40', read('이북은 총 200쪽인데 40쪽까지 읽었어', new Map()), { reading_ebook_total: '200' })!.ebook!.total, 200);
+});
+
+test('an e-book total is separate from the paper total and changes no bookmark', () => {
+  const request = '책은 총 320쪽이고 이북은 총 640쪽이야';
+  const source = readingAttachment(before, owner, day, request, new Map());
+  const both = op('update_reading_book', first, { reading_total: '320', reading_ebook_total: '640' }, source)!;
+  assert.match(both.detail, /320쪽.*전자책 전체 쪽수 640쪽/);
+  assert.equal(op('update_reading_book', first, { reading_total: '640' }, source), null);
+  assert.equal(op('update_reading_book', first, { reading_ebook_total: '320' }, source), null);
+  const only = batch([op('update_reading_book', first, { reading_ebook_total: '640' }, source)!]);
+  assert.equal(only.writes.length, 0);
+  const add = batch([op('add_reading_book', planId, { title: 'New', reading_ebook_total: '640' }, source)!]);
+  assert.equal(ebookPage(noteEbooks(new Map(), add.notes, id(91)), id(121))!.total.value, 640);
+});
+
+test('one total in a request about the e-book is never taken as the paper total by mistake', () => {
+  const replica = synthetic(mark(book(1, 100), day, 10));
+  for (const [request, paper, ebook] of [
+    ['이북 40쪽까지 읽었어. 총 200쪽이야', undefined, 200],
+    ['이북 40쪽까지 읽었어\n전체 쪽수 200쪽', undefined, 200],
+    ['이북 총 200쪽인데 40쪽까지 읽었어', undefined, 200],
+    ['이북 200쪽 중에 40쪽까지 읽었어', undefined, 200],
+    ['전자책 200쪽 중 지금 40쪽이야', undefined, 200],
+    ['이북 200쪽 중간까지 읽었어', undefined, undefined],
+    ['이북 말고 총 300쪽이야', 300, undefined],
+    ['이북이 아니라 총 300쪽이야', 300, undefined],
+    ['이북 40쪽까지 읽었어. 종이책은 총 100쪽이야', 100, undefined],
+    ['책은 총 100쪽인데 이북으로 40쪽까지 읽었어', 100, undefined],
+    ['이북으로 40쪽까지 읽었어. 총 100쪽짜리 종이책이야', 100, undefined],
+    ['책은 총 320쪽이고 이북은 총 640쪽이야', 320, 640],
+    // Either book could be meant, so it has to be asked.
+    ['총 200쪽인데 이북으로 40쪽까지 읽었어', undefined, undefined],
+    ['이북 40쪽까지 읽었어. 다른 책 총 300쪽짜리 추가해 줘', undefined, undefined],
+    ['이북 40쪽까지 읽었어. 총 200쪽, 총 100쪽', undefined, undefined],
+  ] as const) {
+    const { reading } = readingAttachment(replica, owner, day, request, new Map());
+    assert.deepEqual([reading.explicitTotal, reading.explicitEbookTotal], [paper, ebook], request);
+  }
+  const source = readingAttachment(replica, owner, day, '이북 40쪽까지 읽었어. 총 200쪽이야', new Map());
+  assert.equal(op('update_reading_book', first, { reading_total: '200' }, source), null);
+  const log = op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: '40', reading_ebook_total: '200' }, source)!;
+  assert.match(log.detail, /전자책 200쪽 중 40쪽, 종이책으로 20쪽/);
 });
 
 test('never accepts a total inferred from a model, an ambiguous pair, a bookmark or an attachment', () => {

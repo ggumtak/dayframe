@@ -32,7 +32,7 @@ const schemas: Record<string, object> = {
   Project: obj(project),
   Section: obj({ ...project, project_id: uuid }),
   Tag: obj({ ...owned, name: str }),
-  Task: obj(task),
+  Task: obj({ ...task, kind: enumOf("focus", "check") }, Object.keys(task)),
   Subtask: obj({ ...task, project_id: { type: "null" }, section_id: { type: "null" }, parent_task_id: uuid }),
   TaskTag: obj({ user_id: uuid, task_id: uuid, tag_id: uuid }),
   TaskCompletion: obj({ task: ref("Task"), completed_at: stamp, occurrence_due_at: nullable(stamp) }),
@@ -131,13 +131,14 @@ function paged(name: string) {
   schemas[key] ??= obj({ items: array(ref(name)), nextOffset: nullable(int) });
   return key;
 }
+const includeKind = () => query("include_kind", { type: "boolean" }, "Read each kind with its task.");
 function resource(
   url: string, model: string, label: string, group: string,
   options: { input?: string; patch?: string; filters?: Parameter[]; remove?: boolean } = {},
 ) {
   operation(url, "get", "list" + model + "s", "List " + label + "s", group,
     { result: paged(model), parameters: [...page, ...options.filters ?? []] });
-  operation(url + "/{id}", "get", "get" + model, "Get a " + label, group, { result: model, parameters: [id] });
+  operation(url + "/{id}", "get", "get" + model, "Get a " + label, group, { result: model, parameters: model === "Task" ? [id, includeKind()] : [id] });
   if (options.input) operation(url, "post", "create" + model, "Create a " + label, group,
     { result: model, input: options.input, status: 201 });
   if (options.patch) operation(url + "/{id}", "patch", "update" + model, "Update a " + label, group,
@@ -152,7 +153,7 @@ resource("/projects", "Project", "project", "Organization", { input: "ProjectInp
 resource("/sections", "Section", "section", "Organization", { input: "SectionInput", patch: "SectionPatch", remove: true, filters: [projectId] });
 resource("/tags", "Tag", "tag", "Organization", { input: "TagInput", patch: "TagInput", remove: true });
 resource("/tasks", "Task", "task", "Tasks", { input: "TaskInput", patch: "TaskPatch", remove: true,
-  filters: [projectId, parent, state, ...dueWindow] });
+  filters: [projectId, parent, state, includeKind(), ...dueWindow] });
 resource("/subtasks", "Subtask", "subtask", "Tasks", { filters: [parent, state, ...dueWindow] });
 operation("/tasks/parse", "post", "parseTask", "Preview a task from Korean or English text", "Tasks",
   { input: "ParseTaskInput", result: "ParsedTask",

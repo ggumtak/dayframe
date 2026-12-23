@@ -67,21 +67,60 @@ const cleanup = (name, steps, extra = {}) => ({
   name, path: '/settings/today', storage: cleanupStorage(), viewport: SMALL, initScript: dayRpc + releases, ...extra,
   steps: [...openManage, ...steps],
 });
+// The first load fails with no tasks saved here. Every layout says so once: a view that loads on its own must not
+// mount and start it again. 다시 시도 then brings the tasks.
+const failingTasks = `(() => {
+  const fetch = window.fetch.bind(window);
+  window.loads = 0;
+  window.fetch = async (url, args) => {
+    if (!/\\/tasks\\?.*state=open/.test(String(url)) || window.online) return fetch(url, args);
+    window.loads++;
+    return Response.json({ error: { code: 'BAD', message: 'x' } }, { status: 400 });
+  };
+})();`;
+const failed = (name, view, viewport) => ({ name: 'day-failed-' + name, path: '/', viewport, initScript: failingTasks,
+  storage: { ...storage, 'dayframe-today-view': view }, steps: [{ measure: async page => {
+    await page.getByText('불러오지 못했습니다').first().waitFor({ timeout: 5000 });
+    const before = await page.evaluate(() => window.loads);
+    await page.waitForTimeout(1500);
+    assert.equal(await page.evaluate(() => window.loads), before);
+    assert.equal(await page.getByText('불러오지 못했습니다').filter({ visible: true }).count(), 1);
+  }, noSettle: true }, { snap: 'error' }, { measure: async page => {
+    await page.evaluate(() => { window.online = true; });
+    await page.getByRole('button', { name: '다시 시도' }).first().click();
+    await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'detached', timeout: 5000 });
+  }, noSettle: true }] });
+
 export default [
   { name: 'day-today', path: '/', storage },
   { name: 'day-tomorrow', path: '/', storage, steps: [swipe(-170), { wait: 600 }] },
   { name: 'day-yesterday', path: '/', storage, steps: [swipe(170), { wait: 600 }] },
   { name: 'day-picker', path: '/', storage, steps: [{ click: { label: `${spoken(today)}, 날짜 고르기` } }, { wait: 500 }] },
   { name: 'day-360', path: '/', storage, viewport: SMALL },
+  failed('list', 'list', SMALL), failed('timeline', 'timeline', SMALL), failed('matrix', 'matrix', SMALL),
+  failed('wide', 'list', { width: 1280, height: 800 }),
   { name: 'day-360-tomorrow', path: '/', storage, viewport: SMALL, steps: [swipe(-150), { wait: 600 }] },
   { name: 'day-kinds', path: '/', storage, steps: [{ hold: { label: '오늘은 출근하는 날' } }, { wait: 600 }] },
   { name: 'habits-filter-rest', path: '/habits', storage, steps: [{ click: { label: '쉬는 날 습관 보기' } }, { wait: 300 }] },
   { name: 'settings-today', path: '/settings/today', storage },
-  cleanup('day-cleanup-list', [{ expectText: '이름이 같은 유형이 있어요. 하나로 합칠 수 있어요.' }, { expectText: '없는 유형을 가리키는 습관' }]),
+  cleanup('day-cleanup-list', [{ expectText: '이름이 같은 유형이 있어요. 하나로 합칠 수 있어요.' }, { expectText: '없는 유형에 연결된 습관' }]),
   cleanup('day-cleanup-panel', [openRow(/^주말, 습관 1개/), { wait: 300 }, { expectText: '연결된 습관' }]),
+  cleanup('day-type-edit', [
+    openRow(/^야간, 쓰는 곳 없음/), { wait: 300 }, { snap: 'panel' },
+    { fill: { label: '하루 유형 이름', value: '주말' } }, button('저장하기'), { wait: 200 },
+    { expectText: '이미 있는 이름이에요. 다른 이름을 써 주세요.' }, { snap: 'taken' },
+    { fill: { label: '하루 유형 이름', value: '야간 근무' } }, button('아이콘 moon'), button('저장하기'), { wait: 300 },
+    button('위로 한 칸 옮기기'), { wait: 700 },
+    { measure: async (page) => {
+      const calendar = await page.evaluate(() => JSON.parse(localStorage.getItem('dayframe-day-type-v1')));
+      assert.deepEqual(calendar.custom.map((c) => [c.id, c.label, c.icon]),
+        [['c_a', '주말', undefined], ['c_n', '야간 근무', 'moon'], ['c_b', '주말'.normalize('NFD'), undefined]]);
+      assert.deepEqual(calendar.week, { 6: 'c_a' });
+    }, noSettle: true },
+  ]),
   cleanup('day-cleanup-merge', [
     openRow(/^주말, 습관 1개/), { wait: 300 }, button('합치기 미리보기'), { wait: 800 },
-    { expectText: '아래 연결이 한 번에 바뀌어요. 습관 기록은 그대로예요. 나중에 되돌릴 수 있어요.' }, { snap: 'preview' },
+    { expectText: '아래 내용대로 반영돼요. 습관 기록은 그대로 남고, 나중에 되돌릴 수 있어요.' }, { snap: 'preview' },
     button('합치기'), { wait: 900 }, { expectText: '마지막 정리 되돌리기' },
     { measure: async (page) => {
       const meta = await page.evaluate(() => window.__dayRows.get('dayframe-habit-meta-v1')?.payload);
@@ -105,7 +144,7 @@ export default [
       const row = window.__dayRows.get('dayframe-day-type-v1');
       window.__dayRows.set(row.record_key, { ...row, revision: row.revision + 1 });
     }), noSettle: true },
-    button('합치기'), { wait: 900 }, { expectText: '그사이 자료가 바뀌었어요. 다시 확인해 주세요.' },
+    button('합치기'), { wait: 900 }, { expectText: '그사이 내용이 바뀌었어요. 다시 확인해 주세요.' },
   ]),
   cleanup('day-cleanup-delete', [
     openRow(/^야간, 쓰는 곳 없음/), { wait: 300 }, button('삭제 미리보기'), { wait: 800 },
@@ -113,9 +152,11 @@ export default [
     { measure: async (page) => assert.equal(await page.getByRole('button', { name: /^야간, / }).count(), 0), noSettle: true },
   ]),
   cleanup('day-cleanup-offline', [openRow(/^주말, /), { wait: 300 },
-    { expectText: '오프라인이에요. 연결되면 합치거나 지울 수 있어요.' }], { initScript: offline + releases }),
+    { expectText: '오프라인이에요. 연결되면 합치거나 삭제할 수 있어요.' }], { initScript: offline + releases }),
   cleanup('day-cleanup-restore', [{ click: { label: '쉬는 날 다시 추가' } }, { wait: 400 }, { rejectText: '쉬는 날 복원' }],
     { storage: cleanupStorage({ ...kinds, hiddenBuiltins: ['rest'] }) }),
+  cleanup('day-type-edit-320-large', [openRow(/^야간, 쓰는 곳 없음/), { wait: 300 }],
+    { viewport: { width: 320, height: 680 }, initScript: dayRpc + releases + largeText }),
   cleanup('day-cleanup-320-large', [openRow(/^주말, 습관 1개/), { wait: 300 }],
     { viewport: { width: 320, height: 680 }, initScript: dayRpc + releases + largeText }),
 ];

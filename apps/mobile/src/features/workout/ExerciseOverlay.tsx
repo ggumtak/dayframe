@@ -2,6 +2,7 @@ import { type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, 
 import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { Divider, Icon, type IconName, Txt } from '@/components/ui';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { elevation, radius, useTheme } from '@/theme';
 
 import { AlternativesPicker, type Picker } from './AlternativesPicker';
@@ -91,12 +92,12 @@ function Popover({ menu, close, choose }: { menu: Menu; close: () => void; choos
     const frame = requestAnimationFrame(() => focus(first.current));
     return () => cancelAnimationFrame(frame);
   }, []);
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
-    document.addEventListener('keydown', escape);
-    return () => document.removeEventListener('keydown', escape);
-  }, [close]);
+  // Drawn in the screen, not in a Modal, so it has to say it is on top. Otherwise Tab or Ctrl+N would act behind it.
+  useKeyHandler(event => {
+    if (!matchesCombo(event, 'escape')) return false;
+    if (!event.repeat) close();
+    return true;
+  }, { priority: KEY_PRIORITY.sheet });
   return <View style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={close}>
     <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="메뉴 닫기" onPress={close} />
     <View style={[{ position: 'absolute', backgroundColor: colors.surfaceElevated, borderColor: colors.border,

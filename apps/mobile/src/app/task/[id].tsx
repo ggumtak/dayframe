@@ -1,3 +1,8 @@
+import { TaskAppRow } from '@/features/appLink/AppLink';
+import { isHiddenTag } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { TaskKindToggle } from '@/features/tasks/TaskKindToggle';
+import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,6 +23,7 @@ import {
 import {
   attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex,
   useTaskTags,
+  setTaskKind,
 } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
@@ -311,6 +317,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const { completedChildren } = useSubtaskProgress();
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
+  const { checks, focusable } = useTaskKinds();
+  const checkOnly = checks.has(task.id);
+  const kindsReady = checkOnly || focusable.has(task.id);
   const { data: sections } = useSections();
   const { data: tags } = useTags();
   const { data: links } = useTaskTags();
@@ -641,9 +650,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   // original is hidden until the undo toast goes).
   const splitOff = () => {
     const latest = flushEdits();
+    if (!promoteSubtask(latest)) return;
     skipSave.current = true;
     onExiting();
-    promoteSubtask(latest);
     safeBack();
   };
 
@@ -697,6 +706,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
 
   const addTag = async () => {
     const name = newTag.trim().replace(/^@/, '');
+    if (isHiddenTag(name)) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!name) return;
     setNewTag('');
     try {
@@ -776,6 +786,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   };
 
   const openFocus = (autostart = true) => {
+    if (!kindsReady || checkOnly) return;
     const latest = flushEdits();
     router.navigate({
       pathname: '/focus',
@@ -1082,6 +1093,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
               </View>
             ) : null}
             <PracticeRow day={todayIso} target={{ kind: 'task', id: task.id }} />
+            {kindsReady && <TaskKindToggle value={checkOnly ? 'check' : 'focus'}
+              onChange={kind => setTaskKind(task.id, kind)} />}
+            <TaskAppRow taskId={task.id} checkOnly={checkOnly} />
             {/* What is set beyond the meta line and the toolbar: a subtask's way out, 핵심, 저녁, an own alert, tags. */}
             {parent || isMit || isEvening || showReminderChip || attachedTags.length ? (
               <View style={styles.chipLine}>
@@ -1269,7 +1283,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
               onPress={() => setSheet('after')} />
           )}
           <View style={{ flex: 1 }} />
-          <ToolbarButton icon="play" label="집중" accent fixed accessibilityLabel="집중 시작" onPress={() => openFocus(true)} />
+          {kindsReady && !checkOnly && <ToolbarButton icon="play" label="집중" accent fixed accessibilityLabel="집중 시작" onPress={() => openFocus(true)} />}
         </View>
       </SortScrollContext.Provider></KeyboardAvoidingView>
 

@@ -4,8 +4,9 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, 
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, SelectBox, Sheet, Txt } from '@/components/ui';
+import { useBoxDraft } from '@/features/diary/boxDrafts';
 import { useWritingInput } from '@/features/diary/useWritingInput';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { haptic } from '@/lib/haptics';
@@ -103,6 +104,14 @@ export function InsightView({
   const composerInput = useRef<TextInputInstance>(null);
   const [canSave, setCanSave] = useState(false);
   const composer = useWritingInput('');
+  const keepDraft = useBoxDraft(() => ({ insight: '', resolve: '', [kind]: draftRef.current }), (drafts) => {
+    const text = drafts.insight ?? drafts.resolve;
+    if (!text || draftRef.current) return;
+    draftRef.current = text;
+    composer.replaceText(text);
+    setKind(drafts.insight ? 'insight' : 'resolve');
+    setCanSave(true);
+  });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<InsightKind | null>(null);
   const [open, setOpen] = useState<Insight | null>(null);
@@ -263,10 +272,13 @@ export function InsightView({
     if (!item) return;
     haptic.success();
     draftRef.current = '';
+    keepDraft();
     composer.replaceText('');
     setCanSave(false);
     showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
   };
+  // Nothing to save yet: the key puts the cursor where the text goes.
+  useAddShortcut(canSave ? save : () => composerInput.current?.focus(), { typing: composerInput });
   useSubmitShortcut(save, { canSubmit: canSave, field: composerInput });
 
   return (

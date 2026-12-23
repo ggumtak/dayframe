@@ -1,3 +1,6 @@
+import { inferTaskKind, isHiddenTag, type TaskKind } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { TaskKindToggle } from '@/features/tasks/TaskKindToggle';
 import { onlineManager } from '@tanstack/react-query';
 import { router, useSegments } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -74,6 +77,7 @@ export const FAB_CLEARANCE = FAB_SIZE + FAB_MARGIN + space.lg;
 /** Preserves an accidentally dismissed unsent QuickAdd draft in memory for a short window. */
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 interface SavedQuickAddDraft {
+  kindOverride?: TaskKind;
   text: string;
   notes: string;
   showNotes: boolean;
@@ -380,6 +384,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const [cursor, setCursor] = useState<number | null>(null);
   const [notes, setNotes] = useState(restored?.notes ?? recovery?.notes ?? '');
   const [showNotes, setShowNotes] = useState(restored?.showNotes ?? !!recovery?.notes);
+  const [kindOverride, setKindOverride] = useState<TaskKind | undefined>(restored?.kindOverride ?? recovery?.taskKind);
   const [plainText, setPlainText] = useState(restored?.plainText ?? recovery?.plainText ?? false);
   const [checklistMode, setChecklistMode] = useState(
     !defaults.parentTaskId && (defaults.initialMode === 'checklist' || (!defaults.initialMode && (restored?.checklistMode ?? false))),
@@ -518,12 +523,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   }, []);
 
   const draftSnapshotRef = useRef({
-    text, notes, showNotes, plainText, checklistMode, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
+    text, notes, showNotes, plainText, checklistMode, kindOverride, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
       sectionId: chosenSectionId, clearedDefaultProject, literalTokens,
   });
   useEffect(() => {
     draftSnapshotRef.current = {
-      text, notes, showNotes, plainText, checklistMode, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
+      text, notes, showNotes, plainText, checklistMode, kindOverride, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
       sectionId: chosenSectionId, clearedDefaultProject, literalTokens,
     };
   });
@@ -555,6 +560,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     setNotes('');
     setShowNotes(false);
     setPlainText(false);
+    setKindOverride(undefined);
     setUndated(false);
     setClearedDefaultProject(false);
     setChosenSectionId(defaults.sectionId);
@@ -671,6 +677,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       ? task.parent_task_id === targetParentId
       : !task.parent_task_id && task.project_id === projectId));
     const id = actions.create({
+      taskKind: overrideParentId ? 'focus' : kindOverride,
       batchLine: { text: rawLine, plainText },
       input: {
         title,
@@ -731,6 +738,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     setNotes('');
     setShowNotes(false);
     setPlainText(false);
+    setKindOverride(undefined);
     closePane();
     setSuggestionIndex(0);
     setReminderChoice(undefined);
@@ -767,6 +775,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (pendingSave.current) return void finishSave();
     const checklist = asChecklist && !parent;
     const { accepted, rejected: invalid } = splitQuickBatch(multiLines.map(parseLine), checklist);
+    if (accepted.some(line => line.parsedLine?.tags.some(isHiddenTag))) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!accepted.length) {
       setLengthError(true);
       return;
@@ -823,7 +832,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     const siblings = tasks.filter((task) => (parent
       ? task.parent_task_id === parent.id
       : !task.parent_task_id && task.project_id === projectId));
+    if (parsed?.tags.some(isHiddenTag)) return showToast(kindCopy.reserved, { why: 'blocked' });
     const createdId = actions.create({
+      taskKind: kindOverride,
       ...(recovery ? { batchLine: { text: singleSource, plainText } } : {}),
       input: {
         title,
@@ -1935,7 +1946,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 }} />
             ) : null}
 
-            {draft?.tags.map((tag) => (
+            {draft?.tags.filter(tag => !isHiddenTag(tag)).map((tag) => (
               <Animated.View key={tag} entering={pillEnter}>
                 <EditablePill
                   icon="tag"
@@ -2016,6 +2027,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ) : null}
 
         </ScrollView>
+        {!retryOnly && <View style={{ paddingHorizontal: space.md }}>
+          <TaskKindToggle value={kindOverride ?? (isMultiLine && !checklistMode ? undefined : inferTaskKind({
+            timed: isTimedDraft, durationMinutes: draft?.duration_minutes ?? null,
+            listDefault: !!activeProject && projectMeta[activeProject.id]?.checkOnlyDefault === true,
+          }))} onChange={setKindOverride} />
+        </View>}
         <View style={[styles.actionBar, { borderTopColor: colors.border }]}>
           {retryOnly ? (
             <Txt variant="small" style={{ flex: 1 }} accessibilityLiveRegion="polite">

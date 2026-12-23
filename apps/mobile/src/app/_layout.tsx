@@ -12,7 +12,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSe
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { View } from 'react-native';
+import { Dimensions, type GestureResponderEvent, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -36,6 +36,7 @@ import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { UpdateProvider } from '@/features/update/useUpdate';
+import { cancelBackExit, cancelBackExitOnTouch } from '@/lib/backExit';
 import { isConfigured } from '@/lib/env';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
@@ -155,6 +156,8 @@ function SignedInToast() {
   const { column, twoPane } = useLayout();
   const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getOnlineServerSnapshot);
   const stalled = useWritesStalled();
+  const route = segments.join('/');
+  useEffect(() => cancelBackExit(), [route]);
   const inTabs = segments[0] === '(tabs)';
   const onTodayTab = inTabs && (segments[1] === undefined || segments[1] === 'index');
   const taskChecks = onTodayTab || (inTabs && (segments[1] === 'inbox' || segments[1] === 'upcoming'));
@@ -246,9 +249,13 @@ function App() {
 /** Shown instead of the app when rendering throws (expo-router's convention for a route's error boundary). */
 export const ErrorBoundary = CrashScreen;
 
+const handleTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
+  cancelBackExitOnTouch(nativeEvent.pageX, Dimensions.get('window').width);
+};
+
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1 }} onTouchStart={handleTouchStart} onTouchEnd={cancelBackExit}>
       {/* Ctrl+Backspace / Ctrl+Delete delete a word in every field (modules/hardware-keys). */}
       <HardwareKeyScope style={{ flex: 1 }}>
         <SafeAreaProvider>

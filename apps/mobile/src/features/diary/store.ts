@@ -1,12 +1,15 @@
-import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, weeklyMemoKey } from '@/features/sync/records';
+import { DamagedRecord, diaryKey, legacyMemoCopiesKey, mistakeMemoKey, readRecords, weeklyMemoKey } from '@/features/sync/records';
+import { recordStorage } from '@/features/sync/storage';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 import { warnLocalWrite } from '@/lib/toast';
 
+import { unreadableDays } from './handoff';
 import {
   addMistakeEntry,
   applyOrganizedWeek,
   clearDiaryOtherTexts as clearDiaryOtherTextsInMap,
+  joinDiaryText,
   deleteDiaryEntry,
   deleteMistakeEntry,
   type DiaryMap,
@@ -34,6 +37,7 @@ import { hydrateWeeklyMemos, memoCopies, parseWeeklyMemos, type WeeklyMemos, wri
 export const DIARY_STORAGE_KEY = diaryKey;
 export const MISTAKE_STORAGE_KEY = 'dayframe-mistake-notes-v1';
 
+let diaryReadFailed = false;
 const diaryStore = createLocalStore<DiaryMap>({
   key: DIARY_STORAGE_KEY,
   initial: {},
@@ -41,7 +45,10 @@ const diaryStore = createLocalStore<DiaryMap>({
   serialize: serializeDiaryMap,
   mergeOnHydrate: mergeDiaryMaps,
   accountScoped: true,
-  onError: warnLocalWrite,
+  onError: operation => {
+    diaryReadFailed ||= operation === 'read';
+    warnLocalWrite(operation);
+  },
 });
 
 // Old builds still own this string. Expose only readers to the weekly editor.
@@ -107,6 +114,24 @@ export function getDiaryMap(): DiaryMap {
   return diaryStore.get();
 }
 
+/** `unreadable`: days that are stored but broken. They must never pass for days without writing. */
+export interface ReadyDiary { map: DiaryMap; unreadable: string[] }
+
+/**
+ * The whole diary, for handing it to someone. Waits for the disk and every write before it, and rejects when the stored
+ * diary can't be read (DamagedRecord when it is broken or incomplete), so that never looks like an empty diary.
+ * Reads only: nothing here is saved again.
+ */
+export async function readyDiary(): Promise<ReadyDiary> {
+  diaryStore.get();
+  const raw = await recordStorage.getWhole(DIARY_STORAGE_KEY);
+  if (!readRecords(DIARY_STORAGE_KEY, raw)) throw new DamagedRecord();
+  // The store read the disk before this did, so memory is the newest: after a failed write it alone holds new words, and
+  // the disk still holds a deleted day. Only a store that could not read needs the disk's days.
+  const map = diaryReadFailed ? { ...(raw ? parseDiaryMap(raw) : {}), ...diaryStore.get() } : diaryStore.get();
+  return { map, unreadable: raw ? unreadableDays(JSON.parse(raw)).filter(date => !map[date]) : [] };
+}
+
 export function saveDiaryContent(date: string, content: string, promptUsed?: string | null, initialText?: string): void {
   const nowIso = new Date().toISOString();
   diaryStore.set(prev => {
@@ -118,6 +143,29 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
     }
     return upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
   });
+}
+
+/**
+ * 에일리's 일기 쓰기. What 덮어쓰기 replaces stays under 이 날짜의 다른 기록 (`kept`).
+ * Null when all of it doesn't fit: nothing changes.
+ * The undo puts the day back, and keeps the other device's text and words typed since.
+ */
+export function writeDiary(date: string, text: string, mode: 'append' | 'replace'): { undo: () => void; kept: boolean } | null {
+  const before = getDiaryMap()[date];
+  const old = before?.content ?? '';
+  const next = joinDiaryText(mode === 'replace' ? '' : old, text);
+  if (next === null) return null;
+  const kept = mode === 'replace' && !!old.trim() && old !== next;
+  const copied = kept && !before?.otherTexts?.includes(old);
+  diaryStore.set(map => {
+    const written = upsertDiaryEntry(map, date, next, new Date().toISOString());
+    return copied ? { ...written, [date]: { ...written[date], otherTexts: [...(written[date].otherTexts ?? []), old] } } : written;
+  });
+  return { kept, undo: () => {
+    saveDiaryContent(date, old, before?.promptUsed ?? null, next);
+    const day = getDiaryMap()[date];
+    if (copied && day?.content === old) clearDiaryOtherTexts(date, day.otherTexts?.indexOf(old) ?? -1);
+  } };
 }
 
 export function removeDiaryEntry(date: string): void {
@@ -132,6 +180,26 @@ export function restoreDeletedDiary(entry: DiaryMap[string]): void {
 /** The last mistake in a week can carry a review. Restore both, only if no further change was made. */
 export function restoreMistakeChange(before: MistakeStoreState, after: MistakeStoreState): void {
   mistakeStore.set(current => current === after ? before : current);
+}
+
+/**
+ * 본문에 붙이기. The other text is let go only once all of it is in the entry. False when it doesn't fit: nothing changes.
+ * `append` is the open editor, which holds words that are not saved yet.
+ */
+export function moveOtherTextIntoDiary(date: string, text: string, append?: ((text: string) => boolean) | null): boolean {
+  // Already moved: a second tap came before the list was redrawn.
+  if (!getDiaryMap()[date]?.otherTexts?.includes(text)) return true;
+  if (append) {
+    if (!append(text)) return false;
+  } else {
+    const next = joinDiaryText(getDiaryMap()[date]?.content ?? '', text);
+    if (next === null) return false;
+    saveDiaryContent(date, next);
+  }
+  // By its text: a sync may have moved the list since it was drawn.
+  const index = getDiaryMap()[date]?.otherTexts?.indexOf(text) ?? -1;
+  if (index >= 0) clearDiaryOtherTexts(date, index);
+  return true;
 }
 
 export function clearDiaryOtherTexts(date: string, index?: number): void {

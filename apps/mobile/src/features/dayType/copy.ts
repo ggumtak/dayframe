@@ -106,3 +106,25 @@ export const cleanupCopy = {
     pending: '저장했어요. 동기화를 기다리고 있어요.',
   },
 } as const;
+
+/** Editing one of the owner's own types, and 에일리's commands for the same edits. */
+export const dayTypeCopy = {
+  name: '하루 유형 이름',
+  icon: '아이콘 고르기',
+  save: '저장하기',
+  order: '순서',
+  up: '위로 한 칸 옮기기',
+  down: '아래로 한 칸 옮기기',
+  problems: {
+    name: '이름이 비어 있어요. 이름을 적어 주세요.',
+    duplicate: '이미 있는 이름이에요. 다른 이름을 써 주세요.',
+    other: '유형이 바뀌거나 사라졌어요. 목록을 확인해 주세요.',
+  },
+  aiAdd: '하루 유형 추가하기',
+  aiRestore: '기본 유형 다시 보이기',
+  aiUpdate: '하루 유형 수정하기',
+  aiReorder: '하루 유형 순서 바꾸기',
+  restored: '숨겨 둔 기본 유형이 다시 나타나요',
+  iconChange: '아이콘만 바뀌어요',
+  weekdaysMove: (days: readonly number[]) => `${weekdayList(days)}요일이 이 유형으로 바뀌어요`,
+} as const;

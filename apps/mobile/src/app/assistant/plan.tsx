@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
+import { claimedAccountId } from '@/data/client';
 import { useTasks } from '@/data/tasks';
 import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, formatClockMinutes, KeyGate, NoteCard, TimeStepper, Toggle, UsageLine } from '@/features/ai/components';
@@ -14,6 +15,7 @@ import { PLAN_SYSTEM, planUser } from '@/features/ai/prompts';
 import { planSchema, type RawPlan } from '@/features/ai/schemas';
 import { formatKoreanDate, formatTimeRange, nowContext, roundUp } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
+import { feedbackContext } from '@/features/planning/feedbackContext';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { placementClock, placementFits } from '@/features/tasks/placement';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
@@ -52,6 +54,8 @@ export default function Plan() {
   const flow = useTaskFlow();
   const mayPlace = usePlacementGuard();
   const prefs = useAiPrefs();
+  const [writingOwner, setWritingOwner] = useState<string | null>(null);
+  const shareWriting = !!writingOwner && writingOwner === claimedAccountId();
   const request = useAiRequest<RawPlan>(PLAN_CHANNEL);
   const { state } = request;
   const currentResult = state.status === 'done' ? state.result : null;
@@ -162,9 +166,13 @@ export default function Plan() {
     setPostponedState({ result: null, ids: new Set() });
     const targetDateLabel = day === 'tomorrow' ? `${dateForPlan.toString()} (내일)` : undefined;
     cachedPlanContext = { targetDay: day, date: dateForPlan.toString(), zone, result: null, checked: null };
+    const owner = claimedAccountId();
+    setWritingOwner(null);
     await request.run(async (signal) => {
+      const feedback = shareWriting && owner && owner === writingOwner ? await feedbackContext(owner, currentNow.date) : [];
+      if (owner !== claimedAccountId()) throw new Error('Account changed');
       const res = await runAi({
-        feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked, targetDateLabel),
+        feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked, targetDateLabel, { shareWriting, feedback }),
         schema: planSchema(asked.map((candidate) => candidate.id)), effort: 'medium', signal,
       });
       cachedPlanContext = { targetDay: day, date: dateForPlan.toString(), zone, result: res, checked: checkPlan(res.data, asked, askedWindow) };
@@ -520,7 +528,16 @@ export default function Plan() {
       title="AI 하루 계획"
       subtitle={targetDay === 'tomorrow' ? `내일 · ${formatKoreanDate(planDate)}` : undefined}
       footer={footer}>
-      <KeyGate>{body}</KeyGate>
+      <KeyGate>
+        {!isPending && state.status !== 'loading' && candidates.length > 0 ? (
+          <View style={styles.candidate}>
+            <Toggle label="이번 요청에만 스케줄 피드백 포함" on={shareWriting}
+              onPress={() => setWritingOwner(shareWriting ? null : claimedAccountId())} />
+            <Txt variant="small" style={{ flex: 1 }}>이번에만 오늘과 어제 스케줄 피드백을 Anthropic에 보내요.</Txt>
+          </View>
+        ) : null}
+        {body}
+      </KeyGate>
     </AiScreen>
   );
 }

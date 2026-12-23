@@ -46,3 +46,9 @@ test('a completed row uses one insert with the original timestamp and a live tim
   assert.deepEqual(prepareInsert('account', 'focus_sessions', session), [session]);
   assert.throws(() => prepareInsert('account', 'focus_sessions', { ...session, status: 'running', ended_at: null }), /Invalid row/);
 });
+
+test('raw backup inserts canonicalize only the reserved name', () => {
+  const row = { id: 'tag', user_id: 'account', created_at: '2026-12-12T00:00:00Z', name: '\t__DF_CHECKONLY\u00a0' };
+  assert.equal(prepareInsert('account', 'tags', row)[0].name, '__df_checkonly');
+  assert.equal(prepareInsert('account', 'tags', { ...row, name: 'Books' })[0].name, 'Books');
+});

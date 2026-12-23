@@ -1,9 +1,11 @@
 import { type MeditationContext, parseMeditation, safeMeditation } from '../meditation/assistant.ts';
+import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
+import { dayTypeKinds, type DayTypeOperation, dayTypeLabels, parseDayTypeOperation } from './dayTypeCommands.ts';
 import { type DayUndo, type PlanningAssist, type PlanningOperation, parsePlanningOperation, planningLabels, planningPrompt } from './planningCommands.ts';
 import { planningAiFinish } from '../planning/copy.ts';
 import type { NewSavedFilterInput, SavedFilter } from '../tasks/savedFiltersLogic.ts';
@@ -32,6 +34,7 @@ export const WORKSPACE_LABELS = {
   set_weekly_memo: '주간 메모 저장',
   set_workout_memo: '운동 한 줄 메모', set_workout_tip: '운동 팁',
   merge_day_type: '하루 유형 합치기', delete_day_type: '하루 유형 삭제',
+  ...dayTypeLabels,
   open_screen: '화면 열기', open_task: '할 일 열기', open_list: '목록 열기', open_habit: '습관 열기',
   search_tasks: '할 일 검색', open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
   hide_tab: '탭 숨기기', show_tab: '탭 표시', reorder_tabs: '탭 순서',
@@ -53,7 +56,7 @@ export interface Workspace {
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
-  tasks: (Named & { duration_minutes?: number | null })[];
+  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null })[];
   taskRun?: RunPreview;
   habits: (Named & { archived?: boolean })[];
   dayData?: DayData;
@@ -82,6 +85,7 @@ type Operation =
   | WorkoutEdit
   | { kind: 'set_weekly_memo'; key: string; value: ReturnType<typeof memoChange>['value']; prior: unknown; revision: number }
   | DayOperation
+  | DayTypeOperation
   | { kind: 'search_tasks'; query: string }
   | { kind: 'open_filter'; filter: SavedFilter }
   | { kind: 'delete_filter'; filter: SavedFilter }
@@ -126,6 +130,7 @@ export function parseWorkspaceOperation(
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
     if (typeof value !== 'string') return undefined;
+    if (kind === 'set_schedule_feedback' && key === 'diary_content') return value.trim() ? value : undefined;
     const trimmed = value.trim();
     return trimmed && trimmed.length <= max ? trimmed : undefined;
   };
@@ -161,6 +166,7 @@ export function parseWorkspaceOperation(
       return { kind, key, value, prior: link.prior, revision: link.revision, title: id + ' 주간 메모', detail: value.content };
     } catch { return null; }
   }
+  if (dayTypeKinds.has(kind)) return parseDayTypeOperation(kind as DayTypeOperation['kind'], id, get, only, w.dayData?.calendar);
   if (kind === 'merge_day_type' || kind === 'delete_day_type') {
     if (!w.dayData || !id || (kind === 'merge_day_type' ? !only('day_kind') || !get('day_kind') : !only())) return null;
     const change = kind === 'merge_day_type' ? { source: id, target: get('day_kind') } : { source: id };
@@ -231,7 +237,8 @@ export function parseWorkspaceOperation(
     const title = stop ? run.current : run.next;
     const detail = stop ? (w.focus.id ? runCopy.stopDetail : runCopy.end)
       : !run.active ? runCopy.count(run.count) : w.focus.id ? runCopy.skipDetail : runCopy.next;
-    return { kind, key: run.key, title: title || runLabels[kind], detail };
+    return { kind, key: run.key, title: title || runLabels[kind],
+        detail: [detail, run.appointment, run.errands ? kindCopy.errands(run.errands) : null].filter(Boolean).join(' · ') };
   }
   if ((kind === 'start_focus' && get('focus_mode') === 'meditation') ||
     (w.meditation?.running && ['pause_focus', 'resume_focus', 'finish_focus'].includes(kind))) {
@@ -242,7 +249,7 @@ export function parseWorkspaceOperation(
     if (w.focus.id || w.focus.rest || !only('focus_mode', 'duration_minutes')) return null;
     const task = w.tasks.find(item => item.id === id);
     const habit = w.habits.find(item => item.id === id);
-    if (id && (!!task === !!habit)) return null;
+    if (task?.checkOnly || (id && (!!task === !!habit))) return null;
     if (task && !fields.size) {
       const launch = resolveTaskFocusLaunch(task);
       return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
@@ -318,8 +325,8 @@ export function dayDirectory(data: DayData, habits: Workspace['habits']) {
   const orphans = view.habits.filter(h => h.orphaned.length);
   const archived = view.habits.filter(h => h.status === 'archived');
   const missing = view.habits.filter(h => h.status === 'missing');
-  const active = view.types.map(({ id, label, builtin, weekdays, dates, habits }) => ({
-    id, label, builtin, weekdays, dateCount: dates.length, dates: dates.slice(0, 12),
+  const active = view.types.map(({ id, label, icon, builtin, weekdays, dates, habits }) => ({
+    id, label, icon, builtin, weekdays, dateCount: dates.length, dates: dates.slice(0, 12),
     assignedCount: habits.length, assigned: habits.slice(0, 12).map(h => h.id),
     archivedCount: habits.filter(h => h.status === 'archived').length,
   }));
@@ -383,13 +390,15 @@ export function workspacePrompt(w: Workspace): string {
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     meditation: safeMeditation(w.meditation),
     focus: { ...focus, running: !!id },
-    taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count },
+    taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count,
+      appointment: w.taskRun.appointment, errands: w.taskRun.errands },
     planning: w.planning,
-    ...planningPrompt(w.planningAssist, w.dayUndo),
+    ...planningPrompt(w.planningAssist, w.dayUndo, w.shareWriting),
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
-    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
+    // An attached 관찰일기 already holds these days.
+    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
       ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),
   };

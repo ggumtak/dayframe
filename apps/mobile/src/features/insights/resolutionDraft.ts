@@ -10,10 +10,11 @@ export function patchInsight(item: Insight, patch: InsightPatch) {
 }
 
 export type DraftMode = 'edit' | 'replace';
-export type ResolutionTarget = { item: Insight; selection: ResolutionSelection };
+/** No `item` when nothing was shown as 하루의 다짐 at the time. */
+export type ResolutionTarget = { item?: Insight; selection: ResolutionSelection | null };
 
 export function sameSelection(list: Insight[], selection: ResolutionSelection | null, target: ResolutionTarget) {
-  return selection?.at === target.selection.at && activeResolution(list, selection)?.id === target.item.id;
+  return selection?.at === target.selection?.at && activeResolution(list, selection)?.id === target.item?.id;
 }
 
 /** A dirty draft whose original changed, disappeared or changed kind becomes

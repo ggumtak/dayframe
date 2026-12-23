@@ -2,6 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { isHiddenTag, CHECK_ONLY_TAG } from "../packages/shared/taskKind.ts";
 import { readingKey, readReading } from "../packages/shared/reading.ts";
 import { book, mark, plan } from "./readingFixtures.ts";
 
@@ -366,6 +367,21 @@ test("an offline completion keeps its own time, kept between 30 days ago and now
     [id, rev, new Date(twoDaysAgo.getTime() + 86_400_000).toISOString(), twoDaysAgo.toISOString()]);
 });
 
+test("the record exchange takes schedule feedback far longer than one device part, whole", async () => {
+  const key = "dayframe-schedule-feedback-v1/2026-12-23";
+  const value = { content: "길게 쓴 글 🌙 ".repeat(100_000), otherTexts: Array.from({ length: 200 }, (_, i) => i + "글".repeat(500)) };
+  await db.exec("begin");
+  try {
+    await as("authenticated", alice);
+    const { rows } = await db.query<{ revision: number; payload: unknown }>(
+      "select revision::integer, payload from dayframe_exchange_records('{}', $1) where record_key = $2",
+      [JSON.stringify([{ key, revision: 0, value }]), key]);
+    assert.deepEqual(rows, [{ revision: 1, payload: value }]);
+  } finally {
+    await db.exec("rollback");
+  }
+});
+
 test("reading books and goals round-trip through the unmodified owner-only account exchange", async () => {
   const first = book(), goal = plan(3), logged = mark(first, "2028-04-02", 19);
   const key = readingKey(first);
@@ -693,6 +709,108 @@ test("meditation settlement only ever adds one, and every other row and column s
   await db.exec("reset role");
   assert.deepEqual((await db.query(`select has_table_privilege('authenticated','meditation_habit_outcomes','insert') as w,
     has_function_privilege('anon',oid,'execute') as f from pg_proc where proname='settle_meditation_habit'`)).rows, [{ w: false, f: false }]);
+});
+
+test("initial kind is atomic, scoped to owner and never replayed for a duplicate ID", async () => {
+  await as("authenticated", alice);
+  const id = crypto.randomUUID();
+  const row = { id, title: "test", kind: "check" };
+  const insert = (rows: object[]) => db.query("select * from create_tasks_with_kind($1)", [JSON.stringify(rows)]);
+  const read = async () => (await db.query("select kind from tasks_with_kind where id=$1", [id])).rows;
+  await assert.rejects(insert([row, { title: "", kind: "focus" }]), { code: "23514" });
+  assert.deepEqual(await read(), []);
+  await insert([row]);
+  assert.deepEqual(await read(), [{ kind: "check" }]);
+  await insert([{ title: "second", kind: "check" }]);
+  await db.query("delete from task_tags where task_id=$1", [id]);
+  await assert.rejects(insert([row]), { code: "23505" });
+  assert.deepEqual(await read(), [{ kind: "focus" }]);
+  await as("authenticated", bob);
+  assert.deepEqual(await read(), []);
+  await insert([row]);
+  assert.deepEqual(await read(), [{ kind: "check" }]);
+});
+
+test("SQL and JS agree on reserved variants, including legacy raw imports and multiple marker IDs", async () => {
+  await as("authenticated", bob);
+  const variants = ["\t__DF_CHECKONLY\u00a0", "\ufeff__df_chec\u212aonly\u2029", "\u200b__df_checkonly",
+    "not__df_checkonly", "__df_checkonly\nx", CHECK_ONLY_TAG, ...Array.from({ length: 11 }, (_, i) =>
+      String.fromCharCode(0x2000 + i) + CHECK_ONLY_TAG)];
+  for (const name of variants) {
+    const result = await db.query("select is_check_only_tag($1) as hidden", [name]);
+    assert.deepEqual(result.rows, [{ hidden: isHiddenTag(name) }]);
+  }
+  await db.exec("begin");
+  try {
+    await db.query("delete from tags where is_check_only_tag(name)");
+    await db.query("insert into tags(name) values ($1)", [variants[0]]);
+    await db.query("select * from create_tasks_with_kind($1)", [JSON.stringify([{ title: "variant", kind: "check" }])]);
+    assert.equal(await count("tags where is_check_only_tag(name)"), 1);
+    await db.query("insert into tags(name) values ($1)", [CHECK_ONLY_TAG]);
+    assert.equal(await count("tasks_with_kind where title='variant' and kind='check'"), 1);
+  } finally { await db.exec("rollback"); }
+});
+
+test("the kind migration changes no existing row or table, runs twice, and its rollback leaves the same data", async () => {
+  await db.exec("reset role; begin");
+  try {
+    const sql = await readFile(new URL("../supabase/migrations/20261223000000_task_kind.sql", import.meta.url), "utf8");
+    const rollback = sql.match(/^--   drop .*;/gm)!.map(line => line.slice(2)).join("\n");
+    const snapshot = async () => (await db.query(`select
+      (select jsonb_agg(to_jsonb(t)||jsonb_build_object('xmin',t.xmin::text) order by id) from public.tasks t) tasks,
+      (select jsonb_agg(to_jsonb(t)||jsonb_build_object('xmin',t.xmin::text) order by id) from public.tags t) tags,
+      (select jsonb_agg(to_jsonb(t)||jsonb_build_object('xmin',t.xmin::text) order by task_id,tag_id) from public.task_tags t) links,
+      (select jsonb_agg(to_jsonb(c) order by table_name,ordinal_position) from information_schema.columns c
+        where table_schema='public' and table_name<>'tasks_with_kind') columns,
+      (select jsonb_agg(tgname order by tgname) from pg_trigger) triggers,
+      (select jsonb_agg(policyname order by policyname) from pg_policies) policies`)).rows[0];
+    const objects = async () => (await db.query(`select to_regprocedure('public.create_tasks_with_kind(jsonb)') a,
+      to_regclass('public.tasks_with_kind') b, to_regclass('public.tags_check_only_owner') c,
+      to_regprocedure('public.is_check_only_tag(text)') d`)).rows[0] as object;
+    const before = await snapshot();
+    await db.exec(rollback);
+    assert.deepEqual(Object.values(await objects()), [null, null, null, null]);
+    assert.deepEqual(await snapshot(), before);
+    for (let run = 0; run < 2; run++) {
+      await db.exec(sql);
+      assert.deepEqual(await snapshot(), before);
+    }
+    assert.ok(Object.values(await objects()).every(Boolean));
+    // Every column of the table is in the view, plus the kind.
+    const names = async (table: string) => (await db.query<{ n: string }>(
+      "select column_name n from information_schema.columns where table_schema='public' and table_name=$1 order by ordinal_position", [table])).rows.map(row => row.n);
+    assert.deepEqual(await names("tasks_with_kind"), [...await names("tasks"), "kind"]);
+  } finally { await db.exec("rollback"); }
+});
+
+test("a deep joined open page probes task links by owner and marker or task, never by owner alone", async () => {
+  const owner = crypto.randomUUID();
+  await db.exec("reset role; begin");
+  try {
+    await db.query("insert into auth.users values ($1)", [owner]);
+    await db.exec("alter table tasks disable trigger tasks_timezone");
+    await as("authenticated", owner);
+    await db.exec(`
+      insert into tasks(id,title,position,completed_at)
+        select md5('row'||n)::uuid,'synthetic',n,case when n>1500 then now() end from generate_series(1,9501) n;
+      insert into tags(id,name)
+        select md5('tag'||n)::uuid,case when n=0 then '__df_checkonly' else 'ordinary'||n end from generate_series(0,1500) n;
+      insert into task_tags(task_id,tag_id)
+        select md5('row'||n)::uuid, md5('tag'||(1+(n+k)%1500))::uuid
+        from generate_series(1,9501) n cross join generate_series(1,3) k;
+      insert into task_tags(task_id,tag_id)
+        select md5('row'||n)::uuid,md5('tag0')::uuid from generate_series(8,9501,8) n;
+      reset role; alter table tasks enable trigger tasks_timezone; analyze tasks; analyze tags; analyze task_tags;
+    `);
+    await as("authenticated", owner);
+    const result = await db.query<{ "QUERY PLAN": string }>(`
+      explain (analyze, costs off, timing off) select * from tasks_with_kind
+      where completed_at is null order by position,id limit 101 offset 1000`);
+    const plan = result.rows.map(row => row["QUERY PLAN"]).join("\n");
+    assert.match(plan, /tags_check_only_owner/);
+    assert.match(plan, /Index Cond: .*user_id = t.user_id.*task_id = t.id.*tag_id = ANY/);
+    assert.doesNotMatch(plan, /Seq Scan on task_tags/);
+  } finally { await db.exec("rollback"); }
 });
 
 test("step log insert preserves other writers and xmin blocks undo even after same-value manual upsert", async () => {

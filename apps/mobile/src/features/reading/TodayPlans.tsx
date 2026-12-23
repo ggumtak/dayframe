@@ -36,7 +36,7 @@ function ReadingStrip({ owner, day }: { owner: string; day: string }) {
   const row = live === undefined ? hint : live;
   if (!row && !open) return null;
   const next = !row?.title ? c.firstBook : row.finish ? c.status.confirmFinish
-    : row.read >= row.target ? c.todayDone : row.through !== null ? c.pageTo(row.through) : c.todayReview;
+    : row.read >= row.target ? c.todayDoneShort : row.through !== null ? c.pageTo(row.through) : c.todayReview;
   return <>
     {row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
       accessibilityHint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')}
@@ -48,7 +48,7 @@ function ReadingStrip({ owner, day }: { owner: string; day: string }) {
         <Icon name="book-open" size={16} color={colors.accentText} />
         {row.title ? <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}>{row.title}</Txt> : null}
         <Txt variant="smallStrong" numberOfLines={1} tabular style={{ flexShrink: 1 }}>{next}</Txt>
-        {row.target ? <Txt variant="small" tone="muted" numberOfLines={1} tabular>{c.amount(row.read, row.target)}</Txt> : null}
+        {row.target ? <Txt variant="small" tone="muted" numberOfLines={1} tabular>{c.amountShort(row.read, row.target)}</Txt> : null}
         <Icon name="chevron-right" size={15} color={colors.textFaint} />
       </View>
       {row.target ? <ProgressBar value={row.read / row.target} height={2} /> : null}
