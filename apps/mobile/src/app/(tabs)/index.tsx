@@ -49,7 +49,8 @@ import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { PlanningEntry, PlanningEveningEntry } from '@/features/planning/PlanningEntry';
+import { planningUntimed } from '@/features/planning/copy';
+import { EveningPlanEntry, PlanningEntry, PlanningEveningEntry } from '@/features/planning/PlanningEntry';
 import { ScheduleFeedbackCard } from '@/features/planning/ScheduleFeedbackCard';
 import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
@@ -246,6 +247,8 @@ export default function Today() {
     : taskSteps?.date === todayIso ? taskSteps.steps[taskSteps.index]?.id : undefined;
   const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
   const now = useMinute() * 60_000;
+  const clockHour = new Date(now).getHours();
+  const inEvening = clockHour >= 18 || clockHour < prefs.dayStartHour;
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const [expandedPast, setExpandedPast] = useState('');
@@ -1037,7 +1040,10 @@ export default function Today() {
       )} />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
-          <Aside off={selecting}><PlanningEntry today={isToday} focused={isFocused} /></Aside>
+          <Aside off={selecting}>
+            <PlanningEntry today={isToday} focused={isFocused} />
+            {isToday && inEvening ? <EveningPlanEntry /> : null}
+          </Aside>
           {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={visibleFocus} byId={byId} /></Aside> : null}
           {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
