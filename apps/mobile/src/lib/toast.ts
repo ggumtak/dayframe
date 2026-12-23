@@ -6,6 +6,8 @@ export interface Toast {
   tone?: 'default' | 'error';
   actionLabel?: string;
   onAction?: () => void;
+  /** Milliseconds on screen, when the usual time does not fit. */
+  duration?: number;
   /** Runs when the toast goes away without its action being used. */
   onDismiss?: () => void;
 }
@@ -57,7 +59,8 @@ function hasAction(toast: Pick<Toast, 'actionLabel' | 'onAction'> | null | undef
 }
 
 /** Display duration in milliseconds for a given toast. */
-export function toastDurationFor(toast: Pick<Toast, 'message' | 'tone' | 'actionLabel' | 'onAction'>): number {
+export function toastDurationFor(toast: Pick<Toast, 'message' | 'tone' | 'actionLabel' | 'onAction' | 'duration'>): number {
+  if (toast.duration) return toast.duration;
   if (hasAction(toast)) return TOAST_ACTION_DURATION;
   if (toast.tone === 'error') return TOAST_ERROR_DURATION;
   return Math.min(TOAST_MAX_DURATION, TOAST_PLAIN_DURATION + Math.max(0, toast.message.length - SHORT_MESSAGE) * PER_CHARACTER);

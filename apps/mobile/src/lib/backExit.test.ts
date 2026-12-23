@@ -4,7 +4,9 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, mock, test } from 'node:test';
 
-import { BACK_EXIT_MESSAGE, cancelBackExit, cancelBackExitOnTouch, installBackExit } from './backExit.ts';
+import {
+  BACK_EXIT_MESSAGE, BACK_EXIT_READABLE, BACK_EXIT_SPOKEN, cancelBackExit, cancelBackExitOnTouch, installBackExit,
+} from './backExit.ts';
 import {
   dismissToast, endUndo, getToastSnapshot, newToastHostId, registerToastHost, showToast, TOAST_ERROR_READ, toastDurationFor,
 } from './toast.ts';
@@ -27,7 +29,11 @@ function pressBack(): void {
   closed += 1;
 }
 
-installBackExit(back, { addEventListener: (_event, listener) => appStates.push(listener) });
+let speak: (on: boolean) => void = () => {};
+installBackExit(back, { addEventListener: (_event, listener) => appStates.push(listener) }, {
+  isScreenReaderEnabled: () => Promise.resolve(false),
+  addEventListener: (_event, listener) => { speak = listener; },
+});
 
 const shown = () => getToastSnapshot().toast?.message ?? null;
 const readable = toastDurationFor({ message: BACK_EXIT_MESSAGE });
@@ -55,6 +61,48 @@ test('Back asks first and closes on the second press while the message is there'
   assert.equal(shown(), null, 'the app does not reopen with the message');
 });
 
+test('a second Back before the message can be read does not close the app', () => {
+  for (const gap of [0, 80, BACK_EXIT_READABLE - 1]) {
+    pressBack();
+    mock.timers.tick(gap);
+    pressBack();
+    assert.deepEqual([closed, shown()], [0, BACK_EXIT_MESSAGE], `${gap} ms`);
+    cancelBackExit();
+  }
+  pressBack();
+  mock.timers.tick(BACK_EXIT_READABLE);
+  pressBack();
+  assert.equal(closed, 1);
+});
+
+test('with a screen reader on the message stays long enough to be read out', () => {
+  speak(true);
+  pressBack();
+  mock.timers.tick(BACK_EXIT_SPOKEN - 1);
+  assert.equal(shown(), BACK_EXIT_MESSAGE);
+  pressBack();
+  assert.equal(closed, 1);
+  speak(false);
+  pressBack();
+  mock.timers.tick(readable);
+  assert.equal(shown(), null);
+});
+
+test('a screen reader that was already on at the start counts, and a failed check does not matter', async () => {
+  const alone: (() => boolean)[] = [];
+  const install = (enabled: Promise<boolean>) => installBackExit(
+    { addEventListener: (_event, listener) => alone.push(listener) }, { addEventListener: () => {} },
+    { isScreenReaderEnabled: () => enabled, addEventListener: () => {} });
+  install(Promise.resolve(true));
+  await Promise.resolve();
+  pressBack();
+  mock.timers.tick(BACK_EXIT_SPOKEN - 1);
+  assert.equal(shown(), BACK_EXIT_MESSAGE);
+  install(Promise.reject(new Error('no service')));
+  await Promise.resolve();
+  speak(false);
+});
+
 test('once the message is gone Back asks again', () => {
   pressBack();
   mock.timers.tick(readable);
@@ -80,6 +128,7 @@ test('the first touch of the Back gesture at either edge does not cancel the que
   pressBack();
   cancelBackExitOnTouch(3, 360);
   cancelBackExitOnTouch(357, 360);
+  mock.timers.tick(BACK_EXIT_READABLE);
   pressBack();
   assert.equal(closed, 1);
 });
@@ -122,6 +171,9 @@ test('closing sends a delete its undo still holds, once', () => {
   showToast('삭제했습니다.', { actionLabel: '실행 취소', onAction: () => {}, onDismiss: () => { sent += 1; } });
   pressBack();
   pressBack();
+  assert.deepEqual([closed, sent, shown()], [0, 0, BACK_EXIT_MESSAGE], 'a quick double press sends nothing');
+  mock.timers.tick(BACK_EXIT_READABLE);
+  pressBack();
   assert.deepEqual([closed, sent, shown()], [1, 1, null]);
   mock.timers.tick(60_000);
   assert.equal(sent, 1);
@@ -132,6 +184,7 @@ test('an error nobody could read yet is still there after closing', () => {
   mock.timers.tick(TOAST_ERROR_READ - 100);
   pressBack();
   assert.equal(shown(), BACK_EXIT_MESSAGE);
+  mock.timers.tick(BACK_EXIT_READABLE);
   pressBack();
   assert.equal(closed, 1);
   assert.equal(shown(), '저장하지 못했어요.');
@@ -191,7 +244,7 @@ test('the navigator has nothing to go back to after moving between tabs', () => 
 test('the question is installed before Expo Router loads, so before any other Back listener can exist', () => {
   const entry = [...read('../index.ts').matchAll(/^import '([^']+)';$/gm)].map(([, name]) => name);
   assert.deepEqual(entry, ['./src/background', './src/backExit', 'expo-router/entry']);
-  assert.match(read('backExit.ts'), /^if \(Platform\.OS === 'android'\) installBackExit\(BackHandler, AppState\);$/m);
+  assert.match(read('backExit.ts'), /^if \(Platform\.OS === 'android'\) installBackExit\(BackHandler, AppState, AccessibilityInfo\);$/m);
   // One that subscribes while its module loads could come from the background handlers: none may.
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     if (!/\.tsx?$/.test(file) || /backExit/.test(file)) continue;
