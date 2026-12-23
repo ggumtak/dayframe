@@ -1,4 +1,7 @@
+import { catalogKey, checksKey as stepChecks, type StepAction } from '../../../../../packages/shared/habitSteps.ts';
+import { checkboxIntent, confirmedTap, editStep, exportSteps, stepPrefix, viewSteps } from '../habitSteps/state.ts';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
@@ -17,6 +20,7 @@ import {
   saveMax, saveProgramDraft, saveReadiness,
 } from '../workout/program/state.ts';
 import { parseDayTypeState } from '../dayType/model.ts';
+import { activeResolutionKey } from '../insights/model.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import {
   changePlanning, defaultPlanning, exportPlanning, planningDay, planningDayKey, planningKey, planningPrefix,
@@ -36,12 +40,39 @@ import { diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, w
 // Node loads one isolated module per simulated device or restart.
 const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => import('./storage.ts?' + query);
 
+// Run the released mirror and merger together, including how they handle unknown revisions.
+const legacySources = new Map<string, string>();
+function legacySource(file: string) {
+  if (!legacySources.has(file)) {
+    const revision = '5d5dd7094f51a11d1842fd243e571edc022a3773';
+    legacySources.set(file, execFileSync('git', ['show', revision + ':apps/mobile/src/features/sync/' + file],
+      { cwd: new URL('.', import.meta.url), encoding: 'utf8' }));
+  }
+  return legacySources.get(file)!;
+}
+
 function memoryDevices() {
-  return registerHooks({ resolve(specifier, context, next) {
+  return registerHooks({ load(url, context, next) {
+    const { pathname, searchParams } = new URL(url);
+    if (searchParams.has('legacyInsights') && /\/sync\/(storage|records)\.ts$/.test(pathname)) {
+      return { format: 'module-typescript', shortCircuit: true, source: legacySource(pathname.split('/').at(-1)!) };
+    }
+    return next(url, context);
+  }, resolve(specifier, context, next) {
+    if (specifier === './records.ts' && new URL(context.parentURL!).searchParams.has('legacyInsights')) {
+      const target = next(specifier, context);
+      return { ...target, url: target.url + '?legacyInsights' };
+    }
     if (specifier === '../meditation/state.ts' && new URL(context.parentURL!).searchParams.has('noExtras')) {
       const url = next(specifier, context).url;
       const code = 'import { meditationPages as p } from "' + url + '"; export * from "' + url
         + '"; export const meditationPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
+    if (specifier === '../habitSteps/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
+      const url = next(specifier, context).url;
+      const code = 'import { stepPages as p } from "' + url + '"; export * from "' + url
+        + '"; export const stepPages = {...p, matches: () => false};';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
     }
     if (specifier === '../planning/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
@@ -85,7 +116,13 @@ function memoryDevices() {
       export default {
         getAllKeys: async () => [...data.keys()],
         multiGet: async keys => keys.map(k => [k, data.get(k) ?? null]),
-        multiSet: async pairs => pairs.forEach(([k,v]) => data.set(k,v)),
+        multiSet: async pairs => {
+          const fault = data.get('simulate-step-write');
+          const step = pairs.some(([k]) => k.startsWith('local/habit-steps-v1/'));
+          if (step && fault === 'before') throw Error('disk full');
+          pairs.forEach(([k,v]) => data.set(k,v));
+          if (step && fault === 'after') throw Error('lost disk reply');
+        },
         multiRemove: async keys => keys.forEach(k => data.delete(k)),
         getItem: async k => data.get(k) ?? null,
         setItem: async (k,v) => { data.set(k,v); },
@@ -95,6 +132,197 @@ function memoryDevices() {
     return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(source) + '#' + device };
   } });
 }
+
+test('insights · deleting peer stays deleted across first selection, switch and clear, in either order and version', async () => {
+  const hooks = memoryDevices();
+  try {
+    const key = 'dayframe-insights-v1';
+    const createdAt = '2026-12-10T10:00:00.000Z';
+    const a = { id: 'a', kind: 'resolve', text: 'first', createdAt };
+    const b = { ...a, id: 'b', text: 'second' };
+    for (const id of ['a', 'b', null]) for (const legacy of [true, false]) for (const pickerFirst of [true, false]) {
+      const prefix = ['resolution', id, legacy, pickerFirst].join('-');
+      const picker = await loadStorage('device=' + prefix + '-picker');
+      const peerDevice = 'device=' + prefix + '-peer';
+      const peer = await loadStorage(peerDevice + (legacy ? '&legacyInsights' : ''));
+      const rows = new Map();
+      const sync = async (phone: typeof peer) => {
+        for (let i = 0; i < 6; i++) {
+          if (!await phone.exchangeRecords('owner', async (known, changes) => {
+            for (const c of changes) {
+              const revision = rows.get(c.key)?.revision ?? 0;
+              if (revision === c.revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+            }
+            return [...rows.values()].filter(r => known[r.record_key] !== r.revision);
+          })) return;
+        }
+        assert.fail('insights exchange did not settle');
+      };
+      await picker.bindRecords('owner', 'owner');
+      await peer.bindRecords('owner', 'owner');
+      await picker.recordStorage.setItem(key, JSON.stringify([a, b]));
+      if (id !== 'a') await picker.recordStorage.setItem(activeResolutionKey, JSON.stringify({ id: 'a', at: createdAt }));
+      await sync(picker);
+      await sync(peer);
+      const list = JSON.parse((await peer.recordStorage.getItem(key))!) as { id: string }[];
+      assert.deepEqual(list, [a, b]);
+      await peer.recordStorage.setItem(key, JSON.stringify(list.filter(row => row.id !== 'a')));
+      const choice = { id, at: '2026-12-11T10:00:00.000Z' };
+      await picker.recordStorage.setItem(activeResolutionKey, JSON.stringify(choice));
+      for (const phone of pickerFirst ? [picker, peer, picker, peer] : [peer, picker, peer, picker]) await sync(phone);
+      assert.deepEqual(rows.get(key), { record_key: key, revision: 2, payload: [b] });
+      for (const phone of [peer, picker]) {
+        assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(key))!), [b]);
+      }
+      if (legacy) {
+        assert.equal(await peer.recordStorage.getItem(activeResolutionKey), null);
+        // Upgrade the same disk after the old build cached the unknown server revision.
+        const upgraded = await loadStorage(peerDevice + '&upgrade');
+        await upgraded.bindRecords('owner', 'owner');
+        await sync(upgraded);
+        assert.deepEqual(JSON.parse((await upgraded.recordStorage.getItem(activeResolutionKey))!), choice);
+        assert.deepEqual(JSON.parse((await upgraded.recordStorage.getItem(key))!), [b]);
+      }
+      assert.deepEqual(rows.get(activeResolutionKey).payload, choice);
+      assert.deepEqual(JSON.parse((await picker.recordStorage.getItem(activeResolutionKey))!), choice);
+    }
+  } finally { hooks.deregister(); }
+});
+
+function resolutionServer() {
+  type Phone = typeof import('./storage.ts');
+  type Row = { record_key: string; revision: number; payload: Json };
+  const rows = { A: new Map<string, Row>(), B: new Map<string, Row>() };
+  type Owner = keyof typeof rows;
+  const sent: { owner: Owner; revision: number; value: Json }[] = [];
+  const key = 'dayframe-insights-v1';
+  const sync = async (phone: Phone, owner: Owner) => {
+    const table = rows[owner];
+    for (let i = 0; i < 6; i++) {
+      if (!await phone.exchangeRecords(owner, async (known, changes) => {
+        for (const { key, revision, value } of changes) {
+          if (key === activeResolutionKey) sent.push({ owner, revision, value });
+          if ((table.get(key)?.revision ?? 0) === revision) {
+            table.set(key, { record_key: key, revision: revision + 1, payload: value });
+          }
+        }
+        return [...table.values()].filter(row => known[row.record_key] !== row.revision);
+      })) return;
+    }
+    assert.fail('resolution exchange did not settle');
+  };
+  const seed = async (phone: Phone, owner: Owner, choice: { id: string | null; at: string }) => {
+    await phone.bindRecords(owner, null);
+    const item = { id: owner, text: owner, kind: 'resolve', createdAt: choice.at };
+    await phone.recordStorage.setItem(key, JSON.stringify([item]));
+    await phone.recordStorage.setItem(activeResolutionKey, JSON.stringify(choice));
+    await sync(phone, owner);
+  };
+  const checkPeer = async (device: string, owner: Owner, choice: Json, revision = 1) => {
+    const peer = await loadStorage(device + '-peer-' + owner);
+    await peer.bindRecords(owner, null);
+    await sync(peer, owner);
+    assert.deepEqual(rows[owner].get(activeResolutionKey), { record_key: activeResolutionKey, revision, payload: choice });
+    assert.equal(await peer.recordStorage.getItem(activeResolutionKey), JSON.stringify(choice));
+    assert.equal(JSON.parse((await peer.recordStorage.getItem(key))!)[0].id, owner);
+  };
+  return { seed, sync, sent, checkPeer };
+}
+
+test('insights · a legacy switch from A to B cannot transfer a selection or dated clear, even offline', async () => {
+  const hooks = memoryDevices();
+  try {
+    for (const id of ['A', null]) for (const returning of [false, true]) for (const offline of [false, true]) {
+      const device = 'device=switch-' + [id, returning, offline].join('-');
+      const { seed, sync, sent, checkPeer } = resolutionServer();
+      const a = { id, at: '2026-12-12T00:00:00.000Z' };
+      const b = { id: 'B', at: '2026-12-11T00:00:00.000Z' };
+      const first = await loadStorage(device);
+      await seed(returning ? first : await loadStorage(device + '-seed'), 'B', b);
+      if (returning) await first.detachRecords('B');
+      await seed(first, 'A', offline ? { id: id ? null : 'A', at: b.at } : a);
+      if (offline) await first.recordStorage.setItem(activeResolutionKey, JSON.stringify(a));
+      sent.length = 0;
+
+      const old = await loadStorage(device + '&legacyInsights');
+      await old.bindRecords('A', 'A');
+      await old.detachRecords('A');
+      await old.bindRecords('B', null);
+      await sync(old, 'B');
+      // Also exercise a leftover shared value from the previous, unscoped format.
+      if (!offline) await old.recordStorage.setItem(activeResolutionKey, JSON.stringify(a));
+      const upgraded = await loadStorage(device + '&upgraded');
+      const seen: (string | null)[] = [];
+      const off = upgraded.onRecordChange(activeResolutionKey, raw => seen.push(raw));
+      await upgraded.bindRecords('B', 'B');
+      assert.deepEqual(seen, [returning ? JSON.stringify(b) : null]);
+      assert.equal(await old.recordStorage.getItem(activeResolutionKey), null);
+      await sync(upgraded, 'B');
+      off();
+      assert.equal(seen.at(-1), JSON.stringify(b));
+      await checkPeer(device, 'B', b);
+      assert.deepEqual(sent, []);
+
+      await upgraded.detachRecords('B');
+      await upgraded.bindRecords('A', null);
+      assert.equal(await upgraded.recordStorage.getItem(activeResolutionKey), JSON.stringify(a));
+      await sync(upgraded, 'A');
+      await checkPeer(device, 'A', a, offline ? 2 : 1);
+      assert.deepEqual(sent, offline ? [{ owner: 'A', revision: 1, value: a }] : []);
+    }
+  } finally { hooks.deregister(); }
+});
+
+test('insights · sign out, sign back in on legacy and upgrade recovers the owner shadow before publishing', async () => {
+  const hooks = memoryDevices();
+  try {
+    for (const offline of [false, true]) {
+      const device = 'device=signout-' + offline;
+      const { seed, sync, sent, checkPeer } = resolutionServer();
+      const first = await loadStorage(device);
+      const initial = { id: 'A', at: '2026-12-11T00:00:00.000Z' };
+      const choice = offline ? { id: null, at: '2026-12-12T00:00:00.000Z' } : initial;
+      await seed(first, 'A', initial);
+      sent.length = 0;
+      if (offline) await first.recordStorage.setItem(activeResolutionKey, JSON.stringify(choice));
+      await first.detachRecords('A');
+      await first.recordStorage.removeItem(activeResolutionKey); // account store reset after detach
+      const old = await loadStorage(device + '&legacyInsights');
+      await old.bindRecords('A', null);
+      await sync(old, 'A');
+      if (!offline) {
+        // f5a0925 encoded the raw string once more when it detached.
+        const shadow = 'account-sync/local/A/' + activeResolutionKey;
+        await old.recordStorage.setItem(shadow, JSON.stringify(JSON.stringify(choice)));
+      }
+      const upgraded = await loadStorage(device + '&upgraded');
+      const seen: (string | null)[] = [];
+      upgraded.onRecordChange(activeResolutionKey, raw => seen.push(raw));
+      await upgraded.bindRecords('A', 'A');
+      assert.deepEqual(seen, [JSON.stringify(choice)]);
+      await sync(upgraded, 'A');
+      await checkPeer(device, 'A', choice, offline ? 2 : 1);
+      assert.deepEqual(sent, offline ? [{ owner: 'A', revision: 1, value: choice }] : []);
+    }
+  } finally { hooks.deregister(); }
+});
+
+test('insights · a missing acknowledged marker pulls again without sending a deletion', async () => {
+  const hooks = memoryDevices();
+  try {
+    const { seed, sync, sent, checkPeer } = resolutionServer();
+    const device = 'device=missing-marker';
+    const phone = await loadStorage(device);
+    const choice = { id: 'A', at: '2026-12-11T00:00:00.000Z' };
+    await seed(phone, 'A', choice);
+    sent.length = 0;
+    await phone.recordStorage.removeItem(activeResolutionKey);
+    await sync(phone, 'A');
+    assert.deepEqual(sent, []);
+    assert.equal(await phone.recordStorage.getItem(activeResolutionKey), JSON.stringify(choice));
+    await checkPeer(device, 'A', choice);
+  } finally { hooks.deregister(); }
+});
 
 test('planning · offline completion wins, settings merge and a legacy phone pulls both records again on upgrade', async () => {
   const hooks = memoryDevices();
@@ -598,6 +826,76 @@ test('corrupt shadow/base JSON and missing record chunks never block bindRecords
     delete (globalThis as Record<string, unknown>).__dayframeCorruptTestStore;
     hooks.deregister();
   }
+});
+
+test('unreadable records · a missing part or corrupt row sends no deletion, keeps a copy and is restored after an edit and restart', async () => {
+  const hooks = memoryDevices();
+  try {
+    type Phone = typeof import('./storage.ts');
+    type Row = { record_key: string; revision: number; payload: Json };
+    const rows = new Map<string, Row>();
+    const sent: { key: string; value: Json }[] = [];
+    const sync = async (phone: Phone) => {
+      for (let i = 0; i < 8; i++) {
+        if (!await phone.exchangeRecords('owner', async (known, changes) => {
+          for (const { key, revision, value } of changes) {
+            sent.push({ key, value });
+            if ((rows.get(key)?.revision ?? 0) === revision) rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+          }
+          return [...rows.values()].filter(row => known[row.record_key] !== row.revision).slice(0, 48);
+        })) return;
+      }
+      assert.fail('record exchange did not settle');
+    };
+    const metaKey = 'dayframe-habit-meta-v1';
+    const day = (date: string, content: string) => ({ date, content });
+    // The first day is long enough to be stored in several parts.
+    const days = { '2026-12-01': day('2026-12-01', '긴 기록 '.repeat(40_000)), '2026-12-02': day('2026-12-02', '둘째 날') };
+    const meta = { h1: { color: 'red' } };
+    const first = await loadStorage('device=unreadable-records');
+    await first.recordStorage.setItem(diaryKey, JSON.stringify(days));
+    await first.recordStorage.setItem(metaKey, JSON.stringify(meta));
+    await first.bindRecords('owner', 'owner');
+    await sync(first);
+    assert.deepEqual(rows.get(diaryKey + '/2026-12-02')?.payload, days['2026-12-02']);
+
+    const { recordDisk: disk } = await import('./disk.ts?device=unreadable-records&probe=1');
+    const keys = await disk.getAllKeys();
+    assert.ok(keys.includes('record-parts/' + diaryKey + '/1'));
+    await disk.removeItem('record-parts/' + diaryKey + '/1');
+    await disk.setItem(metaKey, '{"h1":');
+
+    // The diary screen shows nothing and she writes a new day before any sync. Then the app is killed.
+    const second = await loadStorage('device=unreadable-records&restart=1');
+    await second.bindRecords('owner', 'owner');
+    assert.equal(await second.recordStorage.getItem(diaryKey), null);
+    const added = day('2026-12-03', '새 기록');
+    await second.recordStorage.setItem(diaryKey, JSON.stringify({ '2026-12-03': added }));
+
+    sent.length = 0;
+    const third = await loadStorage('device=unreadable-records&restart=2');
+    await third.bindRecords('owner', 'owner');
+    await sync(third);
+    assert.deepEqual(sent, [{ key: diaryKey + '/2026-12-03', value: added }]);
+    assert.deepEqual(JSON.parse(await third.recordStorage.getItem(diaryKey) ?? '{}'), { ...days, '2026-12-03': added });
+    assert.deepEqual(JSON.parse(await third.recordStorage.getItem(metaKey) ?? '{}'), meta);
+    assert.deepEqual(rows.get(diaryKey + '/2026-12-01')?.payload, days['2026-12-01']);
+    assert.deepEqual(rows.get(metaKey)?.payload, meta);
+
+    // A copy of each unreadable row is kept, and the mark is gone once the server copy is back.
+    const copies = (await disk.getAllKeys()).filter(key => key.startsWith('account-sync/quarantine/owner/'));
+    const copy = async (key: string) => disk.getItem(copies.find(k => k.startsWith('account-sync/quarantine/owner/' + key + '/'))!);
+    assert.equal(copies.length, 2);
+    assert.equal(await copy(metaKey), '{"h1":');
+    assert.ok((await copy(diaryKey))?.startsWith('{"2026-12-01"'));
+    assert.equal(await disk.getItem('account-sync/unreadable/owner'), null);
+
+    // A real clear is still sent.
+    await third.recordStorage.removeItem(diaryKey);
+    await sync(third);
+    assert.equal(rows.get(diaryKey + '/2026-12-02')?.payload, null);
+    assert.equal(rows.get(diaryKey + '/2026-12-03')?.payload, null);
+  } finally { hooks.deregister(); }
 });
 
 test('workout · MCP recovery row is only mirrored, never applied, quarantined or uploaded', async () => {
@@ -1132,5 +1430,144 @@ test('MCP restore uses separate opaque slots and ignores malformed or consumed s
       { ...cleared, name: {} }, { version: 1, tasks: Array(5000).fill(item) }]) {
       for (const kind of ['overdue', 'cleared'] as const) assert.equal(recoveryAction(kind, { revision: 1, payload }), undefined);
     }
+  } finally { hooks.deregister(); }
+});
+
+test('steps survive a lost reply, in-flight correction, two devices, opaque legacy cache, restart and erase', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'steps-owner';
+    const device = async (name: string) => {
+      const api = await loadStorage('device=' + name);
+      await api.bindRecords(owner, owner);
+      return api;
+    };
+    const a = await device('steps-a'), b = await device('steps-b');
+    const server = new Map();
+    const exchange: Parameters<typeof a.exchangeRecords>[1] = async (known, changes) => {
+      assert.ok(changes.length <= 24);
+      for (const { key, revision, value } of changes) {
+        if (revision === (server.get(key)?.revision ?? 0)) server.set(key, { record_key: key, revision: revision + 1, payload: value });
+      }
+      return [...server.values()].filter(r => known[r.record_key] !== r.revision).slice(0, 48);
+    };
+    const sync = async (client: typeof a) => {
+      for (let i = 0; i < 12; ++i) if (!await client.exchangeRecords(owner, exchange)) return;
+      assert.fail('did not drain');
+    };
+    const habit = crypto.randomUUID(), step = crypto.randomUUID(), date = '2025-01-01';
+    const edit = (client: typeof a, action: StepAction, when = date) =>
+      client.accessSteps(owner, book => editStep(book, habit, when, action, crypto.randomUUID()).next);
+    await sync(a);
+    assert.equal([...server.keys()].filter(k => k === catalogKey).length, 0);
+    await edit(a, { kind: 'add', step, title: 'A', name: 'Routine' });
+    await sync(a);
+    await sync(b);
+    await edit(a, { kind: 'set', step, checked: true });
+    await assert.rejects(a.exchangeRecords(owner, async (known, changes) => {
+      await exchange(known, changes);
+      await edit(a, { kind: 'set', step, checked: false });
+      throw new Error('lost reply');
+    }));
+    await a.detachRecords(owner);
+    const restart = await device('steps-a&restart=1');
+    await edit(b, { kind: 'rename', step, title: 'B' });
+    for (let i = 1; i <= 52; ++i) await edit(b, { kind: 'set', step, checked: true },
+      new Date(Date.parse(date) + i * 86400000).toISOString().slice(0, 10));
+    await sync(b);
+    await sync(restart);
+    await sync(b);
+    const merged = await restart.accessSteps(owner);
+    assert.equal(merged.size, 54);
+    assert.deepEqual(viewSteps(merged, habit, date), [{ id: step, title: 'B', checked: false }]);
+    assert.deepEqual(exportSteps(await b.accessSteps(owner)), exportSteps(merged));
+    const legacy = await device('steps-old&legacy=1');
+    const prior = structuredClone(server.get(catalogKey));
+    await sync(legacy);
+    assert.ok(await legacy.recordStorage.getItem('account-sync/base/' + owner + '/' + catalogKey));
+    await legacy.recordStorage.setItem(diaryKey, JSON.stringify({ [date]: { content: 'legacy' } }));
+    await sync(legacy);
+    await legacy.detachRecords(owner);
+    const upgraded = await device('steps-old');
+    assert.equal((await upgraded.accessSteps(owner)).size, 0);
+    await sync(upgraded);
+    assert.deepEqual(exportSteps(await upgraded.accessSteps(owner)), exportSteps(merged));
+    assert.deepEqual(server.get(catalogKey), prior);
+    server.set(stepChecks(date), { record_key: stepChecks(date), revision: 99, payload: { v: 2 } });
+    await sync(upgraded);
+    await assert.rejects(edit(upgraded, { kind: 'set', step, checked: true }));
+    await edit(upgraded, { kind: 'set', step, checked: false }, '2025-01-02');
+    await upgraded.detachRecords(owner);
+    await upgraded.bindRecords('other', null);
+    assert.equal((await upgraded.accessSteps('other')).size, 0);
+    await assert.rejects(upgraded.accessSteps(owner));
+    await upgraded.eraseSteps(owner);
+    assert.equal(await upgraded.recordStorage.getItem(stepPrefix(owner) + catalogKey), null);
+    assert.equal(await upgraded.recordStorage.getItem('account-sync/base/' + owner + '/' + catalogKey), null);
+  } finally { hooks.deregister(); }
+});
+
+test('step write failure publishes no phantom rows and re-reads an ambiguous commit before another edit', async () => {
+  const hooks = memoryDevices();
+  try {
+    const store = await loadStorage('device=steps-fault');
+    const owner = 'owner', habit = crypto.randomUUID(), step = crypto.randomUUID(), op = crypto.randomUUID();
+    const date = '2026-12-21';
+    await store.bindRecords(owner, owner);
+    const save = () => store.accessSteps(owner, book => editStep(book, habit, date,
+      { kind: 'add', step, name: 'routine', title: 'one' }, op).next);
+    for (const fault of ['before', 'after']) {
+      await store.recordStorage.setItem('simulate-step-write', fault);
+      await assert.rejects(save());
+      assert.equal(store.stepSnapshot(owner)?.size, 0);
+      await store.recordStorage.removeItem('simulate-step-write');
+      assert.equal((await store.accessSteps(owner)).size, fault === 'before' ? 0 : 1);
+    }
+    assert.deepEqual(viewSteps(await save(), habit, date), [{ id: step, title: 'one', checked: false }]);
+    let calls = 0;
+    const unsub = store.onRecordChange(stepPrefix(owner), () => calls++);
+    unsub();
+    const row = viewSteps(store.stepSnapshot(owner)!, habit, date)[0];
+    const tap = checkboxIntent(undefined, row, date, () => crypto.randomUUID());
+    const check = () => store.accessSteps(owner, book =>
+      editStep(book, habit, date, { kind: 'set', step, checked: tap.checked }, tap.op).next);
+    await store.recordStorage.setItem('simulate-step-write', 'after');
+    await assert.rejects(check());
+    assert.equal(checkboxIntent(tap, row, date, () => crypto.randomUUID()), tap);
+    await store.recordStorage.removeItem('simulate-step-write');
+    assert.ok(confirmedTap(await store.accessSteps(owner), habit, tap));
+    const retried = await check();
+    assert.ok(viewSteps(retried, habit, date)[0].checked);
+    assert.deepEqual(Object.keys(retried.get(stepChecks(date))!.pending!.ops), [tap.op]);
+    assert.equal(calls, 0);
+  } finally { hooks.deregister(); }
+});
+
+test('invalid pending catalog stays quarantined across exchanges while independent pages still send', async () => {
+  const hooks = memoryDevices();
+  try {
+    const store = await loadStorage('device=bad-step-text');
+    const owner = 'owner', habit = crypto.randomUUID(), step = crypto.randomUUID(), date = '2026-12-21';
+    const key = stepPrefix(owner) + catalogKey;
+    const bad = JSON.stringify({ version: 1, revision: 0, pending: { v: 1, ops: {
+      [crypto.randomUUID()]: { kind: 'add', step, habit, title: 'x\ud800', name: 'A', counter: 1, date },
+    } } });
+    await store.recordStorage.setItem(key, bad);
+    await store.bindRecords(owner, owner);
+    await store.accessSteps(owner);
+    assert.ok(store.stepProtection(owner)?.has(catalogKey));
+    const other = stepChecks(date);
+    const pending = { v: 1 as const, ops: { [crypto.randomUUID()]: {
+      kind: 'set' as const, step, checked: true, habit, date, counter: 1,
+    } } };
+    await store.accessSteps(owner, book => new Map(book).set(other, { revision: 0, pending }));
+    for (let i = 0; i < 2; i++) {
+      await store.exchangeRecords(owner, async (_, changes) => {
+        assert.ok(changes.some(c => c.key === other));
+        assert.ok(!changes.some(c => c.key === catalogKey));
+        return [{ record_key: catalogKey, revision: 2, payload: { v: 1, ops: {} } }];
+      });
+    }
+    assert.equal(await store.recordStorage.getItem(key), bad);
   } finally { hooks.deregister(); }
 });

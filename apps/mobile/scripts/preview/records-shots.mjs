@@ -1,5 +1,6 @@
 // Run in both themes. Use the signed-in fixture's existing account-scoped v2 snapshot.
 import { USER_ID } from './fixtures.mjs';
+import { releases, rpc } from './record-preview.mjs';
 
 const wishes = [
   { id: 'sea', title: '제주 올레길 한 코스 걷기', done: false },
@@ -13,7 +14,7 @@ const storage = {
 };
 const bucket = {
   path: '/diary?section=bucket', storage,
-  steps: [{ expectText: '기록' }, { expectText: wishes[0].title }, { expectText: '1개 완료' }],
+  steps: [{ expectText: '버킷리스트' }, { expectText: wishes[0].title }, { expectText: '1개 완료' }],
 };
 const narrow = { width: 320, height: 700 };
 // Web doesn't have the device font scale setting. Double the segment text and line height.
@@ -25,12 +26,24 @@ const largeType = `
 
 export default [
   ...['thought', 'mistake', 'insight', 'rewrite'].map(section => ({
-    name: 'records-' + section, path: '/diary?section=' + section, steps: [{ expectText: '기록' }],
+    name: 'records-' + section, path: '/diary?section=' + section, steps: [{ expectText: section === 'insight' ? '깨달음' : '기록' }],
   })),
   { name: 'records-bucket', ...bucket },
   { name: 'records-320', ...bucket, viewport: narrow },
   { name: 'records-360', ...bucket, viewport: { width: 360, height: 760 } },
   { name: 'records-large', ...bucket, viewport: narrow, initScript: largeType },
+  { name: 'records-wish', path: '/diary?section=bucket&wish=piano', viewport: narrow, initScript: rpc + releases,
+    storage: { ['local/bucket-v2/' + encodeURIComponent(USER_ID)]: JSON.stringify({
+      revision: 1, base: { wishes: [
+        ...Array.from({ length: 20 }, (_, i) => ({ id: 'w' + i, title: '여행 ' + i, done: false })),
+        ...wishes,
+      ], deletedIds: [] }, blocked: [], imported: [],
+    }) },
+    steps: [{ measure: async page => {
+      const target = page.getByText(wishes[1].title, { exact: true }).first();
+      await target.waitFor({ timeout: 3000 });
+      if (!await target.evaluate(el => el.getBoundingClientRect().bottom < innerHeight)) throw Error('Wish out of view');
+    } }, { snap: 'target' }, { click: { label: '기록으로 돌아가기' } }, { expectText: '관찰일기' }] },
   { name: 'records-redirect', ...bucket, path: '/bucket-list' },
   { name: 'records-remembered', ...bucket, path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'bucket' } },
   { name: 'records-inbox', path: '/inbox' },

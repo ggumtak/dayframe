@@ -30,6 +30,7 @@ import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { addInsight, removeInsight } from '@/features/insights/store';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
@@ -484,6 +485,7 @@ export function MistakeNoteView({
   );
 
   const newRawText = useRef('');
+  const composerInput = useRef<TextInputInstance>(null);
   const [canAdd, setCanAdd] = useState(false);
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
@@ -697,6 +699,8 @@ export function MistakeNoteView({
   }, []);
 
   const showComposer = !reviewFocusMode || composerOpenOnReview;
+  useSubmitShortcut(handleAddMistake, { canSubmit: canAdd, enabled: showComposer, field: composerInput });
+  useSubmitShortcut(handleSaveEdit, { canSubmit: canSaveEdit, enabled: !!editingEntry, layer: 'sheet' });
   const progressRatio = progress.total > 0 ? progress.reviewed / progress.total : 0;
 
   return (
@@ -785,6 +789,7 @@ export function MistakeNoteView({
         {/* Mistake Capture Composer (always open Sun–Fri; expandable on Saturday / past weeks) */}
         <View style={[styles.composerBlock, !showComposer && { display: 'none' }]}>
           <TextInput
+            ref={composerInput}
             {...composer.inputProps}
             maxLength={MAX_MISTAKE_RAW_CHARS}
             onChangeText={(text) => {

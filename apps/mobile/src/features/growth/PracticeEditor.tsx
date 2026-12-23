@@ -3,6 +3,7 @@ import { Keyboard, type TextInputInstance, View } from 'react-native';
 
 import { Button, Chip, Divider, Row, Txt } from '@/components/ui';
 import type { BucketWish } from '@/features/bucket/bucket';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { accessGrowth } from '@/features/sync/storage';
 import { uuid } from '@/lib/ids';
 
@@ -27,6 +28,7 @@ export function NewPractice({ owner, wish, onDone }: Props & { wish?: BucketWish
       onDone(id);
     });
   }
+  useSubmitShortcut(save, { canSubmit: !!name.trim() && !saving });
   return (
     <View style={styles.stack}>
       <Field inputRef={input} label="연습 이름" value={name} onChangeText={setName}
@@ -70,6 +72,7 @@ export function PracticeEditor({ owner, practice, log, today, wishes, onDone }: 
       onDone(practice.id);
     });
   }
+  useSubmitShortcut(save, { canSubmit: !!name.trim() && !saving });
   return (
     <View style={styles.stack}>
       <Field titled label="연습 이름" maxLength={NAME_LIMIT} value={name} onChangeText={setName} />

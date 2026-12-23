@@ -2,6 +2,7 @@ import { meditationPages } from '../meditation/state.ts';
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
+import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { growthPages } from '../growth/state.ts';
 import {
   canSendPlanningDraft, draftConflictDate, draftConflictKey, draftConflictPrefix, planningDraftsPages, readDraftConflicts,
@@ -9,6 +10,7 @@ import {
 } from '../planning/draft.ts';
 import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
+import { stepPages } from '../habitSteps/state.ts';
 import { readingPages } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
@@ -21,7 +23,7 @@ import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
 import {
   domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
-  pack, recordKeys, rewriteKey, same, unpack, weeklyMemoKey,
+  pack, readRecords, recordKeys, rewriteKey, same, unpack, weeklyMemoKey,
 } from './records.ts';
 
 const CHANGE_BATCH = 24;
@@ -43,14 +45,32 @@ interface Replica {
   dirtyDomains: Set<string>;
   dirtyRecords: Set<string>;
   pendingDisk: Set<string>;
+  /** Raw values still exactly as read from disk at bind, not yet checked for readability. */
+  fromDisk: Set<string>;
+  /**
+   * Domains whose local copy could not be read (a missing chunk part or corrupt JSON). Their absence is not a
+   * deletion: nothing of theirs is sent, and the server's copy is merged back as if from a concurrent device.
+   * Kept on disk until a pull has delivered everything, so an edit made meanwhile cannot hide the damage.
+   */
+  unreadable: Set<string>;
+  /** Unreadable domains whose acknowledged revisions were dropped, so the next complete pull restores them. */
+  requested: Set<string>;
 }
 
 const allowed = new Set(recordKeys);
-const memoDomains = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey]);
-const needsAppliedMarker = (key: string) => [rewriteKey, weeklyMemoKey, legacyMemoCopiesKey].includes(domainOf(key));
+const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey]);
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey].filter(key => allowed.has(key)));
+const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
 const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + key;
+const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
+// One copy per detection, never overwritten, so a later fault can't replace an earlier one.
+const quarantineKey = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/' + Date.now();
+// Older builds change mirror-owner without moving the resolution. Keep it in
+// its owner's shadow even while signed in, using the normal wire key in memory.
+const mirrorKeys = recordKeys.filter(key => key !== activeResolutionKey);
+const diskKey = (id: string, key: string) => key === activeResolutionKey ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
 const edits = new Set<() => void>();
 let replica: Replica | undefined;
@@ -86,16 +106,36 @@ function remember(r: Replica, key: string, raw: string | null) {
   r.dirtyDomains.add(key);
 }
 
+async function saveUnreadable(id: string, domains: ReadonlySet<string>) {
+  if (domains.size) await recordDisk.setItem(unreadableKey(id), JSON.stringify([...domains]));
+  else await recordDisk.removeItem(unreadableKey(id));
+}
+
+// Copy what could not be read, and remember the domain on disk, before any later write can replace it.
+function markUnreadable(r: Replica, key: string, raw: string | null) {
+  if (r.unreadable.has(key)) return;
+  r.unreadable.add(key);
+  void ordered(async () => {
+    if (raw) await recordDisk.setItem(quarantineKey(r.id, key), raw);
+    await saveUnreadable(r.id, r.unreadable);
+  }).catch(() => { /* The mark in memory still protects this session. */ });
+}
+
 function write(key: string, raw: string | null) {
   const r = replica;
+  // Account store resets run after detach and must leave offline choices intact.
+  if (key === activeResolutionKey && !r) return Promise.resolve();
   if (r && allowed.has(key)) {
     const before = r.raw.get(key) ?? null;
     if (raw === before && !r.pendingDisk.has(key)) return Promise.resolve();
+    // A store that could not parse its row saves its empty state over it. Check the row first.
+    if (r.fromDisk.delete(key) && before !== null && !readRecords(key, before)) markUnreadable(r, key, before);
     remember(r, key, raw);
     r.pendingDisk.add(key);
     edits.forEach(fn => fn());
   }
-  const persisted = ordered(() => raw === null ? recordDisk.removeItem(key) : recordDisk.setItem(key, raw));
+  const target = r ? diskKey(r.id, key) : key;
+  const persisted = ordered(() => raw === null ? recordDisk.removeItem(target) : recordDisk.setItem(target, raw));
   return persisted.then(() => {
     if (r?.raw.get(key) === raw) r.pendingDisk.delete(key);
   });
@@ -112,7 +152,10 @@ export async function restoreRecord(owner: string, key: string, expected: string
 }
 
 export const recordStorage = {
-  getItem: (key: string) => ordered(() => recordDisk.getItem(key)),
+  getItem: (key: string) => ordered(async () => {
+    if (key === activeResolutionKey && !replica) return null;
+    return recordDisk.getItem(replica ? diskKey(replica.id, key) : key);
+  }),
   setItem: (key: string, raw: string) => write(key, raw),
   removeItem: (key: string) => write(key, null),
 };
@@ -150,6 +193,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
   type State = {
     book?: Book<P>;
     blocked?: Set<string>;
+    damaged?: Set<string>;
     needsRead?: boolean;
     erased?: boolean;
     sent: Map<string, PageChange<P>>;
@@ -178,6 +222,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
     if (!owner || r?.id !== owner) return;
     const state = get(r);
     if (state.erased) return;
+    if (state.damaged?.size) state.needsRead = true;
     for (const key of state.blocked ?? []) delete r.known[key];
     edits.forEach(fn => fn());
   }
@@ -202,7 +247,9 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
       if (state.erased) throw new Error('Record unavailable');
       if (!state.book || state.needsRead) {
         const blocked = new Set<string>();
-        const loaded = await loadBook(owner, recordDisk, blocked, state.needsRead ? undefined : r.initialKeys);
+        const damaged = new Set<string>();
+        const loaded = await loadBook(owner, recordDisk, blocked, state.needsRead ? undefined : r.initialKeys, damaged);
+        state.damaged = damaged;
         if (replica !== r || state.erased) throw new Error('Record account changed');
         for (const key of Object.keys(r.known)) if (matches(key)) delete r.known[key];
         state.book = loaded;
@@ -295,6 +342,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
             r.known[row.record_key] = row.revision;
             continue;
           }
+          if (state.damaged?.has(row.record_key)) continue;
           readPage(row.record_key, row.payload);
           valid.push(row);
           blocked.delete(row.record_key);
@@ -327,6 +375,12 @@ const growth = scopedStore(growthPages);
 const planning = scopedStore(planningPages);
 // Role bindings (and later drafts) beside the strict 3.6.0 planning book, each page protected on its own.
 const planningExtras = scopedStore(planningExtrasPages, undefined, canSendPlanningExtra);
+const steps = scopedStore(stepPages, undefined, () => true);
+export const { snapshot: stepSnapshot, access: accessSteps, retry: retrySteps } = steps;
+export function stepProtection(owner: string): ReadonlySet<string> | undefined {
+  return replica?.id === owner ? steps.get(replica).blocked : undefined;
+}
+export const eraseSteps = steps.erase;
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
 const skin = scopedStore(skinPages);
@@ -344,7 +398,7 @@ const planningDrafts = scopedStore({
 }, undefined, canSendPlanningDraft);
 const meditation = scopedStore(meditationPages);
 export const { snapshot: meditationSnapshot, access: accessMeditation, retry: retryMeditation, erase: eraseMeditation } = meditation;
-const books = [meditation, growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading];
+const books = [meditation, growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, steps];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const {
   snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,
@@ -478,7 +532,7 @@ export async function detachRecords(previous: string | null) {
     const marker = await recordDisk.getItem(ownerKey);
     const outgoing = marker ?? previous;
     if (outgoing) {
-      const pairs = await recordDisk.multiGet(recordKeys);
+      const pairs = await recordDisk.multiGet(mirrorKeys);
       const backup: [string,string][] = pairs.map(([k,v]) => [shadow(outgoing,k),JSON.stringify(v)]);
       await recordDisk.multiSet([...backup, [ownerKey, '']]);
     } else {
@@ -489,33 +543,75 @@ export async function detachRecords(previous: string | null) {
   });
 }
 
+async function loadResolution(key: string, raw: string | null) {
+  if (raw === null) return null;
+  let choice = null;
+  try {
+    // Previous shadows wrapped the raw JSON in an extra JSON string.
+    const value: unknown = JSON.parse(raw);
+    choice = parseSelection(typeof value === 'string' ? JSON.parse(value) : value);
+  } catch { /* Recover an unreadable marker from the server. */ }
+  if (!choice) {
+    await recordDisk.removeItem(key);
+    return null;
+  }
+  const normalized = JSON.stringify(choice);
+  if (raw !== normalized) await recordDisk.setItem(key, normalized);
+  return normalized;
+}
+
 export async function bindRecords(id: string, previous: string | null) {
   if (replica?.id === id) return;
   await ordered(async () => {
-    const raw = new Map(await recordDisk.multiGet(recordKeys));
-    const marker = await recordDisk.getItem(ownerKey);
-    if ((marker ?? previous) !== id) {
+    let damaged = new Map<string, string>();
+    const raw = new Map(await recordDisk.multiGet(recordKeys, false, damaged));
+    const resolutionKey = diskKey(id, activeResolutionKey);
+    const [[, marker], [, selection], [, flagged]] = await recordDisk.multiGet([ownerKey, resolutionKey, unreadableKey(id)]);
+    const unreadable = new Set<string>();
+    try {
+      const listed: unknown = flagged === null ? [] : JSON.parse(flagged);
+      if (Array.isArray(listed)) for (const key of listed) if (typeof key === 'string' && allowed.has(key)) unreadable.add(key);
+    } catch { /* Damage that is still there is found again below. */ }
+    // An unscoped value left by a previous build has no trustworthy owner.
+    if (raw.get(activeResolutionKey) != null) await recordDisk.removeItem(activeResolutionKey);
+    const switching = (marker ?? previous) !== id;
+    if (switching) {
       raw.clear();
-      recordKeys.forEach(k => raw.set(k, null));
-      const saved = await recordDisk.multiGet(recordKeys.map(k => shadow(id, k)));
-      for (const [i, [, data]] of saved.entries()) {
+      mirrorKeys.forEach(k => raw.set(k, null));
+      // The rows on disk belong to the previous account. Only this account's shadows count.
+      damaged = new Map();
+      const lost = new Map<string, string>();
+      const saved = await recordDisk.multiGet(mirrorKeys.map(k => shadow(id, k)), false, lost);
+      for (const [i, [shadowKey, data]] of saved.entries()) {
+        if (lost.has(shadowKey)) damaged.set(mirrorKeys[i], lost.get(shadowKey)!);
         if (data !== null) {
           try {
             const parsed: unknown = JSON.parse(data);
-            if (typeof parsed === 'string' || parsed === null) raw.set(recordKeys[i], parsed);
+            if (typeof parsed === 'string' || parsed === null) raw.set(mirrorKeys[i], parsed);
           } catch {
-            console.warn(`[recordStorage] Ignoring corrupt shadow entry for ${recordKeys[i]}`);
+            console.warn(`[recordStorage] Ignoring corrupt shadow entry for ${mirrorKeys[i]}`);
+            damaged.set(mirrorKeys[i], data);
           }
         }
       }
+    }
+    // Keep what could not be read before the shadows are removed or a store saves over the row.
+    for (const [key, text] of damaged) {
+      if (!allowed.has(key)) continue;
+      unreadable.add(key);
+      if (text) await recordDisk.setItem(quarantineKey(id, key), text);
+    }
+    if (damaged.size) await saveUnreadable(id, unreadable);
+    if (switching) {
       const restored: [string, string][] = [];
       raw.forEach((v,k) => { if (v !== null) restored.push([k,v]); });
-      const absent = recordKeys.filter(k => raw.get(k) === null);
+      const absent = mirrorKeys.filter(k => raw.get(k) === null);
       if (absent.length) await recordDisk.multiRemove(absent);
       await recordDisk.multiSet([...restored,[ownerKey,id]]);
-      await recordDisk.multiRemove(recordKeys.map(k => shadow(id,k)));
+      await recordDisk.multiRemove(mirrorKeys.map(k => shadow(id,k)));
     }
     if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
+    raw.set(activeResolutionKey, await loadResolution(resolutionKey, selection));
     // Defer loading `account-sync/base/*` until the first `exchangeRecords()` so cold start stays fast.
     replica = {
       id,
@@ -528,6 +624,9 @@ export async function bindRecords(id: string, previous: string | null) {
       dirtyDomains: new Set(recordKeys),
       dirtyRecords: new Set(),
       pendingDisk: new Set(),
+      fromDisk: new Set([...raw].filter(([key, value]) => value !== null && !unreadable.has(key)).map(([key]) => key)),
+      unreadable,
+      requested: new Set(),
     };
     raw.forEach((value, key) => publish(key, value));
   });
@@ -613,7 +712,10 @@ export function recoveryRow(owner: string, key: string) {
 
 function refreshRecords(r: Replica) {
   for (const key of r.changed) {
-    const entries = unpack(key, r.raw.get(key) ?? null);
+    const raw = r.raw.get(key) ?? null;
+    const entries = readRecords(key, raw);
+    r.fromDisk.delete(key);
+    if (!entries) markUnreadable(r, key, raw);
     for (const k of Object.keys(r.records)) if (domainOf(k) === key) delete r.records[k];
     Object.assign(r.records, entries);
     r.changed.delete(key);
@@ -633,6 +735,20 @@ function collectCandidateKeys(r: Replica): Set<string> {
     }
   }
   return candidates;
+}
+
+// A short page means the server sent every row this device didn't know, including the dropped revisions
+// of each requested unreadable domain. Those domains are whole again; rescan them to send merged edits.
+async function settleUnreadable(r: Replica): Promise<boolean> {
+  const done = [...r.requested].filter(key => r.unreadable.has(key));
+  r.requested.clear();
+  if (!done.length || replica !== r) return false;
+  for (const key of done) {
+    r.unreadable.delete(key);
+    r.dirtyDomains.add(key);
+  }
+  try { await ordered(() => saveUnreadable(r.id, r.unreadable)); } catch { /* Marked again next start; harmless. */ }
+  return true;
 }
 
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;
@@ -657,8 +773,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     await ordered(async () => {
       for (const [key,raw] of pending) {
         if (r.raw.get(key) !== raw) continue;
-        if (raw === null) await recordDisk.removeItem(key);
-        else await recordDisk.setItem(key,raw);
+        if (raw === null) await recordDisk.removeItem(diskKey(id, key));
+        else await recordDisk.setItem(diskKey(id, key),raw);
         if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
       }
     });
@@ -686,9 +802,16 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   for (const book of books) book.collect(r, changes, pageRevisions);
   const remainingDirty: string[] = [];
   if (r.dirtyDomains.size > 0 || r.dirtyRecords.size > 0) {
+    for (const domain of r.dirtyDomains) if (r.unreadable.has(domain)) r.requested.add(domain);
     for (const key of collectCandidateKeys(r)) {
       const row = r.base.get(key);
       const value = r.records[key] ?? null;
+      // Send nothing this device could not read, not even an edit made on top of it. Pull the server's copy.
+      if (r.unreadable.has(domainOf(key))) {
+        r.requested.add(domainOf(key));
+        if (row) delete r.known[key];
+        continue;
+      }
       // A downgrade may have applied the first entry but stripped its siblings
       // on disk. Pull the acknowledged day before submitting that legacy edit.
       if (domainOf(key) === rewriteKey && row?.payload && !same(value, row.payload)
@@ -696,8 +819,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
         delete r.known[key];
         continue;
       }
-      // Clearing a weekly memo writes {content: ''}. Missing maps never imply a delete.
-      if (value === null && memoDomains.has(domainOf(key))) {
+      // Clearing a memo writes empty content. Clearing a selection writes a dated object.
+      if (value === null && preserveIfMissing.has(domainOf(key))) {
         if (row?.payload != null) delete r.known[key];
         continue;
       }
@@ -730,8 +853,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   if (replica !== r) return false;
   if (!rows.length) {
     restoreDirty();
+    const settled = await settleUnreadable(r);
     if (bucketError) throw bucketError;
-    return false;
+    return settled;
   }
 
   for (const key of remainingDirty) r.dirtyRecords.add(key);
@@ -750,7 +874,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     if (!allowed.has(domain) || isDailyRecord(key)) continue;
     const current = nextRecords[key] ?? null;
     const submitted = sent.get(key);
-    const base = submitted && same(submitted.value,row.payload) ? row.payload : (r.base.get(key)?.payload ?? null);
+    // An unreadable domain has no trustworthy base. Merge as with an unknown device: absence takes the server's copy.
+    const base = r.unreadable.has(domain) ? null
+      : submitted && same(submitted.value,row.payload) ? row.payload : (r.base.get(key)?.payload ?? null);
     const merged = mergeRecord(key, base, current, row.payload);
     if (key === mistakeMemoKey && typeof current === 'string' && current && current !== merged) {
       // Keep the old client's row a string; save the displaced text in the same disk batch.
@@ -765,7 +891,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       nextRecords[key] = merged;
       touched.add(domain);
     }
-    if (!same(merged, row.payload) && !(merged === null && memoDomains.has(domain))) {
+    if (!same(merged, row.payload) && !(merged === null && preserveIfMissing.has(domain))) {
       r.dirtyRecords.add(key);
       hasUnpushedMerged = true;
     }
@@ -784,8 +910,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     const pairs: [string,string][] = [];
     const removes: string[] = [];
     for (const [key,raw] of updates) {
-      if (raw === null) removes.push(key);
-      else pairs.push([key,raw]);
+      if (raw === null) removes.push(diskKey(id, key));
+      else pairs.push([diskKey(id, key),raw]);
     }
     if (removes.length) await recordDisk.multiRemove(removes);
     // Commit the visible values and their acknowledged revisions in one
@@ -825,8 +951,10 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     r.known[row.record_key] = row.revision;
     if (row.record_key.endsWith('-previous-v1')) publish(row.record_key, null);
   }
+  const settled = rows.length < PAGE_LIMIT && await settleUnreadable(r);
   if (bucketError) throw bucketError;
-  return hasMoreLocalChanges
+  return settled
+    || hasMoreLocalChanges
     || !!r.bucket?.pending
     || books.some(book => book.pending(r))
     || rows.length >= PAGE_LIMIT

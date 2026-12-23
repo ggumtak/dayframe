@@ -33,6 +33,8 @@ jobs:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Storage restart tests load the released 5d5dd70 modules from Git.
       - uses: actions/setup-node@v4
         with:
           node-version: 24

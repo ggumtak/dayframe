@@ -26,7 +26,7 @@ import { AiScreen } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { useAiChannelStatus } from '@/features/ai/useAiRequest';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { haptic } from '@/lib/haptics';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -65,7 +65,7 @@ function contextExample(source: ScreenOrigin): [string, string] {
   if (source.taskIds?.length) return ['선택한 일 변경', '선택한 할 일을 내일로 옮겨 줘'];
   if (source.habitIds?.length) return ['습관 수정', '선택한 습관의 알림을 오전 8시로 바꿔 줘'];
   switch (source.screen) {
-    case 'diary': return ['일기 쓰기', (source.date ?? '오늘') + ' 생각일기에 이어서 적어 줘. '];
+    case 'diary': return ['일기 쓰기', (source.date ?? '오늘') + ' 관찰일기에 이어서 적어 줘. '];
     case 'focus': return ['목표 바꾸기', '하루 집중 목표를 90분으로 바꿔 줘'];
     case 'habits': return ['습관 추가', '저녁에 산책 20분 습관을 추가해 줘'];
     case 'inbox': return ['목록 정리', '지금 보고 있던 목록에서 급한 일부터 정리해 줘'];
@@ -89,6 +89,7 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
     hubSubmitSeq += 1;
     router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
   }, [prompt, busy]);
+  useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() });
 
   const [label, example] = contextExample(source);
   return (

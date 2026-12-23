@@ -77,7 +77,65 @@ const measure = label => check(async page => {
   console.log(label || 'ticks', count, 'row renders');
   assert.ok(count <= 3, 'Unexpected row renders on ' + label);
 });
+// Check the actual list, section headers and saved run together.
+const { tasks, habits } = createFixtures();
+const routine = ['창문 열기', '가볍게 걷기', '오전 독서', '화분 돌보기', '산책 일지', '색연필 연습'].map((name, i) =>
+  ({ ...habits[i], name, cadence: 'daily', target_count: 1 }));
+const [wake, follow, morning, afternoon, evening, rotation] = routine;
+const marked = { ...tasks[7], title: '저녁 준비' };
+const linked = { ...today[2], id: tasks[9].id, title: '물병 채우기' };
+const sections = [
+  ['오전', [wake, follow, morning, today[0]]],
+  ['오후', [afternoon, today[1]]],
+  ['저녁', [evening, today[3], marked]],
+  ['종일', [rotation, today[2], linked]],
+];
+const title = item => item.title ?? item.name;
+const names = [tasks[0], ...sections.flatMap(([, rows]) => rows)].map(title);
+const orderShots = ['전체', '오전', '오후', '저녁'].map(slot => {
+  const expected = sections.filter(([label]) => slot === '전체' || label === slot);
+  // Main filters linked untimed tasks into 오전 but keeps their 종일 task block.
+  if (slot === '오전') expected.push(['종일', [linked]]);
+  const rows = [...(slot === '전체' ? [tasks[0]] : []), ...expected.flatMap(([, items]) => items)];
+  return {
+    ...base, name: 'today-time-' + slot, viewport: { width: 390, height: 1460 }, deviceScaleFactor: 1,
+    storage: {
+      ...base.storage, 'dayframe-today-group': 'time', 'dayframe-today-sort': 'schedule',
+      'dayframe-personal-prefs-v1': JSON.stringify({ todayHabitsPosition: 'list' }),
+      'dayframe-daily-focus-v1': JSON.stringify({ date, mitIds: [], eveningIds: [marked.id] }),
+      'dayframe-task-links-v1': JSON.stringify({ [linked.id]: { kind: 'habit', id: follow.id } }),
+      'dayframe-habit-meta-v1': JSON.stringify({
+        [wake.id]: { after: 'wake' }, [follow.id]: { after: wake.id }, [morning.id]: { timeOfDay: 'morning' },
+        [afternoon.id]: { timeOfDay: 'afternoon' }, [evening.id]: { timeOfDay: 'evening' },
+        [rotation.id]: { pomodoro: { focus: 15, rest: 3, rounds: 2, subjects: [{ name: '선' }, { name: '색' }] } },
+      }),
+    },
+    prepare(db) {
+      db.tasks = [tasks[0], marked, ...today, linked].map(t => ({ ...t }));
+      db.habits = routine;
+      db.completions = [];
+      db.habitLogs = [];
+      db.focusSessions = [];
+    },
+    steps: [
+      slot === '전체' ? tap('기한 지난 할 일 1개 펼치기')
+        : check(page => page.getByRole('tab', { name: new RegExp('^' + slot + ',') }).click({ timeout: 4000 })),
+      { snap: 'list' },
+      check(async page => {
+        const lines = (await page.locator('body').innerText()).split('\n').map(line => line.replace(/^!+\s*/, ''));
+        assert.deepEqual(lines.filter(line => names.includes(line)), rows.map(title));
+        const headers = await page.locator('[aria-label$="개 접기"]').evaluateAll(nodes => nodes.map(n => n.ariaLabel.split(' ')[0]));
+        assert.deepEqual(headers.filter(h => sections.some(([label]) => label === h)), expected.map(([label]) => label));
+      }),
+      tap(copy.start), check(async page => {
+        assert.deepEqual((await saved(page)).steps.map(s => s.id), rows.filter(item => item.title).map(t => t.id));
+      }),
+    ],
+  };
+});
+
 export default [
+  ...orderShots,
   { ...launcher, name: 'task-run-list', steps: [layout] },
   { ...launcher, name: 'task-run-progress', steps: [tap(copy.start), { expectText: copy.skip }] },
   { ...base, name: 'task-run-finished', prepare: compact, steps: [
@@ -128,7 +186,7 @@ export default [
     },
     prepare(db) { db.tasks = today.map(t => ({ ...t })); db.habits = []; },
     steps: [tap(copy.start), check(async page => {
-      const expected = mode === 'manual' ? manual : [today[2], today[1], today[3], today[0]];
+      const expected = mode === 'manual' ? manual : [today[2], today[1], today[0], today[3]];
       assert.deepEqual(await play(page).evaluateAll(nodes => nodes.map(n => n.ariaLabel)), expected.map(t => copy.focus(t.title)));
       assert.deepEqual((await saved(page)).steps.map(s => s.id), expected.map(t => t.id));
     })],

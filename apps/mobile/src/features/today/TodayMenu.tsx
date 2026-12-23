@@ -67,12 +67,12 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 /**
  * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 오늘 정리,
  * 남은 일 내일로 (anytime while open tasks remain on today), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유.
- * 설정 is the header's own icon. Each action closes the sheet first.
+ * 설정 is the header's own icon; it is listed here only while the header hides it. Each action closes the sheet first.
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
   onSearch, onPlan, deferChoices, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
-  pasteLabel, pasteDetail, onPaste,
+  pasteLabel, pasteDetail, onPaste, onSettings,
 }: {
   /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유 and duration summary. */
   dayLabel?: string;
@@ -105,6 +105,8 @@ export function TodayMenu({
   pasteLabel?: string;
   pasteDetail?: string;
   onPaste?: () => void;
+  /** 설정: given only while the header's 설정 gear is hidden for width. */
+  onSettings?: () => void;
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
@@ -191,6 +193,7 @@ export function TodayMenu({
         ) : null}
         {onSelect ? <Row icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'} onPress={run(onSelect)} /> : null}
         <Row icon="share-2" label={`${dayLabel} 공유`} onPress={run(onShare)} />
+        {onSettings ? <Row icon="settings" label="설정" onPress={run(onSettings)} /> : null}
       </ScrollView>
     </Sheet>
   );

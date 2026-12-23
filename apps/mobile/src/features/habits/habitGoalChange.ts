@@ -1,3 +1,7 @@
+import { editStep } from '@/features/habitSteps/state';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { accessSteps } from '@/features/sync/storage';
+import { logicalToday } from '@/lib/dayMath';
 import { queryClient } from '@/data/client';
 import { markHistory } from '@/data/habitHistory';
 import { keys } from '@/data/keys';
@@ -186,6 +190,14 @@ async function runHabitGoalMigration(
   if (reminderTime) {
     setHabitReminder(newId, reminderTime);
     setHabitReminder(oldId, null);
+  }
+
+  // A failed or uncertain local append leaves the old pages intact. Never retry the migration for it.
+  try {
+    const date = logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString();
+    await accessSteps(habit.user_id, book => editStep(book, oldId, date, { kind: 'link', to: newId }, uuid()).next);
+  } catch {
+    console.warn('[habitGoalChange] Could not verify checklist link');
   }
 
   // Step 5: Delete old habit on the server (if this fails after `newId` succeeded, warn and still refresh caches).

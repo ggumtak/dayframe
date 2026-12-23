@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+test('record sync polls every 2 minutes when idle, but edits, foreground and reconnect sync at once', async t => {
+  const state = { exchanges: 0, edit: null as null | (() => void), focus: null as null | ((s: string) => void), online: null as null | ((v: boolean) => void) };
+  (globalThis as Record<string, unknown>).__recordSyncTest = state;
+  const shared = 'const s = globalThis.__recordSyncTest;';
+  const mocks = new Map([
+    ['react', `export const useEffect = fn => { fn(); }; export const useSyncExternalStore = (_s, get) => get();`],
+    ['react-native', `${shared} export const AppState = { currentState: 'active',
+      addEventListener: (_e, fn) => { s.focus = fn; return { remove() {} }; } };`],
+    ['@tanstack/react-query', `${shared} export const onlineManager = { isOnline: () => true,
+      subscribe: fn => { s.online = fn; return () => {}; } };`],
+    ['@/features/widget/render', 'export const redrawWidgets = async () => {};'],
+    ['@/lib/auth', 'export const auth = {};'],
+    ['@/lib/env', 'export const env = {};'],
+    ['./http', 'export const syncFetchJson = async () => [];'],
+    ['./storage', `${shared}
+      export const exchangeRecords = async () => { s.exchanges += 1; return false; };
+      export const onRecordChange = () => () => {};
+      export const onRecordEdit = fn => { s.edit = fn; return () => {}; };
+      export const reloadWidgetRecord = async () => {};`],
+  ]);
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    const mock = mocks.get(specifier);
+    if (mock) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
+    return next(specifier, context);
+  } });
+  t.after(() => {
+    hooks.deregister();
+    delete (globalThis as Record<string, unknown>).__recordSyncTest;
+  });
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const { IDLE_SYNC_MS, useRecordSync } = await import('./useRecordSync.ts');
+  assert.equal(IDLE_SYNC_MS, 120_000);
+
+  useRecordSync('owner');
+  await settle();
+  assert.equal(state.exchanges, 1);
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.equal(state.exchanges, 1, 'no 15 s idle poll');
+  t.mock.timers.tick(IDLE_SYNC_MS - 15_000);
+  await settle();
+  assert.equal(state.exchanges, 2);
+
+  state.edit!();
+  t.mock.timers.tick(450);
+  await settle();
+  assert.equal(state.exchanges, 3, 'an edit syncs after its short debounce');
+  state.focus!('active');
+  await settle();
+  await settle();
+  assert.equal(state.exchanges, 4, 'coming to the front syncs');
+  state.online!(true);
+  await settle();
+  assert.equal(state.exchanges, 5, 'reconnecting syncs');
+});

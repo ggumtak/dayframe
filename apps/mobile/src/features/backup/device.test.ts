@@ -57,7 +57,8 @@ test('every transferable store round-trips, including sparse legacy rows with no
     'pomodoro-progress-v1': { date: day, groups: {}, habits: { h: { completedSets: 1, totalSets: 3 } } },
     'pomodoro-rotations-v1': [{ ...item, items: [{ name: '가' }, { name: '나' }], focus: 25, rest: 5, repeatMode: 'loop' }],
     'habit-order-v1': ['h'], 'today-order-v1': ['t'], 'recent-searches-v1': ['한글'], 'dismissed-completions-v1': ['t|time'],
-    'routine-durations-v1': [7, 12], 'saved-filters-v1': [item], 'insights-v1': [item], 'break-ideas-v1': [item],
+    'routine-durations-v1': [7, 12], 'saved-filters-v1': [item], 'insights-v1': [item],
+    'active-resolution-v1': { id: item.id, at: '2026-12-12T09:00:00.000Z' }, 'break-ideas-v1': [item],
     'checklist-templates': [{ ...item, items: ['작업'] }], 'last-tab-v1': 'habits', 'onboarding-dismissed-v1': '1',
   };
   const device = Object.fromEntries(Object.entries(fixture).map(([key, v]) => ['dayframe-' + key, typeof v === 'string' ? v : json(v)]));
@@ -294,4 +295,19 @@ test('evening drafts travel in device backups additively, and an unreadable one 
   assert.deepEqual(mergeDevice({}, clean), clean);
   // A draft already on this phone is kept.
   assert.deepEqual(mergeDevice({ [key]: JSON.stringify({ ...draft, mitIds: [], occurrences: [] }) }, clean), {});
+});
+
+test('import restores a choice independently of existing IDs and keeps a local choice or clear', () => {
+  const key = 'dayframe-insights-v1', marker = 'dayframe-active-resolution-v1';
+  const at = '2026-12-12T09:00:00.000Z';
+  const row = { id: 'r', kind: 'resolve', text: 'read', createdAt: day };
+  const restored = mergeDevice({}, {
+    [key]: json([{ ...row, activeResolutionAt: at, secret: true }]), [marker]: json({ id: 'r', at, secret: true }),
+  });
+  assert.deepEqual(restored, { [key]: json([row]), [marker]: json({ id: 'r', at }) });
+  assert.deepEqual(mergeDevice({ [key]: json([row]) }, restored), { [marker]: restored[marker] });
+  for (const id of ['local', null]) {
+    assert.deepEqual(mergeDevice({ ...restored, [marker]: json({ id, at }) }, restored), {});
+  }
+  assert.deepEqual(sanitizeDevice({ [marker]: json({ id: 'r', at: 'bad' }) }), {});
 });

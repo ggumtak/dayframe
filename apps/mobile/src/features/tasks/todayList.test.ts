@@ -3,10 +3,11 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import type { Task } from '../../lib/shared';
+import type { Habit, Task } from '../../lib/shared';
+import { runSteps } from '../taskRun/model.ts';
 import { nextTasks, taskWindow, todayChain } from './nextTask.ts';
 import {
-  buildShareText, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
+  buildShareText, createRowContextReuser, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
   groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, planAutoTimeSlots, splitToday, taskTimeBucket,
   timeSlotCounts, timeSlotQuickAddPrefill, todayBadge, tomorrowChoices,
 } from './todayList.ts';
@@ -384,4 +385,31 @@ test('badge changes at the actual start and end, with no recommendation for a ge
   assert.equal(todayBadge(task, start + 45 * 60000, false), null);
   assert.equal(todayBadge(makeTask('b'), 570, true)?.label, '추천');
   assert.equal(todayBadge(makeTask('b'), 570, false), null);
+});
+
+test('time cards retain the given task and habit order, including habit-only and all-day cards', () => {
+  const at = (id: string, hour: number) => makeTask(id, { due_at: '2026-11-23T' + hour + ':00:00+09:00' });
+  const due = [at('marked', 10), at('late', 20), at('early', 19), { ...at('any', 12), all_day: true }];
+  const habits = ['H', 'B', 'C', 'evening', 'rotation'].map(id => ({ id }) as Habit);
+  const groups = groupByTimeOfDay([], due, new Set(['marked']), habits, new Map([
+    ['H', 'morning'], ['B', 'morning'], ['C', 'morning'], ['evening', 'evening'], ['rotation', 'anytime'],
+  ]));
+  assert.deepEqual(groups.map(g => [g.title, ...[...(g.beforeTasks ?? []), ...g.due].map(row => row.id)]), [
+    ['오전', 'H', 'B', 'C'], ['저녁', 'evening', 'marked', 'late', 'early'], ['종일', 'rotation', 'any'],
+  ]);
+  assert.deepEqual(runSteps(groups.flatMap(g => g.due)).map(step => step.id), ['marked', 'late', 'early', 'any']);
+  assert.equal(taskTimeBucket(due[0]), 'morning');
+});
+
+test('unchanged minute ticks reuse both row contexts and genuine changes invalidate only their own context', () => {
+  const reuse = createRowContextReuser();
+  const tick = (id: string, label: string) => reuse(new Set([id]), new Map([['B', label]]));
+  const first = tick('a', 'wait');
+  const next = tick('a', 'wait');
+  assert.equal(next.elapsed, first.elapsed);
+  assert.equal(next.waitLabels, first.waitLabels);
+  const changed = tick('b', 'wait');
+  assert.notEqual(changed.elapsed, first.elapsed);
+  assert.equal(changed.waitLabels, first.waitLabels);
+  assert.notEqual(tick('b', 'renamed').waitLabels, first.waitLabels);
 });

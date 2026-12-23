@@ -12,7 +12,9 @@ function count(raw: string | null): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
-async function multiGet(keys: readonly string[], strict = false): Promise<[string, string | null][]> {
+// `damaged` hears of each key whose parts are incomplete, with what is left of its text. Such a key reads as
+// null, which a caller that syncs must not take for a cleared record.
+async function multiGet(keys: readonly string[], strict = false, damaged?: Map<string, string>): Promise<[string, string | null][]> {
   const rows = await AsyncStorage.multiGet(keys);
   const parts: string[] = [];
   let available: number | undefined;
@@ -38,6 +40,7 @@ async function multiGet(keys: readonly string[], strict = false): Promise<[strin
       if (part == null) {
         if (strict) throw new Error('Incomplete local record');
         console.warn(`[recordDisk] Missing record part ${i}/${size} for ${key}; falling back to empty.`);
+        damaged?.set(key, Array.from({ length: size }, (_, j) => values.get(partKey(key,j)) ?? '').join(''));
         return [key, null];
       }
       text.push(part);

@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { FlatList, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View, type ViewInstance } from 'react-native';
 
 import { Button, Card, Divider, Icon, Txt } from '@/components/ui';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 import { memoLimit, tipLimit } from '../../../../../packages/shared/workout';
 import type { Tip } from '../../../../../packages/shared/workoutWriting';
@@ -177,6 +178,7 @@ export function TipEditor({ name, tips = [], journal, save, close }: {
   const [saving, lock] = useState(false);
   const [failed, fail] = useState(false);
   const [focused, focus] = useState(false);
+  const input = useRef<TextInputInstance>(null);
   const mounted = useRef(false);
   const changed = useRef(false);
   const newer = tips.length !== before.length || tips.some((v, i) => v.text !== before[i].text || v.name !== before[i].name);
@@ -202,10 +204,11 @@ export function TipEditor({ name, tips = [], journal, save, close }: {
     try { await save(name, text, before); if (mounted.current) close(); }
     catch { if (mounted.current) { fail(true); lock(false); } }
   }
+  useSubmitShortcut(submit, { canSubmit: !saving && !newer, field: input });
   return <Panel title="팁 편집" close={close}>
     <Txt variant="bodyStrong">{name}</Txt>
     <Txt variant="small" tone="muted">같은 이름의 운동에 모두 표시해요.</Txt>
-    <TextInput accessibilityLabel={name + ' 팁'} value={text} editable={!saving} maxLength={tipLimit} multiline
+    <TextInput ref={input} accessibilityLabel={name + ' 팁'} value={text} editable={!saving} maxLength={tipLimit} multiline
       numberOfLines={Platform.OS === 'web' ? 4 : undefined} onFocus={() => focus(true)} onBlur={() => focus(false)}
       onChangeText={raw => change(writingInput(raw, 'tip'))}
       placeholder="기억할 자세나 동작" placeholderTextColor={colors.textMuted}

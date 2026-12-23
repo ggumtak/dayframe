@@ -18,6 +18,8 @@ const WIDGET_SYNC_KEYS = [
   'dayframe-today-order-v1',
 ] as const;
 
+export const IDLE_SYNC_MS = 120_000;
+
 let status = '연결 대기';
 const listeners = new Set<() => void>();
 function setStatus(value: string) {
@@ -75,7 +77,9 @@ export function useRecordSync(id?: string) {
       clearTimeout(delay);
       delay = setTimeout(run, 450);
     });
-    const timer = setInterval(run, 15_000);
+    // Edits, coming to the front and reconnecting sync at once. The idle poll only brings other devices'
+    // changes and retries a failed sync while the app stays open. Each poll wakes the radio, so keep it slow.
+    const timer = setInterval(run, IDLE_SYNC_MS);
     const focus = AppState.addEventListener('change', value => { if (value === 'active') void reloadWidgetRecord(id).then(run).catch(() => {}); });
     const online = onlineManager.subscribe(value => { if (value) void run(); });
     void run();

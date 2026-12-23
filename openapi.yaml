@@ -2529,6 +2529,121 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /habits/{id}/step-logs/{date}:
+    put:
+      operationId: insertStepLog
+      summary: Complete an empty day after a direct checklist tap
+      tags:
+        - Habits
+      description: Inserts completed/1 only if absent. A conflict returns inserted false and a null receipt.
+      parameters:
+        - *a1
+        - *a13
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepLogResult"
+        "400":
+          description: Invalid input, reference, or schedule.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Missing or invalid Supabase access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Action unavailable to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Resource or published release not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Unique conflict, stale revision, or incompatible retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Upstream service temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+    delete:
+      operationId: undoStepLog
+      summary: Undo an unchanged checklist completion
+      tags:
+        - Habits
+      parameters:
+        - *a1
+        - *a13
+        - name: created_at
+          in: query
+          schema: *a6
+          description: Exact insertion timestamp.
+          required: true
+        - name: version
+          in: query
+          schema: &a14
+            type: string
+          description: Row version from the insertion receipt.
+          required: true
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepLogUndo"
+        "400":
+          description: Invalid input, reference, or schedule.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Missing or invalid Supabase access token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Action unavailable to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Resource or published release not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Unique conflict, stale revision, or incompatible retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Upstream service temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /focus-sessions:
     get:
       operationId: listFocusSessions
@@ -3086,8 +3201,7 @@ components:
         id: *a4
         display_name:
           anyOf:
-            - &a14
-              type: string
+            - *a14
             - type: "null"
         timezone: *a14
         new_task_date:
@@ -3422,6 +3536,32 @@ components:
         - status
         - count
         - created_at
+      additionalProperties: false
+    StepLogResult:
+      type: object
+      properties:
+        inserted: *a19
+        receipt:
+          anyOf:
+            - type: object
+              properties:
+                created_at: *a6
+                version: *a14
+              required:
+                - created_at
+                - version
+              additionalProperties: false
+            - type: "null"
+      required:
+        - inserted
+        - receipt
+      additionalProperties: false
+    StepLogUndo:
+      type: object
+      properties:
+        deleted: *a19
+      required:
+        - deleted
       additionalProperties: false
     HabitStats:
       type: object

@@ -23,11 +23,16 @@ export function accountRpc<T>(owner: string, name: string, input: object, signal
 }
 
 export async function refreshAccount(owner: string) {
+  await drainAccount(owner, 8);
+}
+
+export async function drainAccount(owner: string, limit = 256) {
   // Bound the loop if another device is actively editing. Normal sync will continue.
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < limit; i++) {
     if (!await exchangeRecords(owner, (known, changes) =>
-      accountRpc(owner, 'dayframe_exchange_records', { known, changes }))) return;
+      accountRpc(owner, 'dayframe_exchange_records', { known, changes }))) return true;
   }
+  return false;
 }
 
 // One atomic, revision-guarded day-type transaction (assistant and 하루 유형 관리). An undo may also pin all three

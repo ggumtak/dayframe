@@ -1,3 +1,5 @@
+import { catalogKey, checksKey } from '../../../../../packages/shared/habitSteps.ts';
+import { editStep, exportSteps } from '../habitSteps/state.ts';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
@@ -36,6 +38,26 @@ const footer = sample.subarray(body.length);
 test('v2 uses standard CRC-32 and survives 1-byte reads through UTF-8, header, bucket order and tombstones', async () => {
   assert.deepEqual(JSON.parse(footer.toString()), ['end', body.toString().split('\n').length - 1, crc32(body)]);
   assert.deepEqual(await decode(sample, 1), fixture);
+});
+
+test('v2 round-trips all five remembered diary sections and omits unknown ones', async () => {
+  const key = 'dayframe-diary-section';
+  for (const value of ['thought', 'mistake', 'insight', 'rewrite', 'bucket', 'invalid']) {
+    const file = buildBackup(fixture.server, { [key]: value }, fixture.app, now);
+    const restored = await decode(Buffer.concat([...encodeBackup(file)]));
+    assert.deepEqual(mergeDevice({}, restored.device), value === 'invalid' ? {} : { [key]: value });
+  }
+});
+
+test('v2 round-trips a separate choice, explicit clear and older files without a marker', async () => {
+  const key = 'dayframe-insights-v1', marker = 'dayframe-active-resolution-v1';
+  const row = { id: 'r', kind: 'resolve', text: 'read', createdAt: now.toISOString() };
+  for (const id of ['r', null, undefined]) {
+    const device = { [key]: JSON.stringify([row]), ...(id !== undefined && { [marker]: JSON.stringify({ id, at: now.toISOString() }) }) };
+    const file = buildBackup(fixture.server, device, fixture.app, now);
+    const restored = await decode(Buffer.concat([...encodeBackup(file)]));
+    assert.deepEqual(mergeDevice({}, restored.device), device);
+  }
 });
 
 test('multi-megabyte diary and large individual row round-trip in bounded blocks', async () => {
@@ -208,4 +230,30 @@ test('legacy and multiple rewrites round-trip with drafts, conflicts and deletes
   const recovered = mergeDevice(deleted, device(first));
   assert.equal(JSON.parse(recovered[rewriteKey])[date].draft, first.draft);
   assert.deepEqual(mergeDevice(recovered, device(first)), {});
+});
+
+test('partial v2 JSONL and JSON keep pending step events, explicit false checks and links without transport metadata', async () => {
+  const id = () => crypto.randomUUID(), habit = id(), step = id(), date = '2026-12-01';
+  let book = editStep(new Map(), habit, date, { kind: 'add', name: 'A', title: 'B', step }, id()).next;
+  book = editStep(book, habit, date, { kind: 'set', step, checked: false }, id()).next;
+  book = editStep(book, habit, date, { kind: 'delete', step }, id()).next;
+  book = editStep(book, habit, date, { kind: 'link', to: id() }, id()).next;
+  const device = exportSteps(book);
+  assert.deepEqual(Object.keys(device), [catalogKey, checksKey(date)]);
+  const file = buildBackup(fixture.server, device, fixture.app, now, { owner: profile.id, partial: true, bucket: [], deletedIds: [] });
+  const restored = await decode(Buffer.concat([...encodeBackup(file)]), 7);
+  assert.ok(restored.partial);
+  assert.deepEqual(restored.device, device);
+  assert.deepEqual(mergeDevice(restored.device, device), {});
+  assert.ok(!JSON.stringify(restored.device).includes('pending'));
+  assert.throws(() => buildBackup(fixture.server, { [catalogKey]: '{"v":2}' }, fixture.app, now));
+});
+
+test('oversize step catalog marks a file partial without losing unrelated preview data', async () => {
+  const file = { ...fixture, partial: false, device: { ...fixture.device, [catalogKey]: 'x'.repeat(4_000_001) } };
+  const restored = await decode(Buffer.concat([...encodeBackup(file)]));
+  assert.equal(restored.partial, true);
+  assert.deepEqual(restored.skippedSteps, [catalogKey]);
+  assert.deepEqual(restored.device, fixture.device);
+  assert.deepEqual(restored.bucket, fixture.bucket);
 });

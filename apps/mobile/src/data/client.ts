@@ -18,7 +18,7 @@ import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
 import {
-  eraseGrowth, eraseMeditation, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReading, eraseSkin, eraseWorkouts,
+  eraseGrowth, eraseMeditation, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReading, eraseSteps, eraseSkin, eraseWorkouts,
 } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
@@ -303,7 +303,7 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
     eraseAccount ? Promise.all([
       AsyncStorage.removeItem('local/meditation-tab/' + eraseAccount),
       eraseGrowth(eraseAccount), eraseMeditation(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
-      eraseReading(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
+      eraseReading(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
       import('../features/planning/native').then(m => m.detachPlanning(eraseAccount, true)),
     ]) : undefined]);
 }

@@ -1,14 +1,17 @@
 import { meditationKey, readMeditation } from '../meditation/state.ts';
+import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
+import { isDiarySection } from '../diary/sections.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
-import { parseInsights } from '../insights/model.ts';
+import { importSteps, type StepBook } from '../habitSteps/state.ts';
+import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
 import { isReadingKey, readReading } from '../reading/state.ts';
@@ -53,7 +56,7 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-list-done-window': raw => ['today', '3', '7', '30', 'all'].includes(raw),
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
-  'dayframe-diary-section': raw => ['thought', 'mistake', 'insight', 'rewrite'].includes(raw),
+  'dayframe-diary-section': isDiarySection,
   'dayframe-last-tab-v1': raw => !!resumeTab(raw),
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };
@@ -148,6 +151,7 @@ const notes: Record<string, (raw: string) => object | undefined> = {
 };
 
 const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
+  [activeResolutionKey]: v => parseSelection(v) ?? undefined,
   'dayframe-habit-meta-v1': v => keyed(v, habit),
   'dayframe-project-meta-v1': v => keyed(v, item => object(item) ? {
     ...pick(item, ['color', 'icon']),
@@ -235,6 +239,10 @@ export function sanitizeDevice(device: Device): Device {
         const page = isPlanningDraftKey(key) ? readPlanningDraft(key, JSON.parse(raw)) : readPlanningExtra(key, JSON.parse(raw));
         kept[key] = JSON.stringify(page);
       } catch { /* Skip it. */ }
+      continue;
+    }
+    if (isStepKey(key)) {
+      kept[key] = JSON.stringify(readSteps(key, JSON.parse(raw)));
       continue;
     }
     if (isReadingKey(key)) {
@@ -365,6 +373,12 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isStepKey(key)) {
+      const prior = current[key] === undefined ? emptySteps : readSteps(key, JSON.parse(current[key]));
+      const next = unionSteps(key, prior, readSteps(key, JSON.parse(raw)));
+      if (next !== prior) writes[key] = JSON.stringify(next);
+      continue;
+    }
     if (key === meditationKey || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
@@ -393,7 +407,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       writes[key] = raw;
       continue;
     }
-    if (current[key] === raw || plain[key] || key === mistakeMemoKey) continue;
+    if (current[key] === raw || plain[key] || key === mistakeMemoKey || key === activeResolutionKey) continue;
     try {
       const prior: Json = JSON.parse(current[key]);
       const result = mergeRows(key, prior, JSON.parse(raw));
@@ -401,4 +415,15 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     } catch { /* An unreadable local value is still owned by the user. Leave it untouched. */ }
   }
   return writes;
+}
+
+// Only step pages participate in the event union. All other settings keep their original IDs.
+export function planStepImport(book: StepBook, incoming: Device, blocked?: ReadonlySet<string>, omitted: string[] = []) {
+  const entries = Object.entries(incoming);
+  const steps = entries.filter(([key]) => isStepKey(key));
+  const device = Object.fromEntries(entries.filter(([key]) => !isStepKey(key)));
+  const skipped = new Set([...omitted, ...steps.map(([key]) => key).filter(key => blocked?.has(key))]);
+  const next = importSteps(book, steps, skipped);
+  const changes = steps.filter(([key]) => next.get(key) !== book.get(key)).length;
+  return { device, book: changes ? next : book, changes, partial: skipped.size > 0 };
 }

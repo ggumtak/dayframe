@@ -18,6 +18,7 @@ import { openDrawer } from '@/features/drawer/store';
 import { useKeyHandler } from '@/features/keyboard/manager';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { KEY_PRIORITY } from '@/features/keyboard/types';
+import { SheetLayerContext } from '@/features/keyboard/useSubmitShortcut';
 import { haptic } from '@/lib/haptics';
 import { useLayout, useTopChromeHandlesSafeArea } from '@/lib/layoutContext';
 import {
@@ -564,6 +565,9 @@ const FrozenSheetContent = memo(
   (_prev, next) => !next.visible,
 );
 
+const SHEET_OPEN = { open: true };
+const SHEET_CLOSING = { open: false };
+
 function SheetInner({ visible, onClose, onExited, title, children }: {
   visible: boolean; onClose: () => void; onExited: () => void; title?: string; children: ReactNode;
 }) {
@@ -697,7 +701,7 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
                 sheetMotion,
               ]}>
               <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.control}>
-                {children}
+                <SheetLayerContext.Provider value={visible ? SHEET_OPEN : SHEET_CLOSING}>{children}</SheetLayerContext.Provider>
               </FrozenSheetContent>
             </Animated.View>
           </KeyboardAvoidingView>
