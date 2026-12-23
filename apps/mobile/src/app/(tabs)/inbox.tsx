@@ -74,13 +74,13 @@ type ListFilter = 'all' | 'due' | 'undated' | 'priority' | 'checklist';
 const VIEW_PREFIX = 'view:';
 const SAVED_FILTER_ICONS: IconName[] = ['filter', 'star', 'flag', 'calendar', 'clock', 'zap', 'bookmark', 'inbox'];
 const QUICK_FILTER_LABELS: Record<string, string> = {
-  overdue: '기한 지남',
+  overdue: '지난 일',
   today: '오늘',
   week: '이번 주',
   p1: '우선순위 높음',
   repeating: '반복',
-  checklist: '체크리스트',
-  stale: '미룬 일',
+  checklist: '하위 작업',
+  stale: '오래 미룬 일',
   unscheduled: '날짜 없음',
 };
 
@@ -928,7 +928,7 @@ export default function Inbox() {
 
   // Inside a list it stands on the progress line, so the filters below keep the whole width.
   const tidyButton = !selecting && (offerTriage || offerDates) ? (
-    <Pressable accessibilityRole="button" accessibilityLabel={offerTriage ? '미분류 정리' : '날짜 정리'} hitSlop={{ top: 3, bottom: 3 }}
+    <Pressable accessibilityRole="button" accessibilityLabel={offerTriage ? '미분류 하나씩 정리' : '날짜 정리'} hitSlop={{ top: 3, bottom: 3 }}
       accessibilityHint={offerTriage ? '한 번에 한 항목씩 목록과 우선순위, 날짜를 정합니다.' : '날짜 없는 일을 우선순위순으로 하나씩 보고 앞으로 7일 중 날짜를 정합니다.'}
       onPress={() => {
         if (offerTriage) openTriage();
@@ -938,8 +938,8 @@ export default function Inbox() {
         }
       }}
       style={({ pressed }) => [styles.planButton, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
-      <Icon name={offerTriage ? 'zap' : 'calendar'} color={colors.accentText} size={14} />
-      <Txt variant="smallStrong" tone="accent">{offerTriage ? '정리' : '날짜 정리'}</Txt>
+      {offerTriage ? null : <Icon name="calendar" color={colors.accentText} size={14} />}
+      <Txt variant="smallStrong" tone="accent">{offerTriage ? '하나씩 정리' : '날짜 정리'}</Txt>
     </Pressable>
   ) : null;
 
