@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 
+import { claimedAccountId } from '@/data/client';
 import { useHabitLogsMap, useHabits } from '@/data/habits';
 import { dayKindOn } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
@@ -143,5 +144,6 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
     onLongBreak,
   ]);
 
-  useEffect(() => releaseDayLocks, []);
+  // Only for a sign-out: the locks last until the routines are done, also after the app is swiped away.
+  useEffect(() => () => { if (!claimedAccountId()) releaseDayLocks(); }, []);
 }

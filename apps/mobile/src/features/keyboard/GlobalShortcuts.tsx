@@ -68,7 +68,7 @@ export function GlobalShortcuts() {
       }
 
       const digit =
-        event.key.length === 1 && event.key >= '1' && event.key <= '7' ? Number(event.key) : 0;
+        event.key.length === 1 && event.key >= '1' && event.key <= '8' ? Number(event.key) : 0;
 
       // Always active, including while editing inside a page-level text input.
       if (matchesCombo(event, 'mod+k')) {

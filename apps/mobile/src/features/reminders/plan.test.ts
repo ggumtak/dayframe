@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { metThrough } from '../habits/goal.ts';
 import {
   defaultReminderSettings, parseBriefingReminderId, parseHabitReminderId, parseReminderId,
   parseRewriteReminderId, planBriefingReminders, planHabitReminders, planReminders, planRewriteReminders,
@@ -91,6 +92,16 @@ test('habit alerts come daily at their time, support snooze IDs, and skip today 
   assert.deepEqual(parseHabitReminderId(planned[0].id), { habitId: habit.id, date: '2026-11-21' });
   assert.deepEqual(parseHabitReminderId('habit-snooze-' + habit.id + '-2026-11-21'), { habitId: habit.id, date: '2026-11-21' });
   assert.equal(planHabitReminders([{ ...habit, time: 'soon' }], now).length, 0);
+});
+
+test('a weekly goal silences its alert to the end of the week the owner chose, and no longer', () => {
+  const habit = { id: '33333333-3333-4333-8333-333333333333', time: '21:00', timezone: 'Asia/Seoul' };
+  const rings = (startOfWeek: 'monday' | 'sunday') => planHabitReminders(
+    [{ ...habit, doneThrough: metThrough({ cadence: 'weekly', target_count: 3 }, 3, '2026-11-21', startOfWeek) }], now, 3).map((item) => item.date);
+  assert.deepEqual(rings('monday'), ['2026-11-23']);
+  assert.deepEqual(rings('sunday'), ['2026-11-22', '2026-11-23']);
+  assert.equal(metThrough({ cadence: 'daily', target_count: 3 }, 3, '2026-11-21', 'sunday'), '2026-11-21');
+  assert.equal(metThrough({ cadence: 'weekly', target_count: 3 }, 2, '2026-11-21', 'sunday'), null);
 });
 
 test('habit alerts stay quiet on the days the habit is not for (요일 지정, 출근 / 쉬는 날)', () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseTimeInput, timeInputText } from './timeInput.ts';
+import { parseTimeInput, parseTypedTime, timeInputText } from './timeInput.ts';
 
 test('typed times read on a 24-hour clock, with or without a colon', () => {
   assert.equal(parseTimeInput('17:30'), 17 * 60 + 30);
@@ -68,4 +68,29 @@ test('anything that is not a clock time is refused', () => {
   assert.equal(parseTimeInput(timeInputText(21 * 60 + 45)), 21 * 60 + 45);
   assert.equal(parseTimeInput(timeInputText(21 * 60 + 45, '12h')), 21 * 60 + 45);
   assert.equal(parseTimeInput(timeInputText(0, '12h')), 0);
+});
+
+test('a bare time typed over an afternoon time stays in the afternoon', () => {
+  const pm = 14 * 60;
+  for (const [text, minutes] of [['3:30', 15 * 60 + 30], ['330', 15 * 60 + 30], ['3', 15 * 60], ['3시 반', 15 * 60 + 30],
+    ['11:59', 23 * 60 + 59], ['1:00', 13 * 60]] as const) assert.equal(parseTypedTime(text, pm, '12h'), minutes, text);
+});
+
+test('a typed time that says its half of the day is taken as it is', () => {
+  const pm = 14 * 60;
+  for (const [text, minutes] of [['오전 3:30', 3 * 60 + 30], ['3:30 오전', 3 * 60 + 30], ['3:30am', 3 * 60 + 30],
+    ['새벽 2시', 2 * 60], ['자정', 0], ['03:30', 3 * 60 + 30], ['0330', 3 * 60 + 30], ['0:30', 30],
+    ['12:30', 12 * 60 + 30], ['17:30', 17 * 60 + 30], ['오후 3:30', 15 * 60 + 30]] as const) {
+    assert.equal(parseTypedTime(text, pm, '12h'), minutes, text);
+  }
+});
+
+test('a bare time is a 24-hour time with 오전 or nothing chosen, and always in 24-hour format', () => {
+  assert.equal(parseTypedTime('3:30', 9 * 60, '12h'), 3 * 60 + 30);
+  assert.equal(parseTypedTime('12:30', 9 * 60, '12h'), 12 * 60 + 30);
+  assert.equal(parseTypedTime('3:30', null, '12h'), 3 * 60 + 30);
+  assert.equal(parseTypedTime('3:30', 14 * 60, '24h'), 3 * 60 + 30);
+  assert.equal(parseTypedTime('', 14 * 60, '12h'), null);
+  assert.equal(parseTypedTime('3:75', 14 * 60, '12h'), null);
+  assert.equal(parseTypedTime('내일', 14 * 60, '12h'), null);
 });

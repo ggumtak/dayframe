@@ -4,6 +4,7 @@ import { cancelAlert } from '@/lib/alerts';
 import { createLocalStore } from '@/lib/localStore';
 
 import { type FocusRestState, parseFocusRestState } from './model';
+import { releaseFocus } from './release';
 
 export type { FocusRestState };
 
@@ -23,4 +24,5 @@ export async function endLinkedRest(taskId: string, completedAt: number): Promis
   if (rest?.taskId !== taskId) return;
   if (rest.sessionStartedAt && completedAt < Date.parse(rest.sessionStartedAt)) return;
   await Promise.all([restStore.reset(), cancelAlert('rest')]);
+  releaseFocus();
 }

@@ -49,10 +49,10 @@ registerAccountStoreReset(() => {
 
 /**
  * 큰 일 쪼개기 for one task: asks as soon as it mounts, shows the steps to tick and rename, and adds the
- * chosen ones as subtasks. Used by AiBreakdownSheet and the /assistant/breakdown screen.
+ * chosen ones as subtasks (`onDone(true)`). Used by AiBreakdownSheet and the /assistant/breakdown screen.
  */
 export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }: {
-  task: Task; onDone: () => void; maxHeight?: number; inSheet?: boolean; channelKey?: string;
+  task: Task; onDone: (added?: boolean) => void; maxHeight?: number; inSheet?: boolean; channelKey?: string;
 }) {
   const { colors } = useTheme();
   const taskActions = useTaskActions();
@@ -180,7 +180,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       cachedBreakdownDrafts.delete(channelKey);
       request.reset();
     }
-    onDone();
+    onDone(true);
   };
 
   const activeError = state.status === 'error'
@@ -247,12 +247,12 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
               {stepsContent}
             </View>
           )}
-          <View style={{ flexDirection: inSheet ? 'column' : 'row', gap: space.sm }}>
+          <View style={{ flexDirection: inSheet ? 'column' : 'row', flexWrap: inSheet ? 'nowrap' : 'wrap', gap: space.sm }}>
             <Button label="다시 나누기" kind="secondary" icon="refresh-cw" onPress={() => void ask(true)}
-              style={inSheet ? { paddingHorizontal: space.sm } : { flex: 1 }} />
+              style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1, paddingHorizontal: space.md }} />
             <Button
               label={chosen.length ? `하위 작업 ${chosen.length}개 추가` : '선택한 항목 없음'} disabled={!chosen.length} onPress={add}
-              style={inSheet ? { paddingHorizontal: space.sm } : { flex: 1.6 }} />
+              style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1, paddingHorizontal: space.md }} />
           </View>
         </View>
       ) : null}
