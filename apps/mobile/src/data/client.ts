@@ -18,7 +18,7 @@ import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
 import {
-  eraseGrowth, eraseNotes, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReadingData, eraseSteps, eraseSkin, eraseWorkouts,
+  eraseGrowth, eraseMeditation, eraseNotes, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReadingData, eraseSteps, eraseSkin, eraseWorkouts,
 } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
@@ -293,6 +293,11 @@ export async function sendPendingWrites(ms: number): Promise<string[]> {
 
 /** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */
 export async function clearLocalData(eraseAccount: string | null = claimedAccountId()): Promise<void> {
+  const previousOwner = claimedAccountId();
+  const detach = import('../features/meditation/transport').then(async m => {
+    if (previousOwner) await m.detachMeditation(previousOwner, previousOwner === eraseAccount);
+    if (eraseAccount && previousOwner !== eraseAccount) await m.detachMeditation(eraseAccount, true);
+  });
   setClaimedAccount(null);
   const abortedError = new MutationAbortedError();
   const mutations = queryClient.getMutationCache().getAll();
@@ -321,8 +326,10 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
   await queryClient.cancelQueries();
   queryClient.clear();
   await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
+    detach,
     eraseAccount ? Promise.all([
-      eraseGrowth(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
+      AsyncStorage.removeItem('local/meditation-tab/' + eraseAccount),
+      eraseGrowth(eraseAccount), eraseMeditation(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
       eraseNotes(eraseAccount), eraseReadingData(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
       import('../features/planning/native').then(m => m.detachPlanning(eraseAccount, true)),
     ]) : undefined]);

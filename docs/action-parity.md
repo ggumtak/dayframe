@@ -177,7 +177,7 @@ params or new `area` values.
 
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
-`workout_sets`, `reading`, `free_notes`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
+`workout_sets`, `reading`, `free_notes`, `meditation_settings`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
 `schedule_feedback`, `daily_focus` (E), `today_order` (E), `settings`; history areas `focus`, `completions`, `completed`, `habit`; edit areas
 `projects`, `project_meta`, `sections`, `tags`, `filters`, `templates`, `habits`, `rotations`, `break_ideas`, `run_lengths`, `day_types`; delete areas
 `focus_sessions`, `workouts`.

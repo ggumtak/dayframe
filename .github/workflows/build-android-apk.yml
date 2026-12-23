@@ -14,6 +14,7 @@ on:
       - 'packages/shared/**'
       - 'supabase/functions/api/**'
       - '.github/workflows/build-android-apk.yml'
+      - '.github/scripts/android-*'
   workflow_dispatch:
     inputs:
       version:
@@ -145,6 +146,11 @@ jobs:
 
       - name: Generate the Android project
         run: npx expo prebuild --platform android --clean --no-install
+
+      # The player's arithmetic. The emulator below proves the rest of it against Android itself.
+      - name: Test the meditation player
+        working-directory: apps/mobile/android
+        run: ./gradlew :meditation-audio:testDebugUnitTest --no-daemon "-PreactNativeArchitectures=$ANDROID_ABIS"
 
       - name: Prepare the signing key
         env:

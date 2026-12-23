@@ -1,0 +1,13 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'com.ggumtak.dayframe'
+version = '1.0.0'
+android {
+  namespace "com.ggumtak.dayframe.meditation"
+}
+dependencies {
+  implementation 'androidx.core:core:1.17.0'
+  testImplementation 'junit:junit:4.13.2'
+}

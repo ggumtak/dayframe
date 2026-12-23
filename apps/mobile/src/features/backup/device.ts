@@ -1,3 +1,4 @@
+import { meditationKey, readMeditation } from '../meditation/state.ts';
 import { parseTaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import {
@@ -207,7 +208,7 @@ const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
 };
 
 export function transferableDeviceKey(key: string): boolean {
-  return key === askChatKey || key === mistakeMemoKey || [plain, preferences, notes, maps, lists].some(group => Object.hasOwn(group, key));
+  return key === meditationKey || key === askChatKey || key === mistakeMemoKey || [plain, preferences, notes, maps, lists].some(group => Object.hasOwn(group, key));
 }
 
 function sanitize(key: string, raw: string): string | null | undefined {
@@ -237,6 +238,10 @@ function sanitize(key: string, raw: string): string | null | undefined {
 export function sanitizeDevice(device: Device): Device {
   const kept: Device = checkedProgramBackup(device);
   for (const [key, raw] of Object.entries(device)) {
+    if (key === meditationKey) {
+      try { kept[key] = JSON.stringify(readMeditation(key, JSON.parse(raw))); } catch { /* Skip newer formats. */ }
+      continue;
+    }
     if (isPlanningKey(key)) {
       kept[key] = JSON.stringify(readPlanning(key, JSON.parse(raw)));
       continue;
@@ -404,7 +409,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       if (next !== prior) writes[key] = JSON.stringify(next);
       continue;
     }
-    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) {
+    if (key === meditationKey || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }

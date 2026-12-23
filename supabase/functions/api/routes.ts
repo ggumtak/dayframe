@@ -1,3 +1,4 @@
+import { settle } from "./meditationSettlement.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import { canonicalTagName } from "../../../packages/shared/taskKind.ts";
 import { z } from "zod";
@@ -250,6 +251,10 @@ export async function authenticatedRoute(
   const notFound = () => new ApiProblem(404, "NOT_FOUND", "Route not found");
   const unsupported = () => new ApiProblem(405, "METHOD_NOT_ALLOWED", "Method is unavailable for this route");
 
+  if (resource === "meditations" && key === "settle" && parts.length === 2) {
+    if (method !== "POST") throw unsupported();
+    return settle(request, db, userId);
+  }
   if (resource === "me" && parts.length === 1) {
     const filter = { id: uuidFilter(userId) };
     if (method === "GET") return { data: onlyResult(await db.rest<User[]>("users", filter)) };

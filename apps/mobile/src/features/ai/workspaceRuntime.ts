@@ -40,6 +40,7 @@ type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, 
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
 export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null | Promise<Applied | null> {
+  if ('meditation' in op) return null; // Asynchronous approval is handled by ask.tsx.
   switch (op.kind) {
     case 'complete_planning':
     case 'skip_planning':

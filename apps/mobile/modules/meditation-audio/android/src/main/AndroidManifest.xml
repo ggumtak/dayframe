@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <application>
+    <service android:name=".MeditationAudioService" android:exported="false"
+      android:foregroundServiceType="mediaPlayback" android:stopWithTask="false" />
+    <receiver android:name=".MeditationActionReceiver" android:exported="false" />
+  </application>
+</manifest>

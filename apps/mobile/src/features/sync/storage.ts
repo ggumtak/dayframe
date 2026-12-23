@@ -1,3 +1,4 @@
+import { meditationPages } from '../meditation/state.ts';
 import {
   feedbackDomain, importedFeedback, parseFeedback, receiveFeedback, type SentFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
@@ -594,7 +595,9 @@ const planningDrafts = scopedStore({
     if (wroteDraftConflicts(after)) publish(draftConflictPrefix(owner), null);
   },
 }, undefined, canSendPlanningDraft);
-const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, ebooks, steps, notes];
+const meditation = scopedStore(meditationPages);
+export const { snapshot: meditationSnapshot, access: accessMeditation, retry: retryMeditation, erase: eraseMeditation } = meditation;
+const books = [meditation, growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, ebooks, steps, notes];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const {
   snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,

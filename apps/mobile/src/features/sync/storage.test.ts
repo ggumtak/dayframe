@@ -64,6 +64,12 @@ function memoryDevices() {
       const target = next(specifier, context);
       return { ...target, url: target.url + '?legacyInsights' };
     }
+    if (specifier === '../meditation/state.ts' && new URL(context.parentURL!).searchParams.has('noExtras')) {
+      const url = next(specifier, context).url;
+      const code = 'import { meditationPages as p } from "' + url + '"; export * from "' + url
+        + '"; export const meditationPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../habitSteps/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
       const url = next(specifier, context).url;
       const code = 'import { stepPages as p } from "' + url + '"; export * from "' + url
@@ -505,6 +511,8 @@ test('planning bindings · 3.6.0 keeps its records, an opaque mirror never ackno
     };
     const sync = async (d: Awaited<ReturnType<typeof device>>) => { while (await d.exchangeRecords('owner', exchange)) { /* drain */ } };
     const a = await device('bind-a');
+    const { changeSettings, settings, meditationKey } = await import('../meditation/state.ts');
+    await a.accessMeditation('owner', book => changeSettings(book, { durationMinutes: 17 }));
     const { bindRole, planningBindings, planningBindingsKey, planningExtrasPrefix } = await import('../planning/extras.ts');
     await a.accessPlanning('owner', book => recordPlanningDay(changePlanning(book, { enabled: true, quietUntilDone: true }),
       { version: 1, date, status: 'done', at: '2026-12-20T00:00:00.000Z' }));
@@ -519,10 +527,13 @@ test('planning bindings · 3.6.0 keeps its records, an opaque mirror never ackno
     assert.equal(planningDay(await legacy.accessPlanning('owner'), date)?.status, 'done');
     assert.deepEqual(JSON.parse(await legacy.recordStorage.getItem('account-sync/base/owner/' + planningBindingsKey) ?? 'null'),
       rows.get(planningBindingsKey));
+    assert.equal(rows.get(meditationKey).revision, 1);
+    assert.equal(legacy.meditationSnapshot('owner')?.size, 0);
     await legacy.detachRecords('owner');
     // The same phone after this update: the cached opaque revision must not count as already read.
     const upgraded = await device('bind-old');
     await sync(upgraded);
+    assert.equal(settings(await upgraded.accessMeditation('owner')).durationMinutes, 17);
     assert.deepEqual(planningBindings(await upgraded.accessPlanningExtras('owner')),
       { version: 1, morningHabitId: morning, eveningHabitId: evening });
     assert.deepEqual(rows.get(planningKey), legacySettings);
