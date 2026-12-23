@@ -32,6 +32,8 @@ export const history = '독서 기록';
 export const noHistory = '아직 독서 기록이 없어요';
 export const finished = '완독';
 export const paused = '잠시 쉬는 책';
+/** Beside the month's name, all books together. */
+export const monthPages = (n: number) => '총 ' + n + '쪽 읽음';
 export const moreHistory = '이전 기록 더 보기';
 export const moreBooks = '책 더 보기';
 export const allHistory = '독서 기록 모두 보기';

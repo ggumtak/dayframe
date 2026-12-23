@@ -1,8 +1,16 @@
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
+import { AileyCheer } from '@/components/AileyCheer';
 import { Button, Divider, Row, Txt } from '@/components/ui';
+import { Action } from '@/features/growth/controls';
 import { BookNotes } from '@/features/notes/BookNotes';
+import { writeReview } from '@/features/notes/copy';
+import { bookNotes } from '@/features/notes/list';
+import { openNewNote } from '@/features/notes/open';
+import { useNotes } from '@/features/notes/useNotes';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { formatDate, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 
 import * as c from './copy';
@@ -59,23 +67,57 @@ export function BookActions({ owner, view, close, show, book, ebooks }: EditorPr
   </>;
 }
 
-export function ReadingHistory({ view, show }: EditorProps) {
+/** Stays open after 완독, so writing about the book is the next tap. */
+export function FinishedBook({ owner, close, book, text }: EditorProps & { book: ReadingBookPage; text: string }) {
+  const { completionEffect } = usePersonalPrefs();
+  return <>
+    <View style={s.row}>
+      {completionEffect === 'ailey' ? <AileyCheer size={48} /> : null}
+      <Txt variant="bodyStrong" style={s.flex} accessibilityLiveRegion="polite">{text}</Txt>
+    </View>
+    <BookNotes owner={owner} book={{ id: book.id, title: book.edition.head.value.title }} leave={close} />
+  </>;
+}
+
+export function ReadingHistory({ owner, view, show, close }: EditorProps) {
   const [shown, setShown] = useState(16);
-  const rows = useMemo(() => [...view.books.values()].flatMap(book => {
-    if (book.shelf.head.value === 'removed') return [];
-    const end = book.finishedOn.head.value;
-    return [
-      ...(end ? [{ date: end, book, label: c.finished, finish: true }] : []),
-      ...readingLog(book).map(log => ({ date: log.date, book, label: c.logDelta(log.pages, log.throughPage), finish: false })),
-    ];
-  }).sort((a, b) => b.date.localeCompare(a.date)), [view]);
+  const [books, showBooks] = useState(5);
+  const notes = useNotes(owner).book;
+  const finished = useMemo(() => view.finished.slice(0, books).map(book => ({ id: book.id, title: book.edition.head.value.title, on: book.finishedOn.head.value!, written: !notes || !!bookNotes(notes, book.id).length })),
+    [view, books, notes]);
+  const { rows, months } = useMemo(() => {
+    const rows = [...view.books.values()].flatMap(book => book.shelf.head.value === 'removed' ? []
+      : readingLog(book).map(log => ({ ...log, title: book.edition.head.value.title })))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const months = new Map<string, number>();
+    for (const { date, pages } of rows) months.set(date.slice(0, 7), (months.get(date.slice(0, 7)) ?? 0) + pages);
+    return { rows, months };
+  }, [view]);
+  const today = Temporal.PlainDate.from(view.day);
+  const day = (date: string) => formatDate(Temporal.PlainDate.from(date), today);
   return <View>
-    {!rows.length ? <Txt tone="muted">{c.noHistory}</Txt> : null}
-    {rows.slice(0, shown).map(({ book, date, label, finish }) => <Row
-      key={book.id + date + finish} label={book.edition.head.value.title} icon={finish ? 'check-circle' : 'bookmark'}
-      labelA11y={finish ? c.manageBook(book.edition.head.value.title) : c.recordLabel(book.edition.head.value.title, date)}
-      detail={date + ' · ' + label} detailBelow onPress={() => show(finish
-        ? { kind: 'manage', bookId: book.id } : { kind: 'log', bookId: book.id, date })} />)}
+    {!rows.length && !finished.length ? <Txt tone="muted">{c.noHistory}</Txt> : null}
+    {finished.length ? <Txt variant="smallStrong" tone="muted" accessibilityRole="header">
+      {c.finished + ' ' + c.bookCount(view.finished.length)}</Txt> : null}
+    {finished.map(({ id, title, on, written }) => <View key={id} style={s.row}>
+      <View style={s.flex}><Row icon="check-circle" label={title} labelA11y={c.manageBook(title)} detail={day(on)} detailBelow
+        onPress={() => show({ kind: 'manage', bookId: id })} /></View>
+      {written ? null : <Action label={writeReview} onPress={() => { close(); openNewNote({ id, title }); }} />}
+    </View>)}
+    {view.finished.length > books ? <Button kind="ghost" label={c.moreBooks} onPress={() => showBooks(n => n + 10)} /> : null}
+    {rows.slice(0, shown).map(({ bookId, title, date, pages, throughPage }, i) => {
+      const month = date.slice(0, 7);
+      return <View key={bookId + date}>
+        {month !== rows[i - 1]?.date.slice(0, 7) ? <View style={[s.between, s.line]}>
+          <Txt variant="smallStrong" tone="muted" accessibilityRole="header">
+            {(month.slice(0, 4) === view.day.slice(0, 4) ? '' : month.slice(0, 4) + '년 ') + c.month(date)}</Txt>
+          <Txt variant="smallStrong" tabular>{c.monthPages(months.get(month)!)}</Txt>
+        </View> : null}
+        <Row label={title} icon="bookmark" labelA11y={c.recordLabel(title, date)}
+          detail={day(date) + ' · ' + c.logDelta(pages, throughPage)} detailBelow
+          onPress={() => show({ kind: 'log', bookId, date })} />
+      </View>;
+    })}
     {rows.length > shown ? <Button kind="ghost" label={c.moreHistory} onPress={() => setShown(n => n + 16)} /> : null}
   </View>;
 }

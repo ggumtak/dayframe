@@ -10,7 +10,9 @@ import type { ReadingView } from './model';
 import type { useReading } from './useReading';
 
 export type Panel = { kind: 'goal' | 'add' | 'order' | 'history' | 'review' }
-  | { kind: 'log' | 'manage' | 'edit'; bookId: string; date?: string };
+  | { kind: 'log' | 'manage' | 'edit'; bookId: string; date?: string }
+  /** Right after 완독. `text` is what a toast would have said. */
+  | { kind: 'finished'; bookId: string; text: string };
 export type EditorProps = { owner: string; view: ReadingView; show: (panel: Panel) => void; close: () => void;
   /** Null when e-book rows can't be read on this device. */
   ebooks: EbookReplica | null };
