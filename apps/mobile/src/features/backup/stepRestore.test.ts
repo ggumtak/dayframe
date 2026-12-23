@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { journal } from '../growth/journal.ts';
 import { exportPages, update } from '../growth/state.ts';
 import { editStep, exportSteps, viewSteps } from '../habitSteps/state.ts';
-import { buildBackup } from './format.ts';
+import { isNoteKey, newNote, noteKey } from '../../../../../packages/shared/notes.ts';
+import { buildBackup, validateBackup } from './format.ts';
 import { emptyData } from './offlineData.ts';
 import { decodeBackup, encodeBackup } from './streamFormat.ts';
 
@@ -37,19 +38,20 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const accessPlanning = none, accessPlanningExtras = none, accessPlanningDrafts = none, accessReading = none,
     accessSkin = none, accessWorkoutPair = none, accessWorkouts = none, exportPlanning = none, exportPlanningExtras = none,
     exportPlanningDrafts = none, exportReading = none, accessEbooks = none, ebookProtection = none, exportEbooks = none, importEbook = none,
-    accessNotes = none, notesProtection = () => state.badNotes, exportNotes = none, importNotes = none, isNoteKey = () => false, flushWriters = () => true, backupLine = none, backupPartial = 'notes', exportSkin = none, exportWorkouts = none, exportPrograms = none,
+    accessNotes = (_, change) => change ? state.notes = change(state.notes) : state.notes, notesProtection = () => state.badNotes, flushWriters = () => !state.unwritten, backupLine = n => 'notes ' + n, backupPartial = 'skipped notes', exportSkin = none, exportWorkouts = none, exportPrograms = none,
     importPlanning = none, importPlanningExtras = none, importPlanningDrafts = none, importReading = none, importSkin = none,
     importWorkout = none, restoreProgramBackup = none, skinKey = 'skin', isSkinKey = () => false, isPlanningKey = isSkinKey,
     isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isEbookKey = isSkinKey, isWorkoutKey = isSkinKey,
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
-    drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; };
+    drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; return { saved: true }; };
   export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], feedbackDomain = 'feedback', activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
 `);
 
 test('v2 restore and later send preserve old habit IDs and practice writing whether the goal link arrives early or late', async () => {
   const hooks = registerHooks({ resolve(s, ctx, next) {
     if (!ctx.parentURL?.endsWith('/backup/backup.ts')) return next(s, ctx);
+    if (s === '@/features/notes/state') return next('../notes/state.ts', ctx);
     if (s.startsWith('@/features/growth/')) return next('../growth/' + s.split('/').pop() + '.ts', ctx);
     if (['./device', './format', './offlineData', './serverRestore', '../habitSteps/state', '../habitSteps/copy'].includes(s))
       return next(s + '.ts', ctx);
@@ -73,7 +75,7 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
       const file = buildBackup(server, { ...device, ...exportSteps(early ? link(checked) : checked), ...exportPages(growth) },
         { version: 'test', update: '' }, new Date(), { owner, bucket: [], deletedIds: [], partial: true });
       const chunks = encodeBackup(file);
-      Object.assign(state, { owner, online: false, growth: new Map(), steps: new Map(), device: {}, sent: {},
+      Object.assign(state, { owner, online: false, growth: new Map(), steps: new Map(), notes: new Map(), device: {}, sent: {},
         live: { ...emptyData(), habits: [{ ...habit, id: to }] }, file: await decodeBackup(async () => chunks.next().value ?? new Uint8Array()) });
       const preview = await pickBackup(owner);
       assert.ok(preview);
@@ -98,5 +100,32 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
     await exportBackup(owner);
     assert.equal(JSON.parse(state.saved.device[kept])[task].id, to);
     assert.equal(state.saved.device[gone], undefined);
+
+    // Notes: whole through the file, one this version can't read is reported and never stops the rest.
+    const page = newNote(id(), id(), 1, { title: 'A', text: 'B' }), other = newNote(id(), id(), 1, { text: 'C' });
+    const row = (note: typeof page) => [noteKey(note.id), { revision: 1, base: note }] as const;
+    Object.assign(state, { notes: new Map([row(page), row(other)]), stored: {}, unsaved: [] });
+    assert.equal((await exportBackup(owner)).incompleteNotes, false);
+    const saved = state.saved;
+    assert.deepEqual(Object.keys(saved.device).filter(isNoteKey).sort(), [noteKey(page.id), noteKey(other.id)].sort());
+    const read = (file: object) => {
+      const parsed = validateBackup(JSON.parse(JSON.stringify({ ...file, app: { version: 'test', update: '' } })));
+      assert.ok(parsed.ok);
+      return parsed.backup;
+    };
+    Object.assign(state, { notes: new Map(), file: read(saved) });
+    assert.match((await pickBackup(owner))!.summary, /notes 2/);
+    assert.deepEqual([(await restoreBackup(owner, state.file)).warning, state.notes.size], ['', 2]);
+    assert.deepEqual(state.notes.get(noteKey(page.id)).pending, page);
+    assert.equal((await restoreBackup(owner, state.file)).changes, 0);
+    const damaged = read({ ...saved, device: { ...saved.device, [noteKey(other.id)]: JSON.stringify({ ...other, version: 2 }) } });
+    Object.assign(state, { notes: new Map() });
+    assert.deepEqual([(await restoreBackup(owner, damaged)).warning, state.notes.size], ['skipped notes', 1]);
+    // A note set aside on this phone is not touched, and what the disk refused is not passed over in silence.
+    Object.assign(state, { notes: new Map(), badNotes: new Set([noteKey(page.id)]) });
+    assert.deepEqual([(await restoreBackup(owner, read(saved))).warning, [...state.notes.keys()]], ['skipped notes', [noteKey(other.id)]]);
+    assert.equal((await exportBackup(owner)).incompleteNotes, true);
+    Object.assign(state, { badNotes: undefined, unwritten: true });
+    assert.equal((await exportBackup(owner)).incompleteNotes, true);
   } finally { hooks.deregister(); }
 });
