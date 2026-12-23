@@ -67,12 +67,38 @@ const cleanup = (name, steps, extra = {}) => ({
   name, path: '/settings/today', storage: cleanupStorage(), viewport: SMALL, initScript: dayRpc + releases, ...extra,
   steps: [...openManage, ...steps],
 });
+// The first load fails with no tasks saved here. Every layout says so once: a view that loads on its own must not
+// mount and start it again. 다시 시도 then brings the tasks.
+const failingTasks = `(() => {
+  const fetch = window.fetch.bind(window);
+  window.loads = 0;
+  window.fetch = async (url, args) => {
+    if (!/\\/tasks\\?.*state=open/.test(String(url)) || window.online) return fetch(url, args);
+    window.loads++;
+    return Response.json({ error: { code: 'BAD', message: 'x' } }, { status: 400 });
+  };
+})();`;
+const failed = (name, view, viewport) => ({ name: 'day-failed-' + name, path: '/', viewport, initScript: failingTasks,
+  storage: { ...storage, 'dayframe-today-view': view }, steps: [{ measure: async page => {
+    await page.getByText('불러오지 못했습니다').first().waitFor({ timeout: 5000 });
+    const before = await page.evaluate(() => window.loads);
+    await page.waitForTimeout(1500);
+    assert.equal(await page.evaluate(() => window.loads), before);
+    assert.equal(await page.getByText('불러오지 못했습니다').filter({ visible: true }).count(), 1);
+  }, noSettle: true }, { snap: 'error' }, { measure: async page => {
+    await page.evaluate(() => { window.online = true; });
+    await page.getByRole('button', { name: '다시 시도' }).first().click();
+    await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'detached', timeout: 5000 });
+  }, noSettle: true }] });
+
 export default [
   { name: 'day-today', path: '/', storage },
   { name: 'day-tomorrow', path: '/', storage, steps: [swipe(-170), { wait: 600 }] },
   { name: 'day-yesterday', path: '/', storage, steps: [swipe(170), { wait: 600 }] },
   { name: 'day-picker', path: '/', storage, steps: [{ click: { label: `${spoken(today)}, 날짜 고르기` } }, { wait: 500 }] },
   { name: 'day-360', path: '/', storage, viewport: SMALL },
+  failed('list', 'list', SMALL), failed('timeline', 'timeline', SMALL), failed('matrix', 'matrix', SMALL),
+  failed('wide', 'list', { width: 1280, height: 800 }),
   { name: 'day-360-tomorrow', path: '/', storage, viewport: SMALL, steps: [swipe(-150), { wait: 600 }] },
   { name: 'day-kinds', path: '/', storage, steps: [{ hold: { label: '오늘은 출근하는 날' } }, { wait: 600 }] },
   { name: 'habits-filter-rest', path: '/habits', storage, steps: [{ click: { label: '쉬는 날 습관 보기' } }, { wait: 300 }] },

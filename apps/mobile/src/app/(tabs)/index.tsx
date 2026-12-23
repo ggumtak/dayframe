@@ -844,6 +844,11 @@ export default function Today() {
   );
 
   const unavailable = isError && !tasks.length;
+  const failed = unavailable ? (
+    <EmptyState
+      icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+      action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
+  ) : null;
   const list = (
     <TaskElapsedContext.Provider value={elapsed}>
     <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><KeyboardAvoidingView behavior="padding" style={styles.single}>
@@ -866,11 +871,7 @@ export default function Today() {
         <Animated.View
           key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
           entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
-          {isLoading ? <Loading /> : unavailable ? (
-            <EmptyState
-              icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
-              action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
-          ) : <>
+          {isLoading ? <Loading /> : failed ? failed : <>
             <CheckOnlyCard style={taskSectionStyle} model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
               onToggleSelect={toggleSelect} onStartSelect={startSelect} focusedTaskId={cursor.focusedId} />
             {top}
@@ -990,7 +991,7 @@ export default function Today() {
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           <PlanningEntry today={isToday && !selecting} focused={isFocused} />
           {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleFocus} byId={byId} /> : null}
-          {mainView === 'list' ? list : isLoading ? <Loading /> : (
+          {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
               {top}
               <Suspense fallback={<Loading />}>
@@ -1008,7 +1009,7 @@ export default function Today() {
         </View>
         {twoPane ? (
           <View style={[styles.side, { borderLeftColor: colors.border }]}>
-            {isLoading ? null : <Suspense fallback={<Loading />}>{timeline}</Suspense>}
+            {isLoading || unavailable ? null : <Suspense fallback={<Loading />}>{timeline}</Suspense>}
           </View>
         ) : null}
       </View>
