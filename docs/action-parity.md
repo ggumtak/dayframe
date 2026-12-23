@@ -75,7 +75,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |W6 bucket list and practices|Growth|growth records|read via attachment|`get_personal_record` bucket, practices, practice_day, practice_week (read only)|personal|—|—|—|record sync|mcp.test|next|
 |W7 legacy memo copies|none (archive)|legacy record|none|none|—|—|—|—|record sync|—|excluded: read-only archive of an old format|
 |W8 AI review notes|Review screen|`dayframe-ai-review-v1`|none|none|—|—|—|—|record sync|—|excluded: produced by the in-app review itself|
-|W10 free notes (자유노트, 독후감)|Diary → 자유노트, Reading → a book|one record per note, `dayframe-note-v1-`|read via attachment|`get_personal_record` free_notes, `edit_item` free_notes (add, update, append; deleting and restoring stay in the app)|personal|yes|—|replaced text kept in the note|online only|mcp.test|next|
+|W10 free notes (자유노트, 독후감)|Diary → 자유노트, Reading → a book|one record per note, `dayframe-note-v1-`|`add_free_note` (a new note only), read via attachment|`get_personal_record` free_notes, `edit_item` free_notes (add, update, append; deleting and restoring stay in the app)|personal|yes|—|replaced text kept in the note|online only|mcp.test|next|
 |W9 에일리 chat|Ask screen|ask chat record|none|none|—|—|—|—|record sync|—|excluded: the assistant's own conversation|
 |R1 reading|Reading tab|reading book|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`|`get_personal_record` reading, `edit_item` reading, `list_history` reading|personal|yes|no|revision guard|online only|mcp.test, workspaceCommands.test|implemented|
 |K1 skincare routine and checks|Skin tab|skin records|read via attachment|`get_skincare_routine`, `set_skincare_routine`, `get_personal_record` skin_checks (read only)|personal for checks on other days; the routine none|yes|no|older text kept|record sync|mcp.test|next|
@@ -129,6 +129,7 @@ Every command, with its matrix row.
 |`add_rotation`, `update_rotation`, `delete_rotation`|F4|
 |`add_diary`, `delete_diary`|W1|
 |`add_insight`, `update_insight`, `delete_insight`|W3|
+|`add_free_note`|W10|
 |`add_mistake`, `update_mistake`, `delete_mistake`|W4|
 |`set_weekly_memo`|W5|
 |`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`|R1|

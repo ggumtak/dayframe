@@ -4,7 +4,7 @@ import { accessNotes, notesProtection, notesSnapshot, onRecordChange, retryNotes
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
 
-import { emptied, type NotePage, restoreNote } from '../../../../../packages/shared/notes';
+import { emptied, newNote, type NoteFields, type NotePage, removeNote, restoreNote } from '../../../../../packages/shared/notes';
 import * as c from './copy';
 import { notePage, notePrefix, purgeExpired, saveNote } from './state';
 import type { NoteStore } from './writer';
@@ -37,6 +37,12 @@ export async function changeNote(owner: string, id: string, change: (page: NoteP
     const page = notePage(book, id);
     return page ? saveNote(book, page, change(page, uuid(), Date.now())) : book;
   });
+}
+/** A finished new note, stored when this resolves. The result takes it back: to the trash, with anything written in it since. */
+export async function addNote(owner: string, fields: Partial<NoteFields>) {
+  const id = uuid();
+  await accessNotes(owner, book => saveNote(book, undefined, newNote(id, uuid(), Date.now(), fields)));
+  return () => changeNote(owner, id, removeNote);
 }
 /** Once each time the list is opened. Nothing runs for people who never open it. */
 export function usePurge(owner: string, ready: boolean) {
