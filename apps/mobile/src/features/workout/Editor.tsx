@@ -844,7 +844,9 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
   const noWeight = past || s.done || (last && !last[0]) ? copy.bodyOnly : '무게';
   const value = last && weight(last[0]) + ' × ' + (last[1] || '–') + unit;
   const chip = live && here && !s.done;
-  const hint = last && (chip ? '최근 사용 ' : '지난번 ') + value;
+  const hint = last && '지난번 ' + value;
+  // The fields already show these numbers.
+  const repeated = last && last[0] === s.kg && last[1] === s.reps;
   const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill, { paddingHorizontal: 2 }]}>
     <View ref={field === kind ? activeRow : undefined} collapsable={false} style={styles.fill}>
       <NumberInput id={s.id} field={kind} live={live} label={label + (kind === 'kg' ? ' 무게 kg' : duration ? ' ' + copy.seconds : ' 횟수')}
@@ -880,13 +882,13 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
         <Icon name={s.done ? 'check-square' : 'square'} size={22} color={s.done || here ? colors.accentText : colors.control} />
       </Pressable>}
     </View>
-    {!past && last && (!s.done ?
+    {!past && last && !repeated && (!s.done ?
       <Pressable accessibilityRole="button" accessibilityLabel={label + ' ' + hint + ' 적용'}
         onPress={() => actions.current.reuse(id, s.id, { kg: last[0], reps: last[1] })}
         style={({ pressed }) => [styles.row, { alignSelf: 'center', justifyContent: 'center', minHeight: 48, maxWidth: '100%', opacity: pressed ? 0.6 : 1 },
           chip && { gap: space.sm }]}>
         {chip ? <>
-          {!large && <Txt variant="small" tone="muted">최근 사용</Txt>}
+          {!large && <Txt variant="small" tone="muted">지난번</Txt>}
           <View style={[styles.row, { flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.surface,
             paddingHorizontal: space.md, paddingVertical: 5 }]}>
             <Icon name="rotate-ccw" size={15} color={colors.accentText} />
