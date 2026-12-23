@@ -4,7 +4,7 @@ import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
+import { hideTasks, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
@@ -189,7 +189,7 @@ export function useTaskFlow() {
 
   const remove = useCallback((task: Task) => {
     // Hide now, delete when the toast leaves, so "undo" never has to recreate anything.
-    const ids = [...withDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], task.id)];
+    const ids = [...openFamily(task.id)];
     const deletedSet = new Set(ids);
     hideTasks(ids);
     // Remembered until the toast closes, so a delete cut short by the app closing is finished on the next start.
