@@ -1392,7 +1392,7 @@ const UNREAD = {
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const LEFT_OUT = {
   ...unseenCopy,
-  taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 바꾸자는 제안은 뺐어요. 할 일 화면에서 직접 고쳐 보세요.',
+  taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 메모 고치는 제안은 뺐어요. 할 일 화면에서 직접 고쳐 보세요.',
   note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   longInsight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
