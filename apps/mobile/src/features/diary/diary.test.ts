@@ -67,6 +67,7 @@ import {
   sortedDiaryEntries,
   toggleMistakeReviewed,
   updateMistakeFixPlan,
+  saveMistakeEdit,
   updateMistakeRawText,
   upsertDiaryEntry,
   weekRangeFor,
@@ -780,4 +781,17 @@ test('records strip fits three writing sections while collection links and persi
   assert.deepEqual(WRITING_SECTIONS.map(row => row.label), ['관찰일기', '실수노트', '우정잉 일기']);
   for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket', 'note']) assert.ok(isDiarySection(id));
   assert.equal(isDiarySection('unknown'), false);
+});
+
+test('an edited mistake keeps its text when the note was changed or deleted elsewhere meanwhile', () => {
+  const state = addMistakeEntry({ entries: [], reviews: {} }, { id: 'm1', date: '2026-11-29', rawText: '처음 글', nowIso: NOW_ISO });
+  const opened = state.entries[0];
+  const texts = (next: typeof state) => next.entries.map(e => [e.id, e.date, e.rawText]);
+  assert.deepEqual(texts(saveMistakeEdit(state, opened, '고친 글', 'm2', LATER_ISO)), [['m1', '2026-11-29', '고친 글']]);
+  const deleted = { entries: [], reviews: {} };
+  assert.deepEqual(texts(saveMistakeEdit(deleted, opened, '고친 글', 'm2', LATER_ISO)), [['m2', '2026-11-29', '고친 글']]);
+  assert.equal(saveMistakeEdit(deleted, opened, '처음 글', 'm2', LATER_ISO), deleted, 'an unchanged text does not bring a deleted note back');
+  const elsewhere = updateMistakeRawText(state, 'm1', '다른 기기 글', LATER_ISO);
+  assert.deepEqual(texts(saveMistakeEdit(elsewhere, opened, '고친 글', 'm2', LATER_ISO)),
+    [['m1', '2026-11-29', '다른 기기 글'], ['m2', '2026-11-29', '고친 글']]);
 });

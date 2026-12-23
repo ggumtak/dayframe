@@ -3,7 +3,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import {
-  joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS,
+  addMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, updateMistakeRawText,
   type DiaryEntry, type DiaryMap, type MistakeEntry, type MistakeStoreState, type SaturdayReviewMeta,
 } from '../../../../../packages/shared/diary.ts';
 import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts';
@@ -617,6 +617,18 @@ export function mergeMistakeStates(stored: MistakeStoreState, current: MistakeSt
     entries: [...byId.values()],
     reviews: { ...stored.reviews, ...current.reviews },
   };
+}
+
+/**
+ * Saves the edit sheet's text. When the note was changed or deleted elsewhere while the sheet was open, the text becomes
+ * a note of its own, so neither side's words are lost.
+ */
+export function saveMistakeEdit(state: MistakeStoreState, opened: MistakeEntry, rawText: string, newId: string, nowIso: string): MistakeStoreState {
+  const text = rawText.trim(), current = state.entries.find(entry => entry.id === opened.id)?.rawText;
+  if (text === opened.rawText || text === current) return state;
+  return current === opened.rawText
+    ? updateMistakeRawText(state, opened.id, text, nowIso)
+    : addMistakeEntry(state, { id: newId, date: opened.date, rawText: text, nowIso });
 }
 
 export function markWeekOrganizing(state: MistakeStoreState, weekSaturday: string): MistakeStoreState {

@@ -74,7 +74,7 @@ import {
 } from './sonnetOrganizer';
 import {
   createMistake,
-  editMistake,
+  saveOpenedMistake,
   getMistakeStore,
   getWeeklyMemo,
   removeMistake,
@@ -693,7 +693,7 @@ export function MistakeNoteView({
     const trimmed = editDraft.current.trim();
     if (!trimmed) return;
     haptic.light();
-    editMistake(editingEntry.id, trimmed);
+    saveOpenedMistake(editingEntry, trimmed);
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
     if (isPastWeek) autoTriggered.current = true;
