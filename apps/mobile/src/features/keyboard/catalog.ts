@@ -9,11 +9,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     context: 'global',
     items: [
       { keys: ['Q', 'Ctrl+Shift+A'], label: '빠른 할 일 추가' },
-      { keys: ['Ctrl+N', 'N'], label: '추가 버튼 누르기', detail: '지금 보는 화면의 + 버튼' },
+      { keys: ['Ctrl+N', 'N'], label: '새로 추가하기', detail: '지금 보는 화면의 + 버튼' },
       { keys: ['Ctrl+K'], label: '커맨드 팔레트' },
       { keys: ['/', 'Ctrl+F'], label: '검색' },
       { keys: ['1~7'], label: '탭 전환', detail: '입력 중엔 Alt+1~7' },
-      { keys: ['Tab', 'Shift+Tab'], label: '다음·이전 탭' },
+      { keys: ['Tab', 'Shift+Tab'], label: '다음·이전 탭으로 가기' },
       { keys: ['Shift+N'], label: '새 습관' },
       { keys: ['Ctrl+,', ','], label: '설정' },
       { keys: ['U', 'Ctrl+Z'], label: '실행 취소' },
