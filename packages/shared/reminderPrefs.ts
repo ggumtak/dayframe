@@ -42,3 +42,7 @@ export function cleanReminder(value: unknown): TaskReminder | undefined {
 }
 
 export const clampLead = (minutes: number) => Math.min(MAX_LEAD_MINUTES, Math.max(0, Math.round(minutes)));
+
+/** A habit's alert, "HH:MM" in the habit's own time zone. */
+export const isReminderTime = (time: unknown): time is string =>
+  typeof time === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(time);

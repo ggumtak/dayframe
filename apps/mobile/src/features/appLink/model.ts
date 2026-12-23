@@ -1,19 +1,9 @@
-/** The app a task, a habit or a Pomodoro subject is linked to: its package, and the name it was picked under. */
-export interface LinkedApp { app: string; appLabel?: string }
-export type TaskApps = Readonly<Record<string, LinkedApp>>;
+import { type LinkedApp, readTaskApps, type TaskApps } from '../../../../../packages/shared/appLinks.ts';
 
-const isMap = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+export { appName, type LinkedApp, type TaskApps } from '../../../../../packages/shared/appLinks.ts';
 
-export const appName = (link: LinkedApp) => link.appLabel?.trim() || link.app;
-
-/** Reads a saved `{ taskId: { app, appLabel } }`; an entry without a package is skipped, never the whole record. */
-export function parseTaskApps(raw: string): TaskApps {
-  const value: unknown = JSON.parse(raw);
-  if (!isMap(value)) return {};
-  return Object.fromEntries(Object.entries(value).flatMap(([id, link]) => (isMap(link) && text(link.app)
-    ? [[id, { app: link.app, ...(text(link.appLabel) ? { appLabel: link.appLabel } : {}) }]] : [])));
-}
+/** Reads a saved `{ taskId: { app, appLabel } }`. */
+export const parseTaskApps = (raw: string): TaskApps => readTaskApps(JSON.parse(raw));
 
 /** `links` with each `[from, to]` pair's link on the copy too. The same object when none of them had one. */
 export function copyLinks(links: TaskApps, pairs: Iterable<readonly [from: string, to: string]>): TaskApps {

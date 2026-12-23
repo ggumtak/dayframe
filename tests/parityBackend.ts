@@ -52,6 +52,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
       tables.tasks.push(...structuredClone(rows));
       return Response.json(rows);
     }
+    if (path === "/rest/v1/rpc/habit_stats") return Response.json([{ current_period_count: 0, current_streak: 0, longest_streak: 0 }]);
     if (path === "/rest/v1/users") {
       if (method === "PATCH") Object.assign(profile, body);
       return Response.json([profile]);
@@ -65,7 +66,10 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
     });
     const found = table.filter(matches);
     if (method === "DELETE") tables[name] = table.filter(row => !found.includes(row));
-    if (method === "POST") table.push(structuredClone(body) as Row);
+    if (method === "POST") {
+      table.push(structuredClone(body) as Row);
+      return Response.json([body]);
+    }
     if (method === "PATCH") for (const row of found) Object.assign(row, body);
     const offset = Number(query.get("offset")), limit = Number(query.get("limit")) || Infinity;
     return Response.json(structuredClone(method === "GET" ? found.slice(offset, offset + limit) : found));

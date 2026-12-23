@@ -225,6 +225,7 @@ test('templates reach 에일리 with their items, only the owner’s own can be 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const reading = { ...workspace, attachment: readingAttachment(
     saveReading(new Map(), undefined, readingBook(1, 300, date)), 'paper-owner', date, '') };
+  const breaks = { ...workspace, breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],
     add_reading_book: ['reading-plan', { title: 'Paper Moon' }, reading],
@@ -255,6 +256,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     duplicate_task: ['t'], reorder_tasks: ['', { ordered_ids: 'u,t' }, ordered], reorder_lists: ['', { ordered_ids: 'q,p' }, ordered],
     reorder_sections: ['', { ordered_ids: 's2,s1' }, ordered], delete_template: ['own', {}, ordered],
     add_template: ['', { title: '장보기', subtask: '우유' }, ordered],
+    add_break_idea: ['', { title: '창밖 보기' }, breaks], delete_break_idea: ['water', {}, breaks],
+    add_run_length: ['', { duration_minutes: '90' }, breaks], remove_run_length: ['', { duration_minutes: '40' }, breaks],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],
     add_mistake: ['', { mistake_text: '중복 예약' }], update_mistake: ['m', { reviewed: 'true', fix_plan: '일정 확인' }], delete_mistake: ['m'],
   };
