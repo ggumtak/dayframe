@@ -14,7 +14,7 @@ import {
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
-  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
+  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts, viewStep,
 } from '@/features/keyboard';
 import { FAB_CLEARANCE, QuickAddHeaderButton, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
@@ -343,6 +343,8 @@ export function UpcomingScreen({ view, setStoredView }: {
     }
   }, [selected, week]);
 
+  useAddShortcut(selecting ? undefined : () => quickAdd.open(), { typing: 'any' });
+
   const weekCursor = useListCursor(weekVisibleTasks, taskIdOf, {
     enabled: isFocused && view === 'week' && !anySheetOpen,
     scrollRef: listScroll,
@@ -412,9 +414,9 @@ export function UpcomingScreen({ view, setStoredView }: {
   useKeyHandler(
     (event) => {
       if (event.editing) return false;
-      if (matchesCombo(event, 'tab') || matchesCombo(event, 'shift+tab')) {
+      const dir = event.modal ? 0 : viewStep(event, 'shift+');
+      if (dir) {
         if (!event.repeat) {
-          const dir = matchesCombo(event, 'shift+tab') ? -1 : 1;
           const idx = VIEW_ORDER.indexOf(view);
           const next = VIEW_ORDER[(idx + dir + VIEW_ORDER.length) % VIEW_ORDER.length];
           haptic.tap();

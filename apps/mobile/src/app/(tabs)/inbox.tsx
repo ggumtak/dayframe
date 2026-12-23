@@ -25,7 +25,7 @@ import {
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
-  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
+  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { orderProjects } from '@/features/drawer/model';
 import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -834,6 +834,8 @@ export default function Inbox() {
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete
     || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue || !!dateQueue
     || !!sheets.scheduling || !!sheets.menu;
+
+  useAddShortcut(quickAdd.fabHidden ? undefined : () => quickAdd.open(), { typing: 'any' });
 
   const cursor = useListCursor(visibleTasks, taskIdOf, {
     enabled: isFocused && !anySheetOpen,

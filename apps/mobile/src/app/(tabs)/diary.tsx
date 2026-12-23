@@ -23,7 +23,7 @@ import { InsightView } from '@/features/insights/InsightView';
 import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
 import { insights } from '@/features/insights/store';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused, viewStep } from '@/features/keyboard';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -260,10 +260,10 @@ export default function DiaryTab() {
         if (!event.repeat) leaveCollection();
         return true;
       }
-      if (matchesCombo(event, 'tab') || matchesCombo(event, '[') || matchesCombo(event, ']')) {
+      const step = viewStep(event);
+      if (step) {
         if (!event.repeat) {
           const order = SECTION_OPTIONS.map(option => option.value);
-          const step = matchesCombo(event, '[') ? -1 : 1;
           handleChangeSection(order[(order.indexOf(activeSection) + step + order.length) % order.length]);
         }
         return true;

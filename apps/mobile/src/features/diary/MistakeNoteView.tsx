@@ -32,7 +32,7 @@ import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { addInsight, removeInsight } from '@/features/insights/store';
-import { useSubmitShortcut } from '@/features/keyboard';
+import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
@@ -733,6 +733,9 @@ export function MistakeNoteView({
     return () => back.remove();
   }, [composerCloses]));
   useSubmitShortcut(handleAddMistake, { canSubmit: canAdd, enabled: showComposer, field: composerInput });
+  // With nothing to save yet, the key puts the cursor where the text goes.
+  useAddShortcut(!showComposer ? () => setComposerOpenOnReview(true) : canAdd ? handleAddMistake : () => composerInput.current?.focus(),
+    { typing: composerInput });
   useSubmitShortcut(handleSaveEdit, { canSubmit: canSaveEdit, enabled: !!editingEntry, layer: 'sheet' });
   const progressRatio = progress.total > 0 ? progress.reviewed / progress.total : 0;
 

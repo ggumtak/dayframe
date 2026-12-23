@@ -6,7 +6,7 @@ import { Button, Card, Header, IconButton, Loading, Screen, Txt } from '@/compon
 import { useSession } from '@/data/session';
 import { AssistantButton } from '@/features/ai/assistantSource';
 import { weekdayOrder } from '@/features/habits/schedule';
-import { useScreenFocused } from '@/features/keyboard';
+import { useAddShortcut, useScreenFocused } from '@/features/keyboard';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import * as copy from '@/features/skin/copy';
 import { blank, Editor } from '@/features/skin/Editor';
@@ -78,6 +78,8 @@ function Skin({ owner, switcher, edit: draft, onEdit }: Props & { owner: string 
   const heading = week ? copy.WEEK : copy.SKIN_LABEL;
   const back = week || day !== now.index;
   const versions = [...(file?.previous ? [file.previous] : []), ...file?.copies ?? []];
+  const create = () => open({ doc: blank() });
+  useAddShortcut(book && !doc && !edit ? create : undefined);
   if (edit && book) return <Screen><Editor owner={owner} base={edit.base} doc={edit.doc}
     onDraft={doc => open({ base: edit.base, doc })} close={() => open(undefined)}
     saved={conflict => {
@@ -102,7 +104,7 @@ function Skin({ owner, switcher, edit: draft, onEdit }: Props & { owner: string 
       </Card> : <Loading /> : !doc ? <Card style={styles.stack}>
         <Txt variant="heading">{copy.EMPTY_TITLE}</Txt>
         <Txt tone="muted">{copy.EMPTY_HINT}</Txt>
-        <Button label={copy.CREATE} icon="edit-2" onPress={() => open({ doc: blank() })} />
+        <Button label={copy.CREATE} icon="edit-2" onPress={create} />
       </Card> : <>
         {error ? <Txt accessibilityRole="alert" tone="danger">{error}</Txt> : null}
         {week ? <Week order={order} checks={checksOf(book, date)} doc={doc} today={now.index} pick={pick} /> : <>

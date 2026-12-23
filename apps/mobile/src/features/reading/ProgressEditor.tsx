@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { Button, Divider, Icon, Row, Segmented, Txt } from '@/components/ui';
@@ -10,7 +10,9 @@ import { bookProgress, editReadingBook, type ReadingBookPage, type ReadingMode, 
 import { type EditorProps, Notice, s } from './parts';
 import { newStamp, useReadingSave } from './useReading';
 
-export function ProgressEditor({ owner, view, close, book, date }: EditorProps & { book: ReadingBookPage; date?: string }) {
+export function ProgressEditor({ owner, view, close, book, date, link }: EditorProps & {
+  book: ReadingBookPage; date?: string; link?: ReactNode;
+}) {
   const { colors } = useTheme();
   const { day, summary } = view;
   const [choosing, choose] = useState(false);
@@ -19,6 +21,7 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
   const [when, setWhen] = useState(date ?? day);
   const [mode, setMode] = useState<ReadingMode>('through');
   const [removing, remove] = useState(false);
+  const [finishing, askFinish] = useState(false);
   const [input, setInput] = useState(() => String(bookProgress(book, date ?? day).atDate));
   const { saving, save, error, setError } = useReadingSave(owner, day, close);
   const { atDate, totalPages, lower, upper, next } = useMemo(() => bookProgress(selected, when), [selected, when]);
@@ -35,7 +38,9 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
   const canComplete = !date && when === day && validDay && !finishedOn && remaining > 0
     && !excluded && !unmeasured && max > atDate;
   const canFinish = !finishedOn && !next && valid;
+  const canSave = valid && page !== atDate;
   const canRemove = prior != null;
+  const footer = input === (mode === 'through' ? String(atDate) : '') ? link : null;
   const changeMode = (value: ReadingMode) => {
     setMode(value);
     setInput(value === 'through' ? String(atDate) : '');
@@ -67,6 +72,7 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
     {view.active.map(item => <Row key={item.id} label={item.edition.head.value.title}
       radioChecked={item.id === selected.id} detail={c.bookmark(bookProgress(item, day).currentPage)}
       onPress={() => reset(item, day)} />)}
+    {footer}
   </>;
 
   return <>
@@ -82,6 +88,11 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
       <Notice text={error} />
       <Button label={c.confirmDelete} loading={saving} onPress={() => commit(null)} />
       <Button label={c.cancel} kind="ghost" onPress={() => remove(false)} />
+    </> : finishing ? <>
+      <Txt>{c.finishCheck}</Txt>
+      <Notice text={error} />
+      <Button label={c.finish} loading={saving} onPress={() => commit(page, true)} />
+      <Button label={c.cancel} kind="ghost" onPress={() => { askFinish(false); setError(''); }} />
     </> : <>
       {excluded || unmeasured ? <Txt variant="small" tone="muted">{excluded ? c.outsidePlan : c.unmeasured}</Txt> : null}
       {canComplete ? <Button icon="check" kind="secondary" disabled={saving}
@@ -94,9 +105,9 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
       <View style={s.row}>
         <Field key={mode + when + selected.id} style={s.flex} label={mode === 'through' ? c.inputPage : mode === 'more' ? c.inputMore : c.inputPercent}
           value={input} onChangeText={v => { setInput(v); setError(''); }} maxLength={6} keyboardType={mode === 'percent' ? 'decimal-pad' : 'number-pad'}
-          selectTextOnFocus returnKeyType="done" />
+          selectTextOnFocus returnKeyType="done" onSubmitEditing={() => { if (canSave) commit(page); }} />
         <Txt variant="bodyStrong" tone="muted">{mode === 'percent' ? '%' : c.unitPages}</Txt>
-        <Button label={c.save} disabled={!valid || page === atDate} loading={saving} onPress={() => commit(page)} />
+        <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page)} />
       </View>
       {mode === 'percent' || (mode === 'more' && valid) ? <Txt tone="muted" variant="small">
         {page === null ? c.percentHelp : c.converted(page)}
@@ -108,7 +119,7 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
         {!date ? <Action label={when === day ? c.moreLog : c.date(when)} open={details} onPress={() => expand(!details)} /> : null}
         <View style={s.flex} />
         {canFinish ? <Pressable style={[s.row, s.line]} accessibilityRole="button" accessibilityLabel={c.finish}
-          disabled={saving} onPress={() => commit(page, true)}>
+          disabled={saving} onPress={() => { if (totalPages !== null && page < totalPages) askFinish(true); else commit(page, true); }}>
           <Icon name="check-circle" color={colors.accentText} size={18} />
           <Txt tone="accent" variant="bodyStrong">{c.finish}</Txt>
         </Pressable> : null}
@@ -119,5 +130,6 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
         {canRemove ? <Button kind="ghost" label={c.deleteLog} onPress={() => remove(true)} /> : null}
       </> : null}
     </>}
+    {footer}
   </>;
 }

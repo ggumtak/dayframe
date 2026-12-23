@@ -207,6 +207,15 @@ export function matchesCombo(event: HardwareKeyEvent, combo: string): boolean {
   return event.key === targetKey;
 }
 
+/**
+ * Previous (-1) or next (1) view of a tab, or 0. Ctrl+[ and Ctrl+] work on every tab with views, also with single-key
+ * shortcuts turned off. `plain` is the modifier the short form needs where [ and ] already move the date.
+ */
+export function viewStep(event: HardwareKeyEvent, plain: '' | 'shift+' = ''): -1 | 0 | 1 {
+  if (matchesCombo(event, plain + '[') || matchesCombo(event, 'ctrl+[')) return -1;
+  return matchesCombo(event, plain + ']') || matchesCombo(event, 'ctrl+]') ? 1 : 0;
+}
+
 export function normalizeWebCode(code: string, fallbackKey: string): string | null {
   if (code) {
     if (/^Key[A-Z]$/.test(code)) {

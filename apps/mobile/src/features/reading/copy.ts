@@ -70,6 +70,7 @@ export const percentRange = '0부터 100 사이로 입력해 주세요.';
 export const finish = '완독으로 기록';
 export const unfinish = '읽는 중으로 되돌리기';
 export const lastPage = '마지막 쪽이에요. 완독으로 기록할까요?';
+export const finishCheck = '아직 마지막 쪽이 아니에요. 완독으로 기록할까요?';
 export const fullBook = '이 책의 마지막 쪽까지';
 export const deleteLog = '이날 기록 지우기';
 export const deleteCheck = '이날 기록을 지울까요? 이후 기록의 읽은 쪽수도 달라져요.';

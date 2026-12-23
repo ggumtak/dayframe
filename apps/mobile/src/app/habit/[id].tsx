@@ -853,7 +853,15 @@ export default function HabitDetail() {
                         safeBack();
                       }} />
                   ) : (
-                    <Row icon="clock" label="집중 시작" onPress={openFocus} />
+                    <>
+                      <Row icon="clock" label="집중 시작" onPress={openFocus} />
+                      <Row
+                        icon="pause-circle" label="오늘 기록 바꾸기" detail="쉬어가기 · 건너뛰기"
+                        onPress={() => {
+                          haptic.tap();
+                          setDaySheetDate(day);
+                        }} />
+                    </>
                   )}
                   <Row icon="smile" label="아이콘과 응원 문구" onPress={openLook} />
                   <Row

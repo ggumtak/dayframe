@@ -168,7 +168,9 @@ export function useHabits() {
   const select = useCallback((habits: Habit[]) => orderByIds(habits, order), [order]);
   return useQuery({ queryKey: keys.habits, queryFn: api.habits, select });
 }
-export const useHabitLogs = (id: string) => useQuery({ queryKey: keys.habitLogs(id), queryFn: () => api.habitLogs(id) });
+/** `enabled: false` only watches what another screen part has loaded; it never fetches. */
+export const useHabitLogs = (id: string, enabled = true) =>
+  useQuery({ queryKey: keys.habitLogs(id), queryFn: () => api.habitLogs(id), enabled });
 
 export function useHabitStats(id: string) {
   const { dayStartHour } = usePersonalPrefs();
