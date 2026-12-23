@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
@@ -47,10 +47,11 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
   );
 }
 
-function InsightRow({
+/** Drawn again only when it changes itself: the list can hold years of entries. */
+const InsightRow = memo(function InsightRow({
   item, active, isLast, selectable, selected, onPress,
 }: {
-  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
+  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: (item: Insight) => void;
 }) {
   const { colors } = useTheme();
   const label = active ? '하루의 다짐' : INSIGHT_KIND_LABEL[item.kind];
@@ -59,7 +60,7 @@ function InsightRow({
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
       accessibilityLabel={`${label}: ${item.text}`}
-      onPress={onPress}
+      onPress={() => onPress(item)}
       style={({ pressed }) => [styles.item, selectable && styles.itemSelectable, {
         borderBottomColor: colors.border,
         borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
@@ -82,7 +83,7 @@ function InsightRow({
       </View>
     </Pressable>
   );
-}
+});
 
 /**
  * 기록 > 모아보기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
@@ -166,6 +167,12 @@ export function InsightView({
     haptic.tap();
     setSelectedIds((prev) => toggleSelected(prev, id));
   }, []);
+
+  const pressRow = useCallback((item: Insight) => {
+    if (selecting) return toggleSelect(item.id);
+    haptic.tap();
+    setOpen(item);
+  }, [selecting, toggleSelect]);
 
   const toggleAll = useCallback(() => {
     haptic.tap();
@@ -346,14 +353,7 @@ export function InsightView({
                   isLast={index === pinned.length - 1}
                   selectable={selecting}
                   selected={selecting && selectedIds.has(item.id)}
-                  onPress={() => {
-                    if (selecting) {
-                      toggleSelect(item.id);
-                    } else {
-                      haptic.tap();
-                      setOpen(item);
-                    }
-                  }}
+                  onPress={pressRow}
                 />
               ))}
             </SectionCard>
@@ -368,14 +368,7 @@ export function InsightView({
                   isLast={index === regular.length - 1}
                   selectable={selecting}
                   selected={selecting && selectedIds.has(item.id)}
-                  onPress={() => {
-                    if (selecting) {
-                      toggleSelect(item.id);
-                    } else {
-                      haptic.tap();
-                      setOpen(item);
-                    }
-                  }}
+                  onPress={pressRow}
                 />
               ))}
             </SectionCard>
