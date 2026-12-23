@@ -134,8 +134,11 @@ const flows = [
     steps: [clock, check(async page => {
       const sets = () => db.focusSessions.map(s => [s.habit_id, s.planned_seconds, s.status]).reverse();
       const done = [habit.id, 900, 'completed'];
-      await page.goto(new URL('/focus?autostart=1&habitId=' + habit.id, page.url()).href);
-      await rest(3000);
+      // A link opened before the records are read only links the habit, so it may take a second try.
+      for (let i = 0; i < 4 && !db.focusSessions.length; i++) {
+        await page.goto(new URL('/focus?autostart=1&habitId=' + habit.id, page.url()).href);
+        await rest(3000);
+      }
       assert.deepEqual(sets(), [[habit.id, 900, 'running']]);
       await pass(page, 15);
       assert.deepEqual(sets(), [done]);
