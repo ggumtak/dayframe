@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pressable, FlatList, View } from 'react-native';
+import { BackHandler, Pressable, FlatList, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
@@ -118,6 +118,13 @@ function Workout({ owner }: { owner: string }) {
     if (hero && !all) return hero.day?.items ?? [];
     return plans;
   }, [past, logs, view.logs, plans, hero, all]);
+  // 루틴 순서 fills the screen and saves each move, so Back closes it like 완료. A workout open over it takes Back itself.
+  const ordering = focused && sort && !active && !edit;
+  useEffect(() => {
+    if (!ordering) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { sorting(false); return true; });
+    return () => back.remove();
+  }, [ordering]);
   const change = useCallback((fn: (before: WorkoutBook) => WorkoutBook) => {
     return accessWorkouts(owner, fn).then(() => {});
   }, [owner]);
