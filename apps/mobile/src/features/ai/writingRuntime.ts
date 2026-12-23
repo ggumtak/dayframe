@@ -3,7 +3,7 @@ import type { BucketWish } from '@/features/bucket/list';
 import { type BucketState, currentList, editList } from '@/features/bucket/state';
 import { getMistakeStore, restoreMistakeChange, saveMistakeTask, saveWeeklyCommitment } from '@/features/diary/store';
 import { savePractice } from '@/features/growth/journal';
-import { addDays, type Item, practicesKey, weeksKey } from '@/features/growth/model';
+import { addDays, type Item, keyOf, practicesKey, weeksKey } from '@/features/growth/model';
 import { type Book, Changed, current, update } from '@/features/growth/state';
 import { resolutionSelection, setResolution } from '@/features/insights/store';
 import { checksOf, toggle } from '@/features/skin/state';
@@ -27,6 +27,15 @@ function wishAt(rows: readonly BucketWish[], wish: BucketWish) {
 function weekIsFree(book: Book, week: string) {
   for (let shift = -6; shift <= 6; shift++) if (current(book.get(weeksKey + '/' + addDays(week, shift))).items.length) return false;
   return true;
+}
+
+/** A habit or task feeds one 연습 at a time. Another one may have taken it since the card was made. */
+function linkIsFree(book: Book, before: Item | undefined, after: Item) {
+  if (after.kind === 'entry' || !after.link || (after.kind === 'practice' && after.state)) return true;
+  const { link } = after, own = after.kind === 'practice' ? after.id : after.practiceId;
+  const kept = before?.kind === after.kind && before.link?.kind === link.kind && before.link.id === link.id && !(before.kind === 'practice' && before.state);
+  return kept || !current(book.get(practicesKey)).items.some(item => item.kind === 'practice' && item.id !== own && !item.state
+    && item.link?.kind === link.kind && item.link.id === link.id);
 }
 
 /**
@@ -93,6 +102,7 @@ export async function applyWriting(owner: string, op: WritingOperation, today: s
       const { before, after } = op;
       let pinned: Item | undefined;
       await accessGrowth(owner, book => {
+        if (!linkIsFree(book, before, after)) throw new Changed();
         if (after.kind === 'practice') {
           pinned = after.pinned ? current(book.get(practicesKey)).items.find(item => item.kind === 'practice' && item.pinned && item.id !== after.id) : undefined;
           return savePractice(book, before?.kind === 'practice' ? before : undefined, after);
@@ -102,6 +112,7 @@ export async function applyWriting(owner: string, op: WritingOperation, today: s
       });
       return mine(() => accessGrowth(owner, book => {
         const back = (item: Item): Item => ({ ...item, updatedAt: Math.max(Date.now(), after.updatedAt + 1) });
+        if (before && !linkIsFree(book, after, before)) throw new Changed();
         const next = update(book, after, before && back(before));
         const other = pinned && current(next.get(practicesKey)).items.find(item => item.id === pinned!.id);
         return pinned && other?.kind === 'practice' && !other.pinned ? update(next, other, back({ ...other, pinned: true })) : next;
@@ -109,7 +120,12 @@ export async function applyWriting(owner: string, op: WritingOperation, today: s
     }
     case 'delete_practice_log':
     case 'delete_practice_pledge':
-      await accessGrowth(owner, book => update(book, op.before, undefined));
+      await accessGrowth(owner, book => {
+        // Deleting takes every version along, so only the ones the card spoke of may be there.
+        const other = current(book.get(keyOf(op.before))).copies?.filter(item => item.id === op.before.id) ?? [];
+        if (!same(other, [...op.other])) throw new Changed();
+        return update(book, op.before, undefined);
+      });
       return 'permanent';
     case 'check_skin': {
       if (op.date !== today) return null;

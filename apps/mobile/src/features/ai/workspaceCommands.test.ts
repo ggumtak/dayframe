@@ -90,8 +90,37 @@ test('record proposals show all proposed writing before applying it', () => {
     make('update_insight', 'i', { insight_text: text }),
     make('add_mistake', '', { mistake_text: text }),
     make('update_mistake', 'm', { mistake_text: text, fix_plan: plan }),
-  ]);
+  ], { ...workspace, shareWriting: true });
   assert.deepEqual(actions.map(a => a.operation?.detail), [text, text, text + ' · 개선 계획 ' + plan]);
+});
+
+test('text the assistant did not see whole is never replaced, and the reply says why', () => {
+  const long = '가'.repeat(700) + ' 끝 문장', week = '2026-12-12';
+  const shared: Workspace = { ...workspace, shareWriting: true, newId: () => 'new', commitments: { [week]: long },
+    mistakes: Array.from({ length: 8 }, (_, i) => ({ ...workspace.mistakes[0], id: 'm' + i, rawText: long + i, fixPlan: long })) };
+  const state = JSON.parse(workspacePrompt(shared).split('<screen_state>\n')[1].split('\n</screen_state>')[0]);
+  // What may be written back is sent whole.
+  assert.equal(state.weekCommitments[week], long);
+  assert.deepEqual([state.mistakes[6].text, state.mistakes[6].plan, state.mistakes[7].text], [long + 6, long, undefined]);
+  assert.equal(JSON.parse(workspacePrompt({ ...shared, diaries: [{ ...diary, content: '가'.repeat(1601) }] })
+    .split('<screen_state>\n')[1].split('\n</screen_state>')[0]).diaries[0].text, '가'.repeat(1600) + '…(cut)');
+  const commit = make('set_week_commitment', '', { commitment: long + ' 물도 마시기' });
+  assert.equal(parse([commit], shared).actions.length, 1);
+  const hidden = { ...shared, shareWriting: false };
+  const old = { ...shared, commitments: { [week]: '지금', '2026-12-19': 'b', '2026-12-26': 'c', '2027-01-02': 'd' } };
+  const insights = [{ ...workspace.insights[0], text: long }];
+  for (const [raw, w, why] of [
+    [commit, hidden, /다음 주 한 가지 다짐/], [make('set_week_commitment', '', { commitment: 'clear' }), hidden, /다음 주 한 가지 다짐/], [commit, old, /다음 주 한 가지 다짐/],
+    [make('update_mistake', 'm0', { mistake_text: '새 글' }), hidden, /실수노트/], [make('update_mistake', 'm0', { fix_plan: '새 계획' }), hidden, /실수노트/],
+    [make('update_mistake', 'm7', { mistake_text: '새 글' }), shared, /실수노트/], [make('update_insight', 'i', { insight_text: '새 글' }), { ...shared, insights }, /깨달음/],
+  ] as const) {
+    const result = parse([raw], w);
+    assert.deepEqual(result.actions, [], raw.kind);
+    assert.match(result.reply!, why);
+  }
+  // Nothing is replaced here.
+  assert.equal(parse([commit], { ...hidden, commitments: {} }).actions.length, 1);
+  assert.equal(parse([make('update_mistake', 'm0', { reviewed: 'true' }), make('update_insight', 'i', { pinned: 'true' })], { ...hidden, insights }).actions.length, 2);
 });
 
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {

@@ -16,8 +16,9 @@ import { planningKeys, validCutoff } from '../planning/assistant.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { isViewSetting, parsePresets, parseViewSetting, VIEW_SETTING_KEYS, windowOf, windowText } from './moreSettings.ts';
-import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
+import { parseWorkspaceOperation, unseenText, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
+import { unseenCopy } from './writingCopy.ts';
 import { WRITING_PARAMS } from './writingCommands.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
@@ -1346,9 +1347,10 @@ function parseMultilineText(value: unknown): string | null {
 }
 
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
-const TOO_LONG = {
+const LEFT_OUT = {
+  ...unseenCopy,
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
-  insight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
+  longInsight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
 };
 
 function parseDiaryMode(value: unknown): CommandDiaryMode | null {
@@ -1656,7 +1658,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
   const actions: CommandAction[] = [];
   let allAutoAddActionsValid = true;
-  const tooLong = new Set<keyof typeof TOO_LONG>();
+  const leftOut = new Set<keyof typeof LEFT_OUT>();
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
@@ -1697,6 +1699,11 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });
     } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size + (kind === 'add_template' ? repeated.length : 0) && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
+      const unseen = unseenText(kind, input.targetId, input.scalars, context.workspace, todayIso);
+      if (unseen) {
+        leftOut.add(unseen);
+        continue;
+      }
       const operation = parseWorkspaceOperation(kind, input.targetId,
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
       if (!operation) continue;
@@ -2353,7 +2360,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const diaryContent = parseMultilineText(getRaw('diary_content'));
       if (!diaryContent) continue;
       if (diaryContent.length > MAX_DIARY_CHARS) {
-        tooLong.add('diary');
+        leftOut.add('diary');
         continue;
       }
       const rawDiaryDate = hasNonEmptyValue(getRaw('diary_date')) ? getRaw('diary_date') : getRaw('date');
@@ -2372,7 +2379,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const insightText = parseMultilineText(getRaw('insight_text'));
       if (!insightText) continue;
       if (insightText.length > MAX_INSIGHT_CHARS) {
-        tooLong.add('insight');
+        leftOut.add('longInsight');
         continue;
       }
       const rawKind = getRaw('insight_kind');
@@ -2385,7 +2392,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = [prose(raw.reply), ...[...tooLong].map(kind => TOO_LONG[kind])].filter(Boolean).join('\n') || null;
+  const reply = [prose(raw.reply), ...[...leftOut].map(kind => LEFT_OUT[kind])].filter(Boolean).join('\n') || null;
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 

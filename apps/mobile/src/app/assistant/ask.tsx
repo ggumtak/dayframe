@@ -160,6 +160,7 @@ import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
 import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
+import { undoFailed } from '@/features/ai/writingCopy';
 import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -3830,7 +3831,7 @@ export default function AskAssistant() {
           actionLabel: '실행 취소',
           onAction: async () => {
             if (!await undoBatch(undoSteps)) {
-              showToast(stepCopy.stale, { tone: 'error' });
+              showToast(undoFailed, { tone: 'error' });
               return;
             }
             appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });

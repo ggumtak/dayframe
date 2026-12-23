@@ -312,6 +312,7 @@ export function setWeeklyCommitment(
     reviews: {
       ...state.reviews,
       [key]: {
+        ...existing,
         weekSaturday: key,
         weeklyInsight: existing?.weeklyInsight ?? null,
         weeklyCommitment: bounded,

@@ -58,7 +58,7 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
       practices: current(book.get(practicesKey)).items.filter((item): item is Practice => item.kind === 'practice'),
       sessions: pages[0].items.filter((item): item is Entry => item.kind === 'entry'),
       week, pledge: pages[1].items.find((item): item is Commitment => item.kind === 'week'),
-      versions: id => pages.flatMap(page => page.copies ?? []).filter(item => item.id === id).length,
+      versions: id => pages.flatMap(page => page.copies ?? []).filter(item => item.id === id),
       // Only to name the wish a practice belongs to. Not part of what is shared.
       wishes: await accessBucket(owner).then(state => currentList(state).wishes, () => undefined),
     };

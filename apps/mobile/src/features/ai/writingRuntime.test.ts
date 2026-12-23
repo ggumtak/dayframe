@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-import type { Commitment, Practice } from '../growth/model.ts';
+import type { Commitment, Entry, Practice } from '../growth/model.ts';
 
 // Invented text only. The stores are the real ones over a small in-memory disk.
 const storage = `
@@ -41,6 +41,7 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   const { currentList } = await import('../bucket/state.ts');
   const { current } = await import('../growth/state.ts');
   const { checksOf } = await import('../skin/state.ts');
+  const { undoBatch } = await import('../habitSteps/assistant.ts');
   const { createMistake, getMistakeStore } = await import('../diary/store.ts');
   const { addInsight, resolutionSelection } = await import('../insights/store.ts');
   const today = '2026-12-23';
@@ -82,8 +83,27 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   await apply({ kind: 'set_practice_pledge', after: pledge });
   // Another first day of the week, the same days.
   await assert.rejects(() => applyWriting('A', { kind: 'set_practice_pledge', after: { ...pledge, id: pledge.id.replace('1', '2'), week: '2026-12-20' } }, today));
-  assert.equal(await applyWriting('A', { kind: 'delete_practice_pledge', before: pledge }, today), 'permanent');
+  assert.equal(await applyWriting('A', { kind: 'delete_practice_pledge', before: pledge, other: [] }, today), 'permanent');
   assert.equal(items('dayframe-practice-weeks-v1/2026-12-21').length, 0);
+
+  // A version from another phone came after the card: it is not erased unseen.
+  const log: Entry = { id: '00000000-0000-4000-8000-000000000003', kind: 'entry', day: today, practiceId: 'p', did: '코드 연습', createdAt: 1, updatedAt: 5 };
+  const late: Entry = { ...log, did: '다른 폰에서 길게 쓴 글', updatedAt: 4 }, days = 'dayframe-practice-days-v1/' + today;
+  books.growth = new Map(books.growth).set(days, { revision: 2, base: { version: 1, items: [log], deletedIds: [], copies: [late] } });
+  await assert.rejects(() => applyWriting('A', { kind: 'delete_practice_log', before: log, other: [] }, today));
+  assert.deepEqual(current(books.growth.get(days)).copies, [late]);
+  assert.equal(await applyWriting('A', { kind: 'delete_practice_log', before: log, other: [late] }, today), 'permanent');
+
+  // A habit feeds one 연습. The second cannot take it, whether new or by an edit, and 실행 취소 cannot take it back either.
+  const link = { kind: 'habit' as const, id: 'h1', since: 1 }, linked = { ...p, id: 'l', pinned: undefined, name: '피아노', link };
+  undo = await apply({ kind: 'add_practice', after: linked });
+  await assert.rejects(() => applyWriting('A', { kind: 'add_practice', after: { ...linked, id: 'm', name: '그림' } }, today));
+  const live = items(practices).find(item => item.id === 'p') as Practice;
+  await assert.rejects(() => applyWriting('A', { kind: 'update_practice', before: live, after: { ...live, link, updatedAt: live.updatedAt + 1 } }, today));
+  const freed = { ...linked, link: undefined, updatedAt: 2 }, held = items(practices).find(item => item.id === 'l') as Practice;
+  const back = await apply({ kind: 'update_practice', before: held, after: freed });
+  await apply({ kind: 'update_practice', before: live, after: { ...live, link, updatedAt: live.updatedAt + 1 } });
+  await assert.rejects(async () => back());
 
   undo = await apply({ kind: 'check_skin', date: today, step: '0:am', checked: true });
   await apply({ kind: 'check_skin', date: today, step: '0:am', checked: true });
@@ -101,6 +121,13 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   await apply({ kind: 'link_mistake_task', id, task: 't1' });
   assert.equal(await applyWriting('A', { kind: 'link_mistake_task', id, before: 't9', task: 't2' }, today), null);
   assert.equal(getMistakeStore().entries[0].taskId, 't1');
+
+  // Another change came in between: 실행 취소 did nothing and says so.
+  undo = await apply({ kind: 'set_week_commitment', week: '2026-12-26', before: '', text: '새 다짐' });
+  createMistake(today, '방금 적은 실수');
+  assert.equal(await undoBatch([undo]), false);
+  assert.equal(getMistakeStore().reviews['2026-12-26'].weeklyCommitment, '새 다짐');
+  assert.equal(getMistakeStore().entries.length, 2);
 
   const resolve = addInsight('resolve', '일찍 자기')!;
   undo = await apply({ kind: 'choose_resolution', id: resolve.id, expected: null });

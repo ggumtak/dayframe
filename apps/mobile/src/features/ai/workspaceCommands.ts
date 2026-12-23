@@ -23,10 +23,11 @@ import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
 import { programAi } from '../workout/program/copy.ts';
 import { previewProgram, type ProgramEdit, type ProgramTargets } from './programWriting.ts';
 
-import { writingLabels } from './writingCopy.ts';
-import { isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
+import { type unseenCopy, writingLabels } from './writingCopy.ts';
+import { cutText, isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
 
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
 import type { ChecklistTemplate } from '../../../../../packages/shared/templates.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
@@ -121,6 +122,29 @@ type Operation =
 export type WorkspaceOperation = Operation & { title: string; detail: string };
 const modeNames = { timer: '타이머', stopwatch: '스톱워치', pomodoro: '뽀모도로' };
 const snippet = (s: string) => s.replace(/\s+/g, ' ').slice(0, 60);
+
+// What a request holds of the owner's own words. The prompt and the check below have to agree.
+const SHARED_MISTAKES = 7;
+export const INSIGHTS_IN_PROMPT = { count: 10, chars: 160 };
+const sharedCommitments = (w: Workspace) => w.shareWriting && w.commitments ? Object.fromEntries(Object.entries(w.commitments).sort().slice(-3)) : undefined;
+
+/** The kind of text a change would replace although the assistant was not shown all of it. Null when there is none. */
+export function unseenText(kind: string, id: unknown, fields: ReadonlyMap<string, unknown>, w: Workspace, today: string): keyof typeof unseenCopy | null {
+  if (kind === 'set_week_commitment') {
+    const day = parseRecordDate(String(fields.get('date') ?? today).trim()), week = day && reviewSaturdayKey(day);
+    return week && w.commitments?.[week] && !sharedCommitments(w)?.[week] ? 'commitment' : null;
+  }
+  if (kind === 'update_mistake') {
+    const index = w.mistakes.findIndex(row => row.id === id), row = w.mistakes[index];
+    const replaced = row && ((fields.has('mistake_text') && row.rawText) || (fields.has('fix_plan') && row.fixPlan));
+    return replaced && !(w.shareWriting && index < SHARED_MISTAKES) ? 'mistake' : null;
+  }
+  if (kind === 'update_insight' && fields.has('insight_text')) {
+    const index = w.insights.findIndex(row => row.id === id);
+    return index >= 0 && (index >= INSIGHTS_IN_PROMPT.count || w.insights[index].text.length > INSIGHTS_IN_PROMPT.chars) ? 'insight' : null;
+  }
+  return null;
+}
 const labels = (tabs: MovableTab[]) => [TAB_LABELS.index, ...tabs.map(t => TAB_LABELS[t])].join(' → ');
 
 /** IDs, routes, and the exact objects being edited come from the app, never from a generated URL or patch. */
@@ -406,7 +430,7 @@ export function workspacePrompt(w: Workspace): string {
     origin: ['rewrite', 'bucket', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     templates: w.templates?.slice(0, 40).map(({ id, title, items, tags, builtin }) => ({ id, title, tags, builtin,
-      items: items.slice(0, 20).map(item => item.slice(0, 80)), itemCount: items.length })),
+      items: items.slice(0, 20).map(item => cutText(item, 80)), itemCount: items.length })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
     taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count,
@@ -416,11 +440,12 @@ export function workspacePrompt(w: Workspace): string {
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
-    weekCommitments: w.shareWriting && w.commitments ? Object.fromEntries(Object.entries(w.commitments).sort().slice(-3).map(([week, text]) => [week, text.slice(0, 500)])) : undefined,
+    weekCommitments: sharedCommitments(w),
     // An attached 관찰일기 already holds these days.
-    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
+    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: cutText(content, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
-      ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),
+      // Whole: update_mistake writes them back.
+      ...(w.shareWriting && index < SHARED_MISTAKES ? { text: rawText, plan: fixPlan } : {}) })),
   };
   return ['<screen_guide>', guidePrompt(w.guide), '</screen_guide>', '<screen_state>',
     JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'), '</screen_state>'].join('\n');

@@ -361,3 +361,61 @@ function skin(section: (id: string) => object) {
   return { version: 1, copies: [], document: { title: "피부", routines: [{ id: "m", ...section("am") }, { id: "e", ...section("pm") }],
     week: Array.from({ length: 7 }, () => ["m", "e"]) } };
 }
+
+test("a repeat is only a fresh entry with the same words, so a real second one is saved", async () => {
+  const b = await parityBackend();
+  put(b, practices, { version: 1, items: [{ id: uuid(1), kind: "practice", name: "기타", createdAt: 1, updatedAt: 1 }], deletedIds: [] });
+  const add = (content: string) => edit(b, "thought", { date: past, content });
+  for (const text of ["약 먹음", "점심 먹음", "약 먹음"]) assert.equal((await add(text)).changed, true);
+  const repeat = await add("약 먹음");
+  assert.equal(repeat.changed, false);
+  assert.match(repeat.note, /10 minutes/);
+  assert.equal(got(b, thoughtKey).content, "약 먹음\n\n점심 먹음\n\n약 먹음");
+  const hourAgo = Date.now() - 3_600_000, old = new Date(hourAgo).toISOString();
+  put(b, thoughtKey, { ...got(b, thoughtKey), updatedAt: old }, 20);
+  assert.equal((await add("약 먹음")).changed, true);
+
+  const session = () => edit(b, "practice_day", { date: past, practice_id: uuid(1), minutes: 20 });
+  assert.equal((await session()).changed, true);
+  assert.equal((await session()).changed, false);
+  const key = personalKey("practice_day", past), page = got(b, key);
+  put(b, key, { ...page, items: page.items.map((item: object) => ({ ...item, createdAt: hourAgo, updatedAt: hourAgo })) }, 20);
+  assert.equal((await session()).changed, true);
+  assert.equal(got(b, key).items.length, 2);
+
+  const slip = () => edit(b, "mistakes", { date: past, content: "늦잠" });
+  assert.equal((await slip()).changed, true);
+  assert.equal((await slip()).changed, false);
+  put(b, mistakes, { ...got(b, mistakes), entries: got(b, mistakes).entries.map((item: object) => ({ ...item, createdAt: old })) }, 20);
+  assert.equal((await slip()).changed, true);
+});
+
+test("an existing entry never swallows what else a request asked for", async () => {
+  const b = await parityBackend();
+  const ask = { name: "기타", goal: "한 곡 끝까지", unit: "곡", target_date: "2027-05-01", pinned: true };
+  assert.equal((await edit(b, "practices", ask)).changed, true);
+  assert.equal((await edit(b, "practices", ask)).changed, false);
+  assert.equal((await edit(b, "practices", { name: "기타" })).changed, false);
+  for (const more of [{ goal: "두 곡" }, { unit: "번" }, { target_date: "2027-06-01" }, { pinned: false }]) {
+    assert.match(await refuse(b, "practices", { name: "기타", ...more }), /differs.*Change it by id/);
+  }
+  await edit(b, "insights", { content: "먼저 시작하기", insight_kind: "resolve" });
+  assert.match(await refuse(b, "insights", { content: "먼저 시작하기", insight_kind: "resolve", pinned: true }), /differs/);
+  const { id } = await edit(b, "bucket", { name: "바다 보기" });
+  await edit(b, "bucket", { id, revision: 1, done: true });
+  assert.match(await refuse(b, "bucket", { name: "바다 보기" }), /differs/);
+});
+
+test("mistakes: a delete preview tells split parts apart, and a week keeps its hidden or unknown fields", async () => {
+  const b = await parityBackend(), whole = "늦잠을 자고 우산도 두고 옴";
+  put(b, mistakes, { entries: [mistake("a", past, whole, { aiRawPart: "늦잠을 자고", aiSummary: "늦잠" }), mistake("b", past, whole, { aiRawPart: "우산도 두고 옴", aiSummary: "우산" })],
+    reviews: { "2026-03-07": { weekSaturday: "2026-03-07", weeklyInsight: "일찍 자자", organizedAt: at, other: 2 } } });
+  const preview = await b.ok("delete_task", { area: "mistakes", id: "b", preview_only: true });
+  assert.deepEqual([preview.item.part, preview.item.summary], ["우산도 두고 옴", "우산"]);
+  await edit(b, "mistakes", { date: "2026-03-05", revision: 1, weekly_commitment: "11시 취침" });
+  assert.deepEqual([got(b, mistakes).reviews["2026-03-07"].other, got(b, mistakes).reviews["2026-03-07"].weeklyInsight], [2, "일찍 자자"]);
+  const odd = { entries: [], reviews: { "2026-03-05": { weekSaturday: "2026-03-05", weeklyInsight: "일찍 자자" } } };
+  put(b, mistakes, odd, 9);
+  await refuse(b, "mistakes", { date: "2026-03-05", revision: 9, weekly_commitment: "11시 취침" });
+  assert.deepEqual(got(b, mistakes), odd);
+});

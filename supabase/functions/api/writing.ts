@@ -76,6 +76,7 @@ export const writingProperties = {
 };
 export const writingHelp = "The owner's writing needs the personal permission, an explicit request and the owner's own words. Text is saved whole or refused with its limit. "
   + "Anything with an id also takes revision from get_personal_record; a new entry takes no id and no revision. "
+  + "After a lost reply send the same call again: within 10 minutes the same diary text at the end of the day, mistake or session is not added twice, later it is a new entry. "
   + "thought (관찰일기): date (today or earlier) and content (up to " + MAX_DIARY_CHARS + "); action append (default) adds below what is there, replace needs revision and keeps the earlier text under 다른 기록. "
   + "insights: content and insight_kind, optional pinned; with id any of them. id with active alone sets or clears 하루의 다짐. "
   + "mistakes (실수노트): content, optional date; with id any of content, fix_plan, reviewed, task_id. date, revision and weekly_commitment set the week's 다짐. "
@@ -90,6 +91,14 @@ export const writingDeleteHelp = "Writing (personal permission) is erased for go
 const stale = "Changed on another device since you read it. Read get_personal_record again before editing.";
 const unreadable = "This record cannot be read, so nothing was changed. It has to be looked at in the app.";
 const again = "Already saved with these words. Nothing was added again.";
+const repeated = "The same entry was saved less than 10 minutes ago, so this was taken for a repeat and nothing was added. "
+  + "If it is a second one, say so in its words or send it again later.";
+/** Only a fresh entry can be the one a lost reply was about. An older one with the same words is another entry. */
+const justNow = (at: number) => Math.abs(Date.now() - at) < 10 * 60_000;
+/** Never answers "already saved" for a request that asks for more than what is there. */
+function sameOr(same: boolean, what: string, id: string) {
+  if (!same) throw new RecordError("That " + what + " exists already but differs from this request (id " + id + "). Nothing was saved. Change it by id.");
+}
 
 function only(args: Args, ...allowed: string[]) {
   const extra = Object.keys(args).find(key => key !== "area" && !allowed.includes(key));
@@ -170,7 +179,7 @@ async function saveAt(db: Supabase, read: Read, key: string, revision: unknown, 
   return { revision: now + 1, changed: true };
 }
 /** A new entry on the newest record. `add` returns its input when the entry is already there. */
-async function saveNew(db: Supabase, read: Read, key: string, add: (payload: unknown) => unknown) {
+async function saveNew(db: Supabase, read: Read, key: string, add: (payload: unknown) => unknown, note = again) {
   let changed = false;
   await editRecord(db, read, key, payload => {
     const next = add(payload);
@@ -178,7 +187,7 @@ async function saveNew(db: Supabase, read: Read, key: string, add: (payload: unk
     changed = true;
     return stored(next);
   });
-  return changed ? { changed } : { changed, note: again };
+  return changed ? { changed } : { changed, note };
 }
 
 type Day = Args & { content: string; otherTexts?: unknown[] };
@@ -204,9 +213,9 @@ async function editThought(db: Supabase, read: Read, args: Args, today: string) 
     if ("revision" in args) throw new RecordError("append takes no revision.");
     const saved = await saveNew(db, read, key, payload => {
       const day = diaryDay(payload), old = day?.content ?? "";
-      // The same words as a block of their own are a repeat after a lost reply.
-      return ("\n\n" + old.trim() + "\n\n").includes("\n\n" + text + "\n\n") ? payload : written(day, joinDiaryText(old, text));
-    });
+      // The same words as the last block of a day saved just now are a repeat after a lost reply.
+      return day && justNow(Date.parse(String(day.updatedAt))) && ("\n\n" + old.trim()).endsWith("\n\n" + text) ? payload : written(day, joinDiaryText(old, text));
+    }, repeated);
     return { area: "thought", date, ...saved };
   }
   let kept = false;
@@ -263,6 +272,7 @@ async function editInsight(db: Supabase, read: Read, args: Args) {
   const saved = await saveNew(db, read, key, payload => {
     const rows = insightRows(payload), same = rows.find(row => row.kind === kind && row.text === text);
     id = (same ?? item).id;
+    if (same) sameOr(!("pinned" in patch) || !!same.pinned === patch.pinned, "entry", id);
     return same ? payload : [...rows, item];
   });
   return { area, id, ...saved };
@@ -292,6 +302,8 @@ async function editMistake(db: Supabase, read: Read, args: Args, today: string, 
     const text = clear.size ? "" : wholeText(args.weekly_commitment, "weekly_commitment", MAX_COMMITMENT_CHARS);
     const saved = await saveAt(db, read, key, args.revision, payload => {
       const state = mistakeState(payload);
+      // The app keys every week by its Saturday. A row beside that one would be hidden by it.
+      if (Object.keys(state.reviews).some(at => at !== week && parseRecordDate(at) && reviewSaturdayKey(parseRecordDate(at)!) === week)) throw new RecordError(unreadable);
       return (state.reviews[week]?.weeklyCommitment ?? "") === text ? payload : setWeeklyCommitment(state, week, text, now);
     });
     return { area, week_saturday: week, ...saved };
@@ -322,10 +334,10 @@ async function editMistake(db: Supabase, read: Read, args: Args, today: string, 
   const newId = crypto.randomUUID();
   let id: string = newId;
   const saved = await saveNew(db, read, key, payload => {
-    const state = mistakeState(payload), same = state.entries.find(entry => entry.date === date && entry.rawText === rawText);
+    const state = mistakeState(payload), same = state.entries.find(entry => entry.date === date && entry.rawText === rawText && justNow(Date.parse(entry.createdAt)));
     id = same?.id ?? newId;
     return same ? payload : addMistakeEntry(state, { id: newId, date, rawText, nowIso: now });
-  });
+  }, repeated);
   return { area, id, date, ...saved };
 }
 
@@ -371,6 +383,7 @@ async function editWish(db: Supabase, read: Read, args: Args) {
   const saved = await saveNew(db, read, key, payload => {
     const list = wishList(payload), same = list.wishes.find(row => row.title === title);
     id = (same ?? wish).id;
+    if (same) sameOr(!same.done, "wish", id);
     return same ? payload : { ...list, wishes: [wish, ...list.wishes] };
   });
   return { area, id, ...saved };
@@ -411,7 +424,8 @@ async function linkFrom(args: Args, practices: Practice[], own: string | undefin
   return { kind, id, since: now };
 }
 /** The same link keeps the moment it was made. */
-const keptLink = (link: Link, before: Link | undefined) => before?.kind === link.kind && before.id === link.id ? before : link;
+const sameLink = (a: Link | undefined, b: Link | undefined) => a?.kind === b?.kind && a?.id === b?.id;
+const keptLink = (link: Link, before: Link | undefined) => sameLink(before, link) ? before! : link;
 
 async function editPracticeList(db: Supabase, read: Read, args: Args, access: WritingAccess) {
   const area = "practices", now = Date.now();
@@ -420,7 +434,10 @@ async function editPracticeList(db: Supabase, read: Read, args: Args, access: Wr
   if ("bucket_id" in args && !wishList((await read(db, personalKey("bucket")))?.payload ?? null).wishes.some(wish => wish.id === args.bucket_id)) {
     throw new RecordError("Unknown wish. Read get_personal_record bucket.");
   }
-  const link = "habit_id" in args || "task_id" in args ? await linkFrom(args, await readPractices(db, read), id, access, now) : undefined;
+  const name = "name" in args ? wholeText(args.name, "name", NAME_LIMIT) : undefined;
+  const practices = "habit_id" in args || "task_id" in args ? await readPractices(db, read) : [];
+  // Sent again after a lost reply, a new practice already holds its own link.
+  const link = await linkFrom(args, practices, id ?? practices.find(item => !item.state && item.name === name)?.id, access, now);
   const patch: PracticePatch = {
     ...("goal" in args ? { goal: args.goal as string } : {}), ...("unit" in args ? { unit: args.unit as string } : {}),
     ...("target_date" in args ? { target: args.target_date as string } : {}), ...("bucket_id" in args ? { wishId: args.bucket_id as string } : {}),
@@ -430,7 +447,6 @@ async function editPracticeList(db: Supabase, read: Read, args: Args, access: Wr
     ...(clear.has("target_date") ? { target: undefined } : {}), ...(clear.has("bucket_id") ? { wishId: undefined } : {}),
     ...(clear.has("link") ? { link: undefined } : {}),
   };
-  const name = "name" in args ? wholeText(args.name, "name", NAME_LIMIT) : undefined;
   if (id) {
     needs(args, "name", "goal", "target_date", "unit", "bucket_id", "pinned", "state", "habit_id", "task_id", "clear");
     const saved = await saveAt(db, read, practicesKey, args.revision, payload => {
@@ -444,8 +460,12 @@ async function editPracticeList(db: Supabase, read: Read, args: Args, access: Wr
   const practice = newPractice(crypto.randomUUID(), { ...patch, name }, now);
   let newId = practice.id;
   const saved = await saveNew(db, read, practicesKey, payload => {
-    const page = pageOf(area, undefined, payload), same = page.items.find(item => item.kind === "practice" && !item.state && item.name === name);
+    const page = pageOf(area, undefined, payload), same = page.items.find((item): item is Practice => item.kind === "practice" && !item.state && item.name === name);
     newId = (same ?? practice).id;
+    if (same) {
+      sameOr((Object.keys(patch) as (keyof PracticePatch & keyof Practice)[]).every(field => field === "link" ? sameLink(same.link, practice.link)
+        : field === "pinned" ? !!same.pinned === !!practice.pinned : same[field] === practice[field]), "practice", newId);
+    }
     return same ? payload : pageWith(area, undefined, page, undefined, practice);
   });
   return { area, id: newId, ...saved };
@@ -479,10 +499,10 @@ async function editPracticeDay(db: Supabase, read: Read, args: Args, today: stri
   const entry = newSession(crypto.randomUUID(), date, goingOn(practices, args.practice_id), patch, now);
   let id = entry.id;
   const saved = await saveNew(db, read, key, payload => {
-    const page = pageOf(area, date, payload), same = page.items.find(item => equalData(said(item), said(entry)));
+    const page = pageOf(area, date, payload), same = page.items.find(item => justNow(item.createdAt) && equalData(said(item), said(entry)));
     id = (same ?? entry).id;
     return same ? payload : pageWith(area, date, page, undefined, entry);
-  });
+  }, repeated);
   return { area, date, id, ...saved };
 }
 
@@ -526,7 +546,7 @@ async function editPracticeWeek(db: Supabase, read: Read, args: Args, today: str
   const saved = await saveNew(db, read, personalKey(area, week), payload => {
     const page = pageOf(area, week, payload), held = page.items[0] as Commitment | undefined;
     if (!held) { id = pledge.id; return pageWith(area, week, page, undefined, pledge); }
-    if (held.text !== pledge.text || held.practiceId !== own) {
+    if (held.text !== pledge.text || held.practiceId !== own || (pledge.link && !sameLink(held.link, pledge.link))) {
       throw new RecordError("That week already has its pledge. Read practice_week with date " + week + " and change it by id.");
     }
     id = held.id;
@@ -621,7 +641,7 @@ function removal(area: DeleteArea, id: string, date: string | undefined, payload
       if (!entry) return null;
       const next = deleteMistakeEntry(state, id);
       return { name: entry.rawText, stored: entry, without: next,
-        item: { id, date: entry.date, text: entry.rawText, fix_plan: entry.fixPlan ?? null, linked_task: entry.taskId ?? null },
+        item: { id, date: entry.date, text: entry.rawText, part: entry.aiRawPart ?? null, summary: entry.aiSummary, fix_plan: entry.fixPlan ?? null, linked_task: entry.taskId ?? null },
         warning: "The mistake and its fix plan are erased for good. A linked task stays."
           + (equalData(next.reviews, state.reviews) ? "" : " It is the last one of its week, so that week's summary goes too. The week's 다짐 stays.") };
     }

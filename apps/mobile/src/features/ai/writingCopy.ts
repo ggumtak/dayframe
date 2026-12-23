@@ -9,9 +9,18 @@ export const writingLabels = {
   check_skin: '피부 루틴 체크',
 } as const;
 
+/** Why a change was left out: the words it would replace were not in the request, or only their beginning. */
+export const unseenCopy = {
+  commitment: '에일리가 지금 적힌 내용을 보지 못해서 다음 주 한 가지 다짐을 바꾸자는 제안은 뺐어요. 일기·피드백을 켜고 다시 부탁해 보세요.',
+  mistake: '에일리가 지금 적힌 내용을 보지 못해서 실수노트 기록이나 개선 계획을 바꾸자는 제안은 뺐어요. 일기·피드백을 켜고 다시 부탁해 보세요.',
+  insight: '에일리가 깨달음이나 다짐을 끝까지 보지 못해서 바꾸자는 제안은 뺐어요. 일기 탭의 깨달음에서 직접 고쳐 보세요.',
+};
+export const undoFailed = '그사이 내용이 바뀌어서 일부는 실행 취소하지 못했어요.';
+
 export const writingCopy = {
   resolutionOff: '하루의 다짐만 해제해요. 다짐은 그대로 남아요.',
   replaces: (text: string) => `현재 "${text}"`,
+  moved: (name: string) => `${name} 연습에서 이번 주 다짐을 옮겨요.`,
   cleared: (name: string) => name + ' 비움',
   commitment: '다짐', goal: '이루고 싶은 일', target: '목표 날짜', unit: '단위', wish: '버킷리스트', source: '습관·할 일 연결', result: '돌아보기',
   did: '한 일', time: '시간', measured: '측정값', next: '다음에 이어서',

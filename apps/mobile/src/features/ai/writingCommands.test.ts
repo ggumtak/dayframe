@@ -12,7 +12,7 @@ const practice = (id: string, name: string, more: object = {}): Practice => ({ i
 const entry = (id: string, more: object): Entry => ({ id, kind: 'entry', day: today, practiceId: 'p', createdAt: 1, updatedAt: 1, ...more });
 const pledge: Commitment = { id: 'k', kind: 'week', week: '2026-12-21', practiceId: 'p', text: '매일 십 분', createdAt: 1, updatedAt: 1 };
 const wishes = [{ id: 'w1', title: '바다 보기', done: false, alternatives: ['동해 보기'] }, { id: 'w2', title: '기타 배우기', done: false }];
-const growth: WritingTargets = { wishes, week: '2026-12-21', versions: id => id === 'e' ? 2 : 0,
+const growth: WritingTargets = { wishes, week: '2026-12-21', versions: id => id === 'e' ? [entry('e', { did: '하나' }), entry('e', { did: '둘' })] : [],
   practices: [practice('p', '기타', { unit: '곡', link: { kind: 'habit', id: 'h1', since: 1 } }), practice('q', '그림', { state: 'paused' })],
   sessions: [entry('e', { did: '코드 연습', seconds: 600 }), entry('f:x', { seconds: 600, focusId: 'x' }), entry('f:y', { pending: true, focusId: 'y' })] };
 const skin: WritingTargets = { skin: { checks: { version: 1, exercise: false, checked: ['1:pm'] }, document: { title: '피부',
@@ -101,7 +101,9 @@ test('연습 기록: a new entry needs a live practice, a timer keeps its minute
     ['update_practice_log', 'f:x', { duration_minutes: '5' }], ['update_practice_log', 'f:y', { did: '몰래' }],
     ['update_practice_log', 'e', { did: 'clear', duration_minutes: 'clear' }], ['update_practice_log', 'e', { did: '코드 연습' }], ['delete_practice_log', 'f:y', {}],
   ] as const) assert.equal(run(kind, id, fields, growth), null, kind + JSON.stringify(fields));
-  assert.match(run('delete_practice_log', 'e', {}, growth)!.detail, /2개/);
+  const erase = run('delete_practice_log', 'e', {}, growth);
+  assert.ok(erase?.kind === 'delete_practice_log' && erase.other.length === 2);
+  assert.match(erase.detail, /2개/);
 });
 
 test('이번 주 연습 다짐: one per week, and a past week only takes its text and result', () => {
@@ -112,6 +114,13 @@ test('이번 주 연습 다짐: one per week, and a past week only takes its tex
   assert.ok(edit?.kind === 'set_practice_pledge' && edit.before === pledge);
   assert.deepEqual([edit.after.id, edit.after.text, edit.after.result], ['k', '이틀에 한 번', 'some']);
   assert.match(edit.detail, /매일 십 분/);
+  // Another 연습 takes it over only with its own words, and the card names what is lost.
+  const linked: WritingTargets = { ...growth, practices: [...growth.practices!, practice('z', '수영')], pledge: { ...pledge, link: { kind: 'habit', id: 'h1', since: 1 } } };
+  assert.equal(run('set_practice_pledge', 'z', { pledge_result: 'done' }, linked), null);
+  const moved = run('set_practice_pledge', 'z', { pledge_text: '한 바퀴 돌기' }, linked);
+  assert.ok(moved?.kind === 'set_practice_pledge' && moved.after.practiceId === 'z' && !moved.after.link);
+  assert.match(moved.detail, /기타 연습에서.*습관·할 일 연결 비움/);
+  for (const at of [growth, held]) assert.equal(run('set_practice_pledge', 'p', { pledge_text: 'clear' }, at), null);
   const past = { ...held, week: '2026-12-07', pledge: { ...pledge, week: '2026-12-07' } };
   assert.ok(run('set_practice_pledge', 'p', { pledge_result: 'closed' }, past));
   assert.equal(run('set_practice_pledge', 'p', { source: 'habit:h2' }, past), null);

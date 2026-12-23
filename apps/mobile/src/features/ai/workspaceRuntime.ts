@@ -147,7 +147,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
         : setTabHidden(before, op.tab, op.kind === 'hide_tab');
       setTabBarConfig(next);
       return { undo: () => {
-        if (JSON.stringify(getTabBarConfig()) === JSON.stringify(next)) setTabBarConfig(before);
+        if (JSON.stringify(getTabBarConfig()) !== JSON.stringify(next)) return false;
+        setTabBarConfig(before);
       } };
     }
     case 'start_run_focus':
@@ -179,7 +180,10 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       }
       updateInsight(op.entry.id, op.patch);
       const edited = insights.get().find(item => item.id === op.entry.id);
-      return { undo: () => insights.set(list => list.map(item => item === edited ? op.entry : item)) };
+      return { undo: () => {
+        if (!edited || !insights.get().includes(edited)) return false;
+        insights.set(list => list.map(item => item === edited ? op.entry : item));
+      } };
     }
     case 'add_mistake':
     case 'update_mistake':

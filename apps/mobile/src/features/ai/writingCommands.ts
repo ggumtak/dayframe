@@ -1,6 +1,6 @@
 import type { BucketWish } from '../bucket/list.ts';
 import { MAX_COMMITMENT_CHARS, type MistakeEntry } from '../diary/model.ts';
-import { addDays, type Commitment, type Entry, type Link, type Practice, TEXT_LIMIT } from '../growth/model.ts';
+import { addDays, type Commitment, type Entry, type Item, type Link, type Practice, TEXT_LIMIT } from '../growth/model.ts';
 import { activeResolution, type Insight, type ResolutionSelection } from '../insights/model.ts';
 import { mark, plan, type Checks, type Routine } from '../../../../../packages/shared/skincare.ts';
 import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
@@ -27,7 +27,7 @@ export interface WritingTargets {
   week?: string;
   pledge?: Commitment;
   /** Other versions of a session or pledge, by ID. */
-  versions?: (id: string) => number;
+  versions?: (id: string) => readonly Item[];
   skin?: { document: Routine; checks: Checks };
 }
 export interface WritingContext {
@@ -55,8 +55,8 @@ export type WritingOperation =
   | { kind: 'add_practice' | 'update_practice'; before?: Practice; after: Practice }
   | { kind: 'log_practice' | 'update_practice_log'; before?: Entry; after: Entry }
   | { kind: 'set_practice_pledge'; before?: Commitment; after: Commitment }
-  | { kind: 'delete_practice_log'; before: Entry }
-  | { kind: 'delete_practice_pledge'; before: Commitment }
+  | { kind: 'delete_practice_log'; before: Entry; other: readonly Item[] }
+  | { kind: 'delete_practice_pledge'; before: Commitment; other: readonly Item[] }
   | { kind: 'check_skin'; date: string; step?: string; checked: boolean };
 type Kind = WritingOperation['kind'];
 export const isWritingKind = (kind: string): kind is Kind => Object.hasOwn(writingLabels, kind);
@@ -74,7 +74,9 @@ const allowed: Record<Kind, readonly string[]> = {
 };
 const needsTarget = new Set<Kind>(['choose_resolution', 'link_mistake_task', 'update_wish', 'delete_wish', 'update_practice', 'log_practice',
   'update_practice_log', 'delete_practice_log', 'set_practice_pledge', 'delete_practice_pledge']);
-const snippet = (text: string) => text.replace(/\s+/g, ' ').slice(0, 60);
+const snippet = (text: string) => { const line = text.replace(/\s+/g, ' '); return line.length > 60 ? line.slice(0, 60) + '…' : line; };
+/** Text for the prompt. A beginning says that it is one, so it is never taken for the whole. */
+export const cutText = (text: string, limit: number) => text.length > limit ? text.slice(0, limit) + '…(cut)' : text;
 const lines = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
 
 /** Null for anything that names no live item, breaks a limit or changes nothing. Text is never shortened to fit. */
@@ -193,21 +195,24 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       if (result !== undefined && result !== 'done' && result !== 'some' && result !== 'closed' && result !== 'clear') return null;
       if ((past && (!before || before.practiceId !== id || fields.has('source'))) || (result && (!before || week > today))) return null;
       const source: { link?: Link } = set('source', 'link', live(now, id)), text = fields.get('pledge_text');
+      // Another 연습 takes the pledge over only with words of its own.
+      const from = before && before.practiceId !== id ? held?.practices?.find(item => item.id === before.practiceId)?.name ?? '' : undefined;
+      if (text === 'clear' || (from !== undefined && !text)) return null;
       const after = before ? editPledge(before, { practiceId: id, ...(text ? { text } : {}), ...source, ...(result ? { result: result === 'clear' ? undefined : result } : {}) }, now)
         : newPledge(w.newId(), week, id, wholeText(text, 'pledge_text', TEXT_LIMIT), source.link, now);
       if (after === before) return null;
-      return { kind, before, after, title: practice.name + ' ' + week, detail: lines(after.text, before && before.text !== after.text && copy.replaces(snippet(before.text)),
-        fields.has('source') && (sourceName(after.link) ?? copy.cleared(copy.source)), result && (result === 'clear' ? copy.cleared(copy.result) : copy.results[result])) };
+      return { kind, before, after, title: practice.name + ' ' + week, detail: lines(after.text, before && before.text !== after.text && copy.replaces(snippet(before.text)), from && copy.moved(from),
+        fields.has('source') ? sourceName(after.link) ?? copy.cleared(copy.source) : before?.link && !after.link && copy.cleared(copy.source), result && (result === 'clear' ? copy.cleared(copy.result) : copy.results[result])) };
     }
     case 'delete_practice_log': {
-      const before = held?.sessions?.find(item => item.id === id), other = held?.versions?.(id) ?? 0;
+      const before = held?.sessions?.find(item => item.id === id), other = held?.versions?.(id) ?? [];
       if (!before || before.pending || !w.shown(before)) return null;
-      return { kind, before, title: lines(before.day, before.did && snippet(before.did)), detail: lines(copy.deleteLog, other > 0 && copy.otherVersions(other)) };
+      return { kind, before, other, title: lines(before.day, before.did && snippet(before.did)), detail: lines(copy.deleteLog, !!other.length && copy.otherVersions(other.length)) };
     }
     case 'delete_practice_pledge': {
-      const before = held?.pledge, other = held?.versions?.(id) ?? 0;
+      const before = held?.pledge, other = held?.versions?.(id) ?? [];
       if (before?.id !== id || !w.shown(before)) return null;
-      return { kind, before, title: snippet(before.text), detail: lines(copy.deletePledge, other > 0 && copy.otherVersions(other)) };
+      return { kind, before, other, title: snippet(before.text), detail: lines(copy.deletePledge, !!other.length && copy.otherVersions(other.length)) };
     }
     case 'check_skin': {
       if (!held?.skin || link?.date !== today) return null;
@@ -226,10 +231,10 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
 }
 
 export const writingPrompt = '- 하루의 다짐: choose_resolution target_id = an existing commitment ID from insights, no params. clear_resolution: no target or params, only while an entry is marked active_resolution. The entry stays.\n'
-  + '- set_week_commitment (실수노트 다음 주 한 가지 다짐): commitment = the full text in the owner\'s words (1–2000), or "clear"; optional date in that week. It replaces the text now there, so only on explicit request. link_mistake_task: target_id from mistakes, linked_task = an open task ID or "clear".\n'
+  + '- set_week_commitment (실수노트 다음 주 한 가지 다짐): commitment = the full text in the owner\'s words (1–2000), or "clear"; optional date in that week. It replaces the text now there (weekCommitments), so only on explicit request, and never when that week has one you cannot see. link_mistake_task: target_id from mistakes, linked_task = an open task ID or "clear".\n'
   + '- 버킷리스트: add_wish: title only. The rest needs an attached 버킷리스트: update_wish target_id with title and/or wish_done (true/false), reorder_wishes ordered_ids = 2 or more IDs that come first, delete_wish target_id only.\n'
   + '- 성장: add_practice: title, optional goal, target_date, unit, pinned, source. The rest needs an attached 성장. update_practice: target_id and only what changes, also wish (exact 버킷리스트 title) and practice_state active, paused or archived (보관, the only way to remove a practice). "clear" empties goal, target_date, unit, wish or source. source = "habit:<habit ID>" or "task:<task ID>". '
   + 'log_practice: target_id = practice ID, did, duration_minutes, or measured (a number) with unit, optional next and date (today or earlier). update_practice_log: target_id = an entry of the attached day. '
-  + 'set_practice_pledge (이번 주 한 가지): target_id = practice ID, pledge_text, optional source, for the attached week only; it edits the one already there, where pledge_result done, some, closed or clear is possible too. delete_practice_log and delete_practice_pledge: the entry\'s own ID.\n'
+  + 'set_practice_pledge (이번 주 한 가지): target_id = practice ID, pledge_text, optional source, for the attached week only; it edits the one already there (for another practice only with a new pledge_text), where pledge_result done, some, closed or clear is possible too. delete_practice_log and delete_practice_pledge: the entry\'s own ID.\n'
   + '- 피부: with an attached 피부 of today only. check_skin: target_id = a step ID of today\'s routine, half morning or evening, checked true or false. Or exercise true or false alone, without a target. The routine text cannot be changed here.\n'
   + '- For all of these keep the owner\'s own wording, never invent a record, and ask for 자료 → 버킷리스트, 성장 or 피부 when it is missing.\n';

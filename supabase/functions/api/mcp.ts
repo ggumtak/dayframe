@@ -1451,7 +1451,8 @@ export async function handleMcp(request: Request, config: SupabaseConfig, token:
   let body: unknown;
   try {
     const raw = await request.text();
-    if (raw.length > 262_144) throw new Error("too large");
+    // A whole diary day of 50,000 characters, each sent as \uXXXX, still fits.
+    if (raw.length > 400_000) throw new Error("too large");
     body = JSON.parse(raw);
   } catch {
     return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
