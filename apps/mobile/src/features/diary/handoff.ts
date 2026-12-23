@@ -57,7 +57,7 @@ export function unreadableIn(dates: readonly string[], { from = '', to = '9999-1
 
 export const unreadableText = (count: number, handed = false) =>
   handed
-    ? `${count}일 치 기록은 읽지 못해 복사하거나 저장한 글에는 들어가지 않았어요.`
+    ? `${count}일 치 관찰일기는 읽지 못해서 내용에 들어가지 않았어요.`
     : `${count}일 치 관찰일기는 읽지 못해서 복사하거나 저장할 내용에 들어가지 않아요.`;
 
 export function emptyMessage(map: DiaryMap, period: Period, start: string): string {
