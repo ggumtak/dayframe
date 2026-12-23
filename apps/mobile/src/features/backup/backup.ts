@@ -27,7 +27,7 @@ import { exportWorkouts, importWorkout, isWorkoutKey } from '@/features/workout/
 import { exportPrograms, isProgramBackupKey, restoreProgramBackup } from '@/features/workout/program/backup';
 import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/state';
 import { recordDisk } from '@/features/sync/disk';
-import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
+import { diaryKey, mistakeMemoKey, recordKeys, rewriteKey, weeklyMemoKey } from '@/features/sync/records';
 import {
   accessNotes, notesProtection, accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   ownerKeys, recordStorage, restoreRecord, saveRecordEdits,
@@ -38,6 +38,7 @@ import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
 
+import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback';
 import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
 import { clearPendingRestore, mergeSnapshots, offlineSnapshot, pendingRestore, stageOffline } from './offline';
@@ -101,6 +102,22 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
     ...meditation, ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...notes, ...steps };
 }
 
+// The diary is asked by itself (`readyDiary`), day by day.
+const writing = [rewriteKey, 'dayframe-mistake-notes-v1', mistakeMemoKey, weeklyMemoKey, feedbackDomain, 'dayframe-insights-v1'];
+
+/** Whether any other writing on this device is broken or incomplete: such a row is left out of the file. */
+async function writingLost(): Promise<boolean> {
+  for (const key of writing) {
+    try {
+      const raw = await recordStorage.getWhole(key);
+      if (raw !== null) JSON.parse(raw);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function exportBackup(owner: string) {
   let remote: BackupServerData | null = null;
   let drained = false;
@@ -120,7 +137,7 @@ export async function exportBackup(owner: string) {
   const incompleteSteps = !!stepProtection(owner)?.size;
   // A note or a diary day no one could read, or typed text the disk still refuses, is not in the file.
   const incompleteDiary = await readyDiary().then(diary => diary.unreadable.length > 0, () => true);
-  const incompleteNotes = incompleteDiary || !!notesProtection(owner)?.size || !await flushWriters(owner);
+  const incompleteNotes = incompleteDiary || await writingLost() || !!notesProtection(owner)?.size || !await flushWriters(owner);
   const partial = incompleteSteps || incompleteNotes || !remote || !drained || [...stepBook.values()].some(row => row.pending);
   const snapshot = remote ? mergeSnapshots(remote, cached) : cached;
   if (remote) applyKindMetadata(queryClient, owner, snapshot);
