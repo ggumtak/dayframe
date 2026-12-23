@@ -924,7 +924,8 @@ export const tools: Tool[] = [
         throw new ToolFailure("view must be today, overdue, upcoming, inbox or all");
       }
       const [tasks, lookup, details, hour] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api), detailReader(api, record), api.dayStart()]);
-      const wanted = typeof args.project === "string" ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id ?? "none" : null;
+      const wanted = typeof args.project === "string" && args.project.trim() ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id : null;
+      if (wanted === undefined) throw new ToolFailure("No list has that name. Read list_projects.");
       const kind = taskKind(args.kind);
       const selected = tasks.filter((task) => {
         if (!taskKind(task.kind)) throw new ToolFailure("Task kind unavailable");
