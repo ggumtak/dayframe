@@ -1,0 +1,20 @@
+import type { PomodoroSubject } from './durations.ts';
+
+const nameKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * 에일리 rewrites a list of 과목 from names and minutes only. A 과목 that was already there keeps the habit and the app it
+ * had; the editor is where those are changed. A new or renamed 과목 is not matched to an old one by its place.
+ */
+export function keepSubjectLinks(next: readonly PomodoroSubject[], previous: readonly PomodoroSubject[] = []): PomodoroSubject[] {
+  const before = new Map(previous.map((subject) => [nameKey(subject.name), subject]));
+  return next.map((subject) => {
+    const old = before.get(nameKey(subject.name));
+    if (!old) return { ...subject };
+    return {
+      ...subject,
+      ...(old.habitId ? { habitId: old.habitId } : {}),
+      ...(old.app ? { app: old.app, ...(old.appLabel ? { appLabel: old.appLabel } : {}) } : {}),
+    };
+  });
+}
