@@ -206,6 +206,16 @@ export function followAllowedApps(): void {
   });
 }
 
+/** Lets one linked app stay open during the run in progress without adding it to 허용 앱; with none, the list alone. */
+export function lendAppToRun(app?: string): void {
+  if (!isRoutineRunActive()) return;
+  try {
+    guard?.routineAllow?.(app ? [...allowedPackages(), app] : allowedPackages());
+  } catch {
+    // As above.
+  }
+}
+
 let wired = false;
 function wire(): void {
   if (wired) return;
