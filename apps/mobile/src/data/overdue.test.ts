@@ -60,6 +60,22 @@ test('inside the shifted window every overdue task is patched and the RPC is ski
   ]);
 });
 
+test('a move sent on a later day moves only what was overdue when it was tapped, to that day', () => {
+  const nextMorning = at('2026-11-29T00:00:00Z');
+  const repeating = task({ id: 'r', recurrence_rule: 'FREQ=DAILY', recurrence_local_time: '09:00:00' });
+  const evening = task({ id: 'o', due_at: '2026-11-26T12:00:00Z' });
+  const dueThatDay = task({ id: 't', due_at: '2026-11-28T00:00:00Z' });
+  assert.deepEqual(planOverdueMove([repeating, evening, dueThatDay], noon, 0, zone, nextMorning), {
+    useRpc: false,
+    patches: [
+      { id: 'r', patch: { due_at: '2026-11-28T00:00:00Z', expected_due_at: '2026-11-26T00:00:00Z', preserve_recurrence: true } },
+      { id: 'o', patch: { due_at: '2026-11-28T12:00:00Z', all_day: false } },
+    ],
+  });
+  // Later on the same day the server still does it.
+  assert.equal(planOverdueMove([repeating], noon, 0, zone, noon + 3_600_000).useRpc, true);
+});
+
 test('a repeating occurrence keeps the series time even when it has passed', () => {
   const repeating = task({ recurrence_rule: 'FREQ=DAILY', recurrence_local_time: '08:30:00', due_at: '2026-11-25T23:30:00Z' });
   assert.equal(rescheduledOccurrence(repeating, noon), '2026-11-27T23:30:00Z');

@@ -2948,7 +2948,7 @@ export default function AskAssistant() {
           const existing = liveCompletedById.get(action.taskId);
           if (!existing) continue;
           taskActions.reopen(existing);
-          undoSteps.push(() => taskActions.complete({ ...existing, completed_at: null }));
+          undoSteps.push(() => taskActions.complete({ ...existing, completed_at: null }, existing.completed_at));
           appliedCount += 1;
         } else if (action.kind === 'skip_task_occurrence' && action.taskId) {
           const existing = liveTaskById.get(action.taskId);

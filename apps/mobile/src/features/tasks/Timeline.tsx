@@ -970,7 +970,7 @@ export function Timeline({
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         const current = openTasks.find((item) => item.id === task.id);
-        if (current) taskActions.complete(current);
+        if (current) taskActions.complete(current, task.completed_at);
       },
     });
   }, [flow, taskActions]);

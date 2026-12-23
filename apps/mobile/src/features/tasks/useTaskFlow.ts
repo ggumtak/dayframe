@@ -15,7 +15,7 @@ import { getToastSnapshot, showToast } from '@/lib/toast';
 
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { deferDelete } from './pendingDeletes';
-import { postponeTarget, restoredSchedule, scheduleUndo, timeChangeScope } from './scheduleUndo';
+import { postponeTarget, restoredSchedule, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo';
 import { taskWindow } from './nextTask';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -291,7 +291,7 @@ export function useTaskFlow() {
       }
       movedDueAt = 'due_at' in nextPatch ? (nextPatch.due_at ?? null) : null;
       movedAllDay = 'all_day' in nextPatch ? !!nextPatch.all_day : false;
-      actions.update(task.id, nextPatch);
+      for (const patch of seriesPatches(task, nextPatch)) actions.update(task.id, patch);
     }
 
     const undo = () => {
@@ -415,7 +415,7 @@ export function useTaskFlow() {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
         for (const sub of targets) {
           const current = openTasks.find((item) => item.id === sub.id) ?? { ...sub, completed_at: null };
-          actions.complete(current);
+          actions.complete(current, sub.completed_at);
         }
       },
     });

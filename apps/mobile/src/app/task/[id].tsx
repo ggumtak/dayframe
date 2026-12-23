@@ -661,6 +661,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   };
 
   const handleToggleMit = () => {
+    const undo = dailyFocus.undoOf('mitIds', [task.id]);
     const res = dailyFocus.toggleMit(task.id);
     if (res.full) {
       haptic.warning();
@@ -670,19 +671,20 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     haptic.tap();
     showToast(isMit ? '오늘의 핵심에서 해제했습니다.' : '오늘의 핵심(MIT)으로 지정했습니다.', {
       actionLabel: '실행 취소',
-      onAction: () => dailyFocus.toggleMit(task.id),
+      onAction: undo,
     });
   };
 
   const handleToggleEvening = () => {
     haptic.tap();
+    const undo = dailyFocus.undoOf('eveningIds', [task.id]);
     if (!isEvening && !ofToday) {
       const undoMove = flow.reschedule(task, todayDate, undefined, { silent: true });
       dailyFocus.toggleEvening(task.id);
       showToast('오늘 저녁으로 옮겼습니다.', {
         actionLabel: '실행 취소',
         onAction: () => {
-          dailyFocus.toggleEvening(task.id);
+          undo();
           undoMove();
         },
       });
@@ -691,7 +693,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     dailyFocus.toggleEvening(task.id);
     showToast(isEvening ? '오늘 저녁에서 해제했습니다.' : '오늘 저녁으로 옮겼습니다.', {
       actionLabel: '실행 취소',
-      onAction: () => dailyFocus.toggleEvening(task.id),
+      onAction: undo,
     });
   };
 

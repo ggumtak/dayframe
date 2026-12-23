@@ -25,7 +25,7 @@ import { radius, space, type, useTheme } from '@/theme';
 
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
 import { parseTypedTime, timeInputText } from './timeInput';
-import { restoredSchedule } from './scheduleUndo';
+import { restoredSchedule, seriesPatches } from './scheduleUndo';
 import { localTimeString, type RescheduleOptions, schedulePatch } from './useTaskFlow';
 
 const PLACEHOLDER = '⁣';
@@ -368,7 +368,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
       occurrence_at: task.occurrence_at,
       duration_minutes: task.duration_minutes,
     };
-    actions.update(task.id, parsedText.patch);
+    for (const patch of seriesPatches(task, parsedText.patch)) actions.update(task.id, patch);
     if (parsedText.extraDuration) {
       actions.update(task.id, { duration_minutes: parsedText.extraDuration });
     }
@@ -441,11 +441,11 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
     setTimeError(false);
     if (current && initialMinutes !== null) {
       const before = restoredSchedule(task);
-      actions.update(task.id, {
+      for (const patch of seriesPatches(task, {
         due_at: instantFor(current, null, task.timezone),
         all_day: true,
         ...(task.recurrence_rule ? { recurrence_local_time: null } : {}),
-      });
+      })) actions.update(task.id, patch);
       setMinutes(null);
       showToast('시간을 해제했습니다.', {
         actionLabel: '실행 취소',

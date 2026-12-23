@@ -67,9 +67,15 @@ export interface OverduePlan {
  * Between midnight and the owner's day start, "today" is still yesterday's date, which the calendar-based RPC
  * cannot express. Then every overdue task is patched by itself: one-off tasks with their new fields, repeating
  * tasks as a one-time move of the current occurrence (`preserve_recurrence`).
+ *
+ * The same goes for a move tapped at `nowMs` but sent on a later day (`sentMs`): the RPC would move to the day of
+ * sending, and with it what was due on the day of the tap.
  */
-export function planOverdueMove(tasks: OverdueTask[], nowMs: number, dayStartHour: number, deviceZone: string): OverduePlan {
-  if (!inShiftedWindow(deviceZone, nowMs, dayStartHour)) {
+export function planOverdueMove(
+  tasks: OverdueTask[], nowMs: number, dayStartHour: number, deviceZone: string, sentMs = nowMs,
+): OverduePlan {
+  const sameDay = logicalToday(deviceZone, 0, instantOf(nowMs)).equals(logicalToday(deviceZone, 0, instantOf(sentMs)));
+  if (sameDay && !inShiftedWindow(deviceZone, nowMs, dayStartHour)) {
     const patches = tasks
       .filter((task) => !task.recurrence_rule && !task.all_day && isOverdue(task, nowMs))
       .map((task) => ({ task, next: rescheduledOverdueFields(task, nowMs) }))
