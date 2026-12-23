@@ -74,13 +74,13 @@ type ListFilter = 'all' | 'due' | 'undated' | 'priority' | 'checklist';
 const VIEW_PREFIX = 'view:';
 const SAVED_FILTER_ICONS: IconName[] = ['filter', 'star', 'flag', 'calendar', 'clock', 'zap', 'bookmark', 'inbox'];
 const QUICK_FILTER_LABELS: Record<string, string> = {
-  overdue: '기한 지남',
+  overdue: '지난 일',
   today: '오늘',
   week: '이번 주',
   p1: '우선순위 높음',
   repeating: '반복',
-  checklist: '체크리스트',
-  stale: '미룬 일',
+  checklist: '하위 작업',
+  stale: '오래 미룬 일',
   unscheduled: '날짜 없음',
 };
 
