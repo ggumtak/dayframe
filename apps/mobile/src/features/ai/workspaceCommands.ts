@@ -26,6 +26,7 @@ import { previewProgram, type ProgramEdit, type ProgramTargets } from './program
 
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
+import type { BreakIdea } from '../../../../../packages/shared/breakIdeas.ts';
 import type { ChecklistTemplate } from '../../../../../packages/shared/templates.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
@@ -73,6 +74,9 @@ export interface Workspace {
   subtasks?: (id: string) => number;
   /** The owner's own first, then the ones the app brings. Only the first kind can be deleted. */
   templates?: readonly ChecklistTemplate[];
+  breakIdeas?: readonly BreakIdea[];
+  /** 루틴 실행 lengths the owner added, in minutes. 25 is always there besides. */
+  runLengths?: readonly number[];
   filters: SavedFilter[];
   focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
   diaries: DiaryEntry[];
@@ -401,6 +405,7 @@ export function workspacePrompt(w: Workspace): string {
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     templates: w.templates?.slice(0, 40).map(({ id, title, items, tags, builtin }) => ({ id, title, tags, builtin,
       items: items.slice(0, 20).map(item => item.slice(0, 80)), itemCount: items.length })),
+    breakIdeas: w.breakIdeas?.slice(0, 60).map(({ id, text }) => ({ id, text })), runLengths: w.runLengths,
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     meditation: safeMeditation(w.meditation),
     focus: { ...focus, running: !!id },

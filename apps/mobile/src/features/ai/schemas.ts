@@ -1145,29 +1145,35 @@ function parseDayKind(
 
 /**
  * Parses comma-separated multi-subject Pomodoro entries: `"과목명"` or `"과목명|분"` (e.g. `"일본어 공부|25, 독서|25"`).
+ * A third part links the subject's own app, by package or exact label (`"독서||com.books"`), or `clear` takes it away. `clear` as the minutes is 0: back to the common length.
  * Requires 2..12 valid subjects (each name 1..60 chars, optional integer minutes 1..480); returns null if malformed.
  */
-export function parseSubjectsParam(raw: string): { name: string; minutes?: number }[] | null {
+export function parseSubjectsParam(raw: string, installedApps?: readonly CommandInstalledApp[]): PomodoroSubject[] | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const parts = trimmed.split(',');
   if (parts.length < 2 || parts.length > MAX_POMODORO_SUBJECTS) return null;
-  const subjects: { name: string; minutes?: number }[] = [];
+  const subjects: PomodoroSubject[] = [];
   for (const entry of parts) {
     const piece = entry.trim();
     if (!piece) return null;
     const segments = piece.split('|');
-    if (segments.length > 2) return null;
+    if (segments.length > 3) return null;
     const name = segments[0].replace(/\s+/g, ' ').trim();
     if (!name || name.length > 60) return null;
-    if (segments.length === 2) {
-      const minutes = parseCommandInt(segments[1], 1, 480, true);
+    const subject: PomodoroSubject = { name };
+    if (segments.length === 2 || segments[1]?.trim()) {
+      const minutes = segments[1].trim().toLowerCase() === 'clear' ? 0 : parseCommandInt(segments[1], 1, 480, true);
       if (minutes === null) return null;
-      subjects.push({ name, minutes });
-    } else {
-      subjects.push({ name });
+      subject.minutes = minutes;
     }
+    if (segments.length === 3) {
+      const app = parseHabitApp(segments[2], installedApps, true);
+      if (!app) return null;
+      Object.assign(subject, app === 'clear' ? { app } : app);
+    }
+    subjects.push(subject);
   }
   return subjects.length >= 2 ? subjects : null;
 }
@@ -1350,6 +1356,12 @@ function parseMultilineText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   return value.replace(/\r\n?/g, '\n').trim() || null;
 }
+
+/** What the reply says about a change left out because this part of it could not be read. */
+const UNREAD = {
+  subjects: (text: string) => `교차 뽀모도로 과목·시간·앱 연결 목록 ‘${text}’ 내용을 읽지 못했어요. 이 변경은 제외했어요.`,
+  pomodoro: (text: string) => `뽀모도로 시간 ‘${text}’ 값을 읽지 못했어요. 이 변경은 제외했어요.`,
+};
 
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const TOO_LONG = {
@@ -1663,6 +1675,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
   const actions: CommandAction[] = [];
   let allAutoAddActionsValid = true;
   const tooLong = new Set<keyof typeof TOO_LONG>();
+  // A change with a part that cannot be read is left out whole, and the reply says which part.
+  const unread: string[] = [];
+  const leaveOut = (what: keyof typeof UNREAD, value: unknown) => {
+    allAutoAddActionsValid = false;
+    unread.push(UNREAD[what](String(value).replace(/\s+/g, ' ').trim().slice(0, 200)));
+  };
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
@@ -2078,9 +2096,10 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (hasNonEmptyValue(rawPomodoroSubjects)) {
         const lower = typeof rawPomodoroSubjects === 'string' ? rawPomodoroSubjects.trim().toLowerCase() : '';
         if (lower !== 'clear') {
-          const parsedSubjects = typeof rawPomodoroSubjects === 'string' ? parseSubjectsParam(rawPomodoroSubjects) : null;
+          const parsedSubjects = typeof rawPomodoroSubjects === 'string' ? parseSubjectsParam(rawPomodoroSubjects, installedApps) : null;
           if (!parsedSubjects) {
-            paramsValid = false;
+            leaveOut('subjects', rawPomodoroSubjects);
+            continue;
           } else {
             habitPomodoroSubjects = parsedSubjects;
             const basePomo = habitPomodoro && habitPomodoro !== 'clear' ? habitPomodoro : { focus: 25, rest: 5 };
@@ -2142,20 +2161,23 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const priority = parseCommandInt(getRaw('priority'), 1, 4, true) as CommandAction['priority'];
       const { result: habitWeekdays } = parseHabitWeekdays(getRaw('habit_weekdays'), true);
       const habitMinutes = parseHabitMinutes(getRaw('habit_minutes'), true);
-      let habitPomodoro = parseHabitPomodoro(getRaw('habit_pomodoro'), true);
+      // Without habit_pomodoro the lengths the habit has stay, and without subjects its subjects do: see nextPomodoro.
+      const rawPomodoro = getRaw('habit_pomodoro');
+      const habitPomodoro = parseHabitPomodoro(rawPomodoro, true);
+      if (hasNonEmptyValue(rawPomodoro) && !habitPomodoro) {
+        leaveOut('pomodoro', rawPomodoro);
+        continue;
+      }
       const rawPomodoroSubjects = getRaw('habit_pomodoro_subjects');
       let habitPomodoroSubjects: PomodoroSubject[] | 'clear' | null = null;
       if (typeof rawPomodoroSubjects === 'string' && rawPomodoroSubjects.trim()) {
         if (rawPomodoroSubjects.trim().toLowerCase() === 'clear') {
           habitPomodoroSubjects = 'clear';
         } else {
-          const parsedSubjects = parseSubjectsParam(rawPomodoroSubjects);
-          if (parsedSubjects) {
-            habitPomodoroSubjects = parsedSubjects;
-            if (habitPomodoro !== 'clear') {
-              const basePomo = habitPomodoro ?? { focus: 25, rest: 5 };
-              habitPomodoro = normalizePomodoro({ ...basePomo, subjects: parsedSubjects }) ?? { ...basePomo, subjects: parsedSubjects };
-            }
+          habitPomodoroSubjects = parseSubjectsParam(rawPomodoroSubjects, installedApps);
+          if (!habitPomodoroSubjects) {
+            leaveOut('subjects', rawPomodoroSubjects);
+            continue;
           }
         }
       }
@@ -2270,7 +2292,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     } else if (kind === 'add_rotation') {
       const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
       const rawSubjects = getRaw('rotation_subjects');
-      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects) : null;
+      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects, installedApps) : null;
+      if (hasNonEmptyValue(rawSubjects) && !rotationSubjects) leaveOut('subjects', rawSubjects);
       if (!rotationName || !rotationSubjects) continue;
 
       const rawFocus = getRaw('rotation_focus');
@@ -2308,7 +2331,11 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
       const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
       const rawSubjects = getRaw('rotation_subjects');
-      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects) : null;
+      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects, installedApps) : null;
+      if (hasNonEmptyValue(rawSubjects) && !rotationSubjects) {
+        leaveOut('subjects', rawSubjects);
+        continue;
+      }
       const rotationFocus = parseCommandInt(getRaw('rotation_focus'), 1, 480, true);
       const rotationRest = parseCommandInt(getRaw('rotation_rest'), 0, 120, true);
       const rotationRepeatMode = parseRotationRepeatMode(getRaw('rotation_repeat_mode'));
@@ -2403,7 +2430,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = [prose(raw.reply), ...[...tooLong].map(kind => TOO_LONG[kind])].filter(Boolean).join('\n') || null;
+  const reply = [prose(raw.reply), ...[...tooLong].map(kind => TOO_LONG[kind]), ...unread].filter(Boolean).join('\n') || null;
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 

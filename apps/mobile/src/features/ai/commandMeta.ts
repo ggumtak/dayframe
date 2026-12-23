@@ -13,7 +13,7 @@ export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
   'delete_tag',
   'delete_habit', 'delete_habit_step',
   'delete_rotation',
-  'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'merge_day_type', 'delete_day_type',
+  'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type',
 ];
 
 /** Delete kinds that permanently destroy data on the server and cannot be undone via toast undo. */
