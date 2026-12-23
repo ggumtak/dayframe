@@ -517,7 +517,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                 icon="copy" label="복사"
                 onPress={() => {
                   const textToCopy = draftRef.current.trim() || item.text;
-                  void Clipboard.setStringAsync(textToCopy).then(() => showToast('복사했어요.')).catch(() => showToast('복사하지 못했어요.'));
+                  void Clipboard.setStringAsync(textToCopy).then(() => showToast('복사했어요.')).catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
                 }} />
               <Chip
                 icon="trash-2" label="삭제" tone="danger"

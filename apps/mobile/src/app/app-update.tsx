@@ -22,7 +22,7 @@ export default function AppUpdate() {
       </SettingsGroup>
       <Button label="업데이트 기록" kind="ghost" icon="external-link" onPress={() => {
         void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')
-          .catch(() => showToast('업데이트 기록을 열지 못했습니다.'));
+          .catch(() => showToast('업데이트 기록을 열지 못했습니다.', { tone: 'error' }));
       }} />
     </SettingsPage>
   );
