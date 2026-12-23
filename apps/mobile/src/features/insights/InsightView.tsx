@@ -3,7 +3,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, SelectBox, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, Segmented, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useBoxDraft } from '@/features/diary/boxDrafts';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
@@ -47,22 +47,26 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
   );
 }
 
+/** Off and on: only one 다짐 stands on 할 일 at a time. Taking it off keeps the 다짐. */
+const MARKER_FAILED = '다짐이 바뀌어 표시를 변경하지 못했어요.';
+const TODAY_LABEL = { off: '할 일에 띄우기', on: '할 일에서 내리기' };
+
 function InsightRow({
-  item, active, isLast, selectable, selected, onPress,
+  item, active, isLast, selectable, selected, onPress, onToday,
 }: {
-  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
+  item: Insight; active: boolean; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void; onToday: () => void;
 }) {
   const { colors } = useTheme();
   const label = active ? '하루의 다짐' : INSIGHT_KIND_LABEL[item.kind];
+  const today = item.kind === 'resolve' && !selectable;
   return (
+    <View style={{ borderBottomColor: colors.border, borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth }}>
     <Pressable
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
       accessibilityLabel={`${label}: ${item.text}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.item, selectable && styles.itemSelectable, {
-        borderBottomColor: colors.border,
-        borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
+      style={({ pressed }) => [styles.item, selectable && styles.itemSelectable, today && { paddingBottom: space.sm }, {
         backgroundColor: selectable && selected
           ? colors.accentSoft
           : pressed
@@ -77,10 +81,19 @@ function InsightRow({
             {label}
           </Txt>
           <Txt variant="caption" tone="faint" tabular>{dateLabel(item.createdAt)}</Txt>
+          {selectable ? null : <>
+            <View style={{ flex: 1 }} />
+            <Icon name="chevron-right" size={16} color={colors.textFaint} />
+          </>}
         </View>
         <Txt variant="body" numberOfLines={4}>{item.text}</Txt>
       </View>
     </Pressable>
+    {today ? (
+      <Chip icon="sun" label={TODAY_LABEL[active ? 'on' : 'off']} accessibilityLabel={`${TODAY_LABEL[active ? 'on' : 'off']}: ${item.text}`}
+        selected={active} onPress={onToday} style={styles.today} />
+    ) : null}
+    </View>
   );
 }
 
@@ -100,7 +113,11 @@ export function InsightView({
   const { colors } = useTheme();
   const { setFabHidden } = useQuickAdd();
   const all = insights.useValue();
-  const active = activeResolution(all, resolutionSelection.useValue());
+  const selection = resolutionSelection.useValue();
+  const active = activeResolution(all, selection);
+  const putOnToday = (item: Insight) => {
+    if (!setResolution(active === item ? null : item.id, selection)) showToast(MARKER_FAILED, { tone: 'error' });
+  };
   const [kind, setKind] = useState<InsightKind>('insight');
   const draftRef = useRef('');
   const composerInput = useRef<TextInputInstance>(null);
@@ -362,6 +379,7 @@ export function InsightView({
                       setOpen(item);
                     }
                   }}
+                  onToday={() => putOnToday(item)}
                 />
               ))}
             </SectionCard>
@@ -384,6 +402,7 @@ export function InsightView({
                       setOpen(item);
                     }
                   }}
+                  onToday={() => putOnToday(item)}
                 />
               ))}
             </SectionCard>
@@ -520,7 +539,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
             <View style={styles.row}>
               {item.kind === 'resolve' ? (
-                <Chip icon="sun" label={marked ? '하루의 다짐 해제' : '하루의 다짐으로 표시'}
+                <Chip icon="sun" label={TODAY_LABEL[marked ? 'on' : 'off']}
                   selected={marked}
                   onPress={() => setMarkerFailed(!setResolution(marked ? null : item.id, selection))} />
               ) : null}
@@ -544,7 +563,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                   if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreInsight(removed) });
                 }} />
             </View>
-            {markerFailed ? <Txt variant="small" tone="muted">다짐이 바뀌어 표시를 변경하지 못했어요.</Txt> : null}
+            {markerFailed ? <Txt variant="small" tone="muted">{MARKER_FAILED}</Txt> : null}
           </ScrollView>
           <View style={styles.sheetActions}>
             <Button label="취소" kind="secondary" onPress={onClose} style={{ flex: 1 }} />
@@ -576,6 +595,7 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', justifyContent: 'flex-end' },
   compact: { minHeight: 40, paddingHorizontal: space.lg },
   item: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 6 },
+  today: { alignSelf: 'flex-start', marginLeft: space.lg, marginBottom: space.md },
   itemSelectable: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   itemBody: { gap: 6 },
   itemBodySelectable: { flex: 1, minWidth: 0 },
