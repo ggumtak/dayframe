@@ -6,7 +6,8 @@ import { createFixtures, TIME_ZONE, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const plan = { focus: 25, rest: 5, rounds: 3 }, min = 60_000;
-const rows = createFixtures().tasks.slice(2, 5);
+const fixtures = createFixtures(), habit = fixtures.habits[0];
+const rows = fixtures.tasks.slice(2, 5);
 const [a, b] = rows;
 // Kept under its owner, like the apps tasks open (features/sync/storage.ts).
 const plansKey = 'account-sync/local/' + USER_ID + '/dayframe-task-pomodoro-v1';
@@ -122,6 +123,28 @@ const flows = [
     await pass(page, 5);
     assert.deepEqual(rounds(), [set, on]);
   })] },
+  // A habit's 뽀모도로 keeps its own lengths and sets next to a task that has a plan.
+  { ...base, name: 'pomo-habit', path: '/habits',
+    storage: { ...base.storage, 'dayframe-habit-meta-v1': JSON.stringify({ [habit.id]: { pomodoro: { focus: 15, rest: 3, rounds: 2 } } }) },
+    prepare(next) {
+      base.prepare(next);
+      db.habits = [{ ...habit }];
+      db.habitLogs = [];
+    },
+    steps: [clock, check(async page => {
+      const sets = () => db.focusSessions.map(s => [s.habit_id, s.planned_seconds, s.status]).reverse();
+      const done = [habit.id, 900, 'completed'];
+      await page.goto(new URL('/focus?autostart=1&habitId=' + habit.id, page.url()).href);
+      await rest(3000);
+      assert.deepEqual(sets(), [[habit.id, 900, 'running']]);
+      await pass(page, 15);
+      assert.deepEqual(sets(), [done]);
+      await pass(page, 3);
+      assert.deepEqual(sets(), [done, [habit.id, 900, 'running']]);
+      await pass(page, 15);
+      await pass(page, 40);
+      assert.deepEqual(sets(), [done, done]);
+    })] },
   { ...base, name: 'pomo-focus-skip', path: '/focus', steps: [link, tap(copy.skip), check(async page => {
     assert.equal(await page.getByText(copy.note).filter({ visible: true }).count(), 0);
     await press(page, '집중 시작');
@@ -231,7 +254,8 @@ const looks = [360, 320].flatMap(width => {
         await row.waitFor({ timeout: 6000 });
       }),
     ] },
-    { ...at, name: name('today'), steps: [] },
+    { ...at, name: name('today'), storage: { ...at.storage, [plansKey]: JSON.stringify({ [rows[2].id]: plan }) },
+      steps: [check(page => see(page, copy.short(plan)))] },
     { ...at, name: name('focus'), path: '/focus', steps: [link, { expectText: copy.note }] },
     { ...at, name: name('running'), path: '/focus', steps: [link, tap('집중 시작'), { expectText: copy.set(1, 3) }] },
     { ...at, name: name('runbar'), steps: [clock, check(async page => {
