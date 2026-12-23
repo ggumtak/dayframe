@@ -295,7 +295,7 @@ export function InsightView({
         <View style={{ gap: space.sm }}>
           <View style={styles.row}>
             {KINDS.map((value) => (
-              <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={kind === value} onPress={() => setKind(value)} />
+              <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={kind === value} onPress={() => { setKind(value); typedDraft(); }} />
             ))}
           </View>
           <TextInput

@@ -42,7 +42,9 @@ export function useBoxDraft(current: () => BoxDrafts, restore: (drafts: BoxDraft
     if (!hydrated || ready.current) return;
     ready.current = true;
     box.current.restore(boxDrafts.get());
-  }, [hydrated]);
+    // Text typed before this was not saved yet.
+    typed();
+  }, [hydrated, typed]);
   useEffect(() => {
     const state = AppState.addEventListener('change', (next) => { if (next !== 'active') keep(); });
     return () => {
