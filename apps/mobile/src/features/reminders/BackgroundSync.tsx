@@ -10,6 +10,7 @@ import { habitHistory, periodProgress, useHabits } from '@/data/habits';
 import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useRewriteStatus } from '@/features/diary/rewriteStore';
+import { metThrough } from '@/features/habits/goal';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { habitPriority } from '@/features/habits/priority';
@@ -17,13 +18,14 @@ import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
 import { useDoneToday, useProjects, useTaskIndex, useTasks } from '@/data/tasks';
 import { type FocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusSessionMod } from '@/features/focus/prefs';
+import type { StartOfWeek } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { onExternalChange } from '@/features/widget/events';
 import { CALENDAR_RANGE, type WidgetDoneToday, type WidgetFocus, type WidgetHabit } from '@/features/widget/items';
 import { retryPendingQuickAdds, saveWidget } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
-import { deviceTimeZone, logicalDayStart, logicalToday, Temporal, weekStart } from '@/lib/dates';
+import { deviceTimeZone, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -48,10 +50,13 @@ function offDates(habit: Habit, schedule: HabitSchedule | undefined, today: stri
 }
 
 // The widget counts by the same logical day as the app (a day that starts at `dayStartHour`).
-function habitFigures(habit: Habit, logs: HabitLog[], date: string, todayLog: HabitLog | undefined): WidgetHabit {
+function habitFigures(
+  habit: Habit, logs: HabitLog[], date: string, todayLog: HabitLog | undefined, startOfWeek: StartOfWeek,
+): WidgetHabit {
   return {
     id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count, timezone: habit.timezone, date,
-    verified: !!habitHistory(habit.id, date), todayCount: todayLog?.count ?? 0, progress: periodProgress(habit, logs, date),
+    verified: !!habitHistory(habit.id, date), todayCount: todayLog?.count ?? 0,
+    progress: periodProgress(habit, logs, date, startOfWeek),
   };
 }
 
@@ -99,7 +104,7 @@ function focusFigures(
 export function BackgroundSync() {
   // Deletes an earlier run left waiting behind an undo toast are finished now (tasks/pendingDeletes).
   useFinishPendingDeletes();
-  const { dayStartHour, timeFormat } = usePersonalPrefs();
+  const { dayStartHour, startOfWeek, timeFormat } = usePersonalPrefs();
   const deviceZone = deviceTimeZone();
   const todayKey = useLogicalTodayKey(dayStartHour, deviceZone);
   const { tasks, children } = useTaskIndex();
@@ -183,7 +188,7 @@ export function BackgroundSync() {
       const logs = habitLogs[index]!;
       const date = habit.timezone === deviceZone ? todayKey : logicalToday(habit.timezone, dayStartHour).toString();
       const log = logs.find((item) => item.log_date === date);
-      const figures = habitFigures(habit, logs, date, log);
+      const figures = habitFigures(habit, logs, date, log, startOfWeek);
       const status = habitDayStatus(habit, habitMeta[habit.id], log, date, kindOf(date));
       if (showsToday(status) && !planningIds.has(habit.id)) {
         nextWidgetHabits.push({ ...figures, priority: habitPriority(habitMeta[habit.id]) });
@@ -192,20 +197,17 @@ export function BackgroundSync() {
       const time = overrides.habits[habit.id];
       if (time) {
         const weekly = habit.cadence === 'weekly';
-        const day = Temporal.PlainDate.from(date);
-        const met = figures.progress >= figures.target_count;
         nextHabitAlerts.push({
           id: habit.id, name: habit.name, time, timezone: habit.timezone,
           // A habit skipped or rested today has no alert left today; a met goal covers its day or its week.
-          doneThrough: met ? (weekly ? weekStart(day).add({ days: 6 }).toString() : date)
-            : status === 'excused' ? date : null,
+          doneThrough: metThrough(habit, figures.progress, date, startOfWeek) ?? (status === 'excused' ? date : null),
           dayStartHour, offDates: offDates(habit, habitMeta[habit.id], date, kindOf),
           progress: (weekly ? '이번 주 ' : '오늘 ') + figures.progress + '/' + figures.target_count + '회 · 눌러서 기록',
         });
       }
     }
     return { widgetHabits: nextWidgetHabits, habitAlerts: nextHabitAlerts };
-  }, [habitsReady, habits, habitLogs, deviceZone, todayKey, dayStartHour, habitMeta, kindOf, overrides.habits, planningIds]);
+  }, [habitsReady, habits, habitLogs, deviceZone, todayKey, dayStartHour, startOfWeek, habitMeta, kindOf, overrides.habits, planningIds]);
 
   const widgetFocus = useMemo(
     () => (sessions ? focusFigures(sessions, dayStartHour, focusMod, todayKey, deviceZone) : undefined),

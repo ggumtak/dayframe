@@ -454,7 +454,8 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const next = nextCheckIn(habit, todayCount, progress);
     if (!next.status) return;
     await api.setHabitLog(habitId, date, { status: next.status, count: next.count });
-    await widgetHabitChanged(habitId, date, next.count, progress + next.count - todayCount);
+    await widgetHabitChanged(habitId, date, next.count,
+      (startOfWeek) => periodProgress(habit, logs, date, startOfWeek) + next.count - todayCount);
   } catch {
     await Notifications.scheduleNotificationAsync({
       content: { title: '기록하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 기록해 주세요.', data: { url: 'dayframe:///habit/' + habitId } },

@@ -145,7 +145,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
       return habitsWidget({
         signedIn, notice, accent,
         rows: (snapshot.habits ?? []).map((habit) => {
-          const today = habitToday(habit, now, dayStartHour);
+          const today = habitToday(habit, now, dayStartHour, startOfWeek);
           const weekly = habit.cadence === 'weekly';
           const label = (weekly ? '이번 주 ' : '') + today.progress + '/' + habit.target_count;
           return { id: habit.id, name: habit.name, priority: habitPriority(habit), label, ratio: today.todayCount / dayTarget(habit), date: today.date };
@@ -278,7 +278,10 @@ export async function widgetTaskChanged(taskId: string, task: Task | null, compl
 }
 
 /** Applies a habit check-in made outside the app (the alert's 기록하기) to the habit widget. */
-export async function widgetHabitChanged(habitId: string, date: string, todayCount: number, progress: number): Promise<void> {
+export async function widgetHabitChanged(
+  habitId: string, date: string, todayCount: number, progressOf: (startOfWeek: StartOfWeek) => number,
+): Promise<void> {
+  const progress = progressOf((await readWidgetPrefs()).startOfWeek);
   await update((snapshot) => ({
     ...snapshot,
     habits: snapshot.habits?.map((habit) => (habit.id === habitId ? { ...habit, date, todayCount, progress, verified: true } : habit)),
@@ -368,7 +371,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
           id: habit.id, name: habit.name, priority: habitPriority(habitMeta[habit.id]), cadence: habit.cadence, target_count: habit.target_count,
           timezone: habit.timezone, date: d, verified: logs.length < 35 || logs[logs.length - 1].log_date <= d,
           todayCount: log?.count ?? 0,
-          progress: periodProgress(habit, logs, d),
+          progress: periodProgress(habit, logs, d, prefs.startOfWeek),
         }];
       });
     }
@@ -429,7 +432,7 @@ async function checkInHabit(id: string): Promise<void> {
   await update(async (current) => {
     const habit = current.habits?.find((item) => item.id === id);
     if (!habit) return current;
-    const today = habitToday(habit, Date.now(), prefs.dayStartHour);
+    const today = habitToday(habit, Date.now(), prefs.dayStartHour, prefs.startOfWeek);
     if (!await widgetCheckAllowed(habit, today, () => api.habitLogs(id))) {
       return { ...current, notice: '기록을 새로고침한 뒤 다시 시도해 주세요.' };
     }

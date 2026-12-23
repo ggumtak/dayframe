@@ -1,6 +1,8 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import { MIN_RECORD_SECONDS, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
+import { periodStart } from '../habits/goal.ts';
+import type { StartOfWeek } from '../settings/prefs.ts';
 import { logicalToday } from '../../lib/dayMath.ts';
 import type { NextOccurrence } from '../../lib/occurrences.ts';
 import { occurrenceDates } from '../../lib/occurrences.ts';
@@ -284,14 +286,15 @@ export async function widgetCheckAllowed(
 }
 
 /** Today's figures for a habit, carried over correctly when the snapshot is from an earlier logical day. */
-export function habitToday(habit: WidgetHabit, now: number, dayStartHour = 0): { date: string; todayCount: number; progress: number } {
+export function habitToday(
+  habit: WidgetHabit, now: number, dayStartHour = 0, startOfWeek: StartOfWeek = 'monday',
+): { date: string; todayCount: number; progress: number } {
   const today = logicalToday(habit.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now));
   if (today.toString() === habit.date) return { date: habit.date, todayCount: habit.todayCount, progress: habit.progress };
-  const sameWeek = habit.cadence === 'weekly' && weekOf(today) === weekOf(Temporal.PlainDate.from(habit.date));
+  const sameWeek = habit.cadence === 'weekly'
+    && periodStart(habit, today.toString(), startOfWeek) === periodStart(habit, habit.date, startOfWeek);
   return { date: today.toString(), todayCount: 0, progress: sameWeek ? habit.progress : 0 };
 }
-
-const weekOf = (date: Temporal.PlainDate) => date.subtract({ days: date.dayOfWeek - 1 }).toString();
 
 /** The focus timer as the widget shows it: a session past its end counts as finished. */
 export function focusState(focus: WidgetFocus | null | undefined, now: number, timeZone: string, dayStartHour = 0) {
