@@ -54,7 +54,11 @@ function rows(payload: unknown, fallback: readonly unknown[] = []): readonly unk
   if (!Array.isArray(payload)) throw new RecordError("Unreadable record. Do not overwrite.");
   return payload;
 }
-const withId = (id: string) => (row: unknown) => isObject(row) && row.id === id;
+const withId = (id: string) => (row: unknown) => isObject(row) && typeof row.id === "string" && row.id.trim() === id;
+/** Two rows under one ID cannot be told apart, and only one of them would be shown. */
+function single(stored: readonly unknown[], id: string) {
+  if (stored.filter(withId(id)).length > 1) throw new RecordError("Two entries share this ID. Change it in the app.");
+}
 const filtersOf = (stored: readonly unknown[]) => parseSavedFilters(JSON.stringify(stored));
 
 const showFilter = ({ id, name, query, quickFilters, includeCompleted, pinned }: SavedFilter) =>
@@ -128,7 +132,13 @@ export async function moveItem(api: TaskAccess, read: Read, area: "projects" | "
   const ordered = [...others.slice(0, index), item, ...others.slice(index)];
   const order = ordered.map(row => row.name);
   if (ordered.every((row, at) => row === before[at])) return { id, changed: false, order };
-  for (const { id: row, position: value } of positionsFor(ordered, item)) await api.call("PATCH", area + "/" + row, { position: value });
+  let changes = positionsFor(ordered, item);
+  if (changes.length > 1) {
+    // From the last one up, past every position in use: stopping half way leaves the others in their order, and a retry ends right.
+    const top = Math.max(...peers.map(row => row.position));
+    changes = ordered.map((row, at) => ({ id: row.id, position: top + (at + 1) * 1024 })).reverse();
+  }
+  for (const { id: row, position: value } of changes) await api.call("PATCH", area + "/" + row, { position: value });
   return { id, changed: true, order };
 }
 
@@ -157,6 +167,7 @@ export async function editFilter(api: TaskAccess, read: Read, args: Args) {
   let saved: SavedFilter | undefined;
   await api.records(db => editRecord(db, read, filtersKey, payload => {
     const stored = rows(payload, DEFAULT_SAVED_FILTERS), filters = filtersOf(stored);
+    if (id) single(stored, id);
     const before = id ? filters.find(filter => filter.id === id) : undefined;
     if (id && !before) throw new RecordError("Unknown filter. Read list_projects view filters.");
     // Also true for a repeat of an edit whose reply was lost: it changes nothing more.
@@ -221,7 +232,15 @@ export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
   };
   /** Conditional on the confirmed name, under the owner's RLS policy: a rename since the read deletes nothing. */
   const removeRow = (name: string) => api.records(async db => {
-    const removed = await db.rest<Args[]>(area as string, { id: "eq." + id, name: "eq." + name }, "DELETE", undefined, "return=representation");
+    let removed: Args[];
+    try {
+      removed = await db.rest<Args[]>(area as string, { id: "eq." + id, name: "eq." + name }, "DELETE", undefined, "return=representation");
+    } catch (error) {
+      // The reply may be lost after the delete.
+      const left = await api.all<Section | Tag>(area as string, Infinity).catch(() => null);
+      if (left && !left.some(row => row.id === id)) return;
+      throw error;
+    }
     if (!Array.isArray(removed) || removed.length !== 1) throw new ConfirmFailure("It changed. Nothing was deleted. Preview again.");
   });
 
@@ -246,7 +265,9 @@ export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
   const [key, fallback] = runs ? [runs.key, []] as const : area === "filters" ? [filtersKey, DEFAULT_SAVED_FILTERS] as const : [templatesKey, []] as const;
   const find = (payload: unknown) => {
     const stored = rows(payload, fallback);
-    const item: { id: string; name: string } | undefined = runs ? runs.list(stored, api.personal).find(row => row.id === id) : area === "filters" ? filtersOf(stored).map(showFilter).find(row => row.id === id)
+    single(stored, id);
+    const item: { id: string; name: string } | undefined = runs ? runs.list(stored, api.personal).find(row => row.id === id)
+      : area === "filters" ? filtersOf(stored).map(showFilter).find(row => row.id === id)
       : parseTemplates(stored).map(showTemplate).find(row => row.id === id);
     return { stored, item };
   };

@@ -87,7 +87,7 @@ test("a template is added in front once, also when the first reply was lost", as
   b.records.set(templates, { revision: 1, payload: [old] });
   const add = { area: "templates", name: "출장", items: ["노트북", " 충전기 "], priority: 2, duration_minutes: 30, tags: ["외출"], notes: "전날 밤" };
   b.hooks.lose = call => call.path.endsWith("exchange_records");
-  await b.refused("edit_item", add);
+  await b.ok("edit_item", add);
   b.hooks.lose = undefined;
   assert.match(await b.refused("edit_item", add), /exists/);
   const saved = b.records.get(templates)!.payload;
@@ -138,4 +138,53 @@ test("a change after the preview, the hidden tag, a whole list and a mixed-up ca
   await b.refused("delete_task", { area: "sections", id: id(11), task_id: id(31), ...confirm });
   await b.refused("delete_task", { id: id(11) });
   assert.equal(b.writes().length, 0);
+});
+
+test("a delete or an edit whose reply was lost is reported as done, not as failed", async () => {
+  const b = await parityBackend({ personal: false, tables: tables() });
+  b.records.set(filters, { revision: 1, payload: [filter("a"), filter("b")] });
+  let armed = false;
+  b.hooks.lose = call => {
+    const hit = armed && (call.method === "DELETE" || call.path.endsWith("exchange_records"));
+    if (hit) armed = false;
+    return hit;
+  };
+  for (const [area, item, name] of [["sections", id(11), "가"], ["tags", id(21), "외출"], ["filters", "a", "a"]]) {
+    const { confirm_token } = await b.ok("delete_task", { area, id: item });
+    armed = true;
+    assert.equal((await b.ok("delete_task", { area, id: item, expected: name, confirm_token, confirm_delete: true })).deleted, name);
+    assert.equal(armed, false);
+  }
+  assert.deepEqual(b.records.get(filters)!.payload.map((row: { id: string }) => row.id), ["b"]);
+  armed = true;
+  assert.equal((await b.ok("edit_item", { area: "project_meta", id: id(1), pinned: true })).pinned, true);
+  assert.equal(b.records.get(meta)!.revision, 1);
+});
+
+test("a delete that never reached the server is still a failure", async () => {
+  const b = await parityBackend({ personal: false, tables: tables() });
+  const { confirm_token } = await b.ok("delete_task", { area: "sections", id: id(11) });
+  b.hooks.before = call => { if (call.method === "DELETE") throw new TypeError("offline"); };
+  await b.refused("delete_task", { area: "sections", id: id(11), expected: "가", confirm_token, confirm_delete: true });
+  assert.equal(b.tables.sections.length, 4);
+});
+
+test("a move that stops half way keeps the other sections in order, and a retry ends right", async () => {
+  const rows = tables();
+  rows.sections!.push({ id: id(15), name: "마", project_id: id(1), position: 0 });
+  const b = await parityBackend({ personal: false, tables: rows });
+  let patches = 0;
+  b.hooks.before = call => { if (call.method === "PATCH" && ++patches === 3) throw new TypeError("offline"); };
+  await b.refused("edit_item", { area: "sections", id: id(15), position: "top" });
+  await b.ok("edit_item", { area: "sections", id: id(15), position: "top" });
+  assert.deepEqual(byPosition(b.tables.sections.filter(row => row.project_id === id(1))), [id(15), id(11), id(12), id(13)]);
+});
+
+test("two entries under one ID are neither edited nor deleted", async () => {
+  const b = await parityBackend({ personal: false, tables: tables() });
+  const payload = [filter("a"), filter("a", { name: "다른 것" }), filter("b")];
+  b.records.set(filters, { revision: 1, payload });
+  assert.match(await b.refused("delete_task", { area: "filters", id: "a" }), /share this ID/);
+  assert.match(await b.refused("edit_item", { area: "filters", id: "a", expected: "a", pinned: true }), /share this ID/);
+  assert.deepEqual(b.records.get(filters)!.payload, payload);
 });

@@ -33,6 +33,7 @@ import { requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import {
   hideTasks,
+  isTaskHidden,
   nextDueAfterComplete,
   nextPosition,
   unhideTasks,
@@ -47,6 +48,7 @@ import {
   withDescendants,
   setTaskKind,
 } from '@/data/tasks';
+import { api } from '@/lib/api';
 import {
   appendChatToRoom,
   askChat,
@@ -2284,15 +2286,22 @@ export default function AskAssistant() {
             continue;
           }
         } else if (action.operation) {
-          const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
+          const outcome = await applyWorkspaceOperation(action.operation, focusRef.current, {
             run: runRef.current, tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
             order: () => itemOrder((queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen).filter((task) => !task.completed_at),
               queryClient.getQueryData<Project[]>(keys.projects) ?? liveProjects, queryClient.getQueryData<Section[]>(keys.sections) ?? liveSections,
               (id) => !!projectMetaRef.current[id]?.pinned),
-            duplicate: (id) => {
-              const task = liveTaskById.get(id);
-              const copy = task && !deletedInBatch.has(id) && duplicateTask(taskActions.create, task,
-                [...liveOpen, ...liveCompleted].filter((item) => item.parent_task_id === id), liveTagNamesByTaskId.get(id));
+            duplicate: async (id) => {
+              // An earlier change in this batch reaches the cache a moment after it is made.
+              await new Promise((done) => setTimeout(done, 0));
+              const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? await api.completedTasks().catch(() => null);
+              if (!completed) return null;
+              const rows = [...queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen, ...completed]
+                .filter((item) => !deletedInBatch.has(item.id) && !isTaskHidden(item.id));
+              const task = rows.find((item) => item.id === id && !item.completed_at);
+              const copy = task && duplicateTask(taskActions.create, task,
+                rows.filter((item) => item.parent_task_id === id).sort((a, b) => Number(!!a.completed_at) - Number(!!b.completed_at) || a.position - b.position),
+                liveTagNamesByTaskId.get(id));
               return copy ? () => taskActions.remove(copy) : null;
             },
             reorderTasks: taskActions.reorder,
@@ -4191,7 +4200,9 @@ export default function AskAssistant() {
       tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id) })),
       habits: directoryHabits.all, lists: contextLists, filters,
       order: itemOrder(liveOpen, liveProjects, liveSections, (id) => !!projectMetaRef.current[id]?.pinned),
-      subtasks: (id) => [...liveOpen, ...liveCompletedSorted].filter((task) => task.parent_task_id === id).length,
+      // Left out of the card until the finished ones are read too.
+      subtasks: (id) => queryClient.getQueryData(keys.completedTasks)
+        ? [...liveOpen, ...liveCompletedSorted].filter((task) => task.parent_task_id === id).length : 0,
       templates: [...templates.custom, ...templates.builtin], breakIdeas: await breakIdeas.getWhenReady(), runLengths: await routineDurations.getWhenReady(),
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
