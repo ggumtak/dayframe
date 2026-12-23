@@ -113,7 +113,8 @@ test('manual backup streams templates, progress, sets, max, readiness, ordinary 
   assert.deepEqual(programDraft(restored), inProgress);
   assert.deepEqual(extraFor(restored, extra.basis), extra);
   assert.ok(groupsFor(restored, basis));
-  assert.equal(groupsFor(restored, { ...basis, name: '변경' }), undefined);
+  assert.deepEqual(groupsFor(restored, { ...basis, name: '변경' })?.slots, [{ block: 0, exercise: 0, groups: [group] }]);
+  assert.equal(groupsFor(restored, { ...basis, id: 'other' }), undefined);
   assert.equal(importPrograms(restored, file), restored);
   assert.deepEqual(mergeDevice(file, file), {});
   const again = finishProgram(restored, inProgress.draft.id, start + 500);
