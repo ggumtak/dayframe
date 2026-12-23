@@ -79,7 +79,7 @@ import { taskRun } from '@/features/taskRun/store';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
-  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView, VIEW_LABELS,
+  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
 } from '@/features/today/TodayMenu';
 import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { listCue } from '@/features/today/listCue';
@@ -164,7 +164,6 @@ export default function Today() {
   const [timeTab, setTimeTab] = useState<TodayTimeSlot>('all');
   const [overview, setOverview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [viewPickerOpen, setViewPickerOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
   const selection = useTaskSelection();
@@ -740,7 +739,7 @@ export default function Today() {
     return false;
   }, [views, mainView, switchView, openPlanning, openMenu, overdue.length, moveOverdue, refresh, stepDay, cursor.focusedId, isToday, showDay, date]);
 
-  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !viewPickerOpen && !listSheets.scheduling && !listSheets.menu;
+  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
 
   useTaskShortcuts(cursor, {
     enabled: todayShortcutsEnabled && mainView === 'list',
@@ -884,7 +883,7 @@ export default function Today() {
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
-      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen && !viewPickerOpen} />
+      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen} />
   );
 
   const unavailable = isError && !tasks.length;
@@ -1021,7 +1020,7 @@ export default function Today() {
             overdue={!compactPast ? undefined : mainView === 'list' ? { count: pastCount, onPress: togglePast }
               : { count: overdue.length, onPress: () => openPlanning('overdue'), opensSheet: true }}
             onOverview={selecting || isLoading || unavailable ? undefined : () => { haptic.tap(); setOverview(true); }}
-            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} onChooseView={phone ? () => { haptic.tap(); setViewPickerOpen(true); } : undefined}
+            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} narrow={phone}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
           {mainView === 'list' ? (
@@ -1048,7 +1047,7 @@ export default function Today() {
                   <EisenhowerView
                     roots={roots} subtaskProgress={subtaskProgress} refreshing={refreshing} onRefresh={refresh}
                     selection={selection}
-                    keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen && !viewPickerOpen} />
+                    keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen} />
                 )}
               </Suspense>
             </>
@@ -1063,17 +1062,6 @@ export default function Today() {
         ) : null}
       </View>
 
-      <Sheet visible={viewPickerOpen} title="할 일 보기" onClose={() => setViewPickerOpen(false)}>
-        {viewPickerOpen ? views.map((key) => (
-          <Row key={key} icon={VIEW_LABELS[key].icon} label={VIEW_LABELS[key].label + ' 보기'}
-            radioChecked={key === mainView}
-            trailing={key === mainView ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-            onPress={() => {
-              setViewPickerOpen(false);
-              if (key !== mainView) switchView(key);
-            }} />
-        )) : null}
-      </Sheet>
       <Sheet visible={overview} title="하루 한눈에" onClose={() => setOverview(false)}>
         {overview ? (
           <DayPanel day={day} offset={dayOffset} done={doneTopLevel.length} remaining={allVisibleToday.length}
