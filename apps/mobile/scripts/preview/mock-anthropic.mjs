@@ -189,6 +189,13 @@ function command(user) {
     return { intent: 'answer', reply: user.includes('fixture-feedback') ? 'fixture-private-reply' : '확인했어요.', actions: [] };
   }
 
+  if (requestText === '화면 보기 설정을 정리해 줘') {
+    const settings = { today_view: 'matrix', today_sort: 'manual', upcoming_view: 'month', new_task_date: 'none',
+      quick_add_presets: '오늘 | 내일 | 저녁 7시', focus_mode: 'stopwatch', plan_day_window: '08:30-24:00' };
+    return { intent: 'apply', reply: '이렇게 바꿀게요.',
+      actions: Object.entries(settings).map(([key, value]) => commandAction('update_setting', '', [['setting_key', key], ['setting_value', value]])) };
+  }
+
   if (requestText === '오늘 스케줄 피드백 지워 줘') {
     return { intent: 'apply', reply: '피드백을 확인해 주세요.',
       actions: [commandAction('set_schedule_feedback', date, [['diary_mode', 'clear']])] };

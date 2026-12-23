@@ -4,22 +4,11 @@ import { clampDayStart, logicalToday } from '../../lib/dayMath.ts';
 import type { Task } from '../../lib/shared.ts';
 
 import { alertTime } from './lead.ts';
+import { defaultReminderSettings, type ReminderSettings } from '../../../../../packages/shared/reminderPrefs.ts';
 
 export { alertTime };
 
-export interface ReminderSettings {
-  enabled: boolean;
-  /** Minutes before a timed task's due time. */
-  leadMinutes: 0 | 5 | 10 | 15 | 30 | 60;
-  /** Local hour that an all-day task is announced on its day, or null for no alert. */
-  allDayHour: number | null;
-  /** Local hour for the daily Today digest summary, or null when off. */
-  briefingHour?: number | null;
-}
-
-export const defaultReminderSettings: ReminderSettings = {
-  enabled: true, leadMinutes: 0, allDayHour: 9, briefingHour: 8,
-};
+export { defaultReminderSettings, type ReminderSettings };
 
 export type ReminderTask = Pick<Task, 'id' | 'title' | 'due_at' | 'all_day' | 'timezone' | 'completed_at' | 'recurrence_rule'>
   & Partial<Pick<Task, 'recurrence_mode' | 'priority'>>;

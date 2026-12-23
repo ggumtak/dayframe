@@ -214,14 +214,19 @@ export function useNewTaskDate(): [NewTaskDate, (next: NewTaskDate) => void] {
   const { data: profile } = useProfile();
   const value: NewTaskDate = profile?.new_task_date === 'none' ? 'none' : 'today';
   const set = useCallback((next: NewTaskDate) => {
-    const before = queryClient.getQueryData<User>(keys.me);
-    if (before) queryClient.setQueryData<User>(keys.me, { ...before, new_task_date: next });
-    api.updateMe({ new_task_date: next })
-      .then((updated) => queryClient.setQueryData(keys.me, updated))
-      .catch((error: unknown) => {
-        if (before) queryClient.setQueryData(keys.me, before);
-        showToast(errorMessage(error), { tone: 'error' });
-      });
+    saveNewTaskDate(next).catch((error: unknown) => showToast(errorMessage(error), { tone: 'error' }));
   }, []);
   return [value, set];
+}
+
+/** Shows the choice at once and takes it back when the server did not save it. */
+export async function saveNewTaskDate(next: NewTaskDate): Promise<void> {
+  const before = queryClient.getQueryData<User>(keys.me);
+  if (before) queryClient.setQueryData<User>(keys.me, { ...before, new_task_date: next });
+  try {
+    queryClient.setQueryData(keys.me, await api.updateMe({ new_task_date: next }));
+  } catch (error) {
+    if (before) queryClient.setQueryData(keys.me, before);
+    throw error;
+  }
 }

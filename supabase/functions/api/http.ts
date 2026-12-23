@@ -112,6 +112,17 @@ export class Supabase {
     return { id: value.id, user_metadata: value.user_metadata };
   }
 
+  /** Merges top-level fields into the signed-in user's metadata. There is no conflict check: read it back to verify. */
+  async updateUser(data: Record<string, string>): Promise<void> {
+    const response = await this.fetcher(new URL("/auth/v1/user", this.config.url), {
+      method: "PUT", headers: { ...this.headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ data }), signal: AbortSignal.timeout(10_000),
+    });
+    await response.body?.cancel();
+    if (response.status === 401 || response.status === 403) throw new ApiProblem(401, "UNAUTHORIZED", "Sign in with a valid Supabase session");
+    if (!response.ok) throw new ApiProblem(503, "AUTH_UNAVAILABLE", "Authentication is temporarily unavailable");
+  }
+
   async rest<T>(
     path: string, query: Record<string, string> = {}, method = "GET",
     body?: object, prefer?: string,
