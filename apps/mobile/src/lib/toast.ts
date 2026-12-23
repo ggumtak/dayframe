@@ -35,8 +35,8 @@ export interface ToastSnapshot {
 
 /** Undo and other actions. The full time stays: a quieter toast must not be a harder one to catch. */
 export const TOAST_ACTION_DURATION = 5500;
-/** An error stays at least this long. */
-export const TOAST_ERROR_DURATION = 4500;
+/** An error is rare and easily missed, so it stays longest. A tap closes it. */
+export const TOAST_ERROR_DURATION = 6000;
 /** A short plain message leaves quickly; a longer one gets the time it takes to read, up to `TOAST_MAX_DURATION`. */
 export const TOAST_PLAIN_DURATION = 2000;
 export const TOAST_MAX_DURATION = 6000;
@@ -52,8 +52,8 @@ function hasAction(toast: Pick<Toast, 'actionLabel' | 'onAction'> | null | undef
 /** Display duration in milliseconds for a given toast. */
 export function toastDurationFor(toast: Pick<Toast, 'message' | 'tone' | 'actionLabel' | 'onAction'>): number {
   if (hasAction(toast)) return TOAST_ACTION_DURATION;
-  const reading = TOAST_PLAIN_DURATION + Math.max(0, toast.message.length - SHORT_MESSAGE) * PER_CHARACTER;
-  return Math.min(TOAST_MAX_DURATION, toast.tone === 'error' ? Math.max(TOAST_ERROR_DURATION, reading) : reading);
+  if (toast.tone === 'error') return TOAST_ERROR_DURATION;
+  return Math.min(TOAST_MAX_DURATION, TOAST_PLAIN_DURATION + Math.max(0, toast.message.length - SHORT_MESSAGE) * PER_CHARACTER);
 }
 
 /*

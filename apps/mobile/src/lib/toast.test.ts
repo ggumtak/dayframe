@@ -69,9 +69,9 @@ test('a replaced toast runs onDismiss; the action runs onAction but not onDismis
   host.unregister();
 });
 
-test('a short plain toast leaves in 2 s, a longer one and an error get reading time, an undo keeps 5.5 s', (t) => {
+test('a short plain toast leaves in 2 s, a longer one gets reading time, an undo keeps 5.5 s, an error 6 s', (t) => {
   assert.equal(TOAST_PLAIN_DURATION, 2000);
-  assert.equal(TOAST_ERROR_DURATION, 4500);
+  assert.equal(TOAST_ERROR_DURATION, 6000);
   assert.equal(TOAST_ACTION_DURATION, 5500);
   const undo = { actionLabel: '실행 취소', onAction: () => {} };
   assert.equal(toastDurationFor({ message: '저장했어요.' }), TOAST_PLAIN_DURATION);
