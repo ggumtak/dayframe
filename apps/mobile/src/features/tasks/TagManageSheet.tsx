@@ -8,6 +8,7 @@ import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { useTagActions, useTags } from '@/data/tasks';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
+import { sayDone } from '@/lib/say';
 import type { Tag } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
@@ -66,14 +67,14 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
     }
     haptic.success();
     actions.rename(target.id, name);
-    showToast(`태그 이름을 @${name}${josa(name, '으로/로')} 바꿨습니다.`);
+    sayDone(`태그 이름을 @${name}${josa(name, '으로/로')} 바꿨습니다.`);
     finish();
   };
 
   const remove = (target: Tag) => {
     haptic.warning();
     actions.remove(target.id);
-    showToast(`@${target.name} 태그를 삭제했습니다.`);
+    sayDone(`@${target.name} 태그를 삭제했습니다.`);
     finish();
   };
 

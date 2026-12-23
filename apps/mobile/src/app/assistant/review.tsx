@@ -25,6 +25,7 @@ import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { weekDays } from '@/features/tasks/weekNav';
 import { api } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
+import { showCopied } from '@/lib/copiedToast';
 import {
   deviceTimeZone, formatDate, formatMinutes, formatTime, instantFor, logicalDayStart, logicalToday, Temporal,
 } from '@/lib/dates';
@@ -235,7 +236,7 @@ export default function Review() {
     if (!shown) return;
     try {
       await Clipboard.setStringAsync(formatReviewCopyText(shown.range, shown.review));
-      showToast('주간 돌아보기를 복사했습니다.');
+      showCopied('주간 돌아보기를 복사했습니다.');
     } catch {
       showToast('복사하지 못했습니다.', { tone: 'error' });
     }

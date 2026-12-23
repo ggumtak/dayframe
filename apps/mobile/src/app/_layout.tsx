@@ -5,20 +5,20 @@ import '@/data/habits';
 import '@/data/tasks';
 
 import { useAssistantRoute } from '@/features/ai/assistantSource';
-import { onlineManager } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Dimensions, type GestureResponderEvent, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppDrawer } from '@/components/AppDrawer';
+import { useTabBarHeight } from '@/components/tabBarHeight';
 import { ToastHost } from '@/components/ToastHost';
 import { EmptyState } from '@/components/ui';
-import { persistOptions, queryClient, resumeWrites, useWritesStalled } from '@/data/client';
+import { persistOptions, queryClient, resumeWrites } from '@/data/client';
 import { SessionProvider, useSession } from '@/data/session';
 import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
@@ -31,7 +31,7 @@ import { GrowthBridge } from '@/features/growth/GrowthBridge';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { PlanningActiveBanner, usePlanningBannerShown } from '@/features/planning/PlanningActiveBanner';
 import { PlanningBridge } from '@/features/planning/PlanningBridge';
-import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { UpdateProvider } from '@/features/update/useUpdate';
@@ -46,11 +46,7 @@ import { HardwareKeyScope } from '../../modules/hardware-keys';
 
 const TASK_TOOLBAR_HEIGHT = 52;
 const BATCH_BAR_CLEARANCE = 116;
-const TAB_STATUS_BANNER_HEIGHT = 24;
 
-const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
-const getOnlineSnapshot = () => onlineManager.isOnline();
-const getOnlineServerSnapshot = () => true;
 // Also after a failed restore: writes queued since then must still be sent.
 const handlePersistSuccess = () => {
   void resumeWrites();
@@ -154,8 +150,7 @@ function SignedInToast() {
   const segments = useSegments() as readonly string[];
   useAssistantRoute(segments);
   const { column, twoPane } = useLayout();
-  const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getOnlineServerSnapshot);
-  const stalled = useWritesStalled();
+  const tabBarHeight = useTabBarHeight();
   const route = segments.join('/');
   useEffect(() => cancelBackExit(), [route]);
   const inTabs = segments[0] === '(tabs)';
@@ -163,9 +158,8 @@ function SignedInToast() {
   const taskChecks = onTodayTab || (inTabs && (segments[1] === 'inbox' || segments[1] === 'upcoming'));
   const habitChecks = inTabs && segments[1] === 'habits';
   const onTaskDetail = segments[0] === 'task';
-  const tabStatusBannerHeight = inTabs && (!online || stalled) ? TAB_STATUS_BANNER_HEIGHT : 0;
   const bottomOffset = inTabs
-    ? TAB_BAR_HEIGHT + tabStatusBannerHeight
+    ? tabBarHeight
     : onTaskDetail
       ? TASK_TOOLBAR_HEIGHT
       : 0;

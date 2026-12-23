@@ -153,12 +153,12 @@ export default function Plan() {
     const askedWindow = day === 'today' && placementClock(dateForPlan, zone, dayStartHour, instant) === null
       ? null : planWindowForDay(earliest, end, currentNow.minutes + 1, day);
     if (!asked.length) {
-      showToast(day === 'tomorrow' ? '내일 배치할 할 일이 없습니다.' : '오늘 배치할 할 일이 없습니다.');
+      showToast(day === 'tomorrow' ? '내일 배치할 할 일이 없습니다.' : '오늘 배치할 할 일이 없습니다.', { why: 'blocked' });
       return;
     }
     if (!askedWindow) {
       setWindowControlsOpen(true);
-      showToast('오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세워 보세요.');
+      showToast('오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세워 보세요.', { why: 'blocked' });
       return;
     }
     setSelectedDay(day);
@@ -196,7 +196,7 @@ export default function Plan() {
   const matchesPlanDay = (instant: Temporal.Instant) => {
     const date = logicalToday(zone, dayStartHour, instant).add({ days: targetDay === 'tomorrow' ? 1 : 0 });
     if (date.equals(planDate) && cachedPlanContext?.date === date.toString() && cachedPlanContext.zone === zone) return true;
-    showToast('날짜가 바뀌었어요. 계획을 다시 세워 주세요.');
+    showToast('날짜가 바뀌었어요. 계획을 다시 세워 주세요.', { why: 'blocked' });
     return false;
   };
 
@@ -210,7 +210,7 @@ export default function Plan() {
       return !mayPlace(task, date)
         || !placementFits(date, block.start, task.duration_minutes ?? block.minutes, zone, dayStartHour, instant);
     })) {
-      showToast('시간이나 시작 조건이 바뀌었어요. 계획을 다시 세워 주세요.');
+      showToast('시간이나 시작 조건이 바뀌었어요. 계획을 다시 세워 주세요.', { why: 'blocked' });
       return;
     }
     const undo: (() => void)[] = [];
@@ -249,7 +249,7 @@ export default function Plan() {
       if (didUpdate) appliedCount += 1;
     }
     if (!appliedCount) {
-      showToast('반영할 수 있는 할 일이 없습니다.');
+      showToast('반영할 수 있는 할 일이 없습니다.', { why: 'blocked' });
       return;
     }
     haptic.success();

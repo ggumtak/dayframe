@@ -1,12 +1,14 @@
-import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/assistant';
+import { applyTaskApp, describeApp, describeSubjectApps, linkedTaskApps } from '@/features/appLink/assistant';
 import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
+import { breakIdeas } from '@/features/breakIdeas/store';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
+import { copySources, kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
 import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
 import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
 import { stepCopy } from '@/features/habitSteps/copy';
 import { activeStepHabit, viewSteps } from '@/features/habitSteps/state';
+import { showCopied } from '@/lib/copiedToast';
 import { uuid } from '@/lib/ids';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
@@ -32,6 +34,7 @@ import { requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import {
   hideTasks,
+  isTaskHidden,
   nextDueAfterComplete,
   nextPosition,
   unhideTasks,
@@ -46,6 +49,7 @@ import {
   withDescendants,
   setTaskKind,
 } from '@/data/tasks';
+import { api } from '@/lib/api';
 import {
   appendChatToRoom,
   askChat,
@@ -142,6 +146,9 @@ import { attachments, type Attachment, loadAttachment } from '@/features/ai/atta
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
+import { itemOrder } from '@/features/ai/itemCommands';
+import { itemCopy } from '@/features/ai/itemCopy';
+import { useChecklistTemplates } from '@/features/tasks/templates';
 import { PLAIN_SETTINGS } from '../../../../../packages/shared/accountSettings';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
 import type { NewTaskDate } from '../../../../../packages/shared/types';
@@ -154,12 +161,15 @@ import { accessPlanning, accessWorkoutPair, accessWorkouts, accessSteps, program
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
+import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
+import { undoFailed } from '@/features/ai/writingCopy';
+import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
 import { diaryWritesFit } from '@/features/diary/model';
-import { getDiaryMap, getMistakeStore, weeklyMemos, writeDiary } from '@/features/diary/store';
+import { getDiaryMap, getMistakeStore, loadDiaryStores, weeklyMemos, writeDiary } from '@/features/diary/store';
 import type { FocusMode } from '@/features/focus/model';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
@@ -198,7 +208,8 @@ import {
   rotationSummaryLabel,
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
-import { keepSubjectLinks } from '@/features/routineRun/subjectApps';
+import { routineDurations } from '@/features/routineRun/store';
+import { keepSubjectLinks, nextPomodoro, withAskedApp } from '@/features/routineRun/subjectApps';
 import { getPreference, writePreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
@@ -256,7 +267,7 @@ import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { habitKey, isHabitKey, syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { duplicateTask, localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { redrawWidgets } from '@/features/widget/render';
 import { useLogicalTodayKey } from '@/lib/clock';
 import {
@@ -276,6 +287,7 @@ import {
 import { COMPLETION_LABELS } from '@/features/settings/prefs';
 import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
+import { say, sayDone } from '@/lib/say';
 import {
   type Habit,
   type HabitLog,
@@ -588,7 +600,7 @@ function enrichPomodoroSubjects(
       ...(meta?.app ? { app: meta.app } : {}),
       ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
     };
-  }), previous, (id) => active.has(id));
+  }), previous, (id) => active.has(id)).map((subject, index) => withAskedApp(subject, subjects[index]));
 }
 
 function formatOrderedPreview(names: readonly string[]): string {
@@ -704,6 +716,7 @@ function actionHistory(action: CommandAction, summary: ActionSummary): string {
   if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
   if (action.kind === 'add_free_note') return COMMAND_KIND_LABEL[action.kind];
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
+  if (isWritingKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
   }
@@ -999,7 +1012,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     return {
       title: displayTitle,
       detail: [
-        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText, minutesText, appText, quoteText, reminder,
+        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText,
+        ...describeSubjectApps(action.habitPomodoroSubjects === 'clear' ? null : action.habitPomodoroSubjects), minutesText, appText, quoteText, reminder,
         taken ? '같은 이름의 습관 있음' : null,
       ].filter(Boolean).join(' · '),
       priority: action.priority,
@@ -1035,10 +1049,16 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       if (label) parts.push(label);
     }
     if (action.habitPomodoro === 'clear') parts.push('뽀모도로 해제');
-    else if (action.habitPomodoro) parts.push(formatPomodoroDisplay(action.habitPomodoro));
-    else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
+    else {
+      const stored = existing ? habitMeta[existing.id]?.pomodoro : undefined;
+      if (action.habitPomodoro || Array.isArray(action.habitPomodoroSubjects)) {
+        parts.push(formatPomodoroDisplay(nextPomodoro(stored, action.habitPomodoro, action.habitPomodoroSubjects)));
+      }
+      if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
+    }
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
+    if (action.habitPomodoroSubjects !== 'clear') parts.push(...describeSubjectApps(action.habitPomodoroSubjects));
     parts.push(...describeApp(action.habitApp ?? undefined));
     if (action.habitEmoji === 'clear') parts.push('아이콘 삭제');
     else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
@@ -1174,7 +1194,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       : null;
     return {
       title: action.rotationName ?? '새 교차 뽀모도로',
-      detail: summary,
+      detail: [summary, ...describeSubjectApps(action.rotationSubjects)].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,
@@ -1188,7 +1208,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       parts.push(`이름 → ${action.rotationName}`);
     }
     if (action.rotationSubjects?.length) {
-      parts.push(action.rotationSubjects.map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '));
+      parts.push(keepSubjectLinks(action.rotationSubjects, existing?.items).map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '), ...describeSubjectApps(action.rotationSubjects));
     }
     if (action.rotationFocus !== null) parts.push(`집중 ${formatDurationMinutes(action.rotationFocus)}`);
     if (action.rotationRest !== null) parts.push(`휴식 ${formatDurationMinutes(action.rotationRest)}`);
@@ -1749,13 +1769,14 @@ export default function AskAssistant() {
   const now = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
 
   const { data: projects, isPending: projectsPending } = useProjects();
-  const { data: sections } = useSections();
-  const { data: tags } = useTags();
+  const { data: sections, isPending: sectionsPending } = useSections();
+  const { data: tags, isPending: tagsPending } = useTags();
   const { data: openTasks, isPending: tasksPending } = useTasks();
   const { data: allHabits, isPending: habitsPending } = useHabits();
   const habitList = useMemo(() => allHabits ?? [], [allHabits]);
   const habitMeta = useHabitMetaMap();
   const projectMeta = useProjectMetaMap();
+  const templates = useChecklistTemplates();
   const dayTypeState = dayTypes.useValue();
   const memoReady = weeklyMemos.useHydrated();
   const typesReady = dayTypes.useHydrated();
@@ -1885,7 +1906,7 @@ export default function AskAssistant() {
     if (autoResetCheckedRef.current || paramRoomId) return;
     autoResetCheckedRef.current = true;
     if (checkAndApplyAutoReset()) {
-      showToast('자동 초기화 주기가 지나 새 대화를 시작했습니다.');
+      showToast('자동 초기화 주기가 지나 새 대화를 시작했습니다.', { why: 'background' });
     }
   }, [isFocused, paramRoomId]);
 
@@ -2078,7 +2099,7 @@ export default function AskAssistant() {
           });
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
-          showToast(programAi.saved);
+          showToast(programAi.saved, { why: 'unseen' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast(programAi.stale, { tone: 'error' });
@@ -2088,7 +2109,7 @@ export default function AskAssistant() {
       const writing = ordered.find(a => a.kind === 'set_workout_memo' || a.kind === 'set_workout_tip')?.operation;
       if (writing?.kind === 'set_workout_memo' || writing?.kind === 'set_workout_tip') {
         if (!account || ordered.length !== 1 || claimedAccountId() !== account.id) {
-          showToast('운동 메모나 팁 하나만 선택해 주세요.');
+          showToast('운동 메모나 팁 하나만 선택해 주세요.', { why: 'blocked' });
           return { appliedCount: 0, showedToast: true };
         }
         try {
@@ -2096,7 +2117,7 @@ export default function AskAssistant() {
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: writing.title + ' 저장 완료' });
-          showToast(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
+          say(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast('최신 운동 자료를 다시 확인해 주세요.', { tone: 'error' });
@@ -2106,14 +2127,15 @@ export default function AskAssistant() {
       const memo = ordered.find(a => a.kind === 'set_weekly_memo')?.operation;
       if (memo?.kind === 'set_weekly_memo') {
         if (!account || ordered.length !== 1 || weeklyMemos.get()[memo.key.split('/')[1]] !== memo.prior) {
-          showToast('최신 주간 메모만 따로 선택해 주세요.');
+          showToast('최신 주간 메모만 따로 선택해 주세요.', { why: 'blocked' });
           return { appliedCount: 0, showedToast: true };
         }
         try {
           const pulled = await saveMemo(account.id, memo);
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', text: memo.title + '를 저장했어요.' });
-          showToast(pulled ? '주간 메모를 저장했어요.' : '저장했어요. 동기화를 기다리고 있어요.');
+          if (pulled) sayDone('주간 메모를 저장했어요.');
+          else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast('동기화 후 주간 메모를 다시 확인해 주세요.', { tone: 'error' });
@@ -2123,7 +2145,7 @@ export default function AskAssistant() {
       const dayOps = ordered.flatMap(({ operation: op }) => op && 'change' in op ? [op] : []);
       if (dayOps.length) {
         if (dayOps.length !== ordered.length || !account) {
-          showToast('하루 유형 변경만 따로 선택해 주세요.');
+          showToast('하루 유형 변경만 따로 선택해 주세요.', { why: 'blocked' });
           return { appliedCount: 0, showedToast: true };
         }
         try {
@@ -2134,7 +2156,8 @@ export default function AskAssistant() {
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied',
             text: '반영했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
-          showToast(pulled ? '하루 유형을 변경했어요.' : '저장했어요. 동기화를 기다리고 있어요.');
+          if (pulled) sayDone('하루 유형을 변경했어요.');
+          else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: ordered.length, showedToast: true };
         } catch {
           showToast('동기화 후 하루 유형과 연결을 다시 확인해 주세요.', { tone: 'error' });
@@ -2287,12 +2310,45 @@ export default function AskAssistant() {
             staleCount += 1;
             continue;
           }
+        } else if (action.operation && isWritingOperation(action.operation)) {
+          const undo = account && !autoChat
+            ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
+          if (!undo) {
+            staleCount += 1;
+            continue;
+          }
+          if (undo === 'permanent') {
+            allUndoable = false;
+            hadPermanentDelete = true;
+          } else undoSteps.push(undo);
+          appliedCount += 1;
         } else if (action.operation) {
-          const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
+          const outcome = await applyWorkspaceOperation(action.operation, focusRef.current, {
             run: runRef.current, tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
+            order: () => itemOrder((queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen).filter((task) => !task.completed_at),
+              queryClient.getQueryData<Project[]>(keys.projects) ?? liveProjects, queryClient.getQueryData<Section[]>(keys.sections) ?? liveSections,
+              (id) => !!projectMetaRef.current[id]?.pinned),
+            duplicate: async (id) => {
+              // An earlier change in this batch reaches the cache a moment after it is made.
+              await new Promise((done) => setTimeout(done, 0));
+              const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? await api.completedTasks().catch(() => null);
+              if (!completed) return null;
+              const rows = [...queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen, ...completed]
+                .filter((item) => !deletedInBatch.has(item.id) && !isTaskHidden(item.id));
+              const task = rows.find((item) => item.id === id && !item.completed_at);
+              const copy = task && duplicateTask(taskActions.create, task,
+                rows.filter((item) => item.parent_task_id === id).sort((a, b) => Number(!!a.completed_at) - Number(!!b.completed_at) || a.position - b.position),
+                liveTagNamesByTaskId.get(id));
+              return copy ? () => taskActions.remove(copy) : null;
+            },
+            reorderTasks: taskActions.reorder,
           });
           if (!outcome) {
             staleCount += 1;
+            continue;
+          }
+          if (outcome.saved && !await outcome.saved) {
+            showToast(itemCopy.orderFailed, { tone: 'error' });
             continue;
           }
           if (outcome.undo) undoSteps.push(outcome.undo);
@@ -2845,7 +2901,7 @@ export default function AskAssistant() {
         } else if (action.kind === 'promote_subtask' && action.taskId) {
           const existing = liveTaskById.get(action.taskId);
           if (!existing || !existing.parent_task_id || deletedInBatch.has(existing.id)) continue;
-          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
+          const openSnapshot = copySources() ?? [];
           const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
@@ -3202,18 +3258,12 @@ export default function AskAssistant() {
           if (action.habitPomodoro === 'clear') {
             metaPatch.pomodoro = undefined;
             hasMetaChange = true;
-          } else if (action.habitPomodoro !== null) {
-            metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
-              ? {
-                ...action.habitPomodoro,
-                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects),
-              }
-              : action.habitPomodoro;
+          } else if (action.habitPomodoro || Array.isArray(action.habitPomodoroSubjects)
+            || (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects)) {
+            metaPatch.pomodoro = nextPomodoro(prevMeta?.pomodoro, action.habitPomodoro, Array.isArray(action.habitPomodoroSubjects)
+              ? enrichPomodoroSubjects(action.habitPomodoroSubjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects)
+              : action.habitPomodoroSubjects);
             metaPatch.minutes = undefined;
-            hasMetaChange = true;
-          } else if (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects) {
-            const { subjects: _removed, ...restPomodoro } = prevMeta.pomodoro;
-            metaPatch.pomodoro = restPomodoro;
             hasMetaChange = true;
           }
 
@@ -3222,7 +3272,7 @@ export default function AskAssistant() {
             hasMetaChange = true;
           } else if (typeof action.habitMinutes === 'number') {
             metaPatch.minutes = action.habitMinutes;
-            if (action.habitPomodoro === null) metaPatch.pomodoro = undefined;
+            if (action.habitPomodoro === null && !Array.isArray(action.habitPomodoroSubjects)) metaPatch.pomodoro = undefined;
             hasMetaChange = true;
           }
 
@@ -3777,7 +3827,7 @@ export default function AskAssistant() {
           );
           return { appliedCount: 0, showedToast: false };
         }
-        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.');
+        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
 
@@ -3798,7 +3848,7 @@ export default function AskAssistant() {
       navigate?.();
       if (releasePending) {
         dismissSteps.forEach(step => step());
-        showToast(planningCopy.planningPending);
+        showToast(planningCopy.planningPending, { why: 'background' });
         return { appliedCount, showedToast: true };
       }
       if (flowHandledToast) return { appliedCount, showedToast: true };
@@ -3811,7 +3861,7 @@ export default function AskAssistant() {
           actionLabel: '실행 취소',
           onAction: async () => {
             if (!await undoBatch(undoSteps)) {
-              showToast(stepCopy.stale, { tone: 'error' });
+              showToast(undoFailed, { tone: 'error' });
               return;
             }
             appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
@@ -3820,7 +3870,9 @@ export default function AskAssistant() {
         });
       } else {
         dismissSteps.forEach((step) => step());
-        showToast(toastMessage);
+        // The chat lists what was done. Not what was left out, nor once another screen covers it.
+        if (staleCount || navigate || diaryKept) showToast(toastMessage, { why: 'unseen' });
+        else sayDone(toastMessage);
       }
       return { appliedCount, showedToast: true };
     } finally {
@@ -3845,14 +3897,14 @@ export default function AskAssistant() {
     if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
 
     if (!typesReady || !metaReady || !allHabits) {
-      showToast('습관과 하루 유형을 불러온 뒤 다시 시도해 주세요.');
+      showToast('습관과 하루 유형을 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     const shareWriting = attachWriting && !targetRoomOverride;
     const included = !targetRoomOverride && attachment;
     let extra: Workspace['attachment'];
     if (included === '주간 메모' && !memoReady) {
-      showToast('주간 메모를 불러온 뒤 다시 시도해 주세요.');
+      showToast('주간 메모를 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     if (included) {
@@ -3866,10 +3918,14 @@ export default function AskAssistant() {
     followEnd.current = true;
     composerRef.current?.clear();
 
+    // On a cold start nothing has read these yet, and an empty 실수노트 would pass for one without a 다짐.
+    insights.get();
+    resolutionSelection.get();
     const [liveOverrides, liveFocusPrefs, liveReminderSettings] = await Promise.all([
       loadReminderOverrides(),
       loadFocusPrefs(),
       loadReminderSettings(),
+      loadDiaryStores(),
     ]);
     if (scope.signal.aborted || getAskRoomRuntime(targetRoomId).status === 'loading') return;
     if ((included || shareWriting) && (!account || claimedAccountId() !== account.id
@@ -4191,6 +4247,11 @@ export default function AskAssistant() {
       taskRun: runRef.current.preview,
       tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id) })),
       habits: directoryHabits.all, lists: contextLists, filters,
+      order: itemOrder(liveOpen, liveProjects, liveSections, (id) => !!projectMetaRef.current[id]?.pinned),
+      // Left out of the card until the finished ones are read too.
+      subtasks: (id) => queryClient.getQueryData(keys.completedTasks)
+        ? [...liveOpen, ...liveCompletedSorted].filter((task) => task.parent_task_id === id).length : 0,
+      templates: [...templates.custom, ...templates.builtin], breakIdeas: await breakIdeas.getWhenReady(), runLengths: await routineDurations.getWhenReady(),
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
       dayData: { calendar: liveDayTypes, meta: liveHabitMeta },
@@ -4201,6 +4262,9 @@ export default function AskAssistant() {
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
       insights: visibleInsights,
+      resolution: resolutionSelection.get(),
+      commitments: Object.fromEntries(Object.entries(getMistakeStore().reviews).flatMap(([week, review]) => review.weeklyCommitment ? [[week, review.weeklyCommitment]] : [])),
+      newId: uuid,
       diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
       mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
       shareWriting,
@@ -4227,7 +4291,7 @@ export default function AskAssistant() {
 
     if (promptParts.prefix.length + promptParts.dynamic.length > 180000) {
       composerRef.current?.restoreIfEmpty(text);
-      showToast('요청 자료가 너무 커요. 자료를 줄여 다시 시도해 주세요.');
+      showToast('요청 자료가 너무 커요. 자료를 줄여 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     await runAskInBackground({
@@ -4362,7 +4426,7 @@ export default function AskAssistant() {
     if (!isFocused || !autoSubmitQuery) return;
     const submitKey = `${paramReq}:${paramRoomId}:${autoSubmitQuery}`;
     if (submitKey === lastSubmittedKeyRef.current || consumedRouteSubmits.has(submitKey)) return;
-    if (!keyReady || !hasKey || tasksPending || habitsPending || !typesReady || !metaReady || projectsPending) return;
+    if (!keyReady || !hasKey || tasksPending || habitsPending || !typesReady || !metaReady || projectsPending || sectionsPending || tagsPending) return;
     const targetRoomId = paramRoomId || getActiveRoom().id;
     // Without a unique `req` token, never clobber an already running request in the same room.
     if (!paramReq && isAskRoomBusy(targetRoomId)) return;
@@ -4377,7 +4441,7 @@ export default function AskAssistant() {
       void submitRef.current(autoSubmitQuery, true, targetRoomId);
     }, 0);
     return () => clearTimeout(timer);
-  }, [isFocused, autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, typesReady, metaReady, projectsPending]);
+  }, [isFocused, autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, typesReady, metaReady, projectsPending, sectionsPending, tagsPending]);
 
   const hasInvalidChosen = chosen.some((draft) => draft.action.kind === 'add_task' && !draft.action.title?.trim());
   const hasDelete = chosen.some((draft) => isDeleteAction(draft.action));
@@ -4413,7 +4477,7 @@ export default function AskAssistant() {
   const handleNewRoom = () => {
     haptic.tap();
     if (activeRoom.messages.length === 0 && isAskRoomBusy(roomId)) {
-      showToast('현재 대화가 시작되는 중입니다. 잠시 후 새 대화를 만들어 주세요.');
+      showToast('현재 대화가 시작되는 중입니다. 잠시 후 새 대화를 만들어 주세요.', { why: 'blocked' });
       return;
     }
     setAttachWriting(false);
@@ -4438,20 +4502,20 @@ export default function AskAssistant() {
   const handleClearCurrentRoom = () => {
     clearChatRoom(roomId);
     setVisibleCount(40);
-    showToast('현재 대화를 초기화했습니다.');
+    sayDone('현재 대화를 초기화했습니다.');
   };
 
   const handleDeleteRoom = (target: ChatRoom) => {
     deleteChatRoom(target.id);
     setVisibleCount(40);
-    showToast('대화방을 삭제했습니다.');
+    sayDone('대화방을 삭제했습니다.');
   };
 
   const copyMessage = useCallback(async (text: string) => {
     try {
       await Clipboard.setStringAsync(text);
       haptic.tap();
-      showToast('답변을 복사했습니다.');
+      showCopied('답변을 복사했습니다.');
     } catch {
       showToast('답변을 복사하지 못했습니다.', { tone: 'error' });
     }
@@ -4854,7 +4918,7 @@ export default function AskAssistant() {
                     selected={chatState.autoResetDays === option.days}
                     onPress={() => {
                       setAutoResetDays(option.days);
-                      showToast(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
+                      say(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
                     }} />
                 ))}
               </View>

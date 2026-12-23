@@ -1,17 +1,7 @@
-import { Temporal } from '@js-temporal/polyfill';
-
-import type { StartOfWeek } from '../settings/prefs.ts';
-
-import { isGrowthKey, readPage, type Commitment, type Entry, type Item, type Link, type Practice, practicesKey } from './model.ts';
+import { addDays, inWeek, isGrowthKey, readPage, weekOf, type Commitment, type Entry, type Item, type Link, type Practice, practicesKey } from './model.ts';
 import { type Book, current, update } from './state.ts';
 
-export function weekOf(day: string, start: StartOfWeek) {
-  const date = Temporal.PlainDate.from(day);
-  return date.subtract({ days: start === 'monday' ? date.dayOfWeek - 1 : date.dayOfWeek % 7 }).toString();
-}
-
-export const addDays = (day: string, days: number) => Temporal.PlainDate.from(day).add({ days }).toString();
-export const inWeek = (day: string, week: string) => day >= week && day <= addDays(week, 6);
+export { addDays, inWeek, weekOf };
 export const linkKey = (l: Pick<Link, 'kind' | 'id'>) => l.kind + ':' + l.id;
 export const hasWriting = (v: Entry) => !!(v.next || v.did || v.value || (v.seconds && !v.focusId));
 const newest = (a: Item, b: Item) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id);

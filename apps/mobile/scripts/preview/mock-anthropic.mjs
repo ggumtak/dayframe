@@ -208,6 +208,47 @@ function command(user) {
       actions: [commandAction('set_schedule_feedback', today.date, [['diary_content', '오전에 산책했어요.']])] };
   }
 
+  if (requestText === '목록이랑 섹션 순서 바꾸고 복제도 해 줘') {
+    const ids = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(user)?.[1] ?? '').split('\n')
+      .map((row) => /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim());
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('reorder_lists', '', [['ordered_ids', ids('lists').slice(1).join(',')]]),
+      commandAction('reorder_sections', '', [['ordered_ids', ids('sections').reverse().join(',')]]),
+      commandAction('duplicate_task', firstTask.id),
+      commandAction('add_template', '', [['title', '주말 청소'], ['subtask', '창문 닦기'], ['subtask', '이불 빨기']]),
+    ] };
+  }
+
+  if (requestText === '이번 주 다짐은 그림으로 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_practice_pledge', '00000000-0000-4000-8010-000000000004', [['pledge_text', '하루에 한 장씩 그리기']])] };
+  if (requestText === '다음 주 한 가지 다짐 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_week_commitment', '', [['commitment', '물도 마시기']])] };
+  if (requestText === '오늘 연습이랑 이번 주 다짐 적어 줘' || requestText === '발표는 이뤘고 바다는 지워 줘') {
+    const id = '00000000-0000-4000-8010-000000000001';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: requestText.startsWith('발표')
+      ? [commandAction('update_wish', 'talk', [['wish_done', 'true']]), commandAction('delete_wish', 'sea')]
+      : [commandAction('log_practice', id, [['did', '두 번째 문단까지 말하기'], ['next', '세 번째 문단'], ['duration_minutes', '15'], ['measured', '95']]),
+        commandAction('set_practice_pledge', id, [['pledge_text', '발표 첫 이 분을 원고 없이 녹음하기']]),
+        commandAction('update_practice', id, [['goal', '영어로 십 분 발표하기'], ['target_date', '2099-05-01']])] };
+  if (requestText === '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘') {
+    const idea = JSON.parse(/"breakIdeas":(\[.*?\])/.exec(user)?.[1] ?? '[]')[0];
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('add_break_idea', '', [['title', '창밖 보기']]),
+      commandAction('delete_break_idea', idea?.id ?? ''),
+      commandAction('add_run_length', '', [['duration_minutes', '40']]),
+      commandAction('remove_run_length', '', [['duration_minutes', '90']]),
+      commandAction('add_rotation', '', [['rotation_name', '언어'], ['rotation_subjects', '단어 외우기|25|com.example.books, 듣기|15']]),
+    ] };
+  }
+
+  if (requestText === '교차 과목 앱 바꿔 줘') {
+    const habit = (name) => new RegExp('(?:^|\\| )id=([^| \\n]+)[^\\n]*' + name, 'm').exec(/<habits>\n([\s\S]*?)\n<\/habits>/.exec(user)?.[1] ?? '')?.[1] ?? '';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('update_habit', habit('독서 20분'), [['habit_pomodoro_subjects', '단어, 듣기||com.example.books']]),
+      commandAction('update_habit', habit('명상 10분'), [['priority', '1'], ['habit_pomodoro_subjects', '호흡|25|없는 앱, 걷기|25']]),
+    ] };
+  }
+
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };

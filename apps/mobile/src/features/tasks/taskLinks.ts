@@ -2,6 +2,8 @@ import { createContext } from 'react';
 
 import { createLocalStore } from '@/lib/localStore';
 
+import { parseTaskLinks } from '../../../../../packages/shared/taskLinks';
+
 import { taskDescendantIds, type TaskLink } from './taskChain';
 import { habitKey, repositionInTodayOrder } from './todayOrder';
 import { todayOrder } from './todayOrderStore';
@@ -12,15 +14,7 @@ import { todayOrder } from './todayOrderStore';
  */
 export const taskLinks = createLocalStore<Record<string, TaskLink>>({
   key: 'dayframe-task-links-v1', initial: {}, accountScoped: true,
-  parse: raw => {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    const links: Record<string, TaskLink> = {};
-    for (const [id, link] of Object.entries(value as Record<string, Partial<TaskLink> | null>)) {
-      if (link && (link.kind === 'task' || link.kind === 'habit') && typeof link.id === 'string') links[id] = { kind: link.kind, id: link.id };
-    }
-    return links;
-  },
+  parse: raw => parseTaskLinks(JSON.parse(raw)),
 });
 
 const sameOrder = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);

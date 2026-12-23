@@ -2,29 +2,40 @@ import { router } from 'expo-router';
 
 import { createMistake, editMistake, getDiaryMap, getMistakeStore, removeDiaryEntry, removeMistake,
   restoreDeletedDiary, restoreMistakeChange, saveMistakeFixPlan, toggleMistakeDone } from '@/features/diary/store';
+import { addBreakIdea, breakIdeas, removeBreakIdea, restoreBreakIdea } from '@/features/breakIdeas/store';
 import { applyDayTypeEdit } from '@/features/dayType/store';
+import { addDuration, removeDuration } from '@/features/routineRun/durations';
 import { isRoutineRunActive } from '@/features/routineRun/run';
+import { routineDurations } from '@/features/routineRun/store';
 import { habitModalOpen } from '@/features/taskRun/store';
 import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
 import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
+import { savePositions, type useTaskActions } from '@/data/tasks';
+import { deleteCustomTemplate, getCustomTemplates, restoreCustomTemplate, saveCustomTemplate } from '@/features/tasks/templates';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
 import { setTabHidden } from '@/features/settings/tabBar';
 import { getTabBarConfig, setTabBarConfig } from '@/features/settings/tabBarStore';
 
+import { sameIdea } from '../../../../../packages/shared/breakIdeas.ts';
+
 import { guideRoute } from './appGuide';
+import { type ItemOrder, orderChange } from './itemCommands';
 import type { WorkspaceOperation } from './workspaceCommands';
 
 interface Applied {
   undo?: () => void;
   navigate?: () => void;
   timer?: boolean;
+  /** Not kept on this device first: false when the server did not take it. */
+  saved?: Promise<boolean>;
 }
 
-type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown> };
+type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown>;
+  order: () => ItemOrder; duplicate: (id: string) => Promise<(() => void) | null>; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
-export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
+export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null | Promise<Applied | null> {
   switch (op.kind) {
     case 'complete_planning':
     case 'skip_planning':
@@ -34,6 +45,24 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'accept_planning_draft':
     case 'undo_day_type_change':
       // The asynchronous native release, habit logs and durable account writes run in ask.tsx.
+      return null;
+    case 'choose_resolution':
+    case 'clear_resolution':
+    case 'set_week_commitment':
+    case 'link_mistake_task':
+    case 'add_wish':
+    case 'update_wish':
+    case 'reorder_wishes':
+    case 'delete_wish':
+    case 'add_practice':
+    case 'update_practice':
+    case 'log_practice':
+    case 'update_practice_log':
+    case 'delete_practice_log':
+    case 'set_practice_pledge':
+    case 'delete_practice_pledge':
+    case 'check_skin':
+      // Kept per account: writingRuntime.ts applies them.
       return null;
     case 'set_reading_goal':
     case 'add_reading_book':
@@ -53,6 +82,50 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'reorder_day_types': {
       const applied = applyDayTypeEdit(op.edit);
       return applied && 'undo' in applied ? applied : null;
+    }
+    case 'duplicate_task':
+      return current.duplicate(op.target.id).then((undo) => undo && { undo });
+    case 'reorder_tasks':
+    case 'reorder_lists':
+    case 'reorder_sections': {
+      const change = orderChange(current.order(), op.kind, op.ids);
+      if (!change) return null;
+      if (op.kind === 'reorder_tasks') {
+        current.reorderTasks(change.next);
+        return { undo: () => current.reorderTasks(change.before) };
+      }
+      const rows = op.kind === 'reorder_lists' ? 'projects' : 'sections';
+      return { saved: savePositions(rows, change.next), undo: () => savePositions(rows, change.before) };
+    }
+    case 'add_template': {
+      if (getCustomTemplates().some(item => item.title === op.input.title)) return null;
+      const created = saveCustomTemplate({ ...op.input, icon: 'check-square' });
+      return { undo: () => deleteCustomTemplate(created.id) };
+    }
+    case 'delete_template': {
+      const index = getCustomTemplates().findIndex(item => item.id === op.template.id);
+      const template = getCustomTemplates()[index];
+      if (!template || template !== op.template) return null;
+      deleteCustomTemplate(template.id);
+      return { undo: () => restoreCustomTemplate(template, index) };
+    }
+    case 'add_break_idea': {
+      if (breakIdeas.get().some(item => sameIdea(item.text, op.text))) return null;
+      const added = addBreakIdea(op.text);
+      return added && { undo: () => removeBreakIdea(added.id) };
+    }
+    case 'delete_break_idea': {
+      const index = breakIdeas.get().findIndex(item => item.id === op.idea.id && item.text === op.idea.text);
+      const removed = index < 0 ? undefined : removeBreakIdea(op.idea.id);
+      return removed ? { undo: () => restoreBreakIdea(removed, index) } : null;
+    }
+    case 'add_run_length':
+    case 'remove_run_length': {
+      const adding = op.kind === 'add_run_length', list = routineDurations.get();
+      if (list.includes(op.minutes) === adding) return null;
+      const [change, back] = adding ? [addDuration, removeDuration] : [removeDuration, addDuration];
+      routineDurations.set(now => change(now, op.minutes));
+      return { undo: () => routineDurations.set(now => back(now, op.minutes)) };
     }
     case 'search_tasks':
       return { navigate: () => router.push({ pathname: '/search', params: { q: op.query } }) };
@@ -97,7 +170,8 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
         : setTabHidden(before, op.tab, op.kind === 'hide_tab');
       setTabBarConfig(next);
       return { undo: () => {
-        if (JSON.stringify(getTabBarConfig()) === JSON.stringify(next)) setTabBarConfig(before);
+        if (JSON.stringify(getTabBarConfig()) !== JSON.stringify(next)) return false;
+        setTabBarConfig(before);
       } };
     }
     case 'start_run_focus':
@@ -129,7 +203,10 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       }
       updateInsight(op.entry.id, op.patch);
       const edited = insights.get().find(item => item.id === op.entry.id);
-      return { undo: () => insights.set(list => list.map(item => item === edited ? op.entry : item)) };
+      return { undo: () => {
+        if (!edited || !insights.get().includes(edited)) return false;
+        insights.set(list => list.map(item => item === edited ? op.entry : item));
+      } };
     }
     case 'add_mistake':
     case 'update_mistake':

@@ -20,6 +20,7 @@ import {
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
+import { claimedAccountId } from '@/data/client';
 import { runAi } from '@/features/ai/client';
 import { ErrorDetail } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
@@ -31,6 +32,7 @@ import { nowContext } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
+import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
@@ -66,7 +68,7 @@ import {
   searchDiaryEntries,
 } from './model';
 import { useWritingInput } from './useWritingInput';
-import { clearDiaryOtherTexts, getDiaryMap, moveOtherTextIntoDiary, saveDiaryContent, useDiaryMap } from './store';
+import { dismissOtherTexts, getDiaryMap, moveOtherTextIntoDiary, saveDiaryContent, useDiaryMap } from './store';
 
 const needsWebHeightFallback = Platform.OS === 'web' && typeof document !== 'undefined'
   && !globalThis.CSS?.supports('field-sizing', 'content');
@@ -234,6 +236,11 @@ function DiaryVersionsSection({
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const [versionsOpen, openVersions] = useState(false);
+  const dismiss = (message: string, text?: string) => {
+    const owner = claimedAccountId();
+    const undo = dismissOtherTexts(dateIso, text);
+    if (undo) showToast(message, { actionLabel: '실행 취소', onAction: () => { if (claimedAccountId() === owner) undo(); } });
+  };
 
   return (
     <>
@@ -253,7 +260,7 @@ function DiaryVersionsSection({
                         label="복사"
                         onPress={() => {
                           void Clipboard.setStringAsync(text)
-                            .then(() => showToast('다른 기록을 복사했습니다.'))
+                            .then(() => showCopied('다른 기록을 복사했습니다.'))
                             .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
                         }}
                       />
@@ -267,7 +274,7 @@ function DiaryVersionsSection({
                             return;
                           }
                           if (lastOne) openVersions(false);
-                          showToast('본문에 붙였습니다.');
+                          showToast('본문에 붙였습니다.', { why: 'unseen' });
                         }}
                       />
                       <Chip
@@ -276,9 +283,8 @@ function DiaryVersionsSection({
                         tone="danger"
                         onPress={() => {
                           const lastOne = otherTexts.length <= 1;
-                          clearDiaryOtherTexts(dateIso, i);
+                          dismiss('다른 기록을 지웠습니다.', text);
                           if (lastOne) openVersions(false);
-                          showToast('다른 기록을 지웠습니다.');
                         }}
                       />
                     </View>
@@ -292,9 +298,8 @@ function DiaryVersionsSection({
                   label="모두 지우기"
                   kind="ghost"
                   onPress={() => {
-                    clearDiaryOtherTexts(dateIso);
+                    dismiss('다른 기록을 모두 지웠습니다.');
                     openVersions(false);
-                    showToast('다른 기록을 모두 지웠습니다.');
                   }}
                 />
               </View>
@@ -1259,7 +1264,7 @@ export function ThoughtDiaryView({
     const current = mounted?.getDraft() ?? getDiaryMap()[reviewDate]?.content ?? '';
     const result = appendDayReview(current, lines, starter);
     if (result.status !== 'ok') {
-      showToast(result.status === 'empty' ? '이미 일기에 있는 내용입니다.' : '일기 글자 수를 초과합니다. 항목을 줄여 주세요.');
+      showToast(result.status === 'empty' ? '이미 일기에 있는 내용입니다.' : '일기 글자 수를 초과합니다. 항목을 줄여 주세요.', { why: 'blocked' });
       return;
     }
     onReviewDateChange(null);

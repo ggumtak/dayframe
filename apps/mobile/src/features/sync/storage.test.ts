@@ -113,9 +113,10 @@ function memoryDevices() {
         const fault = data.get('simulate-disk-fault');
         if (fault === 'all' || fault === what || (fault === 'copy' && keys.some(k => k.startsWith('account-sync/quarantine/')))) throw Error('disk refused');
       };
+      const unread = keys => { if (keys.includes(data.get('simulate-unreadable'))) throw Error('read refused'); };
       export default {
         getAllKeys: async () => [...data.keys()],
-        multiGet: async keys => keys.map(k => [k, data.get(k) ?? null]),
+        multiGet: async keys => { unread(keys); return keys.map(k => [k, data.get(k) ?? null]); },
         multiSet: async pairs => {
           refuse('set', pairs.map(([k]) => k));
           const fault = data.get('simulate-step-write');
@@ -125,7 +126,7 @@ function memoryDevices() {
           if (step && fault === 'after') throw Error('lost disk reply');
         },
         multiRemove: async keys => { refuse('remove', keys); keys.forEach(k => data.delete(k)); },
-        getItem: async k => data.get(k) ?? null,
+        getItem: async k => { unread([k]); return data.get(k) ?? null; },
         setItem: async (k,v) => { refuse('set', [k]); data.set(k,v); },
         removeItem: async k => { data.delete(k); }
       };
@@ -1849,5 +1850,22 @@ test('broken diary day · it is never sent, overwritten or taken for a deletion,
     await plain.write(last, {});
     await plain.sync(last);
     assert.equal(plain.rows.get(key)?.payload, null);
+  } finally { hooks.deregister(); }
+});
+
+test('a refused read after the account was bound answers with the bound row, so an edit cannot delete the rest', async () => {
+  const hooks = memoryDevices();
+  try {
+    const days = JSON.stringify({ '2026-12-01': { lines: ['a'] }, '2026-12-02': { lines: ['b'] } });
+    const first = await loadStorage('device=unread');
+    await first.bindRecords('owner', 'owner');
+    await first.recordStorage.setItem(diaryKey, days);
+    const again = await loadStorage('device=unread&restart');
+    await again.recordStorage.setItem('simulate-unreadable', diaryKey);
+    await assert.rejects(again.recordStorage.getItem(diaryKey), /read refused/);
+    await again.recordStorage.setItem('simulate-unreadable', '');
+    await again.bindRecords('owner', 'owner');
+    await again.recordStorage.setItem('simulate-unreadable', diaryKey);
+    assert.equal(await again.recordStorage.getItem(diaryKey), days);
   } finally { hooks.deregister(); }
 });

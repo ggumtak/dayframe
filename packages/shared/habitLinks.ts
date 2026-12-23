@@ -71,6 +71,18 @@ export function descendantIds(
   return result;
 }
 
+/** False when making `id` follow `parent` would close a loop of habits waiting on each other. */
+export function canFollow(id: string, parent: string, links: Readonly<Record<string, { after?: string } | undefined>>): boolean {
+  const seen = new Set([id]);
+  let cursor: string | undefined = parent;
+  while (cursor && cursor !== WAKE) {
+    if (seen.has(cursor)) return false;
+    seen.add(cursor);
+    cursor = links[cursor]?.after;
+  }
+  return true;
+}
+
 /** True when pointing `childId.after = candidateParent` (with `removedId` gone) would not create a cycle. */
 function isAcyclicParent(
   childId: string,

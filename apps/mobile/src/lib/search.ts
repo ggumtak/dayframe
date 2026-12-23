@@ -1,5 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { isQuickFilterKey, type QuickFilterKey } from '../../../../packages/shared/savedFilters.ts';
+
 import { dueDate, logicalToday } from './dayMath.ts';
 import type { Priority, Task } from './shared';
 import { isStaleTask } from './smart.ts';
@@ -61,7 +63,8 @@ export function matchScore(target: string, needle: string): number {
 
 export type SearchDueFilter = 'today' | 'overdue' | 'week' | 'none';
 
-export type QuickFilterKey = 'overdue' | 'today' | 'week' | 'p1' | 'repeating' | 'checklist' | 'stale' | 'unscheduled';
+
+export { isQuickFilterKey, QUICK_FILTER_KEYS, type QuickFilterKey } from '../../../../packages/shared/savedFilters.ts';
 
 export const QUICK_FILTER_LABELS: Record<QuickFilterKey, string> = {
   overdue: '기한 지남',
@@ -73,13 +76,6 @@ export const QUICK_FILTER_LABELS: Record<QuickFilterKey, string> = {
   stale: '미룬 일',
   unscheduled: '날짜 없음',
 };
-
-export const QUICK_FILTER_KEYS: readonly QuickFilterKey[] = [
-  'overdue', 'today', 'week', 'p1', 'repeating', 'checklist', 'stale', 'unscheduled',
-];
-
-export const isQuickFilterKey = (value: string): value is QuickFilterKey =>
-  (QUICK_FILTER_KEYS as readonly string[]).includes(value);
 
 export interface ParsedSearchQuery {
   /** First positive priority filter (`p1`–`p4`), or null when none; see `priorities` for multi-priority union. */

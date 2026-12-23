@@ -37,6 +37,7 @@ import { priorityMark } from '@/features/tasks/priority';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { formatDue, isPastDue } from '@/lib/dates';
 import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
+import { say } from '@/lib/say';
 import { matchScore, searchTasks } from '@/lib/search';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -277,7 +278,7 @@ function CommandPaletteOverlay() {
         run: () => {
           const next = isDark ? 'light' : 'dark';
           setMode(next);
-          showToast(next === 'dark' ? '다크 모드로 전환했습니다.' : '라이트 모드로 전환했습니다.');
+          say(next === 'dark' ? '다크 모드로 전환했습니다.' : '라이트 모드로 전환했습니다.');
         },
       },
       {
@@ -289,7 +290,7 @@ function CommandPaletteOverlay() {
         keywords: ['density', '밀도', '컴팩트', '여유롭게', '간격', '외관'],
         run: () => {
           setPersonalPrefs({ density: nextDensity });
-          showToast(`표시 밀도를 '${DENSITY_LABELS[nextDensity]}'(으)로 변경했습니다.`);
+          showToast(`표시 밀도를 '${DENSITY_LABELS[nextDensity]}'(으)로 변경했습니다.`, { why: 'unseen' });
         },
       },
       {
@@ -303,7 +304,7 @@ function CommandPaletteOverlay() {
           const next = !hapticsOn;
           setHapticsEnabled(next);
           if (next) haptic.tap();
-          showToast(next ? '진동 피드백을 켰습니다.' : '진동 피드백을 껐습니다.');
+          showToast(next ? '진동 피드백을 켰습니다.' : '진동 피드백을 껐습니다.', { why: 'unseen' });
         },
       },
       {

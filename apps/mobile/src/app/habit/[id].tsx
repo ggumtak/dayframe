@@ -51,6 +51,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import type { HabitCadence, HabitLogStatus, Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
@@ -333,7 +334,7 @@ export default function HabitDetail() {
       const result = await changeHabitGoal(targetHabit, { cadence: nextCadence, target_count: nextTarget });
       if (result.migrated) {
         haptic.success();
-        showToast(`‘${targetHabit.name}’ 목표를 ${nextCadence === 'daily' ? '매일' : '매주'} ${nextTarget}회로 바꿨습니다.`);
+        sayDone(`‘${targetHabit.name}’ 목표를 ${nextCadence === 'daily' ? '매일' : '매주'} ${nextTarget}회로 바꿨습니다.`);
         if (mountedRef.current) {
           router.replace({ pathname: '/habit/[id]', params: { id: result.id } });
         }

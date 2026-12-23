@@ -233,7 +233,9 @@ test("connector cache contract: tools/list has exactly the shipped names, in ord
     assert.equal(listed[index].inputSchema.properties.preview_only.type, "boolean");
     assert.ok(!listed[index].inputSchema.required.includes("preview_only"));
   }
-  assert.deepEqual(listed[15].inputSchema.required, ["task_id"]);
+  // task_id, or area with id: a call with only task_id, as clients that cached the old schema send it, stays the same.
+  assert.deepEqual(listed[15].inputSchema.required, []);
+  assert.ok(listed[15].inputSchema.properties.task_id);
   assert.deepEqual(listed[21].inputSchema.required, ["habit_id", "mode"]);
 });
 
@@ -287,8 +289,9 @@ test("clients that cut the instructions at 2,048 characters still get the privat
 test("schedule feedback schema and handler agree on mixed Unicode code points", async () => {
   const { rpc, call } = await backend({ personal: true });
   const schema = (await rpc("tools/list")).body.result.tools[22].inputSchema.properties.content;
-  assert.equal(schema.maxLength, 2000);
-  assert.match(schema.description, /Unicode code points/);
+  // The diary shares the field and takes more. The description and the handler keep the 2,000 of this area.
+  assert.equal(schema.maxLength, 50000);
+  assert.match(schema.description, /schedule_feedback up to 2000 Unicode code points/);
   const content = "a".repeat(1999) + "🌙";
   const request = { area: "schedule_feedback", date: logicalToday(), revision: 0, content };
   // Some validators reject surrogate escapes in a pattern, and with it the whole tool. The handler checks instead.

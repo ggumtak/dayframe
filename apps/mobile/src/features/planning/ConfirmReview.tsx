@@ -113,7 +113,8 @@ export function ConfirmReview({ owner, date, draft, settled, finish, onEdit }: {
     try {
       const result = await acceptPlanningDraft(owner, date, draft.writeId, review, { kind: choice, focus: focusChoice }, deps, complete);
       const message = messages[result];
-      if (message) showToast(message, { tone: result === 'settled' ? undefined : 'error' });
+      if (message && result === 'settled') showToast(message, { why: 'blocked' });
+      else if (message) showToast(message, { tone: 'error' });
       if (result === 'ok' && !complete) {
         editing.add(owner + '\n' + draft.date + '\n' + draft.writeId);
         onEdit();

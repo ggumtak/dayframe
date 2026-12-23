@@ -31,9 +31,11 @@ import * as noteCopy from '@/features/notes/copy';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
+import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { usePersistentState } from '@/lib/persist';
+import { sayDone } from '@/lib/say';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
@@ -225,7 +227,7 @@ export default function DiaryTab() {
     try {
       const Clipboard = await import('expo-clipboard');
       await Clipboard.setStringAsync(text);
-      showToast(doneMessage);
+      showCopied(doneMessage);
     } catch {
       showToast('복사하지 못했습니다.', { tone: 'error' });
     }
@@ -263,7 +265,7 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.discard(deleteTargetDateIso);
     removeDiaryEntry(deleteTargetDateIso);
     setDeleteTargetDateIso(null);
-    showToast('일기를 삭제했습니다.');
+    sayDone('일기를 삭제했습니다.');
   }, [deleteTargetDateIso]);
 
   useKeyHandler(

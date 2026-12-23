@@ -16,17 +16,25 @@ import { reading, readingLabels } from '../reading/copy.ts';
 import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarConfig } from '../settings/tabBar.ts';
 
 import { type GuideEntry, guidePrompt, type ScreenOrigin } from './appGuide.ts';
+import { isItemKind, type ItemOperation, type ItemOrder, parseItemOperation } from './itemCommands.ts';
+import { itemLabels } from './itemCopy.ts';
 import { parseIsoDate } from './time.ts';
 import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
 import { programAi } from '../workout/program/copy.ts';
 import { previewProgram, type ProgramEdit, type ProgramTargets } from './programWriting.ts';
 
+import { type unseenCopy, writingLabels } from './writingCopy.ts';
+import { cutText, isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
+
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
+import type { BreakIdea } from '../../../../../packages/shared/breakIdeas.ts';
+import type { ChecklistTemplate } from '../../../../../packages/shared/templates.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
-  ...readingLabels, ...runLabels,
+  ...readingLabels, ...runLabels, ...itemLabels, ...writingLabels,
   complete_planning: planningAiFinish,
   ...planningLabels,
   set_workout_program: programAi.label,
@@ -61,13 +69,25 @@ export interface Workspace {
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
   attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets;
-    program?: ProgramTargets; reading?: ReadingTargets };
+    program?: ProgramTargets; reading?: ReadingTargets; writing?: WritingTargets };
   lists: Named[];
+  /** What 순서 변경 may move, and within what. */
+  order?: ItemOrder;
+  subtasks?: (id: string) => number;
+  /** The owner's own first, then the ones the app brings. Only the first kind can be deleted. */
+  templates?: readonly ChecklistTemplate[];
+  breakIdeas?: readonly BreakIdea[];
+  /** 루틴 실행 lengths the owner added, in minutes. 25 is always there besides. */
+  runLengths?: readonly number[];
   filters: SavedFilter[];
   focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
   diaries: DiaryEntry[];
   mistakes: MistakeEntry[];
   insights: Insight[];
+  /** 하루의 다짐 and 다음 주 한 가지 다짐 as they are now. Absent: neither can be changed. */
+  resolution?: WritingContext['resolution'];
+  commitments?: WritingContext['commitments'];
+  newId?: () => string;
   shareWriting: boolean;
 }
 
@@ -77,6 +97,8 @@ export type DayOperation = {
 };
 type Operation =
   | ReadingEdit
+  | ItemOperation
+  | WritingOperation
   | PlanningOperation
   | ProgramEdit
   | WorkoutEdit
@@ -104,6 +126,29 @@ type Operation =
 export type WorkspaceOperation = Operation & { title: string; detail: string };
 const modeNames = { timer: '타이머', stopwatch: '스톱워치', pomodoro: '뽀모도로' };
 const snippet = (s: string) => s.replace(/\s+/g, ' ').slice(0, 60);
+
+// What a request holds of the owner's own words. The prompt and the check below have to agree.
+const SHARED_MISTAKES = 7;
+export const INSIGHTS_IN_PROMPT = { count: 10, chars: 160 };
+const sharedCommitments = (w: Workspace) => w.shareWriting && w.commitments ? Object.fromEntries(Object.entries(w.commitments).sort().slice(-3)) : undefined;
+
+/** The kind of text a change would replace although the assistant was not shown all of it. Null when there is none. */
+export function unseenText(kind: string, id: unknown, fields: ReadonlyMap<string, unknown>, w: Workspace, today: string): keyof typeof unseenCopy | null {
+  if (kind === 'set_week_commitment') {
+    const day = parseRecordDate(String(fields.get('date') ?? today).trim()), week = day && reviewSaturdayKey(day);
+    return week && w.commitments?.[week] && !sharedCommitments(w)?.[week] ? 'commitment' : null;
+  }
+  if (kind === 'update_mistake') {
+    const index = w.mistakes.findIndex(row => row.id === id), row = w.mistakes[index];
+    const replaced = row && ((fields.has('mistake_text') && row.rawText) || (fields.has('fix_plan') && row.fixPlan));
+    return replaced && !(w.shareWriting && index < SHARED_MISTAKES) ? 'mistake' : null;
+  }
+  if (kind === 'update_insight' && fields.has('insight_text')) {
+    const index = w.insights.findIndex(row => row.id === id);
+    return index >= 0 && (index >= INSIGHTS_IN_PROMPT.count || w.insights[index].text.length > INSIGHTS_IN_PROMPT.chars) ? 'insight' : null;
+  }
+  return null;
+}
 const labels = (tabs: MovableTab[]) => [TAB_LABELS.index, ...tabs.map(t => TAB_LABELS[t])].join(' → ');
 
 /** IDs, routes, and the exact objects being edited come from the app, never from a generated URL or patch. */
@@ -123,6 +168,15 @@ export function parseWorkspaceOperation(
     const link = w.attachment;
     return link?.area === programAi.area && link.program
       ? previewProgram(link.program, attachmentExcerpt(link).excerpt, id, fields, today) : null;
+  }
+  if (isItemKind(kind)) {
+    return parseItemOperation(kind, id, fields, { ...w, templates: kind === 'delete_template' ? w.templates?.filter(item => !item.builtin) : w.templates });
+  }
+  if (isWritingKind(kind)) {
+    const newId = w.newId, link = w.attachment;
+    if (!newId) return null;
+    const excerpt = link?.writing ? attachmentExcerpt(link).excerpt : '';
+    return parseWritingOperation(kind, id, fields, { ...w, newId, shown: item => excerpt.includes(JSON.stringify(item)) }, today);
   }
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
@@ -379,6 +433,9 @@ export function workspacePrompt(w: Workspace): string {
   const data = {
     origin: ['rewrite', 'bucket', 'note', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
+    templates: w.templates?.slice(0, 40).map(({ id, title, items, tags, builtin }) => ({ id, title, tags, builtin,
+      items: items.slice(0, 20).map(item => cutText(item, 80)), itemCount: items.length })),
+    breakIdeas: w.breakIdeas?.slice(0, 60).map(({ id, text }) => ({ id, text })), runLengths: w.runLengths,
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
     taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count,
@@ -388,10 +445,12 @@ export function workspacePrompt(w: Workspace): string {
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
+    weekCommitments: sharedCommitments(w),
     // An attached 관찰일기 already holds these days.
-    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
+    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: cutText(content, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
-      ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),
+      // Whole: update_mistake writes them back.
+      ...(w.shareWriting && index < SHARED_MISTAKES ? { text: rawText, plan: fixPlan } : {}) })),
   };
   return ['<screen_guide>', guidePrompt(w.guide), '</screen_guide>', '<screen_state>',
     JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'), '</screen_state>'].join('\n');

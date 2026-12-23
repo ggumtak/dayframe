@@ -11,18 +11,18 @@ let owners = 0;
 
 type Row = Record<string, unknown> & { id: string };
 type Call = { method: string; path: string; query: URLSearchParams; body?: Record<string, any> };
-export type Tables = Partial<Record<"tasks" | "habits" | "projects" | "sections" | "tags", Row[]>>;
+export type Tables = Partial<Record<"tasks" | "habits" | "projects" | "sections" | "tags" | "task_tags", Row[]>>;
 
 export async function parityBackend(options: { personal?: boolean; tables?: Tables; metadata?: Record<string, unknown> } = {}) {
   // Sessions are cached per owner inside the API module, so each test gets its own.
   const owner = "bbbbbbbb-bbbb-4bbb-8bbb-" + String(++owners).padStart(12, "0");
   const hash = await hashToken(token);
   const records = new Map<string, { revision: number; payload: any }>();
-  const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], ...options.tables };
+  const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], task_tags: [], ...options.tables };
   const metadata: Record<string, any> = { ...options.metadata };
   const profile = { id: owner, timezone: "Asia/Seoul", new_task_date: "today" };
   const calls: Call[] = [];
-  const hooks: { before?(call: Call): void; lose?(call: Call): boolean } = {};
+  const hooks: { before?(call: Call): void; lose?(call: Call): boolean; encode?(json: string): string } = {};
 
   const answer = ({ method, path, query, body }: Call): Response => {
     if (path === "/auth/v1/user") {
@@ -47,6 +47,12 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
       for (const u of updates) records.set(u.key, { revision: u.revision + 1, payload: structuredClone(u.value) });
       return Response.json(true);
     }
+    if (path === "/rest/v1/rpc/create_tasks_with_kind") {
+      const rows = body!.p_tasks as Row[];
+      tables.tasks.push(...structuredClone(rows));
+      return Response.json(rows);
+    }
+    if (path === "/rest/v1/rpc/habit_stats") return Response.json([{ current_period_count: 0, current_streak: 0, longest_streak: 0 }]);
     if (path === "/rest/v1/users") {
       if (method === "PATCH") Object.assign(profile, body);
       return Response.json([profile]);
@@ -60,6 +66,10 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
     });
     const found = table.filter(matches);
     if (method === "DELETE") tables[name] = table.filter(row => !found.includes(row));
+    if (method === "POST") {
+      table.push(structuredClone(body) as Row);
+      return Response.json([body]);
+    }
     if (method === "PATCH") for (const row of found) Object.assign(row, body);
     const offset = Number(query.get("offset")), limit = Number(query.get("limit")) || Infinity;
     return Response.json(structuredClone(method === "GET" ? found.slice(offset, offset + limit) : found));
@@ -87,7 +97,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
   const call = async (name: string, args: object = {}) => {
     const response = await handler(new Request("https://edge.invalid/functions/v1/api/mcp/" + token, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      body: (hooks.encode ?? String)(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })),
     }));
     const { result } = await response.json();
     const text = result.content[0].text as string;

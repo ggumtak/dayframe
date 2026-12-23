@@ -4,11 +4,11 @@ import { clampDayStart, logicalToday } from '../../lib/dayMath.ts';
 import type { Task } from '../../lib/shared.ts';
 
 import { alertTime } from './lead.ts';
-import { defaultReminderSettings, type ReminderSettings } from '../../../../../packages/shared/reminderPrefs.ts';
+import { defaultReminderSettings, isReminderTime, type ReminderSettings } from '../../../../../packages/shared/reminderPrefs.ts';
 
 export { alertTime };
 
-export { defaultReminderSettings, type ReminderSettings };
+export { defaultReminderSettings, isReminderTime, type ReminderSettings };
 
 export type ReminderTask = Pick<Task, 'id' | 'title' | 'due_at' | 'all_day' | 'timezone' | 'completed_at' | 'recurrence_rule'>
   & Partial<Pick<Task, 'recurrence_mode' | 'priority'>>;
@@ -29,9 +29,6 @@ export const HABIT_SNOOZE_PREFIX = 'habit-snooze-';
 export const BRIEFING_PREFIX = 'briefing-';
 export const REWRITE_PREFIX = 'rewrite-';
 export type ReminderTarget = { taskId: string } | { habitId: string } | { today: true } | { rewriteDate: string };
-
-export const isReminderTime = (time: unknown): time is string =>
-  typeof time === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(time);
 
 export const reminderId = (taskId: string, occurrence: string) => REMINDER_PREFIX + taskId + '-' + Date.parse(occurrence);
 
