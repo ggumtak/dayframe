@@ -5,6 +5,20 @@ export function completionDismissKey(taskId: string, completedAt: string): strin
   return `${taskId}|${completedAt}`;
 }
 
+/**
+ * True when a newer row of the same occurrence was already met. Checking a repeating occurrence off, undoing it and
+ * checking it off again leaves two records on the server; only the newest is shown and counted. Rows come newest first.
+ */
+export function repeatedOccurrence(
+  met: Set<string>, completion: { task: { id: string }; occurrence_due_at: string | null },
+): boolean {
+  if (!completion.occurrence_due_at) return false;
+  const key = completion.task.id + '|' + Date.parse(completion.occurrence_due_at);
+  if (met.has(key)) return true;
+  met.add(key);
+  return false;
+}
+
 export function parseDismissedCompletions(raw: unknown): string[] {
   let value = raw;
   if (typeof value === 'string') {

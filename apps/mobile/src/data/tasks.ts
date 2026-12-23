@@ -8,7 +8,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
+import { completionDismissKey, repeatedOccurrence, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { accountApi, api, rejectsField } from '@/lib/api';
 import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
@@ -824,11 +824,13 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
     void version;
     const current = new Map((open ?? []).map((task) => [task.id, task]));
     const seen = new Set<string>();
+    const met = new Set<string>();
     const list: DoneToday[] = [];
     for (const completion of ahead ? [] : completions) {
       const completedMs = Date.parse(completion.completed_at);
       if (completedMs < startMs || completedMs >= endMs) continue;
       if (hiddenIds.has(completion.task.id)) continue;
+      if (completion.task.recurrence_rule && repeatedOccurrence(met, completion)) continue;
       if (dismissed.has(completionDismissKey(completion.task.id, completion.completed_at))) continue;
       const now = current.get(completion.task.id);
       const repeats = !!completion.task.recurrence_rule;

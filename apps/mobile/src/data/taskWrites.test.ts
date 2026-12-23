@@ -24,7 +24,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const apiBase = 'https://example.invalid', env = { supabaseKey: 'anon' };
   export const showToast = (text, options) => { state.toast = options; };
   export const getPersonalPrefs = () => ({ dayStartHour: 0 }), usePersonalPrefs = getPersonalPrefs;
-  export const completionDismissKey = () => '', useDismissedCompletions = () => new Set();
+  export const completionDismissKey = () => '', repeatedOccurrence = () => false, useDismissedCompletions = () => new Set();
   export const deviceTimeZone = () => 'Asia/Seoul', logicalDayStart = () => {}, parsedDue = () => {}, sameInstant = () => true;
   export const logicalToday = () => '2026-12-23', Temporal = { Instant: { from: at => at }, Now: { instant: () => 0 } };
   export const uuid = () => 'id';
