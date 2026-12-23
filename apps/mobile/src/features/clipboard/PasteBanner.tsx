@@ -1,3 +1,5 @@
+import { useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
 import { Pressable, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { Icon, Txt } from '@/components/ui';
@@ -8,6 +10,7 @@ import {
   clearItemClipboard,
   type ClipboardPayload,
   clipboardSummaryLabel,
+  countBarInView,
   pasteAutoHint,
   useItemClipboard,
 } from './itemClipboard';
@@ -23,6 +26,8 @@ export interface PasteBannerProps {
   locationLabel?: string;
   /** Invoked when the user taps the banner to paste the current clipboard payload. */
   onPaste: (payload: ClipboardPayload) => void;
+  /** It sits above the scrolled list, so a copy made on this screen always shows here and needs no toast. */
+  inView?: boolean;
   /** Omits default `CARD_INSET` / `CARD_GAP` margins when placed inside an already padded container. */
   flush?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -38,11 +43,13 @@ export function PasteBanner({
   hint,
   locationLabel,
   onPaste,
+  inView = false,
   flush = false,
   style,
 }: PasteBannerProps) {
   const { colors } = useTheme();
   const payload = useItemClipboard();
+  useFocusEffect(useCallback(() => (inView ? countBarInView() : undefined), [inView]));
 
   if (!payload || payload.items.length === 0) return null;
   if (accept !== 'both' && payload.kind !== accept) return null;

@@ -300,7 +300,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     }
     const source = initial.source;
     if (picker.sourceLabel !== sourceSlot(source, ex.id)?.[0]) {
-      showToast('기본 운동이 바뀌었어요. 다시 선택해 주세요.');
+      showToast('기본 운동이 바뀌었어요. 다시 선택해 주세요.', { why: 'blocked' });
       return;
     }
     // Older sessions with ambiguous labels have no safe routine target.

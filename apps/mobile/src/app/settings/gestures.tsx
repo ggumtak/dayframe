@@ -10,6 +10,7 @@ import { DEFAULT_QUICK_ADD_PRESETS, groupDefaults, groupIsDefault, MAX_QUICK_ADD
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, ResetDefaults, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
 import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import type { NewTaskDate } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
@@ -44,11 +45,11 @@ export default function GestureSettings() {
     const token = presetInput.trim().slice(0, 40);
     if (!token) return;
     if (prefs.quickAddPresets.includes(token)) {
-      showToast('이미 등록된 버튼입니다.');
+      showToast('이미 등록된 버튼입니다.', { why: 'blocked' });
       return;
     }
     if (prefs.quickAddPresets.length >= MAX_QUICK_ADD_PRESETS) {
-      showToast(`빠른 입력 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`);
+      showToast(`빠른 입력 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`, { why: 'blocked' });
       return;
     }
     haptic.tap();
@@ -152,7 +153,7 @@ export default function GestureSettings() {
           setPersonalPrefs(groupDefaults('gestures'));
           if (newTaskDate !== 'today') setNewTaskDate('today');
           setHapticsEnabled(true);
-          showToast('빠른 추가 · 제스처를 기본값으로 되돌렸습니다.');
+          sayDone('빠른 추가 · 제스처를 기본값으로 되돌렸습니다.');
         }} />
     </SettingsPage>
   );

@@ -23,7 +23,6 @@ import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDuration, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { HabitLog } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
@@ -32,9 +31,10 @@ import {
   routineBarChoices, runPhaseLabel, type RunState, stepLabel, WAKE_ANCHOR,
 } from './plan';
 import {
-  clearGroupProgress, formatGroupItemBreakdown, formatGroupProgressSummary, formatHabitSetBadge,
+  formatGroupItemBreakdown, formatGroupProgressSummary, formatHabitSetBadge,
   getGroupProgress, getHabitSetProgress, habitPlannedTotalSets, useTodayPomodoroProgress,
 } from './pomodoroProgress';
+import { resetGroupToday } from './resetGroup';
 import { type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel } from './rotations';
 import { RotationSheet } from './RotationSheet';
 import {
@@ -577,9 +577,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                         color={colors.textFaint}
                         onPress={() => {
                           haptic.tap();
-                          const linkedIds = group.items.flatMap((item) => (item.habitId ? [item.habitId] : []));
-                          clearGroupProgress(todayKey, group.id, linkedIds);
-                          showToast(`‘${group.name}’ 오늘 세트 기록을 초기화했어요.`);
+                          resetGroupToday(group, todayKey);
                         }}
                       />
                     ) : null}
