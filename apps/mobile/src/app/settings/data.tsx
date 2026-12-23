@@ -3,7 +3,7 @@ import { ScrollView, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { useBackup } from '@/features/backup/useBackup';
-import { formatTrace, requestLog } from '@/features/diagnostics/requestLog';
+import { requestLog } from '@/features/diagnostics/requestLog';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
 import { LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
@@ -19,14 +19,14 @@ export default function DataSettings() {
 
   return (
     <SettingsPage title="데이터 · 백업 · 동기화">
-      <SettingsGroup title="파일로 옮기기 · DayFrame v2" list
-        note="허용된 폴더나 USB에 암호화되지 않은 .jsonl 파일로 저장해요. 오프라인에서는 기기에 있는 자료만 담아요. 설치 APK와 로그인 정보는 포함하지 않아요.">
+      <SettingsGroup title="백업과 복원" list
+        note="파일을 가진 사람은 누구나 볼 수 있으니 안전한 곳에 보관하세요. 인터넷이 없으면 이 휴대폰 기록만 담겨요.">
         <LinkRow
           icon="upload" label="백업 내보내기" detail={backup.busy === 'export' ? '저장 중' : undefined}
           disabled={!!backup.busy} onPress={backup.exportNow} />
         <Divider inset={48} />
         <LinkRow
-          icon="download" label="백업 가져오기" detail={backup.busy === 'pick' ? '확인 중' : '미리보기'}
+          icon="download" label="백업 가져오기" detail={backup.busy === 'pick' ? '확인 중' : '내용 확인 후 없는 기록만 복원'}
           disabled={!!backup.busy} onPress={backup.pick} />
       </SettingsGroup>
       {backup.hasPending ? (
@@ -39,7 +39,7 @@ export default function DataSettings() {
 
       <SyncGroup lastSync={about.lastSync} note="새 기기에서는 인터넷에 연결해 같은 계정으로 먼저 로그인해 주세요." />
 
-      <SettingsGroup title="기록" list note={latest && '최근 요청 실패 (UTC)\n' + formatTrace(latest)}>
+      <SettingsGroup title="기록" list>
         <LinkRow icon="check-circle" label="완료한 일" href="/completed" />
         <Divider inset={48} />
         <LinkRow icon="copy" label="오류 기록 복사" onPress={about.copyLog}
