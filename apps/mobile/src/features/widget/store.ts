@@ -7,12 +7,14 @@ import { adjustCalendar, snapshotTasks, type WidgetSnapshot } from './items';
 
 const KEY = 'dayframe-widget';
 export const PENDING_ADDS_KEY = 'dayframe-widget-pending-adds';
+/** Queue text that did not parse, set aside so new adds can be saved. Nothing reads it; the next account clear removes it. */
+export const UNREADABLE_ADDS_KEY = PENDING_ADDS_KEY + '/unreadable';
 const empty: WidgetSnapshot = { signedIn: false, tasks: [] };
 
 /** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
 export interface PendingQuickAdd extends Capture {
-  /** Who typed it. App 3.6.0 and older did not write this down: see `unclaimedAdds`. */
-  owner: string;
+  /** Who typed it. Absent when typed while signed out, or by app 3.6.0 and older: see `unclaimedAdds`. */
+  owner?: string;
   /** The task id, the same on every try, so a try that did reach the server is not added twice. */
   id: string;
   text: string;
@@ -44,18 +46,37 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/** Moves text that cannot be parsed aside, and only then starts an empty queue. */
+async function startOver(error: unknown): Promise<PendingQuickAdd[]> {
+  if (!(error instanceof SyntaxError)) throw error;
+  const older = await AsyncStorage.getItem(UNREADABLE_ADDS_KEY);
+  await AsyncStorage.setItem(UNREADABLE_ADDS_KEY, (older === null ? '' : older + '\n') + await AsyncStorage.getItem(PENDING_ADDS_KEY));
+  return [];
+}
+
 /**
  * Edits the stored queue. One that cannot be read is left as it is, since writing over it would erase adds the server
  * does not have yet: a strict edit rejects, any other is skipped and done by the next retry.
  */
 export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[], strict = false): Promise<void> {
-  const run = queued(async () => storeAdds(change(await storedAdds())));
+  const run = queued(async () => storeAdds(change(await storedAdds().catch(strict ? startOver : undefined))));
   return strict ? run : run.catch(() => {});
 }
 
 export async function readPendingAdds(): Promise<PendingQuickAdd[]> {
   await pendingAddsQueue;
   return storedAdds().catch(() => []);
+}
+
+/**
+ * How many of this account's adds a sign-out would lose. Rejects when that cannot be told, never answering zero.
+ * One the server has already is not among them, nor is one without an owner, which a sign-out keeps.
+ */
+export function unsentAdds(owner: string): Promise<number> {
+  return queued(async () => {
+    if (await AsyncStorage.getItem(UNREADABLE_ADDS_KEY) !== null) throw new SyntaxError('Unreadable widget queue');
+    return (await storedAdds()).filter((item) => item.owner === owner && !item.created).length;
+  });
 }
 
 /**
@@ -70,10 +91,11 @@ export function clearPendingQuickAdds(): Promise<void> {
       throw error;
     });
     await storeAdds(items.filter((item) => !item.owner));
+    await AsyncStorage.removeItem(UNREADABLE_ADDS_KEY);
   }).catch(() => {});
 }
 
-/** Quick adds left by app 3.6.0 or older, which saved no owner. The app asks before adding them to any account. */
+/** Quick adds typed while signed out, or left by app 3.6.0 or older, which saved no owner. The app asks before adding them to any account. */
 export async function unclaimedAdds(): Promise<PendingQuickAdd[]> {
   return (await readPendingAdds()).filter((item) => !item.owner);
 }

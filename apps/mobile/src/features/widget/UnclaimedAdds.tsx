@@ -8,6 +8,7 @@ import { useSession } from '@/data/session';
 import { showToast } from '@/lib/toast';
 import { space } from '@/theme';
 
+import { onExternalChange } from './events';
 import { retryPendingQuickAdds } from './render';
 import {
   claimAdds, discardUnclaimedAdds, type PendingQuickAdd, readPendingAdds, restoreUnclaimedAdds, unclaimedAdds,
@@ -15,8 +16,8 @@ import {
 import { unclaimedCopy as copy } from './unclaimedCopy';
 
 /**
- * Widget quick adds from app 3.6.0 or older were saved without their account. They are never sent on their own: this
- * asks once per visit, with a count only, since the text may be someone else's. Closing it keeps them.
+ * Widget quick adds typed while signed out, or in app 3.6.0 or older, have no account. They are never sent on their own:
+ * this asks once per visit, with a count only, since the text may be someone else's. Closing it keeps them.
  */
 export const UnclaimedAdds = memo(function UnclaimedAdds() {
   const { account } = useSession();
@@ -25,8 +26,13 @@ export const UnclaimedAdds = memo(function UnclaimedAdds() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     let active = true;
-    void unclaimedAdds().then((found) => { if (active) setAdds(found); });
-    return () => { active = false; };
+    const load = () => { void unclaimedAdds().then((found) => { if (active) setAdds(found); }); };
+    load();
+    const stop = onExternalChange(load);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [owner]);
   if (!owner || (!adds.length && !open)) return null;
 

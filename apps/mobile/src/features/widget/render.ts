@@ -1,4 +1,4 @@
-import { type CaptureOutcome, captureTask, checkpointCapture, drainCaptures, repairCheck, repairNotice } from './capture';
+import { type CaptureOutcome, captureTask, checkpointCapture, drainCaptures, repairCheck, repairNotice, retryable } from './capture';
 import { MutationAbortedError } from '@/lib/apiErrors';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
@@ -39,6 +39,7 @@ import {
 import { externalChange } from './events';
 import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
+import { unclaimedCopy } from './unclaimedCopy';
 import { calendarWidget, focusWidget, habitsWidget, quickAddWidget, todayWidget, upcomingWidget } from './widgets';
 
 const ACCENT_KEY = 'dayframe-accent';
@@ -667,26 +668,30 @@ function resolveQuickAddDate(
   return { due_at: instantFor(todayDate, null, zone), all_day: true };
 }
 
-/** A failure worth trying again later: no connection, the server busy or down, or the session briefly expired. */
-function retryable(error: unknown): boolean {
-  if (!(error instanceof ApiFailure)) return true;
-  return error.status >= 500 || error.status === 401 || error.status === 408 || error.status === 429;
-}
+const readAccount = () => AsyncStorage.getItem('dayframe-account');
+/** Null when signed out, and also when it cannot be read: nothing is sent for an account that is not certain. */
+const account = () => readAccount().catch(readAccount).catch(() => null);
 
-const account = () => AsyncStorage.getItem('dayframe-account');
-
-async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPrefs, owner: string): Promise<void> {
+async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPrefs, typedBy: string | null): Promise<void> {
   const text = String(data.text ?? '').trim();
-  if (!text || owner !== await account()) return;
+  if (!text) return;
+  const owner = typedBy === await account() ? typedBy : null;
   const rawPriority = Number(data.priority);
   const item: PendingQuickAdd = {
-    owner,
+    ...(owner ? { owner } : {}),
     id: uuid(),
     text,
     defaultDate: String(data.defaultDate ?? 'today').trim(),
     priority: Number.isFinite(rawPriority) ? rawPriority : null,
     at: new Date().toISOString(),
   };
+  if (!owner) {
+    // Not sent, since nobody is known to have typed it. The app asks on 할 일 whose it is.
+    const saved = await changePendingAdds(items => [...items, item], true).then(() => true, () => false);
+    await update(current => ({ ...current, notice: saved ? unclaimedCopy.saved : '추가하지 못했습니다' }));
+    externalChange();
+    return;
+  }
   await sendSavedFirst(item, edit => changePendingAdds(edit, true), saved => addQuickTask(item, prefs, true, saved));
 }
 
@@ -715,7 +720,7 @@ export function retryPendingQuickAdds(): Promise<void> {
 async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean, saved = true): Promise<CaptureOutcome> {
   const { id, text: rawText, defaultDate } = item;
   const { owner } = item;
-  if (!owner || owner !== await account()) return 'dropped';
+  if (!owner || owner !== await account()) return 'retry';
   const updateOwned = (change: (current: WidgetSnapshot) => WidgetSnapshot) =>
     update(async current => owner === await account() ? change(current) : current);
   const rawPriority = item.priority ?? Number.NaN;
@@ -778,6 +783,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   }
 
   let created: Task | null;
+  let tagRefused = false;
   try {
     created = await captureTask(item, {
       title, priority, timezone: zone,
@@ -790,7 +796,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     async () => { if (saved) await changePendingAdds(items => checkpointCapture(items, item), true); },
     async repair => {
       await updateOwned(current => ({ ...current, repairs: [...(current.repairs ?? []).filter(r => r.id !== id), { ...repair, owner }] }));
-    });
+    }, () => { tagRefused = true; });
   } catch (error) {
     if (error instanceof MutationAbortedError) return 'retry';
     const again = retryable(error);
@@ -804,7 +810,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     if (fresh) {
       await updateOwned((current) => ({
         ...current,
-        notice: again && saved ? '연결되면 추가합니다' : '추가하지 못했습니다',
+        notice: again && saved ? unclaimedCopy.later : '추가하지 못했습니다',
         tasks: current.tasks.filter((task) => task.id !== id),
         calendar: optimistic ? adjustCalendar(current.calendar, optimistic, null) : current.calendar,
       }));
@@ -815,7 +821,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   if (!created || owner !== await account()) return 'dropped';
   const matchedProject = item.project;
   await updateOwned((current) => {
-    const nextSnapshot = withTask(current, id, created);
+    const nextSnapshot = { ...withTask(current, id, created), notice: tagRefused ? kindCopy.tagRefused : null };
     return matchedProject
       ? { ...nextSnapshot, tasks: nextSnapshot.tasks.map((task) => (task.id === created.id ? { ...task, projectName: matchedProject.name } : task)) }
       : nextSnapshot;
@@ -1101,7 +1107,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
       const id = String(data.id ?? '');
       const owner = captureOwner;
       const guard = async () => {
-        if (!owner || owner !== await AsyncStorage.getItem('dayframe-account')) throw new MutationAbortedError();
+        if (!owner || owner !== await account()) throw new MutationAbortedError();
       };
       if (owner && (await readSnapshot()).repairs?.some(r => r.id === id && r.owner === owner)) {
         try {
@@ -1111,7 +1117,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         } catch { /* Preserve the explicit repair action until the link is confirmed. */ }
       }
     } else if (clickAction === ACTIONS.quickAdd) {
-      if (captureOwner) await quickAddTask(data, prefs, captureOwner);
+      await quickAddTask(data, prefs, captureOwner);
     } else if (clickAction === ACTIONS.quickAddHabit) {
       await quickAddHabit(data, prefs);
     } else if (clickAction === ACTIONS.postpone) {

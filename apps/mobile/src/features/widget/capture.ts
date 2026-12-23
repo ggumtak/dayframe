@@ -8,6 +8,21 @@ export type Capture = TagProgress & { id: string; created?: boolean; taskKind?: 
 export type Repair = { id: string; title: string; owner?: string };
 type Tags = { tags(): Promise<Tag[]>; createTag(name: string): Promise<Tag>; attachTag(id: string, tag: string): Promise<void> };
 
+/** A failure worth trying again later: no connection, the server busy or down, or the session briefly expired. */
+export function retryable(error: unknown): boolean {
+  if (!(error instanceof ApiFailure)) return true;
+  return error.status >= 500 || error.status === 401 || error.status === 408 || error.status === 429;
+}
+
+/** Settings that cannot be parsed never will be: such a list has no default, and the adds behind this one go on. */
+function checksByDefault(raw: string | null, projectId: string): boolean {
+  try {
+    return !!raw && JSON.parse(raw)?.[projectId]?.checkOnlyDefault === true;
+  } catch {
+    return false;
+  }
+}
+
 export function repairNotice<T extends { notice?: string | null; repairs?: Repair[] }>(snapshot: T) {
   const repair = snapshot.repairs?.[0];
   return repair ? { ...snapshot, notice: kindCopy.repair(repair.title) } : snapshot;
@@ -25,7 +40,7 @@ export async function repairCheck(api: Tags, id: string, guard: () => Promise<vo
 export async function captureTask(item: Capture, input: TaskInput, project: string | null, names: string[],
   api: Parameters<typeof createOnce>[0] & Tags & { projects(): Promise<Project[]> },
   metadata: () => Promise<string | null>, current: () => Promise<boolean>, checkpoint: () => Promise<void>,
-  warn: (repair: Repair) => Promise<void>) {
+  warn: (repair: Repair) => Promise<void>, refusedTag?: () => void) {
   const guard = async () => { if (!await current()) throw new MutationAbortedError(); };
   await guard();
   if (item.project === undefined) {
@@ -33,8 +48,7 @@ export async function captureTask(item: Capture, input: TaskInput, project: stri
     item.project = project ? (await api.projects()).find(p => p.name.toLowerCase() === project.toLowerCase()) ?? null : null;
   }
   if (!item.taskKind) {
-    const raw = item.project && await metadata();
-    const listDefault = !!item.project && !!raw && JSON.parse(raw)?.[item.project.id]?.checkOnlyDefault === true;
+    const listDefault = !!item.project && checksByDefault(await metadata(), item.project.id);
     item.taskKind = inferTaskKind({ listDefault, timed: !!input.due_at && !input.all_day, durationMinutes: input.duration_minutes ?? null });
   }
   await guard();
@@ -61,16 +75,22 @@ export async function captureTask(item: Capture, input: TaskInput, project: stri
     const tags = await api.tags();
     await finishTags(item, pending, async name => {
       await guard();
-      const tag = tags.find(t => tagKey(t.name) === tagKey(name)) ?? await resolveTag(name, api, () => true);
-      await guard();
-      await api.attachTag(task.id, tag.id);
+      try {
+        const tag = tags.find(t => tagKey(t.name) === tagKey(name)) ?? await resolveTag(name, api, () => true);
+        await guard();
+        await api.attachTag(task.id, tag.id);
+      } catch (error) {
+        // Refused for good, such as a name that is too long: leave this tag out instead of asking forever.
+        if (retryable(error)) throw error;
+        refusedTag?.();
+      }
       await guard();
     }, checkpoint);
   }
   return task;
 }
 
-type OwnedCapture = Capture & { owner: string; at: string };
+type OwnedCapture = Capture & { owner?: string; at: string };
 export type CaptureOutcome = 'done' | 'retry' | 'tags' | 'dropped';
 
 export function checkpointCapture<T extends OwnedCapture>(queue: T[], item: T) {

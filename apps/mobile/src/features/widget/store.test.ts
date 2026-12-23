@@ -6,11 +6,12 @@ import { drainCaptures } from './capture.ts';
 import { sendSavedFirst } from './items.ts';
 
 const mock = 'data:text/javascript,' + encodeURIComponent(`
-  export const disk = { raw: null, reads: () => {}, writes: () => {} };
+  export const disk = { raw: null, aside: null, reads: () => {}, writes: () => {} };
+  const slot = key => key.endsWith('/unreadable') ? 'aside' : 'raw';
   export default {
-    async getItem() { disk.reads(); return disk.raw; },
-    async setItem(_, raw) { disk.writes(); disk.raw = raw; },
-    async removeItem() { disk.writes(); disk.raw = null; },
+    async getItem(key) { disk.reads(); return disk[slot(key)]; },
+    async setItem(key, raw) { disk.writes(); disk[slot(key)] = raw; },
+    async removeItem(key) { disk.writes(); disk[slot(key)] = null; },
   };
 `);
 const { disk } = await import(mock);
@@ -22,7 +23,7 @@ before(async () => {
   } });
   try { store = await import('./store.ts'); } finally { hooks.deregister(); }
 });
-beforeEach(() => { Object.assign(disk, { raw: null, reads: () => {}, writes: () => {} }); });
+beforeEach(() => { Object.assign(disk, { raw: null, aside: null, reads: () => {}, writes: () => {} }); });
 
 const at = '2026-12-20T01:00:00.000Z';
 // Exactly what app 3.6.0 stored.
@@ -46,13 +47,37 @@ test('one failed read while an answered add is removed cannot erase the others',
   assert.equal(disk.raw, null);
 });
 
-test('text that cannot be parsed is never overwritten by an edit, only by an explicit account clear', async () => {
-  disk.raw = '[{"id":"cut';
+test('text that cannot be parsed is kept aside before a new add is saved, until an explicit account clear', async () => {
+  const cut = '[{"id":"cut';
+  disk.raw = cut;
   await store.changePendingAdds(() => []);
-  await assert.rejects(store.changePendingAdds(items => [...items, owned('new')], true), SyntaxError);
-  assert.equal(disk.raw, '[{"id":"cut');
+  assert.equal(disk.raw, cut);
+  const add = () => store.changePendingAdds(items => [...items, owned('new')], true);
+  // Not even then while the copy cannot be made.
+  disk.writes = () => { throw new Error('full'); };
+  await assert.rejects(add());
+  assert.equal(disk.raw, cut);
+  disk.writes = () => {};
+  await add();
+  assert.deepEqual([disk.aside, saved()], [cut, [owned('new')]]);
+  disk.raw = 'x' + cut;
+  await add();
+  assert.deepEqual([disk.aside, saved()], [cut + '\nx' + cut, [owned('new')]]);
   await store.clearPendingQuickAdds();
-  assert.equal(disk.raw, null);
+  assert.deepEqual([disk.raw, disk.aside], [null, null]);
+});
+
+test('a sign-out counts the adds it would erase, and a queue it cannot read is not an empty one', async () => {
+  disk.raw = JSON.stringify([old('typed signed out'), owned('mine'), { ...owned('only a tag left'), created: true }, owned('theirs', 'B')]);
+  assert.equal(await store.unsentAdds('A'), 1);
+  failOnce();
+  await assert.rejects(store.unsentAdds('A'), /SQLITE_BUSY/);
+  disk.raw = '[{"id":"cut';
+  await assert.rejects(store.unsentAdds('A'), SyntaxError);
+  await store.changePendingAdds(items => [...items, owned('new')], true);
+  await assert.rejects(store.unsentAdds('A'), SyntaxError);
+  await store.clearPendingQuickAdds();
+  assert.equal(await store.unsentAdds('A'), 0);
 });
 
 test('an add that cannot be saved is still sent once and never replaces the stored ones', async () => {

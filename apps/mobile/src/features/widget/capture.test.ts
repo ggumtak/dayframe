@@ -83,6 +83,36 @@ test('widget attachment failure preserves only unfinished tags across a second r
   assert.deepEqual(calls, ['first', 'second', 'second']);
 });
 
+test('a tag the server refuses for good is left out once, and the rest of the queue goes on', async () => {
+  const at = '2026-12-20';
+  let queue: (Capture & { owner: string; at: string })[] = [{ owner: 'A', id: 'first', at }, { owner: 'A', id: 'second', at }];
+  const calls: string[] = [];
+  let refused = 0;
+  const drain = () => drainCaptures(async () => 'A', async () => structuredClone(queue), async work => {
+    await captureTask(work, { title: work.id }, null, work.id === 'first' ? ['too long', 'home'] : [], { ...api,
+      createTask: async input => { calls.push(input.title); return input as Task; },
+      createTag: async name => {
+        if (name === 'too long') throw new ApiFailure(400, 'INVALID_INPUT', '');
+        return { id: name, name } as Tag;
+      },
+      attachTag: async (_id, tag) => { calls.push(tag); },
+    }, defaults, ready, async () => { checkpointCapture(queue, structuredClone(work)); }, noop, () => { refused++; });
+    return 'done';
+  }, async (_owner, ids) => { queue = queue.filter(item => !ids.has(item.id)); });
+  await drain();
+  await drain();
+  assert.deepEqual(calls, ['first', 'home', 'second']);
+  assert.equal(refused, 1);
+  assert.deepEqual(queue, []);
+});
+
+test('list settings that cannot be parsed mean no default, while a failed read is tried again', async () => {
+  const add = (metadata: () => Promise<string | null>) => captureTask({ id: 't' }, item, 'shop', [], api, metadata, ready, noop, noop);
+  assert.equal((await add(async () => '{broken'))?.kind, 'focus');
+  assert.equal((await add(defaults))?.kind, 'check');
+  await assert.rejects(add(async () => { throw Error('SQLITE_BUSY'); }), /SQLITE_BUSY/);
+});
+
 test('switch and queue clear during the first attachment stop the entire owner-bound drain', async () => {
   let owner = 'A';
   const first = { owner, id: 'first', at: '2026-12-20' };
