@@ -207,7 +207,8 @@ export default [...cards, ...rollover, {
     await input.blur();
     await page.waitForTimeout(250);
     assert.deepEqual(await readSaved(page), [full]);
-    const original = '🌙' + '한'.repeat(1998) + '!';
+    // Longer than an assistant may write: her own text is still saved whole, with no warning.
+    const original = '🌙' + '한'.repeat(2300) + '!';
     await input.fill(original);
     await input.blur();
     await input.focus();
@@ -216,8 +217,12 @@ export default [...cards, ...rollover, {
     await input.blur();
     await page.waitForTimeout(400);
     assert.equal(await input.inputValue(), 'ab' + original.slice(2));
-    assert.deepEqual(await readSaved(page), [original]);
-    await page.getByText('2,000자 이내로 줄이면 저장돼요.').first().waitFor({ timeout: 3000 });
+    assert.deepEqual(await readSaved(page), ['ab' + original.slice(2)]);
+    await page.reload();
+    await field(page).waitFor({ timeout: 10000 });
+    await page.waitForFunction(start => document.activeElement && [...document.querySelectorAll('textarea')].some(el => el.value.startsWith(start)), 'ab한');
+    assert.equal(await field(page).inputValue(), 'ab' + original.slice(2));
+    await reveal(page);
   } }],
 }, {
   name: 'feedback-clear', path: '/assistant', storage: privateStorage, initScript: rpc + releases,
@@ -225,10 +230,14 @@ export default [...cards, ...rollover, {
     { click: { label: '선택한 1개 삭제 확인' } }, { snap: 'confirmation' },
     { measure: async page => {
       assert.ok((await readSaved(page)).every(Boolean));
-      await page.getByText(/\d{4}-\d{2}-\d{2} 기록 지우기.*되돌릴 수 없어요/).first().waitFor({ timeout: 3000 });
+      await page.getByText(/\d{4}-\d{2}-\d{2} 기록 지우기.*‘다른 기록’에 남아요/).first().waitFor({ timeout: 3000 });
+      assert.equal(await page.getByText(/기록 지우기.*되돌릴 수 없어요/).count(), 0);
     } },
     { click: { label: '삭제' } },
-    { measure: async page => assert.equal((await readSaved(page)).filter(value => !value).length, 1) }],
+    { measure: async page => {
+      const [cleared] = Object.values(await readMap(page)).filter(entry => !entry.content);
+      assert.match(cleared.otherTexts.join(), /^fixture-alternate,fixture-feedback-[-\d]+$/);
+    } }],
 }, {
   name: 'feedback-ask-sharing', path: '/assistant', storage: privateStorage, initScript: rpc + releases,
   steps: [...saveKey(), { click: { label: '자유 부탁' } },
