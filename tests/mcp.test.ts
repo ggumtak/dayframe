@@ -232,7 +232,9 @@ test("connector cache contract: tools/list has exactly the shipped names, in ord
     assert.equal(listed[index].inputSchema.properties.preview_only.type, "boolean");
     assert.ok(!listed[index].inputSchema.required.includes("preview_only"));
   }
-  assert.deepEqual(listed[15].inputSchema.required, ["task_id"]);
+  // task_id, or area with id: a call with only task_id, as clients that cached the old schema send it, stays the same.
+  assert.deepEqual(listed[15].inputSchema.required, []);
+  assert.ok(listed[15].inputSchema.properties.task_id);
   assert.deepEqual(listed[21].inputSchema.required, ["habit_id", "mode"]);
 });
 

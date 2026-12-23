@@ -23,24 +23,24 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T2 edit task|Task detail|task queue|`update_task` with `task_kind`|`update_task` with `kind`|none|yes|no|app toast|queued|ai.test, mcp.test|implemented|
 |T3 task tags|Task detail tags|task tag queue|`update_task` add_tag/remove_tag|`update_task` add_tags/remove_tags (E)|none|yes|no|app toast|queued|mcp.test "tag only update works"|implemented|
 |T4 complete or reopen|Checkbox, completed list|task queue|`complete_task`, `reopen_task`|`complete_task`, `reopen_task`|none|yes|no|app toast|queued|mcp.test|implemented|
-|T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|none yet|none|yes|no|app toast|queued|ai.test|next|
-|T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent only|none|yes|no|app toast|queued|ai.test|next|
+|T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|`update_task` skip_occurrence, guarded by the due value it skips|none|yes|no|app toast|queued|ai.test, task-details.test|implemented|
+|T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent; `add_task` copy_of + top_level, then `delete_task` for the original|none|yes|deleting the original: exact title + token|app toast; MCP none|queued|ai.test, copy-task.test|implemented|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|
 |T8 delete task|Swipe, detail|task delete, then its start conditions, reminder, priorities and Today order|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
 |T9 오늘의 핵심 and 오늘 저녁|Today, detail|`dayframe-daily-focus-v1`|`update_task` is_mit/is_evening|`edit_item` area daily_focus (E)|personal|yes|no|app toast|record sync|mcp.test "stale revision cannot overwrite"|implemented|
-|T10 Today order|Drag on Today|`dayframe-today-order-v1`|`reorder_today`|`edit_item` area today_order (E); applies only under manual sort (`applies_when`); the sort itself is a synced setting|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
-|T11 start conditions|Detail|`dayframe-task-links-v1`|`update_task` task_after|none yet|none|yes|no|app toast|record sync|ai.test|next|
-|T12 per-task reminders|Detail|`dayframe-reminder-overrides`|`update_task` reminder_minutes|none yet|none|yes|no|app toast|record sync|ai.test|next|
-|T13 checklist templates|List menu|`dayframe-checklist-templates`|none yet|none yet|none|—|—|direct|record sync|—|next|
-|T14 saved filters|Filter sheet|`dayframe-saved-filters-v1`|`open_filter`, `add_filter`, `update_filter`, `delete_filter`|none yet|none|yes|delete confirms|app toast|record sync|workspaceCommands.test|next|
+|T10 Today order, and order in a list|Drag|`dayframe-today-order-v1`; task position|`reorder_today`, `reorder_tasks`|`edit_item` area today_order (E); `update_task` position; applies only under manual sort (`applies_when`); the sort itself is a synced setting|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
+|T11 start conditions|Detail|`dayframe-task-links-v1`|`update_task` task_after|`add_task`, `update_task` start_after|none|yes|no|app toast|record sync|ai.test, task-details.test|implemented|
+|T12 per-task reminders|Detail|`dayframe-reminder-overrides`|`update_task` reminder_minutes|`add_task`, `update_task` reminder|none|yes|no|app toast|record sync|ai.test, task-details.test|implemented|
+|T13 checklist templates|List menu|`dayframe-checklist-templates`|`add_template`, `delete_template`; every request lists them|`list_projects` view templates, `edit_item` area `templates` (add), `delete_task` area `templates`|none|yes; MCP delete preview|delete confirms; MCP exact name + token|app toast; MCP none|record sync|items.test, itemCommands.test|implemented|
+|T14 saved filters|Filter sheet|`dayframe-saved-filters-v1`|`open_filter`, `add_filter`, `update_filter`, `delete_filter`|`list_projects` view filters, `edit_item` area `filters` (add, change), `delete_task` area `filters`|none|yes|delete confirms; MCP exact name + token|app toast; MCP delete none|record sync|workspaceCommands.test, items.test|implemented|
 |T15 search|Search screen|`dayframe-recent-searches-v1` (device history)|`search_tasks`|`list_tasks` filters|none|yes|no|—|local|workspaceCommands.test|implemented|
 |T16 task run|Today run bar|focus runtime|`start_run_focus`, `advance_run_focus`, `stop_run_focus`|queue preparation only: `edit_item` daily_focus/today_order (E); the timer itself is phone-only|personal|yes|no|no (timer)|local timer|workspaceCommands.test|implemented|
 |T17 hidden completions|Completed list|`dayframe-dismissed-completions-v1`|none|none|—|—|—|—|record sync|—|excluded: display preference for the completed list, no meaning outside it|
 |T18 folded Today groups|Today|`dayframe-today-folded`|none|none|—|—|—|—|record sync|—|excluded: view state of one screen|
 |T19 app a task opens|Detail, task menu, Today row|`dayframe-task-apps-v1`|`add_task`, `update_task` task_app|none yet|none|yes|no|app toast|record sync|appLink.test, storage.test|next|
-|L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`|`list_projects`, `edit_item` projects (create, rename), `project_meta` (check_only_default)|none|yes|delete confirms|app toast; delete none|queued|ai.test, mcp.test|next|
-|L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`|`edit_item` sections (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
-|L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
+|L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`, `reorder_lists`|`list_projects`, `edit_item` projects (create, rename, position), `project_meta` (colour, icon, pin, checklist mode, progress, check_only_default)|none|yes|delete confirms|app toast; delete none|queued; order online|ai.test, mcp.test, itemCommands.test|next|
+|L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`, `reorder_sections`|`edit_item` sections (create, rename, position), `delete_task` area `sections`|none|yes|delete confirms; MCP exact name + token|delete none|queued; order online|ai.test, mcp.test, items.test, itemCommands.test|implemented|
+|L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename), `delete_task` area `tags`|none|yes|delete confirms; MCP exact name + token|delete none|queued|ai.test, mcp.test, items.test|implemented|
 |H1 habit create and edit|Habit tab|habit queue, `dayframe-habit-meta-v1`|`add_habit`, `update_habit`|`add_habit`, `list_habits`, `edit_item` habits (rename)|none|yes|cadence/target change warns|app toast|queued|ai.test, mcp.test|next|
 |H2 log habit|Habit row|habit log queue|`log_habit`|`log_habit` (clear on a legacy server needs the delete confirmation, E)|none|yes|legacy clear confirms (E)|app toast, MCP recovery RPC|queued|mcp.test "fallback only on missing migration"|implemented|
 |H3 archive and restore habit|Habit detail|habit queue, `dayframe-habit-meta-v1` links|`archive_habit`, `unarchive_habit`|`remove_habit` archive, `edit_item` habits archive (relinks followers; their place in the manual Today order stays)|none|yes|no|app toast|queued|mcp.test|implemented|
@@ -102,11 +102,14 @@ Every command, with its matrix row.
 |`reschedule_overdue`|T7|
 |`delete_task`|T8|
 |`reorder_today`|T10|
+|`reorder_tasks`|T10|
+|`duplicate_task`|T6|
+|`add_template`, `delete_template`|T13|
 |`open_filter`, `add_filter`, `update_filter`, `delete_filter`|T14|
 |`search_tasks`|T15|
 |`start_run_focus`, `advance_run_focus`, `stop_run_focus`|T16|
-|`add_list`, `update_list`, `delete_list`|L1|
-|`add_section`, `update_section`, `delete_section`|L2|
+|`add_list`, `update_list`, `delete_list`, `reorder_lists`|L1|
+|`add_section`, `update_section`, `delete_section`, `reorder_sections`|L2|
 |`add_tag`, `update_tag`, `delete_tag`|L3|
 |`add_habit`, `update_habit`|H1|
 |`log_habit`|H2|
@@ -151,22 +154,22 @@ params or new `area` values.
 |`get_skincare_routine`, `set_skincare_routine`|K1|
 |`get_workout_routines`, `set_workout_routines`|X1|
 |`list_tasks`|T15|
-|`add_task`|T1, T6|
-|`update_task`|T2, T3|
+|`add_task`|T1, T6, T11, T12|
+|`update_task`|T2, T3, T5, T11, T12|
 |`complete_task`, `reopen_task`|T4|
-|`delete_task`|T8|
+|`delete_task`|T8, L2, L3, T13, T14|
 |`move_overdue_to_today`|T7|
-|`list_projects`|L1|
+|`list_projects`|L1, T13, T14|
 |`list_habits`, `add_habit`|H1|
 |`log_habit`|H2|
 |`remove_habit`|H3, H4|
-|`edit_item`|L1–L3, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1, A2, A3|
+|`edit_item`|L1–L3, T13, T14, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1, A2, A3|
 
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
 `workout_sets`, `reading`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
 `schedule_feedback`, `daily_focus` (E), `today_order` (E), `settings`; history areas `focus`, `completions`, `completed`, `habit`; edit areas
-`projects`, `project_meta`, `sections`, `tags`, `habits`, `day_types`.
+`projects`, `project_meta`, `sections`, `tags`, `filters`, `templates`, `habits`, `day_types`.
 
 ## Synced record inventory
 
@@ -228,8 +231,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 
 The same gaps, one line each, are the `todo` entries of `packages/shared/operations.ts`.
 
-1. Lists, sections, tags, filters, templates and the remaining task fields (L1, L2, L3, T5, T6, T11, T12, T13, T14).
-   Deleting a whole list through MCP waits for the owner's answer: it removes every task in it for good.
+1. Deleting a whole list through MCP (L1) waits for the owner's answer: it removes every task in it for good.
 2. Habit fields, reminders, rotations and break ideas (H1, H5, H7, F4, F5), then app links for habits, subjects and tasks (T19).
 3. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
 4. Workout routines and the skincare document in 에일리 (X1, K1).

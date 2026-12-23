@@ -23,6 +23,50 @@ import { withoutLinks } from '../../../../../packages/shared/recordCleanup';
 
 export { timeChangeScope };
 
+/** A copy beside the original, with its subtasks open again. Null while the kinds are not loaded yet. */
+export function duplicateTask(
+  create: ReturnType<typeof useTaskActions>['create'], task: Task, children: readonly Task[], tagNames?: string[],
+): string | null {
+  const kindOf = kindReader([task, ...children]);
+  if (!kindOf) return null;
+  const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+  const siblings = allOpen.filter((item) => (task.parent_task_id
+    ? item.parent_task_id === task.parent_task_id
+    : !item.parent_task_id && item.project_id === task.project_id));
+  const newId = create({
+    input: {
+      title: task.title,
+      notes: task.notes,
+      priority: task.priority,
+      timezone: task.timezone,
+      position: nextPosition(siblings),
+      ...(task.parent_task_id ? { parent_task_id: task.parent_task_id } : {
+        ...(task.project_id ? { project_id: task.project_id } : {}),
+        ...(task.section_id ? { section_id: task.section_id } : {}),
+      }),
+      ...(task.due_at ? { due_at: task.due_at, all_day: task.all_day } : {}),
+      ...(task.recurrence_rule ? { recurrence_rule: task.recurrence_rule, recurrence_mode: task.recurrence_mode } : {}),
+      ...(task.recurrence_local_time ? { recurrence_local_time: task.recurrence_local_time } : {}),
+      ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
+    },
+    taskKind: kindOf(task.id), tagNames,
+  });
+  const copies = children.map((child, index) => [child.id,
+    create({
+      taskKind: kindOf(child.id),
+      input: {
+        title: child.title,
+        notes: child.notes,
+        priority: child.priority,
+        timezone: child.timezone,
+        position: (index + 1) * 1024,
+        parent_task_id: newId,
+      },
+    })] as const);
+  copyTaskApps([[task.id, newId], ...copies]);
+  return newId;
+}
+
 /** Restores `occurrence_at` after `updateTask.onMutate` (async `hold`) finishes, only if `due_at` still matches. */
 function patchCachedOccurrenceAt(taskId: string, occurrenceAt: string | null, expectedDueAt: string | null) {
   setTimeout(() => {
@@ -356,43 +400,8 @@ export function useTaskFlow() {
 
   const duplicate = useCallback((task: Task, options: { openSubtasks?: Task[]; completedSubtasks?: Task[]; tagNames?: string[] } = {}) => {
     const allChildren = [...(options.openSubtasks ?? []), ...(options.completedSubtasks ?? [])];
-    const kindOf = kindReader([task, ...allChildren]);
-    if (!kindOf) return;
-    const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const siblings = allOpen.filter((item) => (task.parent_task_id
-      ? item.parent_task_id === task.parent_task_id
-      : !item.parent_task_id && item.project_id === task.project_id));
-    const newId = actions.create({
-      input: {
-        title: task.title,
-        notes: task.notes,
-        priority: task.priority,
-        timezone: task.timezone,
-        position: nextPosition(siblings),
-        ...(task.parent_task_id ? { parent_task_id: task.parent_task_id } : {
-          ...(task.project_id ? { project_id: task.project_id } : {}),
-          ...(task.section_id ? { section_id: task.section_id } : {}),
-        }),
-        ...(task.due_at ? { due_at: task.due_at, all_day: task.all_day } : {}),
-        ...(task.recurrence_rule ? { recurrence_rule: task.recurrence_rule, recurrence_mode: task.recurrence_mode } : {}),
-        ...(task.recurrence_local_time ? { recurrence_local_time: task.recurrence_local_time } : {}),
-        ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
-      },
-      taskKind: kindOf(task.id), tagNames: options.tagNames,
-    });
-    const copies = allChildren.map((child, index) => [child.id,
-      actions.create({
-        taskKind: kindOf(child.id),
-        input: {
-          title: child.title,
-          notes: child.notes,
-          priority: child.priority,
-          timezone: child.timezone,
-          position: (index + 1) * 1024,
-          parent_task_id: newId,
-        },
-      })] as const);
-    copyTaskApps([[task.id, newId], ...copies]);
+    const newId = duplicateTask(actions.create, task, allChildren, options.tagNames);
+    if (!newId) return;
     showToast(
       allChildren.length
         ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했습니다.`

@@ -33,6 +33,7 @@ import { requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import {
   hideTasks,
+  isTaskHidden,
   nextDueAfterComplete,
   nextPosition,
   unhideTasks,
@@ -47,6 +48,7 @@ import {
   withDescendants,
   setTaskKind,
 } from '@/data/tasks';
+import { api } from '@/lib/api';
 import {
   appendChatToRoom,
   askChat,
@@ -143,6 +145,9 @@ import { attachments, type Attachment, loadAttachment } from '@/features/ai/atta
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
+import { itemOrder } from '@/features/ai/itemCommands';
+import { itemCopy } from '@/features/ai/itemCopy';
+import { useChecklistTemplates } from '@/features/tasks/templates';
 import { PLAIN_SETTINGS } from '../../../../../packages/shared/accountSettings';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
 import type { NewTaskDate } from '../../../../../packages/shared/types';
@@ -256,7 +261,7 @@ import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { habitKey, isHabitKey, syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { duplicateTask, localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { redrawWidgets } from '@/features/widget/render';
 import { useLogicalTodayKey } from '@/lib/clock';
 import {
@@ -1739,13 +1744,14 @@ export default function AskAssistant() {
   const now = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
 
   const { data: projects, isPending: projectsPending } = useProjects();
-  const { data: sections } = useSections();
-  const { data: tags } = useTags();
+  const { data: sections, isPending: sectionsPending } = useSections();
+  const { data: tags, isPending: tagsPending } = useTags();
   const { data: openTasks, isPending: tasksPending } = useTasks();
   const { data: allHabits, isPending: habitsPending } = useHabits();
   const habitList = useMemo(() => allHabits ?? [], [allHabits]);
   const habitMeta = useHabitMetaMap();
   const projectMeta = useProjectMetaMap();
+  const templates = useChecklistTemplates();
   const dayTypeState = dayTypes.useValue();
   const memoReady = weeklyMemos.useHydrated();
   const typesReady = dayTypes.useHydrated();
@@ -2280,11 +2286,32 @@ export default function AskAssistant() {
             continue;
           }
         } else if (action.operation) {
-          const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
+          const outcome = await applyWorkspaceOperation(action.operation, focusRef.current, {
             run: runRef.current, tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
+            order: () => itemOrder((queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen).filter((task) => !task.completed_at),
+              queryClient.getQueryData<Project[]>(keys.projects) ?? liveProjects, queryClient.getQueryData<Section[]>(keys.sections) ?? liveSections,
+              (id) => !!projectMetaRef.current[id]?.pinned),
+            duplicate: async (id) => {
+              // An earlier change in this batch reaches the cache a moment after it is made.
+              await new Promise((done) => setTimeout(done, 0));
+              const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? await api.completedTasks().catch(() => null);
+              if (!completed) return null;
+              const rows = [...queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen, ...completed]
+                .filter((item) => !deletedInBatch.has(item.id) && !isTaskHidden(item.id));
+              const task = rows.find((item) => item.id === id && !item.completed_at);
+              const copy = task && duplicateTask(taskActions.create, task,
+                rows.filter((item) => item.parent_task_id === id).sort((a, b) => Number(!!a.completed_at) - Number(!!b.completed_at) || a.position - b.position),
+                liveTagNamesByTaskId.get(id));
+              return copy ? () => taskActions.remove(copy) : null;
+            },
+            reorderTasks: taskActions.reorder,
           });
           if (!outcome) {
             staleCount += 1;
+            continue;
+          }
+          if (outcome.saved && !await outcome.saved) {
+            showToast(itemCopy.orderFailed, { tone: 'error' });
             continue;
           }
           if (outcome.undo) undoSteps.push(outcome.undo);
@@ -4174,6 +4201,11 @@ export default function AskAssistant() {
       taskRun: runRef.current.preview,
       tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id) })),
       habits: directoryHabits.all, lists: contextLists, filters,
+      order: itemOrder(liveOpen, liveProjects, liveSections, (id) => !!projectMetaRef.current[id]?.pinned),
+      // Left out of the card until the finished ones are read too.
+      subtasks: (id) => queryClient.getQueryData(keys.completedTasks)
+        ? [...liveOpen, ...liveCompletedSorted].filter((task) => task.parent_task_id === id).length : 0,
+      templates: [...templates.custom, ...templates.builtin],
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
       dayData: { calendar: liveDayTypes, meta: liveHabitMeta },
@@ -4345,7 +4377,7 @@ export default function AskAssistant() {
     if (!isFocused || !autoSubmitQuery) return;
     const submitKey = `${paramReq}:${paramRoomId}:${autoSubmitQuery}`;
     if (submitKey === lastSubmittedKeyRef.current || consumedRouteSubmits.has(submitKey)) return;
-    if (!keyReady || !hasKey || tasksPending || habitsPending || !typesReady || !metaReady || projectsPending) return;
+    if (!keyReady || !hasKey || tasksPending || habitsPending || !typesReady || !metaReady || projectsPending || sectionsPending || tagsPending) return;
     const targetRoomId = paramRoomId || getActiveRoom().id;
     // Without a unique `req` token, never clobber an already running request in the same room.
     if (!paramReq && isAskRoomBusy(targetRoomId)) return;
@@ -4360,7 +4392,7 @@ export default function AskAssistant() {
       void submitRef.current(autoSubmitQuery, true, targetRoomId);
     }, 0);
     return () => clearTimeout(timer);
-  }, [isFocused, autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, typesReady, metaReady, projectsPending]);
+  }, [isFocused, autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, typesReady, metaReady, projectsPending, sectionsPending, tagsPending]);
 
   const hasInvalidChosen = chosen.some((draft) => draft.action.kind === 'add_task' && !draft.action.title?.trim());
   const hasDelete = chosen.some((draft) => isDeleteAction(draft.action));
