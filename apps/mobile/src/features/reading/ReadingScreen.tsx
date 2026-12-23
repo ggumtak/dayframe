@@ -62,8 +62,9 @@ function DailyCard({ view, open }: { view: ReadingView; open: Open }) {
       </Txt>
       <Txt variant="bodyStrong" numberOfLines={2}>{book.title}</Txt>
       <Txt tone="muted" variant="small" tabular>
-        {left && measurable && !review ? c.span(book.currentPage, through) : c.bookmark(book.currentPage)}
-        {book.totalPages ? ' / ' + c.marks(book.totalPages) : ' · ' + c.unknownPages}
+        {left && measurable && !review ? c.todayRange(book.currentPage, through)
+          : book.totalPages ? c.amount(book.currentPage, book.totalPages) : c.bookmark(book.currentPage)}
+        {book.totalPages ? '' : ' · ' + c.unknownPages}
       </Txt>
     </View>
     {target ? <ProgressBar value={creditedPages / target} height={4} /> : null}
@@ -73,8 +74,8 @@ function DailyCard({ view, open }: { view: ReadingView; open: Open }) {
       : !measurable ? <Txt variant="small" tone="muted">{c.unmeasured}</Txt>
       : summary.missingBooks || summary.unknownBookIds.length ? <Txt variant="small" tone="muted">{c.missingHelp}</Txt> : null}
     {pace?.capped && left ? <Txt variant="small" tone="muted">{c.capped(pace.required, pace.cap)}</Txt> : null}
-    <View style={s.wrap}>
-      <Button label={c.log} icon="bookmark" kind={left || review ? 'primary' : 'secondary'} style={s.flex}
+    <View style={s.tight}>
+      <Button label={c.log} icon="bookmark" kind={left || review ? 'primary' : 'secondary'}
         onPress={() => open({ kind: 'log', bookId: book.id })} />
       {summary.status === 'behind' && summary.day !== summary.anchor
         ? <Button label={c.replan} kind="ghost" onPress={() => open({ kind: 'goal' })} /> : null}

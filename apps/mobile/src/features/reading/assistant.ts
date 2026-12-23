@@ -177,7 +177,7 @@ export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<str
       if (through !== atDate) {
         if (!book.marks[day] && Object.keys(book.marks).length >= READING_LIMITS.marks) return null;
         edit.mark = { day, through };
-        lines.push(c.span(atDate, through));
+        lines.push(c.aiMove(atDate, through));
         if (through < atDate) lines.push(c.correction);
         if (next) lines.push(c.laterLog);
       }

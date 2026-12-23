@@ -1,17 +1,40 @@
 import { useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Button, Divider, Icon, Row, Segmented, Txt } from '@/components/ui';
+import { Button, Divider, Icon, Row, Txt } from '@/components/ui';
 import { Action, DayPicker, Field } from '@/features/growth/controls';
-import { useTheme } from '@/theme';
+import { radius, space, useTheme } from '@/theme';
 
 import * as c from './copy';
 import {
-  ebookBounds, type EbookFormat, ebookFormat, ebookMark, type EbookNote, ebookTotal, toOriginalPage, validEbookTotal,
+  ebookBounds, ebookFormat, ebookMark, type EbookNote, ebookTotal, toOriginalPage, validEbookTotal,
 } from './ebook';
 import { bookProgress, editReadingBook, type ReadingBookPage, type ReadingMode, READING_LIMITS, toReadingPage } from './model';
 import { type EditorProps, Notice, s } from './parts';
 import { ebookFor, newStamp, useReadingSave } from './useReading';
+
+/** One flat choice. Every way to say how far she read stands in the open, e-book included. */
+type Way = ReadingMode | 'ebook';
+const titles: Record<Way, string> = { through: c.inputPage, ebook: c.ebookInput, more: c.inputMore, percent: c.inputPercent };
+
+function Ways({ value, options, onChange }: { value: Way; options: Way[]; onChange: (way: Way) => void }) {
+  const { colors } = useTheme();
+  return <View style={s.group} accessibilityRole="radiogroup" accessibilityLabel={c.wayTitle}>
+    <Txt variant="smallStrong" tone="muted">{c.wayTitle}</Txt>
+    <View style={styles.ways}>
+      {options.map(way => {
+        const chosen = way === value;
+        // The label wraps instead of shrinking, so it stays readable at large text sizes.
+        return <Pressable key={way} accessibilityRole="radio" accessibilityLabel={c.ways[way]} aria-checked={chosen}
+          onPress={() => { if (!chosen) onChange(way); }} style={({ pressed }) => [styles.way, {
+            backgroundColor: chosen ? colors.accentSoft : colors.surface, borderColor: chosen ? colors.accent : colors.border,
+          }, pressed && { opacity: 0.6 }]}>
+          <Txt variant="smallStrong" tone={chosen ? 'accent' : 'default'} style={styles.wayText}>{c.ways[way]}</Txt>
+        </Pressable>;
+      })}
+    </View>
+  </View>;
+}
 
 export function ProgressEditor({ owner, view, show, close, book, date, ebooks }: EditorProps & { book: ReadingBookPage; date?: string }) {
   const { colors } = useTheme();
@@ -20,22 +43,23 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
   const [details, expand] = useState(!!date);
   const [selected, select] = useState(book);
   const [when, setWhen] = useState(date ?? day);
-  const [mode, setMode] = useState<ReadingMode>('through');
   const [removing, remove] = useState(false);
   const [finishing, askFinish] = useState(false);
-  // The page as typed for this format: the bookmark on paper, the e-reader's own page otherwise.
-  const start = (item: ReadingBookPage, on: string, kind?: EbookFormat) => {
+  // What the box starts with: the bookmark on paper, the e-reader's own page and total otherwise.
+  const start = (item: ReadingBookPage, on: string, kind?: Way) => {
     const note = ebookFor(owner, ebooks, item.id) ?? undefined;
     // Without the original total an e-book page can't be converted, so don't open on that side.
-    const format = kind ?? (item.edition.head.value.totalPages ? ebookFormat(note) : 'paper');
+    const way: Way = kind ?? (item.edition.head.value.totalPages && ebookFormat(note) === 'ebook' ? 'ebook' : 'through');
     const bookmark = bookProgress(item, on).atDate;
     const typed = ebookMark(note, on, bookmark);
-    return { format, text: format === 'paper' ? String(bookmark) : typed && typed.total === ebookTotal(note) ? String(typed.page) : '' };
+    const total = ebookTotal(note);
+    return { way, total: total?.toString() ?? '', text: way === 'through' ? String(bookmark)
+      : way === 'ebook' && typed && typed.total === total ? String(typed.page) : '' };
   };
-  const [{ format, text }] = useState(() => start(book, date ?? day));
-  const [input, setInput] = useState(text);
-  const [chosen, setFormat] = useState(format);
-  const [totalInput, setTotalInput] = useState('');
+  const [opened] = useState(() => start(book, date ?? day));
+  const [way, setWay] = useState(opened.way);
+  const [input, setInput] = useState(opened.text);
+  const [totalInput, setTotalInput] = useState(opened.total);
   const { saving, save, error, setError } = useReadingSave(owner, day, close);
   const { atDate, totalPages, lower, upper, next } = useMemo(() => bookProgress(selected, when), [selected, when]);
   const { title } = selected.edition.head.value;
@@ -44,16 +68,16 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
   const note = ebookFor(owner, ebooks, selected.id);
   const savedTotal = ebookTotal(note ?? undefined);
   const typed = ebookMark(note ?? undefined, when, atDate);
-  const onEbook = chosen === 'ebook';
-  const newTotal = /^\d{1,6}$/.test(totalInput) && validEbookTotal(Number(totalInput)) ? Number(totalInput) : null;
-  const readerTotal = savedTotal ?? newTotal;
+  const onEbook = way === 'ebook';
+  const readerTotal = /^\d{1,6}$/.test(totalInput) && validEbookTotal(Number(totalInput)) ? Number(totalInput) : null;
   const readerPage = onEbook && /^\d{1,6}$/.test(input) ? Number(input) : null;
-  const page = !onEbook ? toReadingPage(mode, input, atDate, totalPages)
+  const page = !onEbook ? toReadingPage(way, input, atDate, totalPages)
     : readerPage === null || !readerTotal || !totalPages ? null : toOriginalPage(readerPage, readerTotal, totalPages);
   const max = upper ?? READING_LIMITS.pages;
   const validDay = (!finishedOn || when <= finishedOn) && when >= (selected.start.head.value.startedOn ?? when);
   const valid = page !== null && page >= lower && page <= max && validDay;
   const remaining = summary?.left ?? 0;
+  const goal = Math.min(max, atDate + remaining);
   const excluded = !date && summary && summary.status !== 'complete' && !summary.queue.includes(selected.id);
   const unmeasured = !date && totalPages === null && summary?.pace;
   const canComplete = !date && when === day && validDay && !finishedOn && remaining > 0
@@ -62,32 +86,26 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
   // An e-book page can land on the bookmark that is already there. It is still what she read to.
   const retyped = onEbook && readerPage !== null && (typed?.page !== readerPage || typed.total !== readerTotal);
   const canSave = valid && (page !== atDate || retyped);
+  // On the e-book side a page number always means the one on her e-reader.
+  const readerGoal = onEbook && readerTotal && totalPages ? ebookBounds(goal, totalPages, readerTotal, totalPages)?.min : undefined;
   const range = onEbook && readerTotal && totalPages ? ebookBounds(lower, max, readerTotal, totalPages) : null;
-  const pageError = !onEbook ? mode === 'percent' && page === null ? c.percentRange : c.bounds(lower, max)
+  const pageError = !onEbook ? way === 'percent' && page === null ? c.percentRange : c.bounds(lower, max)
     : readerPage !== null && readerTotal && readerPage > readerTotal ? c.ebookOver(readerTotal)
       : range ? c.ebookRange(range.min, range.max) : c.logError;
   const canRemove = prior != null;
-  const changeMode = (value: ReadingMode) => {
-    setMode(value);
-    setInput(value === 'through' ? String(atDate) : '');
-    setError('');
-  };
-  const changeFormat = (value: EbookFormat) => {
-    setFormat(value);
-    setMode('through');
+  const change = (value: Way) => {
+    setWay(value);
     setInput(start(selected, when, value).text);
-    setTotalInput('');
     setError('');
   };
   const reset = (item: ReadingBookPage, newDay: string) => {
-    // Another day of the same book keeps the format just picked.
-    const next = start(item, newDay, item.id === selected.id ? chosen : undefined);
+    // Another day of the same book stays on the e-book side.
+    const next = start(item, newDay, item.id !== selected.id ? undefined : onEbook ? 'ebook' : 'through');
     select(item);
     setWhen(newDay);
-    setMode('through');
-    setFormat(next.format);
+    setWay(next.way);
     setInput(next.text);
-    if (item.id !== selected.id) setTotalInput('');
+    if (item.id !== selected.id) setTotalInput(next.total);
     remove(false);
     setError('');
     choose(false);
@@ -98,7 +116,7 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
     if (!onEbook) return note && savedTotal !== null && ebookFormat(note) !== 'paper' ? [{ id: selected.id, edit: { format: 'paper' } }] : undefined;
     if (readerPage === null || !readerTotal || page === null) return undefined;
     return [{ id: selected.id, edit: {
-      ...(savedTotal === null && { total: readerTotal }), format: 'ebook', mark: { day: when, page: readerPage, total: readerTotal, through: page },
+      ...(savedTotal !== readerTotal && { total: readerTotal }), format: 'ebook', mark: { day: when, page: readerPage, total: readerTotal, through: page },
     } }];
   };
   const commit = (through: number | null, finish = false, entry = false) => {
@@ -143,44 +161,39 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
     </> : <>
       {excluded || unmeasured ? <Txt variant="small" tone="muted">{excluded ? c.outsidePlan : c.unmeasured}</Txt> : null}
       {canComplete ? <Button icon="check" kind="secondary" disabled={saving}
-        label={remaining > max - atDate ? c.fullBook : c.todayComplete}
-        onPress={() => commit(Math.min(max, atDate + remaining))} /> : null}
-      {savedTotal !== null || onEbook ? <Segmented<EbookFormat> options={[
-        { value: 'paper', label: c.formats.paper }, { value: 'ebook', label: c.formats.ebook },
-      ]} value={chosen} onChange={changeFormat} /> : null}
+        label={readerGoal ? goal === totalPages ? c.fullBookEbook(readerGoal) : c.todayCompleteEbook(readerGoal)
+          : goal === totalPages ? c.fullBook(goal) : c.todayComplete(goal)} onPress={() => commit(goal)} /> : null}
+      <Ways value={way} onChange={change} options={[
+        'through', ...(note !== null ? ['ebook' as const] : []), 'more', ...(totalPages ? ['percent' as const] : []),
+      ]} />
       {onEbook && !totalPages ? <>
         <Txt variant="small" tone="muted">{c.ebookUnknown}</Txt>
-        <Button kind="secondary" label={c.editBook} onPress={() => show({ kind: 'edit', bookId: selected.id })} />
+        <Button kind="secondary" label={c.fillTotal} onPress={() => show({ kind: 'edit', bookId: selected.id })} />
       </> : <>
-        {onEbook && savedTotal === null ? <>
-          <Field titled label={c.ebookTotal} value={totalInput} maxLength={6} keyboardType="number-pad"
-            onChangeText={v => { setTotalInput(v); setError(''); }} />
-          <Txt variant="small" tone="muted">{totalInput && newTotal === null ? c.ebookTotalError : c.ebookSetup}</Txt>
-        </> : null}
-        {!onEbook ? <Segmented<ReadingMode> options={[
-          { value: 'through', label: c.through }, { value: 'more', label: c.more },
-          ...(totalPages ? [{ value: 'percent' as const, label: c.percent }] : []),
-        ]} value={mode} onChange={changeMode} /> : null}
-        <View style={s.row}>
-          <Field key={chosen + mode + when + selected.id} style={s.flex} label={onEbook ? c.ebookInput : mode === 'through' ? c.inputPage : mode === 'more' ? c.inputMore : c.inputPercent}
-            value={input} onChangeText={v => { setInput(v); setError(''); }} maxLength={6} keyboardType={mode === 'percent' ? 'decimal-pad' : 'number-pad'}
+        {!onEbook ? <Txt variant="smallStrong" tone="muted" style={styles.title}>{titles[way]}</Txt> : null}
+        <View style={styles.entry}>
+          <Field titled={onEbook} key={way + when + selected.id} style={s.flex} label={titles[way]} placeholder=""
+            value={input} onChangeText={v => { setInput(v); setError(''); }} maxLength={6} keyboardType={way === 'percent' ? 'decimal-pad' : 'number-pad'}
             selectTextOnFocus returnKeyType="done" onSubmitEditing={() => { if (canSave) commit(page, false, true); }} />
-          <Txt variant="bodyStrong" tone="muted" tabular>
-            {onEbook && readerTotal ? '/ ' + c.marks(readerTotal) : mode === 'percent' ? '%' : c.unitPages}
+          {onEbook ? <Field titled style={s.flex} label={c.ebookTotalShort} value={totalInput} maxLength={6} keyboardType="number-pad"
+            selectTextOnFocus onChangeText={v => { setTotalInput(v); setError(''); }} /> : <>
+            <Txt variant="bodyStrong" tone="muted" style={styles.unit}>{way === 'percent' ? '%' : c.unitPages}</Txt>
+            <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, true)} />
+          </>}
+        </View>
+        {onEbook ? <View style={s.between}>
+          <Txt variant={page !== null ? 'bodyStrong' : 'small'} tone={page !== null ? 'default' : 'muted'} style={s.flex} tabular>
+            {page !== null ? c.ebookConverted(page) : readerTotal ? '' : totalInput ? c.ebookTotalError : c.ebookSetup}
           </Txt>
           <Button label={c.save} disabled={!canSave} loading={saving} onPress={() => commit(page, false, true)} />
-        </View>
+        </View> : null}
       </>}
-      {onEbook && page !== null ? <Txt variant="smallStrong" tabular>{c.ebookConverted(page)}</Txt> : null}
-      {mode === 'percent' || (mode === 'more' && valid) ? <Txt tone="muted" variant="small">
+      {way === 'percent' || (way === 'more' && valid) ? <Txt tone="muted" variant="small">
         {page === null ? c.percentHelp : c.converted(page)}
       </Txt> : null}
       <Notice text={error || (!validDay ? c.logError : !valid && input && (!onEbook || (readerTotal && totalPages)) ? pageError
         : valid && page < atDate ? c.correction : next ? c.laterLog : '')} />
       {canFinish && page === totalPages ? <Txt variant="small" tone="muted">{c.lastPage}</Txt> : null}
-      {!onEbook && savedTotal === null && note !== null ? <View style={s.row}>
-        <Action label={c.ebookStart} onPress={() => changeFormat('ebook')} />
-      </View> : null}
       <View style={s.wrap}>
         {!date ? <Action label={when === day ? c.moreLog : c.date(when)} open={details} onPress={() => expand(!details)} /> : null}
         <View style={s.flex} />
@@ -198,3 +211,14 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
     </>}
   </>;
 }
+
+const styles = StyleSheet.create({
+  ways: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  // Two a row. A label too long for half the width takes a row of its own instead of breaking a word.
+  way: { flexGrow: 1, minWidth: '45%', maxWidth: '100%', minHeight: 48, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: space.md,
+    paddingVertical: space.sm, alignItems: 'center', justifyContent: 'center' },
+  wayText: { textAlign: 'center' },
+  entry: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm },
+  title: { marginBottom: -space.sm },
+  unit: { paddingBottom: 14 },
+});

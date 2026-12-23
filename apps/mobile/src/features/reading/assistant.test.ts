@@ -77,7 +77,7 @@ test('reading on the command wire yields a visible preview, never a generated ta
   const result = parseCommandReply(raw, context)!;
   assert.equal(result.autoAdd, undefined);
   assert.deepEqual(result.actions.map(a => a.kind), ['log_reading']);
-  assert.match(result.actions[0].operation!.detail, /2028-04-25 · 10 → 24/);
+  assert.match(result.actions[0].operation!.detail, /2028-04-25 · 책갈피를 10쪽에서 24쪽으로/);
   assert.equal(readingView(before, day).summary?.creditedPages, 10);
   assert.deepEqual(parseCommandReply({ ...raw, intent: 'answer' }, context)!.actions, []);
 });
@@ -107,7 +107,7 @@ test('an e-reader page is converted by the app, previews both pages and saves as
   const log = (value: string, on = source, extra = {}) =>
     op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: value, ...extra }, on);
   const forty = log('40')!;
-  assert.match(forty.detail, /전자책 40\/200쪽 → 종이책 20쪽 · 10 → 20/);
+  assert.match(forty.detail, /전자책 200쪽 중 40쪽.*종이책으로 20쪽.*.*10쪽에서 20쪽으로/);
   const { writes, guard, notes: saved } = batch([forty]);
   assert.equal(readingView(saveChanges(replica, writes, guard), day).active[0].marks[day].head.value, 20);
   assert.deepEqual(saved, [{ id: id(1), edit: { format: 'ebook', mark: { day, page: 40, total: 200, through: 20 } } }]);
