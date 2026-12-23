@@ -320,13 +320,13 @@ export default function Plan() {
   ) : null;
 
   const footer = state.status === 'loading' || state.status === 'error' ? undefined : preview ? (
-    <View style={{ flexDirection: 'row', gap: space.sm }}>
+    <View style={styles.footer}>
       {span ? (
-        <Button label="다시 만들기" kind="secondary" icon="refresh-cw" onPress={() => void propose()} style={{ flex: 1 }} />
+        <Button label="다시 만들기" kind="secondary" icon="refresh-cw" onPress={() => void propose()} style={styles.footerButton} />
       ) : (
-        <Button label="내일 계획" kind="secondary" icon="sunrise" onPress={() => switchTargetDay('tomorrow')} style={{ flex: 1 }} />
+        <Button label="내일 계획" kind="secondary" icon="sunrise" onPress={() => switchTargetDay('tomorrow')} style={styles.footerButton} />
       )}
-      <Button label={changing.length ? `적용 (${changing.length})` : '변경할 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={{ flex: 1.4 }} />
+      <Button label={changing.length ? `적용 (${changing.length})` : '변경할 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={styles.footerButton} />
     </View>
   ) : !candidates.length || !span ? undefined : (
     <Button label={targetDay === 'tomorrow' ? '내일 계획 세우기' : '계획 세우기'} leading={<AiIcon size={16} color={colors.onAccent} />} onPress={() => void propose()} />
@@ -546,6 +546,9 @@ export default function Plan() {
 }
 
 const styles = StyleSheet.create({
+  // Each button is as wide as its words at least; with large text they go under each other.
+  footer: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  footerButton: { flexGrow: 1 },
   dayToggleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   recoveryBox: { borderRadius: radius.md, padding: space.md, gap: space.sm },
   recoveryHead: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
