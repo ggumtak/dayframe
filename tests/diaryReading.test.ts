@@ -85,7 +85,7 @@ test('a second text from another device is kept once, unless the day already hol
     '아침 산책을 했다\n\n[이 날짜의 다른 기록]\n저녁에 쓴 글', '[이 날짜의 다른 기록]\n여기만 남은 글', '같은 글']);
   assert.deepEqual(days.map(day => day.other), [true, true, false]);
   assert.deepEqual(days.map(day => day.chars), ['아침 산책을 했다'.length + '저녁에 쓴 글'.length, '여기만 남은 글'.length, 4]);
-  assert.match(buildDiaryFile(days, '2026-12-20', 0).text, /두 기기에서 같이 써서/);
+  assert.match(buildDiaryFile(days, '2026-12-20', 0).text, /에일리가 바꿔 쓰면서 따로 남은/);
 });
 
 test('only the diary map can be read: another record beside it is never picked up', () => {

@@ -134,13 +134,25 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
   });
 }
 
-/** 에일리's 일기 쓰기. The undo puts the day back, and keeps the other device's text and words typed since. */
-export function writeDiary(date: string, text: string, mode: 'append' | 'replace'): { undo: () => void } {
+/**
+ * 에일리's 일기 쓰기. What 덮어쓰기 replaces stays under 이 날짜의 다른 기록 (`kept`).
+ * The undo puts the day back, and keeps the other device's text and words typed since.
+ */
+export function writeDiary(date: string, text: string, mode: 'append' | 'replace'): { undo: () => void; kept: boolean } {
   const before = getDiaryMap()[date];
   const old = before?.content ?? '';
   const next = mode === 'replace' || !old.trim() ? text : `${old.trimEnd()}\n\n${text}`;
-  saveDiaryContent(date, next);
-  return { undo: () => saveDiaryContent(date, old, before?.promptUsed ?? null, next) };
+  const kept = mode === 'replace' && !!old.trim() && old !== next;
+  const copied = kept && !before?.otherTexts?.includes(old);
+  diaryStore.set(map => {
+    const written = upsertDiaryEntry(map, date, next, new Date().toISOString());
+    return copied ? { ...written, [date]: { ...written[date], otherTexts: [...(written[date].otherTexts ?? []), old] } } : written;
+  });
+  return { kept, undo: () => {
+    saveDiaryContent(date, old, before?.promptUsed ?? null, next);
+    const day = getDiaryMap()[date];
+    if (copied && day?.content === old) clearDiaryOtherTexts(date, day.otherTexts?.indexOf(old) ?? -1);
+  } };
 }
 
 export function removeDiaryEntry(date: string): void {

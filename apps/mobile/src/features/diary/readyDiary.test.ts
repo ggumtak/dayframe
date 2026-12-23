@@ -104,3 +104,19 @@ test('undoing an 에일리 diary write keeps the other device\'s text and anythi
   assert.equal(getDiaryMap()['2026-12-26'].content, '원래 글');
   assert.deepEqual(getDiaryMap()['2026-12-26'].otherTexts, ['원래 글\n\n에일리 글\n이어 쓴 글']);
 });
+
+test('에일리 덮어쓰기 keeps the earlier text as another text of that day, and undo leaves no copy', async () => {
+  const { getDiaryMap, restoreDeletedDiary, writeDiary } = await import('./store.ts');
+  const day = () => { const { content, otherTexts } = getDiaryMap()['2026-12-27']; return { content, otherTexts }; };
+  restoreDeletedDiary({ ...other, date: '2026-12-27', content: '내가 쓴 긴 글', otherTexts: ['다른 기기 글'] });
+  const write = writeDiary('2026-12-27', '새 글', 'replace');
+  assert.deepEqual(day(), { content: '새 글', otherTexts: ['다른 기기 글', '내가 쓴 긴 글'] });
+  assert.equal(write.kept, true);
+  write.undo();
+  assert.deepEqual(day(), { content: '내가 쓴 긴 글', otherTexts: ['다른 기기 글'] });
+  // Nothing was there to keep, or nothing changed.
+  assert.equal(writeDiary('2026-12-28', '새 글', 'replace').kept, false);
+  assert.equal(writeDiary('2026-12-28', '새 글', 'replace').kept, false);
+  assert.equal(getDiaryMap()['2026-12-28'].otherTexts, undefined);
+  assert.equal(writeDiary('2026-12-28', '더', 'append').kept, false);
+});

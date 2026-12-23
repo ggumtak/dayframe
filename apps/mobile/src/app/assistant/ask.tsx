@@ -278,6 +278,7 @@ const MAX_CONTEXT_TASKS = 80;
 const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
 const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
+const DIARY_KEPT = '바꾸기 전 글은 그날의 다른 기록에 남겨 뒀어요.';
 const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
 const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
@@ -2076,6 +2077,7 @@ export default function AskAssistant() {
       let flowHandledToast = false;
       let navigate: (() => void) | undefined;
       let staleCount = 0;
+      let diaryKept = false;
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -3574,7 +3576,9 @@ export default function AskAssistant() {
           const targetDate = action.diaryDate ?? liveTodayIso;
           const trimmedContent = action.diaryContent.trim();
           if (!trimmedContent) continue;
-          undoSteps.push(writeDiary(targetDate, trimmedContent, action.diaryMode ?? 'append').undo);
+          const written = writeDiary(targetDate, trimmedContent, action.diaryMode ?? 'append');
+          diaryKept ||= written.kept;
+          undoSteps.push(written.undo);
           appliedCount += 1;
         } else if (action.kind === 'add_insight' && action.insightText) {
           const trimmedText = action.insightText.trim();
@@ -3633,7 +3637,8 @@ export default function AskAssistant() {
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
       const onlyDeletes = appliedKinds.every(isDeleteAction);
-      const toastMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
+      const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
+      const toastMessage = !diaryKept ? countMessage : appliedCount === 1 && !staleCount ? DIARY_KEPT : countMessage + ' ' + DIARY_KEPT;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
