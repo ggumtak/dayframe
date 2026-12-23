@@ -3,17 +3,20 @@
 import type { Habit, HabitLog } from '../../lib/shared.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
 import { type BindProblem, bindingProblem } from '../planning/bindings.ts';
+import * as feedbackCopy from '../planning/feedbackCopy.ts';
 import * as copy from '../planning/copy.ts';
 import { draftFocusToApply, draftKindToApply, type DraftReview } from '../planning/draft.ts';
 import { boundHabitId, MAX_DRAFT_PRIORITIES, type PlanningBindings, type PlanningRole } from '../planning/extras.ts';
 import { resolvePlanningRole, type RoleState } from '../planning/settlement.ts';
 import type { HabitSchedule } from '../habits/schedule.ts';
 
+import { validFeedbackText } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { describeMove, type changeDays } from '../../../../../packages/shared/dayChanges.ts';
 
 export const planningLabels = {
   bind_planning_habit: copy.aiBindLabel,
   skip_planning: copy.aiSkipLabel,
+  set_schedule_feedback: feedbackCopy.aiLabel,
   save_planning_draft: copy.aiSaveDraftLabel,
   accept_planning_draft: copy.aiAcceptDraftLabel,
   undo_day_type_change: copy.aiUndoDayLabel,
@@ -27,6 +30,8 @@ type Task = { id: string; name: string; due: string };
 export type PlanningAssist = {
   date: string;
   tomorrow: string;
+  /** The main text of today, yesterday and a selected past day. Read only when the request shares writing. */
+  feedback?: { owner: string; date: string; text: string }[];
   /** False while the bindings record is loading, quarantined or unreadable: binding is refused. */
   bindingsReady: boolean;
   morning: RoleState;
@@ -50,6 +55,7 @@ export type DayUndo = { available: true; revision: number; results: Result[] } |
 export type PlanningOperation =
   | { kind: 'complete_planning' | 'skip_planning'; date: string; role: PlanningRole; habitId: string | null }
   | { kind: 'bind_planning_habit'; role: PlanningRole; habitId: string | null; expected: string | null; date: string }
+  | { kind: 'set_schedule_feedback'; owner: string; date: string; text: string; expected: string }
   | { kind: 'save_planning_draft'; date: string; dayKind: string | null; mitIds: string[]; expectedWriteId: string | null }
   | { kind: 'accept_planning_draft'; date: string; writeId: string; review: DraftReview }
   | { kind: 'undo_day_type_change'; revision: number; results: Result[] };
@@ -57,8 +63,9 @@ export type PlanningOperation =
 export const isPlanningOperation = (op: { kind: string }): op is PlanningOperation =>
   op.kind === 'complete_planning' || Object.hasOwn(planningLabels, op.kind);
 
-export function planningAssist({ date, tomorrow, bindings, habits, schedules, history, draft, accept }: {
+export function planningAssist({ date, tomorrow, feedback, bindings, habits, schedules, history, draft, accept }: {
   date: string; tomorrow: string;
+  feedback?: PlanningAssist['feedback'];
   bindings: PlanningBindings | null | undefined;
   habits: readonly Habit[] | undefined;
   schedules: Readonly<Record<string, HabitSchedule | undefined>>;
@@ -74,7 +81,7 @@ export function planningAssist({ date, tomorrow, bindings, habits, schedules, hi
     const e = bindingProblem(h, schedules[h.id], date, ids.morning);
     return { id: h.id, name: h.name, ...m && { morning: m }, ...e && { evening: e } };
   });
-  return { date, tomorrow, bindingsReady: !!bindings && !!habits, morning, evening, candidates,
+  return { date, tomorrow, feedback, bindingsReady: !!bindings && !!habits, morning, evening, candidates,
     ...draft && { draft }, ...accept && { accept } };
 }
 
@@ -134,6 +141,13 @@ export function parsePlanningOperation(kind: PlanningCommandKind, id: string, ge
     if (!only('planning_role') || !habit || habit[role] || expected === habit.id) return null;
     return { kind, role, habitId: habit.id, expected, date: today, title: habit.name, detail: copy.aiBindDetail(role, habit.name) };
   }
+  if (kind === 'set_schedule_feedback') {
+    const day = p.feedback?.find(row => row.date === id);
+    const text = only('diary_mode') && get('diary_mode') === 'clear' ? '' : only('diary_content') ? get('diary_content') : undefined;
+    if (!day || id > today || !validFeedbackText(text) || text === day.text) return null;
+    return { kind, owner: day.owner, date: id, text, expected: day.text, title: feedbackCopy.aiTitle(id, text),
+      detail: feedbackCopy.aiDetail(text) };
+  }
   if (kind === 'save_planning_draft') {
     const d = p.draft;
     const dayKind = get('day_kind');
@@ -166,12 +180,13 @@ export function parsePlanningOperation(kind: PlanningCommandKind, id: string, ge
 }
 
 /** The part of the snapshot the model sees: ids, names and states only. */
-export function planningPrompt(p: PlanningAssist | undefined, dayUndo: DayUndo | undefined) {
+export function planningPrompt(p: PlanningAssist | undefined, dayUndo: DayUndo | undefined, shareWriting: boolean) {
   if (!p && !dayUndo) return undefined;
   const role = (r: RoleState) => ({ habit_id: r.id, name: r.name, availability: r.availability,
     status: r.availability === 'live' && r.historyReady ? r.status : undefined });
   return {
     ...p && {
+      scheduleFeedback: shareWriting ? p.feedback?.map(({ date, text }) => ({ date, text })) : undefined,
       planningRoles: {
         date: p.date, tomorrow: p.tomorrow, bindingsReady: p.bindingsReady, morning: role(p.morning), evening: role(p.evening),
         candidates: p.candidates.slice(0, 40).map(({ id, name, morning, evening }) => ({ id, name,

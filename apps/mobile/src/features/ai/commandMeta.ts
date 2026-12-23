@@ -31,12 +31,16 @@ function kindOf(input: CommandAction | CommandActionKind): CommandActionKind {
   return typeof input === 'string' ? input : input.kind;
 }
 
+function clearsFeedback(input: CommandAction | CommandActionKind) {
+  return typeof input !== 'string' && input.operation?.kind === 'set_schedule_feedback' && input.operation.text === '';
+}
+
 export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {
-  return DELETE_KIND_SET.has(kindOf(input));
+  return clearsFeedback(input) || DELETE_KIND_SET.has(kindOf(input));
 }
 
 export function isIrreversibleDeleteAction(input: CommandAction | CommandActionKind): boolean {
-  return IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
+  return clearsFeedback(input) || IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
 }
 
 export function requiresDeleteConfirmation(actions: readonly CommandAction[]): boolean {
@@ -118,7 +122,8 @@ interface DeleteLine {
 
 function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sameKind: boolean): DeleteLine {
   if (action.stepProposal) return { label: action.stepProposal.title, detail: stepCopy.retained };
-  if (action.operation) return { label: action.operation.title, detail: action.operation.detail };
+  if (action.operation) return { label: action.operation.title, detail: action.operation.detail,
+    warning: clearsFeedback(action) ? confirmCopy.permanent : undefined };
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
     const tasks = action.projectId ? nonNegativeInt(lookup.listTaskCount?.(action.projectId)) : 0;

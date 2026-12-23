@@ -60,6 +60,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |P6 accept last night's draft|Morning confirm|day kind, priorities, then morning finish|`accept_planning_draft` (E, only drafts that need no choice)|excluded by plan: acceptance needs the phone's review choices and the native release|personal|yes|no|no|stores + planning book|workspaceCommands.test "E: a draft"|implemented|
 |P7 quiet mode, enrollment and permissions|Settings, Android|native module|none|none|—|—|—|—|device|—|phone-only|
 |P8 release quiet mode today|Morning plan screen|native module|none|none|—|—|—|—|device|—|phone-only|
+|P9 스케줄 피드백|Today below 할 일, evening review|`dayframe-schedule-feedback-v1` by day|`set_schedule_feedback` (write or clear; clear needs the irreversible confirm)|`get_personal_record` and `edit_item` area schedule_feedback|personal; 에일리 reads it only with that request's 일기·피드백 switch|yes|clear confirms|none|record sync|sync/feedback.test, workspaceCommands.test, mcp.test|implemented|
 |F1 focus timer|Focus tab|focus runtime, `dayframe-focus-session-mod`, `dayframe-focus-rest-v1`|`start_focus`, `pause_focus`, `resume_focus`, `finish_focus`|none (live timer)|—|yes|no|no|local|workspaceCommands.test|phone-only|
 |F2 focus guard and blocking|Focus settings|`dayframe-focus-guard-v1`, Android access|none|none|—|—|—|—|device|—|phone-only|
 |F3 focus history and stats|Focus tab|`dayframe-focus-meta-v1`|context only|`list_history` focus|none|—|—|—|—|mcp.test|implemented|
@@ -120,6 +121,7 @@ Every command, with its matrix row.
 |`bind_planning_habit`|P4 (E)|
 |`save_planning_draft`|P5 (E)|
 |`accept_planning_draft`|P6 (E)|
+|`set_schedule_feedback`|P9|
 |`start_focus`, `pause_focus`, `resume_focus`, `finish_focus`|F1|
 |`add_rotation`, `update_rotation`, `delete_rotation`|F4|
 |`add_diary`, `delete_diary`|W1|
@@ -161,7 +163,7 @@ params or new `area` values.
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
 `workout_sets`, `reading`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
-`daily_focus` (E), `today_order` (E); history areas `focus`, `completions`, `completed`, `habit`; edit areas
+`schedule_feedback`, `daily_focus` (E), `today_order` (E); history areas `focus`, `completions`, `completed`, `habit`; edit areas
 `projects`, `sections`, `tags`, `habits`.
 
 ## Synced record inventory
@@ -175,6 +177,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 |`dayframe-diary-rewrites-v1`|W2|
 |`dayframe-mistake-memo-v1`|W4|
 |`dayframe-mistake-weekly-memos-v1`|W5|
+|`dayframe-schedule-feedback-v1`|P9|
 |`dayframe-mistake-memo-copies-v1`|W7|
 |`dayframe-ask-chat-v1`|W9|
 |`dayframe-mistake-notes-v1`|W4|
