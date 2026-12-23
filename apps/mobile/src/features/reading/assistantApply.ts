@@ -33,7 +33,7 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
     return false;
   }
   try {
-    const celebrated = await persistReading(owner, today, batch.writes, batch.guard, batch.notes);
+    const celebrated = !!await persistReading(owner, today, batch.writes, batch.guard, batch.notes);
     if (claimedAccountId() !== owner) return false;
     if (removes) {
       showToast(c.readingSaved, { actionLabel: '실행 취소', onAction: () => {

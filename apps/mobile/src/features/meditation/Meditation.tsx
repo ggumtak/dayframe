@@ -5,7 +5,7 @@ import { AppState, Pressable, ScrollView, TextInput, useWindowDimensions, View }
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Card, Divider, Icon, Sheet, Txt } from '@/components/ui';
+import { Button, Card, Divider, Icon, Sheet, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { useProjects } from '@/data/tasks';
 import { useScreenFocused } from '@/features/keyboard';
@@ -252,7 +252,10 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       <Card><Info title={c.interval} value={times ?? c.off} open={() => open(c.bell)} /></Card>
       <View style={row}>
         <Action grow label={c.cancel} onPress={() => open(c.cancel)} /><Action grow label={c.complete} onPress={() => report(invoke(owner, 'snapshot').then(updated => {
-          if (updated.live?.id === live.id) open(c.complete);
+          if (updated.live?.id !== live.id) return;
+          // With nothing linked there is only one way to finish, so there is nothing to ask.
+          if (updated.live.active >= 60000 && !updated.live.spec.target) return command(live, 'stop', { outcome: 'save' });
+          open(c.complete);
         }))} />
       </View>
     </> : <>
@@ -280,7 +283,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
         <Info title={c.target} value={target.name ? [target.name, s.completionTarget.kind === 'habit' ? '(습관)' : '(할 일)', target.detail].filter(Boolean).join(' ') : target.detail ?? c.none} open={() => open(c.bind)} />
       </Card>
     </>}
-    <Sheet visible={focused && !!sheet} title={sheet} onClose={close}>
+    <Sheet visible={focused && !!sheet} title={sheet === c.cancel ? c.cancelTitle : sheet} onClose={close}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 24 }}>
         {minutes && field && <>
           {minutes === 'intervalBellMinutes' && <Txt>{c.interval}</Txt>}{minutes === 'fadeAfterMinutes' && <Txt>{s.bellVolume && (s.endBell || times) ? c.fadeNote : c.fadeOnly}</Txt>}
@@ -344,8 +347,8 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
           {(decision.target.overdue || decision.target.repeat) && <Action label={c.both} onPress={() => report(startMeditation(owner, decision.fingerprint, true).then(close))} />}
         </>}
         {sheet === c.resume && live && <><Txt>{c.route}</Txt><Action label={c.resume} onPress={() => report(command(live, 'resume', { confirmed: true }).then(close))} /></>}
-        {sheet === c.cancel && <><Txt>{c.discard}</Txt><Action label={c.check} onPress={() => stop('cancel')} /></>}
-        {sheet === c.complete && live && (live.active < 60000 ? <><Txt>{c.short}</Txt><Action label={c.check} onPress={() => stop('save')} /></> : <>
+        {sheet === c.cancel && <><Txt>{c.discard}</Txt><Button kind="danger" icon="trash-2" label={c.discardAct} onPress={() => stop('cancel')} /></>}
+        {sheet === c.complete && live && (live.active < 60000 ? <><Txt>{c.short}</Txt><Action label={c.endShort} onPress={() => stop('save')} /></> : <>
           <Action label={c.only} onPress={() => stop('save')} />
           {live.spec.target && <Action label={c.both + ' · ' + live.spec.name} onPress={() => stop('complete')} />}
         </>)}
@@ -354,7 +357,9 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
           {review.spec.name && <Txt>{review.spec.name}</Txt>}
           <Action label={c.check} onPress={() => report(invoke(owner, 'ack', { id: review.id }).then(close))} />
         </>}
-        <Action label={c.cancel} onPress={close} />
+        {/* Settings are saved as they are changed, so their sheets only close. */}
+        <Action onPress={close} label={sheet === c.cancel || sheet === c.complete ? c.keep
+          : sheet === c.rename || sheet === c.remove || sheet === c.target || sheet === c.resume ? c.cancel : c.close} />
       </ScrollView>
     </Sheet>
   </View>;

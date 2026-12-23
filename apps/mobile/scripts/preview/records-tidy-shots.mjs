@@ -98,7 +98,7 @@ export default [
       remote(rows),
       { measure: async page => {
         const before = await page.evaluate(k => window.previewRecord(k), key);
-        await page.getByLabel(clear ? '하루의 다짐 해제' : '하루의 다짐으로 표시', { exact: true }).click({ timeout: 3000 });
+        await page.getByLabel(clear ? '할 일에서 내리기' : '할 일에 띄우기', { exact: true }).click({ timeout: 3000 });
         if (clear || change === 'edit') {
           await page.waitForFunction(([k, id]) => window.previewRecord(k)?.payload?.id === id,
             [marker, clear ? null : 'r1'], { timeout: 5000 });
@@ -201,7 +201,7 @@ export default [
     return [
       ...['thought', 'mistake', 'rewrite'].map(section => shot(section, '/diary?section=' + section, [strip])),
       shot('collection', '/diary', [tap('모아보기'), expect('깨달음')]),
-      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('하루의 다짐으로 표시'), expect('하루의 다짐 해제'), tap('취소'), seeResolution]),
+      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('할 일에 띄우기'), expect('할 일에서 내리기'), tap('취소'), seeResolution]),
       shot('today-empty', '/', [{ rejectText: '하루의 다짐' }]),
       shot('today', '/', [seeResolution], active),
     ];

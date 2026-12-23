@@ -20,6 +20,8 @@ export interface PendingDone extends DoneStep {
   focusId: string;
   /** The habit check-in is queued (a 뽀모도로 round has none to make). */
   checked: boolean;
+  /** Its 뽀모도로 set is counted, though the check-in still waits for the habit's history. */
+  counted?: boolean;
   /** The focus session was created on the server (still running until `focusDone`). */
   focusStarted: boolean;
   /** The focus session is finished on the server, or there is no focus time to keep. */

@@ -36,9 +36,10 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
       deviceScaleFactor: 1, storage: name === 'empty' ? {} : storage, initScript: rpc + releases + (large ? largeText : '') + init });
   }
   shot('empty', []);
+  // The numbers in the fields are last time's: nothing repeats them.
   shot('history', [snap('split-list'), tap('저녁별 A 편집'), snap('collapsed'),
-    tap('별 접기 펼치기'), { expectText: '지난번 32.5 kg × 10회' }, snap('editor'), tap('별 접기 메뉴'), snap('menu'), outside, tap('취소'), tap('기록')]);
-  shot('keyboard', [tap('저녁별 A 시작'), tap('건너뛰기'), { expectText: '32.5 kg × 10회' }, snap('active'), tap('별 접기 접기'), snap('collapsed'),
+    tap('별 접기 펼치기'), { rejectText: '지난번 32.5 kg × 10회' }, snap('editor'), tap('별 접기 메뉴'), snap('menu'), outside, tap('취소'), tap('기록')]);
+  shot('keyboard', [tap('저녁별 A 시작'), tap('건너뛰기'), { rejectText: '32.5 kg × 10회' }, snap('active'), tap('별 접기 접기'), snap('collapsed'),
     tap('별 접기 펼치기'), tap('다음 세트 기록'), snap('partner'), tap('다음 세트 기록'),
     snap('rest'), tap('운동 순서'), snap('reorder'), tap('순서 변경 완료'),
     tap('별 접기 2세트 무게 kg'), tap('3'), tap('7'), tap('소수점'), tap('5')]);
@@ -98,8 +99,8 @@ shots.push({
   name: 'workout-pad-next', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
     tap('저녁별 A 시작'), tap('건너뛰기'), tap('별 접기 1세트 무게 kg'), tap('4'), tap('0'), tap('다음 입력칸'), tap('9'),
-    tap('다음 입력칸'), tap('2'), tap('5'), snap('partner'), tap('다음 입력칸'), tap('다음 입력칸'),
-    tap('숫자판 닫기'), tap('별 접기 메뉴'), tap('휴식 타이머, 60–90초'), tap('휴식 초'), tap('6'), tap('0'),
+    snap('last-field'), tap('이 세트 기록'), snap('recorded'),
+    tap('노을 감기 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'), tap('별 접기 메뉴'), tap('휴식 타이머, 60–90초'), tap('휴식 초'), tap('6'), tap('0'),
   ],
 });
 const partial = { ...prior, blocks: [[['꽃별 쌓기\n비고\u2063 · 천천히', [
@@ -110,8 +111,8 @@ shots.push({
   initScript: rpc + releases, storage: { ...storage, [prefix + key]: page([blankPlan]), [prefix + key + '-2026-05']: page([partial]) },
   steps: [
     tap('새벽별 A 편집'), snap('before'), tap('꽃별 쌓기 1세트 지난번 20 kg × 10회 적용'), snap('routine'),
-    tap('취소'), tap('새벽별 A 시작'), tap('건너뛰기'), { expectText: '지난번 맨몸 × 12회' },
-    fill('꽃별 쌓기 1세트 무게 kg', '15'), tap('꽃별 쌓기 1세트 최근 사용 20 kg × 10회 적용'),
+    tap('취소'), tap('새벽별 A 시작'), tap('건너뛰기'), { rejectText: '지난번 맨몸 × 12회' },
+    fill('꽃별 쌓기 1세트 무게 kg', '15'), tap('꽃별 쌓기 1세트 지난번 20 kg × 10회 적용'),
   ],
 });
 shots.push({

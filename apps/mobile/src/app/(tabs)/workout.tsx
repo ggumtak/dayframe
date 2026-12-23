@@ -22,6 +22,9 @@ import {
   createHistorySelector, createWorkoutSelector, liveOf, orderRoutines, otherOrders, restoreEntry, routines,
   saveEntry, tipsOf, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone, formatDate, logicalDateForInstant, type PlainDate, Temporal } from '@/lib/dates';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
@@ -92,6 +95,8 @@ function Workout({ owner }: { owner: string }) {
       open(resumed ?? openDraft(entry, false, []));
     }).catch(error);
   }, [journal]);
+  const dayStart = usePersonalPrefs().dayStartHour;
+  const today = useLogicalTodayKey(dayStart);
   const [past, showPast] = useState(false);
   const [sort, sorting] = useState(false);
   const [menu, expand] = useState('');
@@ -203,17 +208,17 @@ function Workout({ owner }: { owner: string }) {
         {!past && <Button icon="plus" label="새 루틴" onPress={create} />}
       </Card> : showRoutines && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'space-between' }]}>
         <Txt variant="section" accessibilityRole="header">분할 순서</Txt>
-        <View style={styles.row}>
+        <View style={[styles.wrap, { flexShrink: 1 }]}>
           <Link text="+ 새 루틴" label="새 루틴" run={create} />
-          {plans.length > 1 && <Action icon="move" label="루틴 순서" run={() => sorting(true)} />}
+          {plans.length > 1 && <Link text="순서 바꾸기" label="루틴 순서 바꾸기" run={() => sorting(true)} />}
         </View>
       </View>}
       </View>}
       renderItem={({ item, index }) => {
         if ('type' in item) return <PlanRow item={item} open={programs.openWeeks} />;
-        if ('date' in item) return <ProgramLog log={item} open={editEntry} />;
+        if ('date' in item) return <ProgramLog log={item} today={today} open={editEntry} />;
         return <RoutineRow entry={item} i={index} here={!past && !hero && item === next}
-          expanded={menu === item.id} open={editEntry} {...{ past, start, remove, change, expand }} />;
+          expanded={menu === item.id} open={editEntry} {...{ past, today, dayStart, start, remove, change, expand }} />;
       }}
       ListFooterComponent={<View style={styles.stack}>
       {showRoutines && <RestoreRotation owner={owner} book={book} />}
@@ -228,15 +233,17 @@ function Workout({ owner }: { owner: string }) {
 
 const error = () => showToast('저장하지 못했어요. 다시 시도해 주세요.', { tone: 'error' });
 const entryKey = (entry: WorkoutItem) => ('date' in entry ? 'program/' : 'type' in entry ? 'plan/' : '') + entry.id;
-const ProgramLog = memo(function ProgramLog({ log, open }: { log: SessionLog; open: (entry: Entry, record?: SessionLog) => void }) {
+/** The day a workout belongs to, as the rest of the app names it: 어제, 12월 18일 (금). */
+const dayLabel = (day: string | PlainDate, today: string) => formatDate(Temporal.PlainDate.from(day), Temporal.PlainDate.from(today));
+const ProgramLog = memo(function ProgramLog({ log, today, open }: { log: SessionLog; today: string; open: (entry: Entry, record?: SessionLog) => void }) {
   const { colors } = useTheme();
   return <Card>
     <Pressable accessibilityLabel={programCopy.recordsFor(log.name)} accessibilityRole="button"
       onPress={() => open(historyEntry(log), log)} style={styles.line}>
       <View style={[styles.fill, styles.stack]}>
-        <Txt variant="small" tone="muted">{log.date} · {programCopy.program}</Txt>
+        <Txt variant="small" tone="muted">{dayLabel(log.date, today)} · {programCopy.program}</Txt>
         <Txt variant="bodyStrong">{log.name}</Txt>
-        <Txt variant="small" numberOfLines={1} tone="muted">{log.blocks.flat().map(e => e.name).join(' · ')}</Txt>
+        <Txt variant="small" numberOfLines={2} tone="muted">{log.blocks.flat().map(e => e.name).join(' · ')}</Txt>
       </View>
       <Icon name="chevron-right" color={colors.textMuted} />
     </Pressable>
@@ -244,8 +251,8 @@ const ProgramLog = memo(function ProgramLog({ log, open }: { log: SessionLog; op
 });
 const names = (entry: Entry) => entry.blocks.flat().slice(0, 20).map(([label]) => exerciseInfo(label).name).join(' · ');
 
-const RoutineRow = memo(function RoutineRow({ entry, i, past, here, expanded, start, remove, change, expand, open }: {
-  entry: Entry; i: number; past: boolean; here: boolean; expanded: boolean;
+const RoutineRow = memo(function RoutineRow({ entry, i, past, today, dayStart, here, expanded, start, remove, change, expand, open }: {
+  entry: Entry; i: number; past: boolean; today: string; dayStart: number; here: boolean; expanded: boolean;
   start: (entry: Entry) => void; remove: (entry: Entry) => void;
   change: (fn: (book: WorkoutBook) => WorkoutBook) => Promise<void>;
   expand: (id: string) => void; open: (entry: Entry) => void;
@@ -263,12 +270,12 @@ const RoutineRow = memo(function RoutineRow({ entry, i, past, here, expanded, st
         onPress={editEntry} style={[styles.fill, styles.line, { paddingLeft: 4 }]}>
         {!past && <Txt variant="section" tone={here ? 'accent' : 'muted'} tabular style={{ minWidth: 20 }}>{i + 1}</Txt>}
         <View style={[styles.fill, { gap: 3 }]}>
-          {past && <Txt variant="small" tone="muted">{new Date(entry.start).toLocaleDateString('ko-KR')} · {Math.floor((entry.end - entry.start) / 60000)}분</Txt>}
+          {past && <Txt variant="small" tone="muted">{dayLabel(logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!, today)} · {Math.floor((entry.end - entry.start) / 60000)}분</Txt>}
           <View style={styles.wrap}>
             <Txt variant="bodyStrong" style={{ flexShrink: 1 }}>{entry.name}</Txt>
             {here && <Txt variant="smallStrong" tone="accent">다음</Txt>}
           </View>
-          <Txt variant="small" tone="muted" numberOfLines={1}>{summary}</Txt>
+          <Txt variant="small" tone="muted" numberOfLines={past ? 2 : 1}>{summary}</Txt>
         </View>
       </Pressable>
       <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => expand(expanded ? '' : entry.id)} />

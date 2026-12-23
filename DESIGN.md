@@ -118,11 +118,12 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.
   종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
   이대로 저장 to keep the log as entered.
-  Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if available.
+  Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if its numbers differ.
   Empty fields use small regular `textFaint`, suggestions use medium `textMuted`, and entries use bold `text`.
   All three meet 4.5:1 on both row backgrounds. Controls have 48 dp targets. Large text stacks the fields.
   The number pad takes the action bar's place
-  while editing. 다음 changes fields and 다음 세트 기록 records a set. Rest keeps counting after the alert.
+  while editing. 다음 changes fields. On the last field of an open set the same key says 세트 기록 and does what its box does;
+  it stays dim until a count is typed. 다음 세트 기록 on the bar records the current set. Rest keeps counting after the alert.
   The sheet marks the current exercise and
   routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
   Reorder views have drag and labelled arrows.
@@ -160,8 +161,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
    multi-select with that row selected and the BatchBar shown. On 할 일 the habit rows (습관 표시 = 할 일 목록) share the
    same rounded-square checkbox and swipe gestures as tasks, open `/habit/[id]` on body tap, and drag-reorder only on
    long press (no adjust sheet or multi-select on release). On 습관, long-pressing a habit card header drags across
-   `아침 · 오후 · 저녁 · 언제든` groups (automatically updating its `timeOfDay`) while long-pressing a 7-day strip square
-   toggles that day's record. A drop switches 할 일 to 직접 정렬 (one order for every day: rows not on the day shown are
+   `아침 · 오후 · 저녁 · 언제든` groups (automatically updating its `timeOfDay`). A tap on a 7-day strip square ticks that
+   day (today or before) with undo, or opens that day's amount for a habit with a number to reach; a hold on the square
+   ticks it too. The name and the rest of the card open `/habit/[id]`. A drop switches 할 일 to 직접 정렬 (one order for every day: rows not on the day shown are
    skipped). Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
 3. **A subtask is never deleted or given the parent's `TaskMenu` by a long press.** It opens `SubtaskMenu`: 이름 수정,
    상위 할 일로 분리, 세부 설정 열기, divider, 삭제 (danger, with undo).

@@ -8,12 +8,12 @@ const quickAdd = [
   { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } },
   tap('연속 추가'),
 ];
-const chooseView = (text) => [tap('할 일 보기 변경'), tap(text + ' 보기')];
+const chooseView = (text) => [tap(text + ' 보기')];
 const narrow = { width: 320, height: 700 };
 export default [
   { name: 'daily-narrow', path: '/', viewport: narrow },
   { name: 'daily-timeline', path: '/', steps: chooseView('타임라인') },
-  { name: 'daily-view-picker-narrow', path: '/', viewport: narrow, steps: [...chooseView('타임라인'), tap('할 일 보기 변경')] },
+  { name: 'daily-timeline-narrow', path: '/', viewport: narrow, steps: chooseView('타임라인') },
   { name: 'daily-matrix', path: '/', steps: chooseView('매트릭스') },
   { name: 'daily-list', path: '/', steps: [...chooseView('타임라인'), ...chooseView('목록')] },
   // The row centre opens the task. Only the time and progress targets open their own controls.

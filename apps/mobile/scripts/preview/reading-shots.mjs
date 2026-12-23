@@ -96,7 +96,9 @@ function data(mode, date = now) {
 }
 
 function shot(name, mode, path, steps, view = {}) {
-  const date = mode === 'new' ? now.with({ day: 25 }) : mode === 'behind' ? now.with({ day: 19 }) : now;
+  // Today's pages depend on the days left in the month, so a scene that names them has a fixed day.
+  const day = { new: 25, behind: 19, 'ebook-new': 22 }[mode];
+  const date = day ? now.with({ day }) : now;
   const shift = date.since(now).days * 86400000;
   const clock = shift ? 'const baseDate = Date.now.bind(Date); Date.now = () => baseDate() + ' + shift + ';' : '';
   return { name: 'reading-' + name, storage: data(mode, date), path, steps,
@@ -108,7 +110,7 @@ function shot(name, mode, path, steps, view = {}) {
 const last = label => ({ measure: page => page.getByLabel(label, { exact: true }).last().click({ timeout: 3000 }) });
 const log = tap(c.log);
 const book = '여름의 작은 도서관';
-const todayLog = [c.recordLabel(book, now.toString()), now.toString() + ' · ' + c.logDelta(12, 127)];
+const todayLog = [c.recordLabel(book, now.toString()), '오늘 · ' + c.logDelta(12, 127)];
 // Every way label and box title must be fully visible at any width and text size.
 const fits = { measure: async page => {
   const clipped = await page.evaluate(() => [...document.querySelectorAll('[role=radio], [role=radio] *, input')].filter(el => {
@@ -136,7 +138,7 @@ const sizes = [320, 360].flatMap(width => [false, true].map(large => ({ width, l
 export default [
   shot('growth', 'active', '/growth', [text(c.plans), text('수채화 그리기')]),
   shot('on-track', 'active', '/reading', [text(c.status.onTrack)]),
-  shot('behind', 'behind', '/reading', [text(c.replan), oneLine]),
+  shot('behind', 'behind', '/reading', [tap(c.status.behind), text(c.goalName), oneLine]),
   shot('empty', 'empty', '/reading', [text(c.status.chooseBook)]),
   shot('unknown', 'unknown', '/reading', [text(c.unknownPages)]),
   shot('today', 'active', '/', [text(c.amountShort(12, 30)), checkStrip]),
@@ -185,7 +187,7 @@ export default [
     ];
   }),
   shot('reorder', 'active', '/reading', [tap(c.reorder), tap(c.up('오늘도 맑은 바다')), text(c.reorderDone)]),
-  shot('finish', 'unknown', '/reading', [log, tap(c.finish), text(c.status.complete)]),
+  shot('finish', 'unknown', '/reading', [log, tap(c.finish), text(c.finished), { snap: 'said' }, text(c.status.complete)]),
   shot('conflict', 'conflict', '/reading', [{ click: { text: c.review } }, text(c.keep)]),
   shot('resolved', 'conflict', '/reading', [{ click: { text: c.review } }, { click: { text: c.marks(123) } },
     tap(c.keep), text(c.amount(8, 30)), { rejectText: c.review }]),

@@ -109,9 +109,11 @@ export function historyIds(draft: Draft, log?: SessionLog): Draft {
 }
 
 const plain = (sets: number): SetGroup => ({ id: uid(), kind: 'work', sets, reps: null, targetRpe: null });
+const unfit = (name: string) => name.length > programLimits.name || /[\r\n\u2028\u2029]/.test(name);
+/** Whether the rated sets of this workout can be stored. A name past the limit would refuse to finish at the very end. */
 export const supportsGroups = (draft: Draft) => {
   const rows = draft.blocks.flat();
-  return rows.length <= programLimits.exercises && rows.reduce((n, e) => n + e.sets.length, 0) <= programLimits.sets;
+  return !unfit(draft.name) && !rows.some(e => unfit(e.name)) && rows.length <= programLimits.exercises && rows.reduce((n, e) => n + e.sets.length, 0) <= programLimits.sets;
 };
 
 // Only callers with an exact basis match may bind positional v1 records.

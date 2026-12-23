@@ -5,7 +5,7 @@ import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { ToastHost } from '@/components/ToastHost';
-import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
+import { Button, Card, Divider, Header, Icon, type IconName, Row, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
@@ -24,7 +24,7 @@ import type { Issue } from './review';
 import { isPart, members as roundMembers } from './rounds';
 import { Live } from './Live';
 import { NumberInput, NumberPad, PadContext, useNumberPad } from './NumberPad';
-import { type Field, nextField, type Target } from './keypad';
+import { type Field, nextField, recordTarget, type Target } from './keypad';
 import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
@@ -40,7 +40,19 @@ import { GroupHeader, QuickRpe, SetDetails } from './program/SetControls';
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
 export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
+/** One recorded exercise on a line, written like 최근 기록: 42.5×8 · 42.5×7. A skipped set is a dash. */
+const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
+  s.done ? (s.kg || copy.bodyOnly) + '×' + (s.reps || '–') + unit(s) : '–').join(' · ');
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
+function BarKey({ icon, text, label, scale, run }: { icon: IconName; text: string; label: string; scale: number; run: () => void }) {
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={run}
+    style={({ pressed }) => [styles.action, { width: 56, height: 54, borderRadius: radius.lg,
+      backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
+    <Icon name={icon} color={colors.textMuted} size={18} />
+    <Txt variant="smallStrong" numberOfLines={1} style={{ fontSize: Math.min(13, 18 / scale), lineHeight: Math.min(19, 23 / scale) }}>{text}</Txt>
+  </Pressable>;
+}
 function exerciseNames(entries: Entry[]) {
   const names = new Set<string>();
   for (const entry of entries) for (const group of entry.blocks) {
@@ -341,7 +353,12 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     edit(undoRemaining(d, bulk));
     setBulk(undefined);
   }
+  const recording = live && pad ? recordTarget(d.blocks, pad) : undefined;
   function nextInput() {
+    if (recording) {
+      if (recording.ready) check(recording.id);
+      return;
+    }
     const next = pad && nextField(d.blocks, pad, past, warmups);
     if (!next) return hidePad();
     if (next.id !== pad?.id) {
@@ -616,14 +633,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
-            {bulk ? <Action icon="rotate-ccw" label="모두 완료 취소" run={undoAll} /> :
-              d.undo && <Action icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
-            {spot && <Pressable accessibilityRole="button" accessibilityLabel="모두" onPress={() => askAll(true)}
-              style={({ pressed }) => [styles.action, { width: 56, height: 54, borderRadius: radius.lg,
-                backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
-              <Icon name="check-circle" color={colors.textMuted} size={18} />
-              <Txt variant="smallStrong" numberOfLines={1} style={{ fontSize: Math.min(13, 18 / scale), lineHeight: Math.min(19, 23 / scale) }}>모두</Txt>
-            </Pressable>}
+            {bulk ? <BarKey icon="rotate-ccw" text="취소" label="모두 완료 취소" scale={scale} run={undoAll} /> :
+              d.undo && <BarKey icon="rotate-ccw" text="취소" label="완료 취소" scale={scale} run={() => check(d.undo!.id)} />}
+            {spot && <BarKey icon="check-circle" text="모두" label="모두" scale={scale} run={() => askAll(true)} />}
             <Pressable accessibilityRole="button" accessibilityLabel={spot ? '다음 세트 기록' : '마치기'}
               onPress={() => spot ? check(spot.set.id) : go('finish')}
               style={({ pressed }) => [styles.fill, styles.action, { backgroundColor: colors.accent, minHeight: 54,
@@ -656,7 +668,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         {/* Keep the default-change undo clear of the live action bar. */}
         {live && focused && inList && !typing && <ToastHost bottomOffset={54 + 2 * space.sm} />}
       </View>
-      {pad && <NumberPad field={pad.field} scale={scale} next={advance} hide={hidePad} />}
+      {pad && <NumberPad field={pad.field} scale={scale} record={!!recording} ready={recording?.ready} next={advance} hide={hidePad} />}
     </ExerciseOverlay>
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {
@@ -745,7 +757,8 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
   const select = () => actions.current.pick(picker);
   const toggle = () => actions.current.toggle(ex.id, anchor.current);
   const work = info?.groups.some(g => g.kind === 'warmup') ? ex.sets.filter(s => groupOf(info, s.id)?.kind !== 'warmup') : ex.sets;
-  const count = live ? work.filter(s => s.done).length + '/' + work.length + ' 완료' : work.length + ' 세트';
+  const count = live ? work.filter(s => s.done).length + '/' + work.length + ' 완료' : past && !open
+    ? performance(ex.sets, s => timed(groupOf(info, s.id)) ? copy.seconds : '') : work.length + ' 세트';
   const duration = info?.groups.some(g => timed(g));
   const showGroups = program || (info && (info.groups.length > 1 || info.groups[0]?.kind !== 'work'));
   const title = <Txt key={String(large)} variant={large ? 'bodyStrong' : 'heading'} numberOfLines={open ? 3 : large ? 2 : 1}>{ex.name}</Txt>;
@@ -753,7 +766,8 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
     {j > 0 && <Divider />}
     <View style={[styles.row, { gap: 0, paddingTop: 2 }, large && { flexWrap: 'wrap' }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={live ? ex.name + ' 운동 교체' : ex.name}
-        accessibilityState={live ? undefined : { expanded: open }} onPress={live ? select : toggle}
+        accessibilityState={live ? undefined : { expanded: open }} accessibilityValue={past && !open ? { text: count } : undefined}
+        onPress={live ? select : toggle}
         style={[large ? { width: '100%' } : styles.fill, { minHeight: 48, paddingLeft: 4, justifyContent: 'center' }]}>
         {title}
         {!large && !open && <Txt tone="muted" tabular variant="small">{count}</Txt>}
@@ -830,12 +844,17 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
   const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
   const unit = duration ? copy.seconds : copy.times;
   const last = planned ? s.last && [s.last.kg, s.last.reps] : recent;
+  // Only a set that was, or last time was, done without weight says so. Otherwise the empty field asks for one.
+  const noWeight = past || s.done || (last && !last[0]) ? copy.bodyOnly : '무게';
   const value = last && weight(last[0]) + ' × ' + (last[1] || '–') + unit;
   const chip = live && here && !s.done;
-  const hint = last && (chip ? '최근 사용 ' : '지난번 ') + value;
+  const hint = last && '지난번 ' + value;
+  // The fields already show these numbers.
+  const repeated = last && last[0] === s.kg && last[1] === s.reps;
   const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill, { paddingHorizontal: 2 }]}>
     <View ref={field === kind ? activeRow : undefined} collapsable={false} style={styles.fill}>
       <NumberInput id={s.id} field={kind} live={live} label={label + (kind === 'kg' ? ' 무게 kg' : duration ? ' ' + copy.seconds : ' 횟수')}
+        empty={kind === 'kg' ? noWeight : undefined}
         value={s[kind]} focus={choose} active={field === kind} muted={!!auto?.[kind]}
         readOnly={!past && s.done && !(kind === 'reps' && (!s.reps || field === 'reps'))}
         change={text => actions.current.value(id, s.id, { field: kind, value: text })} />
@@ -867,13 +886,13 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
         <Icon name={s.done ? 'check-square' : 'square'} size={22} color={s.done || here ? colors.accentText : colors.control} />
       </Pressable>}
     </View>
-    {!past && last && (!s.done ?
+    {!past && last && !repeated && (!s.done ?
       <Pressable accessibilityRole="button" accessibilityLabel={label + ' ' + hint + ' 적용'}
         onPress={() => actions.current.reuse(id, s.id, { kg: last[0], reps: last[1] })}
         style={({ pressed }) => [styles.row, { alignSelf: 'center', justifyContent: 'center', minHeight: 48, maxWidth: '100%', opacity: pressed ? 0.6 : 1 },
           chip && { gap: space.sm }]}>
         {chip ? <>
-          {!large && <Txt variant="small" tone="muted">최근 사용</Txt>}
+          {!large && <Txt variant="small" tone="muted">지난번</Txt>}
           <View style={[styles.row, { flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.surface,
             paddingHorizontal: space.md, paddingVertical: 5 }]}>
             <Icon name="rotate-ccw" size={15} color={colors.accentText} />
