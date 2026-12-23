@@ -11,7 +11,9 @@ import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { TaskRunProvider } from '@/features/taskRun/controller';
 import { runCopy } from '@/features/taskRun/copy';
+import { park, reserve } from '@/features/taskRun/model';
 import { claimRunTap, habitModalOpen, ownsSession, taskRun } from '@/features/taskRun/store';
+import { roundsToday, type TaskPomo, taskPomos } from '@/features/tasks/taskPomo';
 import { hasUnpublishedStart, useFocusActions, useFocusSessions } from '@/data/focus';
 import { loadHabitHistory, periodProgress, requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { isTaskHidden, useTaskIndex, useTasks } from '@/data/tasks';
@@ -35,7 +37,7 @@ import { showToast } from '@/lib/toast';
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
-import { eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, startableSessions } from './model';
+import { eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, nextRoundId, startableSessions } from './model';
 import { useGuardChoices, useOpenAppOnStart } from '@/features/appLink/useFocusApps';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
@@ -90,6 +92,8 @@ interface FocusMetaStoreState {
   modes: Record<string, FocusMode>;
 }
 
+/** A task's own plan has one break length (see `nextBreak`). */
+const noLongBreak = { roundsBeforeLongBreak: 0 };
 const EMPTY_META: FocusMetaStoreState = { active: null, modes: {} };
 const MAX_RECORDED_MODES = 200;
 /** The Do Not Disturb permission hint is shown once per app launch. */
@@ -138,7 +142,7 @@ const metaStore = createLocalStore<FocusMetaStoreState>({
       ? {
         id: rawActive.id,
         mode: rawActive.mode,
-        prefs: normalizeFocusPrefs(rawActive.prefs),
+        prefs: { ...normalizeFocusPrefs(rawActive.prefs), ...(rawActive.prefs?.roundsBeforeLongBreak === 0 ? noLongBreak : {}) },
         ...(remainingRounds !== undefined ? { remainingRounds } : {}),
         ...(totalRounds !== undefined ? { totalRounds } : {}),
         ...(targetOverride ? { targetOverride } : {}),
@@ -223,6 +227,12 @@ export interface FocusStatusValue {
   activeTarget: FocusTarget;
   durationOverride: number | null;
   effectiveMinutes: number;
+  /** The linked task's own 뽀모도로, which the next `start()` uses, and its sets finished today. */
+  plan: (TaskPomo & { done: number }) | null;
+  /** Uses the general focus settings for this task until another one is linked. */
+  skipPlan: () => void;
+  /** The set now running of a task's own 뽀모도로. */
+  planSet: { current: number; total: number } | null;
   day: PlainDate;
   timeZone: string;
   todayStats: { count: number; seconds: number };
@@ -510,7 +520,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const personalPrefs = usePersonalPrefs();
   const rest = restStore.useValue();
   const meta = metaStore.useValue();
-  const metaReady = metaStore.useHydrated();
+  const pomos = taskPomos.useValue();
+  const pomosReady = taskPomos.useHydrated();
+  const metaReady = metaStore.useHydrated() && pomosReady;
   const restoring = useIsRestoring();
   const runReady = taskRun.useHydrated();
   const savedRun = taskRun.useValue();
@@ -518,6 +530,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   const [target, setTargetState] = useState<FocusTarget>(null);
   const [durationOverride, setDurationOverrideState] = useState<number | null>(null);
+  const [planSkipped, setPlanSkipped] = useState<string | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
   const [pendingTaskComplete, setPendingTaskComplete] = useState<PendingTaskComplete | null>(null);
   const [pickTargetPending, setPickTargetPending] = useState(false);
@@ -565,20 +578,42 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (prevFocusMinutesRef.current === prefs.focusMinutes) return;
     prevFocusMinutesRef.current = prefs.focusMinutes;
     if (onBreak && durationOverride === null) {
-      restStore.set((prev) => (prev ? { ...prev, nextFocusMinutes: prefs.focusMinutes } : prev));
+      // The next set of a plan keeps the plan's own length.
+      restStore.set((prev) => (prev && prev.remainingRounds === undefined ? { ...prev, nextFocusMinutes: prefs.focusMinutes } : prev));
     }
   }, [onBreak, durationOverride, prefs.focusMinutes]);
+
+  // Another device's round of a planned task, seen before its details arrive: the plan and the records give them again.
+  const recovered = useMemo(() => {
+    if (!running?.task_id || !metaReady || meta.active?.id === running.id) return undefined;
+    const plan = pomos[running.task_id];
+    if (!plan || running.planned_seconds !== plan.focus * 60 || (meta.modes[running.id] ?? 'pomodoro') !== 'pomodoro') return undefined;
+    return {
+      prefs: { ...prefs, mode: 'pomodoro' as const, shortBreakMinutes: plan.rest, ...noLongBreak },
+      remainingRounds: plan.rounds - roundsToday(plan, running.task_id, sessions ?? []),
+      totalRounds: plan.rounds,
+    };
+  }, [running, metaReady, meta.active?.id, meta.modes, pomos, prefs, sessions]);
 
   const activeSessionPrefs = useMemo<FocusPrefs>(() => {
     if (!running) return prefs;
     if (meta.active?.id === running.id) return meta.active.prefs;
+    if (recovered) return recovered.prefs;
     if (isRunningStopwatch) return { ...prefs, mode: 'stopwatch' };
     const storedMode = meta.modes[running.id];
     if (storedMode) return { ...prefs, mode: storedMode };
     return prefs;
-  }, [running, meta.active, meta.modes, isRunningStopwatch, prefs]);
+  }, [running, meta.active, meta.modes, recovered, isRunningStopwatch, prefs]);
 
-  const activeMode: FocusMode = running ? activeSessionPrefs.mode : prefs.mode;
+  const planned = !running && target?.kind === 'task' && durationOverride === null && planSkipped !== target.id
+    && !kinds.checks.has(target.id) ? pomos[target.id] : undefined;
+  const plan = useMemo(() => (planned && target ? { ...planned, done: roundsToday(planned, target.id, sessions ?? []) } : null),
+    // `todayKey`: a new day starts the plan over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [planned, target, sessions, todayKey]);
+  const skipPlan = useCallback(() => setPlanSkipped(target?.id ?? null), [target]);
+
+  const activeMode: FocusMode = running ? activeSessionPrefs.mode : plan ? 'pomodoro' : prefs.mode;
 
   // Bind the running session's ID to its mode/prefs right after creation so restarts & Pomodoro counts stay accurate.
   useEffect(() => {
@@ -593,11 +628,15 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       });
       return;
     }
+    if (recovered) {
+      recordSessionMeta(running.id, 'pomodoro', recovered.prefs, recovered);
+      return;
+    }
     const inferredMode: FocusMode = running.planned_seconds === STOPWATCH_MAX_SECONDS
       ? 'stopwatch'
       : (meta.modes[running.id] ?? prefs.mode);
     recordSessionMeta(running.id, inferredMode, { ...prefs, mode: inferredMode });
-  }, [running, metaReady, meta.active?.id, meta.modes, prefs]);
+  }, [running, metaReady, meta.active?.id, meta.modes, prefs, recovered]);
 
   const activeMetaOverride = running && meta.active?.id === running.id ? meta.active.targetOverride : undefined;
   const activeTarget = useMemo<FocusTarget>(() => {
@@ -613,7 +652,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const activePendingSwitch = running && pendingSwitch?.forSessionId === running.id ? pendingSwitch : null;
   const activePendingTaskComplete = running && pendingTaskComplete?.sessionId === running.id ? pendingTaskComplete : null;
 
-  const effectiveMinutes = prefs.mode === 'stopwatch'
+  const effectiveMinutes = plan ? plan.focus : prefs.mode === 'stopwatch'
     ? 0
     : (durationOverride ?? (prefs.mode === 'pomodoro' ? prefs.focusMinutes : prefs.timerMinutes));
 
@@ -648,8 +687,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   useGuardChoices(running ? activeTarget
     : rest?.taskId ? { kind: 'task', id: rest.taskId } : rest?.habitId ? { kind: 'habit', id: rest.habitId } : null);
-  const isFinalFiniteRound = !!running && (savedRun?.session === running.id
-    || (meta.active?.id === running.id && meta.active.remainingRounds === 1));
+  const roundsLeft = running ? (meta.active?.id === running.id ? meta.active : recovered)?.remainingRounds : undefined;
+  // Between two tasks of a run there is no break; between the sets of one task's plan there is.
+  const isFinalFiniteRound = !!running && (roundsLeft === undefined ? savedRun?.session === running.id : roundsLeft === 1);
   const earnedBreak = useMemo(() => nextBreak(activeSessionPrefs, pomodoroRoundsToday, isFinalFiniteRound),
     [isFinalFiniteRound, activeSessionPrefs, pomodoroRoundsToday]);
   const until = useMemo(() => guardDeadline(running, activeMode, activeMod,
@@ -781,7 +821,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const scheduleRunningAlert = useCallback((remainingSec: number, plannedSec: number, runPrefs: FocusPrefs, roundsBefore: number, sessionId?: string) => {
     if (runPrefs.mode === 'stopwatch' || remainingSec <= 1) return;
     const active = metaStore.get().active;
-    const earned = sessionId && (ownsSession(sessionId) || (active?.id === sessionId && active.remainingRounds === 1))
+    const left = active?.id === sessionId ? active?.remainingRounds : undefined;
+    const earned = sessionId && (left === undefined ? ownsSession(sessionId) : left === 1)
       ? null : nextBreak(runPrefs, roundsBefore);
     const alertBody = earned
       ? (earned.long ? `긴 휴식입니다. ${earned.minutes}분 쉬어 가세요.` : `${earned.minutes}분 쉬어 가세요.`)
@@ -795,6 +836,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   const setTarget = useCallback((next: FocusTarget) => {
     setTargetState(next);
+    setPlanSkipped(null);
     if (running) {
       metaStore.set((prev) => {
         const baseActive = prev.active?.id === running.id
@@ -803,10 +845,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         const prevOverride = baseActive.targetOverride;
         const sameTask = next?.kind === 'task' && prevOverride?.target?.kind === 'task' && prevOverride.target.id === next.id;
         const linkedAt = sameTask && prevOverride ? prevOverride.linkedAt : new Date().toISOString();
+        // The sets left belong to the task this round was started for.
+        const { remainingRounds: _left, totalRounds: _total, ...unplanned } = baseActive;
         return {
           ...prev,
           active: {
-            ...baseActive,
+            ...(running.task_id && !(next?.kind === 'task' && next.id === running.task_id) ? unplanned : baseActive),
             targetOverride: { target: next, linkedAt },
           },
         };
@@ -816,7 +860,16 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (!next) setDurationOverrideState(null);
     restStore.set((prev) => {
       if (!prev) return prev;
-      const { taskId: _taskId, habitId: _habitId, sessionStartedAt: _startedAt, ...base } = prev;
+      const { taskId: _taskId, habitId: _habitId, sessionStartedAt: _startedAt, ...kept } = prev;
+      const same = next ? (next.kind === 'task' ? prev.taskId : prev.habitId) === next.id : !prev.taskId && !prev.habitId;
+      const base = { ...kept };
+      if (!same && prev.remainingRounds !== undefined) {
+        // The sets left and their lengths belong to what the break was for.
+        delete base.remainingRounds;
+        delete base.totalRounds;
+        delete base.shortBreakMinutes;
+        delete base.nextFocusMinutes;
+      } else if (!same && next?.kind === 'task' && taskPomos.get()[next.id]) delete base.nextFocusMinutes;
       if (next?.kind === 'task') {
         const sessionStartedAt = prev.taskId === next.id && prev.sessionStartedAt
           ? prev.sessionStartedAt
@@ -832,7 +885,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const clamped = clampDurationMinutes(minutes);
     setDurationOverrideState(clamped);
     if (!running) {
-      restStore.set((prev) => (prev ? { ...prev, nextFocusMinutes: clamped ?? prefs.focusMinutes } : prev));
+      restStore.set((prev) => (!prev || (clamped === null && prev.remainingRounds !== undefined) ? prev
+        : { ...prev, nextFocusMinutes: clamped ?? prefs.focusMinutes }));
     }
   }, [running, prefs.focusMinutes]);
 
@@ -842,7 +896,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     return eligibleTaskTarget(id, queryClient.getQueryData<Task[]>(keys.tasks), live.focusable, isTaskHidden);
   }
 
-  const start = useCallback((override?: {
+  const start = useCallback((asked?: {
     target?: FocusTarget;
     minutes?: number | null;
     mode?: FocusMode;
@@ -852,6 +906,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     sessionId?: string;
     roundsBefore?: number;
   }) => {
+    let override = asked;
     const useTarget = override && 'target' in override ? (override.target ?? null) : target;
     // Direct starts (Focus tab, suggestions) follow the same task rules as startFor. Habit starts are unchanged.
     if (useTarget?.kind === 'task') {
@@ -860,7 +915,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         showToast(runCopy.routine);
         return false;
       }
-      if (claimRunTap(useTarget.id, false)) return false;
+      // A bare start (집중 탭, keyboard) on the task a run waits at goes through the run, as a tap on its row does.
+      if (claimRunTap(useTarget.id, !asked)) return !asked && hasUnpublishedStart(queryClient.getQueryData<FocusSession[]>(keys.focus) ?? []);
     }
     // A second tap can arrive before React Query publishes the optimistic session.
     // An explicit switch/advance already finished its old session synchronously.
@@ -869,6 +925,29 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       || hasUnpublishedStart(cached)) {
       showToast(cached ? runCopy.busy : runCopy.loading);
       return false;
+    }
+    // Another device already began, or finished, the set this break was for. Its record must not be started again.
+    if (override?.sessionId && cached.some(s => s.id === override?.sessionId)) return false;
+    if (useTarget?.kind === 'task') {
+      if (!pomosReady) {
+        showToast(runCopy.loading);
+        return false;
+      }
+      // One place fills in a task's plan, so every start (row, 집중 탭, keyboard, run, 에일리) gets the same sets.
+      const length = override && 'minutes' in override ? override.minutes : durationOverride;
+      const own = (length ?? null) === null && (override?.targetRounds ?? null) === null
+        && (override ? override.mode !== 'timer' && override.mode !== 'stopwatch' : planSkipped !== useTarget.id)
+        ? taskPomos.get()[useTarget.id] : undefined;
+      if (own) {
+        const resting = restStore.get();
+        const next = resting?.taskId === useTarget.id && !cached.some(s => s.id === resting.nextSessionId) ? resting.nextSessionId : undefined;
+        override = {
+          ...override, target: useTarget, mode: 'pomodoro', minutes: own.focus, shortBreakMinutes: own.rest,
+          targetRounds: own.rounds - roundsToday(own, useTarget.id, cached), totalRounds: own.rounds,
+          // Cutting the break short starts the set it was waiting for, so a run or another device still knows it.
+          sessionId: override?.sessionId ?? next,
+        };
+      }
     }
     haptic.medium();
     endRest();
@@ -890,6 +969,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...prefs,
       mode: useMode,
       ...(customShortBreak !== null ? { shortBreakMinutes: customShortBreak } : {}),
+      ...(useTarget?.kind === 'task' && override?.targetRounds ? noLongBreak : {}),
     };
     const remainingRounds = useMode === 'pomodoro'
       && typeof override?.targetRounds === 'number'
@@ -940,7 +1020,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       });
     }
     return true;
-  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, restoring, scheduleRunningAlert, target]);
+  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, planSkipped, pomodoroRoundsToday, pomosReady, prefs, restoring, scheduleRunningAlert, target]);
   // The owner's own starts. Breaks ending and rounds caught up later call `start`, which opens no app.
   const startByHand = useOpenAppOnStart(start, target, running);
 
@@ -953,14 +1033,16 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     effectiveTarget?: FocusTarget,
     roundsMeta?: { remainingRounds?: number; totalRounds?: number },
   ): RestOutcome => {
-    if (ownsSession(session.id)) return 'skipped';
+    if (ownsSession(session.id)) {
+      if (!roundsMeta?.remainingRounds) return 'skipped';
+      // The run stays on this task until its last set, whether the break below happens or is already over.
+      taskRun.set((run) => (run?.session === session.id ? reserve(run, session.id) : run));
+    }
     const earned = nextBreak(runPrefs, roundsBefore);
     if (!earned) return 'none';
     const endsAt = from + earned.seconds * 1000;
     // Both devices finishing the same break must enqueue the same next round.
-    const tail = (parseInt(session.id.slice(-8), 16) + 1) >>> 0;
-    const nextSessionId = session.id.slice(0, -8) + tail.toString(16).padStart(8, '0');
-    const nextFocusMinutes = clampDurationMinutes(Math.round(session.planned_seconds / 60)) ?? runPrefs.focusMinutes;
+    const nextSessionId = nextRoundId(session.id);
     const nextTarget: FocusTarget = effectiveTarget !== undefined
       ? effectiveTarget
       : session.task_id
@@ -968,6 +1050,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         : session.habit_id
           ? { kind: 'habit', id: session.habit_id }
           : null;
+    // Switched during the round to a task with a plan of its own: its next round follows that plan.
+    const ownPlan = nextTarget?.kind === 'task' && nextTarget.id !== session.task_id && !!taskPomos.get()[nextTarget.id];
+    const nextFocusMinutes = ownPlan ? undefined
+      : clampDurationMinutes(Math.round(session.planned_seconds / 60)) ?? runPrefs.focusMinutes;
     const taskMissing = nextTarget?.kind === 'task' && tasksLoaded && !byId.has(nextTarget.id);
     const resolvedTarget = taskMissing ? null : nextTarget;
     const nowMs = Date.now();
@@ -977,7 +1063,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         return start({
           mode: 'pomodoro',
           target: resolvedTarget,
-          minutes: nextFocusMinutes,
+          minutes: nextFocusMinutes ?? null,
           shortBreakMinutes: runPrefs.shortBreakMinutes,
           targetRounds: roundsMeta?.remainingRounds ?? null,
           totalRounds: roundsMeta?.totalRounds ?? null,
@@ -994,7 +1080,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       seconds: earned.seconds,
       long: earned.long,
       autoNextFocus,
-      nextFocusMinutes,
+      ...(nextFocusMinutes !== undefined ? { nextFocusMinutes } : {}),
       shortBreakMinutes: runPrefs.shortBreakMinutes,
       ...(roundsMeta?.remainingRounds !== undefined ? { remainingRounds: roundsMeta.remainingRounds } : {}),
       ...(roundsMeta?.totalRounds !== undefined ? { totalRounds: roundsMeta.totalRounds } : {}),
@@ -1028,9 +1114,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const activeRoundsMeta = useMemo(
     () => (running && meta.active?.id === running.id
       ? { remainingRounds: meta.active.remainingRounds, totalRounds: meta.active.totalRounds }
-      : undefined),
-    [meta.active, running],
+      : recovered),
+    [meta.active, recovered, running],
   );
+  const { remainingRounds: setsLeft, totalRounds: setsTotal } = activeRoundsMeta ?? {};
+  const planSet = useMemo(() => (running?.task_id && setsLeft && setsTotal && setsTotal > 1
+    ? { current: setsTotal - setsLeft + 1, total: setsTotal } : null), [running?.task_id, setsLeft, setsTotal]);
 
   const finishedRestEndsAtRef = useRef<number | null>(null);
   const latestRef = useRef({
@@ -1189,7 +1278,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               // Park the run between steps instead of letting the break auto-launch over the meeting.
               restStore.set(null);
               void cancelAlert('rest');
-              taskRun.set({ ...decision.run, session: null });
+              taskRun.set(park(decision.run));
             } else {
               if (decision.pause) pauseOwnedSession(session.id, time, state.activeMod);
               taskRun.set(decision.run);
@@ -1236,8 +1325,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           if (restOutcome !== 'resting' && restOutcome !== 'restarted') {
             void cancelAlert('rest');
           }
-          const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)` : '';
-          const message = finishedFiniteTarget && effectiveTarget?.kind !== 'task'
+          const total = roundsMeta?.totalRounds ?? 0;
+          const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)`
+            : effectiveTarget?.kind === 'task' && total > 1 && nextRemaining !== undefined ? ` (${total - nextRemaining}/${total}세트)` : '';
+          const message = finishedFiniteTarget && (effectiveTarget?.kind !== 'task' || total > 1)
             ? `목표 뽀모도로 세트를 모두 마쳤습니다.${setDetail}`
             : restOutcome === 'resting'
               ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail} 휴식을 시작합니다.`
@@ -1510,7 +1601,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       return; // Keep the linked task's undo toast or habit check-in toast without a duplicate focus toast.
     }
     if (counts) {
-      const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)` : '';
+      const total = roundsMeta?.totalRounds ?? 0;
+      const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)`
+        : effectiveTarget?.kind === 'task' && total > 1 && nextRemaining !== undefined ? ` (${total - nextRemaining}/${total}세트)` : '';
       showToast(
         `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.${setDetail}`,
         finishToastOptions(effectiveSession),
@@ -1631,6 +1724,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     activeTarget,
     durationOverride,
     effectiveMinutes,
+    plan,
+    skipPlan,
+    planSet,
     day,
     timeZone,
     todayStats,
@@ -1652,7 +1748,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     endRest,
   }), [
     running, activeMod, isActive, isPaused, isRunningStopwatch, activeMode, rest, onBreak, target, activeTarget,
-    durationOverride, effectiveMinutes, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
+    durationOverride, effectiveMinutes, plan, skipPlan, planSet, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
     pickTargetPending, clearPickTargetPending, nameOf, setTarget, setDurationOverride, startByHand, startFor,
     togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop, completeFromPill, endRest,
   ]);
@@ -1739,6 +1835,9 @@ export function useFocusStatus(): FocusStatusValue {
       activeTarget: null,
       durationOverride: null,
       effectiveMinutes: 25,
+      plan: null,
+      skipPlan: noop,
+      planSet: null,
       day: logicalToday(deviceTimeZone()),
       timeZone: deviceTimeZone(),
       todayStats: { count: 0, seconds: 0 },
@@ -1775,11 +1874,11 @@ export function useFocusClock(): FocusClockValue {
   return useMemo(() => computeFocusClock(status, clockNow), [status, clockNow]);
 }
 
-/** Task-list actions start in place honoring the task's configured duration as a countdown timer when set. */
+/** Task-list actions start in place with the task's own 뽀모도로, else its duration as a countdown timer when set. */
 export function useStartTaskFocus() {
   const { startFor } = useContext(FocusActionsContext);
   return useCallback((task: Task) => {
-    const launch = resolveTaskFocusLaunch(task);
+    const launch = resolveTaskFocusLaunch(task, !!taskPomos.get()[task.id]);
     startFor({
       taskId: task.id,
       title: task.title,

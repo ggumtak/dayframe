@@ -1,3 +1,4 @@
+import { parseTaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import {
   addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
@@ -168,6 +169,7 @@ const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
   } : undefined),
   'dayframe-task-links-v1': v => keyed(v, link => object(link) && (link.kind === 'task' || link.kind === 'habit') && text(link.id)
     ? { kind: link.kind, id: link.id } : undefined),
+  'dayframe-task-pomodoro-v1': v => keyed(v, parseTaskPomo),
   'dayframe-reminder-overrides': v => ({
     tasks: keyed(v.tasks, cleanReminder), habits: keyed(v.habits, t => isReminderTime(t) ? t : undefined),
     rewriteTime: v.rewriteTime === null || isReminderTime(v.rewriteTime) ? v.rewriteTime : undefined,
@@ -354,7 +356,7 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       if (otherTexts.size) merged[id] = { ...prior, otherTexts: [...otherTexts] };
     } else if (Array.isArray(prior) && Array.isArray(next)) {
       merged[id] = append(prior, next, id === 'mitIds' ? MAX_MIT_COUNT : Infinity);
-    } else if (object(prior) && object(next) && key !== 'dayframe-task-links-v1') {
+    } else if (object(prior) && object(next) && key !== 'dayframe-task-links-v1' && key !== 'dayframe-task-pomodoro-v1') {
       // Keys such as reminders store their ID maps one level deeper (tasks, habits).
       const fields = { ...next, ...prior };
       if (key === 'dayframe-habit-meta-v1') {

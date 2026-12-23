@@ -3,6 +3,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { taskAppsKey } from '@/features/sync/records';
 import { createLocalStore } from '@/lib/localStore';
 
+import { copyTaskPomos, forgetTaskPomos } from '@/features/tasks/taskPomo';
+
 import { copyLinks, dropLinks, type LinkedApp, parseTaskApps, type TaskApps } from './model';
 
 /**
@@ -22,10 +24,18 @@ export function setTaskApp(taskId: string, link: LinkedApp | undefined): void {
 /** These two wait for the saved record, so a copy or a delete finished right after a cold start works on all of it. */
 const whenRead = (edit: (links: TaskApps) => TaskApps) => void taskApps.getWhenReady().then(() => taskApps.set(edit), () => {});
 
-/** Copies keep the link of the task they came from (`[from, to]`). */
-export const copyTaskApps = (pairs: Iterable<readonly [from: string, to: string]>) => whenRead(links => copyLinks(links, pairs));
+/** Copies keep the link, and the 뽀모도로, of the task they came from (`[from, to]`). */
+export const copyTaskApps = (from: Iterable<readonly [from: string, to: string]>) => {
+  const pairs = [...from];
+  whenRead(links => copyLinks(links, pairs));
+  copyTaskPomos(pairs);
+};
 
-export const forgetTaskApps = (ids: Iterable<string>) => whenRead(links => dropLinks(links, ids));
+export const forgetTaskApps = (gone: Iterable<string>) => {
+  const ids = [...gone];
+  whenRead(links => dropLinks(links, ids));
+  forgetTaskPomos(ids);
+};
 
 /** One task's link. A row that uses it renders again only when its own link changes. */
 export function useTaskApp(taskId: string): LinkedApp | undefined {

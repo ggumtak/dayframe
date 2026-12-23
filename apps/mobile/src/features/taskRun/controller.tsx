@@ -2,6 +2,7 @@ import { useMinute } from '@/lib/clock';
 import { liveKinds, refreshKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dueMinutes, formatTime, sameInstant, logicalToday, deviceTimeZone } from '@/lib/dates';
+import { roundsToday, taskPomos } from '@/features/tasks/taskPomo';
 import { splitToday } from '@/features/tasks/todayList';
 import { byPosition, isTaskHidden } from '@/data/tasks';
 import { appointments, nextAppointment } from './appointments';
@@ -11,6 +12,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys, writes } from '@/data/keys';
 import { resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
+import { restStore } from '@/features/focus/rest';
 import type { FocusStatusValue } from '@/features/focus/runtime';
 import { resolveMorningSettlement } from '@/features/planning/settlement';
 import { usePlanning } from '@/features/planning/usePlanning';
@@ -21,7 +23,7 @@ import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { runCopy as copy, type runLabels } from './copy';
-import { advance, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
+import { advance, begin, follow, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
 import { habitModalOpen, lendRunTap, taskRun } from './store';
 
 type Action = keyof typeof runLabels;
@@ -31,6 +33,8 @@ type Controls = {
   execute: (action: Action, key: string) => boolean;
   run: TaskRun | null;
   pending: boolean;
+  /** Between two sets of the current task's own 뽀모도로. */
+  resting: boolean;
   blocked?: 'loading' | 'planning' | 'routine' | 'busy';
 };
 
@@ -48,7 +52,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   children: ReactNode; focus: FocusStatusValue; sessions?: FocusSession[]; tasks?: ReadonlyMap<string, Task>;
 }) {
   const [rows, setRows] = useState<readonly Task[]>(empty);
-  const saved = taskRun.useValue();
+  const stored = taskRun.useValue();
   const hydrated = taskRun.useHydrated();
   const { owner, date, day, settings, error } = usePlanning();
   const { morning } = usePlanningRoles();
@@ -59,16 +63,24 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const linked = focus.activeTarget?.kind === 'task' ? focus.activeTarget.id : undefined;
   const { checks, focusable } = useTaskKinds();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
+  const restReady = restStore.useHydrated();
+  const pomos = taskPomos.useValue();
+  const step = stored?.steps[stored.index]?.id;
+  const plan = step ? pomos[step] : undefined;
+  const saved = useMemo(() => (stored && plan ? follow(stored, focus.running ?? undefined, focus.rest) : stored),
+    [stored, plan, focus.running, focus.rest]);
+  const setsLeft = !!plan && !!step && !!sessions && roundsToday(plan, step, sessions) > 0;
   const ownedBreak = !!saved?.session && saved.session === focus.rest?.nextSessionId
     && focus.rest.taskId === saved.steps[saved.index].id;
-  const ready = hydrated && !!owner && !!tasks && !!sessions;
+  const ready = hydrated && restReady && !!owner && !!tasks && !!sessions;
   const stale = saved && (saved.owner !== owner || saved.date !== date || routine.active);
-  const run = ready && saved ? (stale ? null : reconcile(saved, tasks, sessions, linked, starting, checks, ownedBreak)) : saved;
+  const run = ready && saved ? (stale ? null : reconcile(saved, tasks, sessions, linked, starting, checks, ownedBreak, setsLeft)) : saved;
   useEffect(() => {
-    if (ready && run !== saved && taskRun.get() === saved) taskRun.set(run);
-  }, [ready, saved, run]);
+    if (ready && run !== stored && taskRun.get() === stored) taskRun.set(run);
+  }, [ready, stored, run]);
 
-  const pending = !ready || run !== saved || (!!run?.session && focus.running?.id !== run.session);
+  const resting = !!run && run === stored && ownedBreak && focus.onBreak;
+  const pending = !ready || run !== stored || (!!run?.session && !resting && focus.running?.id !== run.session);
   const active = !!run && run.index < run.steps.length;
   const steps = useMemo(() => runSteps(rows.filter(t => focusable.has(t.id))), [rows, focusable]);
   const queue = useMemo(() => active ? run : { owner, date, index: 0, steps, session: null },
@@ -87,10 +99,10 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const following = tasks && active && run.session ? advance(run, tasks, checks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
   const blocked = pending || (next && !focusable.has(next.id)) ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
-    ?? (routine.active ? 'routine' : focus.onBreak || (focus.running && !queue.session) ? 'busy' : undefined);
+    ?? (routine.active ? 'routine' : (focus.onBreak && !resting) || (focus.running && !queue.session) ? 'busy' : undefined);
   // Bind AI approval to this exact list, cursor, focus session and task settings.
   const preview: RunPreview = {
-    key: JSON.stringify([queue, summary, current?.updated_at, next?.updated_at, next?.duration_minutes]),
+    key: JSON.stringify([queue, summary, current?.updated_at, next?.updated_at, next?.duration_minutes, next && pomos[next.id]]),
     appointment: summary?.appointment, errands: summary?.errands,
     active, canStart: !blocked && !!current, count: queue.steps.length,
     current: current?.title, next: next?.title,
@@ -101,7 +113,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       showToast(copy.loading);
       return false;
     }
-    if (claimedAccountId() !== owner || key !== preview.key || saved !== taskRun.get() || !sessions
+    if (claimedAccountId() !== owner || key !== preview.key || stored !== taskRun.get() || !sessions
       || queryClient.getQueryData(keys.focus) !== sessions) return false;
     const stop = action === 'stop_run_focus';
     if (action === 'start_run_focus' ? active : !active) return false;
@@ -125,7 +137,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       if (!live || live.completed_at || live.parent_task_id || !sameInstant(live.due_at, following.steps[following.index].due)
         || live.title !== next.title || live.duration_minutes !== next.duration_minutes) return false;
     }
-    if (queue.session) {
+    if (resting) focus.endRest();
+    else if (queue.session) {
       if (focus.running?.id !== queue.session || linked !== queue.steps[queue.index].id) return false;
       focus.stop('completed', { skipRest: true });
     }
@@ -134,20 +147,27 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       return true;
     }
     // On the last skip let the finish mutation settle before showing the summary.
-    if (!next) return !!queue.session;
+    if (!next) {
+      if (resting) taskRun.set(following);
+      return !!queue.session;
+    }
     const session = uuid();
-    // A single finite round prevents Pomodoro auto-restart on the same task.
+    const planned = !!taskPomos.get()[next.id];
+    // Without a plan of its own, a single finite round prevents Pomodoro auto-restart on the same task.
     const started = focus.start({
-      sessionId: session, target: { kind: 'task', id: next.id }, ...resolveTaskFocusLaunch(next), targetRounds: 1,
+      sessionId: session, target: { kind: 'task', id: next.id }, ...resolveTaskFocusLaunch(next, planned), ...(planned ? {} : { targetRounds: 1 }),
     });
     if (!started) return false;
-    taskRun.set({ ...following, appointment: undefined, session });
+    taskRun.set(begin(following, session));
     return true;
   }
 
   // A row or suggestion would otherwise start a lone session and end the waiting run without a word.
   function claim(taskId: string, advanceRun: boolean) {
-    const step = ready && !stale ? waitingStep(run) : undefined;
+    const inBreak = resting && restStore.get()?.nextSessionId === run.session;
+    const step = ready && !stale ? (inBreak ? run.steps[run.index].id : waitingStep(run)) : undefined;
+    // Starting the same task cuts its break short, and the focus runtime keeps the reserved session.
+    if (inBreak && step === taskId) return false;
     if (!step || (step === taskId && !advanceRun)) return false;
     if (step === taskId) execute('advance_run_focus', preview.key);
     else showToast(copy.inRun);
@@ -155,5 +175,5 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   }
   useEffect(() => lendRunTap(claim));
 
-  return <Context.Provider value={{ setRows, preview, execute, run, pending, blocked }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ setRows, preview, execute, run, pending, resting, blocked }}>{children}</Context.Provider>;
 }
