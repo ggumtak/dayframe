@@ -120,10 +120,11 @@ test('deleting a note never takes writing its device had not seen', () => {
 
 test('after 30 days the writing is gone, but never over something the cleaning device had not seen', () => {
   const removed = removeNote(note, id(2), start);
-  assert.equal(purgeNote(removed, id(3), start + NOTE_KEEP_MS - 1), removed);
+  const at = removed.removed.value!;
+  assert.equal(purgeNote(removed, id(3), at + NOTE_KEEP_MS - 1), removed);
   assert.equal(purgeNote(note, id(3), start + NOTE_KEEP_MS * 2), note);
   assert.deepEqual([0, 1, NOTE_KEEP_MS - 1, NOTE_KEEP_MS + 5].map(ms => noteDaysLeft(start, start + ms)), [30, 30, 1, 1]);
-  const purged = purgeNote(removed, id(3), start + NOTE_KEEP_MS);
+  const purged = purgeNote(removed, id(3), at + NOTE_KEEP_MS);
   assert.ok(!written(purged).replaceAll('|', ''));
   assert.equal(both(removed, purged, removed), purged);
   for (const offline of [editNote(note, id(4), start + 1, { text: '비행기에서 쓴 글' }), restoreNote(removed, id(4), start + 9)]) {
@@ -131,7 +132,7 @@ test('after 30 days the writing is gone, but never over something the cleaning d
     assert.deepEqual(both(base, purged, offline), offline);
   }
   // Two devices clean up on the same day.
-  const again = purgeNote(removed, id(5), start + NOTE_KEEP_MS + 5);
+  const again = purgeNote(removed, id(5), at + NOTE_KEEP_MS + 5);
   assert.equal(mergeNotes(removed, purged, again).page, again);
 });
 

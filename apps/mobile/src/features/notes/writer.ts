@@ -115,13 +115,16 @@ export class NoteWriter {
   }
   /**
    * A key can be pressed before the field shows a text that just arrived, and then brings the old text back. When the
-   * first change fits a replaced text as well as the one there now, both are kept.
+   * first change fits a replaced text as well as the one there now, or is one key away from it, both are kept.
    */
   private checkBase(name: Words, shown: string) {
     const typed = this.draft[name], replaced = this.replaced[name];
     if (!replaced || typed === shown) return;
     delete this.replaced[name];
-    const old = replaced.find(cell => common(typed, cell.value) >= common(typed, shown));
+    const old = replaced.find(({ value }) => {
+      const kept = common(typed, value);
+      return kept >= common(typed, shown) || Math.max(typed.length, value.length) - kept <= 2;
+    });
     if (!old) return;
     this.doubt = { ...this.doubt, [name]: { op: old.op, at: old.at, value: shown } };
     this.op = this.store.uuid();

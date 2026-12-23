@@ -148,6 +148,21 @@ test('a key pressed before the field shows an arriving text never replaces that 
   }
 });
 
+test('nor when that key happens to be the next letter of the arriving text', async () => {
+  for (const [old, arrived, typed] of [['가나', '가나다라', '가나다'], ['나가', '나각시', '나각'], ['', '첫 문장', '첫']]) {
+    const note = newNote(id(1), uuid(), start, { title: '제목', text: old });
+    const store = memoryStore(note);
+    const writer = new NoteWriter(store, note.id, note);
+    const other = editNote(note, uuid(), Date.now(), { text: arrived });
+    store.book = saveNote(store.book, note, other);
+    writer.receive(other);
+    writer.change({ text: typed });
+    await writer.flush();
+    const page = notePage(store.book, note.id)!;
+    assert.deepEqual([page.text.value, page.copies.map(c => c.text)], [typed, [arrived]]);
+  }
+});
+
 test('the field with the cursor takes an arriving text when the cursor leaves, also one that came during a save', async () => {
   const note = newNote(id(1), uuid(), start, { text: '본문' });
   const store = memoryStore(note);

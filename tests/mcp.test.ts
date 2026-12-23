@@ -15,7 +15,7 @@ import { planningKey, planningDayKey, planningWindow, readPlanningDay, readPlann
 import { readPlanningDraft } from "../packages/shared/planningExtras.ts";
 import { type DayRef, encodeProgramPage, indexKey, logKey, maxKey, type ProgramTemplate, readinessKey,
   readProgramPage, templateKey } from "../packages/shared/workoutProgram.ts";
-import { newNote, noteKey, removeNote } from "../packages/shared/notes.ts";
+import { newNote, NOTE_LIMITS, noteKey, removeNote } from "../packages/shared/notes.ts";
 import { emptyIndex, registerProgram } from "../packages/shared/workoutProgress.ts";
 
 const upstream = "https://project.supabase.invalid";
@@ -2132,6 +2132,17 @@ test("step paging, day boundaries, skipped/frozen and multi-count parents, archi
 const noteId = (n: number) => "00000000-0000-4000-8090-" + String(n).padStart(12, "0");
 const noteRow = (n: number, title: string, text: string, at = n) =>
   ({ revision: 2, payload: newNote(noteId(n), noteId(n), at, { title, text }) as unknown });
+
+test("free notes: a library too large to scan says so, and one note can still be read", async () => {
+  const { call, records } = await backend({ personal: true });
+  const text = "글".repeat(NOTE_LIMITS.text);
+  const enough = Math.ceil(8_000_000 / NOTE_LIMITS.text);
+  for (let n = 1; n <= enough; n++) records.set(noteKey(noteId(n)), noteRow(n, "제목 " + n, text));
+  const reply = await call("get_personal_record", { area: "free_notes" });
+  assert.equal(reply.isError, true);
+  assert.match(reply.text, /Too many notes to list at once/);
+  assert.equal((await call("get_personal_record", { area: "free_notes", note_id: noteId(1) })).isError, false);
+});
 
 test("free notes: permission first, then a list that leaves out the trash and reports what it cannot read", async () => {
   const locked = await backend();
