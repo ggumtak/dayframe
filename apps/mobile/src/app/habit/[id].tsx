@@ -814,6 +814,13 @@ export default function HabitDetail() {
                     />
                   </Card>
 
+                  {Platform.OS === 'android' ? (
+                    <Card style={{ gap: space.sm }}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
+                      <HabitReminderChips habitId={habit.id} />
+                    </Card>
+                  ) : null}
+
                   <Card style={{ gap: space.md }}>
                     <RoutineRunSetup
                       value={habitMeta[habit.id] ?? {}}
@@ -823,13 +830,6 @@ export default function HabitDetail() {
                         setHabitMeta(habit.id, { app, appLabel, minutes, pomodoro: nextPomo })}
                     />
                   </Card>
-
-                  {Platform.OS === 'android' ? (
-                    <Card style={{ gap: space.sm }}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
-                      <HabitReminderChips habitId={habit.id} />
-                    </Card>
-                  ) : null}
                 </>
               ) : null}
 
