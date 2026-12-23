@@ -17,6 +17,7 @@ export const SNOOZE = 'snooze';
 export const POSTPONE = 'postpone';
 export async function prepareReminders(): Promise<void> {}
 export async function reminderPermission(): Promise<PermissionState> { return 'denied'; }
+export async function alertsAllowedSincePlan(): Promise<boolean> { return false; }
 export async function requestReminderPermission(_force?: boolean): Promise<PermissionState> { return 'denied'; }
 export interface HabitReminderInfo {
   id: string; name: string; time: string; timezone: string; doneThrough: string | null; progress: string; dayStartHour?: number;

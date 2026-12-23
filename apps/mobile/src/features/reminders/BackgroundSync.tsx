@@ -30,7 +30,7 @@ import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
-import { type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
+import { alertsAllowedSincePlan, type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
 import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
 
 import { useReminderOverrides, useReminderOverridesReady } from './overrides';
@@ -147,10 +147,11 @@ export function BackgroundSync() {
   const hasRewriteSetting = overrides.rewriteTime !== undefined && rewriteDoneOn !== undefined;
   const [refreshAlerts, setRefreshAlerts] = useState(0);
   useEffect(() => {
-    if (!overrides.rewriteTime) return;
-    // Recheck when returning from Android's permission settings.
+    // Recheck when returning from Android's permission question or settings.
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') setRefreshAlerts(n => n + 1);
+      if (state !== 'active') return;
+      if (overrides.rewriteTime) setRefreshAlerts(n => n + 1);
+      else void alertsAllowedSincePlan().then(allowed => { if (allowed) setRefreshAlerts(n => n + 1); });
     });
     return () => sub.remove();
   }, [overrides.rewriteTime]);

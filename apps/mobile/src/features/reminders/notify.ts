@@ -85,6 +85,10 @@ export async function reminderPermission(): Promise<PermissionState> {
   return status.granted ? 'granted' : status.canAskAgain ? 'undetermined' : 'denied';
 }
 
+let plannedWithoutPermission = false;
+/** The last sync planned no alert because Android refused notifications, and it allows them now. */
+export const alertsAllowedSincePlan = async (): Promise<boolean> => plannedWithoutPermission && await reminderPermission() === 'granted';
+
 /** Asks once on its own; after that only when the person presses the button in settings. */
 export async function requestReminderPermission(force = false): Promise<PermissionState> {
   const state = await reminderPermission();
@@ -150,6 +154,7 @@ async function syncRemindersNow(
   const timeFormat = extra.timeFormat ?? personalPrefs.timeFormat;
   const dayStartHour = extra.dayStartHour ?? personalPrefs.dayStartHour;
   const granted = (await reminderPermission()) === 'granted';
+  plannedWithoutPermission = !granted;
   const now = Date.now();
   // Jump multi-month overdue series near `now` (leaving >30 days headroom for the max 30d lead) in O(1).
   const jumpThresholdMs = now - 35 * 86_400_000;
