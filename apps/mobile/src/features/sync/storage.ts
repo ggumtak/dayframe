@@ -64,6 +64,8 @@ interface Replica {
   broken: Map<string, Json>;
   /** Broken days written over here: their next exchange merges with the server as if from a new device. */
   rewritten: Set<string>;
+  /** Diary text to copy to quarantine, with the base rows to drop: both must reach the disk before the diary row does. */
+  owed: Map<string, string[]>;
 }
 
 const allowed = new Set(recordKeys);
@@ -141,7 +143,18 @@ async function quarantine(id: string, key: string, raw: string) {
     const names = (await recordDisk.getAllKeys()).filter(name => name.startsWith(prefix));
     if (names.length && (await recordDisk.multiGet(names)).some(([, text]) => text === raw)) return;
   } catch { /* An extra copy is better than none. */ }
-  await recordDisk.setItem(prefix + Date.now(), raw);
+  let at = Date.now();
+  while (await recordDisk.getItem(prefix + at) !== null) at++;
+  await recordDisk.setItem(prefix + at, raw);
+}
+
+/** Runs before every write of the diary row. While it fails, so does that write, and both are tried again later. */
+async function payOwed(r: Replica) {
+  for (const [raw, keys] of [...r.owed]) {
+    await quarantine(r.id, diaryKey, raw);
+    if (keys.length) await recordDisk.multiRemove(keys);
+    r.owed.delete(raw);
+  }
 }
 
 async function saveUnreadable(id: string, domains: ReadonlySet<string>) {
@@ -166,17 +179,16 @@ function noteBroken(r: Replica, records: Record<string, Json>) {
 function keepBroken(r: Replica, raw: string) {
   const days = readRecords(diaryKey, raw);
   if (!days) return raw;
-  const over = [...r.broken].filter(([key]) => days[key] !== undefined);
+  // A restored backup can bring its own version of a day that still can't be read.
+  for (const [key] of r.broken) if (brokenDay(key, days[key])) r.broken.set(key, days[key]);
+  const over = [...r.broken].filter(([key]) => days[key] !== undefined && !brokenDay(key, days[key]));
   for (const [key] of over) {
     r.broken.delete(key);
     r.rewritten.add(key);
   }
   if (over.length) {
-    // Before the new text reaches the disk: after a restart the missing base row says the same as `rewritten`.
-    void ordered(async () => {
-      await quarantine(r.id, diaryKey, pack(diaryKey, Object.fromEntries(over))!).catch(() => { /* The server may still have it. */ });
-      await recordDisk.multiRemove(over.map(([key]) => basePrefix(r.id) + key));
-    }).catch(() => { /* `rewritten` still covers this session. */ });
+    // After a restart the missing base row says the same as `rewritten`.
+    r.owed.set(pack(diaryKey, Object.fromEntries(over))!, over.map(([key]) => basePrefix(r.id) + key));
   }
   return pack(diaryKey, { ...Object.fromEntries(r.broken), ...days });
 }
@@ -200,7 +212,10 @@ function write(key: string, raw: string | null) {
     edits.forEach(fn => fn());
   }
   const target = r ? diskKey(r.id, key) : key;
-  const persisted = ordered(() => raw === null ? recordDisk.removeItem(target) : recordDisk.setItem(target, raw));
+  const persisted = ordered(async () => {
+    if (r && key === diaryKey) await payOwed(r);
+    await (raw === null ? recordDisk.removeItem(target) : recordDisk.setItem(target, raw));
+  });
   return persisted.then(() => {
     if (r?.raw.get(key) === raw) r.pendingDisk.delete(key);
   });
@@ -215,8 +230,9 @@ export async function restoreRecord(owner: string, key: string, expected: string
     await markImported(r, raw);
     if (!unchanged()) throw new Error('changed');
   }
-  await write(key, raw);
-  if (replica === r && r.raw.get(key) === raw) publish(key, raw);
+  const written = write(key, raw), kept = r.raw.get(key) ?? null;
+  await written;
+  if (replica === r && r.raw.get(key) === kept) publish(key, kept);
 }
 
 export const recordStorage = {
@@ -766,6 +782,7 @@ export async function bindRecords(id: string, previous: string | null) {
       requested: new Set(),
       broken: new Map(),
       rewritten: new Set(),
+      owed: new Map(),
     };
     raw.forEach((value, key) => publish(key, value));
   });
@@ -943,6 +960,7 @@ function savePending(r: Replica) {
   return ordered(async () => {
     for (const [key,raw] of pending) {
       if (r.raw.get(key) !== raw) continue;
+      if (key === diaryKey) await payOwed(r);
       if (raw === null) await recordDisk.removeItem(diskKey(r.id, key));
       else await recordDisk.setItem(diskKey(r.id, key),raw);
       if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
@@ -1132,6 +1150,11 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       }
     }
     if (broken) replaced[key] = nextRecords[key];
+    else if (current !== null && brokenDay(key, row.payload)) {
+      // The server's row is the one that can't be read. Merging can drop parts of either side.
+      replaced[key] = current;
+      r.owed.set(pack(diaryKey, { [key]: row.payload })!, []);
+    }
     if (broken || !same(merged,current)) {
       nextRecords[key] = merged;
       touched.add(domain);
@@ -1151,8 +1174,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   const updates = [...touched].map(k => [k, pack(k,nextRecords)] as const);
   const incomingBucket = rows.find(row => row.record_key === bucketRecord);
   const mirrorRows = rows.filter(row => row !== incomingBucket && !privateKey(row.record_key));
+  if (Object.keys(replaced).length) r.owed.set(pack(diaryKey, replaced)!, []);
   const persisted = ordered(async () => {
-    if (Object.keys(replaced).length) await quarantine(id, diaryKey, pack(diaryKey, replaced)!);
+    await payOwed(r);
     const pairs: [string,string][] = [];
     const removes: string[] = [];
     for (const [key,raw] of updates) {
