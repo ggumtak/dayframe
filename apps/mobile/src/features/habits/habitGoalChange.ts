@@ -2,9 +2,9 @@ import { editStep } from '@/features/habitSteps/state';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { accessSteps } from '@/features/sync/storage';
 import { logicalToday } from '@/lib/dayMath';
-import { queryClient } from '@/data/client';
+import { queryClient, sendPendingWrites } from '@/data/client';
 import { markHistory } from '@/data/habitHistory';
-import { keys } from '@/data/keys';
+import { keys, writes } from '@/data/keys';
 import { loadReminderOverrides, setHabitReminder } from '@/features/reminders/overrides';
 import { pomodoroRotations } from '@/features/routineRun/rotations';
 import type { TaskLink } from '@/features/tasks/taskChain';
@@ -38,6 +38,7 @@ export interface HabitGoalChangeResult {
 }
 
 const REPLAY_CONCURRENCY = 5;
+const SEND_WAIT_MS = 10_000;
 const inFlight = new Map<string, Promise<HabitGoalChangeResult>>();
 
 const sameList = <T>(a: readonly T[], b: readonly T[]) =>
@@ -55,6 +56,15 @@ function sameTaskLinks(a: Readonly<Record<string, TaskLink>>, b: Readonly<Record
   return true;
 }
 
+/** Checks of this habit the server has not taken yet. Deleting the habit under them would lose them. */
+const checksWaiting = (id: string) => queryClient.isMutating({
+  mutationKey: writes.setHabitLog,
+  predicate: (mutation) => (mutation.state.variables as { habitId?: string } | undefined)?.habitId === id,
+}) > 0;
+
+const logsKey = (logs: readonly HabitLog[]) =>
+  logs.map((log) => `${log.log_date} ${log.status} ${log.count}`).sort().join('\n');
+
 async function runHabitGoalMigration(
   habit: Habit,
   cadence: HabitCadence,
@@ -62,6 +72,10 @@ async function runHabitGoalMigration(
 ): Promise<HabitGoalChangeResult> {
   const oldId = habit.id;
 
+  if (checksWaiting(oldId)) {
+    await sendPendingWrites(SEND_WAIT_MS);
+    if (checksWaiting(oldId)) throw new Error('Habit checks are still waiting to be sent');
+  }
   // A cached window may be partial. Never replace the old habit after a failed history read.
   const existingLogs = await api.habitLogs(oldId);
 
@@ -142,6 +156,16 @@ async function runHabitGoalMigration(
     pomodoroRotations.reload(),
     loadReminderOverrides(),
   ]);
+
+  // The copy above can take a while for a long history. A check made meanwhile, here or on another device, would go
+  // with the old habit: leave everything as it was and let the owner try again.
+  try {
+    const latest = await api.habitLogs(oldId);
+    if (checksWaiting(oldId) || logsKey(latest) !== logsKey(existingLogs)) throw new Error('Habit was checked during the change');
+  } catch (error) {
+    await api.deleteHabit(newId).catch(() => {});
+    throw error;
+  }
 
   // Snapshot `todayOrder` before mutating `habitMeta`, because `setHabitMeta` repositions `todayOrder` on placement fields.
   const prevTodayOrder = todayOrder.get();

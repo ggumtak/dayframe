@@ -23,7 +23,7 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
     export const trace = [], store = { book: new Map() };
     const run = (stage) => { trace.push(stage); if (store.fail === stage) throw Error(stage); };
     export const api = {
-      habitLogs: async () => { run('read'); return [{ log_date: '2026-12-20', status: 'completed' }]; },
+      habitLogs: async () => { run('read'); return store.reads?.shift() ?? [{ log_date: '2026-12-20', status: 'completed', count: 1 }]; },
       createHabit: async h => { run('create'); store.created = h; return h; },
       setHabitLog: async () => { run('replay'); return {}; },
       deleteHabit: async id => run(id === store.created.id ? 'rollback' : 'delete'),
@@ -32,7 +32,8 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       if (owner !== 'owner') throw Error('owner');
       run('link'); store.book = edit(store.book); run('reply');
     };
-    export const queryClient = new Proxy({}, { get: () => () => {} }), keys = queryClient,
+    export const queryClient = new Proxy({}, { get: (_, name) => () => name === 'isMutating' ? store.waiting ?? 0 : undefined }),
+      keys = queryClient, writes = {}, sendPendingWrites = async () => { run('send'); store.waiting = store.stuck; },
       habitOrder = { reload: () => {}, get: () => [], set: () => {} }, todayOrder = habitOrder,
       pomodoroRotations = habitOrder, taskLinks = habitOrder, loadReminderOverrides = () => ({habits:{}}),
       getHabitMetaMap = () => ({}), remapHabitMetaForMigration = getHabitMetaMap,
@@ -61,9 +62,18 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       store.fail = fail;
       store.book = editStep(new Map(), old, date, { kind: 'add', title: 'X', name: 'A', step: crypto.randomUUID() }, crypto.randomUUID()).next;
       const result = await run();
-      assert.deepEqual(trace.splice(0), ['read', 'create', 'replay', 'link', ...(fail === 'link' ? [] : ['reply']), 'delete']);
+      assert.deepEqual(trace.splice(0), ['read', 'create', 'replay', 'read', 'link', ...(fail === 'link' ? [] : ['reply']), 'delete']);
       assert.equal(viewSteps(store.book, old, date).length, 1);
       assert.equal(viewSteps(store.book, result.id, date).length, fail === 'link' ? 0 : 1);
     }
+    // Checks still on their way are sent first; while they can't be, nothing is copied.
+    Object.assign(store, { fail: 'none', waiting: 1, stuck: 1 });
+    await assert.rejects(run());
+    assert.deepEqual(trace.splice(0), ['send']);
+    // A check made while the history was being copied stays with the old habit, which is kept.
+    const first = [{ log_date: date, status: 'completed', count: 1 }];
+    Object.assign(store, { waiting: 1, stuck: 0, reads: [first, [...first, { log_date: '2026-12-21', status: 'completed', count: 1 }]] });
+    await assert.rejects(run());
+    assert.deepEqual(trace.splice(0), ['send', 'read', 'create', 'replay', 'read', 'rollback']);
   } finally { hooks.deregister(); }
 });
