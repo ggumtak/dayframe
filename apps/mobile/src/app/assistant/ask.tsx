@@ -3874,6 +3874,8 @@ export default function AskAssistant() {
         }
       }
 
+      // Every selected change that was passed over is mentioned, whatever the reason.
+      staleCount = Math.max(staleCount, ordered.length - appliedCommands.length);
       const left = unwritten.length ? unwritten.map((action, key) => ({ action, key, include: true })) : null;
       if (appliedCount === 0) {
         setAskRoomDrafts(targetRoomId, left);
