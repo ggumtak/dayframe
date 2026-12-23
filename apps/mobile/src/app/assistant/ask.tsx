@@ -2229,6 +2229,7 @@ export default function AskAssistant() {
       let navigate: (() => void) | undefined;
       let staleCount = 0;
       let diaryKept = false;
+      let goalFailure: string | undefined;
       const unwritten: CommandAction[] = [];
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
@@ -3247,7 +3248,11 @@ export default function AskAssistant() {
                   allUndoable = false;
                 }
               } catch {
-                showToast(`‘${existing.name}’ 목표를 변경하지 못했습니다.`, { tone: 'error' });
+                // Nothing of it is applied, so the rest of this change cannot pass for the whole. It stays in the proposal.
+                goalFailure = `‘${existing.name}’ 목표를 변경하지 못했습니다.`;
+                unwritten.push(action);
+                staleCount += 1;
+                continue;
               }
             }
           }
@@ -3895,7 +3900,8 @@ export default function AskAssistant() {
           );
           return { appliedCount: 0, showedToast: false };
         }
-        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.', { why: 'blocked' });
+        if (goalFailure) showToast(goalFailure, { tone: 'error' });
+        else showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
 
