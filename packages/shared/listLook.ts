@@ -33,6 +33,11 @@ export const LIST_COLORS: readonly ListColor[] = [
   { id: 'slate', label: '슬레이트', stored: '#64748B', light: '#6B7583', dark: '#A2ACB8' },
 ];
 
+/** The icons a list can have. The first is the one a new list gets. */
+export const LIST_ICONS = [
+  'hash', 'briefcase', 'home', 'heart', 'book', 'shopping-bag', 'code', 'compass', 'star', 'zap',
+] as const;
+
 const rgb = (hex: string): [number, number, number] | null => {
   const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
   if (!match) return null;

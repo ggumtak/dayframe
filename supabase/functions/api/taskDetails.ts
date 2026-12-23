@@ -1,16 +1,14 @@
-import { equalData } from "../../../packages/shared/dayChanges.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import { cleanReminder, MAX_LEAD_MINUTES, type TaskReminder } from "../../../packages/shared/reminderPrefs.ts";
 import { canFollowTask, parseTaskLinks, repositionInTodayOrder, taskDescendantIds, type TaskLink } from "../../../packages/shared/taskLinks.ts";
 import { positionsFor } from "../../../packages/shared/taskOrdering.ts";
 import type { Habit, Section, Task } from "../../../packages/shared/types.ts";
+import { asMap, editRecord, isObject, type Read } from "./records.ts";
 import type { Supabase } from "./http.ts";
 
 // What a task has besides its title and dates: its section, its place in the list, its own reminder and what it starts
 // after. Section and place are columns. The reminder and the start condition are account records, as on the phone.
 type Args = Record<string, unknown>;
-type Row = { revision: number; payload: unknown };
-type Read = (db: Supabase, key: string) => Promise<Row | undefined>;
 export interface TaskAccess {
   all<T>(path: string, limit?: number): Promise<T[]>;
   call<T>(method: string, path: string, body?: Record<string, unknown>): Promise<T>;
@@ -20,7 +18,6 @@ type Place = { id?: string; project: string | null; parent: string | null };
 
 const linksKey = "dayframe-task-links-v1", remindersKey = "dayframe-reminder-overrides", orderKey = "dayframe-today-order-v1";
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const refTo = (field: string, description: string) =>
   ({ type: "object", properties: { [field]: { type: "string", description } }, required: [field], additionalProperties: false });
 
@@ -37,29 +34,8 @@ export const placeProperty = {
   oneOf: [{ type: "string", enum: ["top", "bottom"] }, refTo("before", "task ID"), refTo("after", "task ID")],
 } as const;
 
-/** One change to a record on its newest revision. `change` returns its input when there is nothing to do. */
-async function editRecord(db: Supabase, read: Read, key: string, change: (payload: unknown) => unknown): Promise<void> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const row = await read(db, key);
-    const before = row?.payload ?? null;
-    const value = change(before);
-    if (value === before || equalData(value, before)) return;
-    const revision = row?.revision ?? 0;
-    const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
-      { known: {}, changes: [{ key, revision, value }] });
-    const saved = rows[0] ?? await read(db, key);
-    if (saved?.revision === revision + 1 && equalData(saved.payload, value)) return;
-  }
-  throw new RecordError("This kept changing on another device. Read again before retrying.");
-}
-
-function map(payload: unknown): Record<string, unknown> {
-  if (payload === null) return {};
-  if (!isObject(payload)) throw new RecordError("Unreadable record. Do not overwrite.");
-  return payload;
-}
-
-function reference(value: unknown, fields: readonly string[], message: string): [field: string, id: string] {
+/** {field: id}, for example {before: id}. */
+export function reference(value: unknown, fields: readonly string[], message: string): [field: string, id: string] {
   const entries = isObject(value) ? Object.entries(value) : [];
   if (entries.length !== 1 || !fields.includes(entries[0][0]) || typeof entries[0][1] !== "string" || !uuid.test(entries[0][1])) {
     throw new RecordError(message);
@@ -134,7 +110,7 @@ export async function planDetails(api: TaskAccess, read: Read, place: Place, cur
       throw new RecordError("reminder must be minutes from 0 to " + MAX_LEAD_MINUTES + ", off or default.");
     }
     later.push({ name: "the reminder", run: id => api.records(db => editRecord(db, read, remindersKey, payload => {
-      const all = map(payload), tasks = map(all.tasks ?? null);
+      const all = asMap(payload), tasks = asMap(all.tasks ?? null);
       if (value === "default" ? !(id in tasks) : tasks[id] === value) return payload;
       const next = { ...tasks };
       if (value === "default") delete next[id];
@@ -163,7 +139,7 @@ export async function planDetails(api: TaskAccess, read: Read, place: Place, cur
     later.push({ name: "the start condition", run: id => api.records(async db => {
       let had = false, links: Record<string, TaskLink> = {};
       await editRecord(db, read, linksKey, payload => {
-        const all = map(payload);
+        const all = asMap(payload);
         links = parseTaskLinks(all);
         had = id in all;
         if (link?.kind === "task" && !canFollowTask(id, link.id, links)) throw new RecordError("That task already waits for this one.");

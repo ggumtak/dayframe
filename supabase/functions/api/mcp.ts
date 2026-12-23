@@ -1,4 +1,5 @@
 import { CHECK_ONLY_TAG, inferTaskKind, isHiddenTag, type TaskKind, visibleTags } from "../../../packages/shared/taskKind.ts";
+import { LIST_ICONS } from "../../../packages/shared/listLook.ts";
 import { activeResolutionKey } from "../../../packages/shared/insights.ts";
 import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, projectSteps, readSteps,
   type StepAction, stepDate, stepId, stepTitle } from "../../../packages/shared/habitSteps.ts";
@@ -17,6 +18,7 @@ import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from 
 import { settingsRecord } from "./settings.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule, nextOccurrence, occurrenceFloor } from "./schedule.ts";
+import { addTemplate, deletableAreas, deleteItem, editFilter, editListLook, itemHelp, itemProperties, listLook, moveItem, readItems } from "./items.ts";
 import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
@@ -289,26 +291,6 @@ function projectMeta(payload: unknown): Json {
 async function listDefaults(api: Context) {
   return api.records(async db => projectMeta((await record(db, projectMetaKey))?.payload));
 }
-async function editProjectMeta(api: Context, args: Json) {
-  const id = identifier(args.id, "id");
-  const enabled = args.check_only_default;
-  if (typeof enabled !== "boolean" || Object.keys(args).length !== 3) throw new ToolFailure("Supply id and check_only_default");
-  if (!(await api.all<Project>("projects")).some(p => p.id === id)) throw new ToolFailure("Unknown project");
-  return api.records(async db => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const row = await record(db, projectMetaKey);
-      const meta = projectMeta(row?.payload);
-      const previous = projectMeta(meta[id]);
-      const value = { ...meta, [id]: { color: "#3574F0", icon: "hash", ...previous, checkOnlyDefault: enabled } };
-      const revision = row?.revision ?? 0;
-      const [saved] = await db.rest<RecordRow[]>("rpc/dayframe_exchange_records", { record_key: "eq." + projectMetaKey },
-        "POST", { known: {}, changes: [{ key: projectMetaKey, revision, value }] });
-      if (saved?.revision === revision + 1 && equalData(saved.payload, value)) return { id, check_only_default: enabled };
-    }
-    throw new ToolFailure("List changed. Read again before editing.");
-  });
-}
-
 async function names(api: Context) {
   const [projects, tags, links] = await Promise.all([api.all<Project>("projects"), api.all<Tag>("tags"), api.all<TaskTag>("task-tags")]);
   const tagNames = new Map(tags.map((tag) => [tag.id, tag.name]));
@@ -1113,9 +1095,11 @@ export const tools: Tool[] = [
     description: "Permanently deletes a task and all of its subtasks and completion history. This cannot be undone. "
       + "Without confirm_delete and confirm_token it only returns a preview (title, subtasks, completed state, confirm_token) and deletes nothing. "
       + "After the owner explicitly confirms that preview, call again with expected = the exact title, its confirm_token and confirm_delete true. "
-      + "If the task changed since the preview, a fresh preview comes back and nothing is deleted.",
-    inputSchema: object({ task_id: taskId, ...confirmProperties }, ["task_id"]),
+      + "If the task changed since the preview, a fresh preview comes back and nothing is deleted. "
+      + "For a section, tag, saved filter or checklist template supply area and id from list_projects instead of task_id, with the same two steps (expected = the exact name). Their tasks stay.",
+    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas] }, id: line, ...confirmProperties }),
     async run(api, args) {
+      if ("area" in args) return deleteItem(api, record, args);
       const id = identifier(args.task_id, "task_id");
       const step = deleteStep(args);
       const task = await api.call<Task>("GET", "tasks/" + id);
@@ -1168,13 +1152,15 @@ export const tools: Tool[] = [
   },
   {
     name: "list_projects", title: "List projects and tags", annotations: read,
-    description: "List project and tag names, IDs and sections for organization edits.",
-    inputSchema: object(),
-    async run(api) {
+    description: "List project and tag names, IDs, order, looks and sections for organization edits. view filters lists the saved filters (저장한 필터) instead, view templates the owner's checklist templates (체크리스트 템플릿).",
+    inputSchema: object({ view: { type: "string", enum: ["filters", "templates"] } }),
+    async run(api, args) {
+      if (args.view === "filters" || args.view === "templates") return readItems(api, record, args.view);
+      if (args.view !== undefined) throw new ToolFailure("view must be filters or templates");
       const [projects, tags, sections] = await Promise.all([api.all<Project>("projects"), api.all<Tag>("tags"), api.all("sections")]);
       const defaults = projects.length ? await listDefaults(api) : {};
       const tagRows = visibleTags(tags);
-      const projectRows = projects.map(p => ({ ...p, check_only_default: projectMeta(defaults[p.id]).checkOnlyDefault === true }));
+      const projectRows = projects.map(p => ({ ...p, ...listLook(defaults[p.id]) }));
       return { projects: projects.map((item) => item.name), tags: tagRows.map((item) => item.name), projectRows, tagRows, sections };
     },
   },
@@ -1294,7 +1280,7 @@ export const tools: Tool[] = [
   },
   {
     name: "edit_item", title: "목록·섹션·태그·습관 관리", annotations: write,
-    description: "Use project_meta with id and check_only_default for new tasks. Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
+    description: "Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
       + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control. "
       + "planning_day status logs the bound morning habit once (count 1, never an increment) and then settles the day. role evening with date and status (no revision) logs only the bound evening habit. "
       + "planning_bindings: revision plus morning_habit_id and/or evening_habit_id (a daily, target-1, every-day habit ID, or null to clear). "
@@ -1309,9 +1295,9 @@ export const tools: Tool[] = [
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
       + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly. "
       + "settings (앱 설정, 탭, 보기, 정렬): only on explicit request, supply expected (version from get_personal_record settings) and settings {name: value} with only what changes. Tabs left out of tab_order follow in their old order. "
-      + dayTypeHelp.trimEnd(),
-    inputSchema: object({ ...readingEditProperties, check_only_default: { type: "boolean" }, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "habits", "reading", "habit_steps", "day_types", ...planningAreas, ...personalEditAreas, "settings"] },
-      ...dayTypeFields, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
+      + itemHelp + dayTypeHelp.trimEnd(),
+    inputSchema: object({ ...readingEditProperties, ...itemProperties, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "filters", "templates", "habits", "reading", "habit_steps", "day_types", ...planningAreas, ...personalEditAreas, "settings"] },
+      ...dayTypeFields, icon: { type: "string", enum: [...new Set([...dayTypeFields.icon.enum, ...LIST_ICONS])] }, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
@@ -1325,11 +1311,13 @@ export const tools: Tool[] = [
       cutoff_minutes: { type: "integer", minimum: 1, maximum: 1439 },
       settings: { type: "object", description: "Settings by the names and values that get_personal_record settings lists under takes." },
       id: line, project_id: line, name: line, archive: { type: "boolean" }, expected: { type: ["string", "null"] },
-      position: { oneOf: [{ type: "string", enum: ["top", "bottom"] }, object({ before: habitId }, ["before"]), object({ after: habitId }, ["after"])] },
+      position: { oneOf: [{ type: "string", enum: ["top", "bottom"] }, object({ before: line }, ["before"]), object({ after: line }, ["after"])] },
     }, ["area"]),
     async run(api, args) {
       const { area, archive } = args;
-      if (area === "project_meta") return editProjectMeta(api, args);
+      if (area === "project_meta") return editListLook(api, record, identifier(args.id, "id"), args);
+      if (area === "filters") return editFilter(api, record, args);
+      if (area === "templates") return addTemplate(api, record, args);
       if (area === "tags") {
         if (typeof args.name === "string") publicTag(args.name);
         if (typeof args.expected === "string") publicTag(args.expected);
@@ -1349,7 +1337,8 @@ export const tools: Tool[] = [
       if (typeof area !== "string" || !["projects", "sections", "tags", "habits"].includes(area)) throw new ToolFailure("Invalid area");
       const id = "id" in args ? identifier(args.id, "id") : undefined;
       if ("position" in args) {
-        if (area !== "habits" || !id || Object.keys(args).length !== 3) throw new ToolFailure("Supply only area habits, id and position.");
+        if (area === "tags" || !id || Object.keys(args).length !== 3) throw new ToolFailure("Supply only area projects, sections or habits, id and position.");
+        if (area === "projects" || area === "sections") return moveItem(api, record, area, id, args.position);
         return moveHabit(api, id, args.position);
       }
       const creatingSection = area === "sections" && !id;

@@ -1,7 +1,7 @@
 import type { IconName } from '@/components/ui';
 import { createLocalStore } from '@/lib/localStore';
 
-import { LIST_COLORS } from './listColors';
+import { LIST_COLORS, LIST_ICONS } from './listColors';
 
 export interface ProjectMeta {
   color: string;
@@ -15,9 +15,7 @@ export interface ProjectMeta {
 /** The values a list's colour is stored as (see listColors.ts for how they are drawn). */
 export const PROJECT_COLORS = LIST_COLORS.map((color) => color.stored);
 
-export const PROJECT_ICONS: IconName[] = [
-  'hash', 'briefcase', 'home', 'heart', 'book', 'shopping-bag', 'code', 'compass', 'star', 'zap',
-];
+export const PROJECT_ICONS: readonly IconName[] = LIST_ICONS;
 
 const KEY = 'dayframe-project-meta-v1';
 

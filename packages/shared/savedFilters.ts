@@ -3,6 +3,15 @@
  * Kept free of React Native and storage imports so it can be unit-tested directly with Node.
  */
 
+export type QuickFilterKey = 'overdue' | 'today' | 'week' | 'p1' | 'repeating' | 'checklist' | 'stale' | 'unscheduled';
+
+export const QUICK_FILTER_KEYS: readonly QuickFilterKey[] = [
+  'overdue', 'today', 'week', 'p1', 'repeating', 'checklist', 'stale', 'unscheduled',
+];
+
+export const isQuickFilterKey = (value: string): value is QuickFilterKey =>
+  (QUICK_FILTER_KEYS as readonly string[]).includes(value);
+
 export interface SavedFilter {
   id: string;
   name: string;

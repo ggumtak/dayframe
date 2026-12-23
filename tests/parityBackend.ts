@@ -11,14 +11,14 @@ let owners = 0;
 
 type Row = Record<string, unknown> & { id: string };
 type Call = { method: string; path: string; query: URLSearchParams; body?: Record<string, any> };
-export type Tables = Partial<Record<"tasks" | "habits" | "projects" | "sections" | "tags", Row[]>>;
+export type Tables = Partial<Record<"tasks" | "habits" | "projects" | "sections" | "tags" | "task_tags", Row[]>>;
 
 export async function parityBackend(options: { personal?: boolean; tables?: Tables; metadata?: Record<string, unknown> } = {}) {
   // Sessions are cached per owner inside the API module, so each test gets its own.
   const owner = "bbbbbbbb-bbbb-4bbb-8bbb-" + String(++owners).padStart(12, "0");
   const hash = await hashToken(token);
   const records = new Map<string, { revision: number; payload: any }>();
-  const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], ...options.tables };
+  const tables: Required<Tables> = { tasks: [], habits: [], projects: [], sections: [], tags: [], task_tags: [], ...options.tables };
   const metadata: Record<string, any> = { ...options.metadata };
   const profile = { id: owner, timezone: "Asia/Seoul", new_task_date: "today" };
   const calls: Call[] = [];
