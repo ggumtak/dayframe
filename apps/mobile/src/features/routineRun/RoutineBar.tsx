@@ -598,20 +598,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               })}
             </>
           ) : null}
-          {habits.length >= 2 ? (
-            <Row
-              icon="repeat"
-              label="번갈아 뽀모도로 만들기"
-              detail="과목·습관 교차 순환"
-              onPress={() => {
-                haptic.tap();
-                setChoosing(false);
-                setEditingRotation(null);
-                setRotationSheetOpen(true);
-              }}
-            />
-          ) : null}
-          {(savedRotations.length > 0 || habits.length >= 2) && (visibleChoiceRows.length > 0 || wakeOpen > 0) ? (
+          {savedRotations.length > 0 && (visibleChoiceRows.length > 0 || wakeOpen > 0) ? (
             <Divider style={{ marginVertical: space.xs }} />
           ) : null}
           {visibleChoiceRows.length >= 2 ? (
@@ -665,6 +652,22 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               </Pressable>
             </View>
           ))}
+          {habits.length >= 2 && (savedRotations.length > 0 || visibleChoiceRows.length > 0 || wakeOpen > 0) ? (
+            <Divider style={{ marginVertical: space.xs }} />
+          ) : null}
+          {habits.length >= 2 ? (
+            <Row
+              icon="repeat"
+              label="번갈아 뽀모도로 만들기"
+              detail="과목·습관 교차 순환"
+              onPress={() => {
+                haptic.tap();
+                setChoosing(false);
+                setEditingRotation(null);
+                setRotationSheetOpen(true);
+              }}
+            />
+          ) : null}
           {visibleChoiceRows.length || wakeOpen || savedRotations.length || habits.length >= 2 ? null : (
             <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>
           )}
