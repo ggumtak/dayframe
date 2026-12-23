@@ -1,7 +1,7 @@
 import { copyTaskApps } from '@/features/appLink/taskApps';
 import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { kindReader, useTaskKinds } from '@/features/tasks/useTaskKinds';
+import { copySources, kindReader, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import * as Clipboard from 'expo-clipboard';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,7 +14,7 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
   hideTasks, nextPosition, unhideTasks, useProjectActions, useProjects, useSectionActions, useSections,
-  useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags, withDescendants,
+  useCompletedTasks, useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags, withDescendants,
 } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
@@ -147,6 +147,7 @@ export function BatchBar({
   const { focusable } = useTaskKinds();
   const startTaskFocus = useStartTaskFocus();
   const { tasks: allOpenTasks, children } = useTaskIndex();
+  const { data: completedTasks } = useCompletedTasks();
   const { completedChildren } = useSubtaskProgress();
   const tagNames = useTagNames();
   const reminderOverrides = useReminderOverrides();
@@ -219,8 +220,8 @@ export function BatchBar({
   const subject = single ? `‘${single.title}’` : `할 일 ${count}개`;
 
   const groupTargets = useMemo(
-    () => batchGroupTargets(selected, allOpenTasks),
-    [selected, allOpenTasks],
+    () => batchGroupTargets(selected, allOpenTasks, completedTasks),
+    [selected, allOpenTasks, completedTasks],
   );
   const parentDefaults = useMemo(
     () => sharedParentDefaults(groupTargets.roots),
@@ -624,7 +625,7 @@ export function BatchBar({
     createdParentId: string | null,
     baseToastMessage: string,
   ) => {
-    const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const open = copySources() ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const idMap = new Map<string, string>();
     const clonedTopIds: string[] = [];
@@ -1037,10 +1038,10 @@ export function BatchBar({
     const kindOf = kindReader(selectedSubtasks, 'open');
     if (!kindOf) return;
     if (!selectedSubtasks.length) return;
-    const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const open = copySources() ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     // If nested subtasks are both selected, promote only the top-most selected subtask so descendants follow it.
-    const toPromote = batchGroupTargets(selectedSubtasks, open).roots;
+    const toPromote = batchGroupTargets(selectedSubtasks, open, completed).roots;
     if (!toPromote.length) return;
 
     haptic.success();

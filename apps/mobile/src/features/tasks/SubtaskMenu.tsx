@@ -1,5 +1,5 @@
 import { copyTaskApps } from '@/features/appLink/taskApps';
-import { kindReader } from '@/features/tasks/useTaskKinds';
+import { copySources, kindReader } from '@/features/tasks/useTaskKinds';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Platform, StyleSheet, TextInput, View } from 'react-native';
@@ -36,7 +36,7 @@ export function usePromoteSubtask() {
     const kindOf = kindReader([task], 'open');
     if (!kindOf) return false;
     haptic.success();
-    const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const open = copySources() ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const completedParent = completed.find((item) => item.id === task.parent_task_id);
     const owner = (task.parent_task_id ? byId.get(task.parent_task_id) : undefined) ?? completedParent;
