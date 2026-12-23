@@ -7,7 +7,7 @@ import { stepCopy } from '@/features/habitSteps/copy';
 import { showHabitUndoToast } from './undo';
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
@@ -51,6 +51,7 @@ export { showHabitUndoToast } from './undo';
 const SIZE = 52;
 const STROKE = 4;
 const THIN = 1.5;
+const ADJUST_HIT_SLOP = { top: 8, bottom: 8, left: 2, right: 6 } as const;
 const DAY_CELL_HIT_SLOP = { top: 6, bottom: 6, left: 1, right: 1 } as const;
 
 function HabitAdjustSheetBody({
@@ -433,8 +434,8 @@ export function HabitAdjustSheet({
 }
 
 /** The check-in button: a ring that fills toward the goal and pops when it is reached. */
-const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, onPress, onLongPress, label }: {
-  priority: Priority; progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; onLongPress: () => void; label: string;
+const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, onPress, label }: {
+  priority: Priority; progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
   const tone = priorityTone(colors, priority);
@@ -447,9 +448,7 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
   return (
     <Pressable
       accessibilityRole="checkbox" aria-checked={done || (progress > 0 ? 'mixed' : false)}
-      accessibilityLabel={label} accessibilityHint="길게 눌러 기록 조절이나 건너뛰기를 선택할 수 있습니다" hitSlop={6}
-      delayLongPress={350}
-      onLongPress={onLongPress}
+      accessibilityLabel={label} hitSlop={6}
       onPress={() => {
         scale.set(withSequence(withTiming(0.86, { duration: 80 }), withSpring(1, { damping: 8, stiffness: 300 })));
         onPress();
@@ -475,6 +474,24 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
     </Pressable>
   );
 });
+
+/** Opens the day's amount, 쉬어가기 and 건너뛰기. In words, because a hold on the card picks it up to be moved. */
+function AdjustButton({ name, onPress, style }: { name: string; onPress: () => void; style?: ViewStyle }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${name} 기록 조절`}
+      hitSlop={ADJUST_HIT_SLOP}
+      onPress={(event) => {
+        event.stopPropagation();
+        onPress();
+      }}
+      style={({ pressed }) => [styles.adjust, { borderColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }, style]}>
+      <Txt variant="metaStrong" tone="muted" numberOfLines={1}>조절</Txt>
+    </Pressable>
+  );
+}
 
 const HabitWeekStrip = memo(function HabitWeekStrip({
   habit, byDate, day, weekdays, startOfWeek, selectable, pressBlocked, onPressCell, onAdjustDay, onSetLog,
@@ -604,6 +621,8 @@ export interface HabitCardProps {
    * conflicting with row drag-reorder).
    */
   part?: 'all' | 'header' | 'weekStrip';
+  /** A header with no 7-day strip below it (오늘 남은 습관): 조절 goes under the ring instead. */
+  noStrip?: boolean;
 }
 
 const HabitWeekStripCard = memo(function HabitWeekStripCard({
@@ -659,18 +678,27 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
           isLast && { borderBottomWidth: 0 },
           highlightBg,
         ]}>
-        <HabitWeekStrip
-          habit={habit}
-          byDate={byDate}
-          day={day}
-          weekdays={meta?.weekdays}
-          startOfWeek={startOfWeek}
-          selectable={selectable}
-          pressBlocked={pressBlocked}
-          onPressCell={openOrToggleSelect}
-          onAdjustDay={openAdjust}
-          onSetLog={actions.setLog}
-        />
+        <View style={styles.weekStripSlot}>
+          <HabitWeekStrip
+            habit={habit}
+            byDate={byDate}
+            day={day}
+            weekdays={meta?.weekdays}
+            startOfWeek={startOfWeek}
+            selectable={selectable}
+            pressBlocked={pressBlocked}
+            onPressCell={openOrToggleSelect}
+            onAdjustDay={openAdjust}
+            onSetLog={actions.setLog}
+          />
+        </View>
+        {selectable ? null : (
+          <AdjustButton name={habit.name} onPress={() => {
+            if (pressBlocked()) return;
+            haptic.tap();
+            openAdjust(activeDate);
+          }} />
+        )}
       </View>
     </Pressable>
     {adjustDay ? (
@@ -689,7 +717,7 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
 
 const HabitCardMain = memo(function HabitCardMain({
   habit, logs, missing, stats, meta, date, focused, isLast, sharedName, parentName, indented,
-  selectable, selected, onToggleSelect, part = 'all', planningRole,
+  selectable, selected, onToggleSelect, part = 'all', planningRole, noStrip,
 }: HabitCardProps) {
   const { colors } = useTheme();
   const onCard = useOnCard();
@@ -788,9 +816,9 @@ const HabitCardMain = memo(function HabitCardMain({
     }, next.reaches);
   }, [actions, activeDate, habit, isMultiDaily, pressBlocked]);
 
-  const openMenuLongPress = useCallback(() => {
+  const openMenu = useCallback(() => {
     if (pressBlocked()) return;
-    haptic.medium();
+    haptic.tap();
     setMenu(true);
   }, [pressBlocked]);
 
@@ -903,10 +931,12 @@ const HabitCardMain = memo(function HabitCardMain({
                   ]}>
                   <Icon name="play" size={12} color={done ? colors.textFaint : colors.accentText} />
                 </Pressable>
-                <CheckIn
-                  priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
-                  onLongPress={openMenuLongPress}
-                  label={taskA11yLabel(checkInLabel(habit, done, weeklyGoalMet), priority)} />
+                <View style={styles.ring}>
+                  <CheckIn
+                    priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+                    label={taskA11yLabel(checkInLabel(habit, done, weeklyGoalMet), priority)} />
+                  {noStrip && !missing ? <AdjustButton name={habit.name} onPress={openMenu} style={styles.adjustUnderRing} /> : null}
+                </View>
               </View>
             )}
           </View>
@@ -975,6 +1005,7 @@ const styles = StyleSheet.create({
     paddingBottom: space.xs,
   },
   weekStripFoot: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm,
     paddingTop: space.xs, paddingBottom: space.md, paddingHorizontal: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -995,7 +1026,15 @@ const styles = StyleSheet.create({
   indented: { paddingLeft: space.sm },
   emoji: { fontSize: 17, lineHeight: 22 },
   todayLabel: { fontWeight: '700' },
+  // The button sits under the ring; with large text it wraps to a line of its own.
+  adjust: {
+    minWidth: SIZE, minHeight: 30, marginLeft: 'auto', paddingHorizontal: space.sm,
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+  },
+  adjustUnderRing: { marginLeft: 0 },
   weekStrip: { flexDirection: 'row', gap: 4, maxWidth: 280 },
+  weekStripSlot: { flexGrow: 1, flexBasis: 196, maxWidth: 280 },
+  ring: { alignItems: 'center', gap: space.xs },
   dayCell: { flex: 1, alignItems: 'center', gap: 3 },
   dot: { width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   stepperBox: {

@@ -1050,7 +1050,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                     {remaining.map((habit, index) => (
                       <Fragment key={habit.id}>
                         {index ? <Divider inset={space.lg} /> : null}
-                        <HabitCard part="header" habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                        <HabitCard part="header" noStrip habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)}
                           parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} planningRole={planningRoleOf(habit.id)} />
