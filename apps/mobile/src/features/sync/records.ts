@@ -85,6 +85,10 @@ export function readRecords(key: string, raw: string | null): Record<string, Jso
   );
 }
 
+/** A stored diary day that is not a diary entry. Kept as it is, never sent, never taken for a deletion. */
+export const brokenDay = (key: string, value: Json | undefined) => key.startsWith(diaryKey + '/') && value != null
+  && !(obj(value) && typeof value.content === 'string');
+
 export function pack(key: string, records: Record<string, Json>): string | null {
   if (isDailyRecord(key)) {
     const dayPrefix = key + '/';
@@ -307,7 +311,8 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;
     const versions = new Set([...(Array.isArray(remote.otherTexts) ? remote.otherTexts : []),
       ...(Array.isArray(local.otherTexts) ? local.otherTexts : [])]);
-    if (local.content !== remote.content && (!obj(base) || (local.content !== base.content && remote.content !== base.content))) {
+    if (typeof remote.content !== 'string') merged.content = local.content;
+    else if (local.content !== remote.content && (!obj(base) || (local.content !== base.content && remote.content !== base.content))) {
       versions.add(remote.content);
     }
     versions.delete(merged.content);

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 import { dayKeys, dayTransaction } from '../../../../../packages/shared/dayChanges.ts';
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
@@ -107,19 +108,25 @@ function memoryDevices() {
     const device = new URL(context.parentURL!).searchParams.get('device');
     const source = `
       const data = new Map();
+      const refuse = (what, keys) => {
+        if (keys.some(k => k.includes('simulate-disk-fault'))) return;
+        const fault = data.get('simulate-disk-fault');
+        if (fault === 'all' || fault === what || (fault === 'copy' && keys.some(k => k.startsWith('account-sync/quarantine/')))) throw Error('disk refused');
+      };
       export default {
         getAllKeys: async () => [...data.keys()],
         multiGet: async keys => keys.map(k => [k, data.get(k) ?? null]),
         multiSet: async pairs => {
+          refuse('set', pairs.map(([k]) => k));
           const fault = data.get('simulate-step-write');
           const step = pairs.some(([k]) => k.startsWith('local/habit-steps-v1/'));
           if (step && fault === 'before') throw Error('disk full');
           pairs.forEach(([k,v]) => data.set(k,v));
           if (step && fault === 'after') throw Error('lost disk reply');
         },
-        multiRemove: async keys => keys.forEach(k => data.delete(k)),
+        multiRemove: async keys => { refuse('remove', keys); keys.forEach(k => data.delete(k)); },
         getItem: async k => data.get(k) ?? null,
-        setItem: async (k,v) => { data.set(k,v); },
+        setItem: async (k,v) => { refuse('set', [k]); data.set(k,v); },
         removeItem: async k => { data.delete(k); }
       };
     `;
@@ -1663,5 +1670,184 @@ test('invalid pending catalog stays quarantined across exchanges while independe
       });
     }
     assert.equal(await store.recordStorage.getItem(key), bad);
+  } finally { hooks.deregister(); }
+});
+
+test('broken diary day · it is never sent, overwritten or taken for a deletion, and the server\'s text comes back', async () => {
+  const hooks = memoryDevices();
+  try {
+    type Phone = typeof import('./storage.ts');
+    type Row = { record_key: string; revision: number; payload: Json };
+    const date = '2026-12-21', key = diaryKey + '/' + date, other = '2026-12-23';
+    const good = { date, content: '서버에 있는 글' }, typed = { date, content: '새로 친 글' }, added = { date: other, content: '오늘 글' };
+    const damaged = { content: 7 }, newer = { version: 9, blocks: ['다른 형식의 글'] };
+    let device = 0;
+    async function setup(server: Json, local: Json) {
+      const id = 'broken-day-' + ++device;
+      const rows = new Map<string, Row>([[key, { record_key: key, revision: 1, payload: server }]]);
+      const sent: { key: string; value: Json }[] = [];
+      let during: (() => void) | undefined;
+      const sync = async (phone: Phone, once = false) => {
+        for (let i = 0; i < 8; i++) {
+          if (!await phone.exchangeRecords('owner', async (known, changes) => {
+            for (const { key, revision, value } of changes) {
+              sent.push({ key, value });
+              if ((rows.get(key)?.revision ?? 0) === revision) rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+            }
+            const page = [...rows.values()].filter(row => known[row.record_key] !== row.revision);
+            during?.();
+            during = undefined;
+            return structuredClone(page);
+          }) || once) return;
+        }
+        assert.fail('record exchange did not settle');
+      };
+      const { recordDisk: disk } = await import(`./disk.ts?device=${id}&probe=1`) as typeof import('./disk.ts');
+      const start = async (n: number) => {
+        const phone: Phone = await loadStorage(`device=${id}&start=${n}`);
+        await phone.bindRecords('owner', 'owner');
+        return phone;
+      };
+      await sync(await start(0));
+      // The acknowledged row is as the server's, only this device's copy of the day broke.
+      const name = (await disk.getAllKeys()).find(k => k.endsWith(diaryKey))!;
+      await disk.setItem(name, JSON.stringify({ [date]: local }));
+      sent.length = 0;
+      const read = async (phone: Phone) => JSON.parse(await phone.recordStorage.getItem(diaryKey) ?? '{}') as Record<string, Json>;
+      // As the diary store does: it can't show the broken day, so it leaves it out.
+      const write = (phone: Phone, days: Record<string, Json>) => phone.recordStorage.setItem(diaryKey, JSON.stringify(days));
+      const copies = async () => disk.multiGet((await disk.getAllKeys()).filter(k => k.startsWith('account-sync/quarantine/owner/' + diaryKey)));
+      const kept = async () => (await copies()).map(([, raw]) => JSON.parse(raw!)[date] as Json);
+      const fault = (what: 'all' | 'remove' | 'copy' | null) => what
+        ? disk.setItem('simulate-disk-fault', what) : disk.removeItem('simulate-disk-fault');
+      return { rows, sent, sync, start, read, write, copies, kept, fault, inFlight: (fn: () => void) => { during = fn; } };
+    }
+
+    for (const local of [damaged, newer, '글']) {
+      const d = await setup(good, local);
+      const phone = await d.start(1);
+      await d.sync(phone);
+      assert.deepEqual(d.sent, []);
+      assert.deepEqual((await d.read(phone))[date], good);
+      assert.deepEqual((await d.copies()).map(([, raw]) => JSON.parse(raw!)), [{ [date]: local }]);
+    }
+    // She writes on another day first, with or without a restart before the sync.
+    for (const restart of [false, true]) {
+      for (const [server, local] of [[good, damaged], [newer, newer]] as const) {
+        const d = await setup(server, local);
+        let phone = await d.start(1);
+        await d.write(phone, { [other]: added });
+        await d.write(phone, { [other]: added });
+        assert.deepEqual((await d.read(phone))[date], local);
+        if (restart) phone = await d.start(2);
+        await d.sync(phone);
+        assert.deepEqual(d.sent, [{ key: diaryKey + '/' + other, value: added }]);
+        assert.deepEqual(d.rows.get(key), { record_key: key, revision: 1, payload: server });
+        assert.deepEqual(await d.read(phone), { [date]: server, [other]: added });
+        assert.equal((await d.copies()).length, server === local ? 0 : 1);
+      }
+    }
+    // She writes on the broken day itself: both texts stay, and what was broken keeps a copy.
+    for (const how of ['open', 'offline', 'restart', 'in flight', 'in flight, restart'] as const) {
+      const d = await setup(good, damaged);
+      let phone = await d.start(1);
+      const type = () => d.write(phone, { [date]: typed });
+      if (how === 'offline') await assert.rejects(phone.exchangeRecords('owner', async () => { throw new Error('offline'); }), /offline/);
+      if (how.startsWith('in flight')) d.inFlight(() => void type());
+      else await type();
+      if (how === 'in flight, restart') await d.sync(phone, true);
+      if (how.endsWith('restart')) phone = await d.start(2);
+      await d.sync(phone);
+      const both = { ...typed, otherTexts: [good.content] };
+      assert.deepEqual(d.rows.get(key)?.payload, both, how);
+      assert.deepEqual(await d.read(phone), { [date]: both }, how);
+      assert.deepEqual((await d.copies()).map(([, raw]) => JSON.parse(raw!)), [{ [date]: damaged }], how);
+      // From here it is an ordinary day again.
+      await d.write(phone, { [date]: { ...both, content: '더 쓴 글' } });
+      await d.sync(phone);
+      assert.deepEqual(d.rows.get(key)?.payload, { ...both, content: '더 쓴 글' }, how);
+    }
+    // Typed and cleared again before the sync: not a deletion of the text she never saw.
+    const cleared = await setup(good, damaged);
+    const phone = await cleared.start(1);
+    await cleared.write(phone, { [date]: typed });
+    await cleared.write(phone, {});
+    await cleared.sync(phone);
+    assert.deepEqual(cleared.sent, []);
+    assert.deepEqual(await cleared.read(phone), { [date]: good });
+    // Broken on the server too: her words are saved, and nothing of the other shape is dropped.
+    for (const [server, merged] of [[newer, { ...newer, ...typed }], [damaged, typed]] as const) {
+      const d = await setup(server, server);
+      const phone = await d.start(1);
+      await d.write(phone, { [date]: typed });
+      await d.sync(phone);
+      assert.deepEqual(d.rows.get(key)?.payload, merged);
+      assert.deepEqual((await d.read(phone))[date], merged);
+    }
+    // The disk refuses while she writes over the broken day. Nothing is sent as if she had seen the server's text.
+    for (const what of ['all', 'remove', 'copy'] as const) {
+      for (const how of ['restart', 'other account'] as const) {
+        const d = await setup(good, damaged);
+        let phone = await d.start(1);
+        await d.fault(what);
+        await assert.rejects(d.write(phone, { [date]: typed }), /disk refused/);
+        await d.fault(null);
+        await assert.rejects(phone.exchangeRecords('owner', async () => { throw new Error('offline'); }), /offline/);
+        if (how === 'other account') {
+          await phone.detachRecords('owner');
+          await phone.bindRecords('other', null);
+          await phone.detachRecords('other');
+          await phone.bindRecords('owner', null);
+        } else phone = await d.start(2);
+        await d.sync(phone);
+        assert.deepEqual(d.rows.get(key)?.payload, { ...typed, otherTexts: [good.content] }, what + ', ' + how);
+        assert.deepEqual(await d.kept(), [damaged], what + ', ' + how);
+      }
+    }
+    // The copy fails while the server's text replaces a broken day: it is still made before that text is saved.
+    const refused = await setup(good, newer);
+    const later = await refused.start(1);
+    await refused.fault('copy');
+    await assert.rejects(refused.sync(later), /disk refused/);
+    await refused.fault(null);
+    await refused.sync(later);
+    assert.deepEqual((await refused.read(later))[date], good);
+    assert.deepEqual(await refused.kept(), [newer]);
+    // The server's row is the broken one: a copy of both sides stays, whatever the merge or the diary's next save drops.
+    for (const server of [damaged, newer, '글', { content: ['글'] }]) {
+      for (const edited of [false, true]) {
+        const d = await setup(good, good);
+        const phone = await d.start(1);
+        if (edited) await d.write(phone, { [date]: typed });
+        d.rows.set(key, { record_key: key, revision: 2, payload: server });
+        await d.sync(phone);
+        const kept = await d.kept();
+        for (const side of [server, edited ? typed : good]) assert.ok(kept.some(copy => isDeepStrictEqual(copy, side)), JSON.stringify([server, edited]));
+        // A row she can't see arrived in this session: writing on another day leaves it alone.
+        if (!edited) {
+          await d.write(phone, { [other]: added });
+          await d.sync(phone);
+          assert.deepEqual(d.rows.get(key)?.payload, server);
+          assert.deepEqual((await d.read(phone))[date], server);
+        }
+      }
+    }
+    // A backup restored over a day that stays broken: the store hears of it, and the backup's part is kept.
+    const backup = await setup(newer, newer);
+    const restored = await backup.start(1);
+    const day = { ...newer, otherTexts: ['백업에 있던 글'] };
+    let told: string | null = null;
+    const stop = restored.onRecordChange(diaryKey, raw => { told = raw; });
+    await restored.restoreRecord('owner', diaryKey, await restored.recordStorage.getItem(diaryKey), JSON.stringify({ [other]: added, [date]: day }));
+    stop();
+    assert.deepEqual(JSON.parse(told!), { [date]: day, [other]: added });
+    await backup.write(restored, { [other]: added });
+    assert.deepEqual((await backup.read(restored))[date], day);
+    // A day she really deletes is still deleted.
+    const plain = await setup(good, good);
+    const last = await plain.start(1);
+    await plain.write(last, {});
+    await plain.sync(last);
+    assert.equal(plain.rows.get(key)?.payload, null);
   } finally { hooks.deregister(); }
 });
