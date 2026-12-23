@@ -1906,3 +1906,42 @@ test('a reply that never came · what was written, undone or deleted since stand
     assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(diaryKey))!), { [date]: { date, content: 'A B C' } });
   } finally { hooks.deregister(); }
 });
+
+test('a change that never arrived and was undone here does not undo the same change made later on another device', async () => {
+  const hooks = memoryDevices();
+  try {
+    const phone = await loadStorage('device=never-arrived');
+    await phone.bindRecords('owner', null);
+    const saturday = '2026-12-26', key = weeklyMemoKey + '/' + saturday;
+    const rows = new Map<string, { record_key: string; revision: number; payload: Json }>();
+    const sync = async (arrives = true) => {
+      for (let i = 0; i < 6; i++) if (!await phone.exchangeRecords('owner', async (known, changes) => {
+        if (!arrives) throw new Error('offline');
+        for (const c of changes) if ((rows.get(c.key)?.revision ?? 0) === c.revision) {
+          rows.set(c.key, { record_key: c.key, revision: c.revision + 1, payload: c.value });
+        }
+        return [...rows.values()].filter(row => known[row.record_key] !== row.revision);
+      })) return;
+      assert.fail('did not settle');
+    };
+    const write = (content: string) => phone.recordStorage.setItem(weeklyMemoKey, JSON.stringify({ [saturday]: { content } }));
+    const elsewhere = (content: string) => rows.set(key, { record_key: key, revision: rows.get(key)!.revision + 1, payload: { content } });
+    await write('A');
+    await sync();
+    await write('B');
+    await assert.rejects(sync(false), /offline/);
+    await write('A');
+    await sync();
+    elsewhere('B');
+    await sync();
+    assert.deepEqual(rows.get(key)!.payload, { content: 'B' });
+    // Two revisions on, the same value is another device's too.
+    await write('C');
+    await assert.rejects(sync(false), /offline/);
+    await write('B');
+    elsewhere('D');
+    elsewhere('C');
+    await sync();
+    assert.deepEqual(rows.get(key)!.payload, { content: 'C' });
+  } finally { hooks.deregister(); }
+});

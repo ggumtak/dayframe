@@ -62,8 +62,8 @@ interface Replica {
   unreadable: Set<string>;
   /** Schedule feedback submitted without a reply yet, by record key. Kept on disk across a restart. */
   sent: Map<string, SentFeedback>;
-  /** Record values sent without their row coming back yet. The server may hold one of them although no reply said so. */
-  unanswered: Map<string, Json[]>;
+  /** Changes sent since the last complete answer. The server may hold one of them although no reply said so. */
+  unanswered: Map<string, Change[]>;
   /** Unreadable domains whose acknowledged revisions were dropped, so the next complete pull restores them. */
   requested: Set<string>;
   /** Diary days on disk that no store can show. Every local write puts them back. */
@@ -1152,8 +1152,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   }
   const hasMoreLocalChanges = remainingDirty.length > 0;
 
-  for (const { key, value } of changes) if (key !== bucketRecord && !privateKey(key)) {
-    r.unanswered.set(key, [...(r.unanswered.get(key) ?? []).filter(v => !same(v, value)).slice(-7), value]);
+  for (const change of changes) if (change.key !== bucketRecord && !privateKey(change.key)) {
+    const { key, revision, value } = change;
+    r.unanswered.set(key, [...(r.unanswered.get(key) ?? []).filter(c => c.revision !== revision || !same(c.value, value)).slice(-7), change]);
   }
   let rows: Row[];
   try {
@@ -1168,6 +1169,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   // A short page without the asked row means the server never took that submission.
   const settledSent = new Set(rows.length < PAGE_LIMIT ? asked : []);
   if (!rows.length) {
+    r.unanswered.clear();
     restoreDirty();
     if (asked.length) await ordered(() => commitSettled(r, settledSent, []));
     const settled = await settleUnreadable(r);
@@ -1194,8 +1196,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     const current = broken ? null : nextRecords[key] ?? null;
     // Written over while this exchange was on its way: the row merges now, without the old base.
     const lost = r.rewritten.delete(key) || broken;
-    // What this device sent itself is common to both sides, even when the reply was lost and it was edited since.
-    const ours = r.unanswered.get(key)?.some(value => same(value,row.payload));
+    // What this device sent itself is common to both sides, even when the reply was lost and it was edited since. The
+    // same value at any other revision was written elsewhere.
+    const ours = r.unanswered.get(key)?.some(c => row.revision === c.revision + 1 && same(c.value,row.payload));
     // An unreadable domain has no trustworthy base. Merge as with an unknown device: absence takes the server's copy.
     const base = lost || r.unreadable.has(domain) ? null
       : ours ? row.payload : (r.base.get(key)?.payload ?? null);
@@ -1284,6 +1287,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     r.unanswered.delete(row.record_key);
     if (row.record_key.endsWith('-previous-v1')) publish(row.record_key, null);
   }
+  // After a complete answer, whatever did not come back never reached the server.
+  if (rows.length < PAGE_LIMIT) r.unanswered.clear();
   const settled = rows.length < PAGE_LIMIT && await settleUnreadable(r);
   if (bucketError) throw bucketError;
   return settled
