@@ -61,17 +61,21 @@ const cases = [
     tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기\n비누 사기' } }, tap('할 일 추가'), { wait: 1500 },
     open('/settings/account'), { wait: 800 },
     ...signOut({ waiting: 0, rejected: 2, unreadable: false })] },
-  // Leaving the screen while a write is still being sent keeps the account signed in.
-  { name: 'signout-left', steps: [
+  // Typed while the second sheet is open: asked again.
+  { name: 'signout-grown', path: '/settings/account', storage: { ...base.storage, [queueKey]: JSON.stringify(mine) },
+    steps: [...signOut({ waiting: 1, rejected: 0, unreadable: false }),
+      { measure: page => page.evaluate(([key, items]) => localStorage.setItem(key, items), [queueKey, JSON.stringify([...mine, { ...mine[0], id: 'd' }])]) },
+      { click: { text: unsentCopy.confirm } },
+      { measure: page => page.getByText(unsentCopy.title({ waiting: 2, rejected: 0, unreadable: false })).waitFor({ timeout: 5000 }) }] },
+  // Leaving the screen while a write is still being sent, or opening another on top of it, keeps the account signed in.
+  ...[['left', open('/')], ['covered', { press: '/' }]].map(([name, leave]) => ({ name: 'signout-' + name, steps: [
     { measure: page => page.route(url => url.pathname.endsWith('/tasks'), route => route.request().method() === 'POST' ? undefined : route.fallback()) },
-    tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기' } }, { ...tap('할 일 추가'), noSettle: true }, { wait: 500, noSettle: true },
-    { ...open('/settings/account'), noSettle: true }, { wait: 800, noSettle: true }, { ...tap('로그아웃'), noSettle: true },
-    { measure: page => page.getByRole('button', { name: '로그아웃', exact: true }).last().click(), noSettle: true },
-    { wait: 500, noSettle: true }, { ...open('/'), noSettle: true },
-    { measure: async page => {
-      await page.getByText(unsentCopy.stayed).waitFor({ timeout: 12000 });
-      assert.equal(await page.evaluate(() => localStorage.getItem('dayframe-account')), USER_ID);
-    }, noSettle: true }] },
+    ...[tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '치약 사기' } }, tap('할 일 추가'), { wait: 500 }, open('/settings/account'), { wait: 800 },
+      tap('로그아웃'), { measure: page => page.getByRole('button', { name: '로그아웃', exact: true }).last().click() }, { wait: 800 }, leave,
+      { measure: async page => {
+        await page.getByText(unsentCopy.stayed).waitFor({ timeout: 12000 });
+        assert.equal(await page.evaluate(() => localStorage.getItem('dayframe-account')), USER_ID);
+      } }].map(step => ({ ...step, noSettle: true }))] })),
   { name: 'signout-unreadable', path: '/settings/account', storage: { ...base.storage, [queueKey]: '[{"id":"cut' },
     steps: signOut({ waiting: 0, rejected: 0, unreadable: true }) },
   { name: 'unclaimed', storage: unclaimed, steps: [asked, { rejectText: '비밀' }, { snap: 'row' },

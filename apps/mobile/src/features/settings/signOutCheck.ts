@@ -2,6 +2,10 @@
 export type Left = { waiting: number; rejected: number; /** The widget adds could not be read, so none is not certain. */ unreadable: boolean };
 export const NOTHING_LEFT: Left = { waiting: 0, rejected: 0, unreadable: false };
 
+/** More is left than what was agreed to lose, such as a widget add typed while the question was open. */
+export const exceeds = (left: Left, agreed: Left) =>
+  left.waiting > agreed.waiting || left.rejected > agreed.rejected || (left.unreadable && !agreed.unreadable);
+
 export const unsentCopy = {
   title: ({ waiting, rejected }: Left) => (waiting + rejected
     ? `바뀐 내용 ${waiting + rejected}개를 보내지 못했어요` : '위젯에 적은 할 일을 확인하지 못했어요'),

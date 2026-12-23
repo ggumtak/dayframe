@@ -1,4 +1,5 @@
 import { onlineManager } from '@tanstack/react-query';
+import { useNavigation } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -10,7 +11,7 @@ import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
 import { syncPreferences } from '@/features/settings/accountPreferences';
 import { type Fields, safeFields } from '@/features/settings/preferenceFields';
-import { type Left, leftAtSignOut, NOTHING_LEFT, unsentCopy, withTimeout } from '@/features/settings/signOutCheck';
+import { exceeds, type Left, leftAtSignOut, NOTHING_LEFT, unsentCopy, withTimeout } from '@/features/settings/signOutCheck';
 import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { syncFetchJson } from '@/features/sync/http';
 import { exchangeRecords, reloadWidgetRecord } from '@/features/sync/storage';
@@ -49,6 +50,7 @@ export default function Account() {
   const stalledRef = useRef(stalled);
   const syncAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(false);
+  const navigation = useNavigation();
   useScreenContext('settings');
 
   useEffect(() => {
@@ -69,24 +71,26 @@ export default function Account() {
     : stalled ? '동기화 지연' : pending > 0 ? `보내는 중 ${pending}` : '최신';
 
   // Signing out drops queued writes for good, so send them first and ask again when some could not go.
-  const handleSignOut = async () => {
+  // `agreed` is what the second question already named: only something newer than that is asked about.
+  const handleSignOut = async (agreed?: Left) => {
     const owner = claimedAccountId();
     if (leaving) return;
     setLeaving(true);
     // Android can drop a modal that opens while another is still closing.
     const sheetClosed = new Promise<void>((resolve) => setTimeout(resolve, sheetDuration > 0 ? sheetDuration + 20 : 0));
     try {
-      const left = await leftAtSignOut(stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS, {
-        online: onlineManager.isOnline(), sendWrites: sendPendingWrites, sendAdds: retryPendingQuickAdds,
+      const left = await leftAtSignOut(agreed ? 0 : stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS, {
+        online: !agreed && onlineManager.isOnline(), sendWrites: sendPendingWrites, sendAdds: retryPendingQuickAdds,
         adds: async () => (owner ? unsentAdds(owner) : 0),
         rejected: () => queryClient.getQueryData<unknown[]>(keys.rejectedQuickAdds)?.length ?? 0,
       });
-      if (left) await sheetClosed;
+      const ask = left && !(agreed && !exceeds(left, agreed));
+      if (ask) await sheetClosed;
       // The owner went on to something else, or this is not the account that was asked about any more.
       const now = claimedAccountId();
-      if (!mountedRef.current || now !== owner) {
+      if (!mountedRef.current || !navigation.isFocused() || now !== owner) {
         if (now) showToast(unsentCopy.stayed);
-      } else if (left) setUnsent({ open: true, left });
+      } else if (ask) setUnsent({ open: true, left });
       else await signOut();
     } finally {
       setLeaving(false);
@@ -276,7 +280,7 @@ export default function Account() {
         confirmLabel="로그아웃" icon="log-out" onConfirm={() => void handleSignOut()} />
       <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ left }) => ({ open: false, left }))}
         title={unsentCopy.title(unsent.left)} message={unsentCopy.message(unsent.left)}
-        confirmLabel={unsentCopy.confirm} icon="log-out" onConfirm={() => void signOut()} />
+        confirmLabel={unsentCopy.confirm} icon="log-out" onConfirm={() => void handleSignOut(unsent.left)} />
     </SettingsPage>
   );
 }

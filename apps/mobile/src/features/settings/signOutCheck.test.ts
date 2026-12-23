@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { leftAtSignOut, unsentCopy } from './signOutCheck.ts';
+import { exceeds, leftAtSignOut, unsentCopy } from './signOutCheck.ts';
 
 const none = { online: true, sendWrites: async () => 0, sendAdds: async () => {}, adds: async () => 0, rejected: () => 0 };
 
@@ -21,6 +21,13 @@ test('a sign-out sends the widget adds within the wait and counts them only when
   assert.equal((await leftAtSignOut(20, stuck))?.waiting, 1);
   const offline = { ...none, online: false, sendAdds: async () => assert.fail(), adds: async () => 1 };
   assert.equal((await leftAtSignOut(1000, offline))?.waiting, 1);
+});
+
+test('what was typed while the question was open is asked about again, what was agreed to is not', () => {
+  const agreed = { waiting: 1, rejected: 1, unreadable: false };
+  assert.equal(exceeds(agreed, agreed), false);
+  assert.equal(exceeds({ ...agreed, waiting: 0 }, agreed), false);
+  for (const more of [{ waiting: 2 }, { rejected: 2 }, { unreadable: true }]) assert.equal(exceeds({ ...agreed, ...more }, agreed), true);
 });
 
 test('refused lines and a queue that cannot be read also ask first, each saying what helps', async () => {

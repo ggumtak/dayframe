@@ -68,8 +68,9 @@ test('text that cannot be parsed is kept aside before a new add is saved, until 
 });
 
 test('a sign-out counts the adds it would erase, and a queue it cannot read is not an empty one', async () => {
-  disk.raw = JSON.stringify([old('typed signed out'), owned('mine'), { ...owned('only a tag left'), created: true }, owned('theirs', 'B')]);
-  assert.equal(await store.unsentAdds('A'), 1);
+  disk.raw = JSON.stringify([old('typed signed out'), owned('mine'), { ...owned('sent'), created: true, remainingTags: [] },
+    { ...owned('its tag is not'), created: true, remainingTags: ['home'] }, owned('theirs', 'B')]);
+  assert.equal(await store.unsentAdds('A'), 2);
   failOnce();
   await assert.rejects(store.unsentAdds('A'), /SQLITE_BUSY/);
   disk.raw = '[{"id":"cut';
