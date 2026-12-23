@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  keepsGoing,
   activePomodoroSubject, advanceTimerPhase, defaultTimerFor, nextPomodoroSubject,
   phaseDurationSeconds, rotationTimerFor, timerPhaseLabel,
 } from './routineTimer.ts';
@@ -343,3 +344,12 @@ test('defaultTimerFor startRound and rotationTimerFor startSlot resume at the ex
   assert.equal(step3.action, 'complete_step');
 });
 
+
+test('the next timer starts by itself only while the routine is going', () => {
+  assert.equal(keepsGoing({ hasTimer: true, running: true, going: false }), true);
+  // Paused, reset or not started yet: the next one waits too, whatever happened before.
+  assert.equal(keepsGoing({ hasTimer: true, running: false, going: true }), false);
+  // A step without a length of its own passes on what the step before it did.
+  assert.equal(keepsGoing({ hasTimer: false, running: false, going: true }), true);
+  assert.equal(keepsGoing({ hasTimer: false, running: false, going: false }), false);
+});

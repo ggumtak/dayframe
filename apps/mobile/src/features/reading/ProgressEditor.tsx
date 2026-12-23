@@ -60,7 +60,8 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks, l
   const [way, setWay] = useState(opened.way);
   const [input, setInput] = useState(opened.text);
   const [totalInput, setTotalInput] = useState(opened.total);
-  const { saving, save, error, setError } = useReadingSave(owner, day, close);
+  const { saving, save, error, setError } = useReadingSave(owner, day, close,
+    text => show({ kind: 'finished', bookId: selected.id, text }));
   const { atDate, totalPages, lower, upper, next } = useMemo(() => bookProgress(selected, when), [selected, when]);
   const { title } = selected.edition.head.value;
   const finishedOn = selected.finishedOn.head.value;
