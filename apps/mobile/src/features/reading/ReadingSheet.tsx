@@ -10,12 +10,12 @@ import { GoalEditor, ReorderEditor } from './GoalEditor';
 import type { ReadingView } from './model';
 import { type Panel, ReadingState, s } from './parts';
 import { ProgressEditor } from './ProgressEditor';
-import { BookActions, ReadingHistory, ReadingReview } from './ReadingRecords';
+import { BookActions, FinishedBook, ReadingHistory, ReadingReview } from './ReadingRecords';
 import { useEbooks, useReading } from './useReading';
 
 const titles = {
   goal: c.goalName, order: c.reorder, history: c.history, review: c.review,
-  log: c.progress, add: c.addBook, edit: c.editBook, manage: c.manage,
+  log: c.progress, add: c.addBook, edit: c.editBook, manage: c.manage, finished: c.finished,
 };
 
 // Freeze the editor's input until close. An incoming sync updates the
@@ -43,6 +43,7 @@ export function ReadingSheet({ owner, initial, view, close, fromToday }: {
       {ready && (panel.kind === 'add' || panel.kind === 'edit') ? <BookEditor {...props} book={book} /> : null}
       {ready && panel.kind === 'manage' && book ? <BookActions {...props} book={book} /> : null}
       {ready && panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} link={link} /> : null}
+      {panel.kind === 'finished' && book ? <FinishedBook {...props} book={book} text={panel.text} /> : null}
       {panel.kind === 'history' ? <ReadingHistory {...props} /> : null}
       {panel.kind === 'review' && view.conflicts.length ? <ReadingReview {...props} /> : null}
       {/* Leaving drops what was typed: not beside the new-book form, and ProgressEditor hides it once a page is typed. */}
