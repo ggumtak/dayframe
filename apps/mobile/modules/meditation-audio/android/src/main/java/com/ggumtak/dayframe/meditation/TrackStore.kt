@@ -73,6 +73,14 @@ internal fun inspect(file: File): AudioInfo {
   } finally { ex.release() }
 }
 
+// The length read at import is an estimate for some variable-bitrate files. Loop where the sound really ends,
+// but refuse a file that decodes to almost nothing. Null means the stream is broken.
+internal fun loopEnd(frame: Long, start: Long, end: Long, rate: Int): Long? = when {
+  frame >= end -> end
+  frame - start < rate -> null
+  else -> frame
+}
+
 private fun interface SampleSink { fun emit(sample: Int) }
 
 // Decode on a producer only. Seek before the resume cursor, then trim by output PTS.
@@ -150,13 +158,14 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
       var pos = 0
       decode(file,info,0,{ closed || pos == overlap }) { head[pos++] = it.toShort() }
       var start = startMs*rate/1000
-      if (start >= info.frames) start = overlap + (start-overlap)%(info.frames-overlap)
+      var end = info.frames
+      if (start >= end) start = overlap + (start-overlap)%(end-overlap)
       var buf = free.take()
       var at = 0
       while (!closed) {
         var frame = start
-        decode(file,info,start,{ closed || frame >= info.frames }) { value ->
-          val j = (frame - (info.frames-overlap)).toInt()
+        decode(file,info,start,{ closed || frame >= end }) { value ->
+          val j = (frame - (end-overlap)).toInt()
           val mixed = if (j < 0) value else (value*(overlap-j)+head[j]*j)/overlap
           buf[at++] = (mixed * .42).toInt().toShort()
           if (at == buf.size) {
@@ -166,7 +175,10 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
           }
           frame++
         }
-        check(frame >= info.frames - rate/4 && frame > start)
+        if (closed) break
+        val real = loopEnd(frame,start,end,rate)
+        // A resume point can fall past the real end. Only the first pass may start anywhere but the beginning.
+        if (real != null) end = real else check(start > overlap)
         start = overlap.toLong()
       }
     } catch (_: Throwable) { failed = true }

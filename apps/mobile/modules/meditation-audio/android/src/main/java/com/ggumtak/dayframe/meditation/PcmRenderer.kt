@@ -20,13 +20,15 @@ internal fun now() = SystemClock.elapsedRealtimeNanos()/1000000L
 internal class PcmRenderer(
   private val ctx: Context, private val source: String, file: File?, private val saved: Long,
   @Volatile var total: Long, interval: Int, ending: Boolean, bed: Double, bell: Double,
-  private val event: (String) -> Unit
+  brief: Boolean, private val event: (String) -> Unit
 ) {
   private val manager = ctx.getSystemService(AudioManager::class.java)
   private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
   private val lost = AudioManager.OnAudioFocusChangeListener { focusChanged(it,::finish) }
-  private val request = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+  // Music the user was playing comes back after a short preview.
+  private val gain = if (brief) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN
+  private val request = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(gain)
     .setAudioAttributes(attrs).setWillPauseWhenDucked(false).setOnAudioFocusChangeListener(lost).build() else null
   private val noisy = object : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) { if (i.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) finish("route") }
@@ -80,6 +82,7 @@ internal class PcmRenderer(
   private val stamp = AudioTimestamp()
   private var previousUnderruns = 0
   private var late = 0
+  private var minute = saved+60000
   @Volatile private var settled = false
   @Volatile private var driftFrames = 0L
   private var correction = 0L
@@ -88,7 +91,7 @@ internal class PcmRenderer(
   @Suppress("DEPRECATION")
   fun start(requiredRoute: Int = 0, visible: () -> Boolean = { true }) {
     val focus = if (Build.VERSION.SDK_INT >= 26) manager.requestAudioFocus(request!!)
-      else manager.requestAudioFocus(lost,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)
+      else manager.requestAudioFocus(lost,AudioManager.STREAM_MUSIC,gain)
     check(focus == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
     ContextCompat.registerReceiver(ctx,noisy,IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),ContextCompat.RECEIVER_NOT_EXPORTED)
     if (imported != null) {
@@ -150,7 +153,8 @@ internal class PcmRenderer(
         else when (tail(saved+now()-anchor-total,cursor >= total*rate/1000,lag)) {
           Tick.NATURAL -> finish("natural")
           Tick.STALLED -> finish("stalled")
-          Tick.WAIT -> Unit
+          // Uses this running check, so nothing extra wakes the phone and it ends with the sound.
+          Tick.WAIT -> if (elapsed >= minute && elapsed < total) { minute = elapsed+60000; event("minute") }
         }
       } catch (_: Throwable) { finish("stalled") }
     },50,50,TimeUnit.MILLISECONDS)

@@ -62,5 +62,11 @@ internal fun pausedRoute(previous: Int, current: Int) = when {
 internal fun clockChanged(started: Long, initial: Long, wall: Long, elapsed: Long) =
   initial < 0 || elapsed < initial || abs((wall-started)-(elapsed-initial)) > 60000L
 
+// The journal is written once a minute. After the process died it holds the latest minutes that are known.
+internal fun recovered(paused: Long, kept: Long, total: Long) = maxOf(paused,kept).coerceIn(0,total)
+
+// Two clocks cut to whole milliseconds disagree by 1 ms, and network time can step back. Never end before the minutes do.
+internal fun finishedAt(started: Long, active: Long, wall: Long) = maxOf(wall,started+active)
+
 internal fun finishElapsed(segment: Long?, saved: Long, active: Long, now: Long) =
   if (segment == null) now else segment + (active-saved)

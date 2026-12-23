@@ -54,6 +54,38 @@ class PlaybackTest {
     assertEquals(661000L,stalledAt(600000,1000,99000,661000))
   }
 
+  @Test fun clockRoundingNeverEndsBeforeTheMinutesDo() {
+    val started = 1766448000000L
+    assertEquals(started+600000,finishedAt(started,600000,started+599999))
+    assertEquals(started+600000,finishedAt(started,600000,started+590000))
+    assertEquals(started+900000,finishedAt(started,600000,started+900000))
+    // Every phase of the two clocks, computed as Transport does for a session without a pause.
+    for (elapsedPhase in 0L..999L step 37) for (wallPhase in 0L..999L step 41) {
+      val anchorMs = 5000L
+      fun mono(us: Long) = (anchorMs*1000+elapsedPhase+us)/1000
+      fun wall(us: Long) = (started*1000+wallPhase+us)/1000
+      val start = wall(300)-(mono(300)-anchorMs)
+      val late = 600007250L
+      val finished = wall(late)-(mono(late)-finishElapsed(anchorMs,0,600000,mono(late)))
+      assertTrue(finishedAt(start,600000,finished) >= start+600000)
+    }
+  }
+
+  @Test fun minutesOnDiskSurviveTheProcess() {
+    assertEquals(3000000L,recovered(0,3000000,3600000))
+    assertEquals(1200000L,recovered(1200000,0,3600000))
+    assertEquals(1260000L,recovered(1200000,1260000,3600000))
+    assertEquals(3600000L,recovered(0,3600400,3600000))
+  }
+
+  @Test fun loopFollowsTheRealEndOfTheFile() {
+    val rate = 44100
+    assertEquals(4410000L,loopEnd(4410000,0,4410000,rate))
+    assertEquals(4380000L,loopEnd(4380000,6615,4410000,rate)) // 0.68 s short of the estimate.
+    assertNull(loopEnd(6615,6615,4410000,rate))
+    assertNull(loopEnd(4395000,4390000,4410000,rate))
+  }
+
   @Test(timeout = 1000) fun noProgressAbortsAndPartialWritesAdvance() {
     val p = Playback(0)
     assertThrows(IllegalStateException::class.java) { p.prime(5) {} }

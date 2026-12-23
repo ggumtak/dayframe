@@ -17,7 +17,8 @@ internal object Transport {
   private lateinit var ctx: Context
   private var journal: Journal? = null
   private val j get() = journal!!
-  private val live get() = journal?.data?.optJSONObject("live")
+  // A finished session whose write failed is over, although the file still lists it.
+  private val live get() = journal?.takeIf { it !in pendingWrites }?.data?.optJSONObject("live")
   private val boot get() = Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT,-1)
   private val manager get() = ctx.getSystemService(NotificationManager::class.java)
   private var engine: PcmRenderer? = null
@@ -30,7 +31,7 @@ internal object Transport {
   private var routeConfirmed = false
   private var promise: Promise? = null
   private var job: ImportJob? = null
-  private var pendingWrite: (() -> Unit)? = null
+  private val pendingWrites = linkedMapOf<Journal,() -> Unit>()
   private val commands = linkedMapOf<String,String>()
   private var lease: String? = null
   private var leaseUntil = 0L
@@ -54,10 +55,10 @@ internal object Transport {
   }
   private fun persistTerminal(record: JSONObject?, interrupted: Boolean) {
     val journal = j
-    pendingWrite = {
+    pendingWrites[journal] = {
       journal.edit {
         it.remove("live")
-        if (interrupted) it.put("interrupted",true)
+        if (interrupted) it.put("interrupted",true).put("rescued",record != null)
         if (record != null) {
           val queue = it.getJSONArray("queue")
           if ((0 until queue.length()).none { i -> queue.getJSONObject(i).getString("id") == record.getString("id") })
@@ -67,14 +68,20 @@ internal object Transport {
     }
     retry()
   }
+  // A full disk must not break reading, other timers or sign-out. The receipt stays in memory until it is written.
   private fun retry() {
-    pendingWrite?.let { it(); pendingWrite = null; changed() }
+    for ((key,write) in pendingWrites.entries.toList()) if (runCatching(write).isSuccess) { pendingWrites.remove(key); changed() }
   }
-  private fun finish(outcome: String) {
+  // Written beside the paused total, which the running clock is measured from.
+  private fun keep(output: PcmRenderer) {
+    runCatching { j.edit { it.getJSONObject("live").put("kept",output.active()) } }
+  }
+  private fun finish(outcome: String, died: Boolean = false) {
     val row = live ?: return
     val player = engine
     player?.silence()
-    val active = player?.active() ?: row.getLong("active")
+    val active = player?.active() ?: if (died) recovered(row.getLong("active"),row.optLong("kept"),row.getLong("total"))
+      else row.getLong("active")
     val elapsed = now()
     val end = finishElapsed(player?.anchor,row.getLong("active"),active,elapsed)
     val wall = System.currentTimeMillis() - (elapsed-end)
@@ -82,10 +89,10 @@ internal object Transport {
     val receipt = if (outcome in listOf("natural","save","complete") && active >= 60000)
       JSONObject().put("spec",row.getJSONObject("spec")).put("id",row.getString("id")).put("owner",j.owner)
         .put("outcome",outcome).put("step","terminal").put("active",active).put("total",row.getLong("total"))
-        .put("started",row.getLong("started")).put("finished",wall)
+        .put("started",row.getLong("started")).put("finished",finishedAt(row.getLong("started"),active,wall))
         .put("elapsed",end-initial).put("clockChanged",row.optBoolean("clockChanged") ||
           clockChanged(row.getLong("started"),initial,wall,end)) else null
-    try { persistTerminal(receipt,outcome == "interrupted") }
+    try { persistTerminal(receipt,died || outcome == "interrupted") }
     finally {
       engine = null
       player?.close()
@@ -101,10 +108,12 @@ internal object Transport {
     clearPreview()
     cancel()
     // Leaving the account always silences playback. A receipt that cannot be written now waits for retry().
-    runCatching { retry() }
-    if (live != null && pendingWrite == null) runCatching { finish(if (erase) "cancel" else "save") }
+    retry()
+    runCatching { finish(if (erase) "cancel" else "save") }
+    engine?.close()
+    engine = null
     if (erase) {
-      pendingWrite = null
+      pendingWrites.remove(j)
       if (j.dir.exists()) check(j.dir.deleteRecursively())
     }
     journal = null
@@ -116,9 +125,10 @@ internal object Transport {
     if (journal?.owner == owner) return
     if (journal != null) detach(false)
     retry()
-    journal = Journal(ctx,owner)
+    journal = pendingWrites.keys.firstOrNull { it.owner == owner } ?: Journal(ctx,owner)
     j.clean()
-    if (live?.getString("phase") != null && live?.getString("phase") != "paused") finish("interrupted")
+    // The process died while playing. Record the minutes that reached the disk, never the linked item.
+    if (live != null && live?.optString("phase") != "paused") finish("save",true)
     changed()
   }
   private fun expire() {
@@ -145,7 +155,8 @@ internal object Transport {
     val selected = j.data.optString("local")
     if (selected.isNotEmpty() && runCatching { j.source(selected) }.isFailure) tracks.remove(selected)
     return JSONObject().put("version",1).put("sequence",sequence).put("owner",j.owner).put("live",row)
-      .put("pending",j.data.getJSONArray("queue").length()).put("interrupted",j.data.optBoolean("interrupted"))
+      .put("pending",j.data.getJSONArray("queue").length() + if (j in pendingWrites) 1 else 0)
+      .put("interrupted",j.data.optBoolean("interrupted")).put("rescued",j.data.optBoolean("rescued"))
       .put("notifications",manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 26 ||
         manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE))
       .put("tracks",tracks).put("local",selected).toString()
@@ -188,8 +199,9 @@ internal object Transport {
     lateinit var result: PcmRenderer
     result = PcmRenderer(ctx,source,if (local) j.source(source) else null,row.getLong("active"),row.getLong("total"),
       if (previewing) 0 else settings.getInt("intervalBellMinutes"),!previewing && settings.getBoolean("endBell"),
-      row.getDouble("bed"),row.getDouble("bell")) { reason ->
-      submit {
+      row.getDouble("bed"),row.getDouble("bell"),previewing) { reason ->
+      if (reason == "minute") submit { if (engine == result) keep(result) }
+      else submit {
         if (preview == result) clearPreview()
         if (engine == result) {
           // A stalled output or decoder keeps the elapsed minutes, to resume or save.
@@ -237,25 +249,28 @@ internal object Transport {
     }
   }
   fun destroyed(s: MeditationAudioService) {
-    if (service === s) { if (engine != null && launch == null) pause("focus") else finish("interrupted") }
+    if (service !== s) return
+    if (launch != null) failLaunch(live?.optString("phase") == "paused")
+    else if (engine != null) pause("focus")
   }
   private fun pause(reason: String) {
     val output = checkNotNull(engine)
     output.silence()
     // Interrupted during the closing silence: the whole time was already played.
     if (output.active() >= output.total) { finish("natural"); return }
-    engine = null
     output.close()
     try {
       mutate {
         val elapsed = now()
+        it.remove("kept")
         if (clockChanged(it.getLong("started"),it.optLong("initial",-1),System.currentTimeMillis(),elapsed)) it.put("clockChanged",true)
         it.put("phase","paused").put("active",output.active()).put("expires",elapsed+3600000)
           .put("route",output.route).put("reason",reason).put("generation",it.getLong("generation")+1)
       }
+      engine = null
       release(true)
       show()
-    } catch (_: Throwable) { finish("interrupted") }
+    } catch (_: Throwable) { finish("save") }
   }
   private fun key(id: String, generation: Long) {
     val row = checkNotNull(live)
@@ -303,11 +318,14 @@ internal object Transport {
     try {
       ctx = context
       val owner = input.getString("owner")
-      if (op == "attach") { attach(owner); pointer(owner) }
+      if (op == "attach") { attach(owner); runCatching { pointer(owner) } }
       if (op == "detach") {
         if (journal == null && runCatching { String(pointer().readFully()) }.getOrNull() == owner) attach(owner)
         if (journal?.owner == owner) { pointer().delete(); detach(input.optBoolean("erase")) }
-        else if (input.optBoolean("erase")) Journal(ctx,owner).dir.deleteRecursively()
+        else if (input.optBoolean("erase")) {
+          pendingWrites.keys.removeAll { it.owner == owner }
+          Journal(ctx,owner).dir.deleteRecursively()
+        }
         p.resolve("{}")
         return@submit
       }
@@ -318,12 +336,12 @@ internal object Transport {
       val command = input.optString("command")
       if (command.isNotBlank()) commands[command]?.let { p.resolve(it); return@submit }
       val id = input.optString("id")
-      if (op in listOf("pause","resume","extend","levels","stop","interrupt")) key(id,input.getLong("generation"))
+      if (op in listOf("pause","resume","extend","levels","stop")) key(id,input.getLong("generation"))
       val data = j.data
       val queue = data.getJSONArray("queue")
       when (op) {
-        "snapshot" -> Unit
-        "clearNotice" -> j.edit { it.remove("interrupted") }
+        "attach","snapshot" -> Unit
+        "clearNotice" -> j.edit { it.remove("interrupted"); it.remove("rescued") }
         "reserve" -> {
           check(live == null && (lease == null || leaseUntil <= now()))
           lease = input.getString("token")
@@ -331,7 +349,7 @@ internal object Transport {
         }
         "release" -> if (input.getString("token") == lease) lease = null
         "start","preview" -> {
-          check(visible() && live == null && job == null)
+          check(visible() && live == null && job == null && j !in pendingWrites)
           val spec = input.getJSONObject("spec")
           val settings = spec.getJSONObject("settings")
           val minutes = settings.getInt("durationMinutes")
@@ -383,7 +401,6 @@ internal object Transport {
           engine?.timeline?.apply { bedLevel = a; bellLevel = b }
         }
         "stop" -> finish(input.getString("outcome").also { require(it in listOf("cancel","save","complete")) })
-        "interrupt" -> finish("interrupted")
         "pending" -> { p.resolve(queue.toString()); return@submit }
         "checkpoint","ack" -> j.edit { root ->
           val q = root.getJSONArray("queue")
