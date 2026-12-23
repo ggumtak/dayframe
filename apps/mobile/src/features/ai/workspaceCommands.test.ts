@@ -135,6 +135,9 @@ test('screen finder and AI use the actual tab order, visibility and registered s
   assert.match(guide[7].location, /숨긴/);
   assert.ok(guideMatches(guide, '앱 업 데 이 트').some(s => s.id === 'settings.appUpdate'));
   assert.ok(guideMatches(guide, '독서 목표').some(s => s.id === 'reading' && s.route === '/reading'));
+  assert.equal(guideMatches(guide, '습관 알림 시간')[0]?.id, 'settings.reminders');
+  assert.ok(guideMatches(guide, '일기 AI').some(s => s.id === 'thought'));
+  assert.deepEqual(guideMatches(guide, '일기 위젯없음'), []);
   assert.ok(!appGuide(tabs, false).some(s => s.id === 'settings.focusBlock'));
   const skin = guideMatches(guide, 'skincare').find(s => s.id === 'skin')!;
   assert.equal(skin.location, '습관 → 피부');

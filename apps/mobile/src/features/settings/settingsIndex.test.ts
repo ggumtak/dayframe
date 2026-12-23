@@ -87,3 +87,49 @@ test('a screen answers to its own settings in the command palette', () => {
   assert.ok(words.includes('뽀모도로 시간'));
   assert.ok(words.includes('DND'));
 });
+
+test('everyday words find the setting they mean, first', () => {
+  // [typed, the setting that has to come first]; '' = there is no such setting, and nothing may be offered.
+  const typed: [string, string][] = [
+    ['알림 시간', '기본 알림 시점'], ['알람', '할 일 알림'], ['습관 알림 시간', '습관 알림'], ['지금 동기화', '지금 동기화'],
+    ['어두운 화면', '화면 모드'], ['하루 시작 시간', '하루 시작 시각'], ['탭 순서 변경', '탭 순서'], ['백업 복원', '백업 가져오기'],
+    ['진동 끄기', '진동 피드백'], ['스와이프 삭제', '왼쪽 스와이프 버튼'], ['휴식 시간', '뽀모도로 시간'],
+    ['키 입력', 'Anthropic API 키'], ['저녁 알림', '오늘 요약 브리핑'], ['알림 끄기', '할 일 알림'], ['다크 모드', '화면 모드'],
+    ['하루 시작', '하루 시작 시각'], ['탭 순서', '탭 순서'], ['업데이트 확인', '업데이트 확인'], ['앱 차단', '앱 차단 · 루틴 허용 앱'],
+    ['복원', '백업 가져오기'], ['출근', '출근하는 요일'], ['아침 요약', '오늘 요약 브리핑'], ['소리', '끝날 때 소리'],
+    ['되돌리기', '외부 AI 연동 (MCP)'],
+    ['글씨 크기', ''], ['언어', ''], ['위젯', ''], ['비밀번호', ''], ['목록 순서', ''],
+  ];
+  for (const [query, label] of typed) assert.equal(searchSettings(query, { android: true })[0]?.label ?? '', label, query);
+});
+
+test('a word that fits nothing finds nothing, also next to one that does', () => {
+  for (const query of ['없는 설정', '글씨 끄기', '동기화 언어', '알림 비밀번호', '스와이프 위젯 삭제']) {
+    assert.deepEqual(searchSettings(query, { android: true }), [], query);
+  }
+});
+
+test('a word in the title of a page brings up the page, not every setting on it', () => {
+  const labels = searchSettings('소리', { android: true }).map((hit) => hit.label);
+  assert.ok(labels.includes('집중 타이머 · 소리 · 알림'));
+  assert.ok(!labels.includes('하루 집중 목표'));
+  assert.ok(labels.length <= 4, labels.join(' / '));
+});
+
+test('every setting is brought into view by a name its page really has', () => {
+  const read = (path: string) => readFileSync(join(appDir, '..', path), 'utf8');
+  const shared: Partial<Record<string, string[]>> = {
+    account: ['features/sync/SyncGroup.tsx'], data: ['features/sync/SyncGroup.tsx'], focus: ['features/focusGuard/QuietSetting.tsx'],
+    focusBlock: ['features/focusGuard/QuietSetting.tsx'], keyboard: ['features/keyboard/catalog.ts'],
+    planning: ['features/planning/copy.ts'],
+  };
+  // At the top of a page that is about nothing else.
+  const pageTop = new Set(['Claude · ChatGPT 연결', '업데이트 확인']);
+  for (const entry of SETTINGS_ENTRIES) {
+    if (pageTop.has(entry.label)) continue;
+    const { id, route } = SETTINGS_SCREENS.find((screen) => screen.id === entry.screen)!;
+    const source = readFileSync(routeFile(route)!, 'utf8') + (shared[id] ?? []).map(read).join('');
+    const name = entry.at ?? entry.label;
+    assert.ok([`'${name}'`, `="${name}"`].some((text) => source.includes(text)), `${entry.label}: no '${name}' on ${route}`);
+  }
+});

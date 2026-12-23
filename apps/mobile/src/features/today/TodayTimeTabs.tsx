@@ -118,7 +118,7 @@ export function TodayTimeTabs({
             <Icon name="plus" size={23} color={colors.onAccent} />
           </View>
         </Pressable>
-      ) : null}
+      ) : <View style={condensed && styles.compactAddTarget} />}
     </View>
   );
 }

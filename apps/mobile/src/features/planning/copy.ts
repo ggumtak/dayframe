@@ -35,6 +35,7 @@ export const planningError = '계획을 불러오거나 저장하지 못했어�
 export const planningTaskError = '할 일을 불러오지 못했어요. 그래도 계획은 마칠 수 있어요.';
 export const planningRetry = '다시 시도';
 export const planningOff = '설정에서 하루 계획을 켜 주세요.';
+export const planningGoSettings = '설정으로 가기';
 export const planningEnabled = '하루 계획';
 export const planningEnabledHint = '쉬는 날에도 할 일 화면 맨 위에서 하루 계획을 시작해요.';
 export const planningBoot = '재시작 후 자동 열기';

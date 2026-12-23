@@ -357,7 +357,7 @@ export function useTaskRowRenderers({
         task={task} hideStart={hideStart || !focusable.has(task.id)} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
-        badge={!nested && !selecting && badge?.id === task.id ? badge.label : undefined}
+        badge={!nested && badge?.id === task.id ? badge.label : undefined}
         projectName={projectId ? projectNames.get(projectId) : undefined}
         subtaskProgress={progress.get(task.id)}
         subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
