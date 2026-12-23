@@ -25,7 +25,8 @@ import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
 import { insights } from '@/features/insights/store';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused, viewStep } from '@/features/keyboard';
-import { NotesBody, openNewNote } from '@/features/notes/NotesBody';
+import { NotesBody } from '@/features/notes/NotesBody';
+import { openNewNote } from '@/features/notes/open';
 import * as noteCopy from '@/features/notes/copy';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -342,7 +343,7 @@ export default function DiaryTab() {
               mistakeFlushRef.current?.();
               rewriteActionsRef.current?.flush();
             }} />
-            {activeSection === 'note' ? <IconButton name="plus" label={noteCopy.write} onPress={openNewNote} /> : null}
+            {activeSection === 'note' ? <IconButton name="plus" label={noteCopy.write} onPress={() => openNewNote()} /> : null}
             {menuHasItems ? (
               <IconButton
                 name="more-horizontal"

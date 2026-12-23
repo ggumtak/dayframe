@@ -4,9 +4,9 @@ import { accessNotes, notesProtection, notesSnapshot, onRecordChange, retryNotes
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
 
-import { type NotePage, restoreNote } from '../../../../../packages/shared/notes';
+import { emptied, type NotePage, restoreNote } from '../../../../../packages/shared/notes';
 import * as c from './copy';
-import { notePage, notePrefix, saveNote } from './state';
+import { notePage, notePrefix, purgeExpired, saveNote } from './state';
 import type { NoteStore } from './writer';
 
 export const noteStore = (owner: string): NoteStore => ({ access: change => accessNotes(owner, change), uuid });
@@ -37,6 +37,17 @@ export async function changeNote(owner: string, id: string, change: (page: NoteP
     const page = notePage(book, id);
     return page ? saveNote(book, page, change(page, uuid(), Date.now())) : book;
   });
+}
+/** Once each time the list is opened. Nothing runs for people who never open it. */
+export function usePurge(owner: string, ready: boolean) {
+  useEffect(() => {
+    if (ready) void accessNotes(owner, book => purgeExpired(book, uuid, Date.now())).catch(() => { /* The next visit. */ });
+  }, [owner, ready]);
+}
+/** Only after the person confirmed it. Writing from another device that this one has not seen yet still brings the note back. */
+export function purgeById(owner: string, id: string) {
+  return changeNote(owner, id, (page, op, now) => page.removed.value === null ? page : emptied(page, op, now))
+    .catch(() => showToast(c.actionFailed, { tone: 'error' }));
 }
 export function restoreById(owner: string, id: string) {
   return changeNote(owner, id, restoreNote).catch(() => showToast(c.actionFailed, { tone: 'error' }));

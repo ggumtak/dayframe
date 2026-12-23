@@ -1,79 +1,82 @@
 import { router } from 'expo-router';
-import { memo, type RefObject, useCallback, useMemo } from 'react';
-import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { type RefObject, useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Divider, EmptyState, Icon, ListSkeleton, Txt } from '@/components/ui';
+import { Button, Divider, EmptyState, Icon, IconButton, ListSkeleton, Txt } from '@/components/ui';
 import { useAddShortcut } from '@/features/keyboard';
-import { uuid } from '@/lib/ids';
-import { radius, space, useTheme } from '@/theme';
+import { fontFamily, radius, space, useTheme } from '@/theme';
 
-import { noteLines, type NotePage, noteTime } from '../../../../../packages/shared/notes';
 import * as c from './copy';
-import { liveNotes } from './list';
-import { useNotes } from './useNotes';
+import { findNotes, liveNotes, type NoteHit, removedNotes, searchWords } from './list';
+import { NoteRow, noteRow } from './NoteRow';
+import { openNewNote, openNote } from './open';
+import { useNotes, usePurge } from './useNotes';
 import { unsavedNotes } from './writer';
 
-export const openNote = (id: string) => router.push({ pathname: '/note', params: { id } });
-/** The note is stored only once something is written in it. */
-export const openNewNote = () => router.push({ pathname: '/note', params: { id: uuid(), fresh: '1' } });
-
-const NoteRow = memo(function NoteRow({ page, onOpen }: { page: NotePage; onOpen: (id: string) => void }) {
-  const { colors } = useTheme();
-  const { heading, rest } = noteLines(page);
-  const name = heading || c.blank;
-  const meta = [c.date(noteTime(page)), page.book.value?.title].filter(Boolean).join(' · ');
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[name, meta, page.copies.length ? c.others(page.copies.length) : ''].filter(Boolean).join(', ')}
-      onPress={() => onOpen(page.id)} style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
-      <Txt variant="bodyStrong" tone={heading ? 'default' : 'muted'} numberOfLines={1}>{name}</Txt>
-      {rest ? <Txt variant="small" tone="muted" numberOfLines={2}>{rest}</Txt> : null}
-      <Txt variant="meta" tone="faint" numberOfLines={1} tabular>{meta}</Txt>
-      {page.copies.length ? (
-        <View style={styles.mark}>
-          <Icon name="copy" size={13} color={colors.accentText} />
-          <Txt variant="metaStrong" tone="accent">{c.others(page.copies.length)}</Txt>
-        </View>
-      ) : null}
-    </Pressable>
-  );
-});
+const write = () => openNewNote();
+const row = ({ item }: { item: NoteHit }) => <NoteRow page={item.page} found={item.found} onOpen={openNote} />;
 
 /** 기록 → 자유노트. The screen around it owns the header and its + button, so any layout can hold this list. */
 export function NotesBody({ owner, listRef, focused = true }: {
   owner: string; listRef?: RefObject<FlatList | null>; focused?: boolean;
 }) {
+  const { colors } = useTheme();
   const { book, failed, unreadable, retry } = useNotes(owner);
-  useAddShortcut(openNewNote, { enabled: focused });
+  usePurge(owner, !!book);
+  useAddShortcut(write, { enabled: focused });
+  const [query, setQuery] = useState('');
+  const typed = useDeferredValue(query);
+  const words = useMemo(() => searchWords(typed), [typed]);
   const pages = useMemo(() => book && liveNotes(book), [book]);
-  const open = useCallback((id: string) => { openNote(id); }, []);
+  const hits = useMemo(() => pages && findNotes(pages, words), [pages, words]);
+  const removed = useMemo(() => book ? removedNotes(book).length : 0, [book]);
+  const openTrash = useCallback(() => router.push('/deleted-notes'), []);
   if (!pages) {
     return failed ? <EmptyState title={c.loadError} action={<Button kind="secondary" label={c.retry} onPress={retry} />} /> : <ListSkeleton />;
   }
   // Writing whose screen is gone but that the disk has not taken yet. It is tried again by itself.
   const waiting = unsavedNotes(owner);
   return (
-    <FlatList ref={listRef} data={pages} keyExtractor={page => page.id} keyboardShouldPersistTaps="handled"
+    <FlatList ref={listRef} data={hits} keyExtractor={hit => hit.page.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={styles.content}
-      renderItem={({ item }) => <NoteRow page={item} onOpen={open} />} ItemSeparatorComponent={Divider}
-      ListHeaderComponent={waiting.length || unreadable?.size ? (
-        <View style={styles.notices}>
+      renderItem={row} ItemSeparatorComponent={Divider}
+      ListHeaderComponent={(
+        <View style={styles.head}>
           {waiting.map(writer => (
-            <Pressable key={writer.id} accessibilityRole="button" onPress={() => router.push({ pathname: '/note', params: { id: writer.id, fresh: '1' } })} style={styles.row}>
+            <Pressable key={writer.id} accessibilityRole="button" onPress={() => router.push({ pathname: '/note', params: { id: writer.id, fresh: '1' } })} style={noteRow}>
               <Txt variant="bodyStrong" numberOfLines={1}>{writer.draft.title.trim() || writer.draft.text.trim().slice(0, 80)}</Txt>
               <Txt variant="small" tone="danger">{c.unsaved}</Txt>
             </Pressable>
           ))}
           {unreadable?.size ? <Txt variant="small" tone="muted" style={styles.notice}>{c.unreadable(unreadable.size)}</Txt> : null}
+          {pages.length || query ? (
+            <View style={[styles.search, { backgroundColor: colors.surfaceMuted }]}>
+              <Icon name="search" size={16} color={colors.textMuted} />
+              <TextInput value={query} onChangeText={setQuery} placeholder={c.search} placeholderTextColor={colors.textMuted}
+                accessibilityLabel={c.search} autoCorrect={false} returnKeyType="search" selectionColor={colors.accent}
+                style={[styles.input, { color: colors.text }]} />
+              {query ? <IconButton name="x" label={c.clearSearch} size={16} color={colors.textMuted} onPress={() => setQuery('')} /> : null}
+            </View>
+          ) : null}
+          {removed && !query ? (
+            <Pressable accessibilityRole="button" onPress={openTrash} style={({ pressed }) => [styles.trash, pressed && { opacity: 0.6 }]}>
+              <Icon name="trash-2" size={15} color={colors.textMuted} />
+              <Txt variant="small" tone="muted">{c.trashCount(removed)}</Txt>
+              <Icon name="chevron-right" size={15} color={colors.textFaint} />
+            </Pressable>
+          ) : null}
         </View>
-      ) : undefined}
-      ListEmptyComponent={<EmptyState title={c.empty} action={<Button label={c.write} icon="plus" onPress={openNewNote} />} />} />
+      )}
+      ListEmptyComponent={words.length ? <EmptyState title={c.noMatch} message={removed ? c.noMatchHint : undefined} />
+        : <EmptyState title={c.empty} action={<Button label={c.write} icon="plus" onPress={write} />} />} />
   );
 }
 
 const styles = StyleSheet.create({
   content: { paddingHorizontal: space.sm, paddingBottom: space.xxl },
-  row: { minHeight: 56, paddingHorizontal: space.sm, paddingVertical: space.md, gap: space.xs, borderRadius: radius.sm },
-  mark: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
-  notices: { gap: space.xs },
+  head: { gap: space.xs },
   notice: { paddingHorizontal: space.sm, paddingVertical: space.sm },
+  search: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, borderRadius: radius.md, paddingLeft: space.md, marginHorizontal: space.sm },
+  input: { flex: 1, minWidth: 0, fontFamily, fontSize: 15, paddingVertical: 8 },
+  trash: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: space.sm, minHeight: 44, paddingHorizontal: space.md },
 });
