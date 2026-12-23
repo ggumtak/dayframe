@@ -4,7 +4,7 @@
 // (hub → key screen → 저장 → back) and then moves on by tapping, never by reloading. Requests to
 // api.anthropic.com are answered by mock-anthropic.mjs; nothing reaches Anthropic.
 
-import { ids, USER_ID } from './fixtures.mjs';
+import { ids, MORNING, USER_ID } from './fixtures.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
 const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
@@ -118,7 +118,7 @@ export default [
     { click: { label: '치과 예약 전화하기 고치기' } }, { wait: 500 },
   ] },
   { name: 'ai-plan-input', path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }] },
-  { name: 'ai-plan-preview', path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
+  { name: 'ai-plan-preview', now: MORNING, path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
   { name: 'ai-breakdown-pick', path: '/assistant', steps: [...saveKey(), { click: { label: '큰 일 쪼개기' } }] },
   { name: 'ai-breakdown-preview', path: '/assistant', steps: [
     ...saveKey(), { click: { label: '큰 일 쪼개기' } }, { click: { label: '분기 보고서 초안 제출 쪼개기' } }, { wait: 600 },

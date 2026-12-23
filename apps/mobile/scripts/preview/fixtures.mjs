@@ -39,6 +39,12 @@ function rng(seed) {
   };
 }
 
+/**
+ * Ten o'clock this morning, for a shot's `now`: a scene that starts a session, or needs one begun minutes ago, then never
+ * meets midnight or a late evening because of when the preview runs.
+ */
+export const MORNING = Date.parse(`${Temporal.Now.plainDateISO(TIME_ZONE)}T10:00:00+09:00`);
+
 /** Builds a fresh store. Called once per shot, so a shot's taps never leak into the next one. */
 export function createFixtures(now = Temporal.Now.instant()) {
   const zdt = now.toZonedDateTimeISO(TIME_ZONE);
