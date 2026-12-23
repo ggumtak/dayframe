@@ -62,6 +62,15 @@ export default [
     await page.getByText('아직 안 넣은 소망', { exact: true }).waitFor();
     if (await box.inputValue() !== '') throw Error('Box not cleared');
   } }] },
+  // What is in the box is on the phone a second after the last key, not only once the app is left.
+  ...[['insight', '깨달음 입력'], ['mistake', '실수 입력']].map(([section, label]) => ({
+    name: 'records-draft-' + section, path: '/diary?section=' + section, steps: [{ measure: async page => {
+      const stored = () => page.evaluate(() => localStorage.getItem('dayframe-box-drafts-v1') ?? '');
+      await page.getByLabel(label).fill('아직 안 남긴 글');
+      await page.waitForTimeout(1500);
+      if (!(await stored()).includes('아직 안 남긴 글')) throw Error('Only in memory');
+    } }],
+  })),
   { name: 'records-redirect', ...bucket, path: '/bucket-list' },
   { name: 'records-remembered', ...bucket, path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'bucket' } },
   { name: 'records-inbox', path: '/inbox' },

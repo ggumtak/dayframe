@@ -107,7 +107,7 @@ export function InsightView({
   const composerInput = useRef<TextInputInstance>(null);
   const [canSave, setCanSave] = useState(false);
   const composer = useWritingInput('');
-  const keepDraft = useBoxDraft(() => ({ insight: '', resolve: '', [kind]: draftRef.current }), (drafts) => {
+  const { keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ insight: '', resolve: '', [kind]: draftRef.current }), (drafts) => {
     const text = drafts.insight ?? drafts.resolve;
     if (!text || draftRef.current) return;
     draftRef.current = text;
@@ -303,6 +303,7 @@ export function InsightView({
             {...composer.inputProps}
             onChangeText={(next) => {
               draftRef.current = next;
+              typedDraft();
               composer.typedText(next);
               setCanSave(Boolean(next.trim()));
             }}
