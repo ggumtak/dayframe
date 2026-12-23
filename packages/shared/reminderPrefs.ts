@@ -26,3 +26,19 @@ export function normalizeReminders(value: unknown): ReminderSettings {
     briefingHour: hour(v.briefingHour, defaultReminderSettings.briefingHour ?? null),
   };
 }
+
+/** Minutes before a task's time, or off. Absent means the default from settings. Any whole number of minutes is allowed. */
+export type TaskReminder = number | 'off';
+
+export const DAY_MINUTES = 1440;
+/** The longest lead the custom picker offers: 30 days. */
+export const MAX_LEAD_MINUTES = 30 * DAY_MINUTES;
+
+/** Reads a stored value back. Older versions stored 0, 5, 10, 30 or 60; anything unreadable counts as "not set". */
+export function cleanReminder(value: unknown): TaskReminder | undefined {
+  if (value === 'off') return 'off';
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return clampLead(value);
+}
+
+export const clampLead = (minutes: number) => Math.min(MAX_LEAD_MINUTES, Math.max(0, Math.round(minutes)));
