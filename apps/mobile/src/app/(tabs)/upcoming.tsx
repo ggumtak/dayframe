@@ -14,7 +14,7 @@ import {
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
-  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
+  type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { FAB_CLEARANCE, QuickAddHeaderButton, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
@@ -342,6 +342,8 @@ export function UpcomingScreen({ view, setStoredView }: {
       haptic.tap();
     }
   }, [selected, week]);
+
+  useAddShortcut(selecting ? undefined : () => quickAdd.open(), { typing: 'any' });
 
   const weekCursor = useListCursor(weekVisibleTasks, taskIdOf, {
     enabled: isFocused && view === 'week' && !anySheetOpen,

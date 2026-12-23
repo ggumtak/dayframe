@@ -5,7 +5,7 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useWritingInput } from '@/features/diary/useWritingInput';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { haptic } from '@/lib/haptics';
@@ -267,6 +267,7 @@ export function InsightView({
     setCanSave(false);
     showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
   };
+  useAddShortcut(canSave ? save : undefined, { typing: composerInput });
   useSubmitShortcut(save, { canSubmit: canSave, field: composerInput });
 
   return (

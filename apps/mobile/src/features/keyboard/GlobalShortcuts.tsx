@@ -79,7 +79,7 @@ export function GlobalShortcuts() {
         if (!event.repeat) toggleHelp();
         return true;
       }
-      if (matchesCombo(event, 'ctrl+shift+a') || matchesCombo(event, 'ctrl+n')) {
+      if (matchesCombo(event, 'ctrl+shift+a')) {
         if (!event.repeat) quickAdd.open();
         return true;
       }
@@ -146,17 +146,7 @@ export function GlobalShortcuts() {
         if (!event.repeat) quickAdd.open();
         return true;
       }
-      if (inSkin && (matchesCombo(event, 'n') || matchesCombo(event, 'shift+n'))) return false;
-      if (matchesCombo(event, 'n')) {
-        if (!event.repeat) {
-          if (segments[0] === '(tabs)' && segments[1] === 'habits') {
-            router.push('/habit/new');
-          } else {
-            quickAdd.open();
-          }
-        }
-        return true;
-      }
+      if (inSkin && matchesCombo(event, 'shift+n')) return false;
       if (matchesCombo(event, 'shift+n')) {
         if (!event.repeat) router.push('/habit/new');
         return true;

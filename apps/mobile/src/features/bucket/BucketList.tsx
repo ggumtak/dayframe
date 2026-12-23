@@ -12,6 +12,7 @@ import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import { Button, Header, Icon, IconButton, Loading, Screen, Txt } from '@/components/ui';
 import { useKeyHandler } from '@/features/keyboard/manager';
+import { useAddShortcut } from '@/features/keyboard/useAddShortcut';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
 import { uuid } from '@/lib/ids';
@@ -132,6 +133,8 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
       saving.current = false;
     }
   }
+
+  useAddShortcut(rows && !editing && draft.trim() ? save : undefined, { typing: 'any' });
 
   const completed = rows?.filter(row => row.done).length ?? 0;
   return (

@@ -83,3 +83,12 @@ test('sectionsForContext falls back to global and quick-add for contexts without
     assert.equal(ids.length, SHORTCUT_SECTIONS.length);
   }
 });
+
+test('help lists Tab as the tab switch only, and Ctrl+N apart from quick add', () => {
+  const listed = (key: string) => SHORTCUT_SECTIONS.flatMap(section => section.items
+    .filter(item => item.keys.includes(key)).map(item => section.id + ': ' + item.label));
+  assert.deepEqual(listed('Shift+Tab'), ['global: 다음·이전 탭']);
+  assert.deepEqual(listed('Tab').filter(item => !item.startsWith('quick-add')), ['global: 다음·이전 탭']);
+  assert.deepEqual(listed('Ctrl+N'), ['global: 추가 버튼 누르기', 'habits: 새 습관 만들기']);
+  assert.deepEqual(listed('Q'), ['global: 빠른 할 일 추가']);
+});

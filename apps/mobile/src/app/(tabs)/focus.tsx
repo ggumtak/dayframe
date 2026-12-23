@@ -30,8 +30,8 @@ import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
-import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
-import { QuickAddHeaderButton } from '@/features/quick-add/QuickAdd';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { QuickAddHeaderButton, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { getHabitProgressToday, habitPlannedTotalSets } from '@/features/routineRun/pomodoroProgress';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import type { TimeFormat } from '@/features/settings/prefs';
@@ -715,6 +715,8 @@ export default function Focus() {
       ? `최근 7일 ${formatMinutes(weekly.totalSeconds)}`
       : undefined;
 
+  const { open: openQuickAdd } = useQuickAdd();
+  useAddShortcut(() => openQuickAdd(), { typing: 'any' });
   useKeyHandler(
     (event) => {
       if (event.editing || event.modal) return false;

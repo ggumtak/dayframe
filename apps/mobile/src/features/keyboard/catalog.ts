@@ -8,7 +8,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '어디서나',
     context: 'global',
     items: [
-      { keys: ['N', 'Q'], label: '빠른 할 일 추가' },
+      { keys: ['Q', 'Ctrl+Shift+A'], label: '빠른 할 일 추가' },
+      { keys: ['Ctrl+N', 'N'], label: '추가 버튼 누르기', detail: '지금 보는 화면의 + 버튼' },
       { keys: ['Ctrl+K'], label: '커맨드 팔레트' },
       { keys: ['/', 'Ctrl+F'], label: '검색' },
       { keys: ['1~7'], label: '탭 전환', detail: '입력 중엔 Alt+1~7' },
@@ -109,7 +110,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['Enter'], label: '상세 보기' },
       { keys: ['M'], label: '건너뛰기·쉬어가기' },
       { keys: ['Shift+1~4'], label: '우선순위' },
-      { keys: ['N'], label: '새 습관 만들기' },
+      { keys: ['Ctrl+N', 'N'], label: '새 습관 만들기' },
       { keys: ['O'], label: '기록 한눈에 보기' },
       { keys: ['G'], label: '습관 갤러리' },
     ],

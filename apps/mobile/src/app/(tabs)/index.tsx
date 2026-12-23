@@ -32,7 +32,7 @@ import { habitDayStatus, habitsCheckableOn, showsToday } from '@/features/habits
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
-  useScreenContext, useScreenFocused, useTaskShortcuts,
+  useAddShortcut, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { TodayResolution } from '@/features/insights/TodayResolution';
@@ -805,9 +805,14 @@ export default function Today() {
             ? '오늘 할 일 없음'
             : '할 일 없음';
 
+  // The visible view's add button, also pressed by Ctrl+N.
+  const addTask = mainView === 'list' ? selecting ? undefined : () => quickAdd.open(slotDefaults)
+    : mainView === 'matrix' && quickAdd.fabHidden ? undefined : () => quickAdd.open();
+  useAddShortcut(addTask, { typing: 'any' });
+
   const timeline = (
     <Timeline
-      onQuickAdd={mainView === 'timeline' ? () => quickAdd.open() : undefined} onQuickMenu={quickAdd.openQuickMenu}
+      onQuickAdd={mainView === 'timeline' ? addTask : undefined} onQuickMenu={quickAdd.openQuickMenu}
       tasks={due} sessions={sessions ?? []} timeZone={timeZone} day={day} overdueCount={0}
       completedToday={done} repeatPreviews={repeatPreviews}
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
@@ -941,7 +946,7 @@ export default function Today() {
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
           {mainView === 'list' ? (
             <TodayTimeTabs condensed={condensed} value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
-              onAdd={selecting ? undefined : () => quickAdd.open(slotDefaults)} onQuickMenu={quickAdd.openQuickMenu} />
+              onAdd={addTask} onQuickMenu={quickAdd.openQuickMenu} />
           ) : null}
           {!selecting && mainView === 'list' ? (
             <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
