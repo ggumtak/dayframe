@@ -10,7 +10,7 @@ import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskComplet
 import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
-import { feedbackLimit } from "../../../packages/shared/scheduleFeedback.ts";
+import { MAX_DIARY_CHARS } from "../../../packages/shared/diary.ts";
 import { cleanHabit, cleanTasks } from "./cleanup.ts";
 import { copyTask } from "./copyTask.ts";
 import { editHabit, editRunSetup, habitHelp, habitProperties, habitReader, hasHabitDetails, isRunArea, planHabit, readRunSetup, runAreas, runProperties } from "./habitDetails.ts";
@@ -21,6 +21,7 @@ import { settingsRecord } from "./settings.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule, nextOccurrence, occurrenceFloor } from "./schedule.ts";
 import { addTemplate, deletableAreas, deleteItem, editFilter, editListLook, itemHelp, itemProperties, listLook, moveItem, readItems } from "./items.ts";
+import { deleteWriting, editWriting, isWritingArea, isWritingDelete, writingActions, writingAreas, writingDeleteHelp, writingDeletes, writingHelp, writingProperties } from "./writing.ts";
 import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
@@ -454,6 +455,13 @@ async function personal(api: Context, args: Json, edit: boolean) {
   const zone = await api.timezone();
   const access = rest(api);
   return api.records(async db => personalEdit(db, record, zone, await dayStart(db), args, edit, access));
+}
+
+/** The owner's private writing, only with the personal permission. */
+function writing(api: Context, args: Json, run: typeof editWriting) {
+  requirePersonal(api);
+  return run({ records: api.records, timezone: api.timezone, dayStart, habits: rest(api).habits,
+    task: id => api.call<Task>("GET", "tasks/" + identifier(id, "task_id")) }, record, args);
 }
 
 async function appSettings(api: Context, args: Json, edit: boolean) {
@@ -1110,9 +1118,11 @@ export const tools: Tool[] = [
       + "Without confirm_delete and confirm_token it only returns a preview (title, subtasks, completed state, confirm_token) and deletes nothing. "
       + "After the owner explicitly confirms that preview, call again with expected = the exact title, its confirm_token and confirm_delete true. "
       + "If the task changed since the preview, a fresh preview comes back and nothing is deleted. "
-      + "For a section, tag, saved filter or checklist template supply area and id from list_projects instead of task_id, with the same two steps (expected = the exact name). Their tasks stay. The same goes for a rotation (교차 뽀모도로) or break idea, with the ID from list_habits view run_setup.",
-    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas] }, id: line, ...confirmProperties }),
+      + "For a section, tag, saved filter or checklist template supply area and id from list_projects instead of task_id, with the same two steps (expected = the exact name). Their tasks stay. The same goes for a rotation (교차 뽀모도로) or break idea, with the ID from list_habits view run_setup. "
+      + writingDeleteHelp.trimEnd(),
+    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas, ...writingDeletes] }, id: line, date: line, ...confirmProperties }),
     async run(api, args) {
+      if (isWritingDelete(args.area)) return writing(api, args, deleteWriting);
       if ("area" in args) return deleteItem(api, record, args);
       const id = identifier(args.task_id, "task_id");
       const step = deleteStep(args);
@@ -1326,14 +1336,14 @@ export const tools: Tool[] = [
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
       + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly. "
       + "settings (앱 설정, 탭, 보기, 정렬): only on explicit request, supply expected (version from get_personal_record settings) and settings {name: value} with only what changes. Tabs left out of tab_order follow in their old order. "
-      + itemHelp + habitHelp + dayTypeHelp.trimEnd(),
-    inputSchema: object({ ...readingEditProperties, ...itemProperties, ...habitProperties, ...runProperties, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "filters", "templates", "habits", "reading", "habit_steps", "day_types", ...runAreas, ...planningAreas, ...personalEditAreas, "settings"] },
-      ...dayTypeFields, icon: { type: "string", enum: [...new Set([...dayTypeFields.icon.enum, ...LIST_ICONS])] }, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
+      + writingHelp + itemHelp + habitHelp + dayTypeHelp.trimEnd(),
+    inputSchema: object({ ...readingEditProperties, ...itemProperties, ...habitProperties, ...runProperties, ...writingProperties, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "filters", "templates", "habits", "reading", "habit_steps", "day_types", ...runAreas, ...writingAreas, ...planningAreas, ...personalEditAreas, "settings"] },
+      ...dayTypeFields, icon: { type: "string", enum: [...new Set([...dayTypeFields.icon.enum, ...LIST_ICONS])] }, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions, ...writingActions])] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
-      content: { type: "string", maxLength: feedbackLimit,
-        description: "Schedule feedback in Unicode code points. No NUL or unpaired surrogates." },
+      content: { type: "string", maxLength: MAX_DIARY_CHARS,
+        description: "The full text, for schedule_feedback up to 2000 Unicode code points. No NUL or unpaired surrogates." },
       role: { type: "string", enum: ["morning", "evening"] },
       morning_habit_id: { type: ["string", "null"] }, evening_habit_id: { type: ["string", "null"] },
       day_kind: { type: ["string", "null"] }, mit_ids: { type: "array", items: { type: "string" }, maxItems: 3 },
@@ -1363,6 +1373,7 @@ export const tools: Tool[] = [
       if (isPlanningArea(area)) return planning(api, args, true);
       if (isPersonalEditArea(area)) return personal(api, args, true);
       if (area === "settings") return appSettings(api, args, true);
+      if (isWritingArea(area)) return writing(api, args, editWriting);
       if (area === "reading") {
         requirePersonal(api);
         return readingToday(api, args, editReading);
@@ -1463,7 +1474,8 @@ export async function handleMcp(request: Request, config: SupabaseConfig, token:
   let body: unknown;
   try {
     const raw = await request.text();
-    if (raw.length > 262_144) throw new Error("too large");
+    // A whole diary day of 50,000 characters, each sent as \uXXXX, still fits.
+    if (raw.length > 400_000) throw new Error("too large");
     body = JSON.parse(raw);
   } catch {
     return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);

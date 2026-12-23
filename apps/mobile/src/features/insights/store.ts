@@ -5,7 +5,7 @@ import { warnLocalWrite } from '@/lib/toast';
 
 import {
   activeResolution, activeResolutionKey, type Insight, type InsightKind, MAX_INSIGHT_CHARS,
-  parseInsights, parseSelection, type ResolutionSelection,
+  nextSelection, parseInsights, parseSelection, type ResolutionSelection,
 } from './model';
 import { canUndoClear, type InsightPatch, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft } from './resolutionDraft';
 
@@ -49,9 +49,7 @@ export const resolutionSelection = createLocalStore<ResolutionSelection | null>(
 /** Marker actions never write the list, including when a sheet has a dirty draft. */
 export function setResolution(id: string | null, expected: ResolutionSelection | null): boolean {
   if (resolutionSelection.get() !== expected) return false;
-  // Advance even across two rapid taps or an earlier device clock.
-  const at = new Date(Math.max(Date.now(), expected ? Date.parse(expected.at) + 1 : 0)).toISOString();
-  const next = { id, at };
+  const next = nextSelection(id, expected);
   if (id !== null && !activeResolution(insights.get(), next)) return false;
   resolutionSelection.set(next);
   return true;

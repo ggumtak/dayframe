@@ -1,13 +1,6 @@
-import { activeResolution, type Insight, MAX_INSIGHT_CHARS, type ResolutionSelection } from './model.ts';
+import { activeResolution, type Insight, type InsightPatch, MAX_INSIGHT_CHARS, patchInsight, type ResolutionSelection } from './model.ts';
 
-export type InsightPatch = Partial<Pick<Insight, 'pinned' | 'kind' | 'text'>>;
-
-export function patchInsight(item: Insight, patch: InsightPatch) {
-  const next = { ...item, ...patch };
-  if (patch.text !== undefined) next.text = patch.text.trim().slice(0, MAX_INSIGHT_CHARS) || item.text;
-  if (!next.pinned) delete next.pinned;
-  return next;
-}
+export { type InsightPatch, patchInsight };
 
 export type DraftMode = 'edit' | 'replace';
 /** No `item` when nothing was shown as 하루의 다짐 at the time. */
