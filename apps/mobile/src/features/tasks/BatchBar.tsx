@@ -47,7 +47,7 @@ import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColor } from './listColors';
 import { MAX_MIT_COUNT } from './mit';
 import { useDailyFocus } from './mitStore';
-import { deferDelete } from './pendingDeletes';
+import { deferDelete, dropOriginals } from './pendingDeletes';
 import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
 import { useProjectMetaMap } from './projectMeta';
@@ -713,19 +713,7 @@ export function BatchBar({
         }
       },
       onDismiss: () => {
-        pending.commit();
-        for (const oldId of hiddenIds) setTaskReminder(oldId, null);
-        taskLinks.set((current) => {
-          let changed = false;
-          const cleaned = { ...current };
-          for (const oldId of hiddenIds) {
-            if (oldId in cleaned) {
-              delete cleaned[oldId];
-              changed = true;
-            }
-          }
-          return changed ? cleaned : current;
-        });
+        dropOriginals(hiddenIds, pending.commit(), idMap);
       },
     });
     onCancel();
@@ -1129,19 +1117,7 @@ export function BatchBar({
         }
       },
       onDismiss: () => {
-        pending.commit();
-        for (const oldId of hiddenIds) setTaskReminder(oldId, null);
-        taskLinks.set((current) => {
-          let changed = false;
-          const cleaned = { ...current };
-          for (const oldId of hiddenIds) {
-            if (oldId in cleaned) {
-              delete cleaned[oldId];
-              changed = true;
-            }
-          }
-          return changed ? cleaned : current;
-        });
+        dropOriginals(hiddenIds, pending.commit(), idMap);
       },
     });
     onCancel();

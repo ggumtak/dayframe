@@ -301,11 +301,14 @@ test('a refused copy keeps the original it was to replace', async () => {
       : body.id === refused ? failure(400, 'INVALID_REFERENCE') : Response.json(row(String(body.id))));
     const make = (id: string, extra = {}) => run(writes.createTask, { id, input: { title: id }, copyOf: 'old', ...extra }).catch(() => 'refused');
     const copies = [make('copy'), make('copy-child')];
-    void run(writes.deleteTask, 'old').catch(() => {});
+    const dropped = run(writes.deleteTask, 'old');
     const other = run(writes.deleteTask, 'other');
     assert.equal((await Promise.all(copies)).filter(result => result === 'refused').length, 1);
     await other;
     assert.deepEqual(calls.filter(call => call.request.startsWith('DELETE')).map(call => call.request), ['DELETE /tasks/other'], refused);
+    // Whoever waits for the queue is not left waiting for the delete that was dropped.
+    await dropped;
+    assert.ok(!client.getMutationCache().getAll().some(item => item.state.variables === 'old'));
     client.getMutationCache().clear();
   }
 });

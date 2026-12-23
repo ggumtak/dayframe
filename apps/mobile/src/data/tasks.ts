@@ -3,7 +3,7 @@ import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { ApiFailure, MutationAbortedError, shouldRetryWrite } from '@/lib/apiErrors';
-import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
+import { type Mutation, skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
@@ -171,11 +171,24 @@ export interface CreateTaskVars extends TagProgress {
 let onOriginalKept: (id: string) => void = () => {};
 export const whenOriginalKept = (listener: (id: string) => void) => { onOriginalKept = listener; };
 
+/**
+ * Takes a queued delete out of the queue, and off the disk, without sending it. It ends as done, since whoever waits
+ * for the queue (`resumeWrites`) would otherwise wait for it until the app is closed.
+ */
+function dropDelete(mutation: Mutation) {
+  queryClient.getMutationCache().remove(mutation);
+  mutation.setOptions({
+    ...mutation.options, scope: undefined, mutationFn: async () => undefined,
+    onMutate: undefined, onSuccess: undefined, onSettled: undefined,
+  });
+  void mutation.continue().catch(() => {});
+}
+
 function keepOriginal(id: string) {
   onOriginalKept(id);
   const cache = queryClient.getMutationCache();
   for (const mutation of cache.findAll({ mutationKey: writes.deleteTask, status: 'pending' })) {
-    if (mutation.state.variables === id) cache.remove(mutation);
+    if (mutation.state.variables === id) dropDelete(mutation);
   }
   unhideTasks(openFamily(id));
 }

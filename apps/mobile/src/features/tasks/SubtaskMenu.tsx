@@ -17,7 +17,7 @@ import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
-import { deferDelete } from './pendingDeletes';
+import { deferDelete, dropOriginals } from './pendingDeletes';
 import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -145,19 +145,7 @@ export function usePromoteSubtask() {
         }
       },
       onDismiss: () => {
-        pending.commit();
-        for (const oldId of hidden) setTaskReminder(oldId, null);
-        taskLinks.set((current) => {
-          let changed = false;
-          const cleaned = { ...current };
-          for (const oldId of hidden) {
-            if (oldId in cleaned) {
-              delete cleaned[oldId];
-              changed = true;
-            }
-          }
-          return changed ? cleaned : current;
-        });
+        dropOriginals(hidden, pending.commit(), idMap);
       },
     });
     return true;
