@@ -224,7 +224,9 @@ export const api = {
 
   openTasks: () => backupPages<Task>((offset, limit) =>
     request('/tasks', { query: { include_kind: 'true', state: 'open', offset, limit } })),
-  completedTasks: () => all<Task>('/tasks', { include_kind: 'true', state: 'completed' }),
+  // Listed by position, not by date: stopping early would leave out any finished task, even today's.
+  completedTasks: () => backupPages<Task>((offset, limit) =>
+    request('/tasks', { query: { include_kind: 'true', state: 'completed', offset, limit } })),
   completedSubtasks: (parentId: string) => all<Task>('/tasks', { include_kind: 'true', state: 'completed', parent_task_id: parentId }),
   completionsSince: (from: string) => all<TaskCompletion>('/task-completions', { from }),
   task: (id: string) => request<Task>('/tasks/' + id, { query: { include_kind: 'true' } }),

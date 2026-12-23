@@ -278,6 +278,7 @@ import {
   undoProjectMeta,
   useProjectMetaMap,
 } from '@/features/tasks/projectMeta';
+import { scheduleEdit } from '@/features/tasks/scheduleUndo';
 import { promotedSubtaskInput, rootSiblingsIn } from '@/features/tasks/subtaskPromotion';
 import { canFollowTask, type TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
@@ -2713,17 +2714,7 @@ export default function AskAssistant() {
 
           const patch: TaskPatch = {};
           const revert: TaskPatch = {};
-          const snapshotSchedule = () => {
-            if (!('due_at' in revert)) {
-              Object.assign(revert, {
-                due_at: existing.due_at,
-                all_day: existing.all_day,
-                recurrence_rule: existing.recurrence_rule,
-                recurrence_mode: existing.recurrence_mode,
-                recurrence_local_time: existing.recurrence_local_time,
-              });
-            }
-          };
+          let reschedules = false;
 
           if (action.title !== null) {
             patch.title = action.title;
@@ -2731,7 +2722,7 @@ export default function AskAssistant() {
           }
           if (action.date === 'clear') {
             Object.assign(patch, schedulePatch(existing, null));
-            snapshotSchedule();
+            reschedules = true;
           } else if (action.date !== null || action.minutes !== null) {
             const targetDate = action.date ? parseIsoDate(action.date) : (dueDate(existing) ?? todayNow);
             const targetMinutes = action.minutes === 'clear'
@@ -2739,7 +2730,7 @@ export default function AskAssistant() {
               : action.minutes !== null ? action.minutes : dueMinutes(existing);
             if (targetDate) {
               Object.assign(patch, schedulePatch(existing, targetDate, targetMinutes));
-              snapshotSchedule();
+              reschedules = true;
             }
           }
           if (action.date !== 'clear') {
@@ -2747,7 +2738,7 @@ export default function AskAssistant() {
               patch.recurrence_rule = null;
               patch.recurrence_mode = 'schedule';
               patch.recurrence_local_time = null;
-              snapshotSchedule();
+              reschedules = true;
             } else if (action.recurrenceRule !== null) {
               patch.recurrence_rule = action.recurrenceRule;
               patch.recurrence_mode = action.recurrenceMode ?? existing.recurrence_mode ?? 'schedule';
@@ -2761,10 +2752,10 @@ export default function AskAssistant() {
                 ? null
                 : typeof action.minutes === 'number' ? action.minutes : dueMinutes(existing);
               patch.recurrence_local_time = effectiveMinutes !== null ? localTimeString(effectiveMinutes) : null;
-              snapshotSchedule();
+              reschedules = true;
             } else if (action.recurrenceMode !== null && existing.recurrence_rule) {
               patch.recurrence_mode = action.recurrenceMode;
-              snapshotSchedule();
+              reschedules = true;
             }
           }
           if (action.durationMinutes === 'clear') {
@@ -2818,8 +2809,9 @@ export default function AskAssistant() {
 
           const localUndo: (() => void)[] = [];
           if (Object.keys(patch).length > 0) {
-            taskActions.update(existing.id, patch);
-            localUndo.push(() => taskActions.update(existing.id, revert));
+            const { patches, back } = reschedules ? scheduleEdit(existing, patch, revert) : { patches: [patch], back: [revert] };
+            for (const step of patches) taskActions.update(existing.id, step);
+            localUndo.push(() => { for (const step of back) taskActions.update(existing.id, step); });
           }
           if (action.taskKind && kindOf) {
             const previous = kindOf(existing.id);

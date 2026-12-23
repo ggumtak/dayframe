@@ -162,6 +162,27 @@ test('interrupted page writes never replace a prior import, and damaged pages ca
   await assert.rejects(restarted.stageOffline(owner, rows));
 });
 
+test('an import that does not fit gives its space back, so later saves still work and a retry continues', async () => {
+  const target = device();
+  await target.stageOffline(owner, rows);
+  const { disk } = target;
+  const before = [...disk.storage.keys()].sort();
+  const setItem = disk.setItem.bind(disk);
+  let room = 1_000_000;
+  disk.setItem = async (key, raw) => {
+    const used = [...disk.storage].reduce((sum, [k, value]) => k === key ? sum : sum + value.length, 0);
+    if (used + raw.length > room) throw new Error('SQLITE_FULL');
+    await setItem(key, raw);
+  };
+  const incoming = { ...emptyData(), tasks: Array.from({ length: 2000 }, (_, i) => task('large-' + i, { notes: 'x'.repeat(1000) })) };
+  await assert.rejects(target.stageOffline(owner, incoming), /SQLITE_FULL/);
+  await disk.setItem('unsent writes', 'y'.repeat(500_000));
+  assert.deepEqual([...disk.storage.keys()].filter(key => key !== 'unsent writes').sort(), before);
+  assert.deepEqual(await device(disk).offlineSnapshot(owner), rows);
+  room = Infinity;
+  assert.equal((await target.stageOffline(owner, incoming)).added, 2000);
+});
+
 test('an offline import never authorizes totals by itself or automatic writes over an overlaid history', async () => {
   const target = device();
   const c = target.client;

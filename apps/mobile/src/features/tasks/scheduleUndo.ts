@@ -51,6 +51,32 @@ export function seriesPatches(task: ScheduleFields & Pick<Task, 'timezone'>, pat
 }
 
 /**
+ * An edit that may set schedule fields next to others (에일리's), and the way back: `revert` holds the old values of the
+ * other fields it sets. A repeat whose current occurrence is moved keeps its own day both ways, and only a new day moves
+ * this occurrence alone, as in the date sheet.
+ */
+export function scheduleEdit(
+  before: ScheduleFields & Pick<Task, 'timezone'>, patch: TaskPatch, revert: TaskPatch,
+): { patches: TaskPatch[]; back: TaskPatch[] } {
+  if (before.recurrence_rule && before.due_at && !patch.preserve_recurrence && patch.due_at && patch.all_day === before.all_day
+    && patch.recurrence_rule === undefined && patch.recurrence_mode === undefined) {
+    const from = Temporal.Instant.from(before.due_at).toZonedDateTimeISO(before.timezone);
+    const to = Temporal.Instant.from(patch.due_at).toZonedDateTimeISO(before.timezone);
+    if (from.toPlainTime().equals(to.toPlainTime()) && !from.toPlainDate().equals(to.toPlainDate())) {
+      const { due_at, all_day: _, recurrence_local_time: __, ...rest } = patch;
+      const others = (fields: TaskPatch) => (Object.keys(fields).length ? [fields] : []);
+      const move = (at: string, expected_due_at: string): TaskPatch => ({ due_at: at, expected_due_at, preserve_recurrence: true });
+      return {
+        patches: [...others(rest), move(due_at, before.due_at)],
+        back: [...others(revert), move(before.due_at, due_at)],
+      };
+    }
+  }
+  const [schedule, ...then] = restoredSchedule(before);
+  return { patches: seriesPatches(before, patch), back: [{ ...revert, ...schedule } as TaskPatch, ...then] };
+}
+
+/**
  * The patch that takes a task from `current` back to `before`. A repeating task whose series was left alone (only this
  * occurrence moved, such as 오늘로 or a spread of 지난 일) moves that occurrence back with `preserve_recurrence`, so the
  * series keeps its anchor; anything else restores every schedule field, repeat included.

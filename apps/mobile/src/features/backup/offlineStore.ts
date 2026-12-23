@@ -28,28 +28,35 @@ async function write(
   let pages = 0;
   let historyStart = 0;
   let historyEnd = 0;
-  if (data.profile) {
-    guard();
-    await disk.setItem(key + '/' + slot + '/' + pages++, JSON.stringify(['profile', data.profile]));
-  }
-  for (const table of tables) {
-    if (table === 'task_completions') historyStart = pages;
-    let parts: string[] = [];
-    let length = 0;
-    const flush = async () => {
+  try {
+    if (data.profile) {
       guard();
-      await disk.setItem(key + '/' + slot + '/' + pages++, '["' + table + '",[' + parts.join(',') + ']]');
-      parts = [];
-      length = 0;
-    };
-    for (const row of data[table]) {
-      const raw = JSON.stringify(row);
-      if (parts.length && length + raw.length > 120_000) await flush();
-      parts.push(raw);
-      length += raw.length + 1;
+      await disk.setItem(key + '/' + slot + '/' + pages++, JSON.stringify(['profile', data.profile]));
     }
-    if (parts.length) await flush();
-    if (table === 'task_completions') historyEnd = pages;
+    for (const table of tables) {
+      if (table === 'task_completions') historyStart = pages;
+      let parts: string[] = [];
+      let length = 0;
+      const flush = async () => {
+        guard();
+        await disk.setItem(key + '/' + slot + '/' + pages++, '["' + table + '",[' + parts.join(',') + ']]');
+        parts = [];
+        length = 0;
+      };
+      for (const row of data[table]) {
+        const raw = JSON.stringify(row);
+        if (parts.length && length + raw.length > 120_000) await flush();
+        parts.push(raw);
+        length += raw.length + 1;
+      }
+      if (parts.length) await flush();
+      if (table === 'task_completions') historyEnd = pages;
+    }
+  } catch (error) {
+    // Nothing points at these pages yet. Left behind on a full disk, they would keep every later save from fitting.
+    const unused = Array.from({ length: pages }, (_, i) => key + '/' + slot + '/' + i);
+    await disk.multiRemove(unused).catch(() => {});
+    throw error;
   }
   guard();
   const revision = (previous?.revision ?? 0) + 1;
