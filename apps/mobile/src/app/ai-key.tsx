@@ -11,6 +11,7 @@ import { AI_ERROR_TEXT } from '@/features/ai/errors';
 import { deleteKey, saveKey, useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_MODELS, cleanKey, looksLikeKey, PRICING } from '@/features/ai/models';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
+import { Spot } from '@/features/settings/Spot';
 import { showCopied } from '@/lib/copiedToast';
 import { say } from '@/lib/say';
 import { showToast } from '@/lib/toast';
@@ -20,13 +21,15 @@ const CONSOLE_URL = 'https://console.anthropic.com/settings/keys';
 
 function Section({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
   return (
-    <View style={{ gap: space.sm, marginTop: space.md }}>
-      <View style={styles.sectionHead}>
-        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
-        {detail ? <Txt variant="caption" tone="faint">{detail}</Txt> : null}
+    <Spot name={title}>
+      <View style={{ gap: space.sm, marginTop: space.md }}>
+        <View style={styles.sectionHead}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
+          {detail ? <Txt variant="caption" tone="faint">{detail}</Txt> : null}
+        </View>
+        {children}
       </View>
-      {children}
-    </View>
+    </Spot>
   );
 }
 

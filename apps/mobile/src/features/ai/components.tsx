@@ -1,11 +1,12 @@
 import { router } from 'expo-router';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { SpotScroll } from '@/features/settings/Spot';
 import { showCopied } from '@/lib/copiedToast';
 import { formatTime } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
@@ -43,7 +44,7 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
           and 보내기 on 자유 부탁) move up above it here, as on the task screen. */}
       <KeyboardAvoidingView behavior="padding" style={styles.fill}>
         {scroll ? (
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</ScrollView>
+          <SpotScroll keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</SpotScroll>
         ) : <View style={styles.fill}>{children}</View>}
         {footer && hasKey ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
       </KeyboardAvoidingView>

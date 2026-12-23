@@ -4,6 +4,7 @@ import { Button, Divider } from '@/components/ui';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
 import { InfoRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
+import { Spot } from '@/features/settings/Spot';
 import { UpdateCard } from '@/features/update/UpdateCard';
 import { env } from '@/lib/env';
 import { showToast } from '@/lib/toast';
@@ -20,10 +21,12 @@ export default function AppUpdate() {
         <Divider inset={32} />
         <InfoRow icon="package" label="추가 업데이트" value={about.update} />
       </SettingsGroup>
-      <Button label="업데이트 기록" kind="ghost" icon="external-link" onPress={() => {
-        void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')
-          .catch(() => showToast('업데이트 기록을 열지 못했습니다.', { tone: 'error' }));
-      }} />
+      <Spot name="업데이트 기록">
+        <Button label="업데이트 기록" kind="ghost" icon="external-link" onPress={() => {
+          void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')
+            .catch(() => showToast('업데이트 기록을 열지 못했습니다.', { tone: 'error' }));
+        }} />
+      </Spot>
     </SettingsPage>
   );
 }
