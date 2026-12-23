@@ -208,6 +208,45 @@ test('today is locked after a finish, a new logical day or an explicit jump unlo
   assert.throws(() => finishProgram(book, live.draft.id, now + 2000));
 });
 
+test('set groups stay with their exercise when only the routine was written, and can be saved again', () => {
+  const sets = (n: number, rest = 60): Entry['blocks'][number][number][1] => Array.from({ length: n }, () => ['10', '8', rest, false]);
+  const plan: Entry = { id: 'sun', name: '해 뜨는 정원', start: 0, end: 0,
+    blocks: [[['바람 넘기기', sets(2)]], [['별 줍기', sets(3)]], [['달 밀기', sets(1)]]] };
+  const draft = openDraft(plan, false, []);
+  let meta = initialGroups(draft);
+  meta = updateResult(meta, meta[0].sets[0].id, null, 'warmup');
+  meta = updateResult(meta, meta[1].sets[0].id, null, 'top');
+  const pair = saveRegularEntry({ workouts: saveEntry(new Map(), plan), programs: initial() }, draft, meta, date);
+  const kinds = (entry: Entry) => initialGroups(openDraft(entry, false, []), groupsFor(pair.programs, entry))
+    .map(ex => ex.sets.map(set => ex.groups.find(g => g.id === set.groupId)!.kind));
+  const [wind, star, moon] = plan.blocks;
+  const kept = [['warmup', 'work'], ['top', 'work', 'work'], ['work']];
+  assert.deepEqual(kinds(plan), kept);
+  assert.deepEqual(kinds({ ...plan, name: '달 뜨는 정원' }), kept);
+  assert.deepEqual(kinds({ ...plan, blocks: [[['바람 넘기기', sets(2, 90)]], star, moon] }), kept);
+  assert.deepEqual(kinds({ ...plan, blocks: [star, wind, moon] }), [kept[1], kept[0], kept[2]]);
+  assert.deepEqual(kinds({ ...plan, blocks: [[star[0], wind[0]]] }), [kept[1], kept[0]]);
+  // Another exercise or another number of sets never takes them over.
+  assert.deepEqual(kinds({ ...plan, blocks: [[['바람 넘기기', sets(3)]], star, [['구름 밀기', sets(2)]]] }),
+    [['work', 'work', 'work'], kept[1], ['work', 'work']]);
+  assert.deepEqual(kinds({ ...plan, blocks: [wind, wind, star] }), [['work', 'work'], ['work', 'work'], kept[1]]);
+
+  // The editor opened on a routine written elsewhere saves its groups under the new routine.
+  const [source] = routines(pair.workouts);
+  const written: Entry = { ...source, blocks: [wind, [['별 줍기', sets(3, 90)]], moon] };
+  const workouts = saveEntry(pair.workouts, written, source);
+  const info = groupsFor(pair.programs, written)!;
+  const again = openDraft(written, false, []);
+  let next = initialGroups(again, info);
+  next = updateResult(next, next[2].sets[0].id, null, 'top');
+  const saved = saveRegularEntry({ workouts, programs: pair.programs }, again, next, date, info);
+  const stored = groupsFor(saved.programs, routines(saved.workouts)[0])!;
+  assert.deepEqual(stored.basis, written);
+  assert.deepEqual(stored.slots.map(s => s.groups[0].kind), ['warmup', 'top', 'top']);
+  // A copy opened before another save is still refused.
+  assert.throws(() => saveRegularEntry(saved, again, initialGroups(again, info), date, info));
+});
+
 test('regular routine groups and annotations survive edits, work with v1 and never touch program progress', () => {
   const plan: Entry = { id: 'sun', name: '해 뜨는 정원', start: 0, end: 0,
     blocks: [[['바람 넘기기', [['10', '8', 60, false], ['8', '10', 60, false]]]]] };
