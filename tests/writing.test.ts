@@ -63,7 +63,8 @@ test("diary: a repeat after a lost reply adds nothing twice", async () => {
   const b = await parityBackend();
   loseOnce(b);
   const args = { area: "thought", date: past, content: "한 번만 남을 글\n\n둘째 문단" };
-  assert.ok((await b.call("edit_item", args)).isError);
+  assert.equal((await b.ok("edit_item", args)).changed, true);
+  // The client never heard back either and sends it again.
   assert.equal((await b.ok("edit_item", args)).changed, false);
   assert.equal(got(b, thoughtKey).content, args.content);
   assert.deepEqual(Object.keys(got(b, thoughtKey)).sort(), ["content", "createdAt", "date", "promptUsed", "updatedAt"]);
@@ -77,7 +78,7 @@ test("diary: replacing needs the revision read and keeps the earlier text once",
   assert.match(await refuse(b, "thought", { ...args, revision: 3 }), /another device/);
   assert.equal(got(b, thoughtKey).content, "처음 글");
   loseOnce(b);
-  assert.ok((await b.call("edit_item", { area: "thought", ...args, revision: 4 })).isError);
+  assert.deepEqual(await edit(b, "thought", { ...args, revision: 4 }), { area: "thought", date: past, revision: 5, changed: true, earlier_text: "kept under 다른 기록" });
   assert.deepEqual(await edit(b, "thought", { ...args, revision: 4 }), { area: "thought", date: past, revision: 5, changed: false });
   assert.deepEqual([got(b, thoughtKey).content, got(b, thoughtKey).otherTexts], ["새 글", ["처음 글"]]);
   // Written on the phone between the read and the save.
@@ -136,7 +137,7 @@ test("insights: add once, change only what was named, and keep every other row",
   put(b, insights, [insight("a", "insight", "물을 자주 마시자", { future: 1 })], 7);
   loseOnce(b);
   const args = { area: "insights", content: "먼저 시작하기", insight_kind: "resolve" };
-  assert.ok((await b.call("edit_item", args)).isError);
+  assert.equal((await b.ok("edit_item", args)).changed, true);
   const added = await b.ok("edit_item", args);
   assert.equal(added.changed, false);
   assert.equal(got(b, insights).length, 2);
@@ -217,6 +218,11 @@ test("mistakes: unknown fields stay, a delete names the week's summary, broken s
   assert.equal(result.value.deleted, true);
   const after = got(b, mistakes);
   assert.deepEqual([after.version, after.entries, after.reviews["2026-03-07"].weeklyCommitment, after.reviews["2026-03-07"].other], [9, [], "11시 취침", 2]);
+  // Two under one ID: an edit or a delete would reach both.
+  put(b, mistakes, { entries: [mistake("d", past, "하나"), mistake("d", past, "둘")], reviews: {} }, 9);
+  assert.match(await refuse(b, "mistakes", { id: "d", revision: 9, reviewed: true }), /share this ID/);
+  assert.ok((await b.call("delete_task", { area: "mistakes", id: "d", preview_only: true })).isError);
+  assert.equal(got(b, mistakes).entries.length, 2);
   for (const broken of [[], { entries: {} }, { entries: [], reviews: [] }, { entries: [], reviews: { "2026-03-07": 1 } }]) {
     put(b, mistakes, broken, 20);
     const before = b.writes().length;

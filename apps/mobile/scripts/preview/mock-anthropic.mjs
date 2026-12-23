@@ -219,6 +219,15 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '오늘 연습이랑 이번 주 다짐 적어 줘' || requestText === '발표는 이뤘고 바다는 지워 줘') {
+    const id = '00000000-0000-4000-8010-000000000001';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: requestText.startsWith('발표')
+      ? [commandAction('update_wish', 'talk', [['wish_done', 'true']]), commandAction('delete_wish', 'sea')]
+      : [commandAction('log_practice', id, [['did', '두 번째 문단까지 말하기'], ['next', '세 번째 문단'], ['duration_minutes', '15'], ['measured', '95']]),
+        commandAction('set_practice_pledge', id, [['pledge_text', '발표 첫 이 분을 원고 없이 녹음하기']]),
+        commandAction('update_practice', id, [['goal', '영어로 십 분 발표하기'], ['target_date', '2099-05-01']])] };
+  }
+
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };

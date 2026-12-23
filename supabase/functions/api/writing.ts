@@ -157,10 +157,17 @@ async function saveAt(db: Supabase, read: Read, key: string, revision: unknown, 
   if (value === before) return { revision: now, changed: false };
   if (now !== revision) throw new RecordError(stale);
   value = stored(value);
-  const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST", { known: {}, changes: [{ key, revision: now, value }] });
-  const saved = rows[0] ?? await read(db, key);
-  if (saved?.revision !== now + 1 || !equalData(saved.payload, value)) throw new RecordError(stale);
-  return { revision: saved.revision, changed: true };
+  const landed = (saved?: Row) => saved?.revision === now + 1 && equalData(saved.payload, value);
+  let rows: Row[];
+  try {
+    rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST", { known: {}, changes: [{ key, revision: now, value }] });
+  } catch (error) {
+    // The reply may be lost after the change was saved.
+    if (!landed(await read(db, key).catch(() => undefined))) throw error;
+    return { revision: now + 1, changed: true };
+  }
+  if (!landed(rows[0] ?? await read(db, key))) throw new RecordError(stale);
+  return { revision: now + 1, changed: true };
 }
 /** A new entry on the newest record. `add` returns its input when the entry is already there. */
 async function saveNew(db: Supabase, read: Read, key: string, add: (payload: unknown) => unknown) {
@@ -268,6 +275,12 @@ function mistakeState(payload: unknown): MistakeStoreState {
   if (!Array.isArray(entries) || !isObject(reviews) || !Object.values(reviews).every(isObject)) throw new RecordError(unreadable);
   return { ...rest, entries, reviews } as unknown as MistakeStoreState;
 }
+/** Two entries under one ID cannot be told apart, and an edit or a delete would reach both. */
+function mistakeOf(state: MistakeStoreState, id: string) {
+  const [entry, other] = state.entries.filter(row => row.id === id);
+  if (other) throw new RecordError("Two mistakes share this ID. Change it in the app.");
+  return entry;
+}
 
 async function requireTask(access: WritingAccess, value: unknown) {
   const id = identifier(value, "task_id").toLowerCase();
@@ -299,7 +312,7 @@ async function editMistake(db: Supabase, read: Read, args: Args, today: string, 
     const task = "task_id" in args ? await requireTask(access, args.task_id) : undefined;
     const saved = await saveAt(db, read, key, args.revision, payload => {
       let state = mistakeState(payload);
-      const item = found(state.entries.find(entry => entry.id === id));
+      const item = found(mistakeOf(state, id));
       if (text !== undefined && item.rawText !== text) state = updateMistakeRawText(state, id, text, now);
       if (fix !== undefined && (item.fixPlan ?? "") !== fix) state = updateMistakeFixPlan(state, id, fix, now);
       if ((task || clear.has("task")) && item.taskId !== task) state = linkMistakeTask(state, id, task, item.taskId, now);
@@ -610,7 +623,7 @@ function removal(area: DeleteArea, id: string, date: string | undefined, payload
         warning: "It is erased for good." + (active ? " It is 하루의 다짐 now, so none will be chosen." : "") };
     }
     case "mistakes": {
-      const state = mistakeState(payload), entry = state.entries.find(row => row.id === id);
+      const state = mistakeState(payload), entry = mistakeOf(state, id);
       if (!entry) return null;
       const next = deleteMistakeEntry(state, id);
       return { name: entry.rawText, stored: entry, without: next,
