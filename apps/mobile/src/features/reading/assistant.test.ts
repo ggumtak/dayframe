@@ -8,6 +8,7 @@ import { parseWorkspaceOperation, type Workspace, workspacePrompt } from '../ai/
 import { DEFAULT_TAB_BAR } from '../settings/tabBar.ts';
 
 import { parseReadingEdit, readingAttachment, readingBatch, type ReadingEdit } from './assistant.ts';
+import { ebookPage, type EbookReplica, noteEbooks } from './ebook.ts';
 import { editReadingBook, type ReadingPage, readingKey, readingMonth, readingView, saveChanges } from './model.ts';
 import { ReadingChanged, type ReadingReplica, saveReading } from './state.ts';
 
@@ -95,6 +96,46 @@ test('a single approved setup persists the offered first month, recurring goal a
   assert.equal(view.recent!.edition.head.value.totalPages, 320);
   assert.equal(view.recent!.edition.head.value.pageSource, 'manual');
   assert.equal(empty.size, 0);
+});
+
+test('an e-reader page is converted by the app, previews both pages and saves as one bookmark plus its note', () => {
+  const replica = synthetic(mark(book(1, 100), day, 10), book(2, null));
+  const notes = noteEbooks(new Map(), [{ id: id(1), edit: { total: 200 } }, { id: id(2), edit: { total: 200 } }], id(90));
+  const read = (request = '', ebooks: EbookReplica | undefined = notes) => readingAttachment(replica, owner, day, request, ebooks);
+  const source = read();
+  assert.equal(source.record.items[0].ebookTotalPages, 200);
+  const log = (value: string, on = source, extra = {}) =>
+    op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: value, ...extra }, on);
+  const forty = log('40')!;
+  assert.match(forty.detail, /전자책 40\/200쪽 → 종이책 20쪽 · 10 → 20/);
+  const { writes, guard, notes: saved } = batch([forty]);
+  assert.equal(readingView(saveChanges(replica, writes, guard), day).active[0].marks[day].head.value, 20);
+  assert.deepEqual(saved, [{ id: id(1), edit: { format: 'ebook', mark: { day, page: 40, total: 200, through: 20 } } }]);
+  // Page 21 is still original page 10: no bookmark write, only the note.
+  const same = batch([log('21')!]);
+  assert.equal(same.writes.length, 0);
+  assert.equal(same.notes[0].edit.mark!.page, 21);
+  assert.equal(op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: '200', reading_finish: 'true' }, source)!.ebook!.mark!.through, 100);
+  for (const bad of ['201', '-1', '4.5', '']) assert.equal(log(bad), null);
+  // Never without both totals, and never a total the owner didn't state.
+  assert.equal(op('log_reading', 'reading-1', { date: day, reading_mode: 'ebook', reading_value: '40' }, source), null);
+  assert.equal(log('40', link(replica)), null);
+  assert.equal(log('40', read('', new Map())), null);
+  assert.equal(log('40', read('', new Map()), { reading_ebook_total: '200' }), null);
+  assert.equal(log('40', read('이북은 총 200쪽인데 40쪽까지 읽었어', new Map()), { reading_ebook_total: '200' })!.ebook!.total, 200);
+});
+
+test('an e-book total is separate from the paper total and changes no bookmark', () => {
+  const request = '책은 총 320쪽이고 이북은 총 640쪽이야';
+  const source = readingAttachment(before, owner, day, request, new Map());
+  const both = op('update_reading_book', first, { reading_total: '320', reading_ebook_total: '640' }, source)!;
+  assert.match(both.detail, /320쪽.*전자책 전체 쪽수 640쪽/);
+  assert.equal(op('update_reading_book', first, { reading_total: '640' }, source), null);
+  assert.equal(op('update_reading_book', first, { reading_ebook_total: '320' }, source), null);
+  const only = batch([op('update_reading_book', first, { reading_ebook_total: '640' }, source)!]);
+  assert.equal(only.writes.length, 0);
+  const add = batch([op('add_reading_book', planId, { title: 'New', reading_ebook_total: '640' }, source)!]);
+  assert.equal(ebookPage(noteEbooks(new Map(), add.notes, id(91)), id(121))!.total.value, 640);
 });
 
 test('never accepts a total inferred from a model, an ambiguous pair, a bookmark or an attachment', () => {

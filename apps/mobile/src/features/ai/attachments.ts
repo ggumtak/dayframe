@@ -9,7 +9,7 @@ import { readingAttachment } from '../reading/assistant';
 import { reading } from '../reading/copy';
 import type { StartOfWeek } from '../settings/prefs';
 import { checksOf, fileOf } from '../skin/state';
-import { accessBucket, accessGrowth, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '../sync/storage';
+import { accessBucket, accessEbooks, accessGrowth, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '../sync/storage';
 import { programAi } from '../workout/program/copy';
 import { programAttachment } from './programWriting';
 import { workoutAttachment } from './workoutWriting';
@@ -21,7 +21,10 @@ export type Attachment = typeof attachments[number];
 
 export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number, request = ''): Promise<Workspace['attachment']> {
   let record: unknown;
-  if (area === reading) return readingAttachment(await accessReading(owner), owner, logicalToday(zone, dayStart).toString(), request);
+  if (area === reading) {
+    return readingAttachment(await accessReading(owner), owner, logicalToday(zone, dayStart).toString(), request,
+      await accessEbooks(owner).catch(() => undefined));
+  }
   if (area === programAi.area) {
     return programAttachment(await accessWorkoutPair(owner), owner, date, zone, dayStart, start, programProtection(owner));
   }
