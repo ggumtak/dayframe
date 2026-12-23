@@ -3,6 +3,9 @@ import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
+import { equalData } from '../../../../../packages/shared/dayChanges';
+import { type DayTypeEdit, type DayTypeProblem, editDayTypes } from '../../../../../packages/shared/dayTypeEdits';
+
 import {
   allDayKinds,
   type BuiltinDayKind,
@@ -80,6 +83,23 @@ export function addCustomDayKind(
     return res.state;
   });
   return outcome;
+}
+
+/**
+ * Rename, icon, order and the like, by the rules MCP follows too. Null when it no longer changes anything. The undo
+ * takes back only this edit, and only while the types, dates and weekdays are still as it left them.
+ */
+export function applyDayTypeEdit(edit: DayTypeEdit): { undo: () => void } | { problem: DayTypeProblem } | null {
+  const before = dayTypes.get();
+  const result = editDayTypes(before, edit.action === 'add' ? { ...edit, newId: `c_${uuid().slice(0, 8)}` } : edit);
+  if ('problem' in result) return result;
+  const after = result.state;
+  if (after === before || equalData(after, before)) return null;
+  dayTypes.set(after);
+  return { undo: () => {
+    // The freeze marks belong to the habit engine, which may have moved them on since.
+    dayTypes.set((current) => (equalData({ ...current, auto: [] }, { ...after, auto: [] }) ? { ...before, auto: current.auto } : current));
+  } };
 }
 
 // Deleting or merging a day type is never a local edit: it goes through the atomic server transaction in

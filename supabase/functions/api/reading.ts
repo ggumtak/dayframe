@@ -50,7 +50,8 @@ const allowed = {
   add_book: metadata, update_book: metadata, log: progress, finish: progress,
   pause: [], resume: [], reopen: [],
 } satisfies Record<string, readonly (keyof typeof fields)[]>;
-const action = z.enum(Object.keys(allowed) as (keyof typeof allowed)[]);
+export const readingActions = Object.keys(allowed) as (keyof typeof allowed)[];
+const action = z.enum(readingActions);
 const edit = z.strictObject(fields).partial().extend({ area, action, revision: fields.revision });
 type Edit = z.infer<typeof edit>;
 export const readingEditProperties = z.toJSONSchema(edit, { io: "input" }).properties;

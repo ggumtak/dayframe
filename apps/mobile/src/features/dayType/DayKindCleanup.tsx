@@ -23,6 +23,7 @@ import {
   orphanLabel, previewLines, undoLines, type UndoPreview, undoRefusal, usageSummary,
 } from './cleanup';
 import { cleanupCopy as copy } from './copy';
+import { DayKindEditor } from './DayKindEditor';
 import { dayTypes } from './store';
 
 const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
@@ -295,6 +296,8 @@ export function DayKindCleanupPanel({ type, view, block, flow, onBack }: {
         }} />
         <Txt variant="bodyStrong" numberOfLines={1} style={styles.shrink} accessibilityRole="header">{type.label}</Txt>
       </View>
+
+      {type.builtin ? null : <DayKindEditor id={type.id} />}
 
       <View style={styles.detail}>
         <Txt variant="eyebrow" tone="muted">{copy.detail.habitsTitle}</Txt>

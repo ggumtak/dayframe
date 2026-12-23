@@ -10,14 +10,16 @@ import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRou
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { feedbackLimit } from "../../../packages/shared/scheduleFeedback.ts";
+import { cleanHabit, cleanTasks } from "./cleanup.ts";
+import { dayTypeActions, dayTypeFields, dayTypeHelp, editDayTypeRecord } from "./dayTypes.ts";
 import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from "./planning.ts";
-import { isPersonalEditArea, personalEdit, personalEditAreas } from "./personalEdits.ts";
+import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from "./personalEdits.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
 import { readDiaryRange } from "./diaryRange.ts";
-import { editReading, getReading, readingEditProperties, readingHistory } from "./reading.ts";
+import { editReading, getReading, readingActions, readingEditProperties, readingHistory } from "./reading.ts";
 import { programAreas, ProgramFailure, programViewSchema, readProgram, readProgramRecord } from "./workoutProgram.ts";
 
 /**
@@ -430,6 +432,8 @@ async function record(db: Supabase, name: string) {
   return rows[0] as RecordRow | undefined;
 }
 
+const cleanup = (api: Context) => ({ records: api.records, habits: () => api.all<Habit>("habits", Infinity) });
+
 const dayStart = async (db: Supabase) => dayStartOf((await db.user()).user_metadata);
 
 function dayStartOf(metadata: Record<string, unknown> | undefined) {
@@ -518,7 +522,7 @@ async function setRoutine(db: Supabase, args: Json) {
 const revisions = { ...array({ type: "integer", minimum: 0 }, 3, 3), description: "Copy revisions from get_day_types." };
 const staleDays = "Day types changed. Read get_day_types again and reconcile assignments.";
 
-async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "delete") {
+async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "delete" | "undo") {
   const habits = (await api.all<Habit>("habits", Infinity)).map(h => ({
     id: h.id, name: h.name, archived: !!h.archived_at, archived_at: h.archived_at ?? null,
   }));
@@ -540,13 +544,16 @@ async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "de
     if (!equalData(args.revisions, revisions)) throw new ToolFailure(staleDays);
     const preview = args.preview_only;
     if (preview !== undefined && typeof preview !== "boolean") throw new ToolFailure("preview_only must be true or false.");
-    if (Object.keys(args).length !== (mode === "merge" ? 3 : 2) + Number(preview !== undefined) || typeof args.source !== "string"
+    if (mode === "undo") {
+      if (args.undo !== true || Object.keys(args).length !== 2 + Number(preview !== undefined)) throw new ToolFailure("undo true takes only revisions and preview_only.");
+    } else if (Object.keys(args).length !== (mode === "merge" ? 3 : 2) + Number(preview !== undefined) || typeof args.source !== "string"
         || (mode === "merge" && typeof args.target !== "string")) throw new ToolFailure("Supply exact IDs from get_day_types.");
-    const { updates, results } = dayTransaction(rows, habits, [
-      { source: args.source, ...(mode === "merge" ? { target: args.target as string } : {}) },
+    const { updates, results } = dayTransaction(rows, habits, mode === "undo" ? "undo" : [
+      { source: args.source as string, ...(mode === "merge" ? { target: args.target as string } : {}) },
     ]);
+    const done = mode === "undo" ? { undone: results } : results[0];
     // The same transaction the save would run, without saving: revisions stay as read.
-    if (preview === true) return { preview: true, revisions, ...results[0] };
+    if (preview === true) return { preview: true, revisions, ...done };
     try {
       const saved = await db.rest<boolean>("rpc/dayframe_save_day_types", {}, "POST", { updates });
       if (saved !== true) throw new ToolFailure(staleDays);
@@ -555,8 +562,14 @@ async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "de
       if (e instanceof ApiProblem && e.status === 503) throw new ToolFailure("Day save unavailable. Check the day types migration and read again.");
       throw e;
     }
-    return { revisions: revisions.map(n => n + 1), ...results[0] };
+    return { revisions: revisions.map(n => n + 1), ...done };
   });
+}
+
+async function editDayType(api: Context, args: Json) {
+  const zone = await api.timezone();
+  const habits = (await api.all<Habit>("habits", Infinity)).map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }));
+  return api.records(async db => editDayTypeRecord(db, record, habits, logicalDay(zone, await dayStart(db)), args));
 }
 
 /** Whether the phone's 하루 유형 관리 can undo the latest change, judged by the same replay check it runs. */
@@ -800,18 +813,18 @@ export const tools: Tool[] = [
   },
   {
     name: "get_day_types", title: "하루 유형 관리", annotations: read, inputSchema: object(),
-    description: "Active and hidden types, effective ISO weekdays, date overrides, all habits including priority, archived and orphaned IDs. Empty days = every day. Missing means no matching habit in the fetched list. recovery says whether the latest change can be undone on the phone.",
+    description: "Active and hidden types, effective ISO weekdays, date overrides, all habits including priority, archived and orphaned IDs. Empty days = every day. Missing means no matching habit in the fetched list. recovery says whether the latest merge or delete can be undone. Change types, dates and weekdays with edit_item day_types.",
     run: (api, args) => dayRecords(api, args, "read"),
   },
   {
     name: "merge_day_type", title: "하루 유형 합치기", annotations: destroy,
-    description: "Move every link including archived habits, explicit dates and implicit weekdays to a different active target once. Removes source (hides built-ins). Undo in 하루 유형 관리. preview_only true returns the exact effect without saving.",
-    inputSchema: object({ revisions, source: line, target: line, preview_only: confirmProperties.preview_only }, ["revisions", "source", "target"]),
-    run: (api, args) => dayRecords(api, args, "merge"),
+    description: "Move every link including archived habits, explicit dates and implicit weekdays to a different active target once. Removes source (hides built-ins). Undo in 하루 유형 관리, or with undo true and revisions alone: takes back the latest merge or delete, refused if types or links changed since. preview_only true returns the exact effect without saving.",
+    inputSchema: object({ revisions, source: line, target: line, undo: { type: "boolean", const: true }, preview_only: confirmProperties.preview_only }, ["revisions"]),
+    run: (api, args) => dayRecords(api, args, "undo" in args ? "undo" : "merge"),
   },
   {
     name: "delete_day_type", title: "하루 유형 삭제", annotations: destroy,
-    description: "Remove an unused active type (hide a built-in). If used, ask for a merge target instead. Undo in 하루 유형 관리. preview_only true returns the exact effect without saving.",
+    description: "Remove an unused active type (hide a built-in). If used, ask for a merge target instead. Undo in 하루 유형 관리 or with merge_day_type undo. preview_only true returns the exact effect without saving.",
     inputSchema: object({ revisions, source: line, preview_only: confirmProperties.preview_only }, ["revisions", "source"]),
     run: (api, args) => dayRecords(api, args, "delete"),
   },
@@ -1089,7 +1102,7 @@ export const tools: Tool[] = [
       const rows = await api.records(db => db.rest<Json[]>("tasks", { id: "eq." + id, title: "eq." + task.title },
         "DELETE", undefined, "return=representation"));
       if (!Array.isArray(rows) || rows.length !== 1) throw new ToolFailure("Task changed. Nothing was deleted. Preview again.");
-      return { deleted: task.title, subtasks: summary.subtasks };
+      return { deleted: task.title, subtasks: summary.subtasks, ...await cleanTasks(cleanup(api), record, new Set([id, ...descendants.keys()])) };
     },
   },
   {
@@ -1213,7 +1226,7 @@ export const tools: Tool[] = [
       const habit = await api.call<Habit>("GET", "habits/" + id);
       if (args.mode === "archive") {
         await api.call("PATCH", "habits/" + id, { archive: true });
-        return { archived: habit.name };
+        return { archived: habit.name, ...await cleanHabit(cleanup(api), record, id, "archive") };
       }
       const stats = await api.call<HabitStats>("GET", "habits/" + id + "/stats").catch(() => undefined);
       const history = stats && { completed_periods: stats.completed_periods, current_streak: stats.current_streak, longest_streak: stats.longest_streak };
@@ -1228,7 +1241,7 @@ export const tools: Tool[] = [
       const rows = await api.records(db => db.rest<Json[]>("habits", { id: "eq." + id, name: "eq." + habit.name },
         "DELETE", undefined, "return=representation"));
       if (!Array.isArray(rows) || rows.length !== 1) throw new ToolFailure("Habit changed. Nothing was deleted. Preview again.");
-      return { deleted: habit.name };
+      return { deleted: habit.name, ...await cleanHabit(cleanup(api), record, id, "delete") };
     },
   },
   {
@@ -1240,14 +1253,16 @@ export const tools: Tool[] = [
       + "schedule_feedback: only on explicit request, supply revision, date (today or earlier), content (full text up to 2000 Unicode code points, empty string clears). The displaced text stays in other_texts, 다른 기록 in the app. "
       + "planning_draft: revision, date = tomorrow, day_kind (active ID or null for the calendar) and mit_ids (0–3 candidate task IDs). Saving never accepts the draft, completes planning or logs a habit. "
       + "daily_focus: revision, date = current logical day, mit_ids (0–3) and/or evening_ids of open tasks; omitted lists stay. "
-      + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually on the phone (a device setting this cannot read or change). "
+      + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually. "
+      + dayTypeHelp
       + "habit_steps: use habit_id, revision and step_id. step_action add (new lowercase UUID and title), rename (title), move (after_id or null for first), set (date, day_revision, checked boolean). Step changes never write habit logs. Use log_habit separately for an explicit check-in. "
       + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
       + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
-    inputSchema: object({ ...readingEditProperties, check_only_default: { type: "boolean" }, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "habits", "reading", "habit_steps", ...planningAreas, ...personalEditAreas] },
+    inputSchema: object({ ...readingEditProperties, check_only_default: { type: "boolean" }, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "habits", "reading", "habit_steps", "day_types", ...planningAreas, ...personalEditAreas] },
+      ...dayTypeFields, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
@@ -1272,6 +1287,7 @@ export const tools: Tool[] = [
           throw new ToolFailure("Unknown tag");
         }
       }
+      if (area === "day_types") return editDayType(api, args);
       if (area === "habit_steps") return habitSteps(api, args, "edit");
       if (isPlanningArea(area)) return planning(api, args, true);
       if (isPersonalEditArea(area)) return personal(api, args, true);
@@ -1309,11 +1325,12 @@ export const tools: Tool[] = [
         if (typeof expected !== "string" || !expected.trim() || expected.length > 120) throw new ToolFailure("Supply the current name as expected.");
         filter.name = "eq." + expected;
       }
-      return api.records(async db => {
+      const saved = await api.records(async db => {
         const rows = await db.rest<Json[]>(area, filter, "PATCH", patch, "return=representation");
         if (rows.length !== 1) throw new ToolFailure("Item changed. Read again before editing.");
         return rows[0];
       });
+      return "archive" in args ? { ...saved, ...await cleanHabit(cleanup(api), record, id, archive ? "archive" : "restore") } : saved;
     },
   },
 ];
