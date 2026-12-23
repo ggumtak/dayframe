@@ -172,6 +172,9 @@ import { isRecordKind, recordCopy } from '@/features/ai/recordCopy';
 import { applyRecordEdits, isRecordEdit, restoreRoutines } from '@/features/ai/recordRuntime';
 import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
 import { undoFailed } from '@/features/ai/writingCopy';
+import { AppliedRow } from '@/features/ai/AppliedRow';
+import type { AppliedItem } from '@/features/ai/laterUndo';
+import { useLaterUndo } from '@/features/ai/useLaterUndo';
 import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -1803,6 +1806,7 @@ export default function AskAssistant() {
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
+  const later = useLaterUndo(account?.id);
   const taskRun = useTaskRun();
   const runRef = useRef(taskRun);
   useEffect(() => { runRef.current = taskRun; }, [taskRun]);
@@ -2208,6 +2212,8 @@ export default function AskAssistant() {
         && (ordered[0].kind === 'complete_task' || ordered[0].kind === 'delete_task');
 
       const applied: string[] = [];
+      const appliedItems: Omit<AppliedItem, 'line'>[] = [];
+      const madeIds = new Map<CommandAction, string>();
       const appliedCommands: CommandAction[] = [];
       const placed = new Map<string, number>();
       const createdListsByName = new Map<string, string>();
@@ -2298,7 +2304,7 @@ export default function AskAssistant() {
       const describeCtx = buildLiveDescribeContext(todayNow, liveOverrides);
 
       for (const action of ordered) {
-        const countBefore = appliedCount;
+        const countBefore = appliedCount, stepsBefore = undoSteps.length;
         describeCtx.habitMeta = getHabitMetaMap();
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
@@ -2632,6 +2638,7 @@ export default function AskAssistant() {
             ...(action.addTags.length ? { tagNames: action.addTags } : {}),
           });
 
+          madeIds.set(action, createdId);
           if (!isSubtask) {
             cleanSubtasks.forEach((subTitle, index) => {
               taskActions.create({
@@ -3131,6 +3138,7 @@ export default function AskAssistant() {
             target_count: target,
             timezone: zone,
           });
+          madeIds.set(action, habitId);
           createdHabitsByTitle.set(normalizeNameKey(action.title), habitId);
           batchKnownHabitIds.add(habitId);
           liveHabitById.set(habitId, {
@@ -3864,6 +3872,8 @@ export default function AskAssistant() {
         }
 
         if (appliedCount > countBefore) {
+          appliedItems.push({ action, day: liveTodayIso, steps: undoSteps.slice(stepsBefore),
+            id: madeIds.get(action) ?? (action.habitId ? resolveActiveHabitId(action.habitId) : action.taskId ?? '') });
           appliedActions.current.add(action);
           appliedCommands.push(action);
           applied.push(actionHistory(action, summary));
@@ -3906,6 +3916,11 @@ export default function AskAssistant() {
         return { appliedCount, showedToast: true };
       }
       if (flowHandledToast) return { appliedCount, showedToast: true };
+      // While the chat is in front its newest message offers the undo, so no toast has to cover the composer.
+      if (!navigate && requestScope.current && activeRoomIdRef.current === targetRoomId
+        && await later.keep(targetRoomId, appliedItems.map((item, index) => ({ ...item, line: applied[index] })), allUndoable)) {
+        allUndoable = false;
+      }
 
       const onlyDeletes = appliedCommands.every(isDeleteAction);
       const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
@@ -4668,14 +4683,16 @@ export default function AskAssistant() {
     [messages, visibleCount],
   );
 
-  const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (
+  const { change: appliedChange, run: undoApplied } = later;
+  const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (<>
     <ChatBubble
       message={item}
       activeDraft={!!showDrafts && item.status === 'pending' && item.id === messages.at(-1)?.id}
       stamp={formatMessageTime(item.at, zone, now, todayIso, timeFormat, dayStartHour)}
       onCopy={handleCopyMessage}
     />
-  ), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages]);
+    {item.id === appliedChange?.messageId ? <AppliedRow change={appliedChange} onUndo={() => void undoApplied()} /> : null}
+  </>), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages, appliedChange, undoApplied]);
 
   const handleChatScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
     followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
