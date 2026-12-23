@@ -2001,6 +2001,37 @@ test("planning roles swap in one call and the pair is validated once", async () 
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m })).text, /both planning roles/);
 });
 
+test("meditation settings are personal, revisioned, strict and never accept files or unrelated fields", async () => {
+  const area = "meditation_settings";
+  const denied = await backend();
+  assert.match((await denied.call("get_personal_record", { area })).text, /Private records disabled/);
+  assert.equal(denied.calls.length, 0);
+  const { call } = await backend({ personal: true, paged: true });
+  const read = async () => JSON.parse((await call("get_personal_record", { area })).text);
+  assert.equal((await read()).value.duration_minutes, 10);
+  assert.equal((await call("edit_item", { area, revision: 0, duration_minutes: 17 })).isError, false);
+  for (const patch of [{ revision: 0, end_bell: false }, { sound_id: "file" }, { archive: false },
+    { completion_target: { kind: "none", id: "fake" } }, { area: "tasks", sound_volume: 1 }, { end_bell: "false" }]) {
+    assert.equal((await call("edit_item", { area, revision: 1, ...patch })).isError, true);
+  }
+  assert.equal((await read()).value.duration_minutes, 17);
+  assert.equal((await read()).value.fade_after_minutes, 4);
+  assert.equal((await call("edit_item", { area, revision: 1, fade_after_minutes: 0, interval_bell_minutes: 7 })).isError, false);
+  assert.equal((await call("edit_item", { area, revision: 2, fade_after_minutes: 181 })).isError, true);
+  const { fade_after_minutes, interval_bell_minutes } = (await read()).value;
+  assert.deepEqual([fade_after_minutes, interval_bell_minutes], [0, 7]);
+});
+
+test("MCP persists canonical meditation bindings for uppercase UUIDs", async () => {
+  const area = "meditation_settings";
+  const id = crypto.randomUUID();
+  const { call, records } = await backend({ personal: true, paged: true, habits: [{ id, name: "Tea" }] });
+  const result = await call("edit_item", { area, revision: 0, completion_target: { kind: "habit", id: id.toUpperCase() } });
+  assert.equal(result.isError, false, result.text);
+  const saved = records.get("dayframe-meditation-v1")!.payload as { completionTarget: { id: string } };
+  assert.equal(saved.completionTarget.id, id);
+});
+
 test("task kinds never expose a reserved tag, including tag IDs and parsed names", async () => {
   const hidden = "__df_checkonly";
   const id = "12121212-1212-4121-8121-121212121212";

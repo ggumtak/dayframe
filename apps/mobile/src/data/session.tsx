@@ -46,6 +46,7 @@ let ownership: Promise<void> = Promise.resolve();
 async function detachAccount(previous: string | null) {
   // A note being typed is saved while its account is still the open one.
   if (previous) await flushWriters(previous);
+  if (previous) await import('../features/meditation/transport').then(m => m.detachMeditation(previous, false));
   await detachRecords(previous);
   if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
 }

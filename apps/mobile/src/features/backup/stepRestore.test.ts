@@ -40,7 +40,9 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     exportPlanningDrafts = none, exportReading = none, accessEbooks = none, ebookProtection = none, exportEbooks = none, importEbook = none,
     accessNotes = (_, change) => change ? state.notes = change(state.notes) : state.notes, notesProtection = () => state.badNotes, flushWriters = () => !state.unwritten, backupLine = n => 'notes ' + n, backupPartial = 'skipped notes', exportSkin = none, exportWorkouts = none, exportPrograms = none,
     importPlanning = none, importPlanningExtras = none, importPlanningDrafts = none, importReading = none, importSkin = none,
-    importWorkout = none, restoreProgramBackup = none, skinKey = 'skin', isSkinKey = () => false, isPlanningKey = isSkinKey,
+    importWorkout = none, restoreProgramBackup = none, accessMeditation = none, exportMeditation = none, importMeditation = none,
+    meditationKey = 'meditation', occupied = () => state.locked,
+    audio = { get available() { return !!state.native; }, call: async () => state.native() }, skinKey = 'skin', isSkinKey = () => false, isPlanningKey = isSkinKey,
     isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isEbookKey = isSkinKey, isWorkoutKey = isSkinKey,
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
@@ -76,10 +78,17 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
       const file = buildBackup(server, { ...device, ...exportSteps(early ? link(checked) : checked), ...exportPages(growth) },
         { version: 'test', update: '' }, new Date(), { owner, bucket: [], deletedIds: [], partial: true });
       const chunks = encodeBackup(file);
-      Object.assign(state, { owner, online: false, growth: new Map(), steps: new Map(), notes: new Map(), device: {}, sent: {},
+      Object.assign(state, { owner, online: false, pending: undefined, growth: new Map(), steps: new Map(), notes: new Map(), device: {}, sent: {},
         live: { ...emptyData(), habits: [{ ...habit, id: to }] }, file: await decodeBackup(async () => chunks.next().value ?? new Uint8Array()) });
       const preview = await pickBackup(owner);
       assert.ok(preview);
+      // Only a meditation in progress stops a restore, and it says so. Finished ones still waiting to be sent do not.
+      Object.assign(state, { native: () => ({ live: { id: 'x' }, pending: 1 }) });
+      await assert.rejects(restoreBackup(owner, preview.file), /^Error: busy$/);
+      Object.assign(state, { native: () => { throw Error('closed'); }, locked: true });
+      await assert.rejects(restoreBackup(owner, preview.file), /^Error: busy$/);
+      assert.equal(state.pending, undefined);
+      Object.assign(state, { native: early ? () => ({ pending: 2 }) : () => { throw Error('closed'); }, locked: false });
       for (let i = 0; i < 2; i++) {
         assert.equal((await restoreBackup(owner, preview.file)).warning, '');
         assert.deepEqual(state.pending, server);

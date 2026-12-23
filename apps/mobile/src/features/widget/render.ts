@@ -1097,7 +1097,13 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         && rawMinutes <= FOCUS_LIMITS.focus.max
         ? Math.round(rawMinutes)
         : prefs.focusPrimaryMinutes;
-      await startFocus(validMinutes);
+      const { widgetStart } = await import('../meditation/transport');
+      const problem = await widgetStart(async () => {
+        const { auth } = await import('../../lib/auth');
+        return (await auth.getSession()).data.session?.user.id;
+      }, () => startFocus(validMinutes));
+      if (problem) await update((current) => ({ ...current,
+        notice: problem === 'offline' ? '연결되지 않아 시작하지 못했습니다' : '시작하지 못했습니다. 앱에서 확인해 주세요' }));
     } else if (clickAction === ACTIONS.stopFocus) await stopFocus(String(data.id ?? ''), prefs);
     else if (clickAction === ACTIONS.extendFocus) {
       await extendFocus(String(data.id ?? ''), Number(data.addSeconds) || 300);

@@ -1,3 +1,4 @@
+import { exportMeditation, importMeditation, meditationKey } from '@/features/meditation/state';
 import { stepCopy } from '../habitSteps/copy';
 import { exportSteps } from '../habitSteps/state';
 import { drainAccount } from '../sync/assistantSave';
@@ -27,7 +28,7 @@ import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/stat
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
-  accessNotes, notesProtection, accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  accessNotes, notesProtection, accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   ownerKeys, recordStorage, restoreRecord, saveRecordEdits,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
@@ -91,11 +92,12 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const planningDrafts = exportPlanningDrafts(await accessPlanningDrafts(owner));
   const steps = exportSteps(await accessSteps(owner));
   const reading = exportReading(await accessReading(owner));
+  const meditation = exportMeditation(await accessMeditation(owner));
   const ebooks = exportEbooks(await accessEbooks(owner));
   const notes = exportNotes(await accessNotes(owner));
   checkAccount(owner);
   return { ...Object.fromEntries([...new Map(pairs)].filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...notes, ...steps };
+    ...meditation, ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...notes, ...steps };
 }
 
 export async function exportBackup(owner: string) {
@@ -168,6 +170,9 @@ export async function pickBackup(owner: string) {
 async function restoreDevice(owner: string, incoming: BackupFile['device']) {
   const before = await deviceData(owner);
   const writes = Object.entries(mergeDevice(before, incoming));
+  for (const [key, raw] of writes) {
+    if (key === meditationKey) await accessMeditation(owner, book => importMeditation(book, raw));
+  }
   const planning = writes.filter(([key]) => isPlanningKey(key));
   if (planning.length) {
     checkAccount(owner);
@@ -228,7 +233,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
   }
   const skippedNotes = left > 0 || Object.keys(incoming).some(key => isNoteKey(key) && notesProtection(owner)?.has(key));
   for (const [key, raw] of writes) {
-    if (isNoteKey(key) || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) continue;
+    if (key === meditationKey || isNoteKey(key) || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {
@@ -249,6 +254,9 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
 /** The same path works without connectivity. Keep the file until every step succeeds.
  * Re-selecting it after interruption computes the remaining additions from disk. */
 export async function restoreBackup(owner: string, file: BackupFile) {
+  const { audio, occupied } = await import('../meditation/transport');
+  // A finished session waiting to be sent has its own evidence and never overwrites a restored row.
+  if (occupied() || (audio.available && (await audio.call(owner, 'snapshot').catch(() => undefined))?.live)) throw Error('busy');
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);

@@ -140,6 +140,11 @@ export const OPERATIONS: readonly Operation[] = [
   // Focus
   read('focus.history', INCLUDED, at('list_history', 'focus')),
   device('focus.timer', ai('start_focus', 'pause_focus', 'resume_focus', 'finish_focus'), PHONE),
+  read('meditation.read_settings', INCLUDED, at('get_personal_record', 'meditation_settings'), personal),
+  write('meditation.settings', setting('meditation_duration_minutes', 'meditation_interval_bell_minutes', 'meditation_fade_after_minutes',
+    'meditation_end_bell', 'meditation_sound', 'meditation_sound_volume', 'meditation_bell_volume', 'meditation_completion_target'),
+  at('edit_item', 'meditation_settings', undefined, 'duration_minutes', 'interval_bell_minutes', 'fade_after_minutes', 'end_bell',
+    'sound_id', 'sound_volume', 'bell_volume', 'completion_target'), personal),
   device('focus.task_run', ai('start_run_focus', 'advance_run_focus', 'stop_run_focus'), PHONE),
   device('focus.blocked_apps', none('phone-only: the list of installed apps stays on the device'), none('phone-only: an outside assistant must not weaken the guard')),
   write('break_idea.edit', ai('add_break_idea'), at('edit_item', 'break_ideas', undefined, 'ideas')),

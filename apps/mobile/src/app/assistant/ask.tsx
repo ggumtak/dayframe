@@ -1,3 +1,5 @@
+import { meditationLabels } from '@/features/meditation/assistant';
+import { applyMeditation, meditationWorkspace } from '@/features/meditation/assistantRuntime';
 import { applyTaskApp, describeApp, describeSubjectApps, linkedTaskApps } from '@/features/appLink/assistant';
 import { taskPomos } from '@/features/tasks/taskPomo';
 import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
@@ -402,6 +404,7 @@ const MESSAGE_STATUS_LABEL: Record<ChatMessageStatus, string> = {
 };
 
 const SETTING_LABEL: Record<AiSettingKey, string> = {
+  ...meditationLabels,
   planning_enabled: planningCopy.planningEnabled,
   planning_open_on_boot: planningCopy.planningBoot,
   planning_quiet_until_done: planningCopy.planningQuiet,
@@ -2300,7 +2303,11 @@ export default function AskAssistant() {
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
 
-        if (action.stepProposal) {
+        if (action.operation && 'meditation' in action.operation) {
+          if (ordered.length !== 1 || !await applyMeditation(action.operation).catch(() => false)) { staleCount++; continue; }
+          allUndoable = false;
+          appliedCount++;
+        } else if (action.stepProposal) {
           const { habit, change } = action.stepProposal;
           if (!account || claimedAccountId() !== account.id || !change || autoChat) {
             staleCount++;
@@ -4288,6 +4295,7 @@ export default function AskAssistant() {
     if (hasFeedback && claimedAccountId() !== account?.id) return;
     const workspace: Workspace = {
       planning: planningInfo?.planning,
+      meditation: account ? await meditationWorkspace(account.id) : undefined,
       planningAssist,
       dayUndo: account ? buildDayUndo(account.id, liveHabits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }))) : undefined,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),

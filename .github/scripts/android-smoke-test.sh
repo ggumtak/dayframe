@@ -424,6 +424,162 @@ drag_lines | grep "run=checklist " > "$out/checklist.txt"
   || fail "A gesture also completed another task."
 report_frames checklist
 
+# 명상: the app's own transport against the real player, with a made-up owner, no account and no network
+# (features/selfCheck/meditationSteps.ts). Each link runs one step and logs one line; a missing line is a failure.
+med_step() { # <step> [seconds to wait] [soft]
+  adb shell am start -W -a android.intent.action.VIEW -d "dayframe://self-check-drag?run=meditation-$1" -n "$package/.MainActivity" > /dev/null
+  local line="" _
+  for _ in $(seq 1 "${2:-60}"); do
+    line="$(adb logcat -d -s ReactNativeJS:V | grep -oE "DAYFRAME_SELF_CHECK_MEDITATION $1 (ok|fail).*" | tail -1 || true)"
+    [[ -n "$line" ]] && break
+    sleep 1
+  done
+  echo "${line:-meditation $1: no answer}"
+  [[ "${3:-}" == soft ]] && return
+  [[ "$line" == *" $1 ok "* ]] || med_fail "$1: ${line:-no answer}"
+}
+med_file() { # A failure is reported at the end, with the other failures.
+  local line
+  line="$(med_step "$1" "$2" soft)"
+  echo "$line"
+  [[ "$line" == *" $1 ok "* ]] && return
+  drag_failures+=("Meditation $line")
+  adb logcat -d | grep -E "DayframeMeditation|NuMediaExtractor|MP3Extractor|mediaextractor" | tail -40 | tee -a "$out/meditation-import.txt" || true
+}
+med_fail() {
+  adb logcat -d > "$out/logcat.txt"
+  adb shell dumpsys activity services "$package" > "$out/meditation-services.txt" || true
+  adb shell dumpsys audio > "$out/meditation-audio.txt" || true
+  adb exec-out screencap -p > "$out/meditation-failure.png" || true
+  grep -E "DayframeMeditation|AudioHardening|AudioTrack|ForegroundService" "$out/logcat.txt" | tail -40 || true
+  if [[ "$1" == *"audio position"* ]]; then
+    echo "::error::The emulator's audio output did not advance. This is not skipped. If the player is not at fault, start PulseAudio with a null sink on the runner and take -noaudio out of build-android-apk.yml."
+  fi
+  for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
+  fail "Meditation: $1"
+}
+# Each of these reads a whole dump first: a pipe that `grep -q` closes early would look like a failure here.
+# In the foreground as media playback.
+med_playing() {
+  local dump; dump="$(adb shell dumpsys activity services "$package" | tr -d '\r' | grep -A40 "ServiceRecord{.*MeditationAudioService" || true)"
+  grep -qE "isForeground=true.*foregroundId=42370 types=(0x)?0*2( |$)" <<< "$dump"
+}
+med_service() { local dump; dump="$(adb shell dumpsys activity services "$package")"; grep -q "ServiceRecord{.*MeditationAudioService" <<< "$dump"; }
+med_notified() { local dump; dump="$(adb shell dumpsys notification --noredact)"; grep -qE "NotificationRecord\(.*pkg=$package .*id=42370 " <<< "$dump"; }
+med_focus() { local dump; dump="$(adb shell dumpsys audio | tr -d '\r' | sed -n '/Audio Focus stack entries/,/^ *$/p')"; grep -q "pack: $package" <<< "$dump"; }
+med_gone() { # Nothing may stay behind.
+  sleep 2
+  if med_service; then med_fail "$1: the service is still there"; fi
+  if med_notified; then med_fail "$1: the notification is still there"; fi
+  if med_focus; then med_fail "$1: the audio focus is still held"; fi
+}
+# From Android 16 on, the system logs playback that it would silence because the app looks inactive. Killing the app while it
+# plays, as med_reopen does, logs the same line: the service is gone a moment before the sound. Only that one is left out.
+med_since="01-01 00:00:00.000"
+med_muted() { # <when>
+  local lines
+  lines="$(adb logcat -d -v threadtime -T "$med_since" | grep "AudioHardening.*$package" || true)"
+  if [[ -n "$lines" ]]; then echo "$lines"; med_fail "$1: Android says it would silence the sound"; fi
+}
+med_reopen() {
+  med_muted "before the restart"
+  adb shell am force-stop "$package"
+  sleep 2
+  med_since="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
+  adb shell am start -W -n "$package/.MainActivity" > /dev/null
+  local pid _
+  for _ in $(seq 1 45); do
+    pid="$(adb shell pidof "$package" | tr -d '\r' || true)"
+    if [[ -n "$pid" && -n "$(adb logcat -d --pid="$pid" -s ReactNativeJS:V | grep -E "DAYFRAME_SELF_CHECK (ok|fail)" || true)" ]]; then sleep 3; return; fi
+    sleep 1
+  done
+  med_fail "the app did not start again"
+}
+med_tap() { # <text>: a button of the notification, which may be folded.
+  local where left top right bottom
+  adb shell cmd statusbar expand-notifications
+  sleep 2
+  adb shell uiautomator dump /sdcard/shade.xml > /dev/null 2>&1 || return 1
+  adb shell cat /sdcard/shade.xml > "$out/meditation-shade.xml"
+  where="$(grep -oE "text=\"$1\"[^>]*class=\"android.widget.Button\"[^>]*bounds=\"[^\"]*\"" "$out/meditation-shade.xml" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)" || return 1
+  read -r left top right bottom <<< "$(tr -c '0-9' ' ' <<< "$where")"
+  adb shell input tap $(( (left + right) / 2 )) $(( (top + bottom) / 2 ))
+  sleep 3
+}
+
+adb logcat -d > "$out/before-meditation-logcat.txt"
+adb logcat -c
+med_reopen
+med_step start
+med_playing || med_fail "start: no media playback service in the foreground"
+med_focus || med_fail "start: no audio focus"
+med_notified || med_fail "start: no notification"
+med_step pause
+if med_playing; then med_fail "pause: the service stayed in the foreground"; fi
+if med_focus; then med_fail "pause: the audio focus is still held"; fi
+med_step resume
+# Long enough in the background for a whole minute to reach the disk, then the process is killed.
+adb shell input keyevent KEYCODE_HOME
+sleep 66
+med_playing || med_fail "home: the service stopped in the background"
+med_reopen
+med_step recover
+med_gone recover
+med_reopen
+med_step empty
+med_step natural 100
+med_gone natural
+# Imported music. One refused file does not hide what happens to the next.
+med_file import 90
+med_file formats 90
+med_file many 110
+med_file mp3 90
+med_file vbr 90
+med_file long 120
+med_file m4a 120
+# Screen off and Doze for a whole session: fade, silence, bells, natural end. The player logs the loudest sample of
+# every second only while this property is set.
+adb shell setprop log.tag.DayframeMeditation DEBUG
+med_step timeline
+adb shell input keyevent KEYCODE_SLEEP
+adb shell dumpsys battery unplug > /dev/null
+sleep 5
+adb shell dumpsys deviceidle force-idle || echo "::warning::This image would not enter Doze."
+sleep 215
+med_playing || med_fail "silence: the service stopped with the screen off"
+med_muted silence
+med_notified || med_fail "silence: the notification is gone"
+adb shell dumpsys power | grep -E "mWakefulness=|mIsPlugged" | tr -d '\r' | sort -u || true
+adb shell dumpsys power > "$out/meditation-power.txt" || true
+sleep 95
+adb logcat -d -v epoch -s DayframeMeditation:D > "$out/meditation-seconds.txt"
+adb shell dumpsys deviceidle unforce > /dev/null || true
+adb shell dumpsys battery reset
+adb shell setprop log.tag.DayframeMeditation INFO
+grep -q "mWakefulness=Awake" "$out/meditation-power.txt" && med_fail "silence: the screen was not off"
+python3 .github/scripts/android-meditation-seconds.py < "$out/meditation-seconds.txt" || med_fail "silence: wrong sound or bells"
+med_gone silence
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+sleep 2
+med_step finished
+# The buttons in the shade. Android's shade differs by version, so a button that cannot be found or tapped only warns.
+med_step shade
+if med_tap 일시정지 && ! med_playing; then
+  echo "The shade's pause works."
+  if med_tap 이어하기 && med_playing; then echo "The shade's resume works."
+  else echo "::warning::The meditation could not be resumed from the shade; see meditation-shade.xml."; fi
+else echo "::warning::The meditation could not be paused from the shade; see meditation-shade.xml."; fi
+adb exec-out screencap -p > "$out/meditation-shade.png"
+adb shell cmd statusbar collapse
+med_step erase
+med_gone erase
+adb logcat -d > "$out/meditation-logcat.txt"
+grep -E "refused by|opened after|playback did not start|output or decoder stalled" "$out/meditation-logcat.txt" || true
+if grep -E -A8 "FATAL EXCEPTION|ANR in $package" "$out/meditation-logcat.txt"; then med_fail "a crash or a hang in the log"; fi
+med_muted "since the last restart"
+grep "DAYFRAME_SELF_CHECK_MEDITATION" "$out/meditation-logcat.txt" > "$out/meditation.txt"
+
 if (( ${#drag_failures[@]} )); then
   for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
   exit 1

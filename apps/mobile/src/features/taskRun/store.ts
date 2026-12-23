@@ -1,3 +1,4 @@
+import { blockMeditation } from '@/features/meditation/transport';
 import { queryClient } from '@/data/client';
 import { hasUnpublishedStart } from '@/data/focus';
 import { keys } from '@/data/keys';
@@ -17,6 +18,7 @@ export function ownsSession(session: string) {
 }
 
 export function blockHabitRun() {
+  if (blockMeditation()) return true;
   const run = taskRun.get();
   const active = run && run.index < run.steps.length;
   const sessions = queryClient.getQueryData<FocusSession[]>(keys.focus);

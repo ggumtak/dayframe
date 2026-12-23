@@ -1,3 +1,4 @@
+import { settlementInput } from "../supabase/functions/api/meditationSettlement.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { stringify } from "yaml";
 import { z } from "zod";
@@ -49,6 +50,7 @@ const schemas: Record<string, object> = {
   HabitStats: obj({ as_of: date, current_streak: int, longest_streak: int, completed_periods: int,
     evaluated_periods: int, completion_rate: nullable({ type: "number", minimum: 0, maximum: 1 }),
     current_period_count: int }),
+  MeditationResult: obj({ result: enumOf("applied", "skipped", "review") }),
   FocusSession: obj({ ...owned, task_id: nullable(uuid), habit_id: nullable(uuid), started_at: stamp,
     ended_at: nullable(stamp), planned_seconds: int, status: enumOf("running", "completed", "cancelled") }),
   AppVersion: obj({ latestVersion: str, versionCode: int, minSupportedVersion: str,
@@ -61,7 +63,7 @@ const inputs = {
   UserPatch: v.userPatch, ProjectInput: v.project, ProjectPatch: v.project.partial(), SectionInput: v.section,
   SectionPatch: v.project.partial(), TagInput: v.tag, TaskInput: v.task, TaskPatch: v.taskPatch, ParseTaskInput: v.parse,
   CompleteTaskInput: v.complete, HabitInput: v.habit, HabitPatch: v.habitPatch, HabitLogInput: v.log,
-  FocusInput: v.focus, FinishFocusInput: v.finish, McpConnectionInput: v.mcpConnection,
+  MeditationSettlement: settlementInput, FocusInput: v.focus, FinishFocusInput: v.finish, McpConnectionInput: v.mcpConnection,
 };
 for (const [name, input] of Object.entries(inputs)) {
   const { $schema: _dialect, ...jsonSchema } = z.toJSONSchema(input, { io: "input" });
@@ -181,6 +183,8 @@ const logDate = path("date", date, "Habit-local log date.");
 operation("/habits/{id}/logs/{date}", "put", "upsertHabitLog", "Set a habit log for a date", "Habits",
   { input: "HabitLogInput", result: "HabitLog", parameters: [id, logDate], description: "Replaces the daily total, including when retried." });
 operation("/habits/{id}/logs/{date}", "delete", "deleteHabitLog", "Delete a habit log", "Habits", { status: 204, parameters: [id, logDate] });
+operation("/meditations/settle", "post", "settleMeditation", "Apply one explicitly linked meditation completion", "Focus",
+  { input: "MeditationSettlement", result: "MeditationResult" });
 operation("/habits/{id}/step-logs/{date}", "put", "insertStepLog", "Complete an empty day after a direct checklist tap", "Habits",
   { result: "StepLogResult", parameters: [id, logDate], description: "Inserts completed/1 only if absent. A conflict returns inserted false and a null receipt." });
 operation("/habits/{id}/step-logs/{date}", "delete", "undoStepLog", "Undo an unchanged checklist completion", "Habits",

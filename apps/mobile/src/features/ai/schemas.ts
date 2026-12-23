@@ -1,3 +1,4 @@
+import { parseMeditation } from '../meditation/assistant.ts';
 import { isHiddenTag, type TaskKind } from '../tasks/taskKind.ts';
 import { parseStepOperation, type Proposal, type StepContext, stepKinds } from '../habitSteps/assistant.ts';
 // The JSON shape each feature asks for (sent as `output_config.format`) and the code that checks a reply
@@ -274,6 +275,8 @@ export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS, ...step
 export type CommandActionKind = typeof COMMAND_KINDS[number];
 
 export const AI_SETTING_KEYS = [
+  'meditation_duration_minutes', 'meditation_interval_bell_minutes', 'meditation_fade_after_minutes', 'meditation_end_bell', 'meditation_sound',
+  'meditation_sound_volume', 'meditation_bell_volume', 'meditation_completion_target',
   // Appearance
   'theme_mode',
   'accent',
@@ -325,6 +328,7 @@ export const AI_SETTING_KEYS = [
 ] as const;
 
 export type AiSettingKey = typeof AI_SETTING_KEYS[number];
+type SimpleSetting = Exclude<AiSettingKey, `meditation_${string}`>;
 
 export const COMMAND_PARAM_KEYS = [
   ...READING_PARAMS, 'step_id', 'after_id', 'checked', 'offset',
@@ -498,7 +502,7 @@ export interface CommandAction {
   /** Non-empty sorted unique ISO weekdays 1..7 for set_weekday_kind. */
   dayWeekdays: number[] | null;
   /** Whitelisted setting key for update_setting. */
-  settingKey: AiSettingKey | null;
+  settingKey: SimpleSetting | null;
   /** Validated normalized setting value for update_setting. */
   settingValue: string | null;
   /** Target rotation group ID for update_rotation / delete_rotation. */
@@ -1205,6 +1209,10 @@ const SETTING_SWIPE_ACTIONS = new Set(['complete', 'tomorrow', 'schedule', 'focu
 const SETTING_SWIPE_RIGHT_SECONDARIES = new Set(['delete', 'schedule', 'tomorrow', 'focus', 'none']);
 const SETTING_AI_AUTO_RESET_DAYS = new Set([0, 1, 7, 30]);
 
+function isMeditationSetting(key: AiSettingKey): key is Exclude<AiSettingKey, SimpleSetting> {
+  return key.startsWith('meditation_');
+}
+
 function parseSettingKey(value: unknown): AiSettingKey | null {
   if (typeof value !== 'string') return null;
   const normalized = value.trim().toLowerCase();
@@ -1232,7 +1240,7 @@ function parseSettingIntSet(value: unknown, allowed: ReadonlySet<number>): strin
   return n !== null && allowed.has(n) ? String(n) : null;
 }
 
-function parseSettingValue(key: AiSettingKey, value: unknown, allowedListNames: readonly string[]): string | null {
+function parseSettingValue(key: SimpleSetting, value: unknown, allowedListNames: readonly string[]): string | null {
   if (isViewSetting(key)) return parseViewSetting(key, value);
   switch (key) {
     case 'theme_mode':
@@ -1699,7 +1707,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     if (context.workspace?.attachment?.reading && !isReadingKind(kind) && kind !== 'open_screen') continue;
     // Never copy an attached program into an unrelated action or its history.
     if (context.workspace?.attachment?.program && (kind !== 'set_workout_program' || raw.actions.length !== 1)) continue;
-    if (kind === 'set_workout_program' && (!Array.isArray(item.params) ||
+    const meditation = (kind === 'update_setting' || kind.endsWith('_focus')) && (
+      (Array.isArray(item.params) && item.params.some(p => isRecord(p) && (p.value === 'meditation' ||
+        (typeof p.value === 'string' && p.value.startsWith('meditation_'))))) ||
+      (!!context.workspace?.meditation?.running && kind.endsWith('_focus')));
+    if (meditation && raw.actions.length !== 1) { actions.length = 0; break; }
+    if ((meditation || kind === 'set_workout_program') && (!Array.isArray(item.params) ||
       Object.keys(item).some(k => !['kind', 'target_id', 'params'].includes(k)) ||
       item.params.some(p => !isRecord(p) || typeof p.value !== 'string' || !p.value.trim()
         || Object.keys(p).some(k => k !== 'key' && k !== 'value')) ||
@@ -1738,6 +1751,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
       const operation = parseWorkspaceOperation(kind, input.targetId,
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
+      if (operation && 'meditation' in operation && !meditation) continue;
       if (!operation) {
         // The reply may already speak of it as prepared.
         const left = kind === 'delete_focus_record' ? recordCopy.focusMissing : recordCopy.leftOut;
@@ -2288,6 +2302,13 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     } else if (kind === 'update_setting') {
       const settingKey = parseSettingKey(getRaw('setting_key'));
       if (!settingKey) continue;
+      if (isMeditationSetting(settingKey)) {
+        if (!meditation || !context.workspace || input.hasUnknownParam || input.nonEmptyKeys.size !== 2 ||
+          (input.targetId !== undefined && typeof input.targetId !== 'string')) continue;
+        const operation = parseMeditation(kind, input.targetId ?? '', input.scalars, context.workspace);
+        if (operation) actions.push({ ...base, operation });
+        continue;
+      }
       const settingValue = parseSettingValue(settingKey, getRaw('setting_value'), allowedListNames);
       if (settingValue === null) continue;
       if (settingKey.startsWith('planning_')) {

@@ -1,3 +1,4 @@
+import { MeditationBridge } from '@/features/meditation/MeditationBridge';
 // Importing the data modules registers every write's defaults before the saved cache is restored,
 // so writes queued while offline in a previous run know how to resume.
 import '@/data/focus';
@@ -124,6 +125,7 @@ function SignedInShell() {
   const planningBanner = usePlanningBannerShown();
   return (
     <TopChromeInsetContext.Provider value={topBarVisible || planningBanner}>
+      <MeditationBridge />
       <FocusLiveNotificationBridge />
       <RoutineReconcile />
       <PlanningBridge />

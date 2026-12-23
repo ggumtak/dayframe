@@ -1,3 +1,4 @@
+import { blockMeditation, useOccupied } from '@/features/meditation/transport';
 import { useMinute } from '@/lib/clock';
 import { liveKinds, refreshKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -101,7 +102,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const current = tasks?.get(queue.steps[queue.index]?.id);
   const following = tasks && active && run.session ? advance(run, tasks, checks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
-  const blocked = pending || (next && !focusable.has(next.id)) ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
+  const meditating = useOccupied();
+  const blocked = meditating ? 'busy' : pending || (next && !focusable.has(next.id)) ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
     ?? (routine.active ? 'routine' : (focus.onBreak && !resting) || (focus.running && !queue.session) ? 'busy' : undefined);
   // Bind AI approval to this exact list, cursor, focus session and task settings.
   const preview: RunPreview = {
@@ -120,6 +122,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       || queryClient.getQueryData(keys.focus) !== sessions) return false;
     const stop = action === 'stop_run_focus';
     if (action === 'start_run_focus' ? active : !active) return false;
+    if (!stop && blockMeditation()) return false;
     if (!stop && (blocked || isRoutineRunActive() || habitModalOpen())) {
       if (blocked === 'loading') refreshKinds();
       else showToast(copy[blocked ?? 'routine'], { why: 'blocked' });

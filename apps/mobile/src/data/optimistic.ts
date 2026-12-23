@@ -109,7 +109,7 @@ function sameKey(a: readonly unknown[] | undefined, b: readonly unknown[]): bool
   return !!a && a.length === b.length && a.every((item, index) => item === b[index]);
 }
 
-function mutationTargetsTask(mutation: PendingMutationLike, taskId: string): boolean {
+export function mutationTargetsTask(mutation: PendingMutationLike, taskId: string): boolean {
   const key = mutation.mutationKey;
   const vars = mutation.variables as Record<string, unknown> | string | { id?: string }[] | undefined;
   if (sameKey(key, writes.createTask) || sameKey(key, writes.updateTask)

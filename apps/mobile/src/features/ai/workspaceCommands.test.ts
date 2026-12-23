@@ -1,3 +1,4 @@
+import { defaults as meditationDefaults } from '../../../../../packages/shared/meditation.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
@@ -629,6 +630,30 @@ test('E: day-type undo previews the exact latest change and runs alone', () => {
   assert.match(prompt, /"dayTypeUndo":\{"available":true/);
   assert.match(prompt, /"planningRoles"/);
   assert.doesNotMatch(prompt, /draft-w/, 'write ids stay on the phone');
+});
+
+test('meditation approval keeps private state out of the prompt and rejects mismatched targets, files and batches', () => {
+  const meditation = { settings: meditationDefaults, key: 'private-session-key', local: true, available: true, eligible: false };
+  const w = { ...workspace, meditation, tasks: [{ id: morningId, name: 'A' }] };
+  const start = make('start_focus', '', { focus_mode: 'meditation' });
+  const draft = parse([start], w).actions[0]?.operation;
+  assert.ok(draft && 'meditation' in draft && draft.minutes === 10);
+  assert.doesNotMatch(workspacePrompt(w), /private-session-key/);
+  assert.equal(parse([make('start_focus', morningId, { focus_mode: 'meditation' })], w).actions.length, 0);
+  const change = (setting_key: string, setting_value: string, id = '') => make('update_setting', id, { setting_key, setting_value });
+  const bind = change('meditation_completion_target', 'task', morningId);
+  assert.equal(parse([bind], w).actions.length, 1);
+  assert.equal(parse([bind, start], w).actions.length, 0);
+  assert.equal(parse([change('theme_mode', 'dark'), start], w).actions.length, 0);
+  const fade = change('meditation_fade_after_minutes', '0');
+  assert.ok(JSON.stringify(parse([fade], w).actions).includes('"fadeAfterMinutes":0'));
+  assert.equal(parse([change('meditation_fade_after_minutes', '181')], w).actions.length, 0);
+  assert.equal(parse([change('meditation_sound', 'content://test')], w).actions.length, 0);
+  assert.equal(parse([change('meditation_completion_target', 'habit', morningId)], w).actions.length, 0);
+  assert.equal(parse([change('meditation_sound_volume', '0.25')], w).actions.length, 1);
+  const live = { ...w, meditation: { ...meditation, running: 'playing' as const } };
+  assert.equal(parse([make('pause_focus')], live).actions.length, 1);
+  assert.equal(parse([make('resume_focus')], live).actions.length, 0);
 });
 
 test('task kind and list defaults are structured edits, hidden tags and check-only starts are refused', () => {
