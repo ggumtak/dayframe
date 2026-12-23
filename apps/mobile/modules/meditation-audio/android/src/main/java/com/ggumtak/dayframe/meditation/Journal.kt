@@ -29,6 +29,11 @@ internal class Journal(context: Context, val owner: String) {
     }
   }
 
+  // Set aside when a session starts, and given up only so that its end can still be written on a full phone.
+  private val spare = File(dir,"spare")
+  fun reserveSpace() { runCatching { if (!spare.exists()) spare.writeBytes(ByteArray(262144 + file.baseFile.length().toInt())) } }
+  fun freeSpace() = spare.delete()
+
   // Only the coordinator mutates the journal. Publish only after a committed batch.
   fun edit(change: (JSONObject) -> Unit) {
     val next = JSONObject(data.toString())

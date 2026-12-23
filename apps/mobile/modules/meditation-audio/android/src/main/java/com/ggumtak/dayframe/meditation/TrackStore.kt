@@ -43,11 +43,31 @@ internal class ImportJob(val journal: Journal) {
     }
     check(!cancelled)
     val info = inspect(part)
-    for (start in listOf(0L, info.frames - info.rate)) {
-      var frames = 0
-      decode(part,info,start,{ cancelled || frames >= info.rate/2 }) { frames++ }
-      check(frames >= info.rate/3 && !cancelled)
-    }
+    probe(info,0)
+    // The stated length is a guess for a variable-bitrate MP3 without a length header. If nothing plays there, read to
+    // the real end. Playback finds that end by itself and repeats from there.
+    if (runCatching { probe(info,info.frames-info.rate) }.isFailure)
+      probe(info,checkNotNull(lateStart(info.frames,realFrames(info.rate),info.rate)))
+  }
+  private fun probe(info: AudioInfo, start: Long) {
+    var frames = 0
+    decode(part,info,start,{ cancelled || frames >= info.rate/2 }) { frames++ }
+    check(frames >= info.rate/3 && !cancelled)
+  }
+  // Reads the packets without decoding them.
+  private fun realFrames(rate: Int): Long {
+    val ex = MediaExtractor()
+    try {
+      ex.setDataSource(part.path)
+      ex.selectTrack(0)
+      var last = 0L
+      while (ex.sampleTime >= 0) {
+        check(!cancelled)
+        last = ex.sampleTime
+        if (!ex.advance()) break
+      }
+      return last*rate/1000000
+    } finally { ex.release() }
   }
 
   fun publish(name: String) {
@@ -72,6 +92,10 @@ internal fun inspect(file: File): AudioInfo {
     return AudioInfo(rate,duration*rate/1000000L)
   } finally { ex.release() }
 }
+
+// Where to check a file whose stated end is silent. Null when the file is too short or its length was not the problem.
+internal fun lateStart(stated: Long, real: Long, rate: Int) =
+  if (real >= 5L*rate && real < stated) real-rate else null
 
 // The length read at import is an estimate for some variable-bitrate files. Loop where the sound really ends,
 // but refuse a file that decodes to almost nothing. Null means the stream is broken.

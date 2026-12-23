@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -159,6 +159,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const [text, input] = useState('');
   const [track, choose] = useState('');
   const [busy, wait] = useState(false);
+  const cancelled = useRef(false);
   const [decision, decide] = useState<Awaited<ReturnType<typeof prepare>>>();
   const [review, check] = useState<Receipt>();
   const local = native?.local;
@@ -188,10 +189,11 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   };
   const pick = async () => {
     wait(true);
+    cancelled.current = false;
     try {
       const picked = await audio.pick();
       if (picked) { await invoke(owner, 'import', picked); close(); }
-    } catch { showToast(c.invalid); } finally { wait(false); }
+    } catch { if (!cancelled.current) showToast(c.invalid); } finally { wait(false); }
   };
   const bind = (completionTarget: Meditation['completionTarget']) => save({ completionTarget }, true);
   const volume = (key: 'soundVolume' | 'bellVolume') => <Level label={key === 'soundVolume' ? c.volume : c.bellVolume}
@@ -208,7 +210,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   </View>;
   const stop = (outcome: 'cancel' | 'save' | 'complete') => { if (live) report(command(live, 'stop', { outcome }).then(close)); };
   return <View style={stack}>
-    {native?.interrupted && <Action label={(native.rescued ? c.rescued : c.interrupted) + ' · ' + c.check} onPress={() => report(invoke(owner, 'clearNotice'))} />}
+    {native?.interrupted && <Action label={(native.rescued ? c.rescued[native.rescued] : c.interrupted) + ' · ' + c.check} onPress={() => report(invoke(owner, 'clearNotice'))} />}
     {native?.pending ? review?.owner === owner ? <Action label={c.review} onPress={() => open(c.review)} /> : <Txt tone="muted">{c.pending} · {c.offline}</Txt> : null}
     <Pressable disabled={!!live} onPress={() => open(c.time)} accessibilityRole={live ? 'timer' : 'button'}>
       <Clock state={native} minutes={s.durationMinutes} />
@@ -283,7 +285,11 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
             <Action label={c.rename} onPress={() => { choose(id); input(title); open(c.rename); }} />
             <Action label={c.remove} onPress={() => { choose(id); open(c.remove); }} />
           </View>)}
-          <Action label={busy ? c.cancel : c.import} disabled={!native} onPress={() => busy ? report(invoke(owner, 'cancelImport')) : void pick()} />
+          <Action label={busy ? c.cancel : c.import} disabled={!native} onPress={() => {
+            if (!busy) { void pick(); return; }
+            cancelled.current = true; // Stopping it is not a broken file.
+            report(invoke(owner, 'cancelImport'));
+          }} />
           <Txt>{c.privacy}</Txt><Txt tone="muted">{c.limits}</Txt><Txt tone="muted">{c.dnd}</Txt>
         </>}
         {sheet === c.rename && <>

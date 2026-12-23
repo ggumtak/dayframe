@@ -46,7 +46,7 @@ const large = { measure: page => page.evaluate(() => {
   adjust();
 }) };
 const problems = rescued => ({ measure: page => page.evaluate(rescued => window.fixture({
-  interrupted: true, rescued, notifications: false, pending: 1, local: 'missing' }), rescued) });
+  interrupted: true, rescued: rescued || undefined, notifications: false, pending: 1, local: 'missing' }), rescued) });
 const imported = { measure: page => page.evaluate(() => window.fixture({
   tracks: { demo: '새벽 바다 위로 번지는 햇살과 느린 피아노 연주곡' }, local: 'demo',
 })) };
@@ -66,12 +66,12 @@ export default [
   { ...fixture, name: 'short', steps: [click('명상'), click('명상 시작'), { expectText: '명상 중' }, {
     measure: page => page.evaluate(() => window.shortSession()),
   }, click('명상 마치기')] },
-  { ...fixture, name: 'notice', steps: [click('명상'), problems(false), snap('lost'), problems(true)] },
+  { ...fixture, name: 'notice', steps: [click('명상'), problems(''), snap('lost'), problems('none'), snap('none'), problems('task'), snap('task'), problems('habit')] },
   { ...fixture, name: 'landscape', viewport: { width: 640, height: 320 }, steps: [click('명상')] },
   { ...fixture, name: 'pill', steps: [click('명상'), click('명상 시작'), { expectText: '명상 중' },
     { measure: page => page.mouse.click(22, 794) },
     { measure: page => page.getByText(/08:\d\d · 명상/).first().click({ trial: true, timeout: 6000 }) }] },
   // Doubled text on the narrowest and the usual phone width.
-  ...[320, 360].flatMap(width => [sheets, session, [click('명상'), problems(false), snap('lost'), problems(true)]].map((steps, i) =>
+  ...[320, 360].flatMap(width => [sheets, session, [click('명상'), problems(''), snap('lost'), problems('none'), snap('none'), problems('task'), snap('task'), problems('habit')]].map((steps, i) =>
     ({ ...fixture, name: 'large-' + width + '-' + i, viewport: { width, height: 760 }, steps: [large, ...steps] }))),
 ];

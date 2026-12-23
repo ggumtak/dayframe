@@ -5,6 +5,7 @@ import android.content.*
 import android.media.AudioManager
 import android.os.*
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import org.json.JSONObject
@@ -58,7 +59,8 @@ internal object Transport {
     pendingWrites[journal] = {
       journal.edit {
         it.remove("live")
-        if (interrupted) it.put("interrupted",true).put("rescued",record != null)
+        if (interrupted) it.put("interrupted",true).put("rescued",
+          record?.run { getJSONObject("spec").optJSONObject("target")?.optString("kind") ?: "none" })
         if (record != null) {
           val queue = it.getJSONArray("queue")
           if ((0 until queue.length()).none { i -> queue.getJSONObject(i).getString("id") == record.getString("id") })
@@ -70,7 +72,7 @@ internal object Transport {
   }
   // A full disk must not break reading, other timers or sign-out. The receipt stays in memory until it is written.
   private fun retry() {
-    for ((key,write) in pendingWrites.entries.toList()) if (runCatching(write).isSuccess) { pendingWrites.remove(key); changed() }
+    for ((key,write) in pendingWrites.entries.toList()) if (runCatching(write).recoverCatching { check(key.freeSpace()); write() }.isSuccess) { pendingWrites.remove(key); changed() }
   }
   // Written beside the paused total, which the running clock is measured from.
   private fun keep(output: PcmRenderer) {
@@ -156,7 +158,7 @@ internal object Transport {
     if (selected.isNotEmpty() && runCatching { j.source(selected) }.isFailure) tracks.remove(selected)
     return JSONObject().put("version",1).put("sequence",sequence).put("owner",j.owner).put("live",row)
       .put("pending",j.data.getJSONArray("queue").length() + if (j in pendingWrites) 1 else 0)
-      .put("interrupted",j.data.optBoolean("interrupted")).put("rescued",j.data.optBoolean("rescued"))
+      .put("interrupted",j.data.optBoolean("interrupted")).put("rescued",j.data.opt("rescued"))
       .put("notifications",manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 26 ||
         manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE))
       .put("tracks",tracks).put("local",selected).toString()
@@ -176,9 +178,10 @@ internal object Transport {
     try {
       ContextCompat.startForegroundService(ctx,Intent(ctx,MeditationAudioService::class.java).putExtra("token",key))
       serial.schedule({ if (launch == key) failLaunch(resume) },8,TimeUnit.SECONDS)
-    } catch (_: Throwable) { failLaunch(resume) }
+    } catch (e: Throwable) { failLaunch(resume,e) }
   }
-  private fun failLaunch(resume: Boolean) {
+  private fun failLaunch(resume: Boolean, cause: Throwable? = null) {
+    Log.w("DayframeMeditation","playback did not start",cause)
     engine?.close()
     engine = null
     launch = null
@@ -204,6 +207,7 @@ internal object Transport {
       else submit {
         if (preview == result) clearPreview()
         if (engine == result) {
+          if (reason == "stalled") Log.w("DayframeMeditation","output or decoder stalled")
           // A stalled output or decoder keeps the elapsed minutes, to resume or save.
           if (reason == "natural") finish(reason) else pause(if (reason == "route") reason else "focus")
         }
@@ -245,7 +249,7 @@ internal object Transport {
       promise = null
     } catch (e: Throwable) {
       if (resume && e is RouteChanged) runCatching { mutate { it.put("reason","route") } }
-      failLaunch(resume)
+      failLaunch(resume,e)
     }
   }
   fun destroyed(s: MeditationAudioService) {
@@ -372,6 +376,7 @@ internal object Transport {
             check(sound == data.optString("local").ifEmpty { settings.getString("soundId") })
             if (data.has("local")) j.source(sound)
             check((0 until queue.length()).none { queue.getJSONObject(it).getString("id") == id })
+            j.reserveSpace()
             j.edit { it.put("live",row).put("generation",row.getLong("generation")) }
             lease = null
             if (!visible()) { finish("cancel"); error("background") }
@@ -431,7 +436,10 @@ internal object Transport {
                 check(journal === task.journal)
                 task.publish(input.getString("name"))
                 p.resolve(snapshot())
-              } catch (_: Throwable) { p.reject("E_IMPORT","Import failed",null) }
+              } catch (e: Throwable) {
+                Log.w("DayframeMeditation","refused import",e)
+                p.reject("E_IMPORT","Import failed",null)
+              }
               finally { task.cleanup(); job = null; changed() }
             }
           }
@@ -460,6 +468,9 @@ internal object Transport {
       val value = snapshot()
       remember(command,value)
       p.resolve(value)
-    } catch (_: Throwable) { p.reject("E_MEDITATION","Meditation unavailable",null) }
+    } catch (e: Throwable) {
+      Log.w("DayframeMeditation","refused "+op,e) // The app only learns that it failed.
+      p.reject("E_MEDITATION","Meditation unavailable",null)
+    }
   }
 }

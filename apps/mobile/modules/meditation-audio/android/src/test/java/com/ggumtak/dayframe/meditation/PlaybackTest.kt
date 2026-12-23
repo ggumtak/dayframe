@@ -86,6 +86,13 @@ class PlaybackTest {
     assertNull(loopEnd(4395000,4390000,4410000,rate))
   }
 
+  @Test fun importChecksTheRealEndOnlyWhenTheStatedOneIsTooLate() {
+    val rate = 44100
+    assertEquals(7L*rate,lateStart(80L*rate,8L*rate,rate))
+    assertNull(lateStart(80L*rate,4L*rate,rate))
+    assertNull(lateStart(80L*rate,80L*rate,rate))
+  }
+
   @Test(timeout = 1000) fun noProgressAbortsAndPartialWritesAdvance() {
     val p = Playback(0)
     assertThrows(IllegalStateException::class.java) { p.prime(5) {} }

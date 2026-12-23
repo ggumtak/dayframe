@@ -24,8 +24,11 @@ export const copy = {
   repeat: '이번 일정도 완료할까요?', overdue: '지난 일정도 완료할까요?', review: '기록을 확인해 주세요.', check: '확인',
   bedRequired: '배경 소리 크기가 0이에요. 높여야 시작할 수 있어요.', next: '다음 명상부터 적용돼요.',
   inputDuration: '1~180분', inputInterval: '0~60분',
-  // 네온 확인 전 문구.
-  rescued: '명상이 중간에 멈춰 그때까지만 기록했어요.',
+  rescued: {
+    habit: '하던 명상은 저장했고 습관은 체크 안 했어요.',
+    // 네온 확인 전 문구 둘.
+    none: '하던 명상은 그때까지 저장했어요.', task: '하던 명상은 저장했고 할 일은 완료 안 했어요.',
+  },
   break: '휴식을 끝내고 명상으로 바꿀까요?', hold: '불러오는 중', direct: '직접 입력', saved: '저장',
 };
 export function bells(s: Meditation) {

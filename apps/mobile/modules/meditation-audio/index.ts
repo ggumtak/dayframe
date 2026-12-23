@@ -8,8 +8,8 @@ export type Live = {
 };
 export type Snapshot = {
   version: 1; owner: string; sequence: number; pending: number;
-  /** The app was closed while playing. `rescued` means the minutes until then were saved. */
-  interrupted: boolean; rescued: boolean;
+  /** The app was closed while playing. `rescued` is set when the minutes until then were saved: what was linked. */
+  interrupted: boolean; rescued?: 'none' | 'habit' | 'task';
   notifications: boolean; tracks: Record<string, string>; local: string; live?: Live;
 };
 type Operation = 'attach' | 'snapshot' | 'reserve' | 'release' | 'start' | 'pause' | 'resume' | 'extend' | 'levels' | 'stop'
