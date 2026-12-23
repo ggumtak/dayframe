@@ -1,6 +1,7 @@
 import { listKindSteps } from './quick-add-shots.mjs';
 import assert from 'node:assert/strict';
 import { CHECK_ONLY_TAG } from '../../../../packages/shared/taskKind.ts';
+import { unclaimedCopy } from '../../src/features/widget/unclaimedCopy.ts';
 import { createFixtures, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 import { instrument } from './task-run-shots.mjs';
@@ -29,7 +30,20 @@ const verify = count => ({ measure: async page => {
   assert.equal(await page.locator('[aria-label$=" 집중 시작"]').count(), count);
   assert.ok(!(await page.locator('body').innerText()).includes(CHECK_ONLY_TAG));
 } });
+// Two adds saved by app 3.6.0, without an owner.
+const queueKey = 'dayframe-widget-pending-adds';
+const old = ['a', 'b'].map(id => ({ id, text: '비밀 ' + id, defaultDate: 'today', priority: null, at: '2026-12-20T01:00:00.000Z' }));
+const queue = check => ({ measure: async page => check(JSON.parse(await page.evaluate(key => localStorage.getItem(key), queueKey) ?? '[]')) });
+const asked = { measure: page => page.getByText(unclaimedCopy.left(2)).waitFor({ timeout: 3000 }) }; // the action shares the line
+const unclaimed = { ...base.storage, [queueKey]: JSON.stringify(old) };
 const cases = [
+  { name: 'unclaimed', storage: unclaimed, steps: [asked, { rejectText: '비밀' }, { snap: 'row' },
+    { click: { text: unclaimedCopy.open } }, { expectText: unclaimedCopy.title }, { rejectText: '비밀' }, { snap: 'sheet' },
+    { measure: page => page.getByRole('button', { name: unclaimedCopy.add, exact: true }).click() }, { rejectText: unclaimedCopy.left(2) },
+    queue(items => assert.deepEqual(items, old.map(item => ({ ...item, owner: USER_ID }))))] },
+  { name: 'unclaimed-discard', storage: unclaimed, steps: [{ click: { text: unclaimedCopy.open } },
+    { click: { text: unclaimedCopy.discard } }, queue(items => assert.deepEqual(items, [])),
+    { click: { text: unclaimedCopy.undo } }, asked, queue(items => assert.deepEqual(items, old))] },
   { name: 'list-override', storage: { ...base.storage, ...listKindSteps.storage }, steps: listKindSteps.steps },
   { name: 'mixed', steps: [{ expectText: '약속 · 체크' }, verify(2)] },
   { name: 'checks', prepare: setup(true), steps: [verify(0), { rejectText: '위에서부터 시작' }] },

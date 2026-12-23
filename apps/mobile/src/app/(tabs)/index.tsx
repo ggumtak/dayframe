@@ -858,7 +858,7 @@ export default function Today() {
           <Animated.View
             key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
             entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
-            <CheckOnlyCard model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
+            <CheckOnlyCard style={taskSectionStyle} model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
               onToggleSelect={toggleSelect} onStartSelect={startSelect} focusedTaskId={cursor.focusedId} />
             {top}
             {habitsPosition === 'top' ? <TodayHabits dated={!isToday} habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
