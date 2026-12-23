@@ -61,7 +61,7 @@ function evidence(s: Meditation, date: string, habit?: Habit): Target {
   if (!habit) return unavailable;
   const name = habit.name;
   const history = habitHistory(habit.id, date, true);
-  if (!history) return { name, detail: copy.hold };
+  if (!history) return { name, detail: onlineManager.isOnline() ? copy.hold : copy.habitOffline };
   const log = history.find(l => l.log_date === date);
   const calendar = dayTypes.get();
   const status = habitDayStatus(habit, getHabitMetaMap()[habit.id], log, date, getDayKind(date),

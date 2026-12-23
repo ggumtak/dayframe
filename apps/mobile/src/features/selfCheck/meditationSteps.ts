@@ -14,7 +14,7 @@ const TIMELINE = '4d454403-0000-8000-8000-0000005e1fc4';
 let session = 0;
 const fresh = () => '4d4544' + (16 + ++session).toString(16) + '-' + Date.now().toString(16).slice(-4) + '-8000-8000-0000005e1fc4';
 
-type Files = Record<'wav' | 'plain' | 'mp3' | 'long' | 'm4a' | 'vbr' | 'silent' | 'hollow', () => string>;
+type Files = Record<'wav' | 'plain' | 'mp3' | 'long' | 'm4a' | 'vbr' | 'speech' | 'silent' | 'hollow', () => string>;
 type Report = Record<string, unknown>;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const read = () => invoke(OWNER, 'snapshot');
@@ -159,12 +159,12 @@ const steps = {
   async formats(files: Files) {
     await attach(OWNER);
     const seen: Record<string, string> = {};
-    for (const kind of ['plain', 'mp3', 'vbr', 'silent', 'hollow'] as const) {
+    for (const kind of ['plain', 'mp3', 'vbr', 'speech', 'silent', 'hollow'] as const) {
       seen[kind] = await invoke(OWNER, 'import', { name: kind, uri: files[kind]() }).then(
         async ({ local }) => { await invoke(OWNER, 'delete', { id: local }); return 'ok'; },
         (error: { code?: string }) => error.code ?? 'error');
     }
-    expect(seen.plain === 'ok' && seen.mp3 === 'ok', 'an ordinary MP3 was refused', seen);
+    expect(seen.plain === 'ok' && seen.mp3 === 'ok' && seen.speech === 'ok', 'an ordinary MP3 was refused', seen);
     return seen;
   },
   async mp3(files: Files) {

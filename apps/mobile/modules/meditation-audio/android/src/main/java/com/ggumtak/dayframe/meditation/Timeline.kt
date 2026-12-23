@@ -18,6 +18,8 @@ internal object Tuning {
   const val CUT_RETURN_MS = 1500 // and comes back over this long.
 }
 internal const val RATE = 24000
+internal fun converted(source: java.nio.ShortBuffer, rate: Int) =
+  ShortArray(outputFrames(source.limit(),rate)) { source.get((it.toLong()*RATE/rate).toInt()) }
 internal const val MAX_MS = 10800000L
 internal fun outputFrames(frames: Int, rate: Int) = (frames.toLong() * rate / RATE).toInt()
 internal fun canExtend(total: Long, active: Long, queuedMs: Long) =

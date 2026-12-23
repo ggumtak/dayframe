@@ -18,7 +18,7 @@ import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { useTheme } from '@/theme';
 
-import { bells, bellTimes, copy as c, fadeAfter, importError, soundNames } from './copy';
+import { bells, bellTimes, copy as c, fadeAfter, importError, soundNames, targetReason } from './copy';
 import { changeSettings, defaults, meditationPrefix, type Meditation, settings, sounds } from './state';
 import type { Receipt } from './settlement';
 import { prepare, resolveTarget, startMeditation } from './targets';
@@ -339,7 +339,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
           {habits.filter(h => !h.archived_at).map(h => <Action key={h.id} label={h.name} selected={s.completionTarget.kind === 'habit' && s.completionTarget.id === h.id} onPress={() => bind({ kind: 'habit', id: h.id })} />)}
         </>}
         {sheet === c.target && decision && <>
-          <Txt>{decision.target.name} {decision.target.detail} {decision.target.overdue ? c.overdue : decision.target.repeat ? c.repeat : c.again}</Txt>
+          <Txt>{targetReason(decision.target)}</Txt>
           <Action label={c.only} onPress={() => report(startMeditation(owner, decision.fingerprint, false).then(close))} />
           {(decision.target.overdue || decision.target.repeat) && <Action label={c.both} onPress={() => report(startMeditation(owner, decision.fingerprint, true).then(close))} />}
         </>}

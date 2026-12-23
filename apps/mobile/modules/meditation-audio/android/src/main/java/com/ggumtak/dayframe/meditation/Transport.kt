@@ -51,7 +51,7 @@ internal object Transport {
     service = null
     if (!paused) runCatching { manager.cancel(SLOT) }
   }
-  private fun show() { runCatching { manager.notify(SLOT,notification(ctx,live)) } }
+  private fun show(alert: Boolean = false) { runCatching { manager.notify(SLOT,notification(ctx,live,alert)) } }
   private fun clearPreview() { preview?.close(); preview = null }
   fun stopPreview() = submit { clearPreview() }
   // The copying thread may still hang in another app's provider. It deletes its own file whenever it returns.
@@ -217,7 +217,7 @@ internal object Transport {
         if (engine == result) {
           if (reason == "stalled") Log.w("DayframeMeditation","output or decoder stalled")
           // A stalled output or decoder keeps the elapsed minutes, to resume or save.
-          if (reason == "natural") finish(reason) else pause(if (reason == "route") reason else "focus")
+          if (reason == "natural") finish(reason) else pause(if (reason == "route") reason else "focus",reason)
         }
       }
     }
@@ -246,7 +246,7 @@ internal object Transport {
       mutate {
         if (!resume) it.put("started",wall).put("initial",output.anchor)
         else if (clockChanged(it.getLong("started"),it.optLong("initial",-1),wall,output.anchor)) it.put("clockChanged",true)
-        it.put("phase","playing").put("anchor",output.anchor).remove("reason")
+        it.put("phase","playing").put("anchor",output.anchor).also { r -> r.remove("reason"); r.remove("cause") }
       }
       launch = null
       foreground = null
@@ -263,9 +263,10 @@ internal object Transport {
   fun destroyed(s: MeditationAudioService) {
     if (service !== s) return
     if (launch != null) failLaunch(live?.optString("phase") == "paused")
-    else if (engine != null) pause("focus")
+    else if (engine != null) pause("focus","stalled")
   }
-  private fun pause(reason: String) {
+  // `cause`: why it paused by itself. The owner may sit in silence and would not notice.
+  private fun pause(reason: String, cause: String? = null) {
     val output = checkNotNull(engine)
     output.silence()
     // Interrupted during the closing silence: the whole time was already played.
@@ -277,11 +278,11 @@ internal object Transport {
         it.remove("kept")
         if (clockChanged(it.getLong("started"),it.optLong("initial",-1),System.currentTimeMillis(),elapsed)) it.put("clockChanged",true)
         it.put("phase","paused").put("active",output.active()).put("expires",elapsed+3600000)
-          .put("route",output.route).put("reason",reason).put("generation",it.getLong("generation")+1)
+          .put("route",output.route).put("reason",reason).put("cause",cause).put("generation",it.getLong("generation")+1)
       }
       engine = null
       release(true)
-      show()
+      show(cause != null)
     } catch (_: Throwable) { finish("save") }
   }
   private fun key(id: String, generation: Long) {

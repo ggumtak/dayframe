@@ -222,4 +222,12 @@ class CutterTest {
     assertThrows(IllegalStateException::class.java) { insist(listOf(0,0)) { tries++; error("closed") } }
     assertEquals(1,tries)
   }
+  @Test fun speechMp3sAreCutToo() {
+    for ((index,hz) in listOf(0 to 22050,1 to 24000)) {
+      val frame = ByteArray(72000*64/hz).also { it[0] = -1; it[1] = 0xf3.toByte(); it[2] = (0x80 or (index shl 2)).toByte(); it[3] = 0xc0.toByte() }
+      val cut = cut(generateSequence { frame }.take(100*hz/576),40000)
+      assertTrue(cut.cutter.ms in 40000..40027)
+      assertEquals(40000.0,cut.file.length().toDouble()/frame.size*576000/hz,27.0)
+    }
+  }
 }

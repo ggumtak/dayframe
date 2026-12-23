@@ -128,4 +128,37 @@ class PlaybackTest {
       assertTrue(clockChanged(wall,-1,wall+660000,end))
     }
   }
+
+  // How far the output is behind the phone's clock, every 50 ms. Returns when it was called stalled, or -1.
+  private fun stalls(minutes: Int, writtenAt: Long = Long.MAX_VALUE, lag: (Long) -> Long): Long {
+    val stall = Stall()
+    for (t in 0L..minutes*60000L step 50) if (stall.check(lag(t),t >= writtenAt)) return t
+    return -1
+  }
+  @Test fun anHourWithSmallTimingErrorsPlaysOn() {
+    for (lag in listOf<(Long) -> Long>({ it/5000 }, { -it/5000 }, { it/200 }, { -it/200 }, { it/60000*100 }, { it/20000*100 }, { it/1000%2*200 })) {
+      assertEquals(-1L,stalls(60,lag = lag))
+    }
+    // Every one of the steady ones ends beyond the 0.45 s that used to pause the session.
+    assertTrue(3600000/5000 > 450)
+  }
+  @Test fun anOutputThatStopsIsCaughtEvenAfterAnHourOfErrors() {
+    for (before in listOf<(Long) -> Long>({ 0 }, { it/5000 }, { -it/5000 }, { it/60000*100 })) {
+      val died = 3000000L
+      val caught = stalls(60) { if (it < died) before(it) else before(died)+it-died }
+      assertTrue("$caught",caught in died+500..died+1600)
+      // Hardly moving is no better.
+      assertTrue(stalls(60) { if (it < died) before(it) else before(died)+(it-died)*8/10 } in died+500..died+2500)
+    }
+  }
+  @Test fun aFastOutputThatRunsEmptyAtTheEndIsNotStalled() {
+    // 0.5 % fast: everything is written and played 0.9 s early, and then the position stands still.
+    val total = 180000L
+    val lag = { t: Long -> t-minOf(total,t*1005/1000) }
+    assertEquals(-1L,stalls(3,total*1000/1005-300,lag))
+    // A jump at the very end, as an empty output reports it, is what the mark is for.
+    val jump = { t: Long -> if (t < total-2000) 0L else 900L }
+    assertTrue(stalls(3,Long.MAX_VALUE,jump) > 0)
+    assertEquals(-1L,stalls(3,total-2100,jump))
+  }
 }

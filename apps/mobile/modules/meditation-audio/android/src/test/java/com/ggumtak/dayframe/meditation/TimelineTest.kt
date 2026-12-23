@@ -126,4 +126,16 @@ class TimelineTest {
     assertFalse(accepts("a",2,"a",1))
     assertFalse(accepts("a",2,"b",2))
   }
+
+  @Test fun soundsKeepTheirPitchAndLengthAtEveryRateOfImportedMusic() {
+    val tone = java.nio.ShortBuffer.wrap(ShortArray(10*RATE) { (10000*kotlin.math.sin(2*Math.PI*300*it/RATE)).toInt().toShort() })
+    assertTrue(RATES.containsAll(listOf(22050,24000)))
+    for (rate in RATES) {
+      val out = converted(tone,rate)
+      assertEquals(10*rate,out.size)
+      assertEquals(3000.0,(1 until out.size).count { out[it-1] < 0 && out[it] >= 0 }.toDouble(),2.0)
+      assertEquals(10000.0,out.maxOf { it.toInt() }.toDouble(),20.0)
+    }
+    assertArrayEquals(tone.array(),converted(tone,RATE))
+  }
 }

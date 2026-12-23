@@ -27,6 +27,8 @@ export const copy = {
   repeat: '이번 일정도 완료할까요?', overdue: '지난 일정도 완료할까요?', review: '기록을 확인해 주세요.', check: '확인',
   bedRequired: '배경 소리 크기가 0이에요. 높여야 시작할 수 있어요.', next: '다음 명상부터 적용돼요.',
   inputDuration: '1~180분', inputInterval: '0~60분',
+  habitOffline: '인터넷에 연결되지 않아 습관 기록을 확인할 수 없어요. 이번에는 연결한 습관이 완료되지 않아요.',
+  otherDevice: '다른 기기에서 타이머가 진행 중이라 명상이 중단됐어요.',
   rescued: {
     habit: '끊긴 명상은 저장했고, 습관은 체크 안 했어요', task: '끊긴 명상은 저장했고, 할 일은 완료 안 했어요',
     none: '하던 명상이 끊겨 그때까지 시간은 저장했어요',
@@ -38,6 +40,9 @@ export const copy = {
   break: '휴식을 끝내고 명상으로 바꿀까요?', hold: '불러오는 중', direct: '직접 입력', off: '없음', saved: '저장',
 };
 export const fadeAfter = (minutes: number) => minutes + '분 뒤 소리가 작아져요';
+/** Why the linked item cannot simply be completed. Without internet, choosing it again would not help. */
+export const targetReason = (t: { name?: string; detail?: string; overdue?: boolean; repeat?: boolean }) => [t.name, t.detail,
+  t.overdue ? copy.overdue : t.repeat ? copy.repeat : t.detail === copy.habitOffline ? undefined : copy.again].filter(Boolean).join(' ');
 /** Why a file was not added. Nothing to say when the owner stopped it. */
 export const importError = (code?: string) => code === 'E_CANCELLED' || code === 'E_PICK' ? undefined
   : code === 'E_LONG' ? copy.tooLong : code === 'E_FULL' ? copy.full : copy.invalid;

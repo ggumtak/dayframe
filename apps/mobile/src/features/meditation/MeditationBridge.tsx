@@ -28,6 +28,7 @@ async function read<T>(owner: string, path: string) {
 
 const workers = new Set<string>();
 const announced = new Set<string>();
+const stoppedElsewhere = new Set<string>(); // By a timer on another device.
 const pendingWrites = () => queryClient.getMutationCache().findAll({ status: 'pending', mutationKey: ['write'] })
   .map(m => ({ mutationKey: m.options.mutationKey, status: m.state.status, variables: m.state.variables }));
 async function drain(owner: string, current: () => boolean) {
@@ -77,7 +78,7 @@ function resultMessage(r: Receipt) {
   if (r.result === 'skipped') return copy.changed;
   return r.result === 'applied' && name
     ? mins + '분 명상을 마치고 ‘' + name + '’도 완료했어요.'
-    : mins + '분 명상을 마쳤어요.';
+    : (stoppedElsewhere.has(r.id) ? copy.otherDevice + ' ' : '') + mins + '분 명상을 마쳤어요.';
 }
 
 export function MeditationBridge() {
@@ -135,7 +136,11 @@ export function MeditationBridge() {
   const live = state?.owner === owner ? state?.live : undefined;
   useEffect(() => {
     // Another device started a timer. Stop here, keep the minutes and leave the linked item alone.
-    if (running && live && live.phase !== 'preparing') report(command(live, 'stop', { outcome: 'save' }));
+    if (!running || !live || live.phase === 'preparing' || stoppedElsewhere.has(live.id)) return;
+    stoppedElsewhere.add(live.id);
+    report(command(live, 'stop', { outcome: 'save' }).then(
+      left => showToast(copy.otherDevice + (left.pending ? '' : ' ' + copy.short), { why: 'background' }),
+      error => { stoppedElsewhere.delete(live.id); throw error; }));
   }, [running, live]);
   return null;
 }

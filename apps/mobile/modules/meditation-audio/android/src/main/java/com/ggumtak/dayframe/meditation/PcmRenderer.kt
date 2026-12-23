@@ -56,8 +56,7 @@ internal class PcmRenderer(
   private val imported = file
   private fun samples(id: Int): ShortArray {
     val bytes = ctx.resources.openRawResource(id).use { it.readBytes() }
-    val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-    return ShortArray(outputFrames(buf.limit(), rate)) { buf.get((it.toLong()*RATE/rate).toInt()) }
+    return converted(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer(),rate)
   }
   private val silent = silentAfter(fade)
   // Nothing is loaded or decoded for a background that is already over.
@@ -84,7 +83,9 @@ internal class PcmRenderer(
   private var writer: Thread? = null
   private val stamp = AudioTimestamp()
   private var previousUnderruns = 0
-  private var late = 0
+  private val stall = Stall()
+  // Frames left out to catch up after a gap. They are never presented, and the sound is not late by them.
+  @Volatile private var skipped = 0L
   private var minute = saved+60000
   private var hushed = saved >= silent
   @Volatile private var settled = false
@@ -130,10 +131,12 @@ internal class PcmRenderer(
           val remaining = total*rate/1000-cursor
           if (remaining <= 0) { Thread.sleep(10); continue }
           val lag = active()*rate/1000-cursor
-          if (lag > rate/5) error("underrun")
+          // Half a second, as for the heartbeat: earlier gaps may have used up the lead that hides a new one.
+          if (lag > rate/2) error("underrun")
           if (lag > 0) {
             repeat(lag.toInt()) { check(playback.running()); song?.next() }
             playback.cursor += lag
+            skipped += lag
           }
           if (song != null && cursor >= timeline.silentFrom) synchronized(this) { song?.close(); song = null }
           write(output,block.size,false)
@@ -145,17 +148,17 @@ internal class PcmRenderer(
     guard.scheduleWithFixedDelay({
       try {
         val elapsed = active()
-        val lag = elapsed - saved - (presented(output) ?: output.playbackHeadPosition.toLong())*1000/rate
+        val lag = elapsed - saved - ((presented(output) ?: output.playbackHeadPosition.toLong())+skipped)*1000/rate
+        val written = cursor >= total*rate/1000
         val underruns = output.underrunCount
-        if (elapsed-saved > 500 && elapsed < total-1000) {
+        if (elapsed-saved > 500 && elapsed < total-1000 && !written) {
           if (underruns-previousUnderruns > 2) finish("stalled")
           driftFrames = lag.coerceIn(-100L,100L)*rate/1000
         }
         previousUnderruns = underruns
         if (route < 0 && elapsed-saved < 5000) synchronized(this) { if (playback.running()) route = outputRoute(output) }
-        late = if (elapsed < total && abs(lag) > 450) late+1 else 0
-        if (now()-heartbeat > 500 || late > 10) finish("stalled")
-        else when (tail(saved+now()-anchor-total,cursor >= total*rate/1000,lag)) {
+        if (now()-heartbeat > 500 || stall.check(lag,written)) finish("stalled")
+        else when (tail(saved+now()-anchor-total,written,lag)) {
           Tick.NATURAL -> finish("natural")
           Tick.STALLED -> finish("stalled")
           // Uses this running check, so nothing extra wakes the phone and it ends with the sound.

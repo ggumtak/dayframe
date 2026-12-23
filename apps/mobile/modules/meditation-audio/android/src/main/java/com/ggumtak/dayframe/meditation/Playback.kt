@@ -20,6 +20,20 @@ internal fun tail(over: Long, written: Boolean, lag: Long) = when {
   else -> Tick.STALLED
 }
 
+// The output's clock and the phone's never agree exactly, and short gaps add up. Over an hour that is normal, so judge how
+// fast the difference grows, not how large it became. Checked every 50 ms: the usual difference follows in about 5 s.
+internal class Stall {
+  private var usual = 0.0
+  private var late = 0
+  // Once everything is written the output runs empty, and its position says nothing any more.
+  fun check(lag: Long, written: Boolean): Boolean {
+    if (written) return false
+    usual += (lag-usual) * .01
+    late = if (abs(lag-usual) > 450) late+1 else 0
+    return late > 10
+  }
+}
+
 // A single writer advances this cursor. Focus and route callbacks cancel from other threads.
 internal class Playback(val first: Long) {
   private val stopped = AtomicBoolean()

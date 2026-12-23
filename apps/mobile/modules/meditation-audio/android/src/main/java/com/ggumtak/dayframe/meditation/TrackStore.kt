@@ -168,6 +168,7 @@ private fun open(file: File): MediaExtractor {
   }
 }
 
+internal val RATES = listOf(22050,24000,32000,44100,48000) // Speech is often recorded at the first two.
 internal data class AudioInfo(val rate: Int, val frames: Long)
 internal fun inspect(file: File): AudioInfo {
   val ex = open(file)
@@ -177,7 +178,7 @@ internal fun inspect(file: File): AudioInfo {
     require(f.getString(MediaFormat.KEY_MIME) in listOf("audio/mpeg","audio/mp4a-latm","audio/raw","audio/flac","audio/vorbis","audio/opus"))
     val rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
     val duration = f.getLong(MediaFormat.KEY_DURATION)
-    require(rate in listOf(32000,44100,48000) && duration in 5000000L..10800000000L)
+    require(rate in RATES && duration in 5000000L..10800000000L)
     require(f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) in 1..2)
     return AudioInfo(rate,duration*rate/1000000L)
   } finally { ex.release() }

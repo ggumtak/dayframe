@@ -60,6 +60,12 @@ const files = {
   },
   /** Headers without any sound in them, all of one size. */
   silent: () => save('self-check-silent.mp3', join(Array(306).fill(header(0x90, 417)))),
+  /** 24 kHz, as speech is often recorded. */
+  speech() {
+    const frame = header(0x84, 192);
+    frame[1] = 0xf3; // MPEG-2, 64 kbps.
+    return save('self-check-speech.mp3', join(Array(340).fill(frame)));
+  },
   /** The same, but the first frame is small. */
   hollow: () => save('self-check-hollow.mp3', join([header(0x10, 104), ...Array(306).fill(header(0xe0, 1044))])),
 };

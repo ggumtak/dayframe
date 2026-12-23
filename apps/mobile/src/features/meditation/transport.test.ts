@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-import { copy, importError } from './copy.ts';
+import { copy, importError, targetReason } from './copy.ts';
 import { fadeMinutes } from '../../../../../packages/shared/meditation.ts';
 
 const mock = 'data:text/javascript,' + encodeURIComponent(`
@@ -78,6 +78,12 @@ test('the app and the player agree on how long the fade takes', () => {
 test('a file that was not added says why, and stopping it says nothing', () => {
   assert.deepEqual(['E_CANCELLED', 'E_PICK', 'E_LONG', 'E_FULL', 'E_IMPORT', undefined].map(importError),
     [undefined, undefined, copy.tooLong, copy.full, copy.invalid, copy.invalid]);
+});
+
+test('a habit that cannot be checked offline says so and does not ask to choose it again', () => {
+  assert.equal(targetReason({ name: '명상하기', detail: copy.habitOffline }), '명상하기 ' + copy.habitOffline);
+  assert.equal(targetReason({ detail: copy.again }), copy.again + ' ' + copy.again);
+  assert.equal(targetReason({ name: 'ㄱ', detail: '2026-12-22', overdue: true }), 'ㄱ 2026-12-22 ' + copy.overdue);
 });
 
 test('the phone module answers every operation the app can send', () => {
