@@ -406,10 +406,13 @@ export default function Plan() {
         {plan.blocks.length ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.sm }}>일정</Txt> : null}
         {plan.blocks.map((block) => {
           const alive = liveOpenById.has(block.candidate.id);
-          const on = alive && !skipped.has(block.candidate.id);
+          // Nothing to save for this one: it is not a choice, and the boxes then add up to the number on 적용.
+          const changes = blockChanges(block);
+          const keeps = alive && !changes.time && !changes.duration;
+          const on = alive && (keeps || !skipped.has(block.candidate.id));
           return (
             <View key={block.candidate.id} style={[styles.block, { borderBottomColor: colors.border, opacity: on ? 1 : 0.5 }]}>
-              <Toggle
+              {keeps ? <View style={styles.keeps}><Icon name="lock" size={14} color={colors.textFaint} /></View> : <Toggle
                 on={on} label={`${block.candidate.title} 포함`}
                 onPress={() => {
                   if (!alive) return;
@@ -419,7 +422,7 @@ export default function Plan() {
                     else next.add(block.candidate.id);
                     return next;
                   });
-                }} />
+                }} />}
               <View style={{ flex: 1, gap: 3 }}>
                 <View style={styles.blockTimeRow}>
                   <Txt variant="smallStrong" tone={on ? 'accent' : 'muted'} tabular>
@@ -550,6 +553,7 @@ const styles = StyleSheet.create({
   windowCard: { borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, padding: space.md },
   windowHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   block: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  keeps: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
   blockTimeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   left: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start', padding: space.md, borderRadius: radius.md },
   candidate: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
