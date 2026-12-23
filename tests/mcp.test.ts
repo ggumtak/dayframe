@@ -24,7 +24,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; diaryStart?: string; race?: boolean; paged?: boolean; competingOrders?: string[][] } = {}) {
+async function backend(options: { dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; diaryStart?: string; rowCap?: number; race?: boolean; paged?: boolean; competingOrders?: string[][] } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -70,7 +70,7 @@ async function backend(options: { dayStart?: number; oversized?: boolean; legacy
         const bounds = [...(url.searchParams.get("and") ?? "").matchAll(/record_key\.(gte|lte|gt)\.([^,)]+)/g)];
         const keys = [...records].filter(([k, row]) => k.startsWith(filter.slice(5, -1)) && row.payload !== null
           && bounds.every(([, op, value]) => op === "gte" ? k >= value : op === "lte" ? k <= value : k > value)).map(([k]) => k).sort();
-        return Response.json(keys.slice(0, Number(url.searchParams.get("limit"))).map(record_key => ({ record_key })));
+        return Response.json(keys.slice(0, Math.min(Number(url.searchParams.get("limit")), options.rowCap ?? Infinity)).map(record_key => ({ record_key })));
       }
       if (filter?.startsWith("like.")) {
         assert.ok(filter.startsWith("like.dayframe-wp-v1-") ||
@@ -1032,6 +1032,30 @@ test("thought range: a cleared start date includes everything and calls nothing 
   assert.deepEqual([page.from, page.to, page.observed_from, page.total_days], ["2026-03-01", "2026-12-22", null, 2]);
   assert.deepEqual(page.entries.map((e: { kind: string }) => e.kind), ["unset", "unset"]);
   assert.match(page.rules, /아직 정하지 않았어요/);
+});
+
+test("thought range: an end before the start date, or a start date to come, says to pass from", async () => {
+  const { call, records } = await backend({ personal: true });
+  records.set(diaryRow("2026-12-01"), diaryDay("이전 글"));
+  const early = await call("get_personal_record", { area: "thought", to: "2026-12-10" });
+  assert.equal(early.isError, true);
+  assert.match(early.text, /start date 2026-12-20.*Pass from/);
+  assert.equal(JSON.parse((await call("get_personal_record", { area: "thought", from: "2026-12-01", to: "2026-12-10" })).text).entries.length, 1);
+
+  const later = await backend({ personal: true, diaryStart: "2999-01-01" });
+  later.records.set(diaryRow("2026-12-01"), diaryDay("이전 글"));
+  for (const args of [{}, { to: "2999-02-01" }]) {
+    const reply = await later.call("get_personal_record", { area: "thought", ...args });
+    assert.equal(reply.isError, true);
+    assert.match(reply.text, /2999-01-01.*future.*Pass from/);
+  }
+  assert.equal((await later.call("get_personal_record", { area: "thought", from: "2026-12-01" })).isError, false);
+});
+
+test("thought range: a server that returns fewer rows than asked for still gives every day", async () => {
+  const { call, records } = await backend({ personal: true, rowCap: 2 });
+  for (let day = 20; day <= 24; day++) records.set(diaryRow("2026-12-" + day), diaryDay("글 " + day));
+  assert.equal(JSON.parse((await call("get_personal_record", { area: "thought" })).text).total_days, 5);
 });
 
 test("thought range: a 50,000-character day and many short ones page back exactly, with whole emoji", async () => {

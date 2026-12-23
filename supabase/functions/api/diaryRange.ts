@@ -24,6 +24,15 @@ export async function readDiaryRange(db: Supabase, args: Record<string, unknown>
   }
   const metadata = (await db.user()).user_metadata;
   const start = accountDiaryStart(metadata), dayStartHour = dayStartOf(metadata);
+  if (from === undefined && start) {
+    if (to !== undefined && String(to) < start) {
+      throw new RecordError(`to is before the diary's start date ${start}. Pass from as well to read earlier days.`);
+    }
+    // The furthest-ahead time zone: a start date of today is never called a future one.
+    if (start > new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10)) {
+      throw new RecordError(`The diary's start date ${start} is in the future. Pass from to read the days already written.`);
+    }
+  }
   const lower = from as string | undefined ?? (start || undefined), upper = to as string | undefined;
 
   const prefix = personalKey("thought", "2026-01-01").slice(0, -10);
@@ -39,7 +48,8 @@ export async function readDiaryRange(db: Supabase, args: Record<string, unknown>
       const date = record_key.slice(prefix.length);
       if (record_key.startsWith(prefix) && parseRecordDate(date)) dates.push(date);
     }
-    if (rows.length < KEYS) break;
+    // The server may cap a page below the limit, so only an empty one is the end.
+    if (!rows.length) break;
     cursor = rows[rows.length - 1].record_key;
   }
 
