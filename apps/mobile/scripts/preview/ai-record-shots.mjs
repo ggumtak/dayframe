@@ -31,7 +31,7 @@ export default views.flatMap(([width, height]) => [
       ...undo, { measure: async (page) => assert.deepEqual((await stored(skin)(page)).document, document) }, { snap: 'undone' }] },
   { name: 'ai-workout-edit-' + width, path: '/assistant', viewport: { width, height }, initScript: rpc + releases,
     storage: { ...account, [gym]: row({ version: 1, rows: [paper] }), [month]: row({ version: 1, rows: [{ ...paper, id: 'log', start: at, end: at + 60_000 }] }) },
-    steps: [...start('운동'), { snap: 'card' }, { click: { label: '선택한 3개 삭제 확인' } }, { wait: 500 }, { snap: 'confirm' },
+    steps: [...start('운동'), { snap: 'card' }, { click: { label: '선택한 3개 확인 후 적용' } }, { wait: 500 }, { snap: 'confirm' },
       { click: { label: '삭제' } }, { wait: 700 }, { snap: 'done' },
       { measure: async (page) => assert.deepEqual((await stored(month)(page)).rows, [{ id: 'log', deleted: true }]) }, ...undo,
       { measure: async (page) => { assert.equal((await stored(month)(page)).rows[0].name, '종이행성'); assert.deepEqual((await stored(gym)(page)).rows[0], paper); } }, { snap: 'undone' }] },

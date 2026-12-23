@@ -41,6 +41,12 @@ export function isDeleteAction(input: CommandAction | CommandActionKind): boolea
   return clearsFeedback(input) || DELETE_KIND_SET.has(kindOf(input));
 }
 
+/** Applied with others, this leaves the whole batch without an undo. */
+export const blocksBatchUndo = (action: CommandAction, completed?: (id: string) => unknown) =>
+  isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') ||
+  (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
+  (action.kind === 'delete_task' && !!action.taskId && !!completed?.(action.taskId));
+
 export function isIrreversibleDeleteAction(input: CommandAction | CommandActionKind): boolean {
   return IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
 }
@@ -215,10 +221,7 @@ export function buildDeleteConfirmCopy(
 
   const sameKind = deletes.every(action => action.kind === deletes[0].kind);
   const lines = deletes.map(action => formatDeleteLine(action, lookup, sameKind));
-  const mayLoseUndo = actions.length > 1 && actions.some(action =>
-    isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') ||
-    (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
-    (action.kind === 'delete_task' && action.taskId && lookup.completedTask?.(action.taskId)));
+  const mayLoseUndo = actions.length > 1 && actions.some(action => blocksBatchUndo(action, lookup.completedTask));
   // Compare fields, never delimiters inside user-entered names. Keep distinct impacts on their rows.
   const commonWarning = lines.length > 1 && lines.every(row => row.warning === lines[0].warning) ? lines[0].warning : undefined;
   const commonDetail = lines.length > 1 && lines.every(row => row.detail === lines[0].detail) ? lines[0].detail : undefined;

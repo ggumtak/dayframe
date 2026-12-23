@@ -87,6 +87,7 @@ import {
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
+  blocksBatchUndo,
   isIrreversibleDeleteAction,
   requiresDeleteConfirmation,
 } from '@/features/ai/commandMeta';
@@ -2178,6 +2179,11 @@ export default function AskAssistant() {
         appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: recordCopy.restoreDone });
         sayDone(recordCopy.restoreDone);
         return { appliedCount: 1, showedToast: true };
+      }
+      // Their cards promise an undo, and one permanent change in the batch would take it away.
+      if (ordered.some(a => a.kind === 'delete_workout_record' || a.kind === 'delete_workout_routine') && ordered.some(a => blocksBatchUndo(a, id => liveCompletedById.has(id)))) {
+        showToast(recordCopy.undoSplit, { why: 'blocked' });
+        return { appliedCount: 0, showedToast: true };
       }
       const records = await applyRecordEdits(ordered, autoChat ? undefined : account?.id);
 

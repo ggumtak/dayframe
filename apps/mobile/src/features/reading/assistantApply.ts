@@ -1,4 +1,5 @@
 import { claimedAccountId } from '@/data/client';
+import { recordCopy } from '@/features/ai/recordCopy';
 import type { CommandAction } from '@/features/ai/schemas';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
@@ -17,6 +18,12 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
     showToast(c.selectReadingOnly, { why: 'blocked' });
     return false;
   }
+  // The card of a removed book promises an undo, which returns that book and nothing else.
+  const removes = edits.filter(op => op.kind === 'remove_reading_book').length;
+  if (removes && removes !== edits.length) {
+    showToast(recordCopy.undoSplit, { why: 'blocked' });
+    return false;
+  }
   let batch;
   try {
     batch = readingBatch(owner, edits, newStamp(today), uuid, Date.now());
@@ -28,8 +35,7 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
   try {
     const celebrated = await persistReading(owner, today, batch.writes, batch.guard, batch.notes);
     if (claimedAccountId() !== owner) return false;
-    // Offered only when removing was all that was done, so the undo leaves nothing behind.
-    if (edits.every(op => op.kind === 'remove_reading_book')) {
+    if (removes) {
       showToast(c.readingSaved, { actionLabel: '실행 취소', onAction: () => {
         const day = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();
         void (async () => {
