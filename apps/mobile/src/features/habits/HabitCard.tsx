@@ -13,6 +13,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { useSortableRow } from '@/components/SortableList';
+import { leftHold } from '@/components/sortableLogic';
 import { Button, Divider, Icon, IconButton, Row, SelectBox, Sheet, Txt, useOnCard } from '@/components/ui';
 import { requireHabitDay, useHabitActions } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
@@ -260,7 +261,8 @@ function HabitAdjustSheetBody({
         </View>
       ) : null}
 
-      <PriorityPicker value={priority} onChange={changePriority} />
+      {/* The priority is the habit's, not one day's. */}
+      {date === todayIso ? <PriorityPicker value={priority} onChange={changePriority} /> : null}
       {showNavigation ? (
         <>
           <Row
@@ -475,7 +477,7 @@ const CheckIn = memo(function CheckIn({ priority, progress, target, missing, don
 });
 
 const HabitWeekStrip = memo(function HabitWeekStrip({
-  habit, byDate, day, weekdays, startOfWeek, selectable, pressBlocked, onPressCell, onSetLog,
+  habit, byDate, day, weekdays, startOfWeek, selectable, pressBlocked, onPressCell, onAdjustDay, onSetLog,
 }: {
   habit: Habit;
   byDate: Map<string, HabitLog>;
@@ -484,11 +486,17 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
   startOfWeek: 'monday' | 'sunday';
   selectable?: boolean;
   pressBlocked: () => boolean;
+  /** A square that cannot be ticked (before the start, in the future) opens the habit like the rest of the card. */
   onPressCell: () => void;
+  /** The amount sheet of one day, for a habit with a number to reach. */
+  onAdjustDay?: (date: string) => void;
   onSetLog: ReturnType<typeof useHabitActions>['setLog'];
 }) {
   const { colors } = useTheme();
   const weekly = habit.cadence === 'weekly';
+  const counted = !weekly && habit.target_count > 1;
+  // Where the finger came down: a sideways slide over the squares is not a tap on one.
+  const touch = useRef<{ x: number; y: number } | null>(null);
   // Respect the user's preferred week start on the 7-day strip; future days stay dimmed.
   const week = useMemo(() => weekDates(weekStart(day, startOfWeek)), [day, startOfWeek]);
 
@@ -520,7 +528,24 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
             : state === 'frozen'
               ? { borderWidth: 1, borderColor: colors.accentRamp[1] }
               : null;
-        // Single tap opens 습관 상세 (prevents accidental toggles); long press toggles that day's record directly.
+        const toggleDay = () => {
+          if (pressBlocked()) return;
+          const latest = requireHabitDay(habit, key);
+          if (!latest) return;
+          const log = latest.todayLog;
+          const met = dayMet(habit, log);
+          haptic.medium();
+          const prevStatus = log?.status ?? null;
+          const prevCount = log?.count ?? 0;
+          onSetLog({
+            habitId: habit.id, date: key, status: met ? null : 'completed', count: met ? 0 : weekly ? 1 : habit.target_count,
+          });
+          const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
+          showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
+            onSetLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+          }, !met);
+        };
+        // A tap (or a hold) ticks a day up to today, with undo; a number to reach opens that day's amount instead.
         return (
           <Pressable
             key={key}
@@ -529,25 +554,19 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
             delayLongPress={320}
             accessibilityRole="button"
             accessibilityLabel={`${habit.name} ${item.month}월 ${item.day}일 ${DAY_STATE_LABEL[state]}`}
-            accessibilityHint={outside ? undefined : '길게 눌러 이 날짜의 기록을 남기거나 지울 수 있습니다'}
-            onPress={onPressCell}
-            onLongPress={outside ? undefined : () => {
-              if (pressBlocked()) return;
-              const latest = requireHabitDay(habit, key);
-              if (!latest) return;
-              const log = latest.todayLog;
-              const met = dayMet(habit, log);
-              haptic.medium();
-              const prevStatus = log?.status ?? null;
-              const prevCount = log?.count ?? 0;
-              onSetLog({
-                habitId: habit.id, date: key, status: met ? null : 'completed', count: met ? 0 : weekly ? 1 : habit.target_count,
-              });
-              const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
-              showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
-                onSetLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
-              }, !met);
+            onPressIn={(event) => { touch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }; }}
+            onPress={(event) => {
+              const from = touch.current;
+              touch.current = null;
+              if (from && leftHold(event.nativeEvent.pageX - from.x, event.nativeEvent.pageY - from.y)) return;
+              if (outside) onPressCell();
+              else if (!counted) toggleDay();
+              else if (!pressBlocked()) {
+                haptic.tap();
+                onAdjustDay?.(key);
+              }
             }}
+            onLongPress={outside ? undefined : toggleDay}
             style={({ pressed }) => [styles.dayCell, { opacity: outside ? 0.35 : pressed ? 0.65 : unscheduled ? 0.5 : 1 }]}>
             <View style={[styles.dot, { backgroundColor: fill }, dotBorder]}>
               {log?.status === 'frozen' ? <Icon name="pause" size={10} color={colors.accentText} /> : null}
@@ -599,6 +618,15 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
   const day = useMemo(() => Temporal.PlainDate.from(activeDate), [activeDate]);
   const byDate = useMemo(() => logsByDate(logs), [logs]);
 
+  // The sheet mounts with its first day, so a long list pays nothing for it; the day stays while it slides away.
+  const [adjustDay, setAdjustDay] = useState<string | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const closeAdjust = useCallback(() => setAdjusting(false), []);
+  const openAdjust = useCallback((dayKey: string) => {
+    setAdjustDay(dayKey);
+    setAdjusting(true);
+  }, []);
+
   const openOrToggleSelect = useCallback(() => {
     if (pressBlocked()) return;
     if (selectable) {
@@ -616,6 +644,7 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
       : undefined;
 
   return (
+    <>
     <Pressable
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
@@ -639,10 +668,22 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
           selectable={selectable}
           pressBlocked={pressBlocked}
           onPressCell={openOrToggleSelect}
+          onAdjustDay={openAdjust}
           onSetLog={actions.setLog}
         />
       </View>
     </Pressable>
+    {adjustDay ? (
+      <HabitAdjustSheet
+        visible={adjusting && !selectable}
+        onClose={closeAdjust}
+        habit={habit}
+        date={adjustDay}
+        todayLog={byDate.get(adjustDay)}
+        showNavigation={adjustDay === activeDate}
+      />
+    ) : null}
+    </>
   );
 });
 

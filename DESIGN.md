@@ -160,8 +160,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
    multi-select with that row selected and the BatchBar shown. On 할 일 the habit rows (습관 표시 = 할 일 목록) share the
    same rounded-square checkbox and swipe gestures as tasks, open `/habit/[id]` on body tap, and drag-reorder only on
    long press (no adjust sheet or multi-select on release). On 습관, long-pressing a habit card header drags across
-   `아침 · 오후 · 저녁 · 언제든` groups (automatically updating its `timeOfDay`) while long-pressing a 7-day strip square
-   toggles that day's record. A drop switches 할 일 to 직접 정렬 (one order for every day: rows not on the day shown are
+   `아침 · 오후 · 저녁 · 언제든` groups (automatically updating its `timeOfDay`). A tap on a 7-day strip square ticks that
+   day (today or before) with undo, or opens that day's amount for a habit with a number to reach; a hold on the square
+   ticks it too. The name and the rest of the card open `/habit/[id]`. A drop switches 할 일 to 직접 정렬 (one order for every day: rows not on the day shown are
    skipped). Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
 3. **A subtask is never deleted or given the parent's `TaskMenu` by a long press.** It opens `SubtaskMenu`: 이름 수정,
    상위 할 일로 분리, 세부 설정 열기, divider, 삭제 (danger, with undo).
