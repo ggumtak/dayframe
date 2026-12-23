@@ -44,8 +44,6 @@ jobs:
       - run: java scripts/meditation/GenerateAudio.java --check
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
-      - run: node --test "scripts/updates/*.test.mjs"
       # Bundles the JavaScript exactly as the release build will, without the native toolchain.
       - run: npx expo export --platform android --output-dir "$RUNNER_TEMP/export"
         env:
@@ -57,6 +55,12 @@ jobs:
           if grep -rqaE "DAYFRAME_SELF_CHECK_(MEDITATION|DRAG)|0000005e1fc4" "$RUNNER_TEMP/export"; then
             echo "::error::A self-check is in the released bundle."; exit 1
           fi
+      # Some tests run the app's requests against the real API code, which needs the packages of the repository root.
+      # After the export, so the bundle never sees them.
+      - run: npm ci --omit=dev --ignore-scripts
+        working-directory: .
+      - run: npm test
+      - run: node --test "scripts/updates/*.test.mjs"
 
   # Tells a reviewer whether a pull request can ship as an over-the-air update or needs a new APK
   # (apps/mobile/scripts/updates/README.md). Informational: it never fails the check.
