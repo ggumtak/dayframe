@@ -200,10 +200,6 @@ export default function NewHabit() {
               setTimeOfDay(time);
               setAfter(parent);
             }} />
-          </Card>
-
-          <Card style={{ gap: space.md }}>
-            <RoutineRunSetup value={run} onChange={setRun} habitName={name} />
             {Platform.OS === 'android' ? (
               <>
                 <Divider />
@@ -213,6 +209,10 @@ export default function NewHabit() {
                 </View>
               </>
             ) : null}
+          </Card>
+
+          <Card style={{ gap: space.md }}>
+            <RoutineRunSetup value={run} onChange={setRun} habitName={name} />
             <Divider />
             <View style={{ gap: space.sm }}>
               <Txt variant="eyebrow" tone="muted" accessibilityRole="header">응원 문구</Txt>

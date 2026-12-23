@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { CHECK_ONLY_TAG } from '../../../../packages/shared/taskKind.ts';
 import { appLinkCopy as copy } from '../../src/features/appLink/copy.ts';
-import { createFixtures, ids, USER_ID } from './fixtures.mjs';
+import { createFixtures, ids, MORNING, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 // Stands in for the Android modules: the installed apps, what 집중 앱 차단 was told, and which apps were opened when.
@@ -34,11 +34,11 @@ const prepare = db => {
   db.tasks = db.tasks.slice(2, 6);
   db.tags.push({ ...db.tags[0], id: tag, name: CHECK_ONLY_TAG });
   db.taskTags = [{ user_id: USER_ID, tag_id: tag, task_id: check.id }];
-  const soon = new Date(Date.now() + 600_000).toISOString();
+  const soon = new Date(MORNING + 600_000).toISOString();
   const titles = ['장보기 목록 확인', '일본어 강의 한 편 보고 단어 정리하기', '발표 준비', '일본어 단어'];
   db.tasks.forEach((task, i) => Object.assign(task, { title: titles[i], parent_task_id: null, recurrence_rule: null, due_at: soon, all_day: i > 1 }));
 };
-const base = { path: '/', storage, prepare, initScript: rpc + releases + phone, viewport: { width: 360, height: 780 } };
+const base = { now: MORNING, path: '/', storage, prepare, initScript: rpc + releases + phone, viewport: { width: 360, height: 780 } };
 const tap = label => ({ click: { label } });
 const calls = check => ({ measure: async page => {
   const log = await page.evaluate(() => window.phoneCalls);

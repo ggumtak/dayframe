@@ -216,7 +216,7 @@ export function Chip({ label, icon, selected, radio, tone, color, onPress, style
   const content = (
     <>
       {icon ? <Icon name={icon} size={13} color={iconColor} /> : null}
-      <Text style={[type.smallStrong as TextStyle, { color: foreground }]} numberOfLines={1}>{label}</Text>
+      <Text style={[type.smallStrong as TextStyle, { color: foreground, flexShrink: 1 }]} numberOfLines={1}>{label}</Text>
     </>
   );
   const base = [styles.chip, { backgroundColor: selected ? colors.accentSoft : 'transparent', borderColor: selected ? colors.accent : colors.border }, style];

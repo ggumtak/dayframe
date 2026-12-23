@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -104,6 +104,9 @@ function OrderRow({
 }) {
   const { colors } = useTheme();
   const rowBg = useRowBackground();
+  const { width, fontScale } = useWindowDimensions();
+  // With large text the time badge would leave the name two letters: it goes under the name.
+  const stacked = width / Math.max(1, fontScale) < 280;
   const { pressBlocked } = useSortableRow();
   const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const { habit, parent } = entry;
@@ -111,6 +114,28 @@ function OrderRow({
   const chainMeta = isWake ? '기상 후' : parentName ? `↳ ${parentName} 완료 후` : '';
   const dayMeta = habitDaysList(days).length > 0 ? habitDaysLabel(days, customDayKinds, hiddenBuiltins) : '';
   const subMeta = [chainMeta, dayMeta].filter(Boolean).join(' · ');
+
+  const badge = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${habit.name} 시간대 및 연결 바꾸기`}
+      hitSlop={6}
+      onPress={() => {
+        if (pressBlocked()) return;
+        haptic.tap();
+        onMovePress();
+      }}
+      style={({ pressed }) => [
+        styles.groupBadge,
+        {
+          borderColor: colors.border,
+          backgroundColor: pressed ? colors.border : colors.surfaceMuted,
+        },
+      ]}>
+      <Txt variant="metaStrong" tone="muted">{groupLabel}</Txt>
+      <Icon name="chevron-down" size={12} color={colors.textFaint} />
+    </Pressable>
+  );
 
   return (
     <View
@@ -127,28 +152,11 @@ function OrderRow({
       ]}>
       <HabitAvatar name={habit.name} emoji={emoji} size={32} />
       <View style={styles.rowBody}>
-        <Txt variant="bodyStrong" numberOfLines={1}><PriorityMark priority={priority} />{habit.name}</Txt>
+        <Txt variant="bodyStrong" numberOfLines={stacked ? 2 : 1}><PriorityMark priority={priority} />{habit.name}</Txt>
         {subMeta ? <Txt variant="meta" tone="muted" numberOfLines={1}>{subMeta}</Txt> : null}
+        {stacked ? <View style={{ alignItems: 'flex-start' }}>{badge}</View> : null}
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${habit.name} 시간대 및 연결 바꾸기`}
-        hitSlop={6}
-        onPress={() => {
-          if (pressBlocked()) return;
-          haptic.tap();
-          onMovePress();
-        }}
-        style={({ pressed }) => [
-          styles.groupBadge,
-          {
-            borderColor: colors.border,
-            backgroundColor: pressed ? colors.border : colors.surfaceMuted,
-          },
-        ]}>
-        <Txt variant="metaStrong" tone="muted">{groupLabel}</Txt>
-        <Icon name="chevron-down" size={12} color={colors.textFaint} />
-      </Pressable>
+      {stacked ? null : badge}
       <SortableHandle>
         <View style={styles.handle} accessible accessibilityLabel={`${habit.name} 순서 이동 핸들`}>
           <Icon name="menu" size={18} color={colors.textFaint} />

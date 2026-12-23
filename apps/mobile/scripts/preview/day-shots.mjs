@@ -17,6 +17,7 @@ const storage = {
   'dayframe-personal-prefs-v1': JSON.stringify({ todayHabitsPosition: 'list' }),
 };
 const swipe = (dx) => ({ drag: { label: titleLabel, dx, dy: 0, steps: 10, release: true } });
+const again = '저녁 운동 30분';
 const SMALL = { width: 360, height: 760 };
 
 // 하루 유형 정리: usage, duplicates, an orphaned link, merge preview → atomic save → undo, a refused stale preview,
@@ -93,6 +94,25 @@ const failed = (name, view, viewport) => ({ name: 'day-failed-' + name, path: '/
 
 export default [
   { name: 'day-today', path: '/', storage },
+  // A repeat checked off, undone and checked off again leaves two records on the server: it was done once.
+  { name: 'day-done-again', path: '/', storage: { 'account-sync/mirror-owner': USER_ID },
+    prepare: (db) => {
+      db.tasks = db.tasks.filter((task) => task.title === again);
+      db.completions = [];
+      db.habits = [];
+    },
+    steps: [{ measure: async (page) => {
+      const press = (label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
+      await press(again + ' 완료');
+      await page.getByText('실행 취소').click({ timeout: 4000 });
+      await page.waitForTimeout(1500);
+      await press(again + ' 완료');
+      await page.waitForTimeout(1500);
+      await page.getByText('완료한 일 1개', { exact: true }).waitFor({ timeout: 4000 });
+      await page.goto(new URL('/completed', page.url()).href);
+      await page.getByText(again).first().waitFor({ timeout: 8000 });
+      assert.equal(await page.getByText(again, { exact: true }).filter({ visible: true }).count(), 1);
+    } }] },
   { name: 'day-tomorrow', path: '/', storage, steps: [swipe(-170), { wait: 600 }] },
   { name: 'day-yesterday', path: '/', storage, steps: [swipe(170), { wait: 600 }] },
   { name: 'day-picker', path: '/', storage, steps: [{ click: { label: `${spoken(today)}, 날짜 고르기` } }, { wait: 500 }] },

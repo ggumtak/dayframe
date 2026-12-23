@@ -2,13 +2,13 @@ import { listChecks, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { ApiFailure, MutationAbortedError } from '@/lib/apiErrors';
-import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
+import { ApiFailure, MutationAbortedError, shouldRetryWrite } from '@/lib/apiErrors';
+import { type Mutation, skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
+import { completionDismissKey, repeatedOccurrence, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { accountApi, api, rejectsField } from '@/lib/api';
 import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
@@ -163,6 +163,34 @@ export interface CreateTaskVars extends TagProgress {
   taskKind?: TaskKind;
   created?: boolean;
   batchLine?: BatchLine;
+  /** The task whose place this copy takes (분리, 묶기), deleted once the copies are made. A refused copy keeps it. */
+  copyOf?: string;
+}
+
+/** Told the id of an original whose copy was refused, for a delete that still waits behind its undo toast. */
+let onOriginalKept: (id: string) => void = () => {};
+export const whenOriginalKept = (listener: (id: string) => void) => { onOriginalKept = listener; };
+
+/**
+ * Takes a queued delete out of the queue, and off the disk, without sending it. It ends as done, since whoever waits
+ * for the queue (`resumeWrites`) would otherwise wait for it until the app is closed.
+ */
+function dropDelete(mutation: Mutation) {
+  queryClient.getMutationCache().remove(mutation);
+  mutation.setOptions({
+    ...mutation.options, scope: undefined, mutationFn: async () => undefined,
+    onMutate: undefined, onSuccess: undefined, onSettled: undefined,
+  });
+  void mutation.continue().catch(() => {});
+}
+
+function keepOriginal(id: string) {
+  onOriginalKept(id);
+  const cache = queryClient.getMutationCache();
+  for (const mutation of cache.findAll({ mutationKey: writes.deleteTask, status: 'pending' })) {
+    if (mutation.state.variables === id) dropDelete(mutation);
+  }
+  unhideTasks(openFamily(id));
 }
 
 queryClient.setQueryDefaults(keys.rejectedQuickAdds, { gcTime: Infinity, queryFn: skipToken });
@@ -222,6 +250,7 @@ queryClient.setMutationDefaults(writes.createTask, {
     const write = accountWrite();
     const { api, current } = write;
     const { task, repair } = await postTask(vars, write).catch(error => {
+      if (vars.copyOf && !vars.created && !shouldRetryWrite(error)) keepOriginal(vars.copyOf);
       const row = !vars.created && rejectedLine(error, vars);
       if (row && owner === claimedAccountId()) {
         queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
@@ -808,11 +837,13 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
     void version;
     const current = new Map((open ?? []).map((task) => [task.id, task]));
     const seen = new Set<string>();
+    const met = new Set<string>();
     const list: DoneToday[] = [];
     for (const completion of ahead ? [] : completions) {
       const completedMs = Date.parse(completion.completed_at);
       if (completedMs < startMs || completedMs >= endMs) continue;
       if (hiddenIds.has(completion.task.id)) continue;
+      if (completion.task.recurrence_rule && repeatedOccurrence(met, completion)) continue;
       if (dismissed.has(completionDismissKey(completion.task.id, completion.completed_at))) continue;
       const now = current.get(completion.task.id);
       const repeats = !!completion.task.recurrence_rule;

@@ -53,6 +53,21 @@ test('daily and weekly habits share one %, future days and days before a start a
   assert.equal(bars[1].met, 1);
 });
 
+test('today shows a weekly habit still to do as open, without a miss in the % or on any other day', () => {
+  const logs: Record<string, HabitLog[]> = { d: [log('d', '2026-11-25')], w: [log('w', '2026-11-23')] };
+  const { bars, pct } = weekHabitSummary([daily, weekly], (habit) => logs[habit.id], monday, wednesday);
+  assert.deepEqual(bars.slice(0, 4).map((bar) => [bar.met, bar.eligible]), [[1, 2], [0, 1], [1, 2], [0, 1]]);
+  assert.deepEqual(bars[2].eligibleHabits.map((entry) => [entry.habit.id, entry.met]), [['d', true], ['w', false]]);
+  assert.equal(pct, Math.round((2 / 6) * 100));
+
+  const barToday = (rows: HabitLog[], scheduled?: () => boolean) =>
+    weekHabitSummary([weekly], () => rows, monday, wednesday, scheduled).bars[2].eligible;
+  // The week's goal is reached, today is skipped, or today is not one of its days: nothing left to do today.
+  assert.equal(barToday([log('w', '2026-11-23', 2), log('w', '2026-11-24')]), 0);
+  assert.equal(barToday([log('w', '2026-11-25', 0, 'skipped')]), 0);
+  assert.equal(barToday([], () => false), 0);
+});
+
 test('no habits, no bars', () => {
   assert.deepEqual(weekHabitSummary([], () => [], monday, wednesday), { bars: [], pct: 0 });
 });

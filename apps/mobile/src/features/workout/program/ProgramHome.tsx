@@ -54,9 +54,9 @@ export const PlanRow = memo(function PlanRow({ item, open }: { item: PlanItem; o
 
 export function Switcher({ name, choose, max }: { name?: string; choose: () => void; max: () => void }) {
   const { colors } = useTheme();
-  return <View style={[styles.row, { gap: space.sm }]}>
+  return <View style={[styles.wrap, { gap: space.sm, justifyContent: 'flex-end' }]}>
     <Pressable onPress={choose} accessibilityRole="button" accessibilityLabel={copy.switcher}
-      style={[styles.line, styles.fill, { paddingHorizontal: space.sm }]}>
+      style={[styles.line, { flexGrow: 1, flexShrink: 1, paddingHorizontal: space.sm }]}>
       <Icon name="repeat" size={16} color={colors.textMuted} />
       <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{name ? copy.switchProgram : copy.modes}</Txt>
       <Icon name="chevron-down" size={18} color={colors.textMuted} />

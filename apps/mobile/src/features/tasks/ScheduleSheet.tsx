@@ -25,6 +25,7 @@ import { radius, space, type, useTheme } from '@/theme';
 
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
 import { parseTypedTime, timeInputText } from './timeInput';
+import { restoredSchedule } from './scheduleUndo';
 import { localTimeString, type RescheduleOptions, schedulePatch } from './useTaskFlow';
 
 const PLACEHOLDER = '⁣';
@@ -69,8 +70,10 @@ export type SchedulePickHandler = (
  * Date, time, duration, alert and repeat in one clean sheet. Keeps `<Sheet>` mounted while closing so the
  * slide-down animation completes smoothly, and resets cleanly whenever opened for a task.
  */
-export function ScheduleSheet({ task, onClose, onPick }: {
+export function ScheduleSheet({ task, startAt, onClose, onPick }: {
   task: Task | null; onClose: () => void; onPick: SchedulePickHandler;
+  /** Opens on the time, with this one already chosen; nothing is saved before 적용. */
+  startAt?: number;
 }) {
   const [lastTask, setLastTask] = useState<Task | null>(task);
   const [openId, setOpenId] = useState(0);
@@ -86,7 +89,7 @@ export function ScheduleSheet({ task, onClose, onPick }: {
     setLastTask(task);
   }
   if (!lastTask) return null;
-  return <ScheduleContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} onClose={onClose} onPick={onPick} />;
+  return <ScheduleContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} startAt={startAt} onClose={onClose} onPick={onPick} />;
 }
 
 function QuickDateTile({
@@ -133,8 +136,8 @@ function QuickDateTile({
   );
 }
 
-function ScheduleContent({ visible, task: opened, onClose, onPick }: {
-  visible: boolean; task: Task; onClose: () => void; onPick: SchedulePickHandler;
+function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
+  visible: boolean; task: Task; startAt?: number; onClose: () => void; onPick: SchedulePickHandler;
 }) {
   const { colors } = useTheme();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
@@ -149,7 +152,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const current = useMemo(() => dueDate({ due_at: task.due_at, timezone: task.timezone }), [task.due_at, task.timezone]);
   const initialMinutes = dueMinutes(task);
   const initialDuration = task.duration_minutes ?? null;
-  const [minutes, setMinutes] = useState<number | null>(initialMinutes);
+  const [minutes, setMinutes] = useState<number | null>(startAt ?? initialMinutes);
   const [duration, setDuration] = useState<number | null>(initialDuration);
   // Sync staged values when the underlying task changes externally without clobbering unsaved edits.
   const [trackedInitial, setTrackedInitial] = useState({ minutes: initialMinutes, duration: initialDuration });
@@ -159,11 +162,12 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     if (minutes === prev.minutes) setMinutes(initialMinutes);
     if (duration === prev.duration) setDuration(initialDuration);
   }
-  const [pane, setPane] = useState<Pane>('main');
+  const [pane, setPane] = useState<Pane>(startAt === undefined ? 'main' : 'time');
   const [typing, setTyping] = useState(false);
   const [when, setWhen] = useState('');
   // For repeating tasks: edit only this occurrence ("이번만") or shift the whole series ("이후 반복도").
-  const [repeatScope, setRepeatScope] = useState<'occurrence' | 'series'>('occurrence');
+  const [repeatScope, setRepeatScope] = useState<'occurrence' | 'series'>(
+    startAt !== undefined && task.recurrence_rule && task.all_day ? 'series' : 'occurrence');
   // The exact-time field's text while it is open inside the time pane.
   const [timeText, setTimeText] = useState<string | null>(null);
   const [timeError, setTimeError] = useState(false);
@@ -303,19 +307,8 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
       showToast(formatted ? `반복 일정을 ‘${formatted}’ 기준으로 바꿨습니다.` : '반복 일정을 바꿨습니다.', {
         actionLabel: '실행 취소',
         onAction: () => {
-          taskActions.update(target.id, {
-            due_at: prevSnapshot.due_at,
-            all_day: prevSnapshot.all_day,
-            recurrence_rule: prevSnapshot.recurrence_rule,
-            recurrence_mode: prevSnapshot.recurrence_mode,
-            recurrence_local_time: prevSnapshot.recurrence_local_time,
-            ...(hasDurationChange ? { duration_minutes: prevSnapshot.duration_minutes } : {}),
-          });
-          if (prevSnapshot.occurrence_at) {
-            queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-              item.id === target.id ? { ...item, occurrence_at: prevSnapshot.occurrence_at } : item
-            )));
-          }
+          for (const patch of restoredSchedule(prevSnapshot)) taskActions.update(target.id, patch);
+          if (hasDurationChange) taskActions.update(target.id, { duration_minutes: prevSnapshot.duration_minutes });
         },
       });
       close();
@@ -399,14 +392,10 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
             actions.update(task.id, { duration_minutes: prevSnapshot.duration_minutes });
           }
         } else {
-          actions.update(task.id, {
-            due_at: prevSnapshot.due_at,
-            all_day: prevSnapshot.all_day,
-            recurrence_rule: prevSnapshot.recurrence_rule,
-            recurrence_mode: prevSnapshot.recurrence_mode,
-            recurrence_local_time: prevSnapshot.recurrence_local_time,
-            duration_minutes: prevSnapshot.duration_minutes,
-          });
+          for (const patch of restoredSchedule(prevSnapshot)) actions.update(task.id, patch);
+          if (parsedText.patch && 'duration_minutes' in parsedText.patch) {
+            actions.update(task.id, { duration_minutes: prevSnapshot.duration_minutes });
+          }
         }
       },
     });
@@ -451,11 +440,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     setTimeText(null);
     setTimeError(false);
     if (current && initialMinutes !== null) {
-      const prevPatch: TaskPatch = {
-        due_at: task.due_at,
-        all_day: task.all_day,
-        recurrence_local_time: task.recurrence_local_time,
-      };
+      const before = restoredSchedule(task);
       actions.update(task.id, {
         due_at: instantFor(current, null, task.timezone),
         all_day: true,
@@ -464,7 +449,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
       setMinutes(null);
       showToast('시간을 해제했습니다.', {
         actionLabel: '실행 취소',
-        onAction: () => actions.update(task.id, prevPatch),
+        onAction: () => { for (const patch of before) actions.update(task.id, patch); },
       });
     } else {
       setMinutes(null);
@@ -474,15 +459,11 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const clearRepeatRow = () => {
     if (!task.recurrence_rule) return;
     haptic.tap();
-    const prevPatch: TaskPatch = {
-      recurrence_rule: task.recurrence_rule,
-      recurrence_mode: task.recurrence_mode,
-      recurrence_local_time: task.recurrence_local_time,
-    };
+    const before = restoredSchedule(task);
     actions.update(task.id, { recurrence_rule: null, recurrence_mode: 'schedule', recurrence_local_time: null });
     showToast('반복을 해제했습니다.', {
       actionLabel: '실행 취소',
-      onAction: () => actions.update(task.id, prevPatch),
+      onAction: () => { for (const patch of before) actions.update(task.id, patch); },
     });
   };
 
@@ -672,7 +653,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   );
 
   return (
-    <Sheet visible={visible} onClose={pane === 'main' ? onClose : back} title={paneTitles[pane]}>
+    <Sheet visible={visible} onClose={pane === 'main' || (pane === 'time' && startAt !== undefined) ? onClose : back} title={paneTitles[pane]}>
       {/* The main pane stays mounted while another is shown, so coming back keeps the calendar's month and the chosen time. */}
       <ScrollView
         style={[{ maxHeight: height * 0.76 }, pane !== 'main' && styles.hidden]}

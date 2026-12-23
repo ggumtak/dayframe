@@ -6,6 +6,7 @@ import {
   completionDismissKey,
   parseDismissedCompletions,
   removeDismissedKeys,
+  repeatedOccurrence,
 } from './dismissedCompletionsModel.ts';
 
 test('completionDismissKey combines task id and completed_at stably', () => {
@@ -31,4 +32,12 @@ test('addDismissedKeys and removeDismissedKeys support undo cleanly', () => {
   assert.deepEqual(afterAdd, ['a|1', 'b|2', 'c|3']);
   const afterUndo = removeDismissedKeys(afterAdd, ['b|2', 'c|3']);
   assert.deepEqual(afterUndo, ['a|1']);
+});
+
+test('an occurrence checked off, undone and checked off again counts once', () => {
+  const row = (id: string, occurrence_due_at: string | null) => ({ task: { id }, occurrence_due_at });
+  const rows = [row('t', '2026-12-22T15:00:00+00:00'), row('t', '2026-12-22T15:00:00.000Z'), row('t', '2026-12-21T15:00:00+00:00'),
+    row('u', '2026-12-22T15:00:00+00:00'), row('u', null), row('u', null)];
+  const met = new Set<string>();
+  assert.deepEqual(rows.map(item => repeatedOccurrence(met, item)), [false, true, false, false, false, false]);
 });

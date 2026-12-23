@@ -986,7 +986,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   );
 
   const moreMaxHeight = Math.min(480, Math.max(240, windowHeight * 0.65));
-  const compactStartLabel = startLabel ? startLabel.replace(/ 완료 후$/, '') : '조건';
+  const compactStartLabel = startLabel ? startLabel.replace(/ 완료 후$/, '') : '먼저 끝낼 일';
 
   return (
     <Screen>
@@ -1284,7 +1284,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           {parent ? null : (
             <ToolbarButton
               icon="link" label={compactStartLabel} set={!!startLabel}
-              accessibilityLabel={startLabel ? `시작 조건 ${startLabel}` : '시작 조건 정하기'}
+              accessibilityLabel={startLabel ? `시작 조건 ${startLabel}` : '먼저 끝낼 일 정하기'}
               onPress={() => setSheet('after')} />
           )}
           <View style={{ flex: 1 }} />

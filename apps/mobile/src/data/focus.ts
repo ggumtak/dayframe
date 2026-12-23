@@ -36,7 +36,12 @@ queryClient.setMutationDefaults(writes.startFocus, {
   scope,
   mutationFn: async (vars: StartFocusVars) => {
     try {
-      return await api.startFocus(vars);
+      return await api.startFocus(vars).catch((error: unknown) => {
+        // Its task or habit was deleted elsewhere before this start was sent. The minutes are kept without the link,
+        // as the server does for a session whose task is deleted later.
+        if (!(error instanceof ApiFailure && error.code === 'INVALID_REFERENCE') || !(vars.task_id || vars.habit_id)) throw error;
+        return api.startFocus({ ...vars, task_id: null, habit_id: null });
+      });
     } catch (error) {
       // The ID already exists when an earlier attempt reached the server but its reply was lost.
       if (!(error instanceof ApiFailure && error.status === 409)) throw error;
