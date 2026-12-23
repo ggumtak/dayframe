@@ -47,8 +47,8 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
   );
 }
 
-/** Off and on: only one 다짐 stands on 할 일 at a time. Taking it off keeps the 다짐. */
 const MARKER_FAILED = '다짐이 바뀌어 표시를 변경하지 못했어요.';
+/** Only one 다짐 stands on 할 일 at a time. Taking it off keeps the 다짐. */
 const TODAY_LABEL = { off: '할 일에 띄우기', on: '할 일에서 내리기' };
 
 function InsightRow({
@@ -336,12 +336,8 @@ export function InsightView({
         {all.length || showSearch ? (
           <View style={{ gap: space.sm }}>
             {all.length ? (
-              <View style={styles.row}>
-                <Chip label={`전체 ${all.length}`} selected={!filter} onPress={() => setFilter(null)} />
-                {KINDS.map((value) => (
-                  <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={filter === value} onPress={() => setFilter(filter === value ? null : value)} />
-                ))}
-              </View>
+              <Segmented value={filter ?? 'all'} onChange={(value) => setFilter(value === 'all' ? null : value)}
+                options={[{ value: 'all', label: `전체 ${all.length}` }, ...KINDS.map((value) => ({ value, label: INSIGHT_KIND_LABEL[value] }))]} />
             ) : null}
             {showSearch ? (
               <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted }]}>
