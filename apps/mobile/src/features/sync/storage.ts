@@ -85,7 +85,7 @@ const sentKey = (id: string) => 'account-sync/sent/' + id;
 // Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
 // feedback, and what a task opens and its 뽀모도로, in their owner's shadow even while signed in, using the normal wire key in memory.
 const scopedKeys = [feedbackDomain, taskAppsKey, taskPomosKey];
-const ownerKeys = new Set([activeResolutionKey, ...scopedKeys]);
+export const ownerKeys: ReadonlySet<string> = new Set([activeResolutionKey, ...scopedKeys]);
 const mirrorKeys = recordKeys.filter(key => !ownerKeys.has(key));
 const diskKey = (id: string, key: string) => ownerKeys.has(key) ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
