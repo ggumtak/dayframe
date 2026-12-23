@@ -257,7 +257,6 @@ const later = check(async page => {
 });
 const list = expected => check(async () => assert.deepEqual(rounds(), expected, JSON.stringify(rounds())));
 const free = [null, 1500, 'completed'];
-const nextId = (from, k) => from.slice(0, -8) + ((parseInt(from.slice(-8), 16) + k) >>> 0).toString(16).padStart(8, '0');
 const habitShot = { ...base, path: '/habits', prepare(next) {
   base.prepare(next);
   db.habits = [{ ...habit }];
@@ -279,9 +278,11 @@ const chosen = [
   // The mode and the length on the screen start, whatever a waiting run would have started.
   { ...base, name: 'plain-wait-stopwatch', path: '/focus', storage: { ...plain, ...waiting },
     steps: [join, choose('스톱워치'), begin, list([[a.id, 28800, 'running']])] },
-  { ...base, name: 'plain-wait-length', path: '/focus',
-    storage: { ...plain, ...waiting, 'dayframe-focus-prefs-v1': JSON.stringify({ mode: 'timer', timerMinutes: 10 }) },
-    steps: [join, begin, list([[a.id, 600, 'running']])] },
+  { ...base, name: 'plain-wait-length', path: '/focus', storage: { ...plain, ...waiting },
+    steps: [join, choose('뽀모도로'), choose('50분'), begin, list([[a.id, 3000, 'running']])] },
+  { ...base, ...untimed, name: 'plain-wait-rounds', path: '/focus', storage: { ...plain, ...waiting, ...pomodoro },
+    steps: [clock, join, begin, check(page => pass(page, 25)), later,
+      check(async () => assert.deepEqual(rounds().slice(0, 4), [set, set, set, set]))] },
   { ...base, name: 'pomo-wait-skip', path: '/focus',
     storage: { ...base.storage, ...waiting, [plansKey]: JSON.stringify({ [a.id]: { focus: 50, rest: 10, rounds: 2 } }) },
     steps: [link, tap(copy.skip), begin, list([on])] },
@@ -327,9 +328,16 @@ const chosen = [
     await rest(1500);
     await pass(page, 25);
     const before = await saved(page);
-    await page.evaluate(key => localStorage.setItem(key, '{}'), plansKey);
-    await page.reload();
-    await rest(3000);
+    await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
+    await rest(1800);
+    const row = copy.row + ', ' + copy.plan(plan);
+    if (!await page.getByLabel(row, { exact: true }).filter({ visible: true }).count()) await page.getByText('상세').first().click({ timeout: 2000 });
+    await press(page, row);
+    await press(page, copy.clear);
+    await rest(1000);
+    assert.deepEqual(await stored(page, plansKey), {});
+    await page.goBack();
+    await rest(1500);
     await press(page, copy.startNow);
     await rest(1500);
     assert.deepEqual(rounds(), [set, on]);
@@ -368,21 +376,14 @@ const chosen = [
     assert.deepEqual(rounds(), [set, on]);
   })] },
   // Another device did a set and began the next while this one was closed.
-  { ...base, name: 'pomo-run-other-device', steps: [check(async page => {
-    await page.clock.install({ time: Date.parse(date + 'T10:00:00+09:00') });
-    await page.reload();
-    await rest(2500);
-    await press(page, run.start);
+  { ...base, ...during({ name: 'pomo-run-other-device', steps: [check(async page => {
+    await see(page, copy.set(3, 3));
     await rest(1500);
-    const s = db.focusSessions[0];
-    const at = k => new Date(Date.parse(s.started_at) + k * min).toISOString();
-    db.focusSessions = [{ ...s, id: nextId(s.id, 2), started_at: at(60) },
-      { ...s, id: nextId(s.id, 1), started_at: at(30), ended_at: at(55), status: 'completed' }, { ...s, status: 'completed', ended_at: at(25) }];
-    await page.clock.fastForward(66 * min);
-    await rest(4000);
     const now = await saved(page);
-    assert.deepEqual([now?.index, now?.session], [0, nextId(s.id, 2)]);
-  })] },
+    assert.deepEqual([now?.index, now?.session], [0, id(43)]);
+  })] }, () => [session(43, 1), session(42, 31, { status: 'completed', ended_at: new Date(Date.now() - 6 * min).toISOString() }),
+    session(41, 61, { status: 'completed', ended_at: new Date(Date.now() - 36 * min).toISOString() })],
+  { 'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date, session: id(41), index: 0, steps }) }) },
 ];
 
 const looks = [360, 320].flatMap(width => {
