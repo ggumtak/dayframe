@@ -985,7 +985,7 @@ export default function Today() {
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           <PlanningEntry today={isToday && !selecting} focused={isFocused} />
-          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleFocus} /> : null}
+          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleFocus} byId={byId} /> : null}
           {mainView === 'list' ? list : isLoading ? <Loading /> : (
             <>
               {top}

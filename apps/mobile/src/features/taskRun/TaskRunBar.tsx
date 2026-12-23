@@ -2,7 +2,6 @@ import { sameInstant } from '@/lib/dates';
 import { useMinute } from '@/lib/clock';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { useTaskIndex } from '@/data/tasks';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { liveKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
@@ -21,9 +20,12 @@ import { useTaskRun } from './controller';
 import { runCopy as copy } from './copy';
 import { taskRun } from './store';
 
-export function TaskRunBar({ rows }: { rows: readonly Task[] }) {
+/**
+ * `byId` comes from Today: a task query of its own, mounted when the first load fails, would start that load again,
+ * and Today would swap this bar for its loading state and back without end.
+ */
+export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: ReadonlyMap<string, Task> }) {
   const minute = useMinute();
-  const { byId } = useTaskIndex();
   const { checks } = useTaskKinds();
   const { complete } = useTaskFlow();
   const { colors } = useTheme();
