@@ -129,6 +129,8 @@ archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); 
 export default [
   grouped, archived, chain, runner,
   auto, undo, draft,
+  shot('adjust-row', '/habit/' + ids.detailHabit, [center('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { snap: 'row' },
+    tap('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { expectText: '건너뛰기' }], 3),
   shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 항목 추가해 줘' } },
     tap('자유 부탁'), { wait: 600 }, { expectText: '항목 추가' }, { snap: 'proposal' },
     tap('선택한 1개 적용'), { expectText: '실행 취소' }, { snap: 'applied' }, { click: { text: '실행 취소' } },
