@@ -38,8 +38,33 @@ const visible = <T extends Item>(page: ProgramRows<T>) => page.rows.filter((r): 
 export const readinessOf = (book: ProgramBook, date: string) =>
   visible(records<Readiness>(book, readinessKey(date))).filter(row => row.date === date);
 export const maximaOf = (book: ProgramBook) => visible(records<OneRM>(book, maxKey));
-export function groupsFor(book: ProgramBook, routine: Entry) {
-  return visible(records<RoutineGroups>(book, groupsKey)).find(r => r.id === routine.id && equalData(r.basis, routine));
+const originalGroups = new WeakMap<RoutineGroups, RoutineGroups>();
+// An assistant, a restore or an older app writes only the routine. An exercise that still has its name and its number of
+// sets keeps its groups. Any other has none here and starts as plain work sets, so groups never move to different sets.
+export function groupsFor(book: ProgramBook, routine: Entry): RoutineGroups | undefined {
+  const row = visible(records<RoutineGroups>(book, groupsKey)).find(r => r.id === routine.id);
+  if (!row || equalData(row.basis, routine)) return row;
+  const places = (entry: Entry) => {
+    const all = new Map<string, { block: number; exercise: number }[]>();
+    entry.blocks.forEach((group, block) => group.forEach(([label, sets], exercise) => {
+      const key = sets.length + '/' + exerciseInfo(label).name;
+      all.set(key, [...all.get(key) ?? [], { block, exercise }]);
+    }));
+    return all;
+  };
+  const before = places(row.basis);
+  const slots = [...places(routine)].flatMap(([key, now]) => {
+    const old = before.get(key) ?? [];
+    // The same exercise twice, and one of them came or went: which one is not known.
+    if (old.length !== now.length) return [];
+    return now.flatMap((place, i) => {
+      const slot = row.slots.find(s => s.block === old[i].block && s.exercise === old[i].exercise);
+      return slot ? [{ ...place, groups: slot.groups }] : [];
+    });
+  });
+  const view = { id: row.id, basis: routine, slots };
+  originalGroups.set(view, row);
+  return view;
 }
 
 function logKeys(book: ProgramBook, start: number, regular: boolean) {
@@ -90,7 +115,7 @@ export function saveReadiness(book: ProgramBook, value: Readiness | null, before
 }
 export const saveMax = (book: ProgramBook, value: OneRM | null, before?: OneRM) => edit(book, maxKey, value, before);
 export const saveGroups = (book: ProgramBook, value: RoutineGroups | null, before?: RoutineGroups) =>
-  edit(book, groupsKey, value, before);
+  edit(book, groupsKey, value, before && (originalGroups.get(before) ?? before));
 
 export function saveSession(book: ProgramBook, value: SessionLog | SessionExtra | null, before?: SessionLog | SessionExtra) {
   const ref = value ?? before;

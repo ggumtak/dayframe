@@ -51,6 +51,11 @@ export function activeResolution(items: readonly Insight[], selection: Resolutio
   return items.find(item => item.id === selection.id && item.kind === 'resolve' && item.text.trim());
 }
 
+/** The next choice of 하루의 다짐. It advances even across two rapid taps or an earlier device clock. */
+export function nextSelection(id: string | null, prior: ResolutionSelection | null, now = Date.now()): ResolutionSelection {
+  return { id, at: new Date(Math.max(now, prior ? Date.parse(prior.at) + 1 : 0)).toISOString() };
+}
+
 /** Reserve one of the assistant's ten slots even for an old unpinned resolution. */
 export function assistantInsights(items: readonly Insight[], active: Insight | undefined): Insight[] {
   const sorted = sortInsights(items);
@@ -72,4 +77,13 @@ export function searchInsights(items: readonly Insight[], query: string): Insigh
 /** Shows the search bar whenever there are enough entries OR an active query that the user must be able to clear. */
 export function shouldShowInsightSearch(totalCount: number, query: string): boolean {
   return totalCount > 5 || query.length > 0;
+}
+
+export type InsightPatch = Partial<Pick<Insight, 'pinned' | 'kind' | 'text'>>;
+
+export function patchInsight(item: Insight, patch: InsightPatch) {
+  const next = { ...item, ...patch };
+  if (patch.text !== undefined) next.text = patch.text.trim().slice(0, MAX_INSIGHT_CHARS) || item.text;
+  if (!next.pinned) delete next.pinned;
+  return next;
 }
