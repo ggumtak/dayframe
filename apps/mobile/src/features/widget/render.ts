@@ -391,8 +391,8 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     }
     const doneToday: WidgetDoneToday = { date: todayDate.toString(), count: doneCount };
 
-    let changed = false;
-    const latest = await update((current) => (changed = edits !== before) ? current : ({
+    const upToDate = () => edits === before;
+    const latest = await update((current) => !upToDate() ? current : ({
       ...current,
       notice: null,
       tasks: snapshotTasks(tasks, Date.now(), {
@@ -410,8 +410,11 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
       ...(freshHabits ? { habits: freshHabits } : {}),
     }), false);
     // A task added or changed elsewhere rings although the app stays closed. Without every answer, no alert is touched.
-    if (!changed && projects) await planAlerts?.({ tasks, projects, current: () => edits === before }).catch(() => {});
-    return changed && again ? await fetched(latest, includeHabits, false) : latest;
+    if (upToDate() && projects) await planAlerts?.({ tasks, projects, current: upToDate }).catch(() => {});
+    if (upToDate()) return latest;
+    // A tap came in between: neither the picture nor the alerts may stay as they were before it.
+    const newest = await readSnapshot();
+    return again ? await fetched(newest, includeHabits, false) : newest;
   } catch {
     return snapshot;
   }

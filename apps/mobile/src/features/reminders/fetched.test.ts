@@ -266,3 +266,15 @@ test('15분 뒤 on such an alert outlives opening the app with an older saved li
   await app([], { list: { at: Date.now() + 1, known: new Set([milk.id]) } });
   assert.deepEqual([...state.alerts.keys()], []);
 });
+
+test('a task checked off on a widget while the alerts are planned keeps none, and stays off the widget', async () => {
+  const [first, done] = [task(1, soon(DAY + HOUR)), task(2, soon(DAY + 2 * HOUR))];
+  list = [first, done];
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: list }));
+  Object.assign(state.api, { task: async () => done, completeTask: async () => { list = [first]; return { task: { ...done, completed_at: soon(0) } }; } });
+  let tapped: Promise<void> | undefined;
+  state.scheduling = async () => { await (tapped ??= tap('COMPLETE', { id: done.id, occurrence: done.due_at })); };
+  await refresh('Upcoming');
+  assert.deepEqual(planned(), [alertOf(first)]);
+  assert.deepEqual(state.drawn, [first.id]);
+});
