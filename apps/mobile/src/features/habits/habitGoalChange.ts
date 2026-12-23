@@ -1,6 +1,7 @@
 import { editStep } from '@/features/habitSteps/state';
+import { changeSettings, settings } from '@/features/meditation/state';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { accessSteps } from '@/features/sync/storage';
+import { accessMeditation, accessSteps } from '@/features/sync/storage';
 import { logicalToday } from '@/lib/dayMath';
 import { queryClient, sendPendingWrites } from '@/data/client';
 import { markHistory } from '@/data/habitHistory';
@@ -222,6 +223,16 @@ async function runHabitGoalMigration(
     await accessSteps(habit.user_id, book => editStep(book, oldId, date, { kind: 'link', to: newId }, uuid()).next);
   } catch {
     console.warn('[habitGoalChange] Could not verify checklist link');
+  }
+
+  // The habit a finished meditation checks in.
+  try {
+    await accessMeditation(habit.user_id, book => {
+      const target = settings(book).completionTarget;
+      return target.kind === 'habit' && target.id === oldId ? changeSettings(book, { completionTarget: { kind: 'habit', id: newId } }) : book;
+    });
+  } catch {
+    console.warn('[habitGoalChange] Could not move the meditation target');
   }
 
   // Step 5: Delete old habit on the server (if this fails after `newId` succeeded, warn and still refresh caches).

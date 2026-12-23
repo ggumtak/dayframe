@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
 import type { Habit } from '../../lib/shared.ts';
+import { changeSettings, settings } from '../meditation/state.ts';
 import { viewSteps, editStep } from './state.ts';
 
 const old = crypto.randomUUID(), date = '2026-12-20';
@@ -32,6 +33,7 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       if (owner !== 'owner') throw Error('owner');
       run('link'); store.book = edit(store.book); run('reply');
     };
+    export const accessMeditation = async (owner, edit) => { store.meditation = edit(store.meditation ?? new Map()); };
     export const queryClient = new Proxy({}, { get: (_, name) => () => name === 'isMutating' ? store.waiting ?? 0 : undefined }),
       keys = queryClient, writes = {}, sendPendingWrites = async () => { run('send'); store.waiting = store.stuck; },
       habitOrder = { reload: () => {}, get: () => [], set: () => {} }, todayOrder = habitOrder,
@@ -46,7 +48,8 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
   const url = 'data:text/javascript,' + encodeURIComponent(source);
   const hooks = registerHooks({ resolve(s, ctx, next) {
     if (!ctx.parentURL?.endsWith('/habitGoalChange.ts')) return next(s, ctx);
-    return { shortCircuit: true, url: s.endsWith('/habitSteps/state') ? new URL('./state.ts', import.meta.url).href : url };
+    const real = /(habitSteps|meditation)\/state$/.exec(s);
+    return { shortCircuit: true, url: real ? new URL('../' + real[0] + '.ts', import.meta.url).href : url };
   } });
   try {
     const { changeHabitGoal } = await import('../habits/habitGoalChange.ts');
@@ -65,6 +68,13 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       assert.deepEqual(trace.splice(0), ['read', 'create', 'replay', 'read', 'link', ...(fail === 'link' ? [] : ['reply']), 'delete']);
       assert.equal(viewSteps(store.book, old, date).length, 1);
       assert.equal(viewSteps(store.book, result.id, date).length, fail === 'link' ? 0 : 1);
+    }
+    // A finished meditation goes on checking in the habit under its new id; another habit's is left alone.
+    for (const id of [old, crypto.randomUUID()]) {
+      store.meditation = changeSettings(new Map(), { completionTarget: { kind: 'habit', id } });
+      const result = await run();
+      assert.deepEqual(settings(store.meditation).completionTarget, { kind: 'habit', id: id === old ? result.id : id });
+      trace.length = 0;
     }
     // Checks still on their way are sent first; while they can't be, nothing is copied.
     Object.assign(store, { fail: 'none', waiting: 1, stuck: 1 });
