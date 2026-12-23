@@ -1172,7 +1172,7 @@ export default function Focus() {
                   </View>
                 ) : prefs.mode === 'pomodoro' ? (
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRail} contentContainerStyle={{ gap: 6 }}>
                       {pomoPresets.map((preset) => {
                         const selected = isPomoPreset(preset, effectiveMinutes, prefs);
                         return (
@@ -1186,7 +1186,7 @@ export default function Focus() {
                       })}
                       <Chip icon="sliders" label="직접" accessibilityLabel="직접 설정" onPress={() => setConfiguring(true)} />
                     </ScrollView>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRail} contentContainerStyle={{ gap: 6 }}
                       accessibilityRole="radiogroup" accessibilityLabel="집중 세트 수">
                       {[null, ...SET_COUNTS].map((count) => (
                         <Chip
@@ -1198,7 +1198,7 @@ export default function Focus() {
                   </View>
                 ) : prefs.mode === 'timer' ? (
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRail} contentContainerStyle={{ gap: 6 }}>
                       {timerPresets.map((preset) => (
                         <Chip
                           key={preset} label={`${preset}분`} selected={effectiveMinutes === preset}
@@ -1840,6 +1840,8 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   monthTotal: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: space.sm },
+  // Centred while it fits, and no wider than the screen, so its first chip is never cut off.
+  chipRail: { maxWidth: '100%' },
   chartSection: { gap: space.md },
   chartWrap: { position: 'relative' },
   goalHairline: {
