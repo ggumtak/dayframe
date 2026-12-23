@@ -141,7 +141,7 @@ export const OPERATIONS: readonly Operation[] = [
   device('focus.blocked_apps', none('phone-only: the list of installed apps stays on the device'), none('phone-only: an outside assistant must not weaken the guard')),
   write('break_idea.edit', ai('add_break_idea'), at('edit_item', 'break_ideas', undefined, 'ideas')),
   remove('break_idea.delete', ai('delete_break_idea'), at('delete_task', 'break_ideas', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
-  remove('focus.delete_record', later, later),
+  remove('focus.delete_record', later, at('delete_task', 'focus_sessions', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Settings
   read('settings.read', INCLUDED, at('get_personal_record', 'settings'), personal),
@@ -226,7 +226,7 @@ export const OPERATIONS: readonly Operation[] = [
   read('workout.read_1rm', INCLUDED, at('get_personal_record', 'workout_1rm'), personal),
   read('workout.read_sets', INCLUDED, at('get_personal_record', 'workout_sets'), personal),
   write('workout.program', ai('set_workout_program'), by('set_workout_routines', 'program'), personal),
-  remove('workout.delete_record', later, later, personal),
+  remove('workout.delete_record', later, at('delete_task', 'workouts', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   device('workout.live', SCREEN, PHONE),
   read('reading.read', INCLUDED, at('get_personal_record', 'reading'), personal),
   read('reading.history', INCLUDED, at('list_history', 'reading'), personal),
@@ -239,7 +239,7 @@ export const OPERATIONS: readonly Operation[] = [
   write('reading.resume', ai('update_reading_book'), at('edit_item', 'reading', 'resume'), personal),
   write('reading.reopen', later, at('edit_item', 'reading', 'reopen'), personal),
   write('reading.order', ai('set_reading_goal'), at('edit_item', 'reading', 'reorder'), personal),
-  remove('reading.remove', later, later, personal),
+  remove('reading.remove', later, at('delete_task', 'reading', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
 
   // History
   read('history.completions', INCLUDED, at('list_history', 'completions')),

@@ -1226,14 +1226,14 @@ async function readingBackend(options: Parameters<typeof backend>[0] = {}) {
   };
 }
 
-test("reading is advertised only on the three existing tools and always checks personal access before data requests", async () => {
+test("reading is advertised only on the four tools that carry it and always checks personal access before data requests", async () => {
   const { rpc } = await backend();
   const listing = (await rpc("tools/list")).body.result.tools;
   const names = listing.filter((tool: typeof tools[number]) => {
     const properties = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
     return properties.area?.enum?.includes("reading");
   }).map((tool: typeof tools[number]) => tool.name);
-  assert.deepEqual(names, ["get_personal_record", "list_history", "edit_item"]);
+  assert.deepEqual(names, ["get_personal_record", "list_history", "delete_task", "edit_item"]);
   for (const legacy of [false, true]) {
     const { call, calls } = await backend({ personal: legacy, legacy });
     for (const name of names) {
