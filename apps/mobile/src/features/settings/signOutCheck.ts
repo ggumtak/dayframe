@@ -7,15 +7,16 @@ export const exceeds = (left: Left, agreed: Left) =>
   left.waiting > agreed.waiting || left.rejected > agreed.rejected || (left.unreadable && !agreed.unreadable);
 
 export const unsentCopy = {
-  title: ({ waiting, rejected }: Left) => (waiting + rejected
-    ? `바뀐 내용 ${waiting + rejected}개를 보내지 못했어요` : '위젯에 적은 할 일을 확인하지 못했어요'),
+  title: ({ waiting, rejected }: Left) => (waiting ? `바뀐 내용 ${waiting + rejected}개를 보내지 못했어요`
+    : rejected ? `빠른 추가 할 일 ${rejected}개는 고쳐야 저장돼요` : '보낼 위젯 할 일이 있는지 확인하지 못했어요'),
   message: ({ waiting, rejected, unreadable }: Left) => [
     waiting ? '지금 로그아웃하면 이 내용은 영영 사라져요. 인터넷 연결을 확인하고 잠시 뒤에 다시 시도해 주세요.' : null,
-    rejected ? '추가하지 못한 할 일은 빠른 추가를 열면 고칠 수 있어요. 로그아웃하면 사라져요.' : null,
-    unreadable ? '위젯에 적은 할 일이 남아 있다면 로그아웃할 때 사라질 수 있어요.' : null,
+    rejected ? waiting ? '일부 할 일은 그대로 저장할 수 없어 빠른 추가에서 고쳐야 하고, 로그아웃하면 사라져요.'
+      : '지금 로그아웃하면 이 할 일은 영영 사라져요. 빠른 추가를 열면 다시 보이니 내용을 고쳐 주세요.' : null,
+    unreadable ? '보내지 못한 할 일이 있다면 지금 로그아웃할 때 사라질 수 있어요. 잠시 뒤에 다시 시도하면 확인될 수도 있어요.' : null,
   ].filter(Boolean).join('\n'),
   confirm: '그래도 로그아웃',
-  stayed: '로그아웃하지 않았어요.',
+  stayed: '화면을 나가서 로그아웃이 취소됐어요',
 };
 
 export async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<{ timedOut: false; value: T } | { timedOut: true }> {

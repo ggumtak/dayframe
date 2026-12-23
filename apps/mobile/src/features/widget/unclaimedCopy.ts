@@ -9,5 +9,5 @@ export const unclaimedCopy = {
   later: '인터넷에 연결되면 추가할게요.',
   failed: '기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.',
   /** On the quick add widget, one short line. */
-  saved: '저장했어요. 앱에서 추가해 주세요.',
+  saved: '보관했어요. 앱에서 로그인해 추가해요',
 };
