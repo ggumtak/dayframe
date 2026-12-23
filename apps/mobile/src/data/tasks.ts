@@ -543,9 +543,11 @@ const dayStartHour = () => getPersonalPrefs().dayStartHour;
 
 queryClient.setMutationDefaults(writes.rescheduleOverdue, {
   scope,
-  mutationFn: async () => {
+  // `at` is when it was tapped: a move sent on a later day still moves only what was overdue then, to that day. A write
+  // queued by an older build has none.
+  mutationFn: async (vars?: { at: number }) => {
     const now = Date.now();
-    const plan = planOverdueMove(await api.openTasks(), now, dayStartHour(), deviceTimeZone());
+    const plan = planOverdueMove(await api.openTasks(), vars?.at ?? now, dayStartHour(), deviceTimeZone(), now);
     let moved = 0;
     for (const { id, patch } of plan.patches) {
       try {
@@ -559,9 +561,9 @@ queryClient.setMutationDefaults(writes.rescheduleOverdue, {
     const result = plan.useRpc ? await api.rescheduleOverdue() : { count: 0 };
     return { count: result.count + moved };
   },
-  onMutate: async () => {
+  onMutate: async (vars?: { at: number }) => {
     await hold(keys.tasks);
-    const now = Date.now();
+    const now = vars?.at ?? Date.now();
     const shift = dayStartHour();
     const plan = planOverdueMove(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], now, shift, deviceTimeZone());
     const patches = new Map(plan.patches.map((item) => [item.id, item.patch]));
@@ -1058,7 +1060,7 @@ export function useTaskActions() {
   const { mutate: reopen } = useMutation<Task, Error, Task>({ mutationKey: writes.reopenTask });
   const { mutate: remove } = useMutation<void, Error, string>({ mutationKey: writes.deleteTask });
   const { mutate: reorder } = useMutation<void, Error, ReorderVars>({ mutationKey: writes.reorderTasks });
-  const { mutate: rescheduleOverdue } = useMutation<unknown, Error, void>({ mutationKey: writes.rescheduleOverdue });
+  const { mutate: rescheduleOverdue } = useMutation<unknown, Error, { at: number }>({ mutationKey: writes.rescheduleOverdue });
   const { mutate: setTags } = useMutation<void, Error, SetTaskTagsVars>({ mutationKey: writes.setTaskTags });
   return useMemo(() => ({
     create: (vars: Omit<CreateTaskVars, 'id'>) => {
@@ -1080,7 +1082,7 @@ export function useTaskActions() {
     reopen: (task: Task) => reopen(task),
     remove: (id: string) => remove(id),
     reorder: (vars: ReorderVars) => reorder(vars),
-    rescheduleOverdue: () => rescheduleOverdue(),
+    rescheduleOverdue: () => rescheduleOverdue({ at: Date.now() }),
     setTags: (vars: SetTaskTagsVars) => setTags(vars),
   }), [create, update, complete, reopen, remove, reorder, rescheduleOverdue, setTags]);
 }
