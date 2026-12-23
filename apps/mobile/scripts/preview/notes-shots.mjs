@@ -2,7 +2,7 @@
 //   node scripts/preview/run.mjs --shots scripts/preview/notes-shots.mjs --out <dir> [--dark]
 import assert from 'node:assert/strict';
 
-import { copyNote, newNote, noteKey, removeNote } from '../../../../packages/shared/notes.ts';
+import { newNote, noteKey, removeNote } from '../../../../packages/shared/notes.ts';
 import { readingKey } from '../../../../packages/shared/reading.ts';
 import { newReadingBook } from '../../../../packages/shared/readingEdits.ts';
 import { USER_ID } from './fixtures.mjs';
@@ -23,7 +23,6 @@ const samples = [
 const other = note(5, 24 * 3, '여행 준비', '기차표, 숙소, 우산\n첫날은 바다 쪽으로');
 other.copies = [copyNoteCopy(6, 80, '여행 준비', '기차표, 숙소, 우산\n첫날은 시장부터'), copyNoteCopy(7, 90, '가을 여행 준비', null)];
 function copyNoteCopy(n, hoursAgo, title, text) { return { op: uid(500 + n), at: now - hoursAgo * hour, title, text }; }
-void copyNote;
 const removed = [removeNote(note(8, 24 * 9, '지운 글 예시', '이 글은 되살릴 수 있어요.'), uid(508), now - 24 * 4 * hour),
   removeNote(note(9, 24 * 40, '', '거의 사라질 글'), uid(509), now - 24 * 29.5 * hour)];
 const reading = newReadingBook(book.id, { on: '2026-12-01', op: uid(901) }, 1, {
@@ -35,8 +34,10 @@ const storage = (pages = [...samples, other, ...removed]) => ({
   ['local/reading-v1/' + USER_ID + '/' + readingKey(reading)]: row(reading),
 });
 const size = (width, height = 760) => ({ viewport: { width, height } });
-const base = { path: '/diary?section=note', storage: storage(), initScript: rpc + releases, ...size(360) };
-const large = { initScript: rpc + releases + largeText };
+// Android grows a multiline field with its text; the web build needs this to look the same.
+const grow = `document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>textarea[aria-label="글 제목"]{field-sizing:content}</style>'));`;
+const base = { path: '/diary?section=note', storage: storage(), initScript: rpc + releases + grow, ...size(360) };
+const large = { initScript: rpc + releases + grow + largeText };
 const tap = label => ({ click: { label } });
 const see = expectText => ({ expectText });
 const open = id => '/note?id=' + uid(id);
@@ -61,9 +62,19 @@ export default [
   } }, tap('뒤로'), see('처음 쓰는 글')] },
   { ...base, name: 'notes-editor', path: open(1), steps: [see('연결한 책: 여름의 작은 도서관'), fits] },
   { ...base, ...size(320), ...large, name: 'notes-editor-320-large', path: open(1), steps: [see('연결한 책: 여름의 작은 도서관'), fits] },
-  { ...base, name: 'notes-menu', path: open(1), steps: [tap('이 글 메뉴'), see('이 글 지우기')] },
-  { ...base, name: 'notes-book', path: open(2), steps: [tap('이 글 메뉴'), { click: { text: '책 연결하기' } }, see(book.title), { snap: 'pick' }, { click: { text: book.title } }, see('연결한 책: ' + book.title)] },
-  { ...base, name: 'notes-copies', path: open(5), steps: [see('다른 기기에서 쓴 글 2개'), { snap: 'editor' }, { click: { text: '다른 기기에서 쓴 글 2개' } }, see('지금 글 아래에 붙이기')] },
+  { ...base, ...size(320), name: 'notes-editor-320', path: open(4), steps: [see('본문은 짧아요.'), fits] },
+  { ...base, name: 'notes-menu', path: open(1), steps: [tap('이 글 관리'), see('이 글 지우기')] },
+  { ...base, name: 'notes-book', path: open(2), steps: [tap('이 글 관리'), { click: { text: '책 연결하기' } }, see(book.title), { snap: 'pick' }, { click: { text: book.title } }, see('연결한 책: ' + book.title)] },
+  { ...base, name: 'notes-copies', path: open(5), steps: [see('다른 기기에서 쓴 글 2개'), { snap: 'editor' }, { click: { text: '다른 기기에서 쓴 글 2개' } }, see('아래에 이어 붙이기')] },
   { ...base, ...size(320), ...large, name: 'notes-copies-320-large', path: open(5), steps: [{ click: { text: '다른 기기에서 쓴 글 2개' } }, see('이 글로 바꾸기'), fits] },
-  { ...base, name: 'notes-delete', path: '/diary?section=note', steps: [{ click: { text: '오늘 떠오른 문장' } }, tap('이 글 메뉴'), { click: { text: '이 글 지우기' } }, see('글을 지웠어요'), { snap: 'gone' }, { click: { text: '실행 취소' } }, see('오늘 떠오른 문장')] },
+  { ...base, name: 'notes-delete', path: '/diary?section=note', steps: [{ click: { text: '오늘 떠오른 문장' } }, tap('이 글 관리'), { click: { text: '이 글 지우기' } }, see('글을 지웠어요'), { snap: 'gone' }, { click: { text: '실행 취소' } }, see('오늘 떠오른 문장')] },
+  { ...base, name: 'notes-search', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '걸어간 이유' } }, see('…'), fits] },
+  { ...base, name: 'notes-search-none', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '없는 말' } }, see('찾는 글이 없어요')] },
+  { ...base, name: 'notes-deleted', steps: [{ click: { text: '최근 지운 글 2개' } }, see('지운 글 예시'), fits, { snap: 'list' },
+    { click: { text: '완전히 지우기' } }, see('이 글을 완전히 지울까요?')] },
+  { ...base, ...size(320), ...large, name: 'notes-deleted-320-large', path: '/deleted-notes', steps: [see('지운 글 예시'), fits] },
+  { ...base, name: 'notes-deleted-open', path: open(8), steps: [see('지운 글이에요'), { click: { text: '되살리기' } }, { wait: 500 }] },
+  { ...base, name: 'notes-review', path: '/reading', steps: [tap('여름의 작은 도서관 관리하기'), see('이 책의 독후감'), { snap: 'sheet' }, { click: { text: '독후감 쓰기' } },
+    { fill: { label: '글 본문', value: '책을 덮고도 한참 앉아 있었다.' } }, { wait: 700 }, see('연결한 책: ' + book.title)] },
+  { ...base, ...size(320), ...large, name: 'notes-review-320-large', path: '/reading', steps: [tap('여름의 작은 도서관 관리하기'), see('이 책의 독후감'), fits] },
 ];
