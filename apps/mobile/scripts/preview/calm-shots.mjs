@@ -1,6 +1,6 @@
 // Shots for checking the colour budget in DESIGN.md: every main screen, to run light and with --dark.
 //   EXPO_OFFLINE=1 node scripts/preview/run.mjs --shots scripts/preview/calm-shots.mjs --out <dir> [--dark]
-import { ids } from './fixtures.mjs';
+import { ids, MORNING } from './fixtures.mjs';
 
 // Move the overdue tasks to today (지난 일 · 오늘로), then select every row and complete them at once.
 const allDone = [
@@ -66,7 +66,7 @@ const shots = [
   { name: 'ai-organize-preview', path: '/assistant', steps: [
     ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
   ] },
-  { name: 'ai-plan-preview', path: '/assistant', steps: [...saveKey, { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
+  { name: 'ai-plan-preview', now: MORNING, path: '/assistant', steps: [...saveKey, { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
   { name: 'ai-review-result', path: '/assistant', steps: [
     ...saveKey, { click: { label: '주간 돌아보기' } }, { click: { label: '돌아보기 만들기' } }, { wait: 400 },
   ] },

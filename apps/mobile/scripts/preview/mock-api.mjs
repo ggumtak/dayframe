@@ -27,7 +27,8 @@ function page(items, params) {
 }
 
 const byPosition = (a, b) => a.position - b.position || (a.id < b.id ? -1 : 1);
-const nowIso = () => new Date().toISOString();
+let ahead = 0; // how far the shot's own clock is from the machine's
+const nowIso = () => new Date(Date.now() + ahead).toISOString();
 
 /** Rough next occurrence for a repeating task: enough for a tap to look right, not a reimplementation of schedule.ts. */
 function advance(task) {
@@ -91,8 +92,13 @@ function habitStats(habit, logs, today) {
 export function createMockApi() {
   let db = createFixtures();
   let userMetadata = {};
-  const reset = () => { db = createFixtures(); userMetadata = {}; };
-  const today = () => Temporal.Now.plainDateISO(TIME_ZONE);
+  /** `now` (epoch ms): the moment the shot starts at, or the machine's own time. */
+  const reset = (now = Date.now()) => {
+    ahead = now - Date.now();
+    db = createFixtures(Temporal.Instant.fromEpochMilliseconds(now));
+    userMetadata = {};
+  };
+  const today = () => Temporal.Instant.from(nowIso()).toZonedDateTimeISO(TIME_ZONE).toPlainDate();
   const owned = (extra) => ({ id: randomUUID(), user_id: USER_ID, created_at: nowIso(), ...extra });
 
   const collections = {

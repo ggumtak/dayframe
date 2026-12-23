@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { runCopy as copy } from '../../src/features/taskRun/copy.ts';
 import { Temporal } from '@js-temporal/polyfill';
-import { createFixtures, TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { createFixtures, MORNING, TIME_ZONE, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 import { saveKey } from './ai-shots.mjs';
 import habitShots from './habit-day-shots.mjs';
 import planning from './planning-shots.mjs';
 
+const date = Temporal.Now.plainDateISO(TIME_ZONE).toString();
+const now = MORNING;
 const base = {
-  path: '/', viewport: { width: 360, height: 780 },
+  now, path: '/', viewport: { width: 360, height: 780 },
   storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
   initScript: rpc + releases,
 };
@@ -17,7 +19,6 @@ const withRoutine = name => {
   return { ...base, storage: { ...base.storage, ...shot.storage }, initScript: base.initScript + shot.initScript };
 };
 const launcher = withRoutine('routine-chooser-360');
-const date = Temporal.Now.plainDateISO(TIME_ZONE).toString();
 const today = createFixtures().tasks.slice(2, 6);
 const manual = [today[3], today[1], today[0], today[2]];
 const expired = { date, owner: USER_ID, session: '00000000-0000-4000-8006-000000000099', index: 0,
@@ -225,7 +226,7 @@ export default [
   { ...base, name: 'task-run-expired', storage: { ...base.storage, 'dayframe-task-run-v1': JSON.stringify(expired) },
     prepare(db) {
       compact(db);
-      const at = new Date(Date.now() - 125000).toISOString();
+      const at = new Date(now - 125000).toISOString();
       db.focusSessions.push({ id: expired.session, user_id: USER_ID, task_id: today[0].id, habit_id: null,
         status: 'running', created_at: at, started_at: at, ended_at: null, planned_seconds: 60 });
     },
@@ -238,7 +239,7 @@ export default [
   { ...base, name: 'task-run-switch',
     prepare(db) {
       compact(db);
-      const at = new Date(Date.now() - 125000).toISOString();
+      const at = new Date(now - 125000).toISOString();
       db.focusSessions.push({ id: expired.session, user_id: USER_ID, task_id: today[0].id, habit_id: null,
         status: 'running', created_at: at, started_at: at, ended_at: null, planned_seconds: 900 });
     },
