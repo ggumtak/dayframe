@@ -496,7 +496,7 @@ export default function Search() {
       pinned: viewPinned,
     });
     setSavingView(false);
-    showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`);
+    showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`, { why: 'unseen' });
   };
 
   const anySheetOpen = !!managingTag || !!inspectingDone || !!sheets.scheduling || !!sheets.menu || savingView;

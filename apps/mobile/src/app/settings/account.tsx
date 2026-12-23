@@ -24,6 +24,7 @@ import { auth } from '@/lib/auth';
 import { deviceTimeZone } from '@/lib/dates';
 import { env } from '@/lib/env';
 import { withJosa } from '@/lib/josa';
+import { say } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { useMotion } from '@/theme';
 
@@ -108,7 +109,7 @@ export default function Account() {
     try {
       const updated = await api.updateMe({ timezone: device });
       queryClient.setQueryData(keys.me, updated);
-      showToast(`시간대를 ${withJosa(device, '으로/로')} 변경했습니다.`);
+      say(`시간대를 ${withJosa(device, '으로/로')} 변경했습니다.`);
     } catch (error) {
       showToast(errorMessage(error), { tone: 'error' });
     } finally {
@@ -221,7 +222,7 @@ export default function Account() {
         return;
       }
 
-      showToast('동기화를 완료했습니다.');
+      showToast('동기화를 완료했습니다.', { why: 'unseen' });
     } catch (error) {
       if (!controller.signal.aborted) {
         showToast(errorMessage(error), { tone: 'error' });

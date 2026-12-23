@@ -10,7 +10,7 @@ import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt
 import { useAddShortcut } from '@/features/keyboard';
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { showToast } from '@/lib/toast';
+import { sayDone } from '@/lib/say';
 import { CARD_GAP, CARD_INSET, space, useTheme } from '@/theme';
 
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
@@ -164,7 +164,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
       hide();
       setEditing(null);
       setAdding(false);
-      showToast(activeEdit ? '수정했어요.' : '한 줄 남겼어요.');
+      sayDone(activeEdit ? '수정했어요.' : '한 줄 남겼어요.');
     }
   }
 
@@ -178,7 +178,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     }
     removeRewrite(date, sheet.id);
     haptic.medium();
-    showToast('우정잉 일기를 삭제했어요.');
+    sayDone('우정잉 일기를 삭제했어요.');
   }
 
   function versions(item?: RewriteEntry) {

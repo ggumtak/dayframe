@@ -26,6 +26,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
+import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
@@ -420,7 +421,7 @@ function RoutineRunnerBody({
     setBetweenHabitRest(null);
     if (pending.wrapped) setCycleCount((prev) => prev + 1);
     selectStepAt(pending.nextIndex, { autoStart: true, fallbackMode: pending.fallbackMode });
-    showToast(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작합니다.`);
+    say(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작합니다.`);
   };
 
   const findNextStep = (fromIndex: number, justCompletedId?: string, nextSkipped?: Set<string>): number => {
@@ -494,7 +495,7 @@ function RoutineRunnerBody({
       ...(timerMode.isLongRest !== undefined ? { isLongRest: false } : {}),
     });
     setElapsedMs(0);
-    showToast(`‘${upcoming.name}’ 과목으로 넘어갔어요.`);
+    say(`‘${upcoming.name}’ 과목으로 넘어갔어요.`);
   };
 
   const checkInCurrentIfNeeded = () => {
@@ -625,7 +626,7 @@ function RoutineRunnerBody({
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
-      showToast(result.toast);
+      say(result.toast);
       return;
     }
 
@@ -635,7 +636,7 @@ function RoutineRunnerBody({
       const total = phaseDurationSeconds(activeMode);
       if (total !== null) setElapsedMs(total * 1000);
       setFinished(true);
-      showToast('번갈아 뽀모도로를 모두 마쳤어요.');
+      say('번갈아 뽀모도로를 모두 마쳤어요.');
       return;
     }
 
@@ -665,7 +666,6 @@ function RoutineRunnerBody({
           minutes: focusPrefs.longBreakMinutes,
           detail: nextName ? `다음: ${nextName}` : undefined,
         });
-        showToast(`긴 휴식 후 ‘${nextName}’ 단계로 넘어가요.`);
         return;
       }
       if (completedSeconds >= 600) {
@@ -682,7 +682,6 @@ function RoutineRunnerBody({
           minutes: Math.max(1, Math.round(activeMode.restSeconds / 60)),
           detail: nextName ? `다음: ${nextName}` : undefined,
         });
-        showToast(`잠시 휴식 후 ‘${nextName}’ 단계로 넘어가요.`);
         return;
       }
       advanceRepeatAll(safeIndex, true, fallbackMode);
@@ -833,7 +832,7 @@ function RoutineRunnerBody({
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
-      showToast(result.toast);
+      say(result.toast);
     } else if (isStandaloneRotation) {
       setTimerRunning(false);
       setFinished(true);
@@ -880,14 +879,14 @@ function RoutineRunnerBody({
         const progress = getGroupProgressToday(todayKey, rotation);
         if (progress.completedSlots > 0) {
           const summary = buildStopSummaryToast(progress.completedSlots, progress.remainingSlots);
-          if (summary) showToast(summary);
+          if (summary) showToast(summary, { why: 'unseen' });
         }
       } else if (current) {
         const totalSets = habitPlannedTotalSets(current.item.meta?.pomodoro);
         const progress = totalSets ? getHabitProgressToday(current.item.date, current.item.habit.id, totalSets) : null;
         if (progress?.isPartial) {
           const summary = buildStopSummaryToast(progress.completedSets, progress.remainingSets);
-          if (summary) showToast(summary);
+          if (summary) showToast(summary, { why: 'unseen' });
         }
       }
     }

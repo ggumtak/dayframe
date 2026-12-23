@@ -248,7 +248,7 @@ function TaskMenuContent({
                     icon="inbox" label="미분류" selected={!task.project_id}
                     onPress={() => run(() => {
                       actions.update(task.id, { project_id: null, section_id: null });
-                      showToast('미분류로 옮겼습니다.');
+                      showToast('미분류로 옮겼습니다.', { why: 'unseen' });
                     })} />
                   {orderedProjects.map((project) => (
                     <Chip
@@ -257,7 +257,7 @@ function TaskMenuContent({
                       onPress={() => {
                         const hasSections = (sections ?? []).some((s) => s.project_id === project.id);
                         actions.update(task.id, { project_id: project.id, section_id: null });
-                        showToast(`#${project.name} 목록으로 옮겼습니다.`);
+                        showToast(`#${project.name} 목록으로 옮겼습니다.`, { why: 'unseen' });
                         // When the chosen project has sections, stay open so the user can choose a section in one flow.
                         if (!hasSections) onClose();
                       }} />
@@ -269,14 +269,14 @@ function TaskMenuContent({
                       icon="minus" label="섹션 없음" selected={!task.section_id}
                       onPress={() => run(() => {
                         actions.update(task.id, { section_id: null });
-                        showToast('섹션 지정을 해제했습니다.');
+                        showToast('섹션 지정을 해제했습니다.', { why: 'unseen' });
                       })} />
                     {projectSections.map((section) => (
                       <Chip
                         key={section.id} icon="bookmark" label={section.name} selected={task.section_id === section.id}
                         onPress={() => run(() => {
                           actions.update(task.id, { section_id: section.id });
-                          showToast(`‘${section.name}’ 섹션으로 옮겼습니다.`);
+                          showToast(`‘${section.name}’ 섹션으로 옮겼습니다.`, { why: 'unseen' });
                         })} />
                     ))}
                   </ScrollView>
@@ -353,7 +353,7 @@ function TaskMenuContent({
                     selected={active}
                     onPress={() => run(() => {
                       actions.update(task.id, { duration_minutes: mins });
-                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했습니다.` : '소요 시간을 지웠습니다.');
+                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했습니다.` : '소요 시간을 지웠습니다.', { why: 'unseen' });
                     })}
                     style={styles.durationChip} />
                 );

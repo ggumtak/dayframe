@@ -10,6 +10,7 @@ import {
 } from '@/features/settings/tabBar';
 import { setTabBarConfig, useTabBarConfig } from '@/features/settings/tabBarStore';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
@@ -63,7 +64,7 @@ export default function TabBarSettings() {
                   setTabBarConfig(setTabHidden(config, tab, hiding));
                   if (hiding && personalPrefs.startupTab === tab) {
                     setPersonalPrefs({ startupTab: 'index' });
-                    showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`);
+                    showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`, { why: 'background' });
                   }
                 }}
                 style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }]}>
@@ -107,7 +108,7 @@ export default function TabBarSettings() {
         onReset={() => {
           setTabBarConfig(DEFAULT_TAB_BAR);
           setPersonalPrefs(groupDefaults('tabBar'));
-          showToast('탭 바 및 시작 화면을 기본값으로 되돌렸습니다.');
+          sayDone('탭 바 및 시작 화면을 기본값으로 되돌렸습니다.');
         }} />
     </SettingsPage>
   );

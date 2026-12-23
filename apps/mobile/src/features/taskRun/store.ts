@@ -24,7 +24,7 @@ export function blockHabitRun() {
   const sessions = queryClient.getQueryData<FocusSession[]>(keys.focus);
   if (!active && !sessions?.some(s => s.status === 'running' && s.task_id)
     && !hasUnpublishedStart(sessions ?? [], true)) return false;
-  showToast(active ? runCopy.inRun : runCopy.busy);
+  showToast(active ? runCopy.inRun : runCopy.busy, { why: 'blocked' });
   return true;
 }
 
