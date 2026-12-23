@@ -1,5 +1,5 @@
 export const kindCopy = {
-  focus: '집중', check: '체크만', card: '약속 · 체크', appointment: '약속 시간이에요',
+  heading: '진행 방식', focus: '집중', check: '체크만', card: '약속 · 체크', appointment: '약속 시간이에요',
   complete: '완료', resume: '이어하기', listDefault: '새 할 일은 체크만으로 추가', mixed: '줄마다 자동 선택',
   clearDefault: '체크만 기본 설정 해제',
   reserved: '다른 태그 이름을 써 주세요.',

@@ -72,6 +72,30 @@ export const PlanningEveningEntry = memo(function PlanningEveningEntry({ today }
   return <RepairRow />;
 });
 
+/** 내일 계획 as an entry of its own from the evening on, while no evening habit already stands for it. */
+export const EveningPlanEntry = memo(function EveningPlanEntry() {
+  const { colors } = useTheme();
+  const { settings } = usePlanning();
+  const { evening } = usePlanningRoles();
+  if (!settings?.enabled || evening.availability !== 'unbound') return null;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={copy.eveningTitle}
+      onPress={() => router.push({ pathname: '/morning-plan', params: { mode: 'evening' } })}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: space.md, marginHorizontal: space.md, marginTop: space.xs,
+        backgroundColor: colors.surface, opacity: pressed ? 0.65 : 1,
+        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44, paddingVertical: space.sm,
+      })}>
+      <Icon name="moon" size={19} color={colors.accentText} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="bodyStrong">{copy.eveningTitle}</Txt>
+        <Txt variant="caption" tone="muted">{copy.planningEveningHint}</Txt>
+      </View>
+      <Icon name="chevron-right" size={17} color={colors.textMuted} />
+    </Pressable>
+  );
+});
+
 /** A bound role whose habit is archived, deleted or no longer once a day: fix it in settings. */
 function RepairRow() {
   const { colors } = useTheme();

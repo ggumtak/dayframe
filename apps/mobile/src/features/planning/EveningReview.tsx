@@ -8,6 +8,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { accessPlanningDrafts, changePlanningDraftConflict } from '@/features/sync/storage';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, dueMinutes, formatTime, logicalDayStart, Temporal } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
 import { uuid } from '@/lib/ids';
 import { say, sayDone } from '@/lib/say';
 import { nextOccurrence, type Task } from '@/lib/shared';
@@ -71,6 +72,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
   // A copy of the draft that is live right now is never shown as a separate version (an interrupted restore).
   const conflicts = useMemo(() => copies.filter(other => other.writeId !== live?.writeId), [copies, live?.writeId]);
   const zone = deviceTimeZone();
+  const tomorrowDate = Temporal.PlainDate.from(target);
   const { leftovers, tomorrow } = useMemo(() => {
     const dayRef = logicalDayStart(Temporal.PlainDate.from(source), zone, dayStartHour).epochMilliseconds + 12 * 3_600_000;
     const today = buildPlanningReview(tasks, bySchedule, dayRef, dayStartHour, 0, []);
@@ -177,9 +179,13 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
     }
   }
 
+  const moveAll = () => {
+    haptic.success();
+    const undos = leftovers.map(task => flow.reschedule(task, tomorrowDate, undefined, { silent: true }));
+    showToast(copy.eveningMovedAll(leftovers.length), { actionLabel: '실행 취소', onAction: () => { for (const undo of undos) undo(); } });
+  };
   const visibleLeft = allLeft ? leftovers : leftovers.slice(0, LEFTOVERS_SHOWN);
   const timed = allSchedule ? tomorrow.timed : tomorrow.timed.slice(0, 3);
-  const tomorrowDate = Temporal.PlainDate.from(target);
   return <>
     <Txt tone="muted" variant="small">{copy.eveningGuide}</Txt>
     <ScheduleFeedbackCard date={source} today={source} onEditingDay={onEditingDay} />
@@ -209,7 +215,8 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
     <Card style={styles.card}>
       <View style={styles.row}>
         <Txt variant="bodyStrong">{copy.eveningLeftovers}</Txt>
-        <Txt tone="muted" variant="caption" tabular>{leftovers.length}</Txt>
+        {leftovers.length > 1 ? <Chip label={copy.eveningMoveAll(leftovers.length)} icon="arrow-right" onPress={moveAll} />
+          : <Txt tone="muted" variant="caption" tabular>{leftovers.length}</Txt>}
       </View>
       <Txt variant="caption" tone="muted">{copy.eveningMoveHint}</Txt>
       {isPending ? <Txt variant="small" tone="muted">{copy.planningLoad}</Txt>
