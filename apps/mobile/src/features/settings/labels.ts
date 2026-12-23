@@ -86,3 +86,10 @@ export const FOCUS_SOUND_OPTIONS: Options<FocusSound> = [
   { value: 'alert', label: '알림 소리' },
   { value: 'off', label: '끄기' },
 ];
+
+// The view choices, by the words of the screens that offer them.
+export const TODAY_VIEW_LABELS = { list: '목록', timeline: '타임라인', matrix: '매트릭스' };
+export const TODAY_SORT_LABELS = { schedule: '일정순', smart: '추천순', priority: '우선순위순', manual: '직접 정렬' };
+export const TODAY_GROUP_LABELS = { none: '그룹 없음', project: '목록별', time: '시간대별', priority: '우선순위별' };
+export const LIST_SORT_LABELS = { manual: '직접 정렬', smart: '추천순', schedule: '일정순', priority: '우선순위순', title: '이름순' };
+export const DONE_WINDOW_LABELS = { today: '오늘', 3: '최근 3일', 7: '최근 7일', 30: '최근 30일', all: '전체' };

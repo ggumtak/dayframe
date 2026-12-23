@@ -82,8 +82,8 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |X2 workout memos and tips|Workout session|workout book|`set_workout_memo`, `set_workout_tip`|`get_personal_record` workout_month, workout_memos, workout_tips, `set_workout_routines` memo, tip|personal|yes|no|older text kept|record sync|workspaceCommands.test, mcp.test|implemented|
 |X3 workout program|Program screen|program pages|`set_workout_program`|`get_personal_record` workout_program, workout_readiness, workout_1rm, workout_sets, `set_workout_routines` program|personal|yes|no|revision guard|online only|workspaceCommands.test, mcp.test|implemented|
 |A1 navigation|Every screen|router|`open_screen`, `open_task`, `open_list`, `open_habit`|none|—|yes|no|—|local|workspaceCommands.test|phone-only|
-|A2 tab bar|Settings → 탭|settings synced per field with the account (`dayframe-last-tab-v1` stays on the device)|`hide_tab`, `show_tab`, `reorder_tabs`|none yet|personal|yes|no|app toast|settings sync|workspaceCommands.test|next|
-|A3 app settings|Settings|settings synced per field with the account|`update_setting`|none yet|personal|yes|no|app toast|settings sync|ai.test|next|
+|A2 tab bar|Settings → 탭|settings synced per field with the account (`dayframe-last-tab-v1` stays on the device)|`hide_tab`, `show_tab`, `reorder_tabs`|`edit_item` settings `tab_order`, `hidden_tabs`|personal|yes|no|app toast|settings sync|workspaceCommands.test, settings.test|implemented|
+|A3 app settings, views and sorts|Settings, screen menus|settings synced per field with the account, `new_task_date` on the profile|`update_setting`|`get_personal_record` settings, `edit_item` settings with its version; the day start and the focus guard are read-only there|personal|yes|no|app toast|settings sync, checked by a read after the write|ai.test, moreSettings.test, settings.test|implemented|
 |A4 onboarding hints|First run|`dayframe-onboarding-dismissed-v1`|none|none|—|—|—|—|record sync|—|excluded: one-time hint state|
 |A5 history and stats|History screens|—|context|`list_history`|reading needs personal|—|—|—|—|mcp.test|implemented|
 |A6 backup, account and sign-in|Settings|files, auth|none|none|—|—|—|—|—|—|excluded: credentials and whole-account files stay with the owner|
@@ -160,12 +160,12 @@ params or new `area` values.
 |`list_habits`, `add_habit`|H1|
 |`log_habit`|H2|
 |`remove_habit`|H3, H4|
-|`edit_item`|L1–L3, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1|
+|`edit_item`|L1–L3, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1, A2, A3|
 
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
 `workout_sets`, `reading`, `meditation_settings`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
-`schedule_feedback`, `daily_focus` (E), `today_order` (E); history areas `focus`, `completions`, `completed`, `habit`; edit areas
+`schedule_feedback`, `daily_focus` (E), `today_order` (E), `settings`; history areas `focus`, `completions`, `completed`, `habit`; edit areas
 `projects`, `project_meta`, `sections`, `tags`, `habits`, `day_types`.
 
 ## Synced record inventory
@@ -228,9 +228,8 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 
 The same gaps, one line each, are the `todo` entries of `packages/shared/operations.ts`.
 
-1. Settings, tabs, order, sort and views (A2, A3).
-2. Lists, sections, tags, filters, templates and the remaining task fields (L1, L2, L3, T5, T6, T11, T12, T13, T14).
+1. Lists, sections, tags, filters, templates and the remaining task fields (L1, L2, L3, T5, T6, T11, T12, T13, T14).
    Deleting a whole list through MCP waits for the owner's answer: it removes every task in it for good.
-3. Habit fields, reminders, rotations and break ideas (H1, H5, H7, F4, F5), then app links for habits, subjects and tasks (T19).
-4. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
-5. Workout routines and the skincare document in 에일리 (X1, K1).
+2. Habit fields, reminders, rotations and break ideas (H1, H5, H7, F4, F5), then app links for habits, subjects and tasks (T19).
+3. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
+4. Workout routines and the skincare document in 에일리 (X1, K1).

@@ -548,7 +548,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     ['add_reading_book', 'log_reading', 'set_reading_goal', 'update_reading_book']);
   assert.ok(COMMAND_KINDS.includes('complete_planning') && COMMAND_KINDS.includes('set_workout_program'));
   assert.ok(COMMAND_KINDS.includes('set_workout_memo') && COMMAND_KINDS.includes('set_workout_tip'));
-  assert.equal(AI_SETTING_KEYS.length, 47);
+  assert.equal(AI_SETTING_KEYS.length, 60);
   assert.deepEqual(rootProps.actions.items.properties.kind.enum, [...COMMAND_KINDS]);
   assert.equal(rootProps.actions.items.properties.target_id.type, 'string');
   assert.deepEqual(rootProps.actions.items.properties.params.items.properties.key.enum, [...COMMAND_PARAM_KEYS]);
@@ -1803,6 +1803,16 @@ test('parseCommandReply validates update_setting keys and values across all cate
   assert.equal(valid.actions[13].settingValue, 'delete');
   assert.equal(valid.actions[14].settingValue, '7');
 
+  const views = parseCommandReply({
+    reply: '바꿀게요.',
+    intent: 'apply',
+    actions: Object.entries({ today_view: 'Matrix', list_done_window: '30', new_task_date: 'none', quick_add_presets: '오늘|내일 | 오늘 | 저녁, 7시',
+      single_key_shortcuts: 'false', focus_mode: 'stopwatch', plan_day_window: '8:30 ~ 24:00' })
+      .map(([key, value]) => ({ kind: 'update_setting', target_id: '', params: kv([['setting_key', key], ['setting_value', value]]) })),
+  }, ctx);
+  assert.deepEqual(views?.actions.map((action) => action.settingValue),
+    ['matrix', '30', 'none', '오늘 | 내일 | 저녁, 7시', 'false', 'stopwatch', '08:30-24:00']);
+
   // Invalid keys and out-of-range / invalid values are cleanly dropped
   const invalid = parseCommandReply({
     reply: '확인해 주세요.',
@@ -1816,6 +1826,10 @@ test('parseCommandReply validates update_setting keys and values across all cate
       { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'reminders_briefing_hour'], ['setting_value', '24']]) },
       { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'swipe_right_primary'], ['setting_value', 'delete']]) },
       { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'ai_auto_reset_days'], ['setting_value', '14']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'today_sort'], ['setting_value', 'title']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'quick_add_presets'], ['setting_value', Array.from({ length: 13 }, (_, i) => i).join('|')]]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'plan_day_window'], ['setting_value', '22:00-09:00']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'plan_day_window'], ['setting_value', '09:00-09:30']]) },
       { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'quick_add_default_project'], ['setting_value', '없는목록']]) },
     ],
   }, ctx);
