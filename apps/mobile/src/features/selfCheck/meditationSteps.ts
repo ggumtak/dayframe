@@ -167,7 +167,7 @@ const steps = {
     expect(seen.plain === 'ok' && seen.mp3 === 'ok' && seen.speech === 'ok', 'an ordinary MP3 was refused', seen);
     return seen;
   },
-  /** Android's media service refuses a good file now and then: seen in about one import of twenty. */
+  /** One import after another: none of these good files may be refused, not even once. */
   async many(files: Files) {
     await attach(OWNER);
     const uris = [files.wav(), files.mp3(), files.plain(), files.vbr()], failed: string[] = [];

@@ -125,7 +125,7 @@ const TONE = '//tQwAAACXQlRuw8xKELA6xox4xW/+Cm5Lu090FAGugUalwAQWg3xSEWdawQIw9MBh
 function save(name: string, bytes: Uint8Array) {
   const file = new File(Paths.cache, name);
   file.create({ overwrite: true });
-  file.write(bytes);
+  file.writeSync(bytes); // `write` returns before the file has its bytes, and an import then finds it empty.
   return file.contentUri;
 }
 
