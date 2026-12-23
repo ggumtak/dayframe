@@ -40,6 +40,10 @@ const routine = (paused, active = true) => `(() => {
 
 const SMALL = { width: 360, height: 760 };
 const skip = (label) => [{ hold: { label } }, { wait: 700 }, { click: { text: '건너뛰기' } }, { wait: 700 }];
+// A held list row is picked up to be moved; skipping it is a swipe action.
+const swipeSkip = (label) => [{ drag: { label: label + ' 자세히 보기', dx: -200, release: true } }, { wait: 500 },
+  // Every row keeps its own hidden action; the habit is the last one.
+  { measure: page => page.getByLabel('건너뛰기', { exact: true }).last().click(), noSettle: true }, { wait: 700 }];
 const weekday = today.dayOfWeek; // 1 = 월 … 7 = 일
 const otherDays = [1, 2, 3, 4, 5, 6, 7].filter((day) => day !== weekday).slice(0, 2);
 const stretching = '00000000-0000-4000-8005-000000000002';
@@ -52,13 +56,14 @@ const offToday = { [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } 
 
 export default [
   { name: 'today-list', path: '/', storage: storage() },
-  { name: 'today-list-skipped', path: '/', storage: storage(), steps: skip('이불 빨래 기록') },
-  { name: 'today-list-skip-undone', path: '/', storage: storage(), steps: [...skip('이불 빨래 기록'), { click: { text: '실행 취소' } }, { wait: 700 }] },
+  { name: 'today-list-skipped', path: '/', storage: storage(), steps: swipeSkip('이불 빨래') },
+  { name: 'today-list-skip-undone', path: '/', storage: storage(), steps: [...swipeSkip('이불 빨래'), { click: { text: '실행 취소' } }, { wait: 700 }] },
   { name: 'today-list-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
-  { name: 'today-list-360-skipped', path: '/', storage: storage(), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }, ...skip('이불 빨래 기록')] },
+  { name: 'today-list-360-skipped', path: '/', storage: storage(), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }, ...swipeSkip('이불 빨래')] },
   { name: 'today-circles', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })) },
   { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
-  { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, ...skip('이불 빨래 기록'), { wait: 300 }] },
+  { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, { wait: 300 }],
+    prepare: db => { db.habitLogs.push({ user_id: USER_ID, habit_id: ids.weeklyHabit, log_date: today.toString(), status: 'skipped', count: 0, created_at: new Date().toISOString() }); } },
   { name: 'routine-launcher-320', path: '/', storage: launcherStorage, viewport: { width: 320, height: 680 },
     initScript: routine(false, false) },
   { name: 'routine-chooser-360', path: '/', storage: launcherStorage, viewport: SMALL,

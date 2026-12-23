@@ -4,7 +4,7 @@ import { ids } from './fixtures.mjs';
 
 // Move the overdue tasks to today (지난 일 · 오늘로), then select every row and complete them at once.
 const allDone = [
-  { click: { label: '모두 오늘로 옮기기' } }, { wait: 800 },
+  { click: { text: '지난 일 2' } }, { wait: 600 }, { click: { label: '2개 모두 오늘로 옮기기' } }, { wait: 800 },
   { click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '여러 개 선택' } }, { wait: 400 },
   { click: { text: '전체 선택' } }, { wait: 200 }, { click: { label: '완료' } }, { wait: 4500 },
 ];
