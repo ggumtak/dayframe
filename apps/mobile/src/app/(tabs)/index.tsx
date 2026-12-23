@@ -1051,7 +1051,7 @@ export default function Today() {
         pasteDetail={hasClipboard ? (pasteLoc || undefined) : undefined}
         onPaste={hasClipboard ? handlePaste : undefined}
         onShare={shareToday} dayLabel={dayLabel} estimatedMinutes={estimatedMinutes}
-        onSettings={settingsHidden ? openSettings : undefined} />
+        onSettings={settingsHidden ? openSettings : undefined} showsResolution={isToday && mainView === 'list'} />
     </Screen></TaskSelectionContext.Provider>
   );
 }
