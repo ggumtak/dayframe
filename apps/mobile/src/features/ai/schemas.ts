@@ -1724,7 +1724,6 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         if (isRecordKind(kind) && !unread.includes(recordCopy.leftOut)) unread.push(recordCopy.leftOut);
         continue;
       }
-      if (kind === 'restore_workout_routines' && raw.actions.length !== 1) continue;
       if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;
       // E: one planning transition per request, and a day-type undo is submitted alone like a merge.
       const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);

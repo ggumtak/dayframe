@@ -2158,7 +2158,11 @@ export default function AskAssistant() {
 
       const restore = ordered.find(a => a.kind === 'restore_workout_routines')?.operation;
       if (restore?.kind === 'restore_workout_routines') {
-        const outcome = account && ordered.length === 1 && restore.routineOwner === account.id
+        if (ordered.length > 1) {
+          showToast(recordCopy.restoreAlone, { why: 'blocked' });
+          return { appliedCount: 0, showedToast: true };
+        }
+        const outcome = account && restore.routineOwner === account.id
           ? await restoreRoutines(account.id, restore.previous).catch(() => 'unknown' as const) : 'stale';
         if (outcome === 'offline') {
           showToast(recordCopy.restoreOffline, { tone: 'error' });
