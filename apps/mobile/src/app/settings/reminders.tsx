@@ -172,6 +172,9 @@ function HabitReminderRow({ habit }: { habit: Habit }) {
   const habitMeta = useHabitMetaMap();
   const [open, setOpen] = useState(false);
   const time = overrides.habits[habit.id];
+  /** The last time it had on this visit, so that off and on again changes nothing. */
+  const [lastTime, setLastTime] = useState(time);
+  if (time && time !== lastTime) setLastTime(time);
   const formattedTime = time ? timeLabel(time, timeFormat) : '꺼짐';
   const look = habitLook(habit.name, habitMeta[habit.id]);
   return (
@@ -195,7 +198,9 @@ function HabitReminderRow({ habit }: { habit: Habit }) {
         <AppSwitch
           label={`${habit.name} 알림`} value={!!time}
           onValueChange={(on) => {
-            setHabitReminder(habit.id, on ? DEFAULT_HABIT_TIME : null);
+            // A time nobody chose shows with its choices.
+            if (on && !lastTime) setOpen(true);
+            setHabitReminder(habit.id, on ? lastTime ?? DEFAULT_HABIT_TIME : null);
             // Habit alerts work even with task alerts off, so they ask for permission themselves.
             if (on) void requestReminderPermission(true);
           }} />
