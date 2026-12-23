@@ -50,6 +50,17 @@ const link = check(async page => {
   await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
   await see(page, copy.note);
 });
+/** Opens the first task from the list. */
+const openFirst = async page => {
+  await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
+  await rest(1800);
+};
+// The system announces breaks by itself while the phone sleeps: what it was last told, in minutes from the set's start.
+const banners = `(() => {
+  const module = { setBreakBanners: json => { window.banners = JSON.parse(json); }, addListener: () => ({ remove() {} }) };
+  const modules = window.ExpoDomWebView?.expoModulesProxy ?? {};
+  window.ExpoDomWebView = { expoModulesProxy: { ...modules, DayframeFocusLiveNotification: module } };
+})();`;
 const rounds = () => db.focusSessions.map(s => [s.task_id, s.planned_seconds, s.status]).reverse();
 const set = [a.id, 1500, 'completed'], on = [a.id, 1500, 'running'];
 const id = n => '00000000-0000-4000-8006-0000000000' + n;
@@ -380,6 +391,32 @@ const chosen = [
     assert.equal(db.focusSessions[0].id, before.session);
     assert.equal((await saved(page)).session, before.session);
     await see(page, copy.set(2, 3));
+  })] },
+  // Made 체크만 in a set: that set is recorded, but no break follows and none is announced, as nothing starts after it.
+  { ...base, name: 'pomo-run-check-only', initScript: base.initScript + banners, steps: [clock, check(async page => {
+    const told = () => page.evaluate(() => window.banners.length);
+    await press(page, run.start);
+    await rest(1500);
+    assert.equal(await told(), 2);
+    await pass(page, 5);
+    await openFirst(page);
+    const kind = async text => {
+      await page.getByText(text, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
+      await rest(1200);
+    };
+    await kind('체크만');
+    assert.equal(await told(), 0);
+    await kind('집중');
+    assert.equal(await told(), 2);
+    await kind('체크만');
+    await page.goBack();
+    await rest(1500);
+    await pass(page, 20);
+    assert.deepEqual(rounds(), [set]);
+    assert.equal(await stored(page, 'dayframe-focus-rest-v1').catch(() => null), null);
+    assert.equal(await told(), 0);
+    await pass(page, 30);
+    assert.deepEqual(rounds(), [set]);
   })] },
   // A second device opened after midnight counts the sets from before it.
   { ...base, name: 'pomo-second-midnight', path: '/focus', steps: [check(async page => {
