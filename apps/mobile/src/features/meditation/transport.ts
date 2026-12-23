@@ -12,13 +12,19 @@ type Current = Snapshot & { readAt: number };
 let current: Current | undefined;
 let attached = '';
 let locked = false;
+let failed = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(fn => fn());
 const listen = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const snapshot = () => current;
 export const useMeditation = () => useSyncExternalStore(listen, snapshot, snapshot);
-export const occupied = () => locked || !!current?.live || (!!attached && audio.available && !current);
-export const useOccupied = () => useSyncExternalStore(listen, occupied, occupied);
+// Unknown until the first snapshot. A failed attach must not keep every other timer locked.
+export const occupied = () => locked || !!current?.live || (!!attached && audio.available && !current && !failed);
+// Primitive selectors keep the app shell and Today from rendering on every snapshot.
+const busyNow = () => locked || !!current?.live;
+export const useOccupied = () => useSyncExternalStore(listen, busyNow, busyNow);
+const liveId = () => current?.live?.id;
+export const useLiveId = () => useSyncExternalStore(listen, liveId, liveId);
 export function blockMeditation() {
   if (!occupied()) return false;
   showToast(copy.busy);
@@ -36,13 +42,18 @@ export async function invoke(owner: string, op: Parameters<typeof audio.call>[1]
   return value;
 }
 
-export function attach(owner: string) {
+export async function attach(owner: string) {
   if (owner !== attached) {
     current = undefined;
     attached = owner;
+    failed = false;
     notify();
   }
-  return invoke(owner, 'attach');
+  try { return await invoke(owner, 'attach'); }
+  catch (error) {
+    if (owner === attached && !current) { failed = true; notify(); }
+    throw error;
+  }
 }
 export async function detachMeditation(owner: string, erase: boolean) {
   if (attached === owner) {
@@ -51,7 +62,10 @@ export async function detachMeditation(owner: string, erase: boolean) {
     locked = false;
     notify();
   }
-  if (owner && audio.available) await audio.call(owner, 'detach', { erase });
+  if (!owner || !audio.available) return;
+  // Native silences playback before anything can fail. Signing out or switching accounts must still finish.
+  try { await audio.call(owner, 'detach', { erase }); }
+  catch (error) { if (erase) throw error; }
 }
 export async function command(live: Live, op: 'pause' | 'resume' | 'stop' | 'extend' | 'levels' | 'interrupt', input = {}) {
   if (!current?.live || current.live.id !== live.id || live.generation !== current.live.generation) throw Error('Stale');

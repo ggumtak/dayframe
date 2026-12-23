@@ -41,7 +41,9 @@ async function drain(owner: string, current: () => boolean) {
       const target = r.spec.target?.id ?? r.id;
       if (blocked.has(target)) continue;
       const valid = () => current() && !pendingWrites().some(w => conflicts(r, w));
-      if (r.step === 'review' || !valid()) { blocked.add(target); continue; }
+      // A row waiting for the owner's 확인 is final. Later sessions still save and settle on their own evidence.
+      if (r.step === 'review') continue;
+      if (!valid()) { blocked.add(target); continue; }
       try {
         await reconcile(r, {
           current: valid,
@@ -61,7 +63,6 @@ async function drain(owner: string, current: () => boolean) {
               queryClient.invalidateQueries({ queryKey, refetchType: defer ? 'none' : 'active' }, { throwOnError: true })));
             if (!current() || announced.has(receipt.id)) return;
             announced.add(receipt.id);
-            if (receipt.result === 'review') blocked.add(target);
             showToast(resultMessage(receipt));
           },
           ack: async id => { await invoke(owner, 'ack', { id }); },
@@ -100,6 +101,7 @@ export function MeditationBridge() {
     if (!audio.available) return off;
     let active = true;
     let bound = false;
+    let warned = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let wait = 3000;
     const valid = () => active && claimedAccountId() === owner;
@@ -112,7 +114,9 @@ export function MeditationBridge() {
         bound = true;
         if (!value.pending) return;
         await drain(owner, valid);
-      } catch { if (!bound && valid()) showToast(copy.error); }
+      } catch {
+        if (!bound && !warned && valid()) { warned = true; showToast(copy.error); }
+      }
       if (!valid()) return;
       clearTimeout(retry);
       retry = setTimeout(refresh, wait);
@@ -129,7 +133,8 @@ export function MeditationBridge() {
   }, [owner, restoring]);
   const live = state?.owner === owner ? state?.live : undefined;
   useEffect(() => {
-    if (running && live && live.phase !== 'preparing') report(command(live, 'interrupt'));
+    // Another device started a timer. Stop here, keep the minutes and leave the linked item alone.
+    if (running && live && live.phase !== 'preparing') report(command(live, 'stop', { outcome: 'save' }));
   }, [running, live]);
   return null;
 }

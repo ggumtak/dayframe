@@ -1,5 +1,5 @@
 import { MeditationPill } from '@/features/meditation/Meditation';
-import { occupied, useMeditation } from '@/features/meditation/transport';
+import { occupied, useLiveId, useMeditation } from '@/features/meditation/transport';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -99,8 +99,8 @@ export function useFocusTopBarVisible(): boolean {
   );
   const onFocusTab = segments[0] === '(tabs)' && segments[1] === 'focus';
   const onModalRoute = MODAL_ROUTES.has(segments.join('/'));
-  const meditation = useMeditation()?.live;
-  const sessionKey = meditation ? 'meditation:' + meditation.id : focusPillSessionKey(running, rest);
+  const meditation = useLiveId();
+  const sessionKey = meditation ? 'meditation:' + meditation : focusPillSessionKey(running, rest);
 
   useEffect(() => {
     if (shouldResetDismissedPill(dismissedKey, sessionKey, onFocusTab)) {
