@@ -174,12 +174,15 @@ interface Context {
   call<T>(method: string, path: string, body?: Json): Promise<T>;
   all<T>(path: string, limit?: number): Promise<T[]>;
   timezone(): Promise<string>;
+  /** The hour the owner's day begins (0–5), read once per call. Today is `logicalDay(zone, hour)`, as in the app. */
+  dayStart(): Promise<number>;
   /** The owner's profile, read once per connection. */
   me(): Promise<User>;
 }
 
 function context(config: SupabaseConfig, { userId, personal }: { userId: string; personal: boolean }, api: Api): Context {
   let profile: Promise<User> | undefined;
+  let hour: Promise<number> | undefined;
   const send = async (method: string, path: string, body: Json | undefined, fresh: boolean) => api(new Request(
     "https://dayframe.internal/api/v1/" + path, {
       method,
@@ -229,6 +232,10 @@ function context(config: SupabaseConfig, { userId, personal }: { userId: string;
     async timezone() {
       return (await self.me()).timezone;
     },
+    dayStart() {
+      hour ??= self.records(dayStart);
+      return hour;
+    },
   };
   return self;
 }
@@ -256,10 +263,10 @@ function localDue(task: Pick<Task, "due_at" | "all_day" | "timezone">): string |
   return task.all_day ? at.toPlainDate().toString() : at.toPlainDate().toString() + " " + at.toPlainTime().toString().slice(0, 5);
 }
 
-function dueStatus(task: Pick<Task, "due_at" | "timezone">): "none" | "overdue" | "today" | "upcoming" {
+function dueStatus(task: Pick<Task, "due_at" | "timezone">, dayStartHour: number): "none" | "overdue" | "today" | "upcoming" {
   if (!task.due_at) return "none";
   const date = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
-  const order = Temporal.PlainDate.compare(date, Temporal.Now.plainDateISO(task.timezone));
+  const order = Temporal.PlainDate.compare(date, logicalDay(task.timezone, dayStartHour));
   return order < 0 ? "overdue" : order === 0 ? "today" : "upcoming";
 }
 
@@ -308,9 +315,9 @@ async function names(api: Context) {
   return { projects, tags, project: (id: string | null) => projects.find((item) => item.id === id)?.name ?? null, tagsOf: (id: string) => byTask.get(id) ?? [] };
 }
 
-function describe(task: Task, project: string | null, tags: string[]) {
+function describe(task: Task, project: string | null, tags: string[], dayStartHour: number) {
   return {
-    id: task.id, title: task.title, due: localDue(task), status: dueStatus(task), repeats: task.recurrence_rule, priority: "p" + task.priority,
+    id: task.id, title: task.title, due: localDue(task), status: dueStatus(task, dayStartHour), repeats: task.recurrence_rule, priority: "p" + task.priority,
     project, kind: task.kind ?? (tags.some(isHiddenTag) ? "check" : "focus"), tags: tags.filter(name => name && !isHiddenTag(name)),
     ...(task.recurrence_mode === "completion" ? { recurrence_mode: "completion" } : {}),
     ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
@@ -916,13 +923,13 @@ export const tools: Tool[] = [
       if (!["today", "overdue", "upcoming", "inbox", "all"].includes(view as string)) {
         throw new ToolFailure("view must be today, overdue, upcoming, inbox or all");
       }
-      const [tasks, lookup, details] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api), detailReader(api, record)]);
+      const [tasks, lookup, details, hour] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api), detailReader(api, record), api.dayStart()]);
       const wanted = typeof args.project === "string" ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id ?? "none" : null;
       const kind = taskKind(args.kind);
       const selected = tasks.filter((task) => {
         if (!taskKind(task.kind)) throw new ToolFailure("Task kind unavailable");
         if (kind && task.kind !== kind) return false;
-        const status = dueStatus(task);
+        const status = dueStatus(task, hour);
         if (wanted !== null && task.project_id !== wanted) return false;
         if (view === "today") return status === "today" || status === "overdue";
         if (view === "overdue" || view === "upcoming") return status === view;
@@ -932,8 +939,8 @@ export const tools: Tool[] = [
       const limit = typeof args.limit === "number" ? Math.min(200, Math.max(1, Math.floor(args.limit))) : 50;
       const timezone = await api.timezone();
       return {
-        today: Temporal.Now.plainDateISO(timezone).toString(), timezone, total: selected.length,
-        tasks: selected.slice(0, limit).map((task) => ({ ...describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id)), ...details(task) })),
+        today: logicalDay(timezone, hour), timezone, total: selected.length,
+        tasks: selected.slice(0, limit).map((task) => ({ ...describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...details(task) })),
       };
     },
   },
@@ -958,14 +965,14 @@ export const tools: Tool[] = [
         }
         return copyTask(api, record, id, args.top_level === true);
       }
-      const { timezone, new_task_date } = await api.me();
+      const [{ timezone, new_task_date }, hour] = await Promise.all([api.me(), api.dayStart()]);
       const parsed = parseTask({ text: text(args.text, "text"), timezone });
       parsed.tags.forEach(publicTag);
       const override = taskKind(args.kind);
       const parent = args.parent_task_id === undefined ? null : identifier(args.parent_task_id, "parent_task_id");
       // Like the app's quick entry: an undated top-level task lands on today unless the user chose otherwise.
       if (!parsed.due_at && !parent && new_task_date !== "none") {
-        Object.assign(parsed, { due_at: instantOn(Temporal.Now.plainDateISO(timezone), null, timezone).toInstant().toString(), all_day: true });
+        Object.assign(parsed, { due_at: instantOn(Temporal.PlainDate.from(logicalDay(timezone, hour)), null, timezone).toInstant().toString(), all_day: true });
       }
       const listed = parsed.project && !parent ? (await api.all<Project>("projects")).find(item => sameName(item.name, parsed.project!)) : undefined;
       const details = await planDetails(api, record, { project: listed?.id ?? null, parent }, null, args);
@@ -998,10 +1005,10 @@ export const tools: Tool[] = [
           attached.push(name);
         }
       } catch {
-        return { added: describe(created, project?.name ?? null, attached),
+        return { added: describe(created, project?.name ?? null, attached, hour),
           warning: "Task saved. Verify kind and tags with list_tasks and repair with update_task. Do not add again." + (unsaved ? " " + unsaved : "") };
       }
-      return { added: describe(created, project?.name ?? null, attached), ...(unsaved ? { warning: unsaved } : {}) };
+      return { added: describe(created, project?.name ?? null, attached, hour), ...(unsaved ? { warning: unsaved } : {}) };
     },
   },
   {
@@ -1092,8 +1099,8 @@ export const tools: Tool[] = [
       }
       for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
       const missing = await details.finish(id);
-      const [lookup, extras] = await Promise.all([names(api), detailReader(api, record)]);
-      return { updated: { ...describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id)), ...extras(task) },
+      const [lookup, extras, hour] = await Promise.all([names(api), detailReader(api, record), api.dayStart()]);
+      return { updated: { ...describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...extras(task) },
         ...(missing.length ? { warning: "Saved, except " + missing.join(" and ") + ". Try that part again." } : {}) };
     },
   },
@@ -1210,11 +1217,11 @@ export const tools: Tool[] = [
         return readRunSetup(api, record);
       }
       if (Object.keys(args).length) return habitSteps(api, args, "list");
-      const [all, { details, warning }] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record)]);
+      const [all, { details, warning }, hour] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record), api.dayStart()]);
       const habits = all.filter((habit) => !habit.archived_at);
       return {
         habits: await Promise.all(habits.map(async (habit) => {
-          const today = Temporal.Now.plainDateISO(habit.timezone).toString();
+          const today = logicalDay(habit.timezone, hour);
           const [logs, stats] = await Promise.all([
             api.call<Page<HabitLog>>("GET", "habits/" + habit.id + "/logs?limit=7"), api.call<HabitStats>("GET", "habits/" + habit.id + "/stats"),
           ]);
@@ -1270,7 +1277,7 @@ export const tools: Tool[] = [
         throw new ToolFailure("date must be YYYY-MM-DD");
       }
       const habit = await api.call<Habit>("GET", "habits/" + id);
-      const date = Temporal.PlainDate.from(args.date ?? Temporal.Now.plainDateISO(habit.timezone), { overflow: "reject" }).toString();
+      const date = Temporal.PlainDate.from(args.date ?? logicalDay(habit.timezone, await api.dayStart()), { overflow: "reject" }).toString();
       const status = typeof args.status === "string" ? args.status : "completed";
       const step = deleteStep(args);
       if (status === "clear") {
