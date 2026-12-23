@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button, Card, Chip, Icon, Txt } from '@/components/ui';
+import { claimedAccountId } from '@/data/client';
 import { bySchedule, useTaskIndex } from '@/data/tasks';
 import { dayKindOn, withDayKind } from '@/features/dayType/model';
 import { dayTypes, useDayKinds } from '@/features/dayType/store';
@@ -15,7 +16,7 @@ import { space, useTheme } from '@/theme';
 
 import { AcceptChanged, acceptPlanningDraft, type ApplyDeps, type ApplyResult } from './applyDraft';
 import * as copy from './copy';
-import { draftFocusToApply, draftKindToApply, type DraftItem, type FocusChoice, planningDraft, reconcileDraft } from './draft';
+import { draftFocusToApply, draftKindToApply, draftTasksReady, type DraftItem, type FocusChoice, planningDraft, reconcileDraft } from './draft';
 import type { PlanningDraft } from './extras';
 import { buildPlanningReview } from './review';
 
@@ -49,7 +50,7 @@ export function ConfirmReview({ owner, date, draft, settled, finish, onEdit }: {
 }) {
   const { colors } = useTheme();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
-  const { tasks, isLoading, isError } = useTaskIndex();
+  const { tasks, isPending, isError } = useTaskIndex();
   const kinds = useDayKinds();
   const calendar = dayTypes.useValue();
   const calendarReady = dayTypes.useHydrated();
@@ -60,7 +61,8 @@ export function ConfirmReview({ owner, date, draft, settled, finish, onEdit }: {
   const [busy, setBusy] = useState<'accept' | 'edit'>();
   const [allSchedule, setAllSchedule] = useState(false);
   const saving = useRef(false);
-  const ready = !isLoading && !(isError && !tasks.length) && calendarReady && focusReady;
+  const tasksReady = draftTasksReady({ tasks, isPending, isError });
+  const ready = tasksReady && calendarReady && focusReady;
   const review = useMemo(() => reconcileDraft(draft, tasks, kinds, { date, mitIds: focus.mitIds }, calendar),
     [draft, tasks, kinds, date, focus.mitIds, calendar]);
   const zone = deviceTimeZone();
@@ -83,7 +85,8 @@ export function ConfirmReview({ owner, date, draft, settled, finish, onEdit }: {
     saving.current = true;
     setBusy(complete ? 'accept' : 'edit');
     const deps: ApplyDeps = {
-      owner: () => owner,
+      // Null once the session moved to another account: the accept stops between its steps.
+      owner: () => claimedAccountId() ?? undefined,
       today: () => logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString(),
       settled: () => latest.current.settled,
       draft: () => {
@@ -141,7 +144,8 @@ export function ConfirmReview({ owner, date, draft, settled, finish, onEdit }: {
         <Txt variant="bodyStrong">{copy.planningPriorities}</Txt>
         <Txt tone="accent" variant="smallStrong" tabular>{review.ids.length} / {MAX_MIT_COUNT}</Txt>
       </View>
-      {review.items.map(item => <PriorityRow key={item.id} item={item} />)}
+      {tasksReady ? review.items.map(item => <PriorityRow key={item.id} item={item} />)
+        : <Txt variant="small" tone="muted">{isError ? copy.planningTaskError : copy.planningLoad}</Txt>}
       {!review.items.length ? <Txt variant="small" tone="muted">{copy.confirmNoPriorities}</Txt> : null}
       {review.focus.conflict ? <>
         <Txt variant="small" tone="danger">{copy.confirmFocusChoose}</Txt>
@@ -167,7 +171,7 @@ export function ConfirmReview({ owner, date, draft, settled, finish, onEdit }: {
           {newIds.has(task.id) ? <Icon name="plus-circle" size={14} color={colors.accentText} /> : null}
         </View>
       ))}
-      {!schedule.timed.length && !isLoading ? <Txt variant="small" tone="muted">{copy.planningNoSchedule}</Txt> : null}
+      {!schedule.timed.length && tasksReady ? <Txt variant="small" tone="muted">{copy.planningNoSchedule}</Txt> : null}
       {review.newTimed.length ? <Txt variant="caption" tone="accent">{copy.confirmNewTimed} · {review.newTimed.length}</Txt> : null}
       {schedule.timed.length > 3 ? <Chip label={allSchedule ? copy.planningLess : copy.planningMore(schedule.timed.length - 3)}
         onPress={() => setAllSchedule(!allSchedule)} style={styles.more} /> : null}

@@ -69,8 +69,7 @@ const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
 const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + key;
 const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
-// One copy per detection, never overwritten, so a later fault can't replace an earlier one.
-const quarantineKey = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/' + Date.now();
+const quarantinePrefix = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/';
 const sentKey = (id: string) => 'account-sync/sent/' + id;
 // Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
 // feedback in their owner's shadow even while signed in, using the normal wire key in memory.
@@ -126,6 +125,20 @@ function remember(r: Replica, key: string, raw: string | null) {
   r.dirtyDomains.add(key);
 }
 
+/**
+ * Keeps one copy of each different unreadable text, never overwritten, so a later fault can't replace an earlier one.
+ * Damage that stays on disk is found again on every start: the same text is not copied again. Copies are never
+ * deleted. What could not be read can't be proven to be in the synced record, and may be its only surviving version.
+ */
+async function quarantine(id: string, key: string, raw: string) {
+  const prefix = quarantinePrefix(id, key);
+  try {
+    const names = (await recordDisk.getAllKeys()).filter(name => name.startsWith(prefix));
+    if (names.length && (await recordDisk.multiGet(names)).some(([, text]) => text === raw)) return;
+  } catch { /* An extra copy is better than none. */ }
+  await recordDisk.setItem(prefix + Date.now(), raw);
+}
+
 async function saveUnreadable(id: string, domains: ReadonlySet<string>) {
   if (domains.size) await recordDisk.setItem(unreadableKey(id), JSON.stringify([...domains]));
   else await recordDisk.removeItem(unreadableKey(id));
@@ -136,7 +149,7 @@ function markUnreadable(r: Replica, key: string, raw: string | null) {
   if (r.unreadable.has(key)) return;
   r.unreadable.add(key);
   void ordered(async () => {
-    if (raw) await recordDisk.setItem(quarantineKey(r.id, key), raw);
+    if (raw) await quarantine(r.id, key, raw);
     await saveUnreadable(r.id, r.unreadable);
   }).catch(() => { /* The mark in memory still protects this session. */ });
 }
@@ -630,7 +643,7 @@ export async function bindRecords(id: string, previous: string | null) {
     for (const [key, text] of damaged) {
       if (!allowed.has(key)) continue;
       unreadable.add(key);
-      if (text) await recordDisk.setItem(quarantineKey(id, key), text);
+      if (text) await quarantine(id, key, text);
     }
     if (damaged.size) await saveUnreadable(id, unreadable);
     if (switching) {

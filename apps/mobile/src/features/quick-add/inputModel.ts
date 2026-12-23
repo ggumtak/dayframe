@@ -56,7 +56,8 @@ export function editAnalysisLine(
   const { text } = state;
   let next: string;
   if (!context.checklistMode && multiLine(text)) {
-    next = updateBatch(text, (line) => analyzeTask({ text: line, timezone: context.timezone }, { draft: true }), operation);
+    next = updateBatch(text, (line) => context.plainText ? { text: line, tokens: [] }
+      : analyzeTask({ text: line, timezone: context.timezone }, { draft: true }), operation);
   } else {
     const split = context.checklistMode ? text.indexOf('\n') : -1;
     const head = split >= 0 ? text.slice(0, split) : text;

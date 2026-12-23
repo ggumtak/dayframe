@@ -157,3 +157,10 @@ test('with recognition off an explicit edit sees the line as typed and no tokens
   assert.deepEqual(seen, [{ line: '오늘 회의', count: 0 }]);
   assert.equal(next.text, '오늘 회의 내일');
 });
+
+test('with recognition off a bulk edit keeps date words in every line title', () => {
+  const raw = '오늘 회의\n\n내일 장보기';
+  const next = editAnalysisLine(resetInput(raw), { timezone: 'Asia/Seoul', checklistMode: false, plainText: true },
+    (line, tokens) => removeTokens(line, tokens, schedule));
+  assert.equal(next.text, raw);
+});

@@ -854,6 +854,14 @@ test('unreadable records · a missing part or corrupt row sends no deletion, kee
     await disk.removeItem('record-parts/' + diaryKey + '/1');
     await disk.setItem(metaKey, '{"h1":');
 
+    // Offline, every start finds the same missing part again. One copy is enough.
+    const quarantined = async () => (await disk.getAllKeys()).filter(key => key.startsWith('account-sync/quarantine/owner/'));
+    for (let i = 0; i < 3; i++) {
+      await (await loadStorage('device=unreadable-records&offline=' + i)).bindRecords('owner', 'owner');
+      assert.equal((await quarantined()).length, 1);
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+
     // The diary screen shows nothing and she writes a new day before any sync. Then the app is killed.
     const second = await loadStorage('device=unreadable-records&restart=1');
     await second.bindRecords('owner', 'owner');
@@ -872,12 +880,21 @@ test('unreadable records · a missing part or corrupt row sends no deletion, kee
     assert.deepEqual(rows.get(metaKey)?.payload, meta);
 
     // A copy of each unreadable row is kept, and the mark is gone once the server copy is back.
-    const copies = (await disk.getAllKeys()).filter(key => key.startsWith('account-sync/quarantine/owner/'));
+    const copies = await quarantined();
     const copy = async (key: string) => disk.getItem(copies.find(k => k.startsWith('account-sync/quarantine/owner/' + key + '/'))!);
     assert.equal(copies.length, 2);
     assert.equal(await copy(metaKey), '{"h1":');
     assert.ok((await copy(diaryKey))?.startsWith('{"2026-12-01"'));
     assert.equal(await disk.getItem('account-sync/unreadable/owner'), null);
+
+    // The same damage again adds nothing. A different text gets its own copy, and no copy is ever removed.
+    for (const [i, broken] of ['{"h1":', '{"h2":'].entries()) {
+      await disk.setItem(metaKey, broken);
+      const later = await loadStorage('device=unreadable-records&later=' + i);
+      await later.bindRecords('owner', 'owner');
+      await sync(later);
+      assert.equal((await quarantined()).length, 2 + i);
+    }
 
     // A real clear is still sent.
     await third.recordStorage.removeItem(diaryKey);

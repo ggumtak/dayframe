@@ -93,3 +93,19 @@ export class SessionClaimGate {
     return this.accountId;
   }
 }
+
+/** Resolves once `count` reaches zero, checked at each notification, or after `ms`. Leaves no timer or listener behind. */
+export function untilNone(count: () => number, subscribe: (notify: () => void) => () => void, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (!count()) return resolve();
+    const finish = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    const stop = subscribe(() => {
+      if (!count()) finish();
+    });
+  });
+}
