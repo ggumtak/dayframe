@@ -191,6 +191,20 @@ export default function AiKeySettings() {
     }
   };
 
+  const consoleRow = (
+    <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel="Anthropic 콘솔 열기"
+        onPress={() => void openConsole()}
+        style={({ pressed }) => [styles.consoleLink, pressed && { opacity: 0.65 }]}>
+        <Icon name="external-link" size={16} color={colors.accentText} />
+        <Txt variant="smallStrong" tone="accent" style={{ flex: 1 }}>Anthropic 콘솔 열기</Txt>
+      </Pressable>
+      <IconButton name="copy" label="콘솔 주소 복사" size={16} color={colors.textMuted} onPress={() => void copyConsole()} />
+    </View>
+  );
+
   return (
     <AiScreen title="AI 비서 설정">
       <Section title="API 키">
@@ -225,6 +239,8 @@ export default function AiKeySettings() {
                 abortCheck();
                 setEditing(false);
               }} />
+            {/* The key is made there, so without one the way there is right under the field. */}
+            {!hasKey ? consoleRow : null}
           </Card>
         )}
       </Section>
@@ -290,17 +306,7 @@ export default function AiKeySettings() {
           <Icon name="credit-card" size={16} color={colors.textMuted} />
           <Txt variant="small" style={{ flex: 1 }}>사용량만큼 과금 (100만 토큰당 요금 기준)</Txt>
         </View>
-        <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel="Anthropic 콘솔 열기"
-            onPress={() => void openConsole()}
-            style={({ pressed }) => [styles.consoleLink, pressed && { opacity: 0.65 }]}>
-            <Icon name="external-link" size={16} color={colors.accentText} />
-            <Txt variant="smallStrong" tone="accent" style={{ flex: 1 }}>Anthropic 콘솔 열기</Txt>
-          </Pressable>
-          <IconButton name="copy" label="콘솔 주소 복사" size={16} color={colors.textMuted} onPress={() => void copyConsole()} />
-        </View>
+        {hasKey ? consoleRow : null}
       </Card>
 
       <ConfirmSheet
