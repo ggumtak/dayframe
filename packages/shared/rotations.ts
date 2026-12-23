@@ -111,3 +111,22 @@ export function restoreRotationGroup(groups: PomodoroRotationGroup[], group: Pom
   copy.splice(index, 0, group);
   return copy;
 }
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * Undo one edit (`before` → `after`) of a rotation. Only what that edit changed goes back, and only while it still holds
+ * what the edit wrote: anything changed since stays. `complete` is false when a part had to stay.
+ */
+export function undoRotationChange(groups: PomodoroRotationGroup[], before: PomodoroRotationGroup, after: PomodoroRotationGroup) {
+  const now = groups.find((group) => group.id === before.id);
+  if (!now) return { groups, complete: false };
+  let next = now, complete = true;
+  // The repeat mode and its number of rounds only mean something together.
+  for (const fields of [['name'], ['items'], ['focus'], ['rest'], ['repeatMode', 'cycles']] as const) {
+    const part = (group: PomodoroRotationGroup) => fields.map((field) => group[field]);
+    if (same(part(before), part(after))) continue;
+    if (same(part(now), part(after))) next = { ...next, ...Object.fromEntries(fields.map((field) => [field, before[field]])) };
+    else if (!same(part(now), part(before))) complete = false;
+  }
+  return { groups: next === now ? groups : upsertRotationGroup(groups, next), complete };
+}

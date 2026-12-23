@@ -129,6 +129,10 @@ test('habit and focus figures roll over with the day', () => {
   const weekly = { ...habit, cadence: 'weekly' as const, target_count: 3, date: '2026-11-18', todayCount: 1, progress: 2 }; // Wed
   assert.deepEqual(habitToday(weekly, now), { date: '2026-11-21', todayCount: 0, progress: 2 });
   assert.equal(habitToday(weekly, Date.parse('2026-11-23T01:00:00Z')).progress, 0); // next Monday
+  // With weeks that start on Sunday, Sunday the 22nd already begins the next one.
+  const sunday = Date.parse('2026-11-22T03:00:00Z');
+  assert.equal(habitToday(weekly, sunday).progress, 2);
+  assert.equal(habitToday(weekly, sunday, 0, 'sunday').progress, 0);
 
   const focus = { running: { id: 'f', startedAt: '2026-11-21T08:50:00Z', plannedSeconds: 1500 }, date: '2026-11-21', count: 2, seconds: 3000 };
   assert.deepEqual(focusState(focus, now, 'Asia/Seoul'), { running: focus.running, endsAt: '오후 6:15', count: 2, minutes: 50 });
