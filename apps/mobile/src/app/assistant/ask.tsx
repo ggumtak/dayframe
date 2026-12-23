@@ -146,7 +146,7 @@ import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
 import { diaryWritesFit } from '@/features/diary/model';
-import { getDiaryMap, getMistakeStore, removeDiaryEntry, saveDiaryContent, weeklyMemos } from '@/features/diary/store';
+import { getDiaryMap, getMistakeStore, weeklyMemos, writeDiary } from '@/features/diary/store';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
@@ -3574,17 +3574,7 @@ export default function AskAssistant() {
           const targetDate = action.diaryDate ?? liveTodayIso;
           const trimmedContent = action.diaryContent.trim();
           if (!trimmedContent) continue;
-          const prevEntry = getDiaryMap()[targetDate];
-          const prevContent = prevEntry?.content ?? '';
-          const prevPrompt = prevEntry?.promptUsed ?? null;
-          const nextContent = action.diaryMode === 'replace' || !prevContent.trim()
-            ? trimmedContent
-            : `${prevContent.trimEnd()}\n\n${trimmedContent}`;
-          saveDiaryContent(targetDate, nextContent);
-          undoSteps.push(() => {
-            if (prevContent.trim()) saveDiaryContent(targetDate, prevContent, prevPrompt);
-            else removeDiaryEntry(targetDate);
-          });
+          undoSteps.push(writeDiary(targetDate, trimmedContent, action.diaryMode ?? 'append').undo);
           appliedCount += 1;
         } else if (action.kind === 'add_insight' && action.insightText) {
           const trimmedText = action.insightText.trim();

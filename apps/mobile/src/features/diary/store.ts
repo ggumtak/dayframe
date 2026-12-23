@@ -134,6 +134,15 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
   });
 }
 
+/** 에일리's 일기 쓰기. The undo puts the day back, and keeps the other device's text and words typed since. */
+export function writeDiary(date: string, text: string, mode: 'append' | 'replace'): { undo: () => void } {
+  const before = getDiaryMap()[date];
+  const old = before?.content ?? '';
+  const next = mode === 'replace' || !old.trim() ? text : `${old.trimEnd()}\n\n${text}`;
+  saveDiaryContent(date, next);
+  return { undo: () => saveDiaryContent(date, old, before?.promptUsed ?? null, next) };
+}
+
 export function removeDiaryEntry(date: string): void {
   diaryStore.set((prev) => deleteDiaryEntry(prev, date));
 }
