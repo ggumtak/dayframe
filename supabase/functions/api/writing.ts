@@ -374,6 +374,11 @@ function pageOf(area: PageArea, date: string | undefined, payload: unknown): Pag
   if (payload === null) return emptyPage();
   try { return readPage(personalKey(area, date), payload); } catch { throw new RecordError(unreadable); }
 }
+/** The page with the item in place, checked by the rules the phone reads it with. */
+function pageWith(area: PageArea, date: string | undefined, page: Page, before: Item | undefined, after: Item) {
+  const next = stored(putItem(page, before, after));
+  try { return readPage(personalKey(area, date), next); } catch { throw new RecordError("These fields do not go together. Nothing was saved."); }
+}
 const itemOf = <T extends Item>(page: Page, id: string) => found(page.items.find(item => item.id === id)) as T;
 async function readPractices(db: Supabase, read: Read) {
   const page = pageOf("practices", undefined, (await read(db, practicesKey))?.payload ?? null);
@@ -424,7 +429,7 @@ async function editPracticeList(db: Supabase, read: Read, args: Args, access: Wr
     const saved = await saveAt(db, read, practicesKey, args.revision, payload => {
       const page = pageOf(area, undefined, payload), before = itemOf<Practice>(page, id);
       const after = editPractice(before, { ...patch, ...(name ? { name } : {}), ...(link ? { link: keptLink(link, before.link) } : {}) }, now);
-      return after === before ? payload : putItem(page, before, after);
+      return after === before ? payload : pageWith(area, undefined, page, before, after);
     });
     return { area, id, ...saved };
   }
@@ -434,7 +439,7 @@ async function editPracticeList(db: Supabase, read: Read, args: Args, access: Wr
   const saved = await saveNew(db, read, practicesKey, payload => {
     const page = pageOf(area, undefined, payload), same = page.items.find(item => item.kind === "practice" && !item.state && item.name === name);
     newId = (same ?? practice).id;
-    return same ? payload : putItem(page, undefined, practice);
+    return same ? payload : pageWith(area, undefined, page, undefined, practice);
   });
   return { area, id: newId, ...saved };
 }
@@ -459,7 +464,7 @@ async function editPracticeDay(db: Supabase, read: Read, args: Args, today: stri
     const saved = await saveAt(db, read, key, args.revision, payload => {
       const page = pageOf(area, date, payload), before = itemOf<Entry>(page, id);
       const after = editSession(before, patch, practices.find(item => item.id === before.practiceId), now);
-      return after === before ? payload : putItem(page, before, after);
+      return after === before ? payload : pageWith(area, date, page, before, after);
     });
     return { area, date, id, ...saved };
   }
@@ -469,7 +474,7 @@ async function editPracticeDay(db: Supabase, read: Read, args: Args, today: stri
   const saved = await saveNew(db, read, key, payload => {
     const page = pageOf(area, date, payload), same = page.items.find(item => equalData(said(item), said(entry)));
     id = (same ?? entry).id;
-    return same ? payload : putItem(page, undefined, entry);
+    return same ? payload : pageWith(area, date, page, undefined, entry);
   });
   return { area, date, id, ...saved };
 }
@@ -495,7 +500,7 @@ async function editPracticeWeek(db: Supabase, read: Read, args: Args, today: str
         ...(link ? { link: keptLink(link, before.link) } : {}), ...(clear.has("link") ? { link: undefined } : {}),
         ...(result ? { result } : {}), ...(clear.has("result") ? { result: undefined } : {}),
       }, now);
-      return after === before ? payload : putItem(page, before, after);
+      return after === before ? payload : pageWith(area, date, page, before, after);
     });
     return { area, date, id, ...saved };
   }
@@ -513,7 +518,7 @@ async function editPracticeWeek(db: Supabase, read: Read, args: Args, today: str
   let id = pledge.id;
   const saved = await saveNew(db, read, personalKey(area, week), payload => {
     const page = pageOf(area, week, payload), held = page.items[0] as Commitment | undefined;
-    if (!held) { id = pledge.id; return putItem(page, undefined, pledge); }
+    if (!held) { id = pledge.id; return pageWith(area, week, page, undefined, pledge); }
     if (held.text !== pledge.text || held.practiceId !== own) {
       throw new RecordError("That week already has its pledge. Read practice_week with date " + week + " and change it by id.");
     }
