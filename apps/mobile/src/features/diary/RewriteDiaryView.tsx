@@ -201,7 +201,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     );
   }
 
-  const dateLabel = formatDiaryDay(day, today);
+  const dateLabel = formatDiaryDay(day, today, false);
   const only = entry ?? (entries.length === 1 ? entries[0] : undefined);
   const scope = only ? [only] : entries;
   const deleteMessage = !entry && line ? entries.length ? '이 날짜의 모든 글과 행복 기준이 삭제돼요.' : '삭제한 행복 기준은 되돌릴 수 없어요.'

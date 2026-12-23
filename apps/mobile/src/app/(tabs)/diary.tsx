@@ -217,7 +217,7 @@ export default function DiaryTab() {
     if (!deleteTargetDateIso) return '';
     const date = parsePlainDate(deleteTargetDateIso);
     if (!date) return deleteTargetDateIso;
-    return formatDiaryDay(date, today);
+    return formatDiaryDay(date, today, false);
   }, [deleteTargetDateIso, today]);
 
   const handleSelectDate = useCallback((iso: string) => {
