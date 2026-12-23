@@ -609,13 +609,22 @@ export default function HabitDetail() {
               <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
             ) : null}
 
-            <View style={styles.statsRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`현재 연속 ${stats?.current_streak ?? 0}${unit}, 최장 연속 ${stats?.longest_streak ?? 0}${unit}, 총 완료 ${totalCompleted}${unit}, 기록 보기`}
+              onPress={() => {
+                haptic.tap();
+                setTab('records');
+              }}
+              style={({ pressed }) => [styles.statsRow, pressed && { opacity: 0.6 }]}>
               <Stat label="현재 연속" value={(stats?.current_streak ?? 0) + unit} />
               <Stat label="최장 연속" value={(stats?.longest_streak ?? 0) + unit} />
               <Stat label="총 완료" value={totalCompleted + unit} />
-            </View>
+            </Pressable>
 
-            {!habit.archived_at ? (
+            {habit.archived_at ? null : tab === 'settings' ? (
+              <Txt variant="small" tone="muted" numberOfLines={2}>{summaryItems.join(' · ')}</Txt>
+            ) : (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`습관 설정: ${summaryItems.join(', ')}`}
@@ -635,7 +644,7 @@ export default function HabitDetail() {
                 </Txt>
                 <Icon name="chevron-right" size={14} color={colors.textFaint} />
               </Pressable>
-            ) : null}
+            )}
           </Card>
 
           <Card><HabitSteps habit={habit} date={todayIso} full /></Card>

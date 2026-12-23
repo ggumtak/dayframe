@@ -926,10 +926,15 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             <>
               <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
-                  <View style={styles.weekTitle}>
-                    <Txt variant="section" accessibilityRole="header">이번 주 달성률</Txt>
+                  <Pressable accessibilityRole="button"
+                    accessibilityLabel={`이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}, 한눈에 보기`}
+                    hitSlop={TITLE_HIT_SLOP}
+                    onPress={() => { haptic.tap(); router.push('/habit/overview'); }}
+                    style={({ pressed }) => [styles.weekTitle, pressed && { opacity: 0.6 }]}>
+                    <Txt variant="section">이번 주 달성률</Txt>
                     <Txt variant="bodyStrong" tone={missingHistory ? 'muted' : 'accent'} tabular>{missingHistory ? '–' : `${weeklyPct}%`}</Txt>
-                  </View>
+                    <Icon name="chevron-right" size={16} color={colors.textMuted} />
+                  </Pressable>
                   {!selecting && !previewFilterKind && (remainingOnly || (!logsPending && !missingHistory && remaining.length > 0)) ? (
                     <Chip
                       icon={remainingOnly ? 'x' : 'filter'}
@@ -1587,6 +1592,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     </Screen>
   );
 });
+
+const TITLE_HIT_SLOP = { top: 12, bottom: 12, left: 8, right: 8 } as const;
 
 const styles = StyleSheet.create({
   visible: { flex: 1 },
