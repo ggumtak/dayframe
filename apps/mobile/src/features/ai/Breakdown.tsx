@@ -249,10 +249,10 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
           )}
           <View style={{ flexDirection: inSheet ? 'column' : 'row', flexWrap: inSheet ? 'nowrap' : 'wrap', gap: space.sm }}>
             <Button label="다시 나누기" kind="secondary" icon="refresh-cw" onPress={() => void ask(true)}
-              style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1 }} />
+              style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1, paddingHorizontal: space.md }} />
             <Button
               label={chosen.length ? `하위 작업 ${chosen.length}개 추가` : '선택한 항목 없음'} disabled={!chosen.length} onPress={add}
-              style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1 }} />
+              style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1, paddingHorizontal: space.md }} />
           </View>
         </View>
       ) : null}
