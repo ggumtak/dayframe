@@ -37,7 +37,7 @@ import {
   focusState, habitToday, sendSavedFirst, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
   upcomingRows, widgetCheckAllowed, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
-import { externalChange } from './events';
+import { externalChange, widgetAlerts } from './events';
 import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
 import { unclaimedCopy } from './unclaimedCopy';
@@ -307,6 +307,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     await Promise.allSettled([...saving]);
     await retryPendingQuickAdds().catch(() => {});
     const before = edits;
+    const planAlerts = await widgetAlerts.beforeFetch?.().catch(() => null);
     const zone = deviceTimeZone();
     const prefs = await readWidgetPrefs();
     const todayDate = logicalToday(zone, prefs.dayStartHour);
@@ -318,10 +319,10 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     };
     const [tasks, projects, completions] = await timeout(Promise.all([
       api.openTasks(),
-      api.projects().catch(() => []),
+      api.projects().catch(() => null),
       api.completionsSince(logicalDayStart(todayDate, zone, prefs.dayStartHour).toString()).catch(() => []),
     ]));
-    const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+    const projectMap = new Map(projects?.map((p) => [p.id, p.name]));
     const childCounts = new Map<string, number>();
     for (const item of tasks) {
       if (item.parent_task_id) childCounts.set(item.parent_task_id, (childCounts.get(item.parent_task_id) ?? 0) + 1);
@@ -408,6 +409,8 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
       calendar,
       ...(freshHabits ? { habits: freshHabits } : {}),
     }), false);
+    // A task added or changed elsewhere rings although the app stays closed. Without every answer, no alert is touched.
+    if (!changed && projects) await planAlerts?.({ tasks, projects, current: () => edits === before }).catch(() => {});
     return changed && again ? await fetched(latest, includeHabits, false) : latest;
   } catch {
     return snapshot;
@@ -845,6 +848,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   }
 
   if (!created || owner !== await account()) return 'dropped';
+  await widgetAlerts.forTask?.(created).catch(() => {});
   const matchedProject = item.project;
   await updateOwned((current) => {
     const nextSnapshot = { ...withTask(current, id, created), notice: tagRefused ? kindCopy.tagRefused : null };
@@ -935,6 +939,7 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
     );
     const cancelTarget = occurrence || task.due_at;
     if (cancelTarget) await cancelOccurrence(id, cancelTarget);
+    await widgetAlerts.forTask?.(updated).catch(() => {});
     await update((current) => withTask(current, id, updated));
     externalChange();
   } catch (error) {
@@ -1103,6 +1108,8 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
     await endLinkedRest(id, Date.parse(completedAt));
   }
   await cancelOccurrence(id, occurrence);
+  // A repeat counted from its completion has only now a next date.
+  if (outcome.status === 'done' && outcome.task?.recurrence_mode === 'completion') await widgetAlerts.forTask?.(outcome.task).catch(() => {});
   externalChange();
 }
 

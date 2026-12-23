@@ -30,7 +30,7 @@ import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
-import { alertsAllowedSincePlan, type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
+import { alertsAllowedSincePlan, alertsHeldForFetch, type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
 import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
 
 import { useReminderOverrides, useReminderOverridesReady } from './overrides';
@@ -245,6 +245,19 @@ export function BackgroundSync() {
     latestWidget.current = { tasks, subtaskProgress, projects, doneToday, widgetHabits, widgetFocus };
   });
 
+  // Widgets plan alerts from newer lists while the app is closed. Until the server has answered here, such a task is
+  // missing from this list only because the saved copy is older; one this list has held and lost is really gone.
+  const listAt = useRef(0);
+  const knownTasks = useRef(new Set<string>());
+  useEffect(() => { for (const task of tasks) knownTasks.current.add(task.id); }, [tasks]);
+  useEffect(() => queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+    const [scope, state] = event.query.queryKey;
+    if (scope !== keys.tasks[0] || state !== keys.tasks[1]) return;
+    listAt.current = Date.now();
+    if (alertsHeldForFetch()) setRefreshAlerts(n => n + 1);
+  }), []);
+
   const latestReminders = useRef({ tasks, children, projects, settings, overrides, habitAlerts, timeFormat });
   useEffect(() => {
     latestReminders.current = { tasks, children, projects, settings, overrides, habitAlerts, timeFormat };
@@ -289,7 +302,7 @@ export function BackgroundSync() {
       void syncReminders(loaded ? list : undefined, options, {
         projectName: (task: Task) => (task.project_id ? names.get(task.project_id) : undefined),
         openSubtasks: (task: Task) => kids.get(task.id)?.length ?? 0,
-      }, { overrides: own, habits: loaded ? alerts : undefined, timeFormat: fmt, rewriteDoneOn }).catch(() => {
+      }, { overrides: own, habits: loaded ? alerts : undefined, timeFormat: fmt, rewriteDoneOn, list: { at: listAt.current, known: knownTasks.current } }).catch(() => {
         showToast('알림 일정을 변경하지 못했어요. 알림 설정을 확인해 주세요.', { tone: 'error' });
       });
     }, 800);
