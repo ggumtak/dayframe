@@ -473,8 +473,19 @@ med_gone() { # Nothing may stay behind.
   if med_notified; then med_fail "$1: the notification is still there"; fi
   if med_focus; then med_fail "$1: the audio focus is still held"; fi
 }
+# From Android 16 on, the system logs playback that it would silence because the app looks inactive. Killing the app while it
+# plays, as med_reopen does, logs the same line: the service is gone a moment before the sound. Only that one is left out.
+med_since="01-01 00:00:00.000"
+med_muted() { # <when>
+  local lines
+  lines="$(adb logcat -d -v threadtime -T "$med_since" | grep "AudioHardening.*$package" || true)"
+  if [[ -n "$lines" ]]; then echo "$lines"; med_fail "$1: Android says it would silence the sound"; fi
+}
 med_reopen() {
+  med_muted "before the restart"
   adb shell am force-stop "$package"
+  sleep 2
+  med_since="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
   adb shell am start -W -n "$package/.MainActivity" > /dev/null
   local pid _
   for _ in $(seq 1 45); do
@@ -535,6 +546,7 @@ sleep 5
 adb shell dumpsys deviceidle force-idle || echo "::warning::This image would not enter Doze."
 sleep 215
 med_playing || med_fail "silence: the service stopped with the screen off"
+med_muted silence
 med_notified || med_fail "silence: the notification is gone"
 adb shell dumpsys power | grep -E "mWakefulness=|mIsPlugged" | tr -d '\r' | sort -u || true
 adb shell dumpsys power > "$out/meditation-power.txt" || true
@@ -562,7 +574,9 @@ adb shell cmd statusbar collapse
 med_step erase
 med_gone erase
 adb logcat -d > "$out/meditation-logcat.txt"
-if grep -qE "FATAL EXCEPTION|ANR in $package|AudioHardening.*$package" "$out/meditation-logcat.txt"; then med_fail "a crash, a hang or silenced playback in the log"; fi
+grep -E "opened after|playback did not start|output or decoder stalled" "$out/meditation-logcat.txt" || true
+if grep -E -A8 "FATAL EXCEPTION|ANR in $package" "$out/meditation-logcat.txt"; then med_fail "a crash or a hang in the log"; fi
+med_muted "since the last restart"
 grep "DAYFRAME_SELF_CHECK_MEDITATION" "$out/meditation-logcat.txt" > "$out/meditation.txt"
 
 if (( ${#drag_failures[@]} )); then

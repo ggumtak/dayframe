@@ -5,6 +5,7 @@ import android.media.*
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
@@ -99,10 +100,9 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   }
   // An MP4 file keeps its index in one place, so its first packets are written into a new file, unchanged.
   private fun shorten() {
-    val ex = MediaExtractor()
+    val ex = open(part)
     var out: MediaMuxer? = null
     try {
-      ex.setDataSource(part.path)
       ex.selectTrack(0)
       val format = ex.getTrackFormat(0)
       if (part.usableSpace < PHONE_MIN) throw Refused(FULL)
@@ -131,9 +131,8 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   }
   // Reads the packets without decoding them.
   private fun realFrames(rate: Int): Long {
-    val ex = MediaExtractor()
+    val ex = open(part)
     try {
-      ex.setDataSource(part.path)
       ex.selectTrack(0)
       var last = 0L
       while (ex.sampleTime >= 0) {
@@ -152,11 +151,27 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   fun cleanup() { part.delete(); short.delete() }
 }
 
+/** Android's media service now and then refuses a good file, and takes the same one a moment later. */
+internal fun <T> insist(waits: List<Long> = listOf(100,300,600), attempt: () -> T): T {
+  for (wait in waits) {
+    try { return attempt() } catch (e: java.io.IOException) { Thread.sleep(wait) }
+  }
+  return attempt()
+}
+private fun open(file: File): MediaExtractor {
+  var tries = 0
+  return insist {
+    val ex = MediaExtractor()
+    try { ex.setDataSource(file.path) } catch (e: Throwable) { ex.release(); tries++; throw e }
+    if (tries > 0) Log.w("DayframeMeditation","opened after $tries refusals")
+    ex
+  }
+}
+
 internal data class AudioInfo(val rate: Int, val frames: Long)
 internal fun inspect(file: File): AudioInfo {
-  val ex = MediaExtractor()
+  val ex = open(file)
   try {
-    ex.setDataSource(file.path)
     require(ex.trackCount == 1 && ex.drmInitData == null)
     val f = ex.getTrackFormat(0)
     require(f.getString(MediaFormat.KEY_MIME) in listOf("audio/mpeg","audio/mp4a-latm","audio/raw","audio/flac","audio/vorbis","audio/opus"))
@@ -195,10 +210,9 @@ private fun interface SampleSink { fun emit(sample: Int) }
 // Decode on a producer only. Seek before the resume cursor, then trim by output PTS.
 // MediaCodec handles gapless delay/padding from the extractor format.
 private fun decode(file: File, info: AudioInfo, start: Long, done: () -> Boolean, sink: SampleSink) {
-  val ex = MediaExtractor()
+  val ex = open(file)
   var codec: MediaCodec? = null
   try {
-    ex.setDataSource(file.path)
     ex.selectTrack(0)
     val f = ex.getTrackFormat(0)
     if (start > 0) ex.seekTo(max(0L,start-info.rate)*1000000/info.rate, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)

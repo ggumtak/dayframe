@@ -212,4 +212,14 @@ class CutterTest {
     assertEquals(1.0,seam(1000,1200L*rate,rate,0),0.0)
     assertEquals(1.0,seam(1200L*rate-1,1200L*rate,rate,0),0.0)
   }
+  @Test fun aGoodFileRefusedOnceIsOpenedAndABadOneStillFails() {
+    var tries = 0
+    assertEquals("open",insist(listOf(0,0)) { if (tries++ == 0) throw java.io.IOException() else "open" })
+    tries = 0
+    assertThrows(java.io.IOException::class.java) { insist(listOf(0,0)) { tries++; throw java.io.IOException() } }
+    assertEquals(3,tries)
+    tries = 0
+    assertThrows(IllegalStateException::class.java) { insist(listOf(0,0)) { tries++; error("closed") } }
+    assertEquals(1,tries)
+  }
 }
