@@ -20,6 +20,7 @@ import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from 
 import { settingsRecord } from "./settings.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule, nextOccurrence, occurrenceFloor } from "./schedule.ts";
+import { deleteRecord, isRecordArea, recordAreas } from "./recordDeletes.ts";
 import { addTemplate, deletableAreas, deleteItem, editFilter, editListLook, itemHelp, itemProperties, listLook, moveItem, readItems } from "./items.ts";
 import { deleteWriting, editWriting, isWritingArea, isWritingDelete, writingActions, writingAreas, writingDeleteHelp, writingDeletes, writingHelp, writingProperties } from "./writing.ts";
 import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
@@ -1124,9 +1125,15 @@ export const tools: Tool[] = [
       + "After the owner explicitly confirms that preview, call again with expected = the exact title, its confirm_token and confirm_delete true. "
       + "If the task changed since the preview, a fresh preview comes back and nothing is deleted. "
       + "For a section, tag, saved filter or checklist template supply area and id from list_projects instead of task_id, with the same two steps (expected = the exact name). Their tasks stay. The same goes for a rotation (교차 뽀모도로) or break idea, with the ID from list_habits view run_setup. "
+      + "One saved record goes the same way, with expected copied from its preview: focus_sessions (집중 기록, id from list_history focus), and with personal permission workouts (운동 기록, session id and date = the UTC date of its started_at, from workout_month) and reading (a book taken out of 독서, id from get_personal_record reading). The preview says what goes with it. "
       + writingDeleteHelp.trimEnd(),
-    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas, ...writingDeletes] }, id: line, date: line, ...confirmProperties }),
+    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas, ...recordAreas, ...writingDeletes] }, id: line, date: line, ...confirmProperties }),
     async run(api, args) {
+      if (isRecordArea(args.area)) {
+        if (args.area !== "focus_sessions") requirePersonal(api);
+        const zone = await api.timezone();
+        return deleteRecord(api, record, args, async db => readingDay(Temporal.Now.zonedDateTimeISO(zone), await dayStart(db)));
+      }
       if (isWritingDelete(args.area)) return writing(api, args, deleteWriting);
       if ("area" in args) return deleteItem(api, record, args);
       const id = identifier(args.task_id, "task_id");

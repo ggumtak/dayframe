@@ -20,9 +20,12 @@ import { checksOf, fileOf } from '../skin/state';
 import { accessBucket, accessEbooks, accessGrowth, accessNotes, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, notesProtection, programProtection, recoveryRow } from '../sync/storage';
 import { programAi } from '../workout/program/copy';
 import { programAttachment } from './programWriting';
+import { previousRoutines } from './routineEditing';
+import { skinAttachment } from './skinEditing';
 import { workoutAttachment } from './workoutWriting';
 import type { WritingTargets } from './writingCommands';
 import { personalKey, personalValue } from '../../../../../packages/shared/personalRecords';
+import { routinesKey, workoutBackupKey } from '../../../../../packages/shared/workout';
 import type { Workspace } from './workspaceCommands';
 
 export const attachments = ['주간 메모', '관찰일기', '버킷리스트', '성장', '피부', '운동', programAi.area, reading, freeNotes] as const;
@@ -81,11 +84,12 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
   if (area === '피부') {
     const book = await accessSkin(owner);
     const document = fileOf(book)?.document, checks = checksOf(book, date);
-    record = { document, checks };
-    if (document) writing = { skin: { document, checks } };
+    if (document) return { area, date, ...skinAttachment(document, owner, checks), writing: { skin: { document, checks } } };
+    record = { checks };
   }
   if (area === '운동') {
-    return workoutAttachment(await accessWorkouts(owner), owner, date, zone, dayStart);
+    const book = await accessWorkouts(owner);
+    return workoutAttachment(book, owner, date, zone, dayStart, previousRoutines(book.get(routinesKey), recoveryRow(owner, workoutBackupKey)));
   }
   return { area, date, record, writing };
 }

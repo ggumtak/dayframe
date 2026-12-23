@@ -209,7 +209,11 @@ export const guideSearch = '독서 책 읽기 쪽수 페이지 완독 독서량 
 
 export const readingLabels = {
   set_reading_goal: goalName, add_reading_book: addBook, log_reading: log, update_reading_book: manage,
+  remove_reading_book: '독서에서 책 빼기',
 };
+export const removeUndo = '이 책과 읽은 기록이 독서와 이번 달 집계에서 빠지고, 바로 실행 취소로 되돌릴 수 있어요.';
+export const removeUndoFailed = '그 뒤에 내용이 다시 바뀌어 되돌리지 못했어요.';
+export const reopenDetail = '완독을 취소하고 읽는 중인 책으로 되돌려요.';
 export const readingSaved = '독서 기록에 저장했어요';
 export const selectReadingOnly = '같은 답변에 있는 독서 제안만 골라 주세요. 책마다 한 번에 하나씩만 바꿀 수 있어요.';
 export const refreshReading = '독서 기록이 바뀌었거나 저장하지 못했어요. 채팅에 독서 자료를 다시 첨부해 주세요.';
@@ -246,5 +250,6 @@ export const readingInstructions =
   '- 독서 plans are separate from 성장 practice, tasks and habits. Use only explicitly attached 자료 → 독서 for reading changes. Never turn a plan into a habit or task. If missing, ask to attach it. Use open_screen reading for manual entry, conflicts, catalogue lookup or ambiguous books. Never guess an edition or page count. Use the supplied pace as-is.\n'
   + '- Submit only reading actions together, one change per book and one goal. Propose changes only when requested. set_reading_goal target_id reading-plan: reading_target (monthly books 1–50), reading_minimum (daily pages 1–50), or ordered_ids (all shown active book IDs in desired order, comma-separated, only for a complete list). For a new partial month use reading_first=prorated unless full requested. Use the app preview for exact counts.\n'
   + '- add_reading_book target_id reading-plan: title and optional reading_author. update_reading_book: use a shown book target_id and reading_shelf active or paused. Either can include reading_total only when the owner explicitly supplied that exact total (e.g. 총 320쪽) in this request for one book. Otherwise omit it.\n'
+  + '- finished lists the newest finished books. To take back a 완독, update_reading_book with that target_id and reading_shelf active only. remove_reading_book: target_id of any shown book, no params, only when the owner asks to remove it from 독서.\n'
   + '- log_reading: use a shown active book target_id and date YYYY-MM-DD (logical today unless specified). reading_mode through (the paper page reached, on screen ' + ways.through + '), more (pages read since the last record, ' + ways.more + '), or percent (known totals only, ' + ways.percent + ') with reading_value numeric. Only explicit 완독 permits reading_finish=true, with or without a bookmark. Do not infer a finish from the last page.\n'
   + '- E-book pages (전자책, 이북, on screen ' + ways.ebook + '): a bookmark is always an original paper page. When the owner names a page on the e-reader, use log_reading reading_mode ebook with that exact page as reading_value. The app converts it and the preview shows both. Never convert yourself. It needs totalPages and an e-book total: ebookTotalPages, or reading_ebook_total in the same action when the owner stated it in this request (e.g. 이북 총 200쪽). reading_ebook_total also works on add_reading_book and update_reading_book. Ask if either total is missing or if it is unclear whether a page is paper or e-book.\n';

@@ -3,6 +3,8 @@
 // binds the confirmation to the previewed state (name, last change, subtasks, completion): anything different since the
 // preview refuses with a fresh preview. The delete itself is also conditional on the name.
 
+import { RecordError } from "../../../packages/shared/personalRecords.ts";
+
 export const confirmProperties = {
   preview_only: { type: "boolean", description: "true: only describe what would be deleted." },
   expected: { type: "string", description: "Exact current title or name, copied from the preview." },
@@ -40,3 +42,21 @@ export async function confirmToken(parts: readonly unknown[]): Promise<string> {
 
 export const confirmHint = "Nothing was deleted. Show this to the owner. Only after an explicit yes, call again with expected set to the exact name, confirm_token from this preview and confirm_delete true.";
 export const changedNote = "Changed since the preview. Nothing was deleted. Show this fresh preview to the owner and confirm again.";
+
+/** The two steps for one record. `state` is everything the token vouches for, `name` what `expected` must repeat. */
+export async function confirmDelete(args: Args, target: { area: string; id: string; name: string; item: Args; state: unknown;
+  warning: string; remove: () => Promise<unknown> }) {
+  const { area, id, name, item, state, warning, remove } = target;
+  const step = deleteStep(args);
+  const token = await confirmToken([area, id, state]);
+  const preview = { preview: true, deleted: false, permanent: true, area, expected: name, item, confirm_token: token, warning, hint: confirmHint };
+  if (step === "preview") return preview;
+  requireExpected(args, name);
+  if (args.confirm_token !== token) return { ...preview, refused: changedNote };
+  try { await remove(); }
+  catch (error) {
+    if (error instanceof ConfirmFailure || error instanceof RecordError) throw error;
+    throw new ConfirmFailure("The reply was lost, so it is not certain whether this was deleted. Read it again: if the ID is not found, it is gone.");
+  }
+  return { deleted: name, area };
+}
