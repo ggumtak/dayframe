@@ -114,6 +114,10 @@ import {
   commandSchema,
 } from '@/features/ai/schemas';
 import { appsForPrompt } from '@/features/ai/installedApps';
+import {
+  isViewSetting, presetsOf, presetsText, type ViewSettingKey, viewSettings, windowOf, windowText,
+} from '@/features/ai/moreSettings';
+import { readAiPrefs, setAiPrefs } from '@/features/ai/prefs';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
 import {
   allDayKinds,
@@ -133,12 +137,14 @@ import { assistantSource } from '@/features/ai/assistantSource';
 import { type Workspace, workspacePrompt } from '@/features/ai/workspaceCommands';
 import { applyReadingSelection } from '@/features/reading/assistantApply';
 import { readingSaved } from '@/features/reading/copy';
-import { useSession } from '@/data/session';
+import { saveNewTaskDate, useSession } from '@/data/session';
 import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
+import { PLAIN_SETTINGS } from '../../../../../packages/shared/accountSettings';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
+import type { NewTaskDate } from '../../../../../packages/shared/types';
 import { applyPlanningSetting, canFinishPlanning, describePlanning } from '@/features/planning/assistant';
 import { planningEvidence } from '@/features/planning/coordination';
 import * as planningCopy from '@/features/planning/copy';
@@ -154,6 +160,7 @@ import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
 import { diaryWritesFit } from '@/features/diary/model';
 import { getDiaryMap, getMistakeStore, weeklyMemos, writeDiary } from '@/features/diary/store';
+import type { FocusMode } from '@/features/focus/model';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
@@ -191,13 +198,15 @@ import {
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
 import { keepSubjectLinks } from '@/features/routineRun/subjectApps';
-import { getPreference } from '@/features/settings/accountPreferences';
+import { getPreference, writePreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
+  DONE_WINDOW_LABELS,
   DENSITY_LABELS,
   FOCUS_QUIET_OPTIONS,
   FOCUS_SOUND_OPTIONS,
   labelOf,
+  LIST_SORT_LABELS,
   START_OF_WEEK_LABELS,
   STARTUP_LABELS,
   SWIPE_BUTTON_1_OPTIONS,
@@ -205,7 +214,10 @@ import {
   SWIPE_RIGHT_OPTIONS,
   TIME_FORMAT_LABELS,
   TODAY_BADGE_OPTIONS,
+  TODAY_GROUP_LABELS,
   TODAY_HABITS_OPTIONS,
+  TODAY_SORT_LABELS,
+  TODAY_VIEW_LABELS,
 } from '@/features/settings/labels';
 import { type AccentId, accentPalette, MODE_LABELS, type ThemeMode } from '@/features/settings/palettes';
 import type {
@@ -276,6 +288,7 @@ import {
   type Task,
   type TaskPatch,
   type TaskTag,
+  type User,
 } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -407,10 +420,45 @@ const SETTING_LABEL: Record<AiSettingKey, string> = {
   swipe_right_primary: '왼쪽 스와이프 첫 번째 버튼',
   swipe_right_secondary: '왼쪽 스와이프 두 번째 버튼',
   ai_auto_reset_days: 'AI 대화 자동 초기화',
+  today_view: '오늘 화면 보기 방식',
+  today_sort: '오늘 화면 정렬',
+  today_group: '오늘 화면 그룹 기준',
+  today_done: '오늘 화면 완료한 일',
+  list_sort: '목록 탭 정렬',
+  list_done_window: '목록 탭 완료한 일 기간',
+  upcoming_view: '예정 탭 보기',
+  matrix_scope: '매트릭스 표시 범위',
+  new_task_date: '새 할 일 기본 마감일',
+  quick_add_presets: '빠른 입력 버튼',
+  single_key_shortcuts: '단일 키 단축키',
+  focus_mode: '집중 기본 모드',
+  plan_day_window: 'AI 하루 계획 활동 시간',
+};
+
+const VIEW_VALUE_LABELS: Record<ViewSettingKey, Record<string, string>> = {
+  today_view: TODAY_VIEW_LABELS,
+  today_sort: TODAY_SORT_LABELS,
+  today_group: TODAY_GROUP_LABELS,
+  today_done: { open: '펼침', closed: '접힘' },
+  list_sort: LIST_SORT_LABELS,
+  list_done_window: DONE_WINDOW_LABELS,
+  upcoming_view: { week: '주간', month: '월간', year: '연간' },
+  matrix_scope: { near: '이번 주', all: '전체' },
 };
 
 function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFormat): string {
+  if (isViewSetting(key)) return VIEW_VALUE_LABELS[key][value] ?? value;
   switch (key) {
+    case 'new_task_date':
+      return value === 'today' ? '오늘' : '없음';
+    case 'quick_add_presets':
+      return presetsOf(value).join(', ') || '없음';
+    case 'focus_mode':
+      return value === 'pomodoro' ? '뽀모도로' : value === 'timer' ? '타이머' : '스톱워치';
+    case 'plan_day_window': {
+      const window = windowOf(value);
+      return window ? `${timeInputText(window.dayStart, timeFormat)} ~ ${window.dayEnd === 24 * 60 ? '자정' : timeInputText(window.dayEnd, timeFormat)}` : value;
+    }
     case 'theme_mode':
       return MODE_LABELS[value as ThemeMode] ?? value;
     case 'accent':
@@ -445,6 +493,7 @@ function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFo
     case 'focus_overlay':
     case 'reminders_enabled':
     case 'haptics_enabled':
+    case 'single_key_shortcuts':
       return value === 'true' ? '켜기' : '끄기';
     case 'quick_add_default_project':
       return value === 'clear' ? '미분류' : `#${value}`;
@@ -3308,7 +3357,49 @@ export default function AskAssistant() {
           };
 
           let settingApplied = true;
-          switch (key) {
+          if (isViewSetting(key)) {
+            const [preference] = PLAIN_SETTINGS[key];
+            const prevVal = viewSettings(getPreference)[key];
+            void writePreference(preference, val).catch(() => {});
+            undoSteps.push(() => { void writePreference(preference, prevVal).catch(() => {}); });
+          } else switch (key) {
+            case 'new_task_date': {
+              const prevVal = queryClient.getQueryData<User>(keys.me)?.new_task_date === 'none' ? 'none' : 'today';
+              try {
+                await saveNewTaskDate(val as NewTaskDate);
+                undoSteps.push(() => saveNewTaskDate(prevVal));
+              } catch {
+                settingApplied = false;
+                unwritten.push(action);
+                staleCount += 1;
+              }
+              break;
+            }
+            case 'quick_add_presets':
+              applyPersonalField('quickAddPresets', presetsOf(val));
+              break;
+            case 'single_key_shortcuts':
+              applyPersonalField('singleKeyShortcuts', val === 'true');
+              break;
+            case 'focus_mode': {
+              const prevVal = currentFocusPrefs.mode;
+              const nextVal = val as FocusMode;
+              setFocusPrefs({ mode: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, mode: nextVal };
+              undoSteps.push(() => setFocusPrefs({ mode: prevVal }));
+              break;
+            }
+            case 'plan_day_window': {
+              const nextWindow = windowOf(val);
+              const { dayStart, dayEnd } = await readAiPrefs();
+              if (nextWindow) {
+                setAiPrefs(nextWindow);
+                undoSteps.push(() => setAiPrefs({ dayStart, dayEnd }));
+              } else {
+                settingApplied = false;
+              }
+              break;
+            }
             case 'planning_enabled':
             case 'planning_open_on_boot':
             case 'planning_quiet_until_done':
@@ -4033,6 +4124,12 @@ export default function AskAssistant() {
       swipe_right_primary: livePrefs.swipeRightPrimary,
       swipe_right_secondary: livePrefs.swipeRightSecondary,
       ai_auto_reset_days: liveChat.autoResetDays,
+      ...viewSettings(getPreference),
+      new_task_date: queryClient.getQueryData<User>(keys.me)?.new_task_date ?? 'today',
+      quick_add_presets: presetsText(livePrefs.quickAddPresets),
+      single_key_shortcuts: livePrefs.singleKeyShortcuts,
+      focus_mode: liveFocusPrefs.mode,
+      plan_day_window: windowText(await readAiPrefs()),
     };
 
     const visibleInsights = assistantInsights(liveInsights, active);
