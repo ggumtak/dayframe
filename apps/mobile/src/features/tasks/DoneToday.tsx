@@ -7,6 +7,7 @@ import { Icon, SectionCard, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { type DoneToday as Done, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { writePreference } from '@/features/settings/accountPreferences';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatTime, sameInstant, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -23,6 +24,9 @@ import { useTaskFlow } from './useTaskFlow';
 
 type Fold = 'open' | 'closed';
 const isFold = (value: string): value is Fold => value === 'open' || value === 'closed';
+const FOLD_KEY = 'dayframe-today-done';
+/** Unfolds the section, wherever it is (하루 한눈에 leads to it). */
+export const openDoneToday = () => { void writePreference(FOLD_KEY, 'open').catch(() => {}); };
 const DONE_ENTERING = FadeIn.duration(160);
 const DONE_EXITING = FadeOut.duration(100);
 
@@ -58,7 +62,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
   const { byId: openById } = useTaskIndex();
   const completed = useCompletedEntryActions();
   const { timeFormat } = usePersonalPrefs();
-  const [fold, setFold] = usePersistentState<Fold>('dayframe-today-done', 'closed', isFold);
+  const [fold, setFold] = usePersistentState<Fold>(FOLD_KEY, 'closed', isFold);
   const [expandedParents, setExpandedParents] = useState<Set<string>>(() => new Set());
   const [selectedKeys, setSelectedKeys] = useState<Set<string> | null>(null);
   const [inspecting, setInspecting] = useState<CompletedEntry | null>(null);

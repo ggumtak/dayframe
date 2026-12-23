@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { type Href, router } from 'expo-router';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, TextInput, type TextStyle, View } from 'react-native';
 
@@ -6,7 +6,7 @@ import { Card, Divider, Header, Icon, IconButton, safeBack, Screen, Txt } from '
 import { useProfile, useSession } from '@/data/session';
 import { AssistantButton } from '@/features/ai/assistantSource';
 import { useScreenContext } from '@/features/keyboard';
-import { availableScreens, searchSettings, SETTINGS_DOMAINS, settingsScreen } from '@/features/settings/settingsIndex';
+import { availableScreens, searchSettings, SETTINGS_DOMAINS, type SettingsHit, settingsScreen } from '@/features/settings/settingsIndex';
 import { LinkRow } from '@/features/settings/SettingsKit';
 import { hiddenTabs, TAB_ICONS, TAB_LABELS } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
@@ -17,6 +17,9 @@ import { deviceTimeZone } from '@/lib/dates';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 const ANDROID = Platform.OS === 'android';
+
+/** The page of a hit, opened at the very row that was looked for. */
+const hitHref = (hit: SettingsHit) => ({ pathname: hit.route, params: hit.at ? { spot: hit.at } : {} }) as Href;
 
 /**
  * 설정: a search over every setting, the account, and six cards of settings screens. Each row says what its screen is
@@ -43,7 +46,7 @@ export default function Settings() {
           <TextInput
             value={query} onChangeText={setQuery} placeholder="설정 검색" placeholderTextColor={colors.textFaint}
             accessibilityLabel="설정 검색" returnKeyType="search" autoCorrect={false}
-            onSubmitEditing={() => { if (hits[0]) router.push(hits[0].route as never); }}
+            onSubmitEditing={() => { if (hits[0]) router.push(hitHref(hits[0])); }}
             style={[type.body as TextStyle, styles.searchInput, { color: colors.text }, Platform.select({ web: { outlineStyle: 'none' } as object, default: {} })]} />
           {query ? (
             <IconButton name="x" label="검색어 지우기" size={16} color={colors.textMuted} onPress={() => setQuery('')} style={styles.clear} />
@@ -58,7 +61,7 @@ export default function Settings() {
               {hits.map((hit, index) => (
                 <View key={hit.key}>
                   {index > 0 ? <Divider inset={48} /> : null}
-                  <LinkRow icon={hit.icon} label={hit.label} detail={hit.where} href={hit.route as never} />
+                  <LinkRow icon={hit.icon} label={hit.label} detail={hit.where} href={hitHref(hit)} />
                 </View>
               ))}
             </Card>

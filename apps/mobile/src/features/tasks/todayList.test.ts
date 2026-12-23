@@ -11,7 +11,7 @@ import { nextTasks, taskWindow, todayChain } from './nextTask.ts';
 import {
   buildShareText, createRowContextReuser, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
   groupByTimeOfDay, INBOX_GROUP, overdueMoveCount, partitionDailyFocus, planAutoTimeSlots, splitToday, taskTimeBucket,
-  timeSlotCounts, timeSlotQuickAddPrefill, todayBadge, tomorrowChoices,
+  shownTasks, timeSlotCounts, timeSlotQuickAddPrefill, todayBadge, tomorrowChoices,
 } from './todayList.ts';
 
 test('defer offers exactly the displayed task IDs or the whole day including past and repeating tasks', () => {
@@ -21,7 +21,23 @@ test('defer offers exactly the displayed task IDs or the whole day including pas
     { label: '저녁 1개만 내일로', tasks: visible }, { label: '하루 전체 3개 내일로', tasks: all },
   ]);
   assert.equal(tomorrowChoices(all, [], '오후')[0].tasks.length, 0);
-  assert.deepEqual(tomorrowChoices(all, []), [{ label: '남은 일 내일로', tasks: all }]);
+  assert.deepEqual(tomorrowChoices(all, []), [{ label: '남은 일 3개 내일로', tasks: all }]);
+});
+
+test('selecting everything leaves folded 지난 일 rows alone, and takes them once they are open', () => {
+  const past = [makeTask('past')];
+  const flat = [makeTask('a'), makeTask('b')];
+  const base = { past, groups: null, foldedGroups: new Set<string>(), selecting: true, mit: [], evening: [], flat };
+  assert.deepEqual(shownTasks({ ...base, pastOpen: false }).map(t => t.id), ['a', 'b']);
+  assert.deepEqual(shownTasks({ ...base, pastOpen: true }).map(t => t.id), ['past', 'a', 'b']);
+});
+
+test('a folded group is off the screen until selecting unfolds it', () => {
+  const group = { key: 'work', projectId: null, overdue: [], due: [makeTask('a')] };
+  const base = { past: [makeTask('past')], pastOpen: false, groups: [group], foldedGroups: new Set(['work']),
+    mit: [makeTask('mit')], evening: [makeTask('eve')], flat: [] };
+  assert.deepEqual(shownTasks({ ...base, selecting: false }).map(t => t.id), ['mit', 'eve']);
+  assert.deepEqual(shownTasks({ ...base, selecting: true }).map(t => t.id), ['mit', 'a', 'eve']);
 });
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST

@@ -47,7 +47,7 @@ export default function Appearance() {
   return (
     <SettingsPage title="테마 및 화면">
       <SettingsGroup title="화면 모드">
-        <Segmented<ThemeMode>
+        <Segmented<ThemeMode> wrap
           value={mode} onChange={setMode}
           options={[
             { value: 'system', label: MODE_LABELS.system, icon: 'smartphone' },
@@ -84,7 +84,7 @@ export default function Appearance() {
       </SettingsGroup>
 
       <SettingsGroup title="목록 밀도">
-        <Segmented<Density>
+        <Segmented<Density> wrap
           value={prefs.density}
           onChange={(density) => setPersonalPrefs({ density })}
           options={[
@@ -95,7 +95,7 @@ export default function Appearance() {
       </SettingsGroup>
 
       <SettingsGroup title="완료 효과">
-        <Segmented<CompletionEffect> value={prefs.completionEffect}
+        <Segmented<CompletionEffect> wrap value={prefs.completionEffect}
           onChange={completionEffect => setPersonalPrefs({ completionEffect })}
           options={COMPLETION_EFFECTS.map(value => ({ value, label: COMPLETION_LABELS[value] }))} />
       </SettingsGroup>

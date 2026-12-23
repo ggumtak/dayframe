@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
@@ -12,6 +12,7 @@ import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
 import { PRIORITY_LABEL } from '@/features/ai/labels';
 import { ORGANIZE_SYSTEM, organizeUser } from '@/features/ai/prompts';
+import { savedScope } from '@/features/ai/savedPlace';
 import { type OrganizedTask, organizeSchema } from '@/features/ai/schemas';
 import { nowContext, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
@@ -283,8 +284,10 @@ export default function Organize() {
     const byName = new Map((projects ?? []).map((project) => [project.name, project.id]));
     const placed = new Map<string, number>();
     const createdIds: string[] = [];
+    const lists: (string | null)[] = [];
     for (const draft of chosen) {
       const projectId = draft.list ? byName.get(draft.list) ?? null : null;
+      lists.push(projectId);
       const slot = projectId ?? '';
       const base = placed.get(slot)
         ?? nextPosition(openTasks.filter((task) => !task.parent_task_id && (task.project_id ?? '') === slot));
@@ -315,7 +318,9 @@ export default function Organize() {
     cachedOrganizeDrafts = null;
     setDraftEdits(null);
     request.reset();
-    safeBack();
+    // From quick add, back to where that was opened; otherwise to the list that shows what was made.
+    if (carriedText) safeBack();
+    else router.dismissTo({ pathname: '/inbox', params: { scope: savedScope(lists), at: String(Date.now()) } });
   };
 
   const preview = state.status === 'done' && drafts;

@@ -10,6 +10,7 @@ import { useAiPrefs } from '@/features/ai/prefs';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { guard } from '@/features/focusGuard/settings';
+import { usePlanning } from '@/features/planning/usePlanning';
 import { leadLabel } from '@/features/reminders/lead';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { useReminderSettings } from '@/features/reminders/settings';
@@ -56,6 +57,7 @@ export function useSettingsSummaries(): Partial<Record<SettingsScreenId, string>
   const otaReady = useOtaPending() || update.ota === 'ready';
   const guardOn = useGuardEnabled();
   const { account } = useSession();
+  const { settings: planning } = usePlanning();
 
   const habitAlerts = habits
     ? habits.filter((habit) => !habit.archived_at && Boolean(overrides.habits[habit.id])).length
@@ -76,6 +78,8 @@ export function useSettingsSummaries(): Partial<Record<SettingsScreenId, string>
         + (habitAlerts > 0 ? ` · 습관 ${habitAlerts}개` : ''),
     aiKey: !aiKey.ready ? undefined : aiKey.hasKey ? `키 저장됨 · ${modelName ?? ''}` : 'API 키 필요',
     mcp: connections ? (connections.length ? `연결 ${connections.length}개` : '연결 없음') : undefined,
+    planning: !planning ? undefined : !planning.enabled ? '하루 계획 꺼짐'
+      : `하루 계획 켜짐 · 자동 열기 ${planning.openOnBoot ? '켜짐' : '꺼짐'}`,
     data: `마지막 동기화 ${about.lastSync}`,
     keyboard: prefs.singleKeyShortcuts ? '단일 키 단축키 켜짐' : '단일 키 단축키 꺼짐',
     appUpdate: otaReady ? '업데이트 준비됨' : update.available && update.release ? `새 버전 ${update.release.version}` : `현재 ${about.version}`,

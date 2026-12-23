@@ -23,7 +23,8 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   previews: number;
   onOverview?: () => void;
   onChooseView?: () => void;
-  overdue?: { count: number; expand: () => void };
+  /** 지난 일 beside the count. In the list it unfolds the rows; the timeline and matrix have none, so there it opens their planning. */
+  overdue?: { count: number; onPress: () => void; opensSheet?: boolean };
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -59,13 +60,13 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
           </Pressable>
         )}
         {overdue ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${overdue.count}개 펼치기`}
-            aria-expanded={false} onPress={() => { haptic.tap(); overdue.expand(); }}
+          <Pressable accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${overdue.count}개 ${overdue.opensSheet ? '정리' : '펼치기'}`}
+            aria-expanded={overdue.opensSheet ? undefined : false} onPress={() => { haptic.tap(); overdue.onPress(); }}
             style={({ pressed }) => [styles.viewPicker, styles.past, pressed && styles.pressed]}>
             <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit tone="danger" tabular style={styles.compactText}>
               지난 일 {overdue.count}
             </Txt>
-            <Icon name="chevron-down" size={14} color={colors.textMuted} />
+            <Icon name={overdue.opensSheet ? 'chevron-right' : 'chevron-down'} size={14} color={colors.textMuted} />
           </Pressable>
         ) : null}
         <Pressable accessibilityRole="button" accessibilityLabel="할 일 보기 변경"

@@ -109,8 +109,13 @@ export function guideMatches(guide: readonly GuideEntry[], query: string): Guide
   if (!q) return [...guide];
   const rank = (entry: GuideEntry) => compact(entry.title) === q ? 0 : compact(entry.title).includes(q) ? 1
     : compact(entry.search ?? '').includes(q) ? 2 : 3;
-  return guide.filter(entry => compact([entry.title, entry.location, entry.description, entry.search].join(' ')).includes(q))
-    .sort((a, b) => rank(a) - rank(b));
+  const text = (entry: GuideEntry) => compact([entry.title, entry.location, entry.description, entry.search].join(' '));
+  const whole = guide.filter(entry => text(entry).includes(q));
+  if (whole.length) return whole.sort((a, b) => rank(a) - rank(b));
+  // Not there as one phrase: every word on its own, screens with one in their name first.
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const named = (entry: GuideEntry) => words.some(word => compact(entry.title).includes(word)) ? 0 : 1;
+  return guide.filter(entry => words.every(word => text(entry).includes(word))).sort((a, b) => named(a) - named(b));
 }
 
 export function guidePrompt(guide: readonly GuideEntry[]): string {

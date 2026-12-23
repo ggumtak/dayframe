@@ -9,7 +9,7 @@ import { chipReportLine, type ChipStatus } from '../focus/chipStatus';
 export interface AppInfo {
   /** "1.9.0 · 10900" */
   version: string;
-  /** "a1b2c3d4 · 11월 24일" for an over-the-air update, "기본 번들" for the code inside the APK. */
+  /** "a1b2c3d4 · 11월 24일" for an over-the-air update, "처음 설치 상태" for the code inside the APK. */
   update: string;
 }
 
@@ -18,7 +18,7 @@ const dateLabel = (date: Date) => `${date.getMonth() + 1}월 ${date.getDate()}�
 export function appInfo(): AppInfo {
   const name = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '?';
   const code = Application.nativeBuildVersion;
-  let update = '기본 번들';
+  let update = '처음 설치 상태';
   try {
     if (Updates.isEnabled && !Updates.isEmbeddedLaunch && Updates.updateId) {
       const created = Updates.createdAt;
