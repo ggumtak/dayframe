@@ -17,6 +17,7 @@ import {
 } from '@/data/tasks';
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
+import { RecordsLink } from '@/features/records/RecordsLink';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { listColor } from '@/features/tasks/listColors';
@@ -695,6 +696,8 @@ export default function Search() {
           </View>
         </View>
       ) : null}
+
+      {openSelection.selecting || doneSelecting ? null : <RecordsLink query={query} onOpen={() => recordRecent(query)} />}
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView

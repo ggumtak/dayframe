@@ -102,6 +102,8 @@ export interface MistakeNoteViewProps {
   onChangeWeekSaturday: (iso: string) => void;
   scrollRef: React.RefObject<ScrollViewInstance | null>;
   flushAllRef: React.RefObject<(() => void) | null>;
+  /** What a search result opened: an entry of this week, its 'memo' or its 'promise'. */
+  entryId?: string;
 }
 
 /**
@@ -450,6 +452,7 @@ export function MistakeNoteView({
   onChangeWeekSaturday,
   scrollRef,
   flushAllRef,
+  entryId,
 }: MistakeNoteViewProps) {
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
@@ -519,7 +522,16 @@ export function MistakeNoteView({
   });
   const [editingWeek, setEditingWeek] = useState<string | null>(null);
   const memoEditing = editingWeek === selectedSaturdayIso;
-  const jumpToMemo = useRef<string | null>(null);
+  const jumpToMemo = useRef<string | null>(entryId === 'memo' ? selectedSaturdayIso : null);
+  // Scrolls there once. The list and its entry are measured apart, in either order.
+  const linked = useRef({ id: entryId, list: -1, entry: -1 });
+  const reachLinked = (place: 'list' | 'entry', y: number) => {
+    const link = linked.current;
+    link[place] = y;
+    if (!link.id || link.list < 0 || link.entry < 0) return;
+    link.id = undefined;
+    scrollRef.current?.scrollTo({ y: link.list + link.entry, animated: false });
+  };
   const [expandedRawIds, setExpandedRawIds] = useState<Set<string>>(() => new Set());
   const [expandedFixIds, setExpandedFixIds] = useState<Set<string>>(() => new Set());
   const [autoFocusFixId, setAutoFocusFixId] = useState<string | null>(null);
@@ -974,7 +986,7 @@ export function MistakeNoteView({
             </Txt>
           </View>
         ) : (
-          <View style={{ gap: 2 }}>
+          <View style={{ gap: 2 }} onLayout={({ nativeEvent }) => reachLinked('list', nativeEvent.layout.y)}>
             {weekEntries.map((entry, idx) => {
               const num = idx + 1;
               const dayObj = parsePlainDate(entry.date);
@@ -986,7 +998,7 @@ export function MistakeNoteView({
               const showFixField = reviewFocusMode || hasFixPlan || expandedFixIds.has(entry.id);
 
               return (
-                <View key={entry.id}>
+                <View key={entry.id} onLayout={entry.id === entryId ? ({ nativeEvent }) => reachLinked('entry', nativeEvent.layout.y) : undefined}>
                   {idx > 0 ? <Divider /> : null}
                   <View style={styles.entryRow}>
                     <View style={styles.entryHeaderRow}>
@@ -1229,7 +1241,10 @@ export function MistakeNoteView({
 
         {/* Weekly Carnegie Commitment */}
         {weekEntries.length > 0 || (reviewMeta?.weeklyCommitment.trim().length ?? 0) > 0 ? (
-          <View style={styles.commitmentSection}>
+          <View style={styles.commitmentSection} onLayout={entryId === 'promise' ? ({ nativeEvent }) => {
+            linked.current.list = 0;
+            reachLinked('entry', nativeEvent.layout.y);
+          } : undefined}>
             <Divider />
             <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.commitmentHeader}>
               다음 주 한 가지 다짐

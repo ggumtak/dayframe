@@ -147,11 +147,17 @@ function Dashboard({ view, show }: { view: ReadingView; show: Open }) {
   </ScrollView>;
 }
 
-export function ReadingScreen({ owner }: { owner: string }) {
+/** `bookId`: opened by a search result, with that book's sheet up. */
+export function ReadingScreen({ owner, bookId }: { owner: string; bookId?: string }) {
   const { colors } = useTheme();
   const day = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
   const state = useReading(owner, day);
   const [sheet, setSheet] = useState<{ view: ReadingView; initial: Panel }>();
+  const [linked, setLinked] = useState(bookId);
+  if (linked && state.view) {
+    setLinked(undefined);
+    if (state.view.books.has(linked)) setSheet({ initial: { kind: 'manage', bookId: linked }, view: state.view });
+  }
   const show = (initial: Panel) => { if (state.view) setSheet({ initial, view: state.view }); };
   return <Screen>
     <Header title={c.title} left={<IconButton name="arrow-left" label={c.back} onPress={safeBack} />}

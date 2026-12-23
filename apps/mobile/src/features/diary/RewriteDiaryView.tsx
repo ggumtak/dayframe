@@ -33,12 +33,14 @@ export type RewriteDiaryActions = {
 type Panel = 'menu' | 'calendar' | 'search' | 'archive' | 'versions' | 'entryMenu' | 'delete';
 
 /** Mounted for one date only. A reveal is local to this visit, never a property of the stored day. */
-export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRef }: {
+export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRef, entryId }: {
   today: PlainDate;
   date: string;
   onSelectDate: (iso: string) => void;
   actionsRef: RefObject<RewriteDiaryActions | null>;
   jumpRef: RefObject<{ date: string; id: string } | null>;
+  /** The entry a search result opened. */
+  entryId?: string;
 }) {
   const { colors } = useTheme();
   const map = rewrites.useValue();
@@ -55,6 +57,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const scroll = useRef<ScrollViewInstance>(null);
   const editor = useRef<RewriteEditorActions>(null);
   const positions = useRef(new Map<string, number>());
+  const linked = useRef(entryId);
   const [sheet, setSheet] = useState<{ name: Panel; target?: RewriteDay; id?: string } | null>(null);
   // A destructive choice belongs to the exact entry the owner opened.
   // A replacement received from sync must not appear in that same open sheet.
@@ -242,7 +245,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
               return (
                 <View key={id} onLayout={({ nativeEvent: { layout } }) => {
                   positions.current.set(id, layout.y);
-                  if (jumpRef.current?.date === date && jumpRef.current.id === id) {
+                  if (linked.current === id || (jumpRef.current?.date === date && jumpRef.current.id === id)) {
+                    linked.current = undefined;
                     jumpRef.current = null;
                     scroll.current?.scrollTo({ y: layout.y, animated: false });
                   }

@@ -107,10 +107,13 @@ export function InsightView({
   scrollRef,
   selecting = false,
   onExitSelecting,
+  openId,
 }: {
   scrollRef: RefObject<ScrollViewInstance | null>;
   selecting?: boolean;
   onExitSelecting?: () => void;
+  /** Open from the start: the entry a search result led to. */
+  openId?: string;
 }) {
   const { colors } = useTheme();
   const { setFabHidden } = useQuickAdd();
@@ -135,7 +138,7 @@ export function InsightView({
   });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<InsightKind | null>(null);
-  const [open, setOpen] = useState<Insight | null>(null);
+  const [open, setOpen] = useState<Insight | null>(() => all.find(item => item.id === openId) ?? null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [kindSheetOpen, setKindSheetOpen] = useState(false);
 

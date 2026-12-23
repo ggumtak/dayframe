@@ -20,6 +20,7 @@ import { useGrowth } from '@/features/growth/useGrowth';
 import { CalendarPicker, WeekCard, type WeekDraft, WeekEditor, WeekHistory } from '@/features/growth/Week';
 import { useAddShortcut, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { PlansSection } from '@/features/reading/PlansSection';
+import { BackToRecords } from '@/features/records/BackToRecords';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -50,7 +51,7 @@ function Growth({ owner }: { owner: string }) {
   useAssistantSource(focused, { screen: 'growth' });
   const { log, retry, failed } = useGrowth(owner);
   const { wishes, error } = useWishes(owner);
-  const params = useLocalSearchParams<{ practice?: string; wish?: string; entry?: string; at?: string }>();
+  const params = useLocalSearchParams<{ practice?: string; wish?: string; entry?: string; at?: string; from?: string }>();
   const ready = !params.wish || !!wishes || error;
   const { colors } = useTheme();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -61,7 +62,7 @@ function Growth({ owner }: { owner: string }) {
   useAddShortcut(canCreate ? create : undefined);
   return (
     <Screen maxWidth={1024}>
-      <Header title={TAB_LABELS.growth} right={<View style={styles.row}>
+      <Header title={TAB_LABELS.growth} left={params.from === 'search' ? <BackToRecords /> : undefined} right={<View style={styles.row}>
         {canCreate ? <IconButton label="새 연습" name="plus" color={colors.textMuted}
           onPress={create} /> : null}
         <AssistantButton />

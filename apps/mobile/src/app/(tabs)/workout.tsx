@@ -1,15 +1,16 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BackHandler, Pressable, FlatList, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
 import { restoreRotation, workoutBackupKey, routinesKey, readWorkout } from '../../../../../packages/shared/workout';
-import { Button, Card, Header, Icon, Loading, Screen, Segmented, Txt } from '@/components/ui';
+import { Button, Card, Header, Icon, Loading, safeBack, Screen, Segmented, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { useAddShortcut, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { accessWorkouts, onRecordChange, retryWorkouts, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
+import { BackToRecords } from '@/features/records/BackToRecords';
 import { Action, Link, Option, SortPanel, styles } from '@/features/workout/Controls';
 import type { PlanItem, SessionLog } from '../../../../../packages/shared/workoutProgram';
 import { copy as programCopy } from '@/features/workout/program/copy';
@@ -117,6 +118,18 @@ function Workout({ owner }: { owner: string }) {
   const programs = usePrograms(owner, focused, book, logs);
   const { view, pending } = programs;
   const active = regular ?? (view.current?.program ? view.current.draft : undefined);
+  // A search result opens its session once, and closing that goes straight back to the results.
+  const { session, from } = useLocalSearchParams<{ session?: string; from?: string }>();
+  const linked = useRef(session);
+  const sessionReady = !!book && !pending && !active;
+  useEffect(() => {
+    const id = linked.current;
+    if (!id || !sessionReady) return;
+    linked.current = undefined;
+    const log = view.logs.find(row => row.id === id);
+    const entry = log ? historyEntry(log) : logs.find(row => row.id === id);
+    if (entry) editEntry(entry, log);
+  }, [sessionReady, view.logs, logs, editEntry]);
   const current = view.active;
   const hero = !past && !programs.legacy && current;
   const showRoutines = !past && (!hero || all);
@@ -159,6 +172,7 @@ function Workout({ owner }: { owner: string }) {
         open(undefined);
         selectLog(undefined);
         if (active) { showPast(false); showAll(false); }
+        else if (from === 'search') safeBack();
       }} />
     {programs.sheets()}
   </Screen>;
@@ -169,7 +183,7 @@ function Workout({ owner }: { owner: string }) {
   const next = nextRoutine(plans, logs);
   const exercises = next?.blocks.flat() ?? [];
   return <Screen>
-    <Header title="운동" right={<View style={styles.row}>
+    <Header title="운동" left={from === 'search' ? <BackToRecords /> : undefined} right={<View style={styles.row}>
       <AssistantButton />
       <Action icon="settings" label="설정" run={() => router.push('/settings')} />
     </View>} />
