@@ -180,7 +180,8 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
 /**
  * Snapshot in-place progress before the next attachment can fail, even without a query notification. Best effort: with
  * a full disk the writes still have to reach the server. A failed save shows its own message and is tried again, and a
- * restart from an older snapshot repeats a write under the same ID.
+ * restart from an older snapshot repeats a write under the same ID. If no save worked until then, that repeat can undo
+ * what was changed or deleted since.
  */
 export async function checkpointWrites() {
   persister.persistClient({ timestamp: Date.now(), buster: persistOptions.buster ?? '',

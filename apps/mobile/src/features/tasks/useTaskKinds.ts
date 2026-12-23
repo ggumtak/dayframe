@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
+import { isTaskHidden } from '@/data/tasks';
 import { runCopy } from '../taskRun/copy';
 import { showToast } from '@/lib/toast';
 import { api } from '@/lib/api';
@@ -49,8 +50,9 @@ export function refreshKinds() {
   } });
 }
 
-/** The open tasks to copy from (see openTree). Null when that cannot be told yet. */
-export const copySources = () => openTree(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks));
+/** The open tasks to copy from (see openTree), without those deleted behind an undo. Null when that cannot be told yet. */
+export const copySources = () => openTree(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks))
+  ?.filter(task => !isTaskHidden(task.id)) ?? null;
 
 /** Snapshot the exact copy sources before any changes, including descendants. */
 export function kindReader(roots: readonly Pick<Task, 'id'>[], children?: 'open' | ((id: string) => readonly Task[])) {

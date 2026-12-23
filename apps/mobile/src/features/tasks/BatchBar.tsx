@@ -1170,11 +1170,12 @@ export function BatchBar({
   };
 
   const batchDuplicate = () => {
-    const kindOf = kindReader(groupTargets.roots, id => [
+    // The copy below stops at finished subtasks, so an open one under them is a task of its own here.
+    const targets = batchGroupTargets(selected, allOpenTasks).roots;
+    const kindOf = kindReader(targets, id => [
       ...(children.get(id) ?? []), ...(completedChildren.get(id) ?? []),
     ]);
     if (!kindOf) return;
-    const targets = groupTargets.roots;
     if (!targets.length) return;
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];

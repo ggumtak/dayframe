@@ -32,7 +32,7 @@ export function promotedSubtaskInput(
 /**
  * The open tasks as a copied tree has to show them: one under a finished subtask stands under its nearest open ancestor.
  * The originals are deleted with everything below them, so a copy made without it would lose that task.
- * Null while the finished tasks are not loaded and one of them may be such a parent.
+ * Null when a parent is in neither list: the finished ones are not loaded, or older than the open ones.
  */
 export function openTree(open: readonly Task[], completed: readonly Task[] | undefined): Task[] | null {
   const openIds = new Set(open.map((task) => task.id));
@@ -41,9 +41,9 @@ export function openTree(open: readonly Task[], completed: readonly Task[] | und
   for (const task of open) {
     let parent = task.parent_task_id;
     if (parent && !openIds.has(parent)) {
-      if (!completed) return null;
       const seen = new Set<string>();
       while (parent && !openIds.has(parent) && !seen.has(parent)) {
+        if (!parents.has(parent)) return null;
         seen.add(parent);
         parent = parents.get(parent) ?? null;
       }

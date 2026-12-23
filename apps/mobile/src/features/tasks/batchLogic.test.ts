@@ -147,6 +147,8 @@ test('an open subtask under a finished one is copied with its nearest open ances
   assert.equal(tree.find(task => task.id === 'low')!.parent_task_id, 'sub');
   assert.equal(tree.find(task => task.id === 'stray')!.parent_task_id, 'closed');
   assert.equal(low.parent_task_id, 'done2');
+  // Finished on another device: the open list is newer than the finished one.
+  assert.equal(openTree(open, done.slice(0, 1)), null);
   // Not known yet whether the finished parent belongs to a copied task: nothing is copied or deleted.
   assert.equal(openTree(open, undefined), null);
   assert.deepEqual(openTree([top, sub], undefined), [top, sub]);
