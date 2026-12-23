@@ -2034,7 +2034,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ) : null}
 
         </ScrollView>
-        {!retryOnly && <View style={{ paddingHorizontal: space.md }}>
+        {!retryOnly && <View>
           <TaskKindToggle value={kindOverride ?? (isMultiLine && !checklistMode ? undefined : inferTaskKind({
             timed: isTimedDraft, durationMinutes: draft?.duration_minutes ?? null,
             listDefault: !!activeProject && projectMeta[activeProject.id]?.checkOnlyDefault === true,
