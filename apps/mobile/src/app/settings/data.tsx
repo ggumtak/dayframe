@@ -6,15 +6,14 @@ import { useBackup } from '@/features/backup/useBackup';
 import { formatTrace, requestLog } from '@/features/diagnostics/requestLog';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
-import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
-import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
+import { LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
+import { SyncGroup } from '@/features/sync/SyncGroup';
 import { space } from '@/theme';
 
 /** 데이터 · 백업 · 동기화: the backup file, how sync stands, the finished-task record, and the error log. */
 export default function DataSettings() {
   const backup = useBackup();
   const about = useAbout();
-  const records = useRecordSyncStatus();
   const latest = useSyncExternalStore(requestLog.subscribe, requestLog.latest, requestLog.latest);
   useScreenContext('settings');
 
@@ -38,11 +37,7 @@ export default function DataSettings() {
         </SettingsGroup>
       ) : null}
 
-      <SettingsGroup title="동기화" list note="새 기기에서는 인터넷에 연결해 같은 계정으로 먼저 로그인해 주세요.">
-        <InfoRow icon="refresh-cw" label="마지막 동기화" value={about.lastSync} />
-        <Divider inset={48} />
-        <InfoRow icon="book-open" label="일기 · 버킷리스트" value={records} />
-      </SettingsGroup>
+      <SyncGroup lastSync={about.lastSync} note="새 기기에서는 인터넷에 연결해 같은 계정으로 먼저 로그인해 주세요." />
 
       <SettingsGroup title="기록" list note={latest && '최근 요청 실패 (UTC)\n' + formatTrace(latest)}>
         <LinkRow icon="check-circle" label="완료한 일" href="/completed" />
