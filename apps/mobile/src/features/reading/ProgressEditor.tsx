@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { Button, Divider, Icon, Row, Segmented, Txt } from '@/components/ui';
@@ -10,7 +10,9 @@ import { bookProgress, editReadingBook, type ReadingBookPage, type ReadingMode, 
 import { type EditorProps, Notice, s } from './parts';
 import { newStamp, useReadingSave } from './useReading';
 
-export function ProgressEditor({ owner, view, close, book, date }: EditorProps & { book: ReadingBookPage; date?: string }) {
+export function ProgressEditor({ owner, view, close, book, date, link }: EditorProps & {
+  book: ReadingBookPage; date?: string; link?: ReactNode;
+}) {
   const { colors } = useTheme();
   const { day, summary } = view;
   const [choosing, choose] = useState(false);
@@ -38,6 +40,7 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
   const canFinish = !finishedOn && !next && valid;
   const canSave = valid && page !== atDate;
   const canRemove = prior != null;
+  const footer = input === (mode === 'through' ? String(atDate) : '') ? link : null;
   const changeMode = (value: ReadingMode) => {
     setMode(value);
     setInput(value === 'through' ? String(atDate) : '');
@@ -69,6 +72,7 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
     {view.active.map(item => <Row key={item.id} label={item.edition.head.value.title}
       radioChecked={item.id === selected.id} detail={c.bookmark(bookProgress(item, day).currentPage)}
       onPress={() => reset(item, day)} />)}
+    {footer}
   </>;
 
   return <>
@@ -126,5 +130,6 @@ export function ProgressEditor({ owner, view, close, book, date }: EditorProps &
         {canRemove ? <Button kind="ghost" label={c.deleteLog} onPress={() => remove(true)} /> : null}
       </> : null}
     </>}
+    {footer}
   </>;
 }
