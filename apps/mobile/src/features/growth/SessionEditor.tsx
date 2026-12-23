@@ -104,7 +104,7 @@ export function SessionEditor({ owner, practice, today, close, initial, copies }
       await accessGrowth(owner, book => update(book, initial, after));
       close();
       showToast('남겼어요.', { actionLabel: '실행 취소', onAction: () => {
-        void accessGrowth(owner, book => update(book, after, initial)).catch(() => showToast('기록이 바뀌었어요.'));
+        void accessGrowth(owner, book => update(book, after, initial)).catch(() => showToast('기록이 바뀌었어요.', { tone: 'error' }));
       } });
     });
   }

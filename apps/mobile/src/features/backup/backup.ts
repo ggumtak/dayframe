@@ -3,7 +3,7 @@ import { exportSteps } from '../habitSteps/state';
 import { drainAccount } from '../sync/assistantSave';
 import { onlineManager } from '@tanstack/react-query';
 
-import { claimedAccountId, invalidateAppQueries } from '@/data/client';
+import { claimedAccountId, invalidateAppQueries, queryClient } from '@/data/client';
 import { exportWishes, importWishes } from '@/features/bucket/bucket';
 import { countRewrites, parseRewriteMap } from '@/features/diary/rewrite';
 import { appInfo } from '@/features/diagnostics/appInfo';
@@ -14,6 +14,7 @@ import { activeResolutionKey } from '@/features/insights/model';
 import { exportPlanningDrafts, importPlanningDrafts } from '@/features/planning/draft';
 import { exportPlanningExtras, importPlanningExtras, isPlanningDraftKey, isPlanningExtraKey } from '@/features/planning/extras';
 import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
+import { exportEbooks, importEbook, isEbookKey } from '@/features/reading/ebook';
 import { exportReading, importReading, isReadingKey } from '@/features/reading/state';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
@@ -24,8 +25,8 @@ import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/stat
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
-  accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
-  recordStorage, restoreRecord,
+  accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  recordStorage, restoreRecord, saveRecordEdits,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
@@ -33,10 +34,12 @@ import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
 
+import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback';
+
 import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
 import { clearPendingRestore, mergeSnapshots, offlineSnapshot, pendingRestore, stageOffline } from './offline';
-import { additions, assertOwner, countRows } from './offlineData';
+import { additions, applyKindMetadata, assertOwner, countRows } from './offlineData';
 import { insertMissing } from './serverRestore';
 import { pickFile, saveFile } from './streamIO';
 
@@ -68,9 +71,15 @@ async function serverData(owner: string): Promise<BackupServerData> {
 
 async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
-  const keys = (await recordDisk.getAllKeys()).filter(key => key !== activeResolutionKey && isDeviceStoreKey(key));
+  // What is still being typed, or failed to save, would be missing from the file without a word.
+  const unsaved = await saveRecordEdits(owner);
+  checkAccount(owner);
+  // These two live under their owner's key.
+  const scoped = [activeResolutionKey, feedbackDomain];
+  const keys = (await recordDisk.getAllKeys()).filter(key => !scoped.includes(key) && isDeviceStoreKey(key));
   const pairs = await recordDisk.multiGet(keys, true);
-  pairs.push([activeResolutionKey, await recordStorage.getItem(activeResolutionKey)]);
+  for (const key of scoped) pairs.push([key, await recordStorage.getItem(key)]);
+  pairs.push(...unsaved.filter(([key]) => scoped.includes(key) || isDeviceStoreKey(key)));
   const pair = await accessWorkoutPair(owner);
   const workouts = exportWorkouts(pair.workouts);
   const programs = exportPrograms(pair.programs);
@@ -81,9 +90,10 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const planningDrafts = exportPlanningDrafts(await accessPlanningDrafts(owner));
   const steps = exportSteps(await accessSteps(owner));
   const reading = exportReading(await accessReading(owner));
+  const ebooks = exportEbooks(await accessEbooks(owner));
   checkAccount(owner);
-  return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...steps };
+  return { ...Object.fromEntries([...new Map(pairs)].filter((pair): pair is [string, string] => pair[1] !== null)),
+    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading, ...ebooks, ...steps };
 }
 
 export async function exportBackup(owner: string) {
@@ -104,7 +114,9 @@ export async function exportBackup(owner: string) {
   const stepBook = await accessSteps(owner);
   const incompleteSteps = !!stepProtection(owner)?.size;
   const partial = incompleteSteps || !remote || !drained || [...stepBook.values()].some(row => row.pending);
-  const backup = buildBackup(remote ? mergeSnapshots(remote, cached) : cached, device, appInfo(), new Date(), {
+  const snapshot = remote ? mergeSnapshots(remote, cached) : cached;
+  if (remote) applyKindMetadata(queryClient, owner, snapshot);
+  const backup = buildBackup(snapshot, device, appInfo(), new Date(), {
     owner, bucket: list.wishes, deletedIds: list.deletedIds, partial,
   });
   return { ...await saveFile(backup, () => checkAccount(owner)), partial, incompleteSteps };
@@ -117,7 +129,7 @@ export async function pickBackup(owner: string) {
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);
-  const [current, list, device] = await Promise.all([offlineSnapshot(owner), exportWishes(owner), deviceData(owner)]);
+  const [current, list, device] = await Promise.all([offlineSnapshot(owner, 'restore'), exportWishes(owner), deviceData(owner)]);
   checkAccount(owner);
   const known = new Set([...list.deletedIds, ...list.wishes.map(row => row.id)]);
   const newWishes = file.bucket.filter(row => !known.has(row.id)).length;
@@ -191,8 +203,13 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     checkAccount(owner);
     await accessReading(owner, book => reading.reduce((next, [key, raw]) => importReading(next, key, raw), book));
   }
+  const ebooks = writes.filter(([key]) => isEbookKey(key) && !ebookProtection(owner)?.has(key));
+  if (ebooks.length) {
+    checkAccount(owner);
+    await accessEbooks(owner, book => ebooks.reduce((next, [key, raw]) => importEbook(next, key, raw), book));
+  }
   for (const [key, raw] of writes) {
-    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
+    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {

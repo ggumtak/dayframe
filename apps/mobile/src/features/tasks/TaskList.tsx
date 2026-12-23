@@ -1,3 +1,4 @@
+import { useTaskKinds } from './useTaskKinds';
 import { useLayout } from '@/lib/layoutContext';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
@@ -266,6 +267,7 @@ export interface TaskRowsProps {
   tasks: Task[];
   /** Multi-day calendars replace many whole sections at once. Keep row gestures, skip per-row layout work. */
   staticLayout?: boolean;
+  hideStart?: boolean;
   hideDate?: boolean;
   /** Leaves the project name off each row, for lists already grouped by project. */
   hideProject?: boolean;
@@ -290,7 +292,7 @@ export interface TaskRowsProps {
 }
 
 type TaskRowRendererProps = Pick<TaskRowsProps,
-  'model' | 'hideDate' | 'hideProject' | 'selectedIds' | 'onToggleSelect' | 'onStartSelect' | 'onSurface' | 'focusedTaskId'
+  'model' | 'hideStart' | 'hideDate' | 'hideProject' | 'selectedIds' | 'onToggleSelect' | 'onStartSelect' | 'onSurface' | 'focusedTaskId'
   | 'variant' | 'badge'> & {
   /** The rows sit in a `SortableList`, which turns a hold into its `onHold` (so the rows leave out their long press). */
   inSortable: boolean;
@@ -301,11 +303,12 @@ type TaskRowRendererProps = Pick<TaskRowsProps,
  * task row behaves the same wherever it is: tap, swipe, hold, subtasks.
  */
 export function useTaskRowRenderers({
-  model, hideDate, hideProject, selectedIds: selectedProp, onToggleSelect: toggleProp, onStartSelect: startProp,
+  model, hideStart, hideDate, hideProject, selectedIds: selectedProp, onToggleSelect: toggleProp, onStartSelect: startProp,
   onSurface, focusedTaskId, variant, badge, inSortable,
 }: TaskRowRendererProps) {
   const { colors, taskTitleFace } = useTheme();
   const { widthClass } = useLayout();
+  const { focusable } = useTaskKinds();
   const phoneToday = variant === 'today' && widthClass === 'compact';
   const selection = useContext(TaskSelectionContext);
   // Read the maps once per list so an updated chain or clock only invalidates the affected rows.
@@ -351,7 +354,7 @@ export function useTaskRowRenderers({
     const projectId = hideProject ? null : task.project_id;
     return (
       <TaskRow
-        task={task} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
+        task={task} hideStart={hideStart || !focusable.has(task.id)} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
         badge={!nested && !selecting && badge?.id === task.id ? badge.label : undefined}
@@ -423,9 +426,12 @@ export function useTaskRowRenderers({
   return { renderRow, renderSubtasks, hold, selecting };
 }
 
+/** Rows a list mounts before 더 보기: hundreds at once stall the screen. Drag lists place every row, so they show all. */
+const ROWS_SHOWN = 50;
+
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
-  model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
+  model, tasks, hideStart, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
   focusedTaskId, variant, badge, staticLayout,
 }: TaskRowsProps) {
   const { colors } = useTheme();
@@ -434,12 +440,23 @@ export const TaskRows = memo(function TaskRows({
   const selecting = (selectedIds !== undefined ? selectedIds : selection?.selectedIds ?? null) !== null;
   const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
-    model, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, badge,
+    model, hideStart, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, badge,
     inSortable: allowSort,
   });
   const restingBackground = useRowBackground();
   const rowBackground = onSurface ? colors.surface : restingBackground;
   const { reorder } = model;
+  const [limit, setLimit] = useState(ROWS_SHOWN);
+  // Selecting shows every row (전체 선택 must never act on hidden ones), and the keyboard cursor pulls its row in.
+  const cursorAt = focusedTaskId && tasks.length > limit ? tasks.findIndex((task) => task.id === focusedTaskId) : -1;
+  const shown = selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
+  const more = tasks.length > shown.length ? (
+    <Pressable
+      accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
+      style={({ pressed }) => [styles.more, { opacity: pressed ? 0.6 : 1 }]}>
+      <Text style={[type.metaStrong as TextStyle, { color: colors.accentText }]}>더 보기</Text>
+    </Pressable>
+  ) : null;
 
   const renderTask = (task: Task, isLastRow: boolean) => (
     <View key={task.id}>
@@ -460,23 +477,25 @@ export const TaskRows = memo(function TaskRows({
   if (staticLayout) {
     return (
       <View style={{ backgroundColor: rowBackground }}>
-        {tasks.map((task, index) => renderTask(task, index === tasks.length - 1))}
+        {shown.map((task, index) => renderTask(task, index === shown.length - 1))}
+        {more}
       </View>
     );
   }
   return (
     <LayoutAnimationConfig skipEntering skipExiting>
       <View>
-        {tasks.map((task, index) => (
+        {shown.map((task, index) => (
           <Animated.View
             key={task.id}
             layout={reduced ? undefined : ROW_LAYOUT}
             entering={reduced ? undefined : ROW_ENTERING}
             exiting={reduced ? undefined : ROW_EXITING}
             style={{ backgroundColor: rowBackground }}>
-            {renderTask(task, index === tasks.length - 1)}
+            {renderTask(task, index === shown.length - 1)}
           </Animated.View>
         ))}
+        {more}
       </View>
     </LayoutAnimationConfig>
   );
@@ -487,9 +506,10 @@ export const TaskRows = memo(function TaskRows({
  * left), long press for multi-select (a subtask: its menu), long press and move to reorder where sortable.
  */
 export const TaskList = memo(function TaskList({
-  tasks, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onStartSelect, focusedTaskId,
+  tasks, hideStart, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onStartSelect, focusedTaskId,
 }: {
   tasks: Task[];
+  hideStart?: boolean;
   hideDate?: boolean;
   hideProject?: boolean;
   sortable?: boolean;
@@ -502,7 +522,7 @@ export const TaskList = memo(function TaskList({
   return (
     <View>
       <TaskRows
-        model={model} tasks={tasks} hideDate={hideDate} hideProject={hideProject} sortable={sortable}
+        model={model} tasks={tasks} hideStart={hideStart} hideDate={hideDate} hideProject={hideProject} sortable={sortable}
         selectedIds={selectedIds} onToggleSelect={onToggleSelect} onStartSelect={onStartSelect} focusedTaskId={focusedTaskId} />
       <TaskListSheets sheets={sheets} onStartSelect={onStartSelect} />
     </View>
@@ -518,6 +538,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, paddingRight: space.lg,
     paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  more: { padding: space.lg, alignItems: 'center' },
   addSubRow: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, paddingRight: space.lg,
     minHeight: 38, paddingVertical: 5, borderBottomWidth: StyleSheet.hairlineWidth,

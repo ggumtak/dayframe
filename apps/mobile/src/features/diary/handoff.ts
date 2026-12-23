@@ -55,7 +55,10 @@ export function unreadableIn(dates: readonly string[], { from = '', to = '9999-1
   return dates.filter(date => date >= from && date <= to);
 }
 
-export const unreadableText = (count: number) => `${count}일은 읽지 못해서 복사하거나 저장하는 글에 들어가지 않아요.`;
+export const unreadableText = (count: number, handed = false) =>
+  handed
+    ? `${count}일 치 관찰일기는 읽지 못해서 내용에 들어가지 않았어요.`
+    : `${count}일 치 관찰일기는 읽지 못해서 복사하거나 저장할 내용에 들어가지 않아요.`;
 
 export function emptyMessage(map: DiaryMap, period: Period, start: string): string {
   if (!readingDays(map, start).length) return '아직 쓴 기록이 없어요.';

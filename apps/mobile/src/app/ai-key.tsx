@@ -114,6 +114,20 @@ function CheckLine({ result }: { result: CheckResult }) {
   );
 }
 
+/** Every way writing reaches the AI. The 실수노트 one needs no tap, so it must stay. */
+const WRITING_SENT = [
+  "에일리 대화에서 '일기·피드백'을 켜면 관찰일기, 실수노트, 개선 계획을 보내요. 스케줄 피드백은 일정이나 계획을 이야기할 때만 함께 보내요.",
+  "에일리 대화의 '자료'에서는 관찰일기나 주간 메모 중 고른 것만 보내요.",
+  "관찰일기에서 'AI 주제 받기'를 누르면 최근 글 일부와 쓰고 있는 글을 보내요.",
+  '실수노트는 키를 저장하면 따로 누르지 않아도 AI가 정리하도록 자동으로 보내요.',
+  "주간 메모에서 'AI로 정리'를 누르면 그 주 메모와 개선 계획, 그 주 실수노트에 적은 각 실수의 짧은 부분을 AI에게 보내요.",
+  'AI 하루 계획에서는 스케줄 피드백을 켜고 요청할 때만 오늘과 어제 내용을 보내요.',
+  '우정잉 일기는 AI로 보내지 않아요.',
+];
+/** Always sent with a chat, and the app list of `needsInstalledApps`: the phone's apps plus any linked to a habit. */
+const CHAT_SENT = '에일리와 대화할 때는 화면에 보이는 내용과 선택한 항목, 할 일, 습관, 저장 필터, 설정, 최근 깨달음과 다짐 등을 AI를 만든 회사 Anthropic에 항상 보내요.';
+const APPS_SENT = '대화에서 앱, 집중, 루틴, 설정 이야기를 할 때는 휴대폰에 있는 앱 이름과 에일리가 앱을 구분할 코드, 습관에 연결된 앱을 보내요. 앱 안에서 하는 일은 보내지 않아요.';
+
 /** AI 비서 설정: the owner's Anthropic key, the model, the hours AI 하루 계획 plans within, and privacy/billing facts. */
 export default function AiKeySettings() {
   const { colors } = useTheme();
@@ -258,9 +272,17 @@ export default function AiKeySettings() {
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="send" size={16} color={colors.textMuted} />
-          <Txt variant="small" style={{ flex: 1 }}>
-            대화할 때 화면 정보와 선택 항목, 할 일·습관, 저장 필터, 설정, 최근 깨달음·다짐 등을 Anthropic에 보냅니다. 대화에는 ‘일기 본문’을 켰을 때만 관찰일기와 실수노트 본문을 포함하고, ‘자료’에서 관찰일기를 고르면 관찰일기 본문만 포함합니다. 키를 저장하면 자동 요약을 위해 실수노트 본문을 Anthropic에 별도로 보냅니다.
-          </Txt>
+          <View style={{ flex: 1, gap: space.xs }}>
+            <Txt variant="small">{CHAT_SENT}</Txt>
+            <Txt variant="small">{APPS_SENT}</Txt>
+          </View>
+        </View>
+        <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border, alignItems: 'flex-start', paddingVertical: space.md }]}>
+          <Icon name="book-open" size={16} color={colors.textMuted} />
+          <View style={{ flex: 1, gap: space.xs }}>
+            <Txt variant="smallStrong">언제 AI로 글을 보내나요?</Txt>
+            {WRITING_SENT.map(text => <Txt key={text} variant="small">{text}</Txt>)}
+          </View>
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="credit-card" size={16} color={colors.textMuted} />

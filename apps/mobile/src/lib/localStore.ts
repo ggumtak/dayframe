@@ -26,6 +26,7 @@ export interface LocalStoreOptions<T> {
 
 export interface LocalStore<T> {
   get: () => T;
+  getWhenReady: () => Promise<T>;
   set: (next: T | ((prev: T) => T)) => void;
   /**
    * Like `set`, but waits for the stored value first and resolves only once the new value is on disk (through the
@@ -230,6 +231,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           value = before;
           notify();
         }
+        // The record replica holds the rejected value and would write and upload it later. Give it the old one back.
+        if (beforeRaw !== undefined) {
+          void (beforeRaw === null ? recordStorage.removeItem(key) : recordStorage.setItem(key, beforeRaw)).catch(() => {});
+        }
       }
       throw error;
     }
@@ -294,7 +299,12 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     return useSyncExternalStore(subscribe, getHydrated, getHydrated);
   };
 
-  const store: LocalStore<T> = { get, set, commit, subscribe, useValue, useHydrated, reset, reload };
+  const getWhenReady = async () => {
+    await whenHydrated();
+    if (readFailed) throw new Error('Stored value unreadable');
+    return value;
+  };
+  const store: LocalStore<T> = { get, getWhenReady, set, commit, subscribe, useValue, useHydrated, reset, reload };
   if (accountScoped) {
     onRecordChange(key, (raw) => {
       resetGeneration += 1;

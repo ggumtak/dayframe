@@ -30,12 +30,25 @@ function taskEdits(previous: Query, current: Query): Query | undefined {
 // A crash, missing base or rollback to a v1-only reader can at worst lose refetchable reads.
 export function createCacheStorage(disk: Disk, key: string, newStamp: () => string, threshold = 128 * 1024) {
   const readsKey = key + '/reads';
-  const corruptKey = key + '/corrupt';
+  // Which numbered row is in use. Row 1 is `key` itself, so nothing changes until a row can't be read.
+  const rowKey = key + '/row';
+  const rowName = (n: number) => n === 1 ? key : key + '/' + n;
+  let row: number | undefined = 1;
+  // The row in use holds something this session could not read, maybe writes queued offline. Never save over it.
+  let unread = false;
   let base: Base | undefined;
   let hasReads = false;
   let lastPending = 0;
 
   async function write(client: PersistedClient, day: string) {
+    if (unread) {
+      // The number moves first and only up, so no later failure or restart can write over a row left behind.
+      const next = (row ?? await readRow()) + 1;
+      await disk.setItem(rowKey, String(next));
+      row = next;
+      unread = false;
+    }
+    const target = rowName(row!);
     const { queries, mutations } = client.clientState;
     if (mutations.length) lastPending = client.timestamp;
     // A fast connection can settle a tap before the next one. Save the empty queue immediately
@@ -77,7 +90,7 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
           };
           const raw = serializePersistedClient(snapshot, day);
           if (raw.length * 3 <= MAX_CACHE_BYTES || utf8Bytes(raw) <= MAX_CACHE_BYTES) {
-            await disk.setItem(key, raw);
+            await disk.setItem(target, raw);
             return;
           }
         }
@@ -88,7 +101,7 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
     // If the queue alone exceeds the Android row budget, keep the last readable snapshot
     // and let the writer surface a storage failure instead of acknowledging an unreadable row.
     if (full.length * 3 > MAX_CACHE_BYTES && utf8Bytes(full) > MAX_CACHE_BYTES) throw new Error('Pending writes exceed the cache row budget');
-    await disk.setItem(key, full);
+    await disk.setItem(target, full);
     if (hasReads) await disk.removeItem(readsKey).then(() => { hasReads = false; }).catch(() => {});
     base = full.length >= threshold ? {
       day,
@@ -97,26 +110,35 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
     } : undefined;
   }
 
+  /** One retry: a single rejected read must not cost the queue. */
+  const read = (name: string) => disk.getItem(name).catch(() => disk.getItem(name));
+  const readRow = async () => Number(await read(rowKey)) || 1;
+
   // TanStack deletes the row when a restore throws, and with it every write queued offline.
-  // Never throw: a failed read is retried once, and a row that can't be read is copied aside first.
+  // Never throw: a row that can't be read is left alone, and the next save starts another one.
   async function restoreClient() {
-    let raw: string | null;
-    try { raw = await disk.getItem(key); } catch {
-      try { raw = await disk.getItem(key); } catch { return undefined; }
-    }
-    if (!raw) return;
+    unread = true;
+    row = undefined;
     try {
-      return await readClient(raw);
+      const first = read(key);
+      first.catch(() => {});
+      row = await readRow();
+      const raw = await (row === 1 ? first : read(rowName(row)));
+      const client = raw ? await readClient(raw) : undefined;
+      unread = false;
+      return client;
     } catch {
-      console.warn('[persistCache] Unreadable cache row; kept a copy and starting empty.');
-      await disk.setItem(corruptKey, raw).catch(() => {});
+      console.warn('[persistCache] Unreadable cache row; keeping it and starting empty.');
       return undefined;
     }
   }
 
   async function readClient(raw: string) {
     const client = JSON.parse(raw) as Snapshot;
-    if (!Array.isArray(client?.clientState?.queries) || !Array.isArray(client.clientState.mutations)) {
+    const { queries, mutations } = client?.clientState ?? {};
+    // Also what TanStack would delete the row for: no timestamp, or an entry it can't hydrate.
+    if (!client?.timestamp || !Array.isArray(queries) || !Array.isArray(mutations)
+      || !queries.every(q => q?.state) || !mutations.every(m => m?.state)) {
       throw new Error('Malformed cache row');
     }
     const { reuse } = client;
@@ -146,7 +168,18 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
     base = undefined;
     lastPending = 0;
     hasReads = false;
-    try { await disk.removeItem(key); } finally { await disk.removeItem(readsKey); }
+    // An explicit clear also drops an unread row in use and every row left behind: none may open under the next account,
+    // not even in an older build, which only knows row 1. The number goes last, so a failed clear keeps pointing past them.
+    // Asked again, since a sign-in as someone else can get here before the first restore.
+    row = await readRow();
+    try {
+      for (let n = row; n >= 1; n -= 1) await disk.removeItem(rowName(n));
+    } finally {
+      await disk.removeItem(readsKey);
+    }
+    if (row > 1) await disk.removeItem(rowKey);
+    row = 1;
+    unread = false;
   }
   return { write, restoreClient, removeClient };
 }

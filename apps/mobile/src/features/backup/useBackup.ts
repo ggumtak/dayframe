@@ -17,6 +17,7 @@ const messages = new Map([
   ['too-large', '백업 크기 제한을 넘었습니다. 원본 파일을 보관해 주세요.'],
   ['owner', '백업을 만든 계정으로 로그인해 주세요.'],
   ['changed', '기록이 바뀌어 중단했어요. 같은 파일로 다시 시도해 주세요.'],
+  ['pending-task', '아직 저장 중인 할 일이 있어요. 동기화 후 다시 백업해 주세요.'],
   ['offline', '인터넷 연결 후 다시 시도해 주세요.'],
 ]);
 type Action = 'export' | 'pick' | 'import' | 'send';
@@ -44,7 +45,7 @@ export function useBackup() {
     let active = true;
     void readPending(owner).then(value => {
       if (active) setHasPending(value);
-    }).catch(() => showToast('보관한 기록을 읽지 못했어요. 원본 파일을 보관해 주세요.'));
+    }).catch(() => showToast('보관한 기록을 읽지 못했어요. 원본 파일을 보관해 주세요.', { tone: 'error' }));
     return () => { active = false; };
   }, [owner]);
 
@@ -67,7 +68,7 @@ export function useBackup() {
         showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.'));
       } else if (action === 'send') {
         const result = await transfer.sendPending(owner);
-        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`);
+        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`, { tone: result.failed ? 'error' : 'default' });
       }
     } catch (error) {
       if (action === 'import') setPending(null);

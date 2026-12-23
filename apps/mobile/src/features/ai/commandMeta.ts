@@ -31,8 +31,12 @@ function kindOf(input: CommandAction | CommandActionKind): CommandActionKind {
   return typeof input === 'string' ? input : input.kind;
 }
 
+function clearsFeedback(input: CommandAction | CommandActionKind) {
+  return typeof input !== 'string' && input.operation?.kind === 'set_schedule_feedback' && input.operation.text === '';
+}
+
 export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {
-  return DELETE_KIND_SET.has(kindOf(input));
+  return clearsFeedback(input) || DELETE_KIND_SET.has(kindOf(input));
 }
 
 export function isIrreversibleDeleteAction(input: CommandAction | CommandActionKind): boolean {

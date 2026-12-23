@@ -23,14 +23,14 @@ const orderKey = "dayframe-today-order-v1";
 const stale = "Changed on another device. Read get_personal_record again before editing.";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_MIT = 3;
-// The Today sort is a per-device setting that is never synced, so the server can't read it.
+// The Today sort is a setting that syncs with the account (df1_today_sort), apart from this record.
 const manualNote = "manual sort (직접 정렬) on the phone; other sorts ignore this order";
 
 function only(args: Args, allowed: readonly string[]) {
   if (Object.keys(args).some(k => k !== "area" && !allowed.includes(k))) throw new RecordError("Supply only fields for this area.");
 }
 
-const logicalDay = (zone: string, hour: number) =>
+export const logicalDay = (zone: string, hour: number) =>
   planningWindow(Temporal.Now.zonedDateTimeISO(zone), hour, hour * 60 + 1).date;
 
 type Focus = { date: string; mitIds: string[]; eveningIds: string[] };

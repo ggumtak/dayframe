@@ -27,7 +27,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     accessGrowth = (_, change) => change ? state.growth = change(state.growth) : state.growth, stepProtection = () => new Set();
   export const offlineSnapshot = () => state.live, stageOffline = (_, rows) => { state.pending = rows; return { added: 3 }; },
     pendingRestore = () => state.pending, clearPendingRestore = () => { state.pending = null; }, mergeSnapshots = none;
-  export const recordDisk = { getAllKeys: empty, multiGet: empty, getStrict: () => null, setItem: (k,v) => state.device[k] = v },
+  export const recordDisk = { getAllKeys: () => Object.keys(state.stored ?? {}), multiGet: () => Object.entries(state.stored ?? {}), getStrict: () => null, setItem: (k,v) => state.device[k] = v },
     restoreRecord = (_,k,prev,v) => state.device[k] = v, restorePreference = restoreRecord,
     preferenceKeys = [], recordKeys = [], diaryKey = 'diary', rewriteKey = 'rewrite';
   export const backupApi = () => ({ me: () => null, habits: () => state.live.habits, projects: empty, sections: empty,
@@ -36,14 +36,14 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const pickFile = () => state.file, exportWishes = () => ({ wishes: [], deletedIds: [] }), importWishes = () => ({ added: 0 });
   export const accessPlanning = none, accessPlanningExtras = none, accessPlanningDrafts = none, accessReading = none,
     accessSkin = none, accessWorkoutPair = none, accessWorkouts = none, exportPlanning = none, exportPlanningExtras = none,
-    exportPlanningDrafts = none, exportReading = none, exportSkin = none, exportWorkouts = none, exportPrograms = none,
+    exportPlanningDrafts = none, exportReading = none, accessEbooks = none, ebookProtection = none, exportEbooks = none, importEbook = none, exportSkin = none, exportWorkouts = none, exportPrograms = none,
     importPlanning = none, importPlanningExtras = none, importPlanningDrafts = none, importReading = none, importSkin = none,
     importWorkout = none, restoreProgramBackup = none, skinKey = 'skin', isSkinKey = () => false, isPlanningKey = isSkinKey,
-    isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isWorkoutKey = isSkinKey,
+    isPlanningDraftKey = isSkinKey, isPlanningExtraKey = isSkinKey, isReadingKey = isSkinKey, isEbookKey = isSkinKey, isWorkoutKey = isSkinKey,
     isProgramBackupKey = isSkinKey, parseRewriteMap = none, countRewrites = () => 0, reloadAccountLocalStores = none,
     invalidateAppQueries = none, appInfo = none, deviceTimeZone = none, logicalToday = none, getPersonalPrefs = none,
-    drainAccount = none, isUnreachable = none, saveFile = none;
-  export const activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
+    drainAccount = none, isUnreachable = none, saveFile = file => { state.saved = file; };
+  export const queryClient = {}, saveRecordEdits = () => state.unsaved ?? [], feedbackDomain = 'feedback', activeResolutionKey = 'dayframe-active-resolution-v1', recordStorage = { getItem: () => null };
 `);
 
 test('v2 restore and later send preserve old habit IDs and practice writing whether the goal link arrives early or late', async () => {
@@ -56,7 +56,7 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
   } });
   try {
     const { state } = await import(mock);
-    const { pickBackup, restoreBackup, sendPending } = await import('./backup.ts');
+    const { exportBackup, pickBackup, restoreBackup, sendPending } = await import('./backup.ts');
     const first = editStep(new Map(), old, date, { kind: 'add', name: 'A', step, title: 'X' }, id()).next;
     const checked = editStep(first, old, date, { kind: 'set', step, checked: true }, id()).next;
     const link = (book: typeof first) => editStep(book, old, date, { kind: 'link', to }, id()).next;
@@ -90,5 +90,12 @@ test('v2 restore and later send preserve old habit IDs and practice writing whet
       assert.deepEqual(state.sent, { habits: [habit], habit_logs: server.habit_logs, focus_sessions: server.focus_sessions });
       assert.equal(state.pending, null);
     }
+    // A full disk keeps old values. The file takes the newer ones from memory, and leaves out what was removed.
+    const [kept, gone] = ['dayframe-task-links-v1', 'dayframe-reminder-overrides'];
+    const linked = (id: string) => JSON.stringify({ [task]: { kind: 'habit', id } });
+    Object.assign(state, { online: false, stored: { [kept]: linked(old), [gone]: '{"habits":{"x":"08:00"}}' }, unsaved: [[kept, linked(to)], [gone, null]] });
+    await exportBackup(owner);
+    assert.equal(JSON.parse(state.saved.device[kept])[task].id, to);
+    assert.equal(state.saved.device[gone], undefined);
   } finally { hooks.deregister(); }
 });

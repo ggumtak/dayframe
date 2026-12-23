@@ -1,3 +1,5 @@
+import { copyTaskApps } from '@/features/appLink/taskApps';
+import { kindReader } from '@/features/tasks/useTaskKinds';
 import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
@@ -15,8 +17,9 @@ import { completionPlan } from './completionPlan';
 import { deferDelete } from './pendingDeletes';
 import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { taskWindow } from './nextTask';
-import { followersOf, type TaskLink } from './taskChain';
+import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
+import { withoutLinks } from '../../../../../packages/shared/recordCleanup';
 
 export { timeChangeScope };
 
@@ -149,18 +152,7 @@ export function useTaskFlow() {
     const pending = deferDelete([task.id], actions.remove);
     const commitDelete = () => {
       pending.commit();
-      taskLinks.set((previous) => {
-        let changed = false;
-        const next: Record<string, TaskLink> = {};
-        for (const [ownerId, link] of Object.entries(previous)) {
-          if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
-            changed = true;
-            continue;
-          }
-          next[ownerId] = link;
-        }
-        return changed ? next : previous;
-      });
+      taskLinks.set((links) => withoutLinks(links, 'task', deletedSet));
       for (const id of ids) setTaskReminder(id, null);
     };
     showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했습니다.` : '삭제했습니다.', {
@@ -363,6 +355,9 @@ export function useTaskFlow() {
   }, [actions]);
 
   const duplicate = useCallback((task: Task, options: { openSubtasks?: Task[]; completedSubtasks?: Task[]; tagNames?: string[] } = {}) => {
+    const allChildren = [...(options.openSubtasks ?? []), ...(options.completedSubtasks ?? [])];
+    const kindOf = kindReader([task, ...allChildren]);
+    if (!kindOf) return;
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const siblings = allOpen.filter((item) => (task.parent_task_id
       ? item.parent_task_id === task.parent_task_id
@@ -383,11 +378,11 @@ export function useTaskFlow() {
         ...(task.recurrence_local_time ? { recurrence_local_time: task.recurrence_local_time } : {}),
         ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
       },
-      tagNames: options.tagNames,
+      taskKind: kindOf(task.id), tagNames: options.tagNames,
     });
-    const allChildren = [...(options.openSubtasks ?? []), ...(options.completedSubtasks ?? [])];
-    allChildren.forEach((child, index) => {
+    const copies = allChildren.map((child, index) => [child.id,
       actions.create({
+        taskKind: kindOf(child.id),
         input: {
           title: child.title,
           notes: child.notes,
@@ -396,8 +391,8 @@ export function useTaskFlow() {
           position: (index + 1) * 1024,
           parent_task_id: newId,
         },
-      });
-    });
+      })] as const);
+    copyTaskApps([[task.id, newId], ...copies]);
     showToast(
       allChildren.length
         ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했습니다.`

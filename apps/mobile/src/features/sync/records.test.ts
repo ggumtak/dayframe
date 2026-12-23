@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { editDayTypes, type DayTypeEdit } from '../../../../../packages/shared/dayTypeEdits.ts';
+import { MAX_CUSTOM_DAY_KINDS, MAX_DAY_KIND_LABEL_CHARS, mergeDayTypeStates, parseDayTypeState } from '../../../../../packages/shared/dayTypes.ts';
+
 import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, readRecords, recordKeys, retiredRecordKeys, rewriteKey, same, unpack, weeklyMemoKey } from './records.ts';
 
 const date = '2026-11-30';
@@ -256,4 +259,39 @@ test('a legacy rewrite of the acknowledged day cannot discard siblings, conflict
     assert.deepEqual(mergeRecord(key, legacy, expected, legacy), expected);
     assert.deepEqual(unpack(rewriteKey, pack(rewriteKey, { [key]: expected })), { [key]: expected });
   }
+});
+
+test('two devices giving day types one name keep both types with their dates, whichever device merges', () => {
+  const key = 'dayframe-day-type-v1';
+  const base = parseDayTypeState(JSON.stringify({ kinds: { '2026-12-25': 'c_b', '2026-12-26': 'c_a' }, auto: [], week: { 3: 'c_b' },
+    custom: [{ id: 'c_a', label: '주간' }, { id: 'c_b', label: '야간' }] }));
+  const after = (edit: DayTypeEdit) => {
+    const result = editDayTypes(base, edit);
+    assert.ok('state' in result);
+    return result.state as unknown as Json;
+  };
+  const both = (a: DayTypeEdit, b: DayTypeEdit) => [[a, b], [b, a]].map(([local, remote]) => {
+    const raw = mergeRecord(key, base as unknown as Json, after(local), after(remote));
+    const state = parseDayTypeState(JSON.stringify(raw));
+    assert.deepEqual(state, raw, 'reading the merged record drops nothing');
+    return state;
+  });
+
+  for (const state of both({ action: 'update', id: 'c_a', name: '당직' }, { action: 'update', id: 'c_b', name: '당직' })) {
+    assert.deepEqual(state.custom, [{ id: 'c_a', label: '당직' }, { id: 'c_b', label: '당직 2' }]);
+    assert.deepEqual([state.kinds, state.week], [base.kinds, base.week]);
+  }
+  for (const state of both({ action: 'add', name: '휴가', newId: 'c_y' }, { action: 'add', name: '휴가', newId: 'c_x' })) {
+    assert.deepEqual(Object.fromEntries(state.custom.map((item) => [item.id, item.label])), { c_a: '주간', c_b: '야간', c_x: '휴가', c_y: '휴가 2' });
+  }
+});
+
+test('joined day types keep a full-length name in bounds and go past the limit rather than lose one', () => {
+  const long = '가'.repeat(MAX_DAY_KIND_LABEL_CHARS);
+  const state = (from: number) => ({ kinds: {}, auto: [], week: {},
+    custom: Array.from({ length: MAX_CUSTOM_DAY_KINDS }, (_, i) => ({ id: 'c_' + String(from + i).padStart(2, '0'), label: i ? `유형 ${from + i}` : long })) });
+  const merged = mergeDayTypeStates(state(0), state(50));
+  assert.equal(merged.custom.length, 2 * MAX_CUSTOM_DAY_KINDS);
+  assert.deepEqual(parseDayTypeState(JSON.stringify(merged)), merged);
+  assert.ok(merged.custom.every((item) => item.label.length <= MAX_DAY_KIND_LABEL_CHARS));
 });

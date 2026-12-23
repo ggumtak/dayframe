@@ -53,7 +53,7 @@ export function checkedServer(data: BackupServerData, owner: string): BackupServ
     projects: data.projects.map(row => project(row, list)),
     sections: data.sections.map(row => project(row, { ...list, project_id: validId })),
     tags: data.tags.map(row => project(row, { ...identity, name })),
-    tasks: data.tasks.map(task),
+    tasks: data.tasks.map(row => row.kind === 'check' ? { ...task(row), kind: 'check' } : task(row)),
     task_tags: data.task_tags.map(row => project(row, { user_id, task_id: validId, tag_id: validId })),
     task_completions: data.task_completions.map(row => ({
       ...project<Pick<typeof row, 'completed_at' | 'occurrence_due_at'>>(row, {

@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import { feedbackKey, feedbackLimit, parseFeedback, rewriteFeedback, validFeedbackText } from "../../../packages/shared/scheduleFeedback.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import {
   defaultPlanning, planningDayKey, planningKey, planningWindow, readPlanningDay, readPlanningSettings,
@@ -8,13 +9,13 @@ import {
   boundHabitId, MAX_DRAFT_PRIORITIES, planningBindingsKey, planningDraftKey, type PlanningRole, readPlanningBindings,
   readPlanningDraft, sameDraftContent, unboundPlanning,
 } from "../../../packages/shared/planningExtras.ts";
-import { readDayData } from "../../../packages/shared/dayChanges.ts";
+import { equalData, readDayData } from "../../../packages/shared/dayChanges.ts";
 import { allDayKinds, habitDaysList, normalizeWeekdays } from "../../../packages/shared/dayTypes.ts";
 import { parseRecordDate } from "../../../packages/shared/recordDate.ts";
 import type { Habit, HabitLog, Task } from "../../../packages/shared/types.ts";
 import type { Supabase } from "./http.ts";
 
-export const planningAreas = ["planning_settings", "planning_day", "planning_bindings", "planning_draft"] as const;
+export const planningAreas = ["schedule_feedback", "planning_settings", "planning_day", "planning_bindings", "planning_draft"] as const;
 export function isPlanningArea(area: unknown): area is typeof planningAreas[number] {
   return planningAreas.some(name => name === area);
 }
@@ -42,6 +43,28 @@ function only(args: Args, allowed: readonly string[], message = "Supply only fie
 export async function planningRecord(db: Supabase, read: Read, zone: string, hour: number, args: Args, edit: boolean,
   rest: PlanningRest) {
   const { area } = args;
+  if (area === "schedule_feedback") {
+    only(args, edit ? ["revision", "date", "content"] : ["date"]);
+    const today = logicalDay(zone, hour);
+    const date = !edit && !("date" in args) ? today : args.date;
+    if (typeof date !== "string" || !parseRecordDate(date) || date > today) {
+      throw new RecordError("Supply YYYY-MM-DD for today or a past day.");
+    }
+    const key = feedbackKey(date);
+    const row = await read(db, key);
+    const prior = row?.revision ?? 0;
+    const page = row ? parseFeedback(date, row.payload) : undefined;
+    if (page === null) throw new RecordError("Unsupported planning record. Do not overwrite.");
+    if (!edit) return { area, date, revision: prior, value: page
+      ? { text: page.content, other_texts: page.otherTexts ?? [] } : null };
+    if (args.revision !== prior) throw new RecordError(stale);
+    const text = args.content;
+    if (!validFeedbackText(text)) throw new RecordError("Supply valid content up to " + feedbackLimit + " Unicode code points.");
+    if ((page?.content ?? "") === text) return { area, date, revision: prior };
+    const value = rewriteFeedback(page, text);
+    const revision = await compareAndSet(db, read, key, prior, value);
+    return { area, date, revision };
+  }
   if (area === "planning_bindings") return bindings(db, read, zone, hour, args, edit, rest);
   if (area === "planning_draft") return draft(db, read, zone, hour, args, edit, rest);
   if (area === "planning_day" && edit && args.role === "evening") return evening(db, read, zone, hour, args, rest);
@@ -114,13 +137,16 @@ export async function planningRecord(db: Supabase, read: Read, zone: string, hou
 }
 
 /** The RPC can return a competing write with the same revision, or omit the row on a full page. */
-async function exchange(db: Supabase, read: Read, key: string, prior: number, value: object) {
-  const writeId = crypto.randomUUID();
+async function compareAndSet(db: Supabase, read: Read, key: string, prior: number, value: object) {
   const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
-    { known: {}, changes: [{ key, revision: prior, value: { ...value, writeId } }] });
+    { known: {}, changes: [{ key, revision: prior, value }] });
   const saved = rows[0] ?? await read(db, key);
-  if (saved?.revision !== prior + 1 || (saved.payload as Args)?.writeId !== writeId) throw new RecordError(stale);
+  if (saved?.revision !== prior + 1 || !equalData(saved.payload, value)) throw new RecordError(stale);
   return saved.revision;
+}
+
+function exchange(db: Supabase, read: Read, key: string, prior: number, value: object) {
+  return compareAndSet(db, read, key, prior, { ...value, writeId: crypto.randomUUID() });
 }
 
 function decode<T>(read: () => T): T {

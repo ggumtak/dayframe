@@ -145,7 +145,7 @@ Only the signed-in owner can use the app's `dayframe_personal_access({connection
 `get_personal_record({area:"thought",from?,to?,offset?})`, without `date`, reads several diary days oldest first: `{area,from,to,observed_from,day_start_hour,total_days,entries,returned_from,returned_to,has_more,next_from,next_offset,rules}`.
 
 - Entries are `{date,weekday,kind,revision,text,partial?}`. `kind` is `observation`, `earlier` or `unset`, from the 관찰일기 시작일 in the account preferences (`df1_diary_observed_from`, 2026-12-20 when absent, `unset` when cleared). `text` also holds a different text kept from another device, under its heading.
-- `from` defaults to the start date (the earliest day when cleared) and `to` to the latest day. `total_days` counts the written days between them. A damaged day is listed in `unreadable_days`.
+- `from` defaults to the start date (the earliest day when cleared) and `to` to the latest day. `total_days` counts the written days between them. A damaged day is listed in `unreadable_days`, and `rules` names it. Without `from`, a `to` before the start date or a start date in the future is an error that asks for `from`.
 - One reply holds at most 20,000 characters of text. Continue with `from: next_from, offset: next_offset` and the same `to`. A longer day is split between characters and its pieces join exactly. Restart that day when its `revision` changed.
 - `rules` is the owner's note on how to discuss the diary. Its opening lines are left out when `offset` is given. `from` and `to` are refused for other areas and together with `date`.
 

@@ -1,3 +1,5 @@
+import { copyTaskApps } from '@/features/appLink/taskApps';
+import { kindReader } from '@/features/tasks/useTaskKinds';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Platform, StyleSheet, TextInput, View } from 'react-native';
@@ -31,13 +33,15 @@ export function usePromoteSubtask() {
   const { byId } = useTaskIndex();
   const reminderOverrides = useReminderOverrides();
   return useCallback((task: Task) => {
+    const kindOf = kindReader([task], 'open');
+    if (!kindOf) return false;
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const completedParent = completed.find((item) => item.id === task.parent_task_id);
     const owner = (task.parent_task_id ? byId.get(task.parent_task_id) : undefined) ?? completedParent;
     const input = promotedSubtaskInput(task, owner, rootSiblingsIn(open, owner?.project_id ?? null));
-    const copyId = actions.create({ input, tagNames: tagNames.get(task.id) });
+    const copyId = actions.create({ input, taskKind: kindOf(task.id), tagNames: tagNames.get(task.id) });
 
     // The server never changes a task's parent, so the original goes once the toast does (hidden until then) and
     // the entire open descendant tree (children, grandchildren, ...) is cloned under the copy.
@@ -60,13 +64,14 @@ export function usePromoteSubtask() {
             ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
             ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
           },
-          tagNames: tagNames.get(child.id),
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id),
         });
         idMap.set(child.id, clonedChildId);
         cloneDescendants(child.id, clonedChildId);
       }
     };
     cloneDescendants(task.id, copyId);
+    copyTaskApps(idMap);
 
     // Carry over per-task reminder overrides onto each cloned task.
     const copiedReminders: string[] = [];
@@ -154,6 +159,7 @@ export function usePromoteSubtask() {
         });
       },
     });
+    return true;
   }, [actions, tagNames, byId, reminderOverrides.tasks]);
 }
 

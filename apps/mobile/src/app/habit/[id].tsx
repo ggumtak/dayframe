@@ -44,6 +44,7 @@ import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import type { LongBreakRule } from '@/features/routineRun/plan';
+import { HabitAppRows } from '@/features/appLink/AppLink';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -856,13 +857,14 @@ export default function HabitDetail() {
                     <>
                       <Row icon="clock" label="집중 시작" onPress={openFocus} />
                       <Row
-                        icon="pause-circle" label="오늘 기록 조절" detail="쉬어가기 · 건너뛰기"
+                        icon="pause-circle" label="오늘 기록 바꾸기" detail="쉬어가기 · 건너뛰기"
                         onPress={() => {
                           haptic.tap();
                           setDaySheetDate(day);
                         }} />
                     </>
                   )}
+                  <HabitAppRows habitId={habit.id} />
                   <Row icon="smile" label="아이콘과 응원 문구" onPress={openLook} />
                   <Row
                     icon="copy"

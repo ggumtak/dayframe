@@ -99,7 +99,7 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
   const copyAll = () => {
     setSheet(null);
     void Clipboard.setStringAsync([writer.draft.title.trim(), writer.draft.text].filter(Boolean).join('\n\n'))
-      .then(() => showToast(c.copied), () => showToast(c.copyFailed, { tone: 'error' }));
+      .then(() => showToast(c.copied, { why: 'unseen' }), () => showToast(c.copyFailed, { tone: 'error' }));
   };
   const remove = async () => {
     setSheet(null);

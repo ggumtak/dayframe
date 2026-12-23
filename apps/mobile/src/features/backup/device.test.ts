@@ -22,6 +22,7 @@ test('only reviewed record and preference keys are transferable, even from old f
   for (const key of preferenceKeys) assert.equal(transferableDeviceKey(key), true, key);
   assert.deepEqual(recordKeys.filter(k => !transferableDeviceKey(k)), [
     'dayframe-focus-guard-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1', 'dayframe-routine-apps-v1',
+    'dayframe-task-apps-v1',
   ]);
   const excluded = [
     'dayframe-auth', 'dayframe-auth-code-verifier', 'dayframe-future-credentials', 'dayframe-backup-folder',
@@ -48,6 +49,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     'diary-entries-v1': { [day]: { content: '기록' } }, 'mistake-notes-v1': { entries: [{ id: 'e', rawText: '회고', date: day }] },
     'diary-rewrites-v1': { [day]: { original: '원문', rewrite: '한 줄' } },
     'mistake-weekly-memos-v1': { [day]: { content: '이번 주' } }, 'mistake-memo-copies-v1': ['다른 메모'],
+    'schedule-feedback-v1': { [day]: { content: '오늘 일정', otherTexts: ['다른 기록'] } },
     'mistake-memo-v1': json('계획'), 'ask-chat-v1': [{ id: 'm', text: '안녕', at: 1, role: 'user' }],
     'habit-meta-v1': { h: { timeOfDay: 'morning' } }, 'project-meta-v1': { p: { color: 'red', icon: 'hash' } },
     'task-links-v1': { a: { kind: 'task', id: 'b' } }, 'reminder-overrides': { tasks: { t: 10 }, habits: { h: '18:30' } },
@@ -304,6 +306,12 @@ test('evening drafts travel in device backups additively, and an unreadable one 
   assert.deepEqual(mergeDevice({}, clean), clean);
   // A draft already on this phone is kept.
   assert.deepEqual(mergeDevice({ [key]: JSON.stringify({ ...draft, mitIds: [], occurrences: [] }) }, clean), {});
+});
+
+test('list defaults survive backup only as booleans', () => {
+  const key = 'dayframe-project-meta-v1';
+  const value = { one: { color: 'red', icon: 'hash', pinned: true, checkOnlyDefault: true }, two: { icon: 'hash', checkOnlyDefault: 'true' } };
+  assert.deepEqual(JSON.parse(sanitizeDevice({ [key]: json(value) })[key]), { one: value.one, two: { icon: 'hash' } });
 });
 
 test('import restores a choice independently of existing IDs and keeps a local choice or clear', () => {

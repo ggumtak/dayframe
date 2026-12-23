@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import {
-  defaultShouldDehydrateQuery, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
+  defaultShouldDehydrateQuery, dehydrate, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
 import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
 import { useSyncExternalStore } from 'react';
@@ -18,7 +18,7 @@ import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
 import {
-  eraseGrowth, eraseNotes, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReading, eraseSteps, eraseSkin, eraseWorkouts,
+  eraseGrowth, eraseNotes, erasePlanning, erasePlanningDrafts, erasePlanningExtras, eraseReadingData, eraseSteps, eraseSkin, eraseWorkouts,
 } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
@@ -28,7 +28,7 @@ import { provenHistoryQuery, trackHabitHistory } from './habitHistory';
 import { keys } from './keys';
 import { createCacheStorage } from './persistCache';
 import { createPersistQueue } from './persistQueue';
-import { SessionClaimGate, SettleQueue } from './settleQueue';
+import { SessionClaimGate, SettleQueue, untilNone } from './settleQueue';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
@@ -134,7 +134,8 @@ const cacheStorage = createCacheStorage(AsyncStorage, CACHE_KEY, uuid);
 const cacheWrites = createPersistQueue(
   snapshot => cacheStorage.write(snapshot, new Date().toISOString().slice(0, 10)),
   cacheStorage.removeClient,
-  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
+  // Not about the undo on screen, which still works.
+  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error', why: 'blocked' }),
 );
 
 export const flushPersistedClient = cacheWrites.flush;
@@ -175,6 +176,13 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
     shouldDehydrateMutation: (mutation) => mutation.state.status === 'pending',
   },
 };
+
+/** Snapshot in-place progress before the next attachment can fail, even without a query notification. */
+export async function checkpointWrites() {
+  persister.persistClient({ timestamp: Date.now(), buster: persistOptions.buster ?? '',
+    clientState: dehydrate(queryClient, persistOptions.dehydrateOptions) });
+  if (!await flushPersistedClient()) throw new Error('Write checkpoint failed');
+}
 
 type Key = readonly unknown[];
 const settleQueue = new SettleQueue();
@@ -264,6 +272,20 @@ export function usePendingWriteCount(): number {
   return useIsMutating({ mutationKey: ['write'] });
 }
 
+/**
+ * Before a sign-out, which discards the queue: tries to send what is waiting, for at most `ms`, and resolves with the
+ * ids of the writes still unsent. Offline it doesn't wait.
+ */
+export async function sendPendingWrites(ms: number): Promise<string[]> {
+  const waiting = () => queryClient.isMutating({ mutationKey: ['write'] });
+  const unsent = () => queryClient.getMutationCache().findAll({ mutationKey: ['write'], status: 'pending' })
+    .map((mutation) => String(mutation.mutationId));
+  if (!waiting() || !onlineManager.isOnline()) return unsent();
+  resumePendingWritesIfReady();
+  await untilNone(waiting, (notify) => queryClient.getMutationCache().subscribe(notify), ms);
+  return unsent();
+}
+
 /** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */
 export async function clearLocalData(eraseAccount: string | null = claimedAccountId()): Promise<void> {
   setClaimedAccount(null);
@@ -296,7 +318,7 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
   await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
     eraseAccount ? Promise.all([
       eraseGrowth(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
-      eraseNotes(eraseAccount), eraseReading(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
+      eraseNotes(eraseAccount), eraseReadingData(eraseAccount), eraseSteps(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
       import('../features/planning/native').then(m => m.detachPlanning(eraseAccount, true)),
     ]) : undefined]);
 }

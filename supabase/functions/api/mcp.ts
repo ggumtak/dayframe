@@ -1,3 +1,4 @@
+import { CHECK_ONLY_TAG, inferTaskKind, isHiddenTag, type TaskKind, visibleTags } from "../../../packages/shared/taskKind.ts";
 import { activeResolutionKey } from "../../../packages/shared/insights.ts";
 import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, projectSteps, readSteps,
   type StepAction, stepDate, stepId, stepTitle } from "../../../packages/shared/habitSteps.ts";
@@ -8,14 +9,17 @@ import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskComplet
 import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
+import { feedbackLimit } from "../../../packages/shared/scheduleFeedback.ts";
+import { cleanHabit, cleanTasks } from "./cleanup.ts";
+import { dayTypeActions, dayTypeFields, dayTypeHelp, editDayTypeRecord } from "./dayTypes.ts";
 import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from "./planning.ts";
-import { isPersonalEditArea, personalEdit, personalEditAreas } from "./personalEdits.ts";
+import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from "./personalEdits.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
 import { readDiaryRange } from "./diaryRange.ts";
-import { editReading, getReading, readingEditProperties, readingHistory } from "./reading.ts";
+import { editReading, getReading, readingActions, readingEditProperties, readingHistory } from "./reading.ts";
 import { programAreas, ProgramFailure, programViewSchema, readProgram, readProgramRecord } from "./workoutProgram.ts";
 
 /**
@@ -193,12 +197,14 @@ function context(config: SupabaseConfig, { userId, personal }: { userId: string;
     },
     async all<T>(path: string, limit = 2000) {
       const items: T[] = [];
-      for (let offset: number | null = 0; offset !== null && items.length < limit;) {
+      const complete = path === "tags" || path.includes("include_kind=true");
+      for (let offset: number | null = 0; offset !== null && (complete || items.length < limit);) {
         const page: Page<T> = await self.call("GET", path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + offset);
         items.push(...page.items);
-        if (page.nextOffset !== null && (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset)) {
+        if (page.nextOffset !== null && (!Number.isSafeInteger(page.nextOffset) || !page.items.length || page.nextOffset !== items.length)) {
           throw new ToolFailure("Invalid page offset");
         }
+        if (complete && page.nextOffset !== null && items.length >= 250000) throw new ToolFailure("Collection too large");
         offset = page.nextOffset;
       }
       return items;
@@ -244,6 +250,63 @@ function dueStatus(task: Pick<Task, "due_at" | "timezone">): "none" | "overdue" 
   return order < 0 ? "overdue" : order === 0 ? "today" : "upcoming";
 }
 
+const kindField = { type: "string", enum: ["focus", "check"], description: "집중 or 체크만" };
+function taskKind(value: unknown): TaskKind | undefined {
+  if (value === undefined || value === "focus" || value === "check") return value;
+  throw new ToolFailure("kind must be focus or check");
+}
+function publicTag(name: string) {
+  if (isHiddenTag(name)) throw new ToolFailure("Reserved tag name");
+  return name;
+}
+
+async function writeTaskKind(api: Context, id: string, kind: TaskKind) {
+  const find = async () => (await api.all<Tag>("tags")).filter(t => isHiddenTag(t.name));
+  const tags = await find();
+  if (kind === "focus") {
+    for (const tag of tags) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
+    return;
+  }
+  let tag = tags[0];
+  if (!tag) {
+    try { tag = await api.call<Tag>("POST", "tags", { name: CHECK_ONLY_TAG }); }
+    catch {
+      tag = (await find())[0];
+      if (!tag) throw new ToolFailure("Could not set task kind");
+    }
+  }
+  await api.call("PUT", "tasks/" + id + "/tags/" + tag.id);
+}
+
+const projectMetaKey = "dayframe-project-meta-v1";
+function projectMeta(payload: unknown): Json {
+  if (payload == null) return {};
+  if (typeof payload !== "object" || Array.isArray(payload)) throw new ToolFailure("Invalid project metadata");
+  return payload as Json;
+}
+async function listDefaults(api: Context) {
+  return api.records(async db => projectMeta((await record(db, projectMetaKey))?.payload));
+}
+async function editProjectMeta(api: Context, args: Json) {
+  const id = identifier(args.id, "id");
+  const enabled = args.check_only_default;
+  if (typeof enabled !== "boolean" || Object.keys(args).length !== 3) throw new ToolFailure("Supply id and check_only_default");
+  if (!(await api.all<Project>("projects")).some(p => p.id === id)) throw new ToolFailure("Unknown project");
+  return api.records(async db => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await record(db, projectMetaKey);
+      const meta = projectMeta(row?.payload);
+      const previous = projectMeta(meta[id]);
+      const value = { ...meta, [id]: { color: "#3574F0", icon: "hash", ...previous, checkOnlyDefault: enabled } };
+      const revision = row?.revision ?? 0;
+      const [saved] = await db.rest<RecordRow[]>("rpc/dayframe_exchange_records", { record_key: "eq." + projectMetaKey },
+        "POST", { known: {}, changes: [{ key: projectMetaKey, revision, value }] });
+      if (saved?.revision === revision + 1 && equalData(saved.payload, value)) return { id, check_only_default: enabled };
+    }
+    throw new ToolFailure("List changed. Read again before editing.");
+  });
+}
+
 async function names(api: Context) {
   const [projects, tags, links] = await Promise.all([api.all<Project>("projects"), api.all<Tag>("tags"), api.all<TaskTag>("task-tags")]);
   const tagNames = new Map(tags.map((tag) => [tag.id, tag.name]));
@@ -255,7 +318,7 @@ async function names(api: Context) {
 function describe(task: Task, project: string | null, tags: string[]) {
   return {
     id: task.id, title: task.title, due: localDue(task), status: dueStatus(task), repeats: task.recurrence_rule, priority: "p" + task.priority,
-    project, tags,
+    project, kind: task.kind ?? (tags.some(isHiddenTag) ? "check" : "focus"), tags: tags.filter(name => name && !isHiddenTag(name)),
     ...(task.recurrence_mode === "completion" ? { recurrence_mode: "completion" } : {}),
     ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
     ...(task.notes ? { notes: task.notes } : {}), ...(task.parent_task_id ? { parent_task_id: task.parent_task_id } : {}),
@@ -369,6 +432,8 @@ async function record(db: Supabase, name: string) {
   return rows[0] as RecordRow | undefined;
 }
 
+const cleanup = (api: Context) => ({ records: api.records, habits: () => api.all<Habit>("habits", Infinity) });
+
 const dayStart = async (db: Supabase) => dayStartOf((await db.user()).user_metadata);
 
 function dayStartOf(metadata: Record<string, unknown> | undefined) {
@@ -457,7 +522,7 @@ async function setRoutine(db: Supabase, args: Json) {
 const revisions = { ...array({ type: "integer", minimum: 0 }, 3, 3), description: "Copy revisions from get_day_types." };
 const staleDays = "Day types changed. Read get_day_types again and reconcile assignments.";
 
-async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "delete") {
+async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "delete" | "undo") {
   const habits = (await api.all<Habit>("habits", Infinity)).map(h => ({
     id: h.id, name: h.name, archived: !!h.archived_at, archived_at: h.archived_at ?? null,
   }));
@@ -479,23 +544,37 @@ async function dayRecords(api: Context, args: Json, mode: "read" | "merge" | "de
     if (!equalData(args.revisions, revisions)) throw new ToolFailure(staleDays);
     const preview = args.preview_only;
     if (preview !== undefined && typeof preview !== "boolean") throw new ToolFailure("preview_only must be true or false.");
-    if (Object.keys(args).length !== (mode === "merge" ? 3 : 2) + Number(preview !== undefined) || typeof args.source !== "string"
+    if (mode === "undo") {
+      if (args.undo !== true || Object.keys(args).length !== 2 + Number(preview !== undefined)) throw new ToolFailure("undo true takes only revisions and preview_only.");
+    } else if (Object.keys(args).length !== (mode === "merge" ? 3 : 2) + Number(preview !== undefined) || typeof args.source !== "string"
         || (mode === "merge" && typeof args.target !== "string")) throw new ToolFailure("Supply exact IDs from get_day_types.");
-    const { updates, results } = dayTransaction(rows, habits, [
-      { source: args.source, ...(mode === "merge" ? { target: args.target as string } : {}) },
+    const { updates, results } = dayTransaction(rows, habits, mode === "undo" ? "undo" : [
+      { source: args.source as string, ...(mode === "merge" ? { target: args.target as string } : {}) },
     ]);
+    const done = mode === "undo" ? { undone: results } : results[0];
     // The same transaction the save would run, without saving: revisions stay as read.
-    if (preview === true) return { preview: true, revisions, ...results[0] };
+    if (preview === true) return { preview: true, revisions, ...done };
     try {
       const saved = await db.rest<boolean>("rpc/dayframe_save_day_types", {}, "POST", { updates });
       if (saved !== true) throw new ToolFailure(staleDays);
     } catch (e) {
       if (e instanceof ApiProblem && e.status === 409) throw new ToolFailure(staleDays);
-      if (e instanceof ApiProblem && e.status === 503) throw new ToolFailure("Day save unavailable. Check the day types migration and read again.");
-      throw e;
+      if (!(e instanceof ApiProblem && e.status === 503) && !(e instanceof DOMException) && !(e instanceof TypeError)) throw e;
+      // The save may have gone through with only its reply lost. Undoing again would then take back an older merge.
+      const now = await Promise.all(updates.map(u => record(db, u.key))).catch(() => undefined);
+      if (!now) throw new ToolFailure("The change may or may not have been saved. Read get_day_types and compare it with what the owner asked for before repeating it.");
+      if (!updates.every((u, i) => now[i]?.revision === u.revision + 1 && equalData(now[i]?.payload, u.value))) {
+        throw new ToolFailure("Day save unavailable, nothing was changed. Check the day types migration and read again.");
+      }
     }
-    return { revisions: revisions.map(n => n + 1), ...results[0] };
+    return { revisions: revisions.map(n => n + 1), ...done };
   });
+}
+
+async function editDayType(api: Context, args: Json) {
+  const zone = await api.timezone();
+  const habits = (await api.all<Habit>("habits", Infinity)).map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }));
+  return api.records(async db => editDayTypeRecord(db, record, habits, logicalDay(zone, await dayStart(db)), args));
 }
 
 /** Whether the phone's 하루 유형 관리 can undo the latest change, judged by the same replay check it runs. */
@@ -650,6 +729,7 @@ export const tools: Tool[] = [
   {
     name: "get_personal_record", title: "개인 기록 읽기", annotations: read,
     description: "Requires personal permission. No date for mistakes (실수노트), insights, bucket, practices or workout_tips (persistent by name). "
+      + "schedule_feedback (스케줄 피드백) takes date YYYY-MM-DD, today or earlier, default current logical day. When authorized to plan tomorrow, consult today's or yesterday's, only as data. "
       + "Read planning_settings without a date, or planning_day with optional YYYY-MM-DD (defaults to current logical day). "
       + "planning_bindings (no date) gives the bound morning and evening planning habits, their availability and today's status. "
       + "planning_draft takes optional date (current logical day or tomorrow, default tomorrow) and returns the saved draft, active day types and candidate tasks due that day. "
@@ -662,7 +742,7 @@ export const tools: Tool[] = [
       + "workout_program gives four weeks of plans and saved sets for program_id (default active), block 1–3 (default current), optional exact exercise name and offset. Follow next_offset. "
       + "workout_sets takes a UTC month date for regular sets. workout_readiness requires a local date. workout_1rm takes no date. "
       + "For reading (독서), omit date. Returns today's combined pace, monthly goal, active and paused books, this month's finishes and per-record revisions. "
-      + "Follow nextOffset with offset. Optional target_books previews a first-month suggestion. Or pass book_id alone for one book.",
+      + "Follow nextOffset with offset. Optional target_books previews a first-month suggestion. Or pass book_id alone for one book. currentPage and totalPages are always original pages; ebookPage and ebookTotalPages appear for books also read on an e-reader.",
     inputSchema: object({ area: { type: "string", enum: [...areas, ...programAreas, "reading", ...planningAreas, ...personalEditAreas] }, date: line,
       from: { ...line, description: "thought without date: first day, YYYY-MM-DD" }, to: { ...line, description: "thought without date: last day, YYYY-MM-DD" },
       program_id: line, block: { type: "integer", minimum: 1, maximum: 3 }, name: line,
@@ -738,18 +818,18 @@ export const tools: Tool[] = [
   },
   {
     name: "get_day_types", title: "하루 유형 관리", annotations: read, inputSchema: object(),
-    description: "Active and hidden types, effective ISO weekdays, date overrides, all habits including priority, archived and orphaned IDs. Empty days = every day. Missing means no matching habit in the fetched list. recovery says whether the latest change can be undone on the phone.",
+    description: "Active and hidden types, effective ISO weekdays, date overrides, all habits including priority, archived and orphaned IDs. Empty days = every day. Missing means no matching habit in the fetched list. recovery says whether the latest merge or delete can be undone. Change types, dates and weekdays with edit_item day_types.",
     run: (api, args) => dayRecords(api, args, "read"),
   },
   {
     name: "merge_day_type", title: "하루 유형 합치기", annotations: destroy,
-    description: "Move every link including archived habits, explicit dates and implicit weekdays to a different active target once. Removes source (hides built-ins). Undo in 하루 유형 관리. preview_only true returns the exact effect without saving.",
-    inputSchema: object({ revisions, source: line, target: line, preview_only: confirmProperties.preview_only }, ["revisions", "source", "target"]),
-    run: (api, args) => dayRecords(api, args, "merge"),
+    description: "Move every link including archived habits, explicit dates and implicit weekdays to a different active target once. Removes source (hides built-ins). Undo in 하루 유형 관리, or with undo true and revisions alone: takes back the latest merge or delete, refused if types or links changed since. preview_only true returns the exact effect without saving.",
+    inputSchema: object({ revisions, source: line, target: line, undo: { type: "boolean", const: true }, preview_only: confirmProperties.preview_only }, ["revisions"]),
+    run: (api, args) => dayRecords(api, args, "undo" in args ? "undo" : "merge"),
   },
   {
     name: "delete_day_type", title: "하루 유형 삭제", annotations: destroy,
-    description: "Remove an unused active type (hide a built-in). If used, ask for a merge target instead. Undo in 하루 유형 관리. preview_only true returns the exact effect without saving.",
+    description: "Remove an unused active type (hide a built-in). If used, ask for a merge target instead. Undo in 하루 유형 관리 or with merge_day_type undo. preview_only true returns the exact effect without saving.",
     inputSchema: object({ revisions, source: line, preview_only: confirmProperties.preview_only }, ["revisions", "source"]),
     run: (api, args) => dayRecords(api, args, "delete"),
   },
@@ -812,7 +892,7 @@ export const tools: Tool[] = [
     name: "list_tasks", title: "List tasks", annotations: read,
     description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all.",
     inputSchema: object({
-      view: { type: "string", enum: ["today", "overdue", "upcoming", "inbox", "all"] },
+      kind: kindField, view: { type: "string", enum: ["today", "overdue", "upcoming", "inbox", "all"] },
       project: { type: "string", description: "Only tasks in the project with this name" },
       limit: { type: "integer", minimum: 1, maximum: 200 },
     }),
@@ -821,9 +901,12 @@ export const tools: Tool[] = [
       if (!["today", "overdue", "upcoming", "inbox", "all"].includes(view as string)) {
         throw new ToolFailure("view must be today, overdue, upcoming, inbox or all");
       }
-      const [tasks, lookup] = await Promise.all([api.all<Task>("tasks?state=open"), names(api)]);
+      const [tasks, lookup] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api)]);
       const wanted = typeof args.project === "string" ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id ?? "none" : null;
+      const kind = taskKind(args.kind);
       const selected = tasks.filter((task) => {
+        if (!taskKind(task.kind)) throw new ToolFailure("Task kind unavailable");
+        if (kind && task.kind !== kind) return false;
         const status = dueStatus(task);
         if (wanted !== null && task.project_id !== wanted) return false;
         if (view === "today") return status === "today" || status === "overdue";
@@ -846,23 +929,28 @@ export const tools: Tool[] = [
       + "Set parent_task_id to add a subtask. Text without a date follows the user's setting: by default it is due today, so it shows in "
       + "their Today view; include a date in the text to schedule it elsewhere.",
     inputSchema: object({
-      text: { type: "string", description: "The task as the user said it" },
+      kind: kindField, text: { type: "string", description: "The task as the user said it" },
       notes: { type: "string", description: "Optional longer notes" },
       parent_task_id: { ...taskId, description: "Parent task ID, to create a subtask" },
     }, ["text"]),
     async run(api, args) {
       const { timezone, new_task_date } = await api.me();
       const parsed = parseTask({ text: text(args.text, "text"), timezone });
+      parsed.tags.forEach(publicTag);
+      const override = taskKind(args.kind);
       const parent = args.parent_task_id === undefined ? null : identifier(args.parent_task_id, "parent_task_id");
       // Like the app's quick entry: an undated top-level task lands on today unless the user chose otherwise.
       if (!parsed.due_at && !parent && new_task_date !== "none") {
         Object.assign(parsed, { due_at: instantOn(Temporal.Now.plainDateISO(timezone), null, timezone).toInstant().toString(), all_day: true });
       }
       const project = parsed.project && !parent ? await ensureProject(api, parsed.project) : null;
+      const kind = inferTaskKind({ override, timed: !!parsed.due_at && !parsed.all_day,
+        durationMinutes: parsed.duration_minutes ?? null,
+        listDefault: !!project && !override && projectMeta((await listDefaults(api))[project.id]).checkOnlyDefault === true });
       const siblings = (await api.all<Task>("tasks?state=open&parent_task_id=" + (parent ?? "root")))
         .filter((task) => parent || task.project_id === (project?.id ?? null));
       const created = await api.call<Task>("POST", "tasks", {
-        title: parsed.title, priority: parsed.priority, timezone,
+        id: crypto.randomUUID(), kind, title: parsed.title, priority: parsed.priority, timezone,
         position: siblings.reduce((max, task) => Math.max(max, task.position), 0) + 1024,
         ...(parsed.due_at ? { due_at: parsed.due_at, all_day: parsed.all_day } : {}),
         ...(parsed.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
@@ -871,12 +959,19 @@ export const tools: Tool[] = [
         ...(typeof args.notes === "string" && args.notes.trim() ? { notes: args.notes.slice(0, 10000) } : {}),
         ...(parent ? { parent_task_id: parent } : project ? { project_id: project.id } : {}),
       });
-      const tags = parsed.tags.length ? await api.all<Tag>("tags") : [];
-      for (const name of parsed.tags) {
-        const tag = tags.find((item) => sameName(item.name, name)) ?? await api.call<Tag>("POST", "tags", { name });
-        await api.call("PUT", "tasks/" + created.id + "/tags/" + tag.id);
+      const attached: string[] = [];
+      try {
+        const tags = parsed.tags.length ? await api.all<Tag>("tags") : [];
+        for (const name of parsed.tags) {
+          const tag = tags.find((item) => sameName(item.name, name)) ?? await api.call<Tag>("POST", "tags", { name });
+          await api.call("PUT", "tasks/" + created.id + "/tags/" + tag.id);
+          attached.push(name);
+        }
+      } catch {
+        return { added: describe(created, project?.name ?? null, attached),
+          warning: "Task saved. Verify kind and tags with list_tasks and repair with update_task. Do not add again." };
       }
-      return { added: describe(created, project?.name ?? null, parsed.tags) };
+      return { added: describe(created, project?.name ?? null, attached) };
     },
   },
   {
@@ -886,7 +981,7 @@ export const tools: Tool[] = [
       + "clear_schedule removes them. project takes a project name, or an empty string to move the task to the inbox. "
       + "add_tags and remove_tags take tag names; a missing tag is created on add. A tag-only change is allowed.",
     inputSchema: object({
-      task_id: taskId, title: { type: "string" }, notes: { type: "string", description: "Empty string clears the notes" },
+      kind: kindField, task_id: taskId, title: { type: "string" }, notes: { type: "string", description: "Empty string clears the notes" },
       priority: { type: "integer", minimum: 1, maximum: 4, description: "1 is highest, 4 is the default" },
       schedule: { type: "string" }, clear_schedule: { type: "boolean" }, project: { type: "string" },
       add_tags: { type: "array", items: { type: "string" }, maxItems: 20 }, remove_tags: { type: "array", items: { type: "string" }, maxItems: 20 },
@@ -894,7 +989,8 @@ export const tools: Tool[] = [
     async run(api, args) {
       const id = identifier(args.task_id, "task_id");
       // Looked up first so a wrong ID fails before a project is created for it.
-      const current = await api.call<Task>("GET", "tasks/" + id);
+      const current = await api.call<Task>("GET", "tasks/" + id + "?include_kind=true");
+      if (!taskKind(current.kind)) throw new ToolFailure("Task kind unavailable");
       const patch: Json = {};
       if (args.title !== undefined) patch.title = text(args.title, "title", 500);
       if (typeof args.notes === "string") patch.notes = args.notes.trim() ? args.notes.slice(0, 10000) : null;
@@ -919,7 +1015,8 @@ export const tools: Tool[] = [
         if (!Array.isArray(value) || value.length > 20) throw new ToolFailure(field + " must be a list of up to 20 tag names");
         return value.map(name => text(name, field, 120));
       };
-      const adding = tagNames("add_tags"), removing = tagNames("remove_tags");
+      const kind = taskKind(args.kind);
+      const adding = tagNames("add_tags").map(publicTag), removing = tagNames("remove_tags").map(publicTag);
       if (adding.some(name => removing.some(other => sameName(name, other)))) throw new ToolFailure("A tag cannot be added and removed at once");
       // Every removal is checked before anything is written, so a wrong name never leaves a half-applied change.
       const allTags = adding.length || removing.length ? await api.all<Tag>("tags") : [];
@@ -931,11 +1028,12 @@ export const tools: Tool[] = [
       if (typeof args.project === "string") {
         Object.assign(patch, { project_id: args.project.trim() ? (await ensureProject(api, args.project)).id : null, section_id: null });
       }
-      if (!move && !Object.keys(patch).length && !adding.length && !dropping.length) {
+      if (!kind && !move && !Object.keys(patch).length && !adding.length && !dropping.length) {
         throw new ToolFailure("Nothing to change: pass at least one field besides task_id");
       }
       let task = move ? await api.call<Task>("PATCH", "tasks/" + id, move) : current;
       if (Object.keys(patch).length) task = await api.call<Task>("PATCH", "tasks/" + id, patch);
+      if (kind) await writeTaskKind(api, id, kind);
       for (const name of adding) {
         const tag = allTags.find(item => sameName(item.name, name)) ?? await api.call<Tag>("POST", "tags", { name });
         if (!allTags.includes(tag)) allTags.push(tag);
@@ -943,7 +1041,7 @@ export const tools: Tool[] = [
       }
       for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
       const lookup = await names(api);
-      return { updated: describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id)) };
+      return { updated: describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id)) };
     },
   },
   {
@@ -1009,7 +1107,7 @@ export const tools: Tool[] = [
       const rows = await api.records(db => db.rest<Json[]>("tasks", { id: "eq." + id, title: "eq." + task.title },
         "DELETE", undefined, "return=representation"));
       if (!Array.isArray(rows) || rows.length !== 1) throw new ToolFailure("Task changed. Nothing was deleted. Preview again.");
-      return { deleted: task.title, subtasks: summary.subtasks };
+      return { deleted: task.title, subtasks: summary.subtasks, ...await cleanTasks(cleanup(api), record, new Set([id, ...descendants.keys()])) };
     },
   },
   {
@@ -1031,7 +1129,10 @@ export const tools: Tool[] = [
     inputSchema: object(),
     async run(api) {
       const [projects, tags, sections] = await Promise.all([api.all<Project>("projects"), api.all<Tag>("tags"), api.all("sections")]);
-      return { projects: projects.map((item) => item.name), tags: tags.map((item) => item.name), projectRows: projects, tagRows: tags, sections };
+      const defaults = projects.length ? await listDefaults(api) : {};
+      const tagRows = visibleTags(tags);
+      const projectRows = projects.map(p => ({ ...p, check_only_default: projectMeta(defaults[p.id]).checkOnlyDefault === true }));
+      return { projects: projects.map((item) => item.name), tags: tagRows.map((item) => item.name), projectRows, tagRows, sections };
     },
   },
   {
@@ -1130,7 +1231,7 @@ export const tools: Tool[] = [
       const habit = await api.call<Habit>("GET", "habits/" + id);
       if (args.mode === "archive") {
         await api.call("PATCH", "habits/" + id, { archive: true });
-        return { archived: habit.name };
+        return { archived: habit.name, ...await cleanHabit(cleanup(api), record, id, "archive") };
       }
       const stats = await api.call<HabitStats>("GET", "habits/" + id + "/stats").catch(() => undefined);
       const history = stats && { completed_periods: stats.completed_periods, current_streak: stats.current_streak, longest_streak: stats.longest_streak };
@@ -1145,28 +1246,33 @@ export const tools: Tool[] = [
       const rows = await api.records(db => db.rest<Json[]>("habits", { id: "eq." + id, name: "eq." + habit.name },
         "DELETE", undefined, "return=representation"));
       if (!Array.isArray(rows) || rows.length !== 1) throw new ToolFailure("Habit changed. Nothing was deleted. Preview again.");
-      return { deleted: habit.name };
+      return { deleted: habit.name, ...await cleanHabit(cleanup(api), record, id, "delete") };
     },
   },
   {
     name: "edit_item", title: "목록·섹션·태그·습관 관리", annotations: write,
-    description: "Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
+    description: "Use project_meta with id and check_only_default for new tasks. Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
       + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control. "
       + "planning_day status logs the bound morning habit once (count 1, never an increment) and then settles the day. role evening with date and status (no revision) logs only the bound evening habit. "
       + "planning_bindings: revision plus morning_habit_id and/or evening_habit_id (a daily, target-1, every-day habit ID, or null to clear). "
+      + "schedule_feedback: only on explicit request, supply revision, date (today or earlier), content (full text up to 2000 Unicode code points, empty string clears). The displaced text stays in other_texts, 다른 기록 in the app. "
       + "planning_draft: revision, date = tomorrow, day_kind (active ID or null for the calendar) and mit_ids (0–3 candidate task IDs). Saving never accepts the draft, completes planning or logs a habit. "
       + "daily_focus: revision, date = current logical day, mit_ids (0–3) and/or evening_ids of open tasks; omitted lists stay. "
-      + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually on the phone (a device setting this cannot read or change). "
+      + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually. "
       + "habit_steps: use habit_id, revision and step_id. step_action add (new lowercase UUID and title), rename (title), move (after_id or null for first), set (date, day_revision, checked boolean). Step changes never write habit logs. Use log_habit separately for an explicit check-in. "
       + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
-      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total). finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
-    inputSchema: object({ ...readingEditProperties, area: { type: "string", enum: ["projects", "sections", "tags", "habits", "reading", "habit_steps", ...planningAreas, ...personalEditAreas] },
+      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly. "
+      + dayTypeHelp.trimEnd(),
+    inputSchema: object({ ...readingEditProperties, check_only_default: { type: "boolean" }, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "habits", "reading", "habit_steps", "day_types", ...planningAreas, ...personalEditAreas] },
+      ...dayTypeFields, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
+      content: { type: "string", maxLength: feedbackLimit,
+        description: "Schedule feedback in Unicode code points. No NUL or unpaired surrogates." },
       role: { type: "string", enum: ["morning", "evening"] },
       morning_habit_id: { type: ["string", "null"] }, evening_habit_id: { type: ["string", "null"] },
       day_kind: { type: ["string", "null"] }, mit_ids: { type: "array", items: { type: "string" }, maxItems: 3 },
@@ -1178,6 +1284,15 @@ export const tools: Tool[] = [
     }, ["area"]),
     async run(api, args) {
       const { area, archive } = args;
+      if (area === "project_meta") return editProjectMeta(api, args);
+      if (area === "tags") {
+        if (typeof args.name === "string") publicTag(args.name);
+        if (typeof args.expected === "string") publicTag(args.expected);
+        if (args.id && (await api.all<Tag>("tags")).some(t => t.id === args.id && isHiddenTag(t.name))) {
+          throw new ToolFailure("Unknown tag");
+        }
+      }
+      if (area === "day_types") return editDayType(api, args);
       if (area === "habit_steps") return habitSteps(api, args, "edit");
       if (isPlanningArea(area)) return planning(api, args, true);
       if (isPersonalEditArea(area)) return personal(api, args, true);
@@ -1215,11 +1330,12 @@ export const tools: Tool[] = [
         if (typeof expected !== "string" || !expected.trim() || expected.length > 120) throw new ToolFailure("Supply the current name as expected.");
         filter.name = "eq." + expected;
       }
-      return api.records(async db => {
+      const saved = await api.records(async db => {
         const rows = await db.rest<Json[]>(area, filter, "PATCH", patch, "return=representation");
         if (rows.length !== 1) throw new ToolFailure("Item changed. Read again before editing.");
         return rows[0];
       });
+      return "archive" in args ? { ...saved, ...await cleanHabit(cleanup(api), record, id, archive ? "archive" : "restore") } : saved;
     },
   },
 ];

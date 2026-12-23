@@ -121,32 +121,79 @@ test('storage pressure falls back to a self-contained row and small clients neve
   assert.equal(mem.size, 1);
 });
 
-test('a restore never throws: a failed read is retried, an unreadable row is copied aside and nothing is removed', async () => {
+test('a restore never throws, and a row it could not read is never saved over', async () => {
   const { cache, mem } = setup();
   await cache.write(snapshot([], 2), day);
   const saved = mem.get(key)!;
-  let failures = 1;
+  let failing = 0;
+  let full = false;
   const flaky = {
-    async setItem(name: string, raw: string) { mem.set(name, raw); },
+    async setItem(name: string, raw: string) {
+      if (full) throw new Error('full');
+      mem.set(name, raw);
+    },
     async getItem(name: string) {
-      if (failures-- > 0) throw new Error('read');
+      if (name !== key + '/row' && failing > 0) {
+        failing -= 1;
+        throw new Error('read');
+      }
       return mem.get(name) ?? null;
     },
     async removeItem(name: string) { mem.delete(name); },
   };
   const reopen = () => createCacheStorage(flaky, key, () => 'x');
-  // One rejected read, then the queued writes come back.
-  assert.deepEqual((await reopen().restoreClient())?.clientState, snapshot([], 2).clientState);
-  // A read that keeps failing starts empty and leaves the row where it was.
-  failures = 2;
-  assert.equal(await reopen().restoreClient(), undefined);
+  // One rejected read, then the queued writes come back and the same row stays in use.
+  failing = 1;
+  const steady = reopen();
+  assert.deepEqual((await steady.restoreClient())?.clientState, snapshot([], 2).clientState);
+  await steady.write(snapshot([], 2), day);
+  assert.deepEqual([...mem.keys()], [key]);
+
+  // A read that keeps failing starts empty. Nothing replaces the row, not even when the disk is full at first.
+  failing = 2;
+  const unread = reopen();
+  assert.equal(await unread.restoreClient(), undefined);
+  full = true;
+  await assert.rejects(unread.write(snapshot([], 1), day));
+  full = false;
+  await unread.write(snapshot([], 1), day);
   assert.equal(mem.get(key), saved);
-  // A truncated or malformed row is copied before anything can overwrite it.
-  for (const broken of [saved.slice(0, -5), JSON.stringify({ timestamp: 1, buster: 'v1' })]) {
-    mem.set(key, broken);
-    mem.delete(key + '/corrupt');
-    assert.equal(await reopen().restoreClient(), undefined);
-    assert.equal(mem.get(key + '/corrupt'), broken);
-    assert.equal(mem.get(key), broken);
+  assert.equal((await reopen().restoreClient())?.clientState.mutations.length, 1);
+
+  // Each later unreadable row is left behind too, and what was saved since is what comes back.
+  const kept = new Map([[key, saved]]);
+  const noState = { ...snapshot([], 1), clientState: { queries: [], mutations: [null] } };
+  for (const [i, broken] of [saved.slice(0, -5), JSON.stringify({ timestamp: 1, buster: 'v1' }),
+    JSON.stringify({ ...snapshot([], 1), timestamp: undefined }), JSON.stringify(noState)].entries()) {
+    const current = key + '/' + (i + 2);
+    mem.set(current, broken);
+    kept.set(current, broken);
+    const next = reopen();
+    assert.equal(await next.restoreClient(), undefined);
+    await next.write(snapshot([], i + 3), day);
+    await next.write(snapshot([], i + 4), day);
+    for (const [name, raw] of kept) assert.equal(mem.get(name), raw);
+    assert.equal((await reopen().restoreClient())?.clientState.mutations.length, i + 4);
   }
+
+  // Signing out clears the row in use, unread or not, so the next account never opens it.
+  mem.set(key + '/6', '{');
+  const leaving = reopen();
+  await leaving.restoreClient();
+  await leaving.removeClient();
+  assert.equal(await reopen().restoreClient(), undefined);
+  // Nor does an older build, which only knows the first row.
+  assert.deepEqual([...mem.keys()], []);
+  await leaving.write(snapshot([], 1), day);
+  assert.deepEqual([...mem.keys()], [key]);
+
+  // A clear that fails halfway still points past whatever is left.
+  mem.set(key + '/row', '3');
+  for (const name of [key, key + '/2', key + '/3']) mem.set(name, saved);
+  const stuck = createCacheStorage({ ...flaky, async removeItem(name) {
+    if (name === key) throw new Error('busy');
+    mem.delete(name);
+  } }, key, () => 'x');
+  await assert.rejects(stuck.removeClient());
+  assert.equal(await reopen().restoreClient(), undefined);
 });

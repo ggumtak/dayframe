@@ -1,4 +1,7 @@
 import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
+import {
+  addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
+} from '../../../../../packages/shared/scheduleFeedback.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
@@ -14,6 +17,7 @@ import { importSteps, type StepBook } from '../habitSteps/state.ts';
 import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
+import { isEbookKey, readEbook } from '../reading/ebook.ts';
 import { isReadingKey, readReading } from '../reading/state.ts';
 import { cleanReminder } from '../reminders/lead.ts';
 import { isReminderTime } from '../reminders/plan.ts';
@@ -141,6 +145,10 @@ const notes: Record<string, (raw: string) => object | undefined> = {
     const map = parseWeeklyMemos(raw);
     return Object.keys(map).length ? map : undefined;
   },
+  [feedbackDomain]: raw => {
+    const map = cleanFeedbacks(JSON.parse(raw));
+    return Object.keys(map).length ? map : undefined;
+  },
   [rewriteKey]: raw => {
     const rewrites = parseRewriteMap(raw);
     return Object.keys(rewrites).length ? rewrites : undefined;
@@ -156,7 +164,7 @@ const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
   'dayframe-habit-meta-v1': v => keyed(v, habit),
   'dayframe-project-meta-v1': v => keyed(v, item => object(item) ? {
     ...pick(item, ['color', 'icon']),
-    ...Object.fromEntries(['checklistMode', 'pinned', 'showProgress'].filter(k => typeof item[k] === 'boolean').map(k => [k, item[k]])),
+    ...Object.fromEntries(['checklistMode', 'pinned', 'showProgress', 'checkOnlyDefault'].filter(k => typeof item[k] === 'boolean').map(k => [k, item[k]])),
   } : undefined),
   'dayframe-task-links-v1': v => keyed(v, link => object(link) && (link.kind === 'task' || link.kind === 'habit') && text(link.id)
     ? { kind: link.kind, id: link.id } : undefined),
@@ -246,6 +254,11 @@ export function sanitizeDevice(device: Device): Device {
       kept[key] = JSON.stringify(readReading(key, JSON.parse(raw)));
       continue;
     }
+    if (isEbookKey(key)) {
+      // Only a note beside the bookmark. One this version can't read never blocks the file.
+      try { kept[key] = JSON.stringify(readEbook(key, JSON.parse(raw))); } catch { /* Skip it. */ }
+      continue;
+    }
     if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
@@ -316,6 +329,10 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       const here = parseWeeklyMemo(id, prior);
       const there = parseWeeklyMemo(id, next);
       if (here && there) merged[id] = mergeWeeklyMemo(here, there);
+    } else if (key === feedbackDomain) {
+      // The file's text joins the copies. It never replaces a text, a clear or a copy kept here.
+      const here = parseFeedback(id, prior), there = parseFeedback(id, next);
+      if (here && there) merged[id] = addFeedbackCopies(here, [...there.otherTexts ?? [], there.content]);
     } else if (key === rewriteKey) {
       const here = parseRewriteDay(id, prior);
       const there = parseRewriteDay(id, next);
@@ -376,7 +393,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       if (next !== prior) writes[key] = JSON.stringify(next);
       continue;
     }
-    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
+    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key) || isEbookKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }

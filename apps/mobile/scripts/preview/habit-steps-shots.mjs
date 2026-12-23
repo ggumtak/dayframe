@@ -144,6 +144,21 @@ const offline = shot('offline-last', '/habits', [{ measure: async page => {
   { measure: async page => { await page.getByLabel(name + ' 기록 취소', { exact: true }).first().waitFor({ timeout: 3000 }); } }], 2);
 offline.prepare = auto.prepare;
 offline.initScript += watchStepLogs;
+// The server refuses the habit check of an online last step: the same line offers it.
+const refused = shot('refused-last', '/habits', [tap('물 채우기 · ' + name + ' (' + today + ')'),
+  { expectText: '습관 체크가 남았어요.' }, { measure: async page => {
+    if ((await page.evaluate(() => window.stepLogs)).join() !== 'PUT') throw Error('Expected one refused check');
+  } }, { click: { text: '체크하기' } }, { expectText: '실행 취소' }, { rejectText: '습관 체크가 남았어요.' }], 2);
+refused.prepare = auto.prepare;
+refused.initScript += `;(() => { const f = window.fetch; window.fetch = (u, a) => String(u).includes('/step-logs/') && a?.method === 'PUT'
+  ? Promise.resolve(new Response(JSON.stringify({ error: { code: 'BAD', message: 'x' } }), { status: 400, headers: { 'content-type': 'application/json' } })) : f(u, a); })();` + watchStepLogs;
+const lineFits = [[360, false], [320, false], [360, true], [320, true]].map(([width, large]) => {
+  const line = shot('unrecorded-' + width + (large ? '-large' : ''), '/habits', [tap('물 채우기 · ' + name + ' (' + today + ')'),
+    { expectText: '습관 체크가 남았어요.' }, { measure: async page => {
+      await page.getByText('체크하기', { exact: true }).first().evaluate(el => el.scrollIntoView({ block: 'center' }));
+    } }], 2, 1, 'list', width, large);
+  return Object.assign(line, { prepare: refused.prepare, initScript: line.initScript + refused.initScript.slice(refused.initScript.indexOf(';(() => { const f')) });
+});
 const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async page => {
   const check = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true });
   if (!await check.isDisabled()) throw Error('Archived step is writable');
@@ -152,9 +167,9 @@ archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); 
 export default [
   grouped, archived, chain, runner,
   restore,
-  auto, undo, draft, offline,
-  shot('adjust-row', '/habit/' + ids.detailHabit, [center('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { snap: 'row' },
-    tap('오늘 기록 조절, 쉬어가기 · 건너뛰기'), { expectText: '건너뛰기' }], 3),
+  auto, undo, draft, offline, refused, ...lineFits,
+  shot('adjust-row', '/habit/' + ids.detailHabit, [center('오늘 기록 바꾸기, 쉬어가기 · 건너뛰기'), { snap: 'row' },
+    tap('오늘 기록 바꾸기, 쉬어가기 · 건너뛰기'), { expectText: '건너뛰기' }], 3),
   shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 항목 추가해 줘' } },
     tap('자유 부탁'), { wait: 600 }, { expectText: '항목 추가' }, { snap: 'proposal' },
     tap('선택한 1개 적용'), { expectText: '실행 취소' }, { snap: 'applied' }, { click: { text: '실행 취소' } },

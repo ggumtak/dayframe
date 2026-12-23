@@ -5,12 +5,15 @@ import { Button, Card, Loading, Txt } from '@/components/ui';
 import { CARD_GAP, CARD_INSET, space } from '@/theme';
 
 import * as c from './copy';
+import type { EbookReplica } from './ebook';
 import type { ReadingView } from './model';
 import type { useReading } from './useReading';
 
 export type Panel = { kind: 'goal' | 'add' | 'order' | 'history' | 'review' }
   | { kind: 'log' | 'manage' | 'edit'; bookId: string; date?: string };
-export type EditorProps = { owner: string; view: ReadingView; show: (panel: Panel) => void; close: () => void };
+export type EditorProps = { owner: string; view: ReadingView; show: (panel: Panel) => void; close: () => void;
+  /** Null when e-book rows can't be read on this device. */
+  ebooks: EbookReplica | null };
 
 export function ReadingState({ state }: { state: ReturnType<typeof useReading> }) {
   const [queued, setQueued] = useState(false);

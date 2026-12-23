@@ -22,7 +22,7 @@ const source = `
     }
     return state.book;
   };
-  export const checkInFromStep = (...args) => state.writes.push(args), habitHistory = () => state.logs,
+  export const checkInFromStep = async (...args) => { state.writes.push(args); return state.confirmed; }, habitHistory = () => state.logs,
     periodProgress = () => 0, checkInMessage = () => '', habitDateLabel = () => '';
 `;
 const url = 'data:text/javascript,' + encodeURIComponent(source);
@@ -76,8 +76,10 @@ test('only a fresh direct tap logs, retries and assistant changes do not, guards
   } finally { onlineManager.setOnline(true); }
   assert.deepEqual(state.writes, []);
   await commitStep(owner, habit, date, { ...check, checked: false });
-  await tapStep(owner, habit, { ...tap, op: id() }, false);
+  state.confirmed = false;
+  const refused = await tapStep(owner, habit, { ...tap, op: id() }, false);
   assert.deepEqual(state.writes, [[owner, habit.id, date, '']]);
+  assert.equal(await refused.checkIn, false);
 });
 
 test('confirmed duplicate deletions use the preceding saved rows but reject an external change', async () => {

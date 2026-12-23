@@ -1,3 +1,4 @@
+import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -30,7 +31,7 @@ import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
-import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, viewStep } from '@/features/keyboard';
 import { QuickAddHeaderButton, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { getHabitProgressToday, habitPlannedTotalSets } from '@/features/routineRun/pomodoroProgress';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
@@ -372,7 +373,10 @@ export default function Focus() {
   const params = useLocalSearchParams<{ taskId?: string; habitId?: string; duration?: string; autostart?: string; at?: string }>();
   const { data: sessions } = useFocusSessions();
   const { data: habits } = useHabits();
-  const { tasks, byId, children } = useTaskIndex();
+  const { tasks: allTasks, byId, children } = useTaskIndex();
+  const { focusable } = useTaskKinds();
+  const tasks = useMemo(() => allTasks.filter(t => focusable.has(t.id)),
+    [allTasks, focusable]);
   const { completedChildren } = useSubtaskProgress();
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
@@ -727,9 +731,9 @@ export default function Focus() {
         }
         return true;
       }
-      if (!running && (matchesCombo(event, ']') || matchesCombo(event, '['))) {
+      const step = running ? 0 : viewStep(event);
+      if (step) {
         if (!event.repeat) {
-          const step = matchesCombo(event, '[') ? -1 : 1;
           const nextMode = FOCUS_MODES[(FOCUS_MODES.indexOf(prefs.mode) + step + FOCUS_MODES.length) % FOCUS_MODES.length];
           if (nextMode !== 'pomodoro' && onBreak) endRest();
           setFocusPrefs({ mode: nextMode });

@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { afterEach, before, beforeEach, test } from 'node:test';
+import { dehydrate, hydrate, QueryClient } from '@tanstack/react-query';
+
+import { cachedData, emptyData } from '../features/backup/offlineData.ts';
+import { planRestore } from '../features/backup/format.ts';
+import { CHECK_ONLY_TAG, completedRows, type TaskKind } from '../features/tasks/taskKind.ts';
+import { ApiFailure, MutationAbortedError, shouldRetryWrite } from '../lib/apiErrors.ts';
+import type { Task } from '../lib/shared.ts';
+import { keys, writes } from './keys.ts';
+
+// The registered write handlers and the real request code, with the account, the device and the network replaced.
+const mock = 'data:text/javascript,' + encodeURIComponent(`
+  export const state = {};
+  export let queryClient;
+  export const reset = client => { queryClient = client; Object.assign(state, { claimed: 'A', session: 'A', saves: 0, toast: null }); };
+  const token = user => 'h.' + btoa(JSON.stringify({ sub: user })) + '.s';
+  const session = async owner => state.session && (owner === undefined || owner === state.session) ? token(state.session) : null;
+  export const accessToken = session, refreshedToken = session;
+  export const claimedAccountId = () => state.claimed;
+  export const checkpointWrites = async () => { state.saves++; }, flushPersistedClient = async () => true;
+  export const hold = async () => {}, settle = () => {};
+  export const apiBase = 'https://example.invalid', env = { supabaseKey: 'anon' };
+  export const showToast = (text, options) => { state.toast = options; };
+  export const getPersonalPrefs = () => ({ dayStartHour: 0 }), usePersonalPrefs = getPersonalPrefs;
+  export const completionDismissKey = () => '', useDismissedCompletions = () => new Set();
+  export const deviceTimeZone = () => 'Asia/Seoul', logicalDayStart = () => {}, parsedDue = () => {}, sameInstant = () => true;
+  export const logicalToday = () => '2026-12-23', Temporal = { Instant: { from: at => at }, Now: { instant: () => 0 } };
+  export const uuid = () => 'id';
+  export const resolvedListChecks = async () => true, listChecks = () => true;
+  export const nextOccurrence = () => {}, occurrenceFloor = () => {}, movedOccurrenceSlot = () => null;
+  export const runCopy = { loading: '' };
+`);
+const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared', '@/features/settings/prefsStore',
+  '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
+const { state, reset } = await import(mock);
+let api: typeof import('../lib/api.ts').api;
+let refreshKinds: () => void;
+let liveKinds: typeof import('../features/tasks/useTaskKinds.ts').liveKinds;
+let setTaskKind: typeof import('./tasks.ts').setTaskKind;
+before(async () => {
+  const src = new URL('../', import.meta.url).href;
+  const hooks = registerHooks({ resolve(name, context, next) {
+    if (!context.parentURL?.startsWith(src)) return next(name, context);
+    if (mocked.has(name)) return { shortCircuit: true, url: mock };
+    if (name.startsWith('@/')) return next(src + name.slice(2) + '.ts', context);
+    return next(name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, context);
+  } });
+  try {
+    // The handlers register on the client that exists at import time.
+    reset(new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity, networkMode: 'always' } } }));
+    client = (await import(mock)).queryClient;
+    ({ setTaskKind } = await import('./tasks.ts'));
+    ({ api } = await import('../lib/api.ts'));
+    ({ liveKinds, refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
+  } finally { hooks.deregister(); }
+});
+
+let client: QueryClient;
+let calls: { who: string; request: string; body: Record<string, unknown> }[];
+let reply: (request: string, body: Record<string, unknown>) => Response | Promise<Response>;
+const originalFetch = globalThis.fetch;
+beforeEach(() => {
+  client.clear();
+  reset(client);
+  calls = [];
+  globalThis.fetch = async (input, init) => {
+    const who = JSON.parse(atob(new Headers(init?.headers).get('Authorization')!.split('.')[1])).sub;
+    const request = init?.method + ' ' + new URL(String(input)).pathname;
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    calls.push({ who, request, body });
+    return reply(request, body);
+  };
+});
+afterEach(() => { globalThis.fetch = originalFetch; client.clear(); });
+
+const kindChange = (kind: TaskKind) => ({ taskId: 't', attach: [], detach: [], kind });
+const run = (key: readonly string[], vars: unknown) =>
+  client.getMutationCache().build<unknown, Error, unknown, unknown>(client, { mutationKey: key }).execute(vars);
+const row = (id: string, extra: Partial<Task> = {}) => ({
+  id, user_id: 'A', title: id, kind: 'focus', project_id: null, completed_at: null, due_at: null, recurrence_rule: null, ...extra,
+}) as Task;
+const open = () => client.getQueryData<Task[]>(keys.tasks)!;
+const failure = (status: number, code: string) => Response.json({ error: { code, message: '' } }, { status });
+/** Holds the first answer to `request` until the test lets it go. */
+function delayed(request: string, answer: Response) {
+  let release = () => {};
+  let sent = () => {};
+  const waiting = new Promise<void>(resolve => { sent = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const next = reply;
+  let held = false;
+  reply = async (path, body) => {
+    if (path !== request || held) return next(path, body);
+    held = true;
+    sent();
+    await gate;
+    return answer;
+  };
+  return { waiting, release };
+}
+
+test('a late 401 after sign-out and another sign-in never sends the text with the new account', async () => {
+  reply = () => Response.json({ id: 'x' });
+  client.setQueryData(keys.tasks, []);
+  for (const [request, send] of [
+    ['POST /tasks', () => run(writes.createTask, { id: 't', input: { title: 'private' } })],
+    ['POST /projects', () => run(writes.createProject, 'private')],
+    ['POST /tags', () => run(writes.createTag, 'private')],
+    // Writes that are not bound to an owner stop at the retry too.
+    ['POST /habits', () => api.createHabit({ name: 'private' } as never)],
+  ] as const) {
+    Object.assign(state, { claimed: 'A', session: 'A' });
+    calls = [];
+    const late = delayed(request, failure(401, 'UNAUTHORIZED'));
+    const write = send();
+    await late.waiting;
+    Object.assign(state, { claimed: 'B', session: 'B' });
+    late.release();
+    await assert.rejects(write);
+    assert.deepEqual(calls.map(call => call.who), ['A'], request);
+  }
+});
+
+test('an account change between two requests of one write stops it, and a mere sign-out keeps it queued', async () => {
+  const vars = () => ({ id: 't', input: { title: 'milk' }, projectName: 'shop', tagNames: ['home'] });
+  const server = (request: string) => {
+    if (request === 'POST /projects') return Response.json({ id: 'p', name: 'shop' });
+    if (request === 'POST /tags') return Response.json({ id: 'tag', name: 'home' });
+    return request === 'POST /tasks' ? Response.json(row('t', { kind: 'check' })) : new Response(null, { status: 204 });
+  };
+  reply = server;
+  client.setQueryData(keys.projects, []);
+  let late = delayed('POST /projects', Response.json({ id: 'p', name: 'shop' }));
+  let write = run(writes.createTask, vars());
+  await late.waiting;
+  Object.assign(state, { claimed: 'B', session: 'B' });
+  late.release();
+  await assert.rejects(write, MutationAbortedError);
+  assert.deepEqual(calls.map(call => call.request), ['POST /projects']);
+  assert.deepEqual(client.getQueryData(keys.projects), []);
+
+  // A revoked session while the task was being created: retried like a 401 instead of being dropped.
+  Object.assign(state, { claimed: 'A', session: 'A' });
+  reply = server;
+  late = delayed('POST /tasks', Response.json(row('t', { kind: 'check' })));
+  const queued = vars();
+  write = run(writes.createTask, queued);
+  await late.waiting;
+  Object.assign(state, { claimed: null, session: null });
+  late.release();
+  await assert.rejects(write, error => error instanceof ApiFailure && error.status === 401 && shouldRetryWrite(error));
+  await assert.rejects(run(writes.setTaskTags, kindChange('check')), shouldRetryWrite);
+  Object.assign(state, { claimed: 'A', session: 'A' });
+  calls = [];
+  await run(writes.createTask, queued);
+  assert.deepEqual(calls.map(call => call.request), ['POST /tasks', 'POST /tags', 'PUT /tasks/t/tags/tag']);
+});
+
+test('a kind change answered after the task was completed reaches every copy, both ways', async () => {
+  const tag = { id: 'marker', user_id: 'A', name: CHECK_ONLY_TAG, created_at: '' };
+  for (const [from, to] of [['focus', 'check'], ['check', 'focus']] as [TaskKind, TaskKind][]) {
+    client.clear();
+    const link = { user_id: 'A', task_id: 't', tag_id: tag.id };
+    client.setQueryData(keys.tags, [tag]);
+    client.setQueryData(keys.taskTags, from === 'check' ? [link] : []);
+    client.setQueryData(keys.tasks, [row('t', { kind: from })]);
+    client.setQueryData(keys.completedTasks, [row('other', { completed_at: 'x', kind: 'check' })], { updatedAt: 20 });
+    client.setQueryData(keys.completedSubtasks('parent'), [row('t', { completed_at: 'x', kind: from }), row('other', { completed_at: 'x' })], { updatedAt: 10 });
+    client.setQueryData(keys.doneOn('2026-12-23', 0), []);
+    reply = request => (request === 'GET /tags' ? Response.json({ items: [tag], nextOffset: null }) : new Response(null, { status: 204 }));
+    const late = delayed((to === 'check' ? 'PUT' : 'DELETE') + ' /tasks/t/tags/marker', new Response(null, { status: 204 }));
+    const change = run(writes.setTaskTags, kindChange(to));
+    await late.waiting;
+    // The completion stalls offline behind the change, in the shared order of writes.
+    const completion = client.getMutationCache().build(client, { mutationKey: writes.completeTask, retry: false });
+    reply = () => { throw new Error('offline'); };
+    const stalled = completion.execute({ id: 't', request_id: 'r', expected_updated_at: '', occurrence_due_at: null, completed_at: 'now' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(open(), []);
+    late.release();
+    await change;
+    for (const key of [keys.completedTasks, keys.completedSubtasks('parent')]) {
+      assert.equal(client.getQueryData<Task[]>(key)!.find(task => task.id === 't')?.kind, to);
+    }
+    assert.equal(client.getQueryData<{ task: Task }[]>(keys.doneOn('2026-12-23', 0))![0].task.kind, to);
+    // An older parent list did not become the newest answer for its other rows.
+    assert.equal(client.getQueryState(keys.completedSubtasks('parent'))!.dataUpdatedAt, 10);
+    assert.equal(completedRows(client).filter(task => task.id === 'other').at(-1)?.kind, 'check');
+    const backup = cachedData(client, 'A');
+    assert.deepEqual(backup.task_tags.filter(item => item.task_id === 't'), to === 'check' ? [link] : []);
+    await assert.rejects(stalled);
+    reply = () => failure(500, 'SERVER');
+    await assert.rejects(run(writes.reopenTask, row('t', { kind: from, completed_at: 'now' })));
+    assert.equal(open().find(task => task.id === 't')?.kind, to);
+  }
+});
+
+test('a kind change saved offline is an empty tag edit to a build that does not know it, and still lands here', async () => {
+  const tag = { id: 'marker', user_id: 'A', name: CHECK_ONLY_TAG, created_at: '' };
+  client.setQueryData(keys.tasks, [row('t')]);
+  client.setQueryData(keys.tags, [tag]);
+  client.setQueryData(keys.taskTags, []);
+  reply = () => new Promise(() => {}); // no answer yet
+  setTaskKind('t', 'check');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...liveKinds().checks], ['t']);
+  const disk = JSON.parse(JSON.stringify(dehydrate(client, { shouldDehydrateMutation: () => true }))).mutations;
+  assert.equal(disk.length, 1);
+  // App 3.6.0 has a handler for exactly this key and does nothing for empty lists, so nothing waits behind it.
+  assert.deepEqual(disk[0].mutationKey, ['write', 'task', 'tags']);
+  assert.deepEqual(disk[0].state.variables, { taskId: 't', attach: [], detach: [], kind: 'check' });
+
+  client.getMutationCache().clear();
+  reply = () => new Response(null, { status: 204 });
+  hydrate(client, { queries: [], mutations: [{ ...disk[0], state: { ...disk[0].state, isPaused: true } }] });
+  assert.deepEqual([...liveKinds().checks], ['t']);
+  calls = [];
+  await client.getMutationCache().getAll()[0].continue();
+  assert.deepEqual(calls.map(call => call.request), ['PUT /tasks/t/tags/marker']);
+  assert.equal(open()[0].kind, 'check');
+});
+
+test('a backup between finding the list and creating the task keeps the list', async () => {
+  reply = () => failure(500, 'SERVER');
+  for (const edit of ['none', 'moved', 'joined'] as const) {
+    client.setQueryData<Task[]>(keys.tasks, []);
+    client.setQueryData(keys.projects, []);
+    const list = delayed('POST /projects', Response.json({ id: 'p', user_id: 'A', name: 'shop' }));
+    const late = delayed('POST /tasks', failure(500, 'SERVER'));
+    const write = run(writes.createTask, { id: 't', input: { title: 'errand' }, projectName: 'shop' });
+    await list.waiting;
+    assert.equal(open()[0].project_id, null);
+    client.setQueryData<Task[]>(keys.tasks, rows => rows!.map(task => (edit === 'joined' ? { ...task, user_id: 'A', project_id: null } : task)));
+    if (edit === 'moved') {
+      client.getMutationCache().build(client, { mutationKey: writes.updateTask }, {
+        status: 'pending', variables: { id: 't', patch: { project_id: null } }, submittedAt: 1, isPaused: true,
+        data: undefined, context: undefined, error: null, failureCount: 0, failureReason: null,
+      });
+    }
+    list.release();
+    await late.waiting;
+    assert.equal(calls.at(-1)?.body.project_id, 'p');
+    assert.equal(open()[0].project_id, edit === 'none' ? 'p' : null);
+    if (edit === 'none') {
+      const plan = planRestore(cachedData(client, 'A'), emptyData());
+      assert.equal(plan.tasks[0].project_id, 'p');
+      assert.equal(plan.tasks[0].kind, 'check');
+    }
+    client.getMutationCache().clear(); // the queued move is not part of this
+    late.release();
+    await assert.rejects(write);
+  }
+});
+
+test('one kind refresh asks again for the shared lists only', async () => {
+  const fetched: string[] = [];
+  const cache = async (key: readonly string[]) => {
+    await client.fetchQuery({ queryKey: key, queryFn: () => { fetched.push(key.join('/')); return []; } });
+  };
+  for (const key of [keys.tasks, keys.completedTasks, keys.tags, keys.taskTags]) await cache(key);
+  for (let parent = 0; parent < 12; parent += 1) await cache(keys.completedSubtasks('p' + parent));
+  fetched.length = 0;
+  refreshKinds();
+  state.toast.onAction();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fetched.sort(), ['tags', 'task-tags', 'tasks/completed', 'tasks/open']);
+});

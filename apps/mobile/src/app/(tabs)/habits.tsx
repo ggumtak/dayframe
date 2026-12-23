@@ -39,7 +39,7 @@ import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/Routine
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
-import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, viewStep } from '@/features/keyboard';
 import * as planningCopy from '@/features/planning/copy';
 import { usePlanningExtras } from '@/features/planning/usePlanningRoles';
 import { useFocusPrefs } from '@/features/focus/prefs';
@@ -193,7 +193,7 @@ export default function Habits() {
   useAssistantSource(focused && skin, { screen: 'skin' });
   useKeyHandler(event => {
     if (event.editing || event.modal || (skin && edit)) return false;
-    if (!['[', ']'].some(key => matchesCombo(event, key))) return false;
+    if (!viewStep(event)) return false;
     if (!event.repeat) select(!skin);
     return true;
   }, { priority: KEY_PRIORITY.screen, enabled: focused });

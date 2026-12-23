@@ -1,3 +1,8 @@
+import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/assistant';
+import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
+import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
 import { applyStepProposal, assertReadable, type StepBatch, stepToday } from '@/features/habitSteps/actions';
 import { habitDetailsForPrompt, parentLabel, type StepContext, undoBatch } from '@/features/habitSteps/assistant';
 import { stepCopy } from '@/features/habitSteps/copy';
@@ -39,6 +44,7 @@ import {
   useTaskActions,
   useTasks,
   withDescendants,
+  setTaskKind,
 } from '@/data/tasks';
 import {
   appendChatToRoom,
@@ -97,16 +103,17 @@ import {
   type CommandTaskInput,
   commandUserParts,
   needsInstalledApps,
+  needsScheduleFeedback,
   pickAskEffort,
 } from '@/features/ai/prompts';
 import {
   type AiSettingKey,
   type CommandAction,
-  type CommandActionKind,
   type CommandHabitDays,
   type CommandInstalledApp,
   commandSchema,
 } from '@/features/ai/schemas';
+import { appsForPrompt } from '@/features/ai/installedApps';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
 import {
   allDayKinds,
@@ -183,6 +190,7 @@ import {
   rotationSummaryLabel,
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
+import { keepSubjectLinks } from '@/features/routineRun/subjectApps';
 import { getPreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
@@ -222,6 +230,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import {
   deleteProjectMeta,
+  listChecks,
   patchProjectMeta,
   PROJECT_COLORS,
   type ProjectMeta,
@@ -278,7 +287,7 @@ const MAX_CONTEXT_TASKS = 80;
 const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
 const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
-const DIARY_KEPT = '바꾸기 전 글은 그날의 다른 기록에 남겨 뒀어요.';
+const DIARY_KEPT = "원래 있던 글은 '이 날짜의 다른 기록'에 그대로 남겨 두었어요.";
 const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
 const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
@@ -295,7 +304,7 @@ function getCachedInstalledApps(): CommandInstalledApp[] {
     return installedAppsCache.apps;
   }
   try {
-    const apps = (guard?.listApps?.() ?? []).slice(0, MAX_CONTEXT_APPS).map((app) => ({
+    const apps = (guard?.listApps?.() ?? []).map((app) => ({
       package: app.package,
       label: app.label,
     }));
@@ -509,14 +518,17 @@ function enrichPomodoroSubjects(
   subjects: readonly PomodoroSubject[],
   habits: Iterable<Habit>,
   habitMetaMap: Record<string, HabitMeta>,
+  previous?: readonly PomodoroSubject[],
 ): PomodoroSubject[] {
   const activeByName = new Map<string, Habit>();
+  const active = new Set<string>();
   for (const habit of habits) {
     if (habit.archived_at) continue;
+    active.add(habit.id);
     const key = normalizeNameKey(habit.name);
     if (!activeByName.has(key)) activeByName.set(key, habit);
   }
-  return subjects.map((subject) => {
+  return keepSubjectLinks(subjects.map((subject) => {
     const matched = activeByName.get(normalizeNameKey(subject.name));
     if (!matched) return { ...subject };
     const meta = habitMetaMap[matched.id];
@@ -526,7 +538,7 @@ function enrichPomodoroSubjects(
       ...(meta?.app ? { app: meta.app } : {}),
       ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
     };
-  });
+  }), previous, (id) => active.has(id));
 }
 
 function formatOrderedPreview(names: readonly string[]): string {
@@ -639,6 +651,7 @@ function describeTaskAfter(
 
 function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
+  if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
@@ -674,6 +687,14 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   } = context;
 
   if (action.kind === 'add_task') {
+    const listId = action.projectId ?? (action.sectionId && action.sectionId !== 'clear'
+      ? sectionById.get(action.sectionId)?.project_id
+      : [...projectById].find(([, name]) => name.toLowerCase() === action.list?.toLowerCase())?.[0]);
+    const kind = inferTaskKind({
+      override: action.taskKind, timed: typeof action.minutes === 'number',
+      durationMinutes: typeof action.durationMinutes === 'number' ? action.durationMinutes : null,
+      listDefault: !action.parentTaskId && listChecks(listId),
+    });
     const parentTitle = action.parentTaskId ? taskById.get(action.parentTaskId)?.title : null;
     const listLabel = action.list && action.list !== 'inbox'
       ? `#${action.list}`
@@ -694,6 +715,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
       listLabel,
       sectionLabel ? `섹션 ${sectionLabel}` : null,
+      kindCopy[kind],
+      ...describeApp(action.taskApp),
       action.addTags.length ? action.addTags.map((t) => `@${t}`).join(' ') : null,
       action.isMit ? '오늘의 핵심' : null,
       action.isEvening ? '오늘 저녁' : null,
@@ -726,6 +749,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     else if (action.projectId && projectById.has(action.projectId)) parts.push(`#${projectById.get(action.projectId)}`);
     if (action.sectionId === 'clear') parts.push('섹션 해제');
     else if (action.sectionId && sectionById.has(action.sectionId)) parts.push(`섹션 ${sectionById.get(action.sectionId)!.name}`);
+    if (action.taskKind) parts.push(kindCopy[action.taskKind]);
+    parts.push(...describeApp(action.taskApp));
     if (action.addTags.length) parts.push(action.addTags.map((t) => `+@${t}`).join(' '));
     if (action.removeTags.length) parts.push(action.removeTags.map((t) => `-@${t}`).join(' '));
     if (action.isMit === true) parts.push('오늘의 핵심 지정');
@@ -791,6 +816,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const parts = [
       colorEntry ? `색상 ${colorEntry.label}` : null,
       action.listIcon ? `아이콘 ${action.listIcon}` : null,
+      action.listCheckOnlyDefault ? kindCopy.listDefault : null,
       action.listChecklistMode ? '체크리스트 모드' : null,
       action.listPinned ? '상단 고정' : null,
       action.listShowProgress ? '진행률 표시' : null,
@@ -811,6 +837,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       action.title && action.title !== currentName ? `이름 → #${action.title}` : null,
       colorEntry ? `색상 ${colorEntry.label}` : null,
       action.listIcon ? `아이콘 ${action.listIcon}` : null,
+      action.listCheckOnlyDefault === undefined ? null : action.listCheckOnlyDefault ? kindCopy.listDefault : kindCopy.clearDefault,
       action.listChecklistMode !== null ? (action.listChecklistMode ? '체크리스트 켜기' : '체크리스트 끄기') : null,
       action.listPinned !== null ? (action.listPinned ? '상단 고정' : '고정 해제') : null,
       action.listShowProgress !== null ? (action.listShowProgress ? '진행률 표시' : '진행률 숨김') : null,
@@ -909,7 +936,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const minutesText = !pomodoroText && typeof action.habitMinutes === 'number'
       ? formatDurationMinutes(action.habitMinutes)
       : null;
-    const appText = action.habitApp && action.habitApp !== 'clear' ? `앱 ${action.habitApp.appLabel}` : null;
+    const appText = action.habitApp && action.habitApp !== 'clear' ? describeApp(action.habitApp)[0] : null;
     const quoteText = action.habitQuote && action.habitQuote !== 'clear' ? `“${action.habitQuote}”` : null;
     const reminder = action.habitReminderTime && action.habitReminderTime !== 'off'
       ? `${formatClock(action.habitReminderTime, timeFormat)} 알림`
@@ -961,8 +988,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
-    if (action.habitApp === 'clear') parts.push('연결 앱 해제');
-    else if (action.habitApp) parts.push(`앱 ${action.habitApp.appLabel}`);
+    parts.push(...describeApp(action.habitApp ?? undefined));
     if (action.habitEmoji === 'clear') parts.push('아이콘 삭제');
     else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
     if (action.habitQuote === 'clear') parts.push('응원 문구 삭제');
@@ -1876,7 +1902,7 @@ export default function AskAssistant() {
       .slice()
       .sort((a, b) => a.position - b.position);
     const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
-    const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
+    const liveTags = visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags);
     const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
     const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
@@ -1940,7 +1966,7 @@ export default function AskAssistant() {
       const liveProjectById = new Map(liveProjects.map((project) => [project.id, project]));
       const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
       const liveSectionById = new Map(liveSections.map((section) => [section.id, section]));
-      const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
+      const liveTags = visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags);
       const liveTagByName = new Map(liveTags.map((tag) => [normalizeNameKey(tag.name), tag]));
       const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
       const liveTaskTags = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? [];
@@ -1978,7 +2004,7 @@ export default function AskAssistant() {
       }
       if (!diaryWritesFit(getDiaryMap(), ordered, liveTodayIso)) {
         // Saving would cut the end off. Nothing is applied and the proposal stays.
-        showToast('일기가 길어서 다 쓸 수 없어요. 제안은 그대로 뒀어요.');
+        showToast('에일리 제안은 일기가 너무 길어 할 일까지 하나도 반영하지 않았어요. 대화에 남아 있어요.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
@@ -2059,7 +2085,7 @@ export default function AskAssistant() {
         && (ordered[0].kind === 'complete_task' || ordered[0].kind === 'delete_task');
 
       const applied: string[] = [];
-      const appliedKinds: CommandActionKind[] = [];
+      const appliedCommands: CommandAction[] = [];
       const placed = new Map<string, number>();
       const createdListsByName = new Map<string, string>();
       const createdTagsByName = new Map<string, Tag>();
@@ -2173,13 +2199,16 @@ export default function AskAssistant() {
           const op = action.operation;
           const hour = getPersonalPrefs().dayStartHour;
           try {
-            const book = account && claimedAccountId() === account.id ? await accessPlanning(account.id) : null;
-            const now = logicalToday(zone, hour).toString();
+            if (!account || claimedAccountId() !== account.id) { staleCount += 1; continue; }
             // The morning planning day without a live habit keeps the 3.6.0 check: enabled and still pending.
-            if (!account || !book || ((op.kind === 'complete_planning' || op.kind === 'skip_planning') && op.role === 'morning'
-              && !op.habitId && !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, op.date))) {
-              staleCount += 1;
-              continue;
+            if (op.kind !== 'set_schedule_feedback') {
+              const book = await accessPlanning(account.id);
+              const now = logicalToday(zone, hour).toString();
+              if ((op.kind === 'complete_planning' || op.kind === 'skip_planning') && op.role === 'morning'
+                && !op.habitId && !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, op.date)) {
+                staleCount += 1;
+                continue;
+              }
             }
             // E: habit logs go through the persisted habit queue; drafts, bindings and day types through their books.
             const result = await applyPlanning(op, {
@@ -2234,10 +2263,12 @@ export default function AskAssistant() {
           }
           const colorStored = action.listColor ? (listColorEntry(action.listColor)?.stored ?? PROJECT_COLORS[0]) : PROJECT_COLORS[0];
           const hasMeta = action.listColor !== null || action.listIcon !== null || action.listChecklistMode !== null
-            || action.listPinned !== null || action.listShowProgress !== null;
+            || action.listPinned !== null || action.listShowProgress !== null || action.listCheckOnlyDefault !== undefined;
           if (hasMeta && targetProjectId) {
             const prevMeta = projectMetaRef.current[targetProjectId];
             const nextMeta: ProjectMeta = {
+              ...prevMeta,
+              ...(action.listCheckOnlyDefault !== undefined ? { checkOnlyDefault: action.listCheckOnlyDefault } : {}),
               color: action.listColor ? colorStored : (prevMeta?.color ?? PROJECT_COLORS[0]),
               icon: action.listIcon ?? prevMeta?.icon ?? 'hash',
               ...(action.listChecklistMode !== null ? { checklistMode: action.listChecklistMode } : prevMeta?.checklistMode !== undefined ? { checklistMode: prevMeta.checklistMode } : {}),
@@ -2278,6 +2309,7 @@ export default function AskAssistant() {
           if (action.listIcon !== null) metaPatch.icon = action.listIcon;
           if (action.listChecklistMode !== null) metaPatch.checklistMode = action.listChecklistMode;
           if (action.listPinned !== null) metaPatch.pinned = action.listPinned;
+          if (action.listCheckOnlyDefault !== undefined) metaPatch.checkOnlyDefault = action.listCheckOnlyDefault;
           if (action.listShowProgress !== null) metaPatch.showProgress = action.listShowProgress;
           if (Object.keys(metaPatch).length > 0) {
             const prevMeta = projectMetaRef.current[existing.id];
@@ -2410,6 +2442,7 @@ export default function AskAssistant() {
           const effectiveDate = date ?? (recurrenceRule ? todayNow : null);
 
           const createdId = taskActions.create({
+            taskKind: action.taskKind,
             input: {
               title: cleanTitle,
               priority: action.priority ?? 4,
@@ -2443,6 +2476,7 @@ export default function AskAssistant() {
           ];
 
           if (action.reminderMinutes !== null) setTaskReminder(createdId, action.reminderMinutes);
+          applyTaskApp(createdId, action.taskApp);
 
           if (action.isMit === true && !getDailyFocus(liveTodayIso).mitIds.includes(createdId)) {
             const mitResult = toggleMitTask(liveTodayIso, createdId);
@@ -2469,6 +2503,8 @@ export default function AskAssistant() {
           undoSteps.push(() => localUndo.forEach((step) => step()));
           appliedCount += 1;
         } else if (action.kind === 'update_task' && action.taskId) {
+          const kindOf = action.taskKind ? kindReader([{ id: action.taskId }]) : null;
+          if (action.taskKind && !kindOf) continue;
           const existing = liveTaskById.get(action.taskId);
           if (!existing) continue;
 
@@ -2582,6 +2618,12 @@ export default function AskAssistant() {
             taskActions.update(existing.id, patch);
             localUndo.push(() => taskActions.update(existing.id, revert));
           }
+          if (action.taskKind && kindOf) {
+            const previous = kindOf(existing.id);
+            setTaskKind(existing.id, action.taskKind);
+            localUndo.push(() => setTaskKind(existing.id, previous));
+          }
+          localUndo.push(...applyTaskApp(existing.id, action.taskApp));
           if (action.subtasks.length > 0) {
             const base = nextPosition(liveOpen.filter((task) => task.parent_task_id === existing.id));
             action.subtasks.forEach((subTitle, index) => {
@@ -2747,7 +2789,9 @@ export default function AskAssistant() {
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
-          const copyId = taskActions.create({ input, tagNames: liveTagNamesByTaskId.get(existing.id) });
+          const kindOf = kindReader([existing], 'open');
+          if (!kindOf) continue;
+          const copyId = taskActions.create({ input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id) });
 
           const idMap = new Map<string, string>([[existing.id, copyId]]);
           const cloneDescendants = (oldParentId: string, newParentId: string) => {
@@ -2768,13 +2812,14 @@ export default function AskAssistant() {
                   ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
                   ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
                 },
-                tagNames: liveTagNamesByTaskId.get(child.id),
+                taskKind: kindOf(child.id), tagNames: liveTagNamesByTaskId.get(child.id),
               });
               idMap.set(child.id, clonedChildId);
               cloneDescendants(child.id, clonedChildId);
             }
           };
           cloneDescendants(existing.id, copyId);
+          copyTaskApps(idMap);
 
           const copiedReminders: string[] = [];
           for (const [oldId, newId] of idMap.entries()) {
@@ -3100,7 +3145,7 @@ export default function AskAssistant() {
             metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
               ? {
                 ...action.habitPomodoro,
-                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta),
+                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects),
               }
               : action.habitPomodoro;
             metaPatch.minutes = undefined;
@@ -3499,7 +3544,7 @@ export default function AskAssistant() {
           if (!prevGroup) continue;
           const nextRepeatMode = action.rotationRepeatMode ?? (action.rotationCycles !== null ? 'cycles' : prevGroup.repeatMode);
           const nextItems = action.rotationSubjects
-            ? enrichPomodoroSubjects(action.rotationSubjects, liveHabitById.values(), getHabitMetaMap())
+            ? enrichPomodoroSubjects(action.rotationSubjects, liveHabitById.values(), getHabitMetaMap(), prevGroup.items)
             : prevGroup.items;
           const updated = updateRotationGroup(prevGroup.id, {
             name: action.rotationName ?? prevGroup.name,
@@ -3602,7 +3647,7 @@ export default function AskAssistant() {
 
         if (appliedCount > countBefore) {
           appliedActions.current.add(action);
-          appliedKinds.push(action.kind);
+          appliedCommands.push(action);
           applied.push(actionHistory(action, summary));
         }
       }
@@ -3644,15 +3689,15 @@ export default function AskAssistant() {
       }
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
-      const onlyDeletes = appliedKinds.every(isDeleteAction);
+      const onlyDeletes = appliedCommands.every(isDeleteAction);
       const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
-      const toastMessage = !diaryKept ? countMessage : appliedCount === 1 && !staleCount ? DIARY_KEPT : countMessage + ' ' + DIARY_KEPT;
+      const toastMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
           onAction: async () => {
             if (!await undoBatch(undoSteps)) {
-              showToast(stepCopy.stale);
+              showToast(stepCopy.stale, { tone: 'error' });
               return;
             }
             appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
@@ -3736,7 +3781,7 @@ export default function AskAssistant() {
     const liveSectionById = new Map(liveSections.map((section) => [section.id, section]));
     const sectionProjectMap = Object.fromEntries(liveSections.map((section) => [section.id, section.project_id]));
 
-    const liveTags = (queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags)
+    const liveTags = (visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags))
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
     const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
@@ -3786,6 +3831,7 @@ export default function AskAssistant() {
       sectionCountByProject.set(section.project_id, (sectionCountByProject.get(section.project_id) ?? 0) + 1);
     }
 
+    const { checks } = liveKinds();
     const contextLists: CommandListInput[] = liveProjects.map((project) => {
       const meta = liveProjectMeta[project.id];
       const colorEntry = listColorEntry(meta?.color);
@@ -3798,7 +3844,7 @@ export default function AskAssistant() {
         icon: meta?.icon ?? null,
         checklistMode: meta?.checklistMode,
         pinned: meta?.pinned,
-        showProgress: meta?.showProgress,
+        showProgress: meta?.showProgress, checkOnlyDefault: meta?.checkOnlyDefault === true,
       };
     });
 
@@ -3815,6 +3861,8 @@ export default function AskAssistant() {
       taskCount: countByTag.get(tag.id) ?? 0,
     }));
 
+    // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
+    const wantsApps = needsInstalledApps(text, targetRoom.messages);
     const contextTasks: CommandTaskInput[] = buildCommandTaskTree(
       liveOpen,
       (task) => {
@@ -3837,7 +3885,7 @@ export default function AskAssistant() {
           recurrenceRule: task.recurrence_rule,
           recurrenceMode: task.recurrence_rule ? task.recurrence_mode : null,
           notes: task.notes,
-          tags: tagNamesByTask.get(task.id),
+          tags: tagNamesByTask.get(task.id), checkOnly: checks.has(task.id), app: wantsApps ? taskApps.get()[task.id]?.appLabel : undefined,
           isMit: liveMitSet.has(task.id),
           isEvening: liveEveningSet.has(task.id),
           afterLabel,
@@ -3997,10 +4045,8 @@ export default function AskAssistant() {
         pinned: item.pinned,
       }));
 
-    // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
-    const wantsApps = needsInstalledApps(text, targetRoom.messages);
     const deviceApps = wantsApps ? getCachedInstalledApps() : [];
-    const schemaApps = mergeAvailableApps(deviceApps, liveHabitMeta);
+    const schemaApps = mergeAvailableApps([...linkedTaskApps(), ...deviceApps], liveHabitMeta);
 
     const tabConfig = getTabBarConfig();
     const filters = [...getSavedFilters()].sort((a, b) => Number(b.id === origin.filterId) - Number(a.id === origin.filterId)).slice(0, 60);
@@ -4009,17 +4055,21 @@ export default function AskAssistant() {
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
     // E: built only here, at submit; reads books already on disk and the cached habit history.
+    const includeFeedback = shareWriting && needsScheduleFeedback(text, targetRoom.messages);
     const planningAssist = account && claimedAccountId() === account.id
-      ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta })
+      ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta,
+        feedbackDate: includeFeedback ? selectedDate ?? currentTodayIso : undefined })
         .catch(() => undefined)
       : undefined;
+    const hasFeedback = planningAssist?.feedback?.some(day => day.text);
+    if (hasFeedback && claimedAccountId() !== account?.id) return;
     const workspace: Workspace = {
       planning: planningInfo?.planning,
       planningAssist,
       dayUndo: account ? buildDayUndo(account.id, liveHabits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }))) : undefined,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
       taskRun: runRef.current.preview,
-      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes })),
+      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id) })),
       habits: directoryHabits.all, lists: contextLists, filters,
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
@@ -4047,7 +4097,9 @@ export default function AskAssistant() {
       daySchedule: contextDaySchedule,
       settings: contextSettings,
       recentInsights: contextRecentInsights,
-      ...(wantsApps && schemaApps.length > 0 ? { installedApps: schemaApps } : {}),
+      ...(wantsApps && schemaApps.length > 0 ? { installedApps: appsForPrompt(schemaApps,
+        [text, ...targetRoom.messages.slice(-4).map(message => message.text)].join('\n'),
+        new Set(Object.values(liveHabitMeta).flatMap(meta => meta?.app ?? [])), MAX_CONTEXT_APPS) } : {}),
       shareWriting,
       workspace: workspacePrompt(workspace),
       history: targetRoom.messages.filter(message => !message.localOnly),
@@ -4098,7 +4150,7 @@ export default function AskAssistant() {
         signal,
       }),
       onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
-        if ((included || shareWriting) && claimedAccountId() !== account?.id) return false;
+        if ((included || shareWriting || hasFeedback) && claimedAccountId() !== account?.id) return false;
         const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
         const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
         if (reads.length) {
@@ -4106,10 +4158,13 @@ export default function AskAssistant() {
             a.stepProposal?.title + '\n' + a.stepProposal?.detail).join('\n') });
           if (!actions.length) return false;
         }
+        const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
+        const privateRequest = extra?.reading || extra?.area === '운동' || feedbackWrite;
+        const privateReply = shareWriting || extra || hasFeedback || feedbackWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
-          && !previewOnly && !shareWriting && !extra
+          && !previewOnly && !privateReply
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
@@ -4133,10 +4188,10 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text, ...(extra?.reading || extra?.area === '운동' ? { localOnly: true } : {}) },
+            { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
             {
               role: 'assistant',
-              ...(shareWriting || extra ? { localOnly: true } : {}),
+              ...(privateReply ? { localOnly: true } : {}),
               text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
               status: 'pending',
             },
@@ -4148,8 +4203,8 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text, ...(extra?.reading || extra?.area === '운동' ? { localOnly: true } : {}) },
-          { role: 'assistant', text: result.data.reply, ...(shareWriting || extra ? { localOnly: true } : {}) },
+          { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
+          { role: 'assistant', text: result.data.reply, ...(privateReply ? { localOnly: true } : {}) },
         );
         return undefined;
       },
@@ -4414,17 +4469,17 @@ export default function AskAssistant() {
           {[originLabel, origin.date, selectionCount ? `${selectionCount}개 선택` : null].filter(Boolean).join(' · ')}
         </Txt>
         <Chip label={attachment ?? '자료'} icon="paperclip" selected={!!attachment} onPress={() => setPicking(true)} />
-        <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에 일기 본문 포함" aria-checked={attachWriting}
+        <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에만 일기와 피드백 포함" aria-checked={attachWriting}
           disabled={loading} onPress={() => setAttachWriting(prev => !prev)}
           style={{ flexDirection: 'row', minHeight: 36, alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm,
             borderRadius: radius.md, backgroundColor: attachWriting ? colors.accentSoft : colors.surfaceMuted }}>
           <Icon name={attachWriting ? 'check-square' : 'square'} size={14} color={attachWriting ? colors.accentText : colors.textMuted} />
-          <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기 본문</Txt>
+          <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기·피드백</Txt>
         </Pressable>
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보냅니다.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 관찰일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 스케줄 피드백도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

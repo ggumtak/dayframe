@@ -24,7 +24,7 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
     return false;
   }
   try {
-    const celebrated = await persistReading(owner, today, batch.writes, batch.guard);
+    const celebrated = await persistReading(owner, today, batch.writes, batch.guard, batch.notes);
     if (claimedAccountId() !== owner) return false;
     if (!celebrated) showToast(c.readingSaved);
     return true;
