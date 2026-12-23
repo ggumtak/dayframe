@@ -202,6 +202,36 @@ test('e-book pages beside the reading log', async t => {
     await restarted.accessEbooks(owner, pages => noteEbooks(pages, [{ id: id(2), edit: { total: 50 } }], id(12)));
   });
 
+  await t.test('a broken protection list closes neither backup nor restore, and nothing it protected is overwritten', async () => {
+    const newer = { record_key: key, revision: 3, payload: { version: 2 } };
+    const damaged = ebookPrefix(owner) + ebookKey(id(2));
+    for (const [name, list] of [['list-text', '{bad'], ['list-key', '["other"]']]) {
+      const server = account();
+      const d = await setup(name);
+      server.rows.set(key, newer);
+      await d.sync(server.exchange);
+      d.disk.rows.set(damaged, '{bad');
+      d.disk.rows.set(ebookPrefix(owner) + '.protected', list);
+      const restarted = await device(name);
+      // Backup and restore both start here. The note that can be read is in the file.
+      const saved = exportEbooks(await restarted.accessEbooks(owner));
+      assert.deepEqual(Object.keys(saved), [key]);
+      assert.equal((JSON.parse(saved[key]) as EbookPage).total.value, 200);
+      assert.deepEqual([...restarted.ebookProtection(owner)!], [ebookKey(id(2))]);
+      const missing = ebookKey(id(3)), raw = JSON.stringify(ebookPage(noteEbooks(new Map(), [{ id: id(3), edit: { total: 50 } }], id(12)), id(3)));
+      await restarted.accessEbooks(owner, pages => importEbook(pages, missing, raw));
+      await restarted.accessEbooks(owner, note(typed(40, 20), 13));
+      await restarted.sync(server.exchange);
+      assert.deepEqual(server.rows.get(key), newer);
+      assert.ok(server.rows.has(missing));
+      assert.deepEqual([...restarted.ebookProtection(owner)!].sort(), [key, ebookKey(id(2))].sort());
+      assert.equal(ebookMark(await restarted.note(), day, 20)?.page, 40);
+      assert.equal(d.disk.rows.get(damaged), '{bad');
+      // The list on disk is whole again.
+      assert.deepEqual(JSON.parse(d.disk.rows.get(ebookPrefix(owner) + '.protected')!).sort(), [key, ebookKey(id(2))].sort());
+    }
+  });
+
   await t.test('accounts stay apart and erasing the reading data erases the notes too', async () => {
     const d = await setup('switch');
     await d.detachRecords(owner);

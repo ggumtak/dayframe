@@ -88,7 +88,9 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
 
 // The fast path is a single batch. Isolate bad local pages on failure only.
 // A remote copy must never overwrite an unreadable local pending edit.
-export function isolatedPages<Page extends Json>(pages: ReturnType<typeof pageStore<Page>>): typeof pages {
+// With `rebuildList`, a broken `.protected` list alone doesn't close the store. It only repeats what is found again:
+// a damaged row right here, a newer row when the next exchange returns it (an edit on it is refused by its revision).
+export function isolatedPages<Page extends Json>(pages: ReturnType<typeof pageStore<Page>>, rebuildList = false): typeof pages {
   return {
     ...pages,
     async loadBook(owner, disk, blocked = new Set<string>(), inventory, damaged = new Set<string>()) {
@@ -99,6 +101,7 @@ export function isolatedPages<Page extends Json>(pages: ReturnType<typeof pageSt
         catch (error) {
           if (keys.length < 2) {
             const key = keys[0]?.slice(prefix.length);
+            if (rebuildList && key === '.protected') return new Map();
             if (!key || !pages.matches(key)) throw error;
             damaged.add(key);
             blocked.add(key);

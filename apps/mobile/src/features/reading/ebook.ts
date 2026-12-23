@@ -57,7 +57,7 @@ function receive(book: EbookReplica, rows: Incoming[], sent: Map<string, Change<
   return next;
 }
 
-export const ebookPages = isolatedPages(pageStore(ebookPrefix, isEbookKey, readEbook, receive));
+export const ebookPages = isolatedPages(pageStore(ebookPrefix, isEbookKey, readEbook, receive), true);
 
 export function exportEbooks(book: EbookReplica): Record<string, string> {
   return Object.fromEntries([...book].flatMap(([key, row]) => {
