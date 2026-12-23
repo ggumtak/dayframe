@@ -44,7 +44,7 @@ export function TodayHeader({
   const shortDate = !isToday || effectiveWidth < 365;
   const tight = !isToday && effectiveWidth < 350;
   // Another day carries the 오늘 chip as well. Where the magnifier does not fit, the ⋯ menu still has 검색.
-  const showSearch = effectiveWidth >= (isToday ? 320 : 364);
+  const showSearch = effectiveWidth >= (isToday ? 332 : narrow ? 378 : 420);
   const numericDate = routineLauncher && effectiveWidth < 310;
   useEffect(() => { onSettingsHidden?.(narrow); }, [narrow, onSettingsHidden]);
   const subtitle = shortDate ? `${date.month}/${date.day}${numericDate ? '' : ` ${weekday}`}` : `${date.month}월 ${date.day}일 ${weekday}`;
