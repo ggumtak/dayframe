@@ -24,6 +24,7 @@ import { todayBadgeVisible } from '@/features/settings/todayBadge';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { rememberTab } from '@/lib/tabBeforeWorkout';
 import { emitTabReselect } from '@/lib/tabScroll';
 import { useMotion, useTheme } from '@/theme';
 
@@ -171,6 +172,8 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
       active = false;
     };
   }, []);
+
+  useEffect(() => { rememberTab(focusedName); }, [focusedName]);
 
   // Persist the last visited visible tab once per tab switch so `startupTab: 'last'` resumes on an active bar tab.
   useEffect(() => {
