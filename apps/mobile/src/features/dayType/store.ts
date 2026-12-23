@@ -87,7 +87,7 @@ export function addCustomDayKind(
 
 /**
  * Rename, icon, order and the like, by the rules MCP follows too. Null when it no longer changes anything. The undo
- * takes back only this edit, and only while the types, dates and weekdays are still as it left them.
+ * takes back only this edit, and throws when the types, dates or weekdays are no longer as it left them.
  */
 export function applyDayTypeEdit(edit: DayTypeEdit): { undo: () => void } | { problem: DayTypeProblem } | null {
   const before = dayTypes.get();
@@ -98,7 +98,8 @@ export function applyDayTypeEdit(edit: DayTypeEdit): { undo: () => void } | { pr
   dayTypes.set(after);
   return { undo: () => {
     // The freeze marks belong to the habit engine, which may have moved them on since.
-    dayTypes.set((current) => (equalData({ ...current, auto: [] }, { ...after, auto: [] }) ? { ...before, auto: current.auto } : current));
+    if (!equalData({ ...dayTypes.get(), auto: [] }, { ...after, auto: [] })) throw new Error('Day types changed since this edit');
+    dayTypes.set((current) => ({ ...before, auto: current.auto }));
   } };
 }
 
