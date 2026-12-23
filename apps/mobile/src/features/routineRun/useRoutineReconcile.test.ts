@@ -108,3 +108,15 @@ test('a process killed while the focus time is being sent does not check the sam
   assert.deepEqual(world.logs.map(log => log.count), [1]);
   world.sets = { read: { pomodoro: { focus: 25, rest: 5, rounds: 3 } } };
 });
+
+test('sets are kept under the day the timer reads, also for a habit kept in another time zone', async () => {
+  world.habits = [habit, { ...habit, id: 'write' }];
+  world.zone = 'America/New_York';
+  world.history = [];
+  world.meta = rotation();
+  // 20:00 in New York is already the next day in Seoul.
+  world.finished = JSON.stringify([done('2026-12-25T01:00:00Z'), done('2026-12-25T01:30:00Z', 'write')]);
+  useRoutineReconcile();
+  await settle();
+  assert.equal(progress.getTodayPomodoroProgress('2026-12-24').groups.g?.completedSlots, 2);
+});

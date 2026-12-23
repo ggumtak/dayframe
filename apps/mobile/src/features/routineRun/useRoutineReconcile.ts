@@ -171,9 +171,12 @@ export function useRoutineReconcile(): void {
               dayStartHour,
               Temporal.Instant.fromEpochMilliseconds(entry.endedAt),
             ).toString();
+            // Set counts belong to the day this device shows (see run.ts), which a habit kept elsewhere may not share.
+            const setDate = logicalToday(deviceTimeZone(), dayStartHour,
+              Temporal.Instant.fromEpochMilliseconds(entry.endedAt)).toString();
             if (activeMeta?.kind === 'rotation' && activeMeta.groupId && matchedStep?.itemKey) {
               recordGroupSlotDone({
-                date,
+                date: setDate,
                 groupId: activeMeta.groupId,
                 itemKey: matchedStep.itemKey,
                 totalSlots: activeMeta.groupTotalSlots ?? null,
@@ -187,7 +190,7 @@ export function useRoutineReconcile(): void {
                 ?? habitPlannedTotalSets(metaMap[habit.id]?.pomodoro);
               let completedHabitSets: number | null = null;
               if (habitTotalSets && habitTotalSets > 1 && !entry.counted) {
-                const updated = recordHabitSetDone({ date, habitId: habit.id, totalSets: habitTotalSets });
+                const updated = recordHabitSetDone({ date: setDate, habitId: habit.id, totalSets: habitTotalSets });
                 completedHabitSets = updated.habits[habit.id]?.completedSets ?? null;
               }
               const deferSingleCountCheckIn = habit.cadence === 'daily'
