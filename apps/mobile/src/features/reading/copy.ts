@@ -86,6 +86,19 @@ export const author = '지은이';
 export const publisher = '출판사';
 export const total = '전체 쪽수';
 export const optional = '선택';
+// E-book pages. Placeholders until Neon writes them.
+export const formats = { paper: '종이책', ebook: '전자책' } as const;
+export const ebookTotal = '전자책 전체 쪽수';
+export const ebookTotalHelp = '전자책으로도 읽으면 적어 주세요. 읽은 쪽을 종이책 쪽수로 바꿔 드려요.';
+export const ebookTotalError = '전자책 전체 쪽수는 1부터 100,000까지 입력해 주세요.';
+export const ebookInput = '전자책에서 읽은 쪽';
+export const ebookStart = '전자책으로 기록';
+export const ebookSetup = '리더기에 나오는 전체 쪽수를 한 번만 적으면 돼요.';
+export const ebookUnknown = '종이책 전체 쪽수를 알아야 전자책 쪽수를 바꿀 수 있어요. 책 정보에 먼저 적어 주세요.';
+export const ebookConverted = (n: number) => '종이책으로는 ' + n + '쪽이에요.';
+export const ebookAt = (page: number, total: number) => '전자책 ' + page + '/' + total + '쪽';
+export const ebookOver = (total: number) => '전자책 전체 쪽수는 ' + total + '쪽이에요. 그 안에서 입력해 주세요.';
+export const ebookRange = (min: number, max: number) => '전자책 쪽수로 ' + min + '쪽부터 ' + max + '쪽 사이로 입력해 주세요.';
 export const manualHelp = '모르면 비워 둬도 돼요. 나중에 입력할 수 있어요.';
 export const initial = '이미 읽은 쪽';
 export const startDay = '읽기 시작한 날';
@@ -187,8 +200,8 @@ export const monthToast = (name: string, n: number) => '『' + name + '』 완�
 export const recordLabel = (name: string, day: string) => name + ' ' + date(day) + ' 기록 수정';
 export const bookLine = (name: string, total: number | null) => name + ' · ' + (total ? marks(total) : unknownPages);
 export const guideLocation = '성장 → 계획';
-export const guideDescription = '매달 읽을 권수와 하루 최소 쪽수를 정해요. 책을 추가하고 할 일에서 오늘 읽은 분량을 기록해요. 비서에게는 자료 → 독서를 첨부해요.';
-export const guideSearch = '독서 책 읽기 쪽수 페이지 완독 독서량 독서 목표 책갈피';
+export const guideDescription = '매달 읽을 권수와 하루 최소 쪽수를 정해요. 책을 추가하고 할 일에서 오늘 읽은 분량을 기록해요. 전자책 쪽수로 적으면 종이책 쪽수로 바꿔 줘요. 비서에게는 자료 → 독서를 첨부해요.';
+export const guideSearch = '독서 책 읽기 쪽수 페이지 완독 독서량 독서 목표 책갈피 전자책 이북 리더기';
 
 export const readingLabels = {
   set_reading_goal: goalName, add_reading_book: addBook, log_reading: log, update_reading_book: manage,
@@ -197,13 +210,26 @@ export const readingSaved = '독서 기록에 저장했어요.';
 export const selectReadingOnly = '같은 제안의 독서 항목만 선택해 주세요. 한 책은 한 번에 한 가지만 바꿀 수 있어요.';
 export const refreshReading = '기록이 바뀌었거나 저장하지 못했어요. 독서 자료를 새로 첨부해 주세요.';
 export const aiMinimum = (n: number) => '하루 최소 ' + marks(n);
+export const aiEbookCount = (n: number) => ebookTotal + ' ' + marks(n);
+export const ebookToPaper = (page: number, total: number, through: number) => ebookAt(page, total) + ' → ' + formats.paper + ' ' + marks(through);
 export const aiOrder = (names: string[]) => queue + ' · ' + names.join(' → ');
 export const aiCount = (n: number) => total + ' ' + marks(n);
 // A total can only be transcribed from one explicitly labelled number in
 // this request. A bare bookmark or a number in the attachment never qualifies.
 export const explicitTotal = /(?:총|전체(?:\s*쪽수)?|\btotal)\s*[:：]?\s*([1-9]\d{0,5})\s*(?:쪽|페이지|pages?\b)(?!\s*(?:까지|더|읽|read\b|more\b))/gi;
+// The e-book total needs its own words (이북 총 200쪽, 이북이 200쪽짜리, 200쪽짜리 전자책). It never counts as the paper total.
+const ebookWord = '(?:이북|전자책|리더기|e-?book)', number = '([1-9]\\d{0,5})(?!\\d)', unit = '\\s*(?:쪽|페이지|pages?\\b)';
+const gap = '(?:(?!종이|원래|원본|실물|책은)[^\\d\\n]){0,16}?', josa = '\\s*(?:는|은|이|가)?\\s*[:：]?\\s*';
+const notBookmark = '(?!\\s*(?:쪽|페이지|pages?)?\\s*(?:까지|더|읽|read\\b|more\\b))';
+export const explicitEbookTotal = new RegExp([
+  ebookWord + gap + '(?:총|전체|\\btotal)' + josa + number + unit + notBookmark,
+  ebookWord + gap + '전체\\s*(?:쪽수|페이지)' + josa + number + '(?:' + unit + ')?' + notBookmark,
+  ebookWord + gap + number + unit + '\\s*짜리',
+  number + unit + '\\s*짜리\\s*' + ebookWord,
+].join('|'), 'gi');
 export const readingInstructions =
   '- 독서 plans are separate from 성장 practice, tasks and habits. Use only explicitly attached 자료 → 독서 for reading changes. Never turn a plan into a habit or task. If missing, ask to attach it. Use open_screen reading for manual entry, conflicts, catalogue lookup or ambiguous books. Never guess an edition or page count. Use the supplied pace as-is.\n'
   + '- Submit only reading actions together, one change per book and one goal. Propose changes only when requested. set_reading_goal target_id reading-plan: reading_target (monthly books 1–50), reading_minimum (daily pages 1–50), or ordered_ids (all shown active book IDs in desired order, comma-separated, only for a complete list). For a new partial month use reading_first=prorated unless full requested. Use the app preview for exact counts.\n'
   + '- add_reading_book target_id reading-plan: title and optional reading_author. update_reading_book: use a shown book target_id and reading_shelf active or paused. Either can include reading_total only when the owner explicitly supplied that exact total (e.g. 총 320쪽) in this request for one book. Otherwise omit it.\n'
-  + '- log_reading: use a shown active book target_id and date YYYY-MM-DD (logical today unless specified). reading_mode through (쪽까지), more (쪽 더), or percent (known totals only) with reading_value numeric. Only explicit 완독 permits reading_finish=true, with or without a bookmark. Do not infer a finish from the last page.\n';
+  + '- log_reading: use a shown active book target_id and date YYYY-MM-DD (logical today unless specified). reading_mode through (쪽까지), more (쪽 더), or percent (known totals only) with reading_value numeric. Only explicit 완독 permits reading_finish=true, with or without a bookmark. Do not infer a finish from the last page.\n'
+  + '- E-book pages (전자책, 이북): a bookmark is always an original paper page. When the owner names a page on the e-reader, use log_reading reading_mode ebook with that exact page as reading_value. The app converts it and the preview shows both. Never convert yourself. It needs totalPages and an e-book total: ebookTotalPages, or reading_ebook_total in the same action when the owner stated it in this request (e.g. 이북 총 200쪽). reading_ebook_total also works on add_reading_book and update_reading_book. Ask if either total is missing or if it is unclear whether a page is paper or e-book.\n';

@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView } from 'react-native';
 
-import { Row, Sheet } from '@/components/ui';
+import { Loading, Row, Sheet } from '@/components/ui';
 
 import { BookEditor } from './BookEditor';
 import * as c from './copy';
@@ -11,7 +11,7 @@ import type { ReadingView } from './model';
 import { type Panel, ReadingState, s } from './parts';
 import { ProgressEditor } from './ProgressEditor';
 import { BookActions, ReadingHistory, ReadingReview } from './ReadingRecords';
-import { useReading } from './useReading';
+import { useEbooks, useReading } from './useReading';
 
 const titles = {
   goal: c.goalName, order: c.reorder, history: c.history, review: c.review,
@@ -25,16 +25,20 @@ export function ReadingSheet({ owner, initial, view, close, fromToday }: {
 }) {
   const [panel, show] = useState(initial);
   const [visible, setVisible] = useState(true);
-  const props = { owner, view, show, close: () => setVisible(false) };
+  const ebooks = useEbooks(owner);
+  const props = { owner, view, show, close: () => setVisible(false), ebooks: ebooks ?? null };
   const book = 'bookId' in panel ? view.books.get(panel.bookId) : undefined;
+  // Only an offline first open has to wait, for one small local read.
+  const ready = ebooks !== undefined;
   return <Sheet visible={visible} title={panel.kind === 'log' && panel.date ? c.editLog : titles[panel.kind]}
     onClose={props.close} onExited={close}>
     <ScrollView key={panel.kind} style={{ flexShrink: 1 }} contentContainerStyle={s.sheet} keyboardShouldPersistTaps="handled">
       {panel.kind === 'goal' ? <GoalEditor {...props} /> : null}
       {panel.kind === 'order' ? <ReorderEditor {...props} /> : null}
-      {panel.kind === 'add' || panel.kind === 'edit' ? <BookEditor {...props} book={book} /> : null}
-      {panel.kind === 'manage' && book ? <BookActions {...props} book={book} /> : null}
-      {panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} /> : null}
+      {!ready ? <Loading /> : null}
+      {ready && (panel.kind === 'add' || panel.kind === 'edit') ? <BookEditor {...props} book={book} /> : null}
+      {ready && panel.kind === 'manage' && book ? <BookActions {...props} book={book} /> : null}
+      {ready && panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} /> : null}
       {panel.kind === 'history' ? <ReadingHistory {...props} /> : null}
       {panel.kind === 'review' && view.conflicts.length ? <ReadingReview {...props} /> : null}
       {/* Not beside the new-book form, where leaving would drop what was typed. */}
