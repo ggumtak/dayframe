@@ -1525,22 +1525,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               <Chip icon="arrow-right" label={bulkDateCount === null ? '다음 주' : '다음 주 · ' + bulkDateCount + '개'} selected={!!draftPlainDate && draftPlainDate.equals(nextMonday)} onPress={() => applyPickedDate(nextMonday)} />
               <Chip icon="slash" label={bulkDateCount === null ? '날짜 없음' : '모두 날짜 없음'} selected={!draftPlainDate} onPress={() => applyPickedDate(null)} />
             </ScrollView>
-            <MonthCalendar
-              initial={draftPlainDate ?? todayDate}
-              month={calendarMonth ?? (calendarCursor ?? draftPlainDate ?? todayDate).toPlainYearMonth()}
-              selected={calendarCursor ?? draftPlainDate}
-              today={todayDate}
-              onMonthChange={setCalendarMonth}
-              onSelect={applyPickedDate} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6, paddingTop: 2 }}>
-              {quickTimePresets.map((tp) => (
-                <Chip
-                  key={tp.label}
-                  icon="clock"
-                  label={personalPrefs.timeFormat === '24h' ? formatTime(tp.minutes, '24h') : tp.label}
-                  selected={draftMinutes === tp.minutes}
-                  onPress={() => applyPickedTime(draftMinutes === tp.minutes ? null : tp.word)} />
-              ))}
               <Chip
                 icon="edit-2"
                 label="시간 입력"
@@ -1554,6 +1539,14 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     setCustomTimeOpen(true);
                   }
                 }} />
+              {quickTimePresets.map((tp) => (
+                <Chip
+                  key={tp.label}
+                  icon="clock"
+                  label={personalPrefs.timeFormat === '24h' ? formatTime(tp.minutes, '24h') : tp.label}
+                  selected={draftMinutes === tp.minutes}
+                  onPress={() => applyPickedTime(draftMinutes === tp.minutes ? null : tp.word)} />
+              ))}
               {isTimedDraft ? (
                 <Chip icon="slash" label="시간 없음" onPress={() => applyPickedTime(null)} />
               ) : null}
@@ -1604,6 +1597,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 ) : null}
               </View>
             ) : null}
+            <MonthCalendar
+              initial={draftPlainDate ?? todayDate}
+              month={calendarMonth ?? (calendarCursor ?? draftPlainDate ?? todayDate).toPlainYearMonth()}
+              selected={calendarCursor ?? draftPlainDate}
+              today={todayDate}
+              onMonthChange={setCalendarMonth}
+              onSelect={applyPickedDate} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
               {quickDurationPresets.map((dp) => (
                 <Chip
