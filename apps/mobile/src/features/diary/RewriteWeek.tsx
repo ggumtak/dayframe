@@ -11,7 +11,7 @@ import type { PlainDate } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
-import { diaryWeekday, formatDiaryStreamDate, parsePlainDate } from './model';
+import { diaryWeekday, formatDiaryDividerDate, parsePlainDate } from './model';
 import { type RewriteMap, rewriteWeek, savedRewrites } from './rewrite';
 
 function RewriteReminder() {
@@ -111,7 +111,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
           <Divider />
           <Pressable accessibilityRole="button" onPress={() => onSelect(previous.date, previous.id)}
             style={({ pressed }) => [styles.previous, pressed && { opacity: 0.65 }]}>
-            <Txt variant="metaStrong" tone="muted" tabular>{formatDiaryStreamDate(previousDay, today)}</Txt>
+            <Txt variant="metaStrong" tone="muted" tabular>{formatDiaryDividerDate(previousDay, today)}</Txt>
             <Txt numberOfLines={3}>{previous.content}</Txt>
           </Pressable>
         </>

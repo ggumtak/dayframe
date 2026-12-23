@@ -55,7 +55,7 @@ import {
   diaryEndRoom,
   type DiaryQuickInsertKind,
   formatCurrentHHMM,
-  formatDiaryDateStamp,
+  formatDiaryDay,
   formatDiaryDividerDate,
   insertPromptIntoContent,
   joinDiaryText,
@@ -1328,10 +1328,10 @@ export function ThoughtDiaryView({
   }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
-  const dateStamp = formatDiaryDateStamp(headerDate);
+  const dateStamp = formatDiaryDay(headerDate, today);
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
   const compactTools = width / fontScale < (isAtToday ? 390 : 428);
-  const shortDate = compactTools && headerDate.year === today.year ? dateStamp.slice(5) : dateStamp;
+  const shortDate = formatDiaryDay(headerDate, today, !compactTools);
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
 
   const listHeader = loadedDays < MAX_STREAM_DAYS ? (
@@ -1556,8 +1556,7 @@ export function ThoughtDiaryView({
               styles.quickKey,
               { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
             ]}>
-            <Icon name="corner-down-right" size={13} color={colors.textMuted} />
-            <Txt variant="smallStrong" tone="muted" tabular>{'->'}</Txt>
+            <Txt variant="smallStrong" tone="muted" tabular>{'새줄 ->'}</Txt>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -1568,7 +1567,7 @@ export function ThoughtDiaryView({
               styles.quickKey,
               { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
             ]}>
-            <Txt variant="smallStrong" tone="muted" tabular>{'- '}</Txt>
+            <Txt variant="smallStrong" tone="muted">목록</Txt>
           </Pressable>
         </View>
         <View style={styles.quickBarRight}>
@@ -1586,7 +1585,7 @@ export function ThoughtDiaryView({
               styles.dismissKey,
               { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
             ]}>
-            <Icon name="chevron-down" size={16} color={colors.textFaint} />
+            <Txt variant="smallStrong" tone="muted">내리기</Txt>
           </Pressable>
         </View>
       </View>
@@ -1761,6 +1760,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: space.xs,
     paddingHorizontal: space.sm,
     paddingVertical: 7,
@@ -1768,6 +1768,8 @@ const styles = StyleSheet.create({
   },
   quickBarLeft: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    flexShrink: 1,
     alignItems: 'center',
     gap: 6,
   },
@@ -1775,6 +1777,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs,
+    marginLeft: 'auto',
     flexShrink: 0,
   },
   quickKey: {
@@ -1787,8 +1790,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   dismissKey: {
-    width: 30,
-    height: 30,
+    paddingHorizontal: 8,
+    minHeight: 34,
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',

@@ -44,7 +44,7 @@ import {
   appendWrittenPlans,
   buildReviewWeekOptions,
   collectWrittenPlansForMemo,
-  diaryWeekday,
+  formatDiaryDay,
   formatReviewWeekRange,
   formatSaturdayTitle,
   isSaturday,
@@ -990,7 +990,7 @@ export function MistakeNoteView({
             {weekEntries.map((entry, idx) => {
               const num = idx + 1;
               const dayObj = parsePlainDate(entry.date);
-              const dayMeta = dayObj ? `${dayObj.month}.${dayObj.day} ${diaryWeekday(dayObj)}` : entry.date;
+              const dayMeta = dayObj ? formatDiaryDay(dayObj, today) : entry.date;
               const hasSummary = Boolean(entry.aiSummary);
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');

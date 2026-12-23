@@ -279,32 +279,15 @@ export function recentDiaryThemes(map: DiaryMap, excludeDate: string, limit = 5)
     }));
 }
 
-/** Quiet top-right date stamp: "2026.11.29 일" (compact, tabular, unobtrusive). */
-export function formatDiaryDateStamp(date: Temporal.PlainDate): string {
-  const mm = String(date.month).padStart(2, '0');
-  const dd = String(date.day).padStart(2, '0');
-  return `${date.year}.${mm}.${dd} ${diaryWeekday(date)}`;
-}
-
-/** Continuous journal entry header: "오늘 · 11.29 일", "어제 · 11.28 토", "11.25 수", or "2025.12.31 수". */
-export function formatDiaryStreamDate(date: Temporal.PlainDate, today: Temporal.PlainDate): string {
-  const delta = today.until(date, { largestUnit: 'days' }).days;
-  const mm = String(date.month).padStart(2, '0');
-  const dd = String(date.day).padStart(2, '0');
-  const short = date.year === today.year ? `${mm}.${dd} ${diaryWeekday(date)}` : `${date.year}.${mm}.${dd} ${diaryWeekday(date)}`;
-  if (delta === 0) return `오늘 · ${short}`;
-  if (delta === -1) return `어제 · ${short}`;
-  return short;
+/** The one written date of the records screens: "11월 29일 (일)", or "2025년 12월 31일 (수)" from another year. */
+export function formatDiaryDay(date: Temporal.PlainDate, today: Temporal.PlainDate, weekday = true): string {
+  return (date.year === today.year ? '' : `${date.year}년 `) + `${date.month}월 ${date.day}일` + (weekday ? ` (${diaryWeekday(date)})` : '');
 }
 
 /** Centered editorial date divider inside the chronological feed: "오늘 · 11월 29일 (일)", "어제 · 11월 28일 (토)", "11월 25일 (수)". */
 export function formatDiaryDividerDate(date: Temporal.PlainDate, today: Temporal.PlainDate): string {
   const delta = today.until(date, { largestUnit: 'days' }).days;
-  const md = `${date.month}월 ${date.day}일 (${diaryWeekday(date)})`;
-  if (delta === 0) return `오늘 · ${md}`;
-  if (delta === -1) return `어제 · ${md}`;
-  if (date.year !== today.year) return `${date.year}년 ${md}`;
-  return md;
+  return (delta === 0 ? '오늘 · ' : delta === -1 ? '어제 · ' : '') + formatDiaryDay(date, today);
 }
 
 /** Formats local clock time as `HH:MM` (e.g. `23:35`) for moment timestamps. */
@@ -466,11 +449,10 @@ export function shiftReviewWeek(saturday: Temporal.PlainDate, deltaWeeks: number
   return weekSaturdayFor(saturday).add({ days: deltaWeeks * 7 });
 }
 
-/** "11.29 일 ~ 12.05 토" */
+/** "11월 29일 ~ 12월 5일", always Sunday to Saturday. */
 export function formatReviewWeekRange(saturday: Temporal.PlainDate): string {
   const { start, end } = weekRangeFor(saturday);
-  const fmt = (d: Temporal.PlainDate) => `${String(d.month).padStart(2, '0')}.${String(d.day).padStart(2, '0')} ${diaryWeekday(d)}`;
-  return `${fmt(start)} ~ ${fmt(end)}`;
+  return `${formatDiaryDay(start, start, false)} ~ ${formatDiaryDay(end, end, false)}`;
 }
 
 /** "12월 5일 (토)" or "2025년 12월 27일 (토)" when from another year. */

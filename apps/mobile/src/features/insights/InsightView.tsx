@@ -5,11 +5,14 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, Segmented, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useBoxDraft } from '@/features/diary/boxDrafts';
+import { formatDiaryDay } from '@/features/diary/model';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
+import { recordDay } from '@/features/records/find';
 import { showCopied } from '@/lib/copiedToast';
+import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
@@ -23,10 +26,8 @@ import { addInsight, insights, removeInsight, removeInsights, resolutionSelectio
 const KINDS: InsightKind[] = ['insight', 'resolve'];
 
 function dateLabel(iso: string): string {
-  const date = new Date(iso);
-  const now = new Date();
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return (sameYear ? '' : `${date.getFullYear()}년 `) + `${date.getMonth() + 1}월 ${date.getDate()}일`;
+  const zone = deviceTimeZone(), day = recordDay(Date.parse(iso), zone);
+  return day ? formatDiaryDay(day, Temporal.Now.plainDateISO(zone)) : '';
 }
 
 function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress }: {

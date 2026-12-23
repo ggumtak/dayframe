@@ -14,7 +14,7 @@ import { sayDone } from '@/lib/say';
 import { CARD_GAP, CARD_INSET, space, useTheme } from '@/theme';
 
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
-import { formatDiaryDateStamp, formatDiaryStreamDate, parsePlainDate } from './model';
+import { formatDiaryDay, formatDiaryDividerDate, parsePlainDate } from './model';
 import { type RewriteDay, rewriteEntries, type RewriteEntry, rewriteId, rewriteStatus, savedRewrites } from './rewrite';
 import { useRewriteCover } from './RewriteCover';
 import { RewriteEditor, type RewriteEditorActions } from './RewriteEditor';
@@ -201,7 +201,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     );
   }
 
-  const dateLabel = `${day.year === today.year ? '' : day.year + '년 '}${day.month}월 ${day.day}일`;
+  const dateLabel = formatDiaryDay(day, today);
   const only = entry ?? (entries.length === 1 ? entries[0] : undefined);
   const scope = only ? [only] : entries;
   const deleteMessage = !entry && line ? entries.length ? '이 날짜의 모든 글과 행복 기준이 삭제돼요.' : '삭제한 행복 기준은 되돌릴 수 없어요.'
@@ -220,10 +220,10 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
           <View style={styles.date}>
             <IconButton name="chevron-left" label="전날" color={colors.textMuted} size={18}
               onPress={() => select(day.subtract({ days: 1 }).toString())} />
-            <Pressable accessibilityRole="button" accessibilityLabel={formatDiaryDateStamp(day) + ' 날짜 선택'}
+            <Pressable accessibilityRole="button" accessibilityLabel={formatDiaryDay(day, today) + ' 날짜 선택'}
               onPress={() => open('calendar')} style={({ pressed }) => [styles.stamp, pressed && { opacity: 0.65 }]}>
               <Txt variant="smallStrong" tone={isToday ? 'muted' : 'accent'} tabular style={styles.shrink}>
-                {formatDiaryStreamDate(day, today)}
+                {formatDiaryDividerDate(day, today)}
               </Txt>
               <Icon name="chevron-down" size={14} color={colors.textMuted} />
             </Pressable>

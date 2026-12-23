@@ -18,6 +18,7 @@ const { template } = data;
 const lift = '성운 접기', timer = '빛고리 펴기';
 const target = { block: 1, week: 3, day: 1 };
 const today = '프로그램 1 · 3주차 · 1일차';
+const maxDay = (new Date().getFullYear() === 2026 ? '' : '2026년 ') + '1월 2일 (금)';
 for (const day of template.days) {
   if (day.optional) continue;
   const [first, second] = day.items;
@@ -115,9 +116,9 @@ export default [
   shot('library', [tap('루틴 · 프로그램 전환'), wait(), snap('switch'), tap('구름 지도'),
     expect('프로그램 1 · 1주차 · 1일차'), tap('최고 무게 기록'), wait(), snap('max'),
     fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('최고 무게 기록'), wait(), snap('new-max'),
-    tap('2026-01-02 1RM 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
+    tap(maxDay + ' 1RM 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
     wait(), tap('최고 무게 기록'), wait(), check(async page => {
-      assert.equal(await page.getByText('2026-01-02', { exact: true }).count(), 1);
+      assert.equal(await page.getByText(maxDay, { exact: true }).count(), 1);
       assert.ok((await page.locator('body').innerText()).includes('스쿼트 15 kg'));
     })]),
   shot('live', [tap('운동 시작'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),

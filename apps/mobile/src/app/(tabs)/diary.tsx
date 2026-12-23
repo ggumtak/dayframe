@@ -12,6 +12,7 @@ import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
   diaryLinkDate,
+  formatDiaryDay,
   mistakesForWeek,
   parsePlainDate,
   weekSaturdayFor,
@@ -216,8 +217,8 @@ export default function DiaryTab() {
     if (!deleteTargetDateIso) return '';
     const date = parsePlainDate(deleteTargetDateIso);
     if (!date) return deleteTargetDateIso;
-    return date.year === today.year ? `${date.month}월 ${date.day}일` : `${date.year}년 ${date.month}월 ${date.day}일`;
-  }, [deleteTargetDateIso, today.year]);
+    return formatDiaryDay(date, today);
+  }, [deleteTargetDateIso, today]);
 
   const handleSelectDate = useCallback((iso: string) => {
     setPinnedDateIso(iso === todayIso ? null : iso);
