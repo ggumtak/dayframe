@@ -34,6 +34,24 @@ export type ReadingEdit = {
   | { kind: 'log_reading' | 'update_reading_book'; book: ReadingBookPage; edit: ReadingBookEdit }
 );
 
+/** The one paper and the one e-book total the owner stated. Unclear ones are left out, so Ailey has to ask. */
+function statedTotals(request: string) {
+  const text = request.replace(c.notEbook, '종이책 ');
+  const ebook = [...text.matchAll(c.explicitEbookTotal)];
+  const rest = text.replace(c.explicitEbookTotal, ' ');
+  const other = [...rest.matchAll(c.explicitTotal)];
+  const only = (found: RegExpExecArray[]) => found.length === 1 ? Number(found[0].slice(1).find(Boolean)) : undefined;
+  const total = only(other);
+  if (total && !ebook.length && c.mentionsEbook.test(rest)) {
+    const { index, 0: words } = other[0];
+    const before = rest.slice(0, index);
+    if (!c.paperBefore.test(before) && !c.paperAfter.test(rest.slice(index + words.length))) {
+      return { ebook: c.ebookBefore.test(before) ? total : undefined };
+    }
+  }
+  return { paper: total, ebook: only(ebook) };
+}
+
 export function readingAttachment(book: ReadingReplica, owner: string, date: string, request: string, ebooks?: EbookReplica) {
   const view = readingView(book, date);
   const { summary, active, paused, conflicts } = view;
@@ -48,10 +66,8 @@ export function readingAttachment(book: ReadingReplica, owner: string, date: str
       ebookTotalPages, ebookPage: ebookTotalPages && ebookMark(ebook, date, currentPage)?.page,
       inPlan: summary?.queue.includes(page.id), recent: page === view.recent };
   });
-  const ebookTotals = [...request.matchAll(c.explicitEbookTotal)];
-  const totals = [...request.replace(c.explicitEbookTotal, ' ').matchAll(c.explicitTotal)];
-  const reading: ReadingTargets = { owner, view, books, explicitTotal: totals.length === 1 ? Number(totals[0][1]) : undefined,
-    ebooks, explicitEbookTotal: ebookTotals.length === 1 ? Number(ebookTotals[0].slice(1).find(Boolean)) : undefined };
+  const stated = statedTotals(request);
+  const reading: ReadingTargets = { owner, view, books, explicitTotal: stated.paper, ebooks, explicitEbookTotal: stated.ebook };
   const month = date.slice(0, 7) + '-01';
   const scheduled = view.plans.filter(p => p.month > month && p.target).at(-1);
   const record = {

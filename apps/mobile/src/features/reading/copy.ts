@@ -222,7 +222,7 @@ export const aiCount = (n: number) => total + ' ' + marks(n);
 // A total can only be transcribed from one explicitly labelled number in
 // this request. A bare bookmark or a number in the attachment never qualifies.
 export const explicitTotal = /(?:총|전체(?:\s*쪽수)?|\btotal)\s*[:：]?\s*([1-9]\d{0,5})\s*(?:쪽|페이지|pages?\b)(?!\s*(?:까지|더|읽|read\b|more\b))/gi;
-// The e-book total needs its own words (이북 총 200쪽, 이북이 200쪽짜리, 200쪽짜리 전자책). It never counts as the paper total.
+// The e-book total needs its own words (이북 총 200쪽, 이북 200쪽 중에 40쪽, 이북이 200쪽짜리, 200쪽짜리 전자책). It never counts as the paper total.
 const ebookWord = '(?:이북|전자책|리더기|e-?book)', number = '([1-9]\\d{0,5})(?!\\d)', unit = '\\s*(?:쪽|페이지|pages?\\b)';
 const gap = '(?:(?!종이|원래|원본|실물|책은)[^\\d\\n]){0,16}?', josa = '\\s*(?:는|은|이|가)?\\s*[:：]?\\s*';
 const notBookmark = '(?!\\s*(?:쪽|페이지|pages?)?\\s*(?:까지|더|읽|read\\b|more\\b))';
@@ -230,8 +230,18 @@ export const explicitEbookTotal = new RegExp([
   ebookWord + gap + '(?:총|전체|\\btotal)' + josa + number + unit + notBookmark,
   ebookWord + gap + '전체\\s*(?:쪽수|페이지)' + josa + number + '(?:' + unit + ')?' + notBookmark,
   ebookWord + gap + number + unit + '\\s*짜리',
+  ebookWord + gap + number + unit + '\\s*(?:중|가운데)(?:에서?)?(?=[\\s,\\d])(?=[^\\d\\n]{0,10}\\d)',
   number + unit + '\\s*짜리\\s*' + ebookWord,
 ].join('|'), 'gi');
+/** 이북 말고, 이북이 아니라: about the paper book after all. */
+export const notEbook = new RegExp(ebookWord + '\\s*[은는이가]?\\s*(?:말고|아니|빼고|대신|없)', 'gi');
+export const mentionsEbook = new RegExp(ebookWord, 'i');
+const paperWord = '(?:종이|원래|원본|실물|(?:^|[^자])책[은이])';
+// Read around a total that names neither book, in a request that also speaks of an e-book.
+export const paperBefore = new RegExp(paperWord + '(?:(?!' + ebookWord + ')[^\\d\\n]){0,16}$', 'i');
+export const paperAfter = /^\s*(?:짜리)?\s*종이/;
+/** 이북 40쪽까지 읽었어. 총 200쪽이야: an e-book named shortly before, and no other book since. */
+export const ebookBefore = new RegExp(ebookWord + '(?:(?!종이|원래|원본|실물|책)[\\s\\S]){0,40}$', 'i');
 export const readingInstructions =
   '- 독서 plans are separate from 성장 practice, tasks and habits. Use only explicitly attached 자료 → 독서 for reading changes. Never turn a plan into a habit or task. If missing, ask to attach it. Use open_screen reading for manual entry, conflicts, catalogue lookup or ambiguous books. Never guess an edition or page count. Use the supplied pace as-is.\n'
   + '- Submit only reading actions together, one change per book and one goal. Propose changes only when requested. set_reading_goal target_id reading-plan: reading_target (monthly books 1–50), reading_minimum (daily pages 1–50), or ordered_ids (all shown active book IDs in desired order, comma-separated, only for a complete list). For a new partial month use reading_first=prorated unless full requested. Use the app preview for exact counts.\n'

@@ -138,6 +138,35 @@ test('an e-book total is separate from the paper total and changes no bookmark',
   assert.equal(ebookPage(noteEbooks(new Map(), add.notes, id(91)), id(121))!.total.value, 640);
 });
 
+test('one total in a request about the e-book is never taken as the paper total by mistake', () => {
+  const replica = synthetic(mark(book(1, 100), day, 10));
+  for (const [request, paper, ebook] of [
+    ['이북 40쪽까지 읽었어. 총 200쪽이야', undefined, 200],
+    ['이북 40쪽까지 읽었어\n전체 쪽수 200쪽', undefined, 200],
+    ['이북 총 200쪽인데 40쪽까지 읽었어', undefined, 200],
+    ['이북 200쪽 중에 40쪽까지 읽었어', undefined, 200],
+    ['전자책 200쪽 중 지금 40쪽이야', undefined, 200],
+    ['이북 200쪽 중간까지 읽었어', undefined, undefined],
+    ['이북 말고 총 300쪽이야', 300, undefined],
+    ['이북이 아니라 총 300쪽이야', 300, undefined],
+    ['이북 40쪽까지 읽었어. 종이책은 총 100쪽이야', 100, undefined],
+    ['책은 총 100쪽인데 이북으로 40쪽까지 읽었어', 100, undefined],
+    ['이북으로 40쪽까지 읽었어. 총 100쪽짜리 종이책이야', 100, undefined],
+    ['책은 총 320쪽이고 이북은 총 640쪽이야', 320, 640],
+    // Either book could be meant, so it has to be asked.
+    ['총 200쪽인데 이북으로 40쪽까지 읽었어', undefined, undefined],
+    ['이북 40쪽까지 읽었어. 다른 책 총 300쪽짜리 추가해 줘', undefined, undefined],
+    ['이북 40쪽까지 읽었어. 총 200쪽, 총 100쪽', undefined, undefined],
+  ] as const) {
+    const { reading } = readingAttachment(replica, owner, day, request, new Map());
+    assert.deepEqual([reading.explicitTotal, reading.explicitEbookTotal], [paper, ebook], request);
+  }
+  const source = readingAttachment(replica, owner, day, '이북 40쪽까지 읽었어. 총 200쪽이야', new Map());
+  assert.equal(op('update_reading_book', first, { reading_total: '200' }, source), null);
+  const log = op('log_reading', first, { date: day, reading_mode: 'ebook', reading_value: '40', reading_ebook_total: '200' }, source)!;
+  assert.match(log.detail, /전자책 200쪽 중 40쪽, 종이책으로 20쪽/);
+});
+
 test('never accepts a total inferred from a model, an ambiguous pair, a bookmark or an attachment', () => {
   for (const request of ['', '320쪽까지', '총 320쪽까지', '총 320쪽 더', '총 320쪽, 총 200쪽', '전체 230쪽', '320 pages']) {
     const source = link(before, request);
