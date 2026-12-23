@@ -95,12 +95,14 @@ const mistakeStore = createLocalStore<MistakeStoreState>({
   onError: warnLocalWrite,
 });
 
-/** Triggers AsyncStorage hydration early during app startup so saved diaries are warm before the tab opens. */
-export function preloadDiaryStores(): void {
+/**
+ * For a caller that reads 관찰일기 and 실수노트 at once, without a screen that has loaded them. Reads end in order, so when
+ * the last one is back the stores hold what is on disk.
+ */
+export async function loadDiaryStores(): Promise<void> {
   diaryStore.get();
   mistakeStore.get();
-  weeklyMemos.get();
-  rewrites.get();
+  await recordStorage.getItem(DIARY_STORAGE_KEY).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------------------------------------

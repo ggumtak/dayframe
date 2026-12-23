@@ -6,6 +6,7 @@ import { buildDiaryFile, diaryAttachment, selectDays, unreadableIn } from './han
 
 const at = '2026-12-20T00:00:00.000Z';
 const rows = {
+  'dayframe-mistake-notes-v1': JSON.stringify({ entries: [], reviews: { '2026-12-26': { weeklyCommitment: '한 번 더 보기' } } }),
   'dayframe-diary-entries-v1': JSON.stringify({ '2026-12-20': { content: '관찰한 글', createdAt: at, updatedAt: at } }),
   'dayframe-diary-rewrites-v1': JSON.stringify({ '2026-12-20': {
     date: '2026-12-20', original: '우정잉 원문', rewrite: '우정잉 글', createdAt: at, updatedAt: at, happiness: { text: '우정잉 한 줄', updatedAt: at } } }),
@@ -37,7 +38,7 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
     return next(specifier, context);
   } });
   t.after(() => hooks.deregister());
-  const { readyDiary, removeDiaryEntry, saveDiaryContent, getDiaryMap } = await import('./store.ts');
+  const { readyDiary, removeDiaryEntry, saveDiaryContent, getDiaryMap, getMistakeStore, loadDiaryStores } = await import('./store.ts');
   const { DamagedRecord } = await import('../sync/records.ts');
   const { disk, state } = await import('@/features/sync/storage' as string);
 
@@ -47,6 +48,9 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
   assert.deepEqual(unreadable, []);
   assert.deepEqual(Object.keys(cold), ['2026-12-20']);
   assert.equal(state.writes, 0);
+  assert.deepEqual(getMistakeStore().reviews, {});
+  await loadDiaryStores();
+  assert.equal(getMistakeStore().reviews['2026-12-26'].weeklyCommitment, '한 번 더 보기');
 
   const text = buildDiaryFile(selectDays(cold, '2026-12-20', {}), '2026-12-20', 0).text;
   assert.match(text, /관찰한 글/);

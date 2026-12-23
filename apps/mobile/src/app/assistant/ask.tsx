@@ -167,7 +167,7 @@ import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
 import { diaryWritesFit } from '@/features/diary/model';
-import { getDiaryMap, getMistakeStore, weeklyMemos, writeDiary } from '@/features/diary/store';
+import { getDiaryMap, getMistakeStore, loadDiaryStores, weeklyMemos, writeDiary } from '@/features/diary/store';
 import type { FocusMode } from '@/features/focus/model';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
@@ -3886,10 +3886,14 @@ export default function AskAssistant() {
     followEnd.current = true;
     composerRef.current?.clear();
 
+    // On a cold start nothing has read these yet, and an empty 실수노트 would pass for one without a 다짐.
+    insights.get();
+    resolutionSelection.get();
     const [liveOverrides, liveFocusPrefs, liveReminderSettings] = await Promise.all([
       loadReminderOverrides(),
       loadFocusPrefs(),
       loadReminderSettings(),
+      loadDiaryStores(),
     ]);
     if (scope.signal.aborted || getAskRoomRuntime(targetRoomId).status === 'loading') return;
     if ((included || shareWriting) && (!account || claimedAccountId() !== account.id

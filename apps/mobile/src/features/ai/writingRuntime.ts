@@ -33,7 +33,7 @@ function weekIsFree(book: Book, week: string) {
 function linkIsFree(book: Book, before: Item | undefined, after: Item) {
   if (after.kind === 'entry' || !after.link || (after.kind === 'practice' && after.state)) return true;
   const { link } = after, own = after.kind === 'practice' ? after.id : after.practiceId;
-  const kept = before?.kind === after.kind && before.link?.kind === link.kind && before.link.id === link.id && !(before.kind === 'practice' && before.state);
+  const kept = before?.kind === after.kind && before.link?.kind === link.kind && before.link.id === link.id;
   return kept || !current(book.get(practicesKey)).items.some(item => item.kind === 'practice' && item.id !== own && !item.state
     && item.link?.kind === link.kind && item.link.id === link.id);
 }
