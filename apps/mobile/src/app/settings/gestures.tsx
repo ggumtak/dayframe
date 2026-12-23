@@ -44,11 +44,11 @@ export default function GestureSettings() {
     const token = presetInput.trim().slice(0, 40);
     if (!token) return;
     if (prefs.quickAddPresets.includes(token)) {
-      showToast('이미 등록된 버튼입니다.');
+      showToast('이미 등록된 버튼입니다.', { why: 'blocked' });
       return;
     }
     if (prefs.quickAddPresets.length >= MAX_QUICK_ADD_PRESETS) {
-      showToast(`빠른 입력 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`);
+      showToast(`빠른 입력 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`, { why: 'blocked' });
       return;
     }
     haptic.tap();

@@ -53,7 +53,7 @@ export function useAbout() {
     copyLog: () => void copyLog(),
     chip: chip.label,
     openChipSettings: chip.fixable && FocusLiveNotification?.openChipSettings
-      ? () => { try { FocusLiveNotification?.openChipSettings?.(); } catch { showToast('휴대폰 설정에서 Dayframe 알림을 열어 주세요.'); } }
+      ? () => { try { FocusLiveNotification?.openChipSettings?.(); } catch { showToast('휴대폰 설정에서 Dayframe 알림을 열어 주세요.', { why: 'blocked' }); } }
       : undefined,
   };
 }

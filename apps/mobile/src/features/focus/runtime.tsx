@@ -757,13 +757,13 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const progress = periodProgress(habit, resolvedLogs, date);
     const next = nextCheckIn(habit, todayCount, progress);
     if (next.status === null) {
-      showToast(`‘${habit.name}’${josa(habit.name, '은/는')} 이미 오늘 목표를 달성했습니다.`);
+      showToast(`‘${habit.name}’${josa(habit.name, '은/는')} 이미 오늘 목표를 달성했습니다.`, { why: 'blocked' });
       return;
     }
     if (next.reaches) haptic.success();
     else haptic.light();
     habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-    showToast(checkInMessage(habit, progress, next.count));
+    showToast(checkInMessage(habit, progress, next.count), { why: 'background' });
   }, [habitActions, personalPrefs.dayStartHour]);
 
   const finishToastOptions = useCallback((session: Pick<FocusSession, 'task_id' | 'habit_id'>) => {
@@ -857,7 +857,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (useTarget?.kind === 'task') {
       if (!validTaskTarget(useTarget.id)) return false;
       if (isRoutineRunActive() || habitModalOpen()) {
-        showToast(runCopy.routine);
+        showToast(runCopy.routine, { why: 'blocked' });
         return false;
       }
       if (claimRunTap(useTarget.id, false)) return false;
@@ -867,7 +867,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const cached = startableSessions(queryClient.getQueryState<FocusSession[]>(keys.focus), restoring);
     if (!cached || cached.some(s => s.status === 'running' && !finishedRef.current.has(s.id))
       || hasUnpublishedStart(cached)) {
-      showToast(cached ? runCopy.busy : runCopy.loading);
+      showToast(cached ? runCopy.busy : runCopy.loading, { why: 'blocked' });
       return false;
     }
     haptic.medium();
@@ -1341,7 +1341,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   const startFor = useCallback((options: StartForOptions) => {
     if (options.taskId && (isRoutineRunActive() || habitModalOpen())) {
-      showToast(runCopy.routine);
+      showToast(runCopy.routine, { why: 'blocked' });
       return;
     }
     if (options.taskId) {
@@ -1430,7 +1430,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const nextRemaining = Math.max(0, nextPlanned - currentElapsed);
       scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     }
-    showToast('집중 시간을 5분 연장했습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
 
   const shortenFiveMin = useCallback(() => {
@@ -1448,7 +1447,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const nextRemaining = Math.max(0, nextPlanned - currentElapsed);
       scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     }
-    showToast('집중 시간을 5분 줄였습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
 
   const extendBreak = useCallback((minutes: number) => {
@@ -1463,7 +1461,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     restStore.set((prev) => (prev ? { ...prev, endsAt: nextEndsAt, seconds: nextSeconds } : prev));
     void scheduleRestAlert(nextEndsAt, rest.long, rest.autoNextFocus !== false);
     emitFocusClock(nowMs);
-    showToast(`휴식 시간을 ${minutes}분 연장했습니다.`);
   }, [running, rest]);
 
   const stop = useCallback((status: 'completed' | 'cancelled', options?: { skipRest?: boolean; taskCompletedAt?: number; silent?: boolean }) => {
@@ -1519,7 +1516,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget, nextRoundsMeta);
       }
     } else if (status === 'completed') {
-      showToast('1분 미만 집중은 기록되지 않습니다.');
+      showToast('1분 미만 집중은 기록되지 않습니다.', { why: 'blocked' });
     }
   }, [
     actions, activeMod, activeRoundsMeta, activeSessionPrefs, activeTarget, beginRest,
@@ -1810,7 +1807,7 @@ export function useStartHabitFocus() {
       autoStart: true,
     });
     if (launch.resumedFromSets > 0 && launch.remainingSets !== null && launch.totalSets !== null) {
-      showToast(`‘${habit.name}’ 남은 ${launch.remainingSets}세트 이어서 집중해요 (${launch.resumedFromSets}/${launch.totalSets}세트 완료).`);
+      showToast(`‘${habit.name}’ 남은 ${launch.remainingSets}세트 이어서 집중해요 (${launch.resumedFromSets}/${launch.totalSets}세트 완료).`, { why: 'blocked' });
     }
   }, [startFor]);
 }

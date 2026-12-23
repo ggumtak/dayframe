@@ -63,7 +63,7 @@ export default function TabBarSettings() {
                   setTabBarConfig(setTabHidden(config, tab, hiding));
                   if (hiding && personalPrefs.startupTab === tab) {
                     setPersonalPrefs({ startupTab: 'index' });
-                    showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`);
+                    showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`, { why: 'background' });
                   }
                 }}
                 style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }]}>

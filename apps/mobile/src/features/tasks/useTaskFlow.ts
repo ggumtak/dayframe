@@ -223,7 +223,7 @@ export function useTaskFlow() {
     let usedPreserve = false;
     const scope = date ? timeChangeScope(task, timeChanged, minutes, !!options?.occurrenceOnly) : 'series';
     if (scope === 'refuse') {
-      showToast('반복하는 종일 할 일은 이날만 시간을 정할 수 없어요.');
+      showToast('반복하는 종일 할 일은 이날만 시간을 정할 수 없어요.', { why: 'blocked' });
       return () => {};
     }
 

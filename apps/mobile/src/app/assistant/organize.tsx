@@ -271,7 +271,7 @@ export default function Organize() {
     try {
       const text = await Clipboard.getStringAsync();
       if (text.trim()) setMemo((current) => (current.trim() ? current.trimEnd() + '\n' + text : text));
-      else showToast('복사된 내용이 없습니다.');
+      else showToast('복사된 내용이 없습니다.', { why: 'blocked' });
     } catch {
       showToast('내용을 붙여넣지 못했습니다.', { tone: 'error' });
     }

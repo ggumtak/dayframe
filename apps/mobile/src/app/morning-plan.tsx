@@ -212,7 +212,7 @@ function Review({ date }: { date: string }) {
           const selected = focus.isMit(task.id);
           return <Pressable key={task.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
             accessibilityLabel={task.title} style={styles.priority} onPress={() => {
-              if (focus.toggleMit(task.id).full) showToast(copy.planningFull);
+              if (focus.toggleMit(task.id).full) showToast(copy.planningFull, { why: 'blocked' });
             }}>
             <Icon name={selected ? 'check-circle' : 'circle'} size={19} color={selected ? colors.accent : colors.textFaint} />
             <Txt style={{ flex: 1 }} numberOfLines={2} variant={selected ? 'bodyStrong' : 'body'}>{task.title}</Txt>

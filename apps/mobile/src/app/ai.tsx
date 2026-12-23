@@ -131,7 +131,7 @@ function McpRecovery({ owner }: { owner: string }) {
       for (const queryKey of habit ? [keys.habitLogs(habit), keys.habitStats(habit)] : [keys.tasks]) {
         void queryClient.invalidateQueries({ queryKey });
       }
-      showToast('이전 상태로 되돌렸어요.');
+      showToast('이전 상태로 되돌렸어요.', { why: 'unseen' });
     } catch {
       if (claimedAccountId() === owner) showToast('복원을 확인하지 못했어요. 이후 변경은 덮어쓰지 않아요. 동기화 후 확인해 주세요.', { tone: 'error' });
     } finally {

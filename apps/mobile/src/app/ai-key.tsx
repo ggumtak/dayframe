@@ -11,6 +11,7 @@ import { AI_ERROR_TEXT } from '@/features/ai/errors';
 import { deleteKey, saveKey, useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_MODELS, cleanKey, looksLikeKey, PRICING } from '@/features/ai/models';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
+import { showCopied } from '@/lib/copiedToast';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -41,7 +42,7 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
         onEdit?.();
         setText(value);
         setProblem(null);
-      } else showToast('복사된 내용이 없습니다.');
+      } else showToast('복사된 내용이 없습니다.', { why: 'blocked' });
     } catch {
       showToast('붙여넣기에 실패했습니다. 입력란을 길게 눌러 직접 붙여 넣어 주세요.', { tone: 'error' });
     }
@@ -58,7 +59,6 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
     try {
       await saveKey(key);
       setText('');
-      showToast('API 키를 저장했습니다.');
       onDone();
     } catch {
       setProblem('API 키를 저장하지 못했습니다.');
@@ -166,7 +166,6 @@ export default function AiKeySettings() {
     abortCheck();
     try {
       await deleteKey();
-      showToast('API 키를 삭제했습니다.');
     } catch {
       showToast('API 키를 삭제하지 못했습니다.', { tone: 'error' });
     }
@@ -175,7 +174,7 @@ export default function AiKeySettings() {
   const copyConsole = async () => {
     try {
       await Clipboard.setStringAsync(CONSOLE_URL);
-      showToast('콘솔 주소를 복사했습니다.');
+      showCopied('콘솔 주소를 복사했습니다.');
     } catch {
       showToast('복사에 실패했습니다.', { tone: 'error' });
     }

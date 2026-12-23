@@ -873,14 +873,14 @@ function RoutineRunnerBody({
         const progress = getGroupProgressToday(todayKey, rotation);
         if (progress.completedSlots > 0) {
           const summary = buildStopSummaryToast(progress.completedSlots, progress.remainingSlots);
-          if (summary) showToast(summary);
+          if (summary) showToast(summary, { why: 'unseen' });
         }
       } else if (current) {
         const totalSets = habitPlannedTotalSets(current.item.meta?.pomodoro);
         const progress = totalSets ? getHabitProgressToday(current.item.date, current.item.habit.id, totalSets) : null;
         if (progress?.isPartial) {
           const summary = buildStopSummaryToast(progress.completedSets, progress.remainingSets);
-          if (summary) showToast(summary);
+          if (summary) showToast(summary, { why: 'unseen' });
         }
       }
     }

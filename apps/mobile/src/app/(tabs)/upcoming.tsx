@@ -427,7 +427,6 @@ export function UpcomingScreen({ view, setStoredView }: {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           void refresh();
-          showToast('새로고침했습니다.');
         }
         return true;
       }

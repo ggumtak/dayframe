@@ -49,7 +49,7 @@ import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 const SIZE = 248;
@@ -478,7 +478,7 @@ export default function Focus() {
       });
       if (autoStart && launch.resumedFromSets > 0 && launch.remainingSets !== null && launch.totalSets !== null) {
         const label = habit?.name ? `‘${habit.name}’ ` : '';
-        showToast(`${label}남은 ${launch.remainingSets}세트 이어서 집중해요 (${launch.resumedFromSets}/${launch.totalSets}세트 완료).`);
+        showToast(`${label}남은 ${launch.remainingSets}세트 이어서 집중해요 (${launch.resumedFromSets}/${launch.totalSets}세트 완료).`, { why: 'blocked' });
       }
       return;
     }
@@ -606,7 +606,7 @@ export default function Focus() {
   // A focus record is deleted on the server for good, so it is confirmed first rather than offered an undo.
   const deleteRecord = (record: FocusSession) => {
     deleteFocus.mutate(record.id);
-    showToast('집중 기록을 삭제했습니다.');
+    endUndo();
   };
 
   const linkedTaskId = activeTarget?.kind === 'task' ? activeTarget.id : null;
@@ -702,7 +702,7 @@ export default function Focus() {
       deleteFocus.mutate(record.id);
     }
     setSelectedRecordIds(null);
-    showToast(targets.length === 1 ? '집중 기록을 삭제했습니다.' : `집중 기록 ${targets.length}개를 삭제했습니다.`);
+    endUndo();
   };
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
   const canConfigure = !running && !onBreak && prefs.mode !== 'stopwatch';

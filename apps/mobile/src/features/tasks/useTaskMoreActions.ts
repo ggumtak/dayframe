@@ -67,7 +67,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
           const result = dailyFocus.toggleMit(task.id);
           if (result.full) {
             haptic.warning();
-            showToast('오늘의 핵심은 최대 3개까지 고정할 수 있습니다.');
+            showToast('오늘의 핵심은 최대 3개까지 고정할 수 있습니다.', { why: 'blocked' });
             return;
           }
           haptic.tap();

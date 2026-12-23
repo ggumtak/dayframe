@@ -709,7 +709,6 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           void refresh();
-          showToast('새로고침했습니다.');
         }
         return true;
       }

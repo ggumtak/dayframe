@@ -151,9 +151,9 @@ function DayKindManageSheetInner({
     }
     haptic.light();
     if (result.reason === 'duplicate') {
-      showToast('이미 같은 이름의 유형이 있어요.');
+      showToast('이미 같은 이름의 유형이 있어요.', { why: 'blocked' });
     } else if (result.reason === 'limit') {
-      showToast(`사용자 유형은 최대 ${MAX_CUSTOM_DAY_KINDS}개까지 만들 수 있어요.`);
+      showToast(`사용자 유형은 최대 ${MAX_CUSTOM_DAY_KINDS}개까지 만들 수 있어요.`, { why: 'blocked' });
     }
   };
 
@@ -401,7 +401,7 @@ function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boo
                       onPress={() => {
                         if (tooOld) {
                           haptic.light();
-                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`);
+                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`, { why: 'blocked' });
                           return;
                         }
                         if (options.length <= 1) return;

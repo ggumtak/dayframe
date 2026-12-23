@@ -89,7 +89,7 @@ export function QuietSetting() {
             label={listening ? '알림 접근 열기' : '알림 접근 허용'} kind="secondary"
             onPress={() => {
               try { guard?.openListenerSettings?.(); }
-              catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 집중 · 루틴 중 알림’을 켜 주세요.'); }
+              catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 집중 · 루틴 중 알림’을 켜 주세요.', { why: 'blocked' }); }
             }} />
         </View>
       ) : null}
@@ -99,7 +99,7 @@ export function QuietSetting() {
             label="방해금지 권한 허용" kind="secondary"
             onPress={() => {
               try { dnd?.openAccessSettings(); }
-              catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.'); }
+              catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.', { why: 'blocked' }); }
             }} />
         </View>
       ) : null}
@@ -130,7 +130,7 @@ export function QuietSetting() {
             icon="moon" label="휴대폰 방해금지 설정" external
             onPress={() => {
               try { guard?.openZenSettings?.(); }
-              catch { showToast('휴대폰 설정에서 방해 금지를 열어 주세요.'); }
+              catch { showToast('휴대폰 설정에서 방해 금지를 열어 주세요.', { why: 'blocked' }); }
             }} />
         </>
       ) : null}

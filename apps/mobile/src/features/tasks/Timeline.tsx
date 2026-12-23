@@ -30,7 +30,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { repeatsOn } from '@/lib/occurrences';
 import { type FocusSession, nextOccurrence, type Task } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
@@ -783,7 +783,7 @@ export function Timeline({
           actionLabel: label + ' 이동',
           onAction: () => {
             if (canUseSlot(task, target, slot)) flow.reschedule(task, target, slot);
-            else showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.');
+            else showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
           },
         });
         return;
@@ -1139,7 +1139,7 @@ export function Timeline({
                     name="clock" label={task.title + ' 빈 시간에 자동 배치'} size={14} color={colors.textMuted}
                     onPress={() => {
                       if (!mayPlace(task, logicalDay)) {
-                        showToast('먼저 할 일을 마친 뒤 배치해 주세요.');
+                        showToast('먼저 할 일을 마친 뒤 배치해 주세요.', { why: 'blocked' });
                         return;
                       }
                       const searchFrom = dayOrder === 0 ? nowMinutes : FUTURE_AUTO_PLACE_START;
@@ -1524,7 +1524,7 @@ export function Timeline({
         onConfirm={() => {
           if (!confirmFocusDelete) return;
           deleteFocus.mutate(confirmFocusDelete.id);
-          showToast('집중 기록을 삭제했습니다.');
+          endUndo();
         }}
         onClose={() => setConfirmFocusDelete(null)} />
     </View>

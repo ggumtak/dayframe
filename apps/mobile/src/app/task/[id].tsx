@@ -55,11 +55,12 @@ import { saveCustomTemplate } from '@/features/tasks/templates';
 import { toMarkdownChecklist, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { errorMessage } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
+import { showCopied } from '@/lib/copiedToast';
 import { describeRecurrence, deviceTimeZone, dueBucket, dueDate, formatDue, formatDurationMinutes, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { analyzeTask, type Priority, type RecurrenceMode, type Section, type Task, type TaskPatch } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 function extractUrls(raw: string): string[] {
@@ -562,7 +563,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       haptic.success();
       setSubtaskText('');
       setSubtaskParse(false);
-      if (lines.length > 1) showToast(`하위 작업 ${lines.length}개를 추가했습니다.`);
+      if (lines.length > 1) endUndo();
       subtaskInput.current?.focus();
       return;
     }
@@ -582,7 +583,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         haptic.success();
         setSubtaskText('');
         setSubtaskParse(false);
-        showToast(`하위 작업 ${lines.length}개를 추가했습니다.`);
+        endUndo();
         subtaskInput.current?.focus();
         return;
       }
@@ -660,7 +661,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     const res = dailyFocus.toggleMit(task.id);
     if (res.full) {
       haptic.warning();
-      showToast('오늘의 핵심(MIT)은 최대 3개까지 지정할 수 있습니다.');
+      showToast('오늘의 핵심(MIT)은 최대 3개까지 지정할 수 있습니다.', { why: 'blocked' });
       return;
     }
     haptic.tap();
@@ -765,14 +766,14 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     });
     setSheet(null);
     haptic.success();
-    showToast(`‘${latest.title}’${josa(latest.title, '을/를')} 체크리스트 템플릿으로 저장했습니다.`);
+    showToast(`‘${latest.title}’${josa(latest.title, '을/를')} 체크리스트 템플릿으로 저장했습니다.`, { why: 'unseen' });
   };
 
   const copyTitle = () => {
     const latest = flushEdits();
     setSheet(null);
     void Clipboard.setStringAsync(latest.title)
-      .then(() => showToast('제목을 복사했습니다.'))
+      .then(() => showCopied('제목을 복사했습니다.'))
       .catch(() => {});
   };
 
@@ -781,7 +782,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     setSheet(null);
     const md = toMarkdownChecklist(latest, subtasks, completedSubtasks);
     void Clipboard.setStringAsync(md)
-      .then(() => showToast('체크리스트를 복사했습니다.'))
+      .then(() => showCopied('체크리스트를 복사했습니다.'))
       .catch(() => {});
   };
 

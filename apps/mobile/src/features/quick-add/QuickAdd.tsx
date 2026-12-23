@@ -1205,7 +1205,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (matchesCombo(event, 'alt+k')) {
       const next = !isKeepOpenOn;
       toggleKeepOpen();
-      showToast(next ? '연속 추가를 켰습니다.' : '연속 추가를 껐습니다.');
       return true;
     }
     if (matchesCombo(event, 'alt+t')) {
@@ -1799,7 +1798,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     clearSavedQuickAddDraft();
                     setInputState(resetInput());
                     closePane();
-                    showToast('깨달음으로 남겼어요. 기록 → 모아보기 → 깨달음에서 볼 수 있어요.');
+                    showToast('깨달음으로 남겼어요. 기록 → 모아보기 → 깨달음에서 볼 수 있어요.', { why: 'unseen' });
                     closeSheet(false);
                   }} />
               ) : null}

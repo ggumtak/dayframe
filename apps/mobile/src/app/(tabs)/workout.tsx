@@ -86,7 +86,7 @@ function Workout({ owner }: { owner: string }) {
     selectLog(session);
     if (!entry.start) return open(openDraft(entry, false, []));
     void journal.readHistory(entry).then(resumed => {
-      if (resumed) showToast('작성 중이던 기록을 불러왔어요.');
+      if (resumed) showToast('작성 중이던 기록을 불러왔어요.', { why: 'unseen' });
       open(resumed ?? openDraft(entry, false, []));
     }).catch(error);
   }, [journal]);

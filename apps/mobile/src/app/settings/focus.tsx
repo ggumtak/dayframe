@@ -124,7 +124,7 @@ export default function FocusSettings() {
             <Divider />
             <View style={styles.previewWrap}>
               <Button label="미리 듣기" icon="headphones" kind="ghost" style={{ alignSelf: 'flex-start' }} onPress={() => {
-                if (!FocusLiveNotification?.previewChime?.(true)) showToast('이어폰을 연결하면 들려요.');
+                if (!FocusLiveNotification?.previewChime?.(true)) showToast('이어폰을 연결하면 들려요.', { why: 'blocked' });
               }} />
             </View>
           </>
@@ -176,7 +176,7 @@ function FocusOverlayRow({ value }: { value: boolean }) {
             label="다른 앱 위에 표시 허용" kind="secondary"
             onPress={() => {
               try { FocusLiveNotification?.openOverlaySettings?.(); }
-              catch { showToast('휴대폰 설정의 ‘다른 앱 위에 표시’에서 Dayframe을 켜 주세요.'); }
+              catch { showToast('휴대폰 설정의 ‘다른 앱 위에 표시’에서 Dayframe을 켜 주세요.', { why: 'blocked' }); }
             }} />
         </View>
       ) : null}

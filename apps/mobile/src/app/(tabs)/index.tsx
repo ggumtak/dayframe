@@ -693,7 +693,6 @@ export default function Today() {
     if (matchesCombo(event, 'r')) {
       if (!event.repeat) {
         void refresh();
-        showToast('새로고침했습니다.');
       }
       return true;
     }
@@ -758,7 +757,7 @@ export default function Today() {
       timeFormat: prefs.timeFormat,
     });
     if (!message) {
-      showToast('공유할 할 일이 없습니다.');
+      showToast('공유할 할 일이 없습니다.', { why: 'blocked' });
       return;
     }
     Share.share({ message }).catch(() => showToast('공유하지 못했습니다.', { tone: 'error' }));

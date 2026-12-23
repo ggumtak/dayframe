@@ -147,7 +147,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
       return;
     }
     haptic.success();
-    showToast(`‘${saved.name}’ 그룹을 저장했어요.`);
+    showToast(`‘${saved.name}’ 그룹을 저장했어요.`, { why: 'unseen' });
     onClose();
   };
 
@@ -155,7 +155,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
     if (!initialGroup) return;
     haptic.warning();
     removeRotationGroup(initialGroup.id);
-    showToast(`‘${initialGroup.name}’ 그룹을 삭제했어요.`);
+    showToast(`‘${initialGroup.name}’ 그룹을 삭제했어요.`, { why: 'unseen' });
     setConfirmDelete(false);
     onClose();
   };

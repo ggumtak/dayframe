@@ -28,11 +28,12 @@ import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenF
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
+import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { usePersistentState } from '@/lib/persist';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
 export default function DiaryTab() {
@@ -221,7 +222,7 @@ export default function DiaryTab() {
     try {
       const Clipboard = await import('expo-clipboard');
       await Clipboard.setStringAsync(text);
-      showToast(doneMessage);
+      showCopied(doneMessage);
     } catch {
       showToast('복사하지 못했습니다.', { tone: 'error' });
     }
@@ -259,7 +260,7 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.discard(deleteTargetDateIso);
     removeDiaryEntry(deleteTargetDateIso);
     setDeleteTargetDateIso(null);
-    showToast('일기를 삭제했습니다.');
+    endUndo();
   }, [deleteTargetDateIso]);
 
   useKeyHandler(
