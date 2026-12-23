@@ -168,7 +168,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       const after = before ? editPractice(before, patch, now) : newPractice(w.newId(), { ...patch, name: wholeText(fields.get('title'), 'title', 100) }, now);
       if (after === before) return null;
       return { kind, before, after, title: (before ?? after).name, detail: lines(before && before.name !== after.name && '→ ' + after.name,
-        fields.has('goal') && (after.goal ?? copy.cleared(copy.goal)), changed('target_date', copy.target), changed('unit', copy.unit), changed('wish', copy.wish),
+        changed('goal', copy.goal), changed('target_date', copy.target), changed('unit', copy.unit), changed('wish', copy.wish),
         fields.has('source') && (sourceName(after.link) ?? copy.cleared(copy.source)), fields.has('pinned') && (after.pinned ? copy.pin : copy.unpin), state && copy.states[state]) };
     }
     case 'log_practice':

@@ -220,7 +220,7 @@ test("mistakes: unknown fields stay, a delete names the week's summary, broken s
   assert.deepEqual([after.version, after.entries, after.reviews["2026-03-07"].weeklyCommitment, after.reviews["2026-03-07"].other], [9, [], "11시 취침", 2]);
   // Two under one ID: an edit or a delete would reach both.
   put(b, mistakes, { entries: [mistake("d", past, "하나"), mistake("d", past, "둘")], reviews: {} }, 9);
-  assert.match(await refuse(b, "mistakes", { id: "d", revision: 9, reviewed: true }), /share this ID/);
+  assert.match(await refuse(b, "mistakes", { id: "d", revision: 9, reviewed: true }), /cannot be read/);
   assert.ok((await b.call("delete_task", { area: "mistakes", id: "d", preview_only: true })).isError);
   assert.equal(got(b, mistakes).entries.length, 2);
   for (const broken of [[], { entries: {} }, { entries: [], reviews: [] }, { entries: [], reviews: { "2026-03-07": 1 } }]) {

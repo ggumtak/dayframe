@@ -17,13 +17,13 @@ const storage = {
     { id: 'talk', title: '해외 학회에서 발표하기', done: false }], deletedIds: [] }, blocked: [], imported: [] }),
 };
 const read = (page, key) => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
-const ask = (area, text) => [...saveKey(), { click: { label: '자료' } }, { wait: 400 }, { click: { label: area } }, { wait: 600 },
-  { fill: { label: '무엇을 도와드릴까요?', value: text } }, { click: { label: '자유 부탁' } }, { wait: 1000 }, { snap: 'preview' }];
+const ask = (area, text) => [...saveKey(), { click: { label: '자유 부탁' } }, { click: { label: '자료' } }, { click: { label: area } }, { wait: 600 },
+  { fill: { label: '자유 부탁 메시지', value: text } }, { click: { label: '보내기' } }, { wait: 1000 }, { snap: 'preview' }];
 const shot = (name, width, steps) => ({ name: name + '-' + width, path: '/assistant', viewport: { width, height: 780 }, storage, initScript: rpc + '\n' + releases, steps });
 
 export default [360, 320].flatMap(width => [
   shot('ai-growth', width, [...ask('성장', '오늘 연습이랑 이번 주 다짐 적어 줘'),
-    { click: { label: '선택한 3개 적용' } }, { expectText: '3개 반영했습니다.' }, { wait: 400 }, { snap: 'applied' },
+    { click: { label: '선택한 3개 적용' } }, { expectText: '3개 반영했습니다.' }, { snap: 'applied' },
     { measure: async page => {
       const day = await read(page, growth + 'dayframe-practice-days-v1/' + today);
       assert.match(JSON.stringify(day), /두 번째 문단까지 말하기/);
@@ -31,9 +31,12 @@ export default [360, 320].flatMap(width => [
     } },
     { click: { text: '실행 취소' } }, { wait: 1000 },
     { measure: async page => {
-      const day = await read(page, growth + 'dayframe-practice-days-v1/' + today);
-      const items = (day.pending ?? day.optimistic ?? day.base).items ?? day.base.items;
-      assert.ok(items.some(item => item.did === '원고 없이 도입부 말하기'));
+      // The older entry stays, and the 성장 screen shows neither the new one nor the 다짐.
+      assert.match(JSON.stringify(await read(page, growth + 'dayframe-practice-days-v1/' + today)), /도입부/);
+      await page.goto(new URL('/growth', page.url()).href);
+      await page.getByText('원고 없이 도입부 말하기').first().waitFor();
+      assert.equal(await page.getByText('두 번째 문단까지 말하기').count(), 0);
+      assert.equal(await page.getByText('발표 첫 이 분을 원고 없이 녹음하기').count(), 0);
     } }]),
-  shot('ai-wish', width, [...ask('버킷리스트', '발표는 이뤘고 바다는 지워 줘'), { click: { label: '선택한 2개 적용' } }, { wait: 500 }, { snap: 'confirm' }]),
+  shot('ai-wish', width, [...ask('버킷리스트', '발표는 이뤘고 바다는 지워 줘'), { click: { label: '선택한 2개 확인 후 적용' } }, { wait: 500 }, { snap: 'confirm' }]),
 ]);
