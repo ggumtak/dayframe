@@ -21,6 +21,7 @@ import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { withJosa } from '@/lib/josa';
+import { sayDone } from '@/lib/say';
 import type { Habit, HabitLogStatus, Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
@@ -481,7 +482,7 @@ export function HabitBatchBar({
     for (const habit of targets) {
       habitActions.remove(habit.id);
     }
-    showToast(targets.length === 1 ? `‘${targets[0].name}’ 삭제했습니다.` : `습관 ${targets.length}개를 삭제했습니다.`);
+    sayDone(targets.length === 1 ? `‘${targets[0].name}’ 삭제했습니다.` : `습관 ${targets.length}개를 삭제했습니다.`);
     onCancel();
   };
 

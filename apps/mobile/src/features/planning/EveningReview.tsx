@@ -9,6 +9,7 @@ import { accessPlanningDrafts, changePlanningDraftConflict } from '@/features/sy
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, dueMinutes, formatTime, logicalDayStart, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
+import { say, sayDone } from '@/lib/say';
 import { nextOccurrence, type Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
@@ -95,7 +96,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
   };
   const toggle = (id: string) => {
     if (selected.includes(id)) setPicks(selected.filter(item => item !== id));
-    else if (selected.length >= MAX_DRAFT_PRIORITIES) showToast(copy.planningFull);
+    else if (selected.length >= MAX_DRAFT_PRIORITIES) showToast(copy.planningFull, { why: 'blocked' });
     else setPicks([...selected, id]);
   };
   async function logEvening(): Promise<boolean> {
@@ -125,7 +126,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
         return;
       }
       if (!await logEvening()) return;
-      showToast(copy.eveningSaved);
+      showToast(copy.eveningSaved, { why: 'unseen' });
       safeBack();
     } finally {
       saving.current = false;
@@ -138,7 +139,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
     setBusy('skip');
     try {
       if (await finishRole(source, 'evening', 'skipped', evening.id) === 'ok') {
-        showToast(copy.eveningSkipped);
+        sayDone(copy.eveningSkipped);
         safeBack();
       }
     } finally {
@@ -168,7 +169,7 @@ function EveningEditor({ owner, source, target, live, onEditingDay }: EveningPro
       setStart(kept);
       setKind(kept?.dayKind ?? null);
       setPicks(kept?.mitIds ?? []);
-      showToast(copy.draftRestored);
+      say(copy.draftRestored);
     } catch (e) {
       showToast(e instanceof DraftChanged ? copy.eveningChanged : copy.eveningSaveFailed, { tone: 'error' });
     } finally {

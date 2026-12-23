@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiIcon } from '@/components/AiIcon';
 import { MonthCalendar } from '@/components/MonthCalendar';
+import { TAB_BAR_HEIGHT } from '@/components/tabBarHeight';
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { flushPersistedClient } from '@/data/client';
@@ -52,6 +53,7 @@ import { josa } from '@/lib/josa';
 import { useLayout } from '@/lib/layoutContext';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { datePhrase } from '@/lib/occurrences';
+import { say } from '@/lib/say';
 import { analyzeTask, type Priority, type TaskAnalysis, type TaskToken } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, priorityTone, radius, space, type, useMotion, useTheme } from '@/theme';
@@ -67,7 +69,6 @@ import {
   matchNames, parseChecklistEntries, removeChecklistEntry, removeTokens, toggleTag,
 } from './suggest';
 
-export const TAB_BAR_HEIGHT = 58;
 /** The floating add button: its diameter and its gap above the tab bar. */
 export const FAB_SIZE = 58;
 export const FAB_MARGIN = space.lg;
@@ -748,9 +749,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       setClearedDefaultProject(false);
       setChosenSectionId(defaults.sectionId);
     }
-    if (toastMessage) showToast(toastMessage, createdIds.length === 1 ? {
-      actionLabel: '보기', onAction: () => router.push({ pathname: '/task/[id]', params: { id: createdIds[0] } }),
-    } : {});
+    if (toastMessage) showToast(toastMessage, {
+      why: 'unseen',
+      ...(createdIds.length === 1 && {
+        actionLabel: '보기', onAction: () => router.push({ pathname: '/task/[id]', params: { id: createdIds[0] } }),
+      }),
+    });
     if (isKeepOpenOn) {
       setAdded((count) => count + countAdded);
       setLastAdded({ ids: createdIds, title: summaryTitle, count: countAdded });
@@ -1205,7 +1209,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (matchesCombo(event, 'alt+k')) {
       const next = !isKeepOpenOn;
       toggleKeepOpen();
-      showToast(next ? '연속 추가를 켰습니다.' : '연속 추가를 껐습니다.');
+      say(next ? '연속 추가를 켰습니다.' : '연속 추가를 껐습니다.');
       return true;
     }
     if (matchesCombo(event, 'alt+t')) {
@@ -1799,7 +1803,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     clearSavedQuickAddDraft();
                     setInputState(resetInput());
                     closePane();
-                    showToast('깨달음으로 남겼어요. 기록 → 모아보기 → 깨달음에서 볼 수 있어요.');
+                    showToast('깨달음으로 남겼어요. 기록 → 모아보기 → 깨달음에서 볼 수 있어요.', { why: 'unseen' });
                     closeSheet(false);
                   }} />
               ) : null}

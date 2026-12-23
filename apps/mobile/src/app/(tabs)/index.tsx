@@ -93,6 +93,7 @@ import { PANE_FRAME_MAX } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
 import { usePersistentState } from '@/lib/persist';
 import { repeatsOn } from '@/lib/occurrences';
+import { say } from '@/lib/say';
 import { type Habit, nextOccurrence, type Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -693,7 +694,7 @@ export default function Today() {
     if (matchesCombo(event, 'r')) {
       if (!event.repeat) {
         void refresh();
-        showToast('새로고침했습니다.');
+        say('새로고침 중입니다.');
       }
       return true;
     }
@@ -758,7 +759,7 @@ export default function Today() {
       timeFormat: prefs.timeFormat,
     });
     if (!message) {
-      showToast('공유할 할 일이 없습니다.');
+      showToast('공유할 할 일이 없습니다.', { why: 'blocked' });
       return;
     }
     Share.share({ message }).catch(() => showToast('공유하지 못했습니다.', { tone: 'error' }));

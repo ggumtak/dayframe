@@ -178,7 +178,8 @@ export function GlobalShortcuts() {
         if (!event.repeat) {
           haptic.tap();
           void invalidateAppQueries();
-          showToast('새로고침했습니다');
+          // Unlike a tab, the screens this key reaches have no spinner.
+          showToast('새로고침 중입니다.', { why: 'unseen' });
         }
         return true;
       }

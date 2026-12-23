@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useSession } from '@/data/session';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
@@ -9,6 +9,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { type PlainDate, Temporal, weekdayLabels } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { leadingBlanks } from '@/lib/yearView';
 import { fontFamily, radius, space, useTheme } from '@/theme';
@@ -126,6 +127,8 @@ function DayKindManageSheetInner({
   const { height: windowHeight } = useWindowDimensions();
   const { custom, hiddenBuiltins } = dayTypes.useValue();
   const hiddenOptions = hiddenBuiltinOptions(hiddenBuiltins);
+  const list = useRef<ScrollViewInstance>(null);
+  const scrollToNew = useRef(false);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<DayKindIcon>('shield');
   const { view, block, owner } = useDayCleanupSource();
@@ -144,16 +147,18 @@ function DayKindManageSheetInner({
       haptic.success();
       setName('');
       onCreated?.(result.created);
-      showToast(result.restoredBuiltin
+      // A new type goes to the end of a list that scrolls.
+      scrollToNew.current = !result.restoredBuiltin;
+      sayDone(result.restoredBuiltin
         ? `‘${result.created.label}’ 유형을 다시 추가했어요.`
         : `‘${result.created.label}’ 유형을 추가했어요.`);
       return;
     }
     haptic.light();
     if (result.reason === 'duplicate') {
-      showToast('이미 같은 이름의 유형이 있어요.');
+      showToast('이미 같은 이름의 유형이 있어요.', { why: 'blocked' });
     } else if (result.reason === 'limit') {
-      showToast(`사용자 유형은 최대 ${MAX_CUSTOM_DAY_KINDS}개까지 만들 수 있어요.`);
+      showToast(`사용자 유형은 최대 ${MAX_CUSTOM_DAY_KINDS}개까지 만들 수 있어요.`, { why: 'blocked' });
     }
   };
 
@@ -175,6 +180,11 @@ function DayKindManageSheetInner({
         ) : (
           <>
           <ScrollView
+            ref={list}
+            onContentSizeChange={() => {
+              if (scrollToNew.current) list.current?.scrollToEnd({ animated: false });
+              scrollToNew.current = false;
+            }}
             keyboardShouldPersistTaps="handled"
             style={{ maxHeight: Math.min(360, Math.round(windowHeight * 0.42)) }}>
             <DayKindCleanupNotices
@@ -216,7 +226,7 @@ function DayKindManageSheetInner({
                     onPress={() => {
                       haptic.success();
                       restoreBuiltinDayKind(opt.id as 'work' | 'rest');
-                      showToast(`‘${opt.label}’ 유형을 다시 추가했어요.`);
+                      sayDone(`‘${opt.label}’ 유형을 다시 추가했어요.`);
                     }}
                   />
                 ))}
@@ -401,7 +411,7 @@ function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boo
                       onPress={() => {
                         if (tooOld) {
                           haptic.light();
-                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`);
+                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`, { why: 'blocked' });
                           return;
                         }
                         if (options.length <= 1) return;

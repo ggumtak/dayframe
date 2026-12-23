@@ -24,6 +24,7 @@ import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { showCopied } from '@/lib/copiedToast';
 import {
   describeRecurrence, deviceTimeZone, dueBucket, dueDate, dueMinutes, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, sameInstant, Temporal, weekdayName,
@@ -889,7 +890,7 @@ export function BatchBar({
       const coverage = batchTagCoverage(selectedIds, taskTags ?? [], existing.id);
       if (coverage.missingIds.length === 0) {
         haptic.tap();
-        showToast(`이미 @${existing.name} 태그가 붙어 있습니다.`);
+        showToast(`이미 @${existing.name} 태그가 붙어 있습니다.`, { why: 'blocked' });
         return;
       }
       haptic.tap();
@@ -937,7 +938,7 @@ export function BatchBar({
     const remaining = MAX_MIT_COUNT - dailyFocus.mitIds.length;
     if (remaining <= 0) {
       haptic.warning();
-      showToast(`오늘의 핵심은 최대 ${MAX_MIT_COUNT}개까지 고정할 수 있습니다.`);
+      showToast(`오늘의 핵심은 최대 ${MAX_MIT_COUNT}개까지 고정할 수 있습니다.`, { why: 'blocked' });
       return;
     }
     const pinned = toPin.slice(0, remaining).map((task) => task.id);
@@ -1272,8 +1273,8 @@ export function BatchBar({
     setSheet(null);
     haptic.tap();
     void Clipboard.setStringAsync(payload)
-      .then(() => showToast('체크리스트를 복사했습니다.'))
-      .catch(() => {});
+      .then(() => showCopied('체크리스트를 복사했습니다.'))
+      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
     onCancel();
   };
 

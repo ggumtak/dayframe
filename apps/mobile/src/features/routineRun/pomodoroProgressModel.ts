@@ -225,6 +225,21 @@ export function resetGroupProgressInState(
   return { ...state, groups, habits };
 }
 
+/** Undoes `resetGroupProgressInState`: puts back what `before` held, but never over sets recorded since. */
+export function restoreGroupProgressInState(
+  state: DailyPomodoroProgress,
+  before: DailyPomodoroProgress,
+  groupId: string,
+  linkedHabitIds: readonly string[],
+): DailyPomodoroProgress {
+  if (state.date !== before.date) return state;
+  const groups = { ...state.groups };
+  if (before.groups[groupId]) groups[groupId] ??= before.groups[groupId];
+  const habits = { ...state.habits };
+  for (const id of linkedHabitIds) if (before.habits[id]) habits[id] ??= before.habits[id];
+  return { ...state, groups, habits };
+}
+
 /** Resets today's saved set count for a single habit. */
 export function resetHabitProgressInState(
   state: DailyPomodoroProgress,

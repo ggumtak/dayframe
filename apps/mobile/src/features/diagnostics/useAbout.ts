@@ -2,6 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 
+import { showCopied } from '@/lib/copiedToast';
 import { showToast } from '@/lib/toast';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
@@ -38,7 +39,7 @@ export function useAbout() {
     try {
       const [entries] = await Promise.all([readErrorLog(), requestLog.load()]);
       await Clipboard.setStringAsync(formatReport(entries, versionLines(), new Date(), requestLog.snapshot()) + guardReport());
-      showToast('복사했습니다');
+      showCopied('복사했습니다');
     } catch {
       showToast('복사하지 못했습니다', { tone: 'error' });
     }
@@ -52,7 +53,7 @@ export function useAbout() {
     copyLog: () => void copyLog(),
     chip: chip.label,
     openChipSettings: chip.fixable && FocusLiveNotification?.openChipSettings
-      ? () => { try { FocusLiveNotification?.openChipSettings?.(); } catch { showToast('휴대폰 설정에서 Dayframe 알림을 열어 주세요.'); } }
+      ? () => { try { FocusLiveNotification?.openChipSettings?.(); } catch { showToast('휴대폰 설정에서 Dayframe 알림을 열어 주세요.', { why: 'blocked' }); } }
       : undefined,
   };
 }

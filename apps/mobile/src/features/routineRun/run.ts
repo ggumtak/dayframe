@@ -15,6 +15,7 @@ import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { recordStorage } from '@/features/sync/storage';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { registerAccountStoreReset } from '@/lib/localStore';
+import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
@@ -366,11 +367,11 @@ export function queuedRoutineIds(run: RunState): Set<string> {
 function launchRunSteps(steps: RunStep[], meta: ActiveRunMeta | null = null): boolean {
   if (blockHabitRun()) return false;
   if (!guard?.routineStart) {
-    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.', { why: 'blocked' });
     return false;
   }
   if (!steps.length) {
-    showToast('오늘 할 루틴이 남아 있지 않아요.');
+    showToast('오늘 할 루틴이 남아 있지 않아요.', { why: 'blocked' });
     return false;
   }
   followAllowedApps();
@@ -400,7 +401,7 @@ export function startRoutineRun(
   options?: { includeStartIfDone?: boolean; singleOnly?: boolean },
 ): boolean {
   if (!guard?.routineStart) {
-    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.', { why: 'blocked' });
     return false;
   }
   const today = todayKeyNow();
@@ -418,7 +419,7 @@ export function startRoutineRun(
     const totalSets = startHabit ? habitPlannedTotalSets(startHabit.pomodoro) : null;
     const completed = completedSetsByHabit.get(habitId) ?? 0;
     if (startHabit && totalSets !== null && completed > 0 && completed < totalSets) {
-      showToast(`‘${startHabit.name}’ 남은 ${totalSets - completed}세트 이어서 시작해요 (${completed}/${totalSets}세트 완료).`);
+      showToast(`‘${startHabit.name}’ 남은 ${totalSets - completed}세트 이어서 시작해요 (${completed}/${totalSets}세트 완료).`, { why: 'blocked' });
     }
   }
   return ok;
@@ -435,7 +436,7 @@ export function startSingleRoutineRun(
 /** Starts all open routines today in display order as one continuous native run. */
 export function startAllOpenRoutines(longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
   if (!guard?.routineStart) {
-    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.', { why: 'blocked' });
     return false;
   }
   const today = todayKeyNow();
@@ -463,7 +464,7 @@ export function startCustomRotationRun(
   opts: CustomRotationRunOptions,
 ): boolean {
   if (!guard?.routineStart) {
-    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.', { why: 'blocked' });
     return false;
   }
   const meta = getHabitMetaMap();
@@ -483,7 +484,7 @@ export function startCustomRotationRun(
     ...(opts.syntheticIdPrefix ? { syntheticIdPrefix: opts.syntheticIdPrefix } : {}),
   });
   if (!steps.length) {
-    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.');
+    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.', { why: 'blocked' });
     return false;
   }
   return launchRunSteps(steps, opts.runMeta ?? null);
@@ -494,7 +495,7 @@ export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongB
   const today = todayKeyNow();
   const subjects = normalizePomodoroSubjects(group.items);
   if (subjects.length < 2) {
-    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.');
+    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.', { why: 'blocked' });
     return false;
   }
   let progress = getGroupProgressToday(today, group);
@@ -551,7 +552,7 @@ export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongB
     runMeta,
   });
   if (ok && startSlot > 0 && totalSlots !== null) {
-    showToast(`‘${group.name}’ 남은 ${totalSlots - startSlot}세트 이어서 시작해요 (오늘 ${startSlot}/${totalSlots}세트 완료).`);
+    showToast(`‘${group.name}’ 남은 ${totalSlots - startSlot}세트 이어서 시작해요 (오늘 ${startSlot}/${totalSlots}세트 완료).`, { why: 'blocked' });
   }
   return ok;
 }
@@ -563,19 +564,19 @@ export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongB
 export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
   if (blockHabitRun()) return false;
   if (!guard?.routineAppend) {
-    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.', { why: 'blocked' });
     return false;
   }
   const steps = stepsFrom(habitId, longBreak);
   if (!steps.length) {
-    showToast('오늘 할 루틴이 남아 있지 않아요.');
+    showToast('오늘 할 루틴이 남아 있지 않아요.', { why: 'blocked' });
     return false;
   }
   const currentIdx = resolveActiveStepIndex(state);
   const queuedIds = queuedRoutineIds(state);
   const toAdd = state.active ? steps.filter((step) => !queuedIds.has(step.id)) : steps;
   if (state.active && !toAdd.length) {
-    showToast('이미 이어서 실행할 목록에 들어 있어요.');
+    showToast('이미 이어서 실행할 목록에 들어 있어요.', { why: 'blocked' });
     return false;
   }
   const prevTotal = state.active ? state.total : 0;
@@ -600,11 +601,11 @@ export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEF
   }
   refreshRun();
   if (prevTotal > 0 && state.active && state.total === prevTotal) {
-    showToast('이미 이어서 실행할 목록에 들어 있어요.');
+    showToast('이미 이어서 실행할 목록에 들어 있어요.', { why: 'blocked' });
     return false;
   }
   const name = steps[0].name;
-  showToast(`‘${name}’ 루틴을 뒤에 이어 붙였어요.`);
+  showToast(`‘${name}’ 루틴을 뒤에 이어 붙였어요.`, { why: 'unseen' });
   return true;
 }
 
@@ -649,11 +650,11 @@ export function skipRunStep(run: RunState): void {
     if (remaining.length > 0 && guard?.routineStart) {
       activeSteps = remaining;
       guard.routineStart(JSON.stringify(remaining), allowedPackages());
-      showToast(`‘${run.name}’ 단계를 건너뛰었어요.`);
+      say(`‘${run.name}’ 단계를 건너뛰었어요.`);
     } else {
       activeSteps = [];
       guard?.routineStop?.();
-      showToast(`‘${run.name}’ 단계를 건너뛰고 루틴을 마쳤어요.`);
+      showToast(`‘${run.name}’ 단계를 건너뛰고 루틴을 마쳤어요.`, { why: 'unseen' });
     }
   } catch {
     showToast('단계를 건너뛰지 못했어요.', { tone: 'error' });
@@ -683,7 +684,7 @@ export function stopRoutineRun(): void {
     const total = metaSnap.groupTotalSlots ?? null;
     const remaining = total !== null ? Math.max(0, total - completedNow) : null;
     const summary = buildStopSummaryToast(completedNow, remaining);
-    if (summary) showToast(summary);
+    if (summary) showToast(summary, { why: 'unseen' });
     return;
   }
 
@@ -696,7 +697,7 @@ export function stopRoutineRun(): void {
       const completedNow = Math.min(stepMeta.totalSetsForHabit, Math.max(stored, doneInRunForHabit));
       const remaining = Math.max(0, stepMeta.totalSetsForHabit - completedNow);
       const summary = buildStopSummaryToast(completedNow, remaining);
-      if (summary) showToast(summary);
+      if (summary) showToast(summary, { why: 'unseen' });
     }
   }
 }
