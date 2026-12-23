@@ -278,7 +278,7 @@ const MAX_CONTEXT_TASKS = 80;
 const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
 const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
-const DIARY_KEPT = "에일리가 그날 일기를 바꿨어요. 이전 글은 '다른 기록'에 남겨 두었어요.";
+const DIARY_KEPT = "원래 있던 글은 '이 날짜의 다른 기록'에 그대로 남겨 두었어요.";
 const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
 const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
@@ -1979,7 +1979,7 @@ export default function AskAssistant() {
       }
       if (!diaryWritesFit(getDiaryMap(), ordered, liveTodayIso)) {
         // Saving would cut the end off. Nothing is applied and the proposal stays.
-        showToast('에일리 제안은 일기가 너무 길어 할 일까지 하나도 반영하지 않았어요. 대화에 남아 있어요.');
+        showToast('에일리 제안은 일기가 너무 길어 할 일까지 하나도 반영하지 않았어요. 대화에 남아 있어요.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
@@ -3650,7 +3650,7 @@ export default function AskAssistant() {
 
       const onlyDeletes = appliedCommands.every(isDeleteAction);
       const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
-      const toastMessage = !diaryKept ? countMessage : appliedCount === 1 && !staleCount ? DIARY_KEPT : countMessage + ' ' + DIARY_KEPT;
+      const toastMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',

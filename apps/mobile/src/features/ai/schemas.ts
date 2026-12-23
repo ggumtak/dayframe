@@ -1315,7 +1315,7 @@ function parseMultilineText(value: unknown): string | null {
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const TOO_LONG = {
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
-  insight: '에일리가 쓴 깨달음이 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
+  insight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
 };
 
 function parseDiaryMode(value: unknown): CommandDiaryMode | null {

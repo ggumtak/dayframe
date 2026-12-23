@@ -114,17 +114,17 @@ function CheckLine({ result }: { result: CheckResult }) {
   );
 }
 
-/** AI 비서 설정: the owner's Anthropic key, the model, the hours AI 하루 계획 plans within, and privacy/billing facts. */
 /** Every way writing reaches the AI. The fourth one needs no tap, so it must stay. */
 const WRITING_SENT = [
-  "에일리 대화에서 '일기 본문'을 켜면 관찰일기와 실수노트, 개선 계획까지 보내요.",
+  "에일리 대화에서 '일기·피드백'을 켜면 관찰일기와 실수노트, 개선 계획까지 보내요.",
   "에일리 대화의 '자료'에서는 관찰일기나 주간 메모 중 고른 것만 보내요.",
   "관찰일기에서 'AI 주제 받기'를 누르면 최근 글 일부와 쓰고 있는 글을 보내요.",
   '실수노트는 키를 저장하면 따로 누르지 않아도 AI가 정리하도록 자동으로 보내요.',
-  "주간 메모는 'AI로 정리'를 누르면 보내요.",
+  "주간 메모에서 'AI로 정리'를 누르면 그 주 메모와 개선 계획, 그 주 실수노트에 적은 각 실수의 짧은 부분을 AI에게 보내요.",
   '우정잉 일기는 AI로 보내지 않아요.',
 ];
 
+/** AI 비서 설정: the owner's Anthropic key, the model, the hours AI 하루 계획 plans within, and privacy/billing facts. */
 export default function AiKeySettings() {
   const { colors } = useTheme();
   const { ready, hasKey, masked } = useAiKeyStatus();

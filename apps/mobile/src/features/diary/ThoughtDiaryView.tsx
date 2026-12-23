@@ -263,7 +263,7 @@ function DiaryVersionsSection({
                         onPress={() => {
                           const lastOne = otherTexts.length <= 1;
                           if (!moveOtherTextIntoDiary(dateIso, text, appendRef.current)) {
-                            showToast('일기 본문에 다 들어가지 않아서 옮기지 않았어요. 붙이려던 글은 그대로 있어요.');
+                            showToast('일기 본문에 다 들어가지 않아서 옮기지 않았어요. 붙이려던 글은 그대로 있어요.', { why: 'blocked' });
                             return;
                           }
                           if (lastOne) openVersions(false);

@@ -71,7 +71,7 @@ export default [
       { expectText: '기록이 길어서 복사할 수 없어요. 파일로 저장해 주세요.' }] },
   // A broken day is named, never shown as a day without writing. A broken diary hands over nothing.
   { ...base, ...size(320), name: 'handoff-day-unreadable', storage: { ...storage(), 'dayframe-diary-entries-v1': JSON.stringify({ ...JSON.parse(diary(sample)), [back(1)]: { version: 9 } }) },
-    initScript: base.initScript + catchFile, steps: [...open, { expectText: '1일 치 기록은 읽지 못해 복사하거나 저장한 글에는 들어가지 않아요.' }] },
+    initScript: base.initScript + catchFile, steps: [...open, { expectText: '1일 치 관찰일기는 읽지 못해서 복사하거나 저장할 내용에 들어가지 않아요.' }] },
   { ...base, ...size(360), name: 'handoff-damaged', storage: { ...storage(), 'dayframe-diary-entries-v1': '{"broken' },
     steps: [...open, { expectText: '저장된 일기 일부를 읽지 못해 복사나 저장을 하지 않았어요. 앱이 지운 것은 없어요.' }] },
   { ...base, ...size(360, 1500), name: 'ai-key-writing', path: '/ai-key', steps: [{ expectText: '언제 AI로 글을 보내나요?' }] },

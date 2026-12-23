@@ -61,15 +61,15 @@ async function handOver(action: 'copy' | 'save', { flush, start, range, dayStart
     const file = buildDiaryFile(days, start, dayStartHour, missing);
     if (action === 'copy') {
       if (file.text.length > COPY_LIMIT) {
-        showToast('기록이 길어서 복사할 수 없어요. 파일로 저장해 주세요.');
+        showToast('기록이 길어서 복사할 수 없어요. 파일로 저장해 주세요.', { why: 'blocked' });
         return { done: false, diary };
       }
       const Clipboard = await import('expo-clipboard');
       if (!await Clipboard.setStringAsync(file.text, { android: { isSensitive: true } })) throw new Error('clipboard');
-      showToast('복사했어요. AI 채팅에 붙여 넣어 주세요.' + missed);
+      showToast('복사했어요. AI 채팅에 붙여 넣어 주세요.' + missed, { why: 'unseen' });
     } else {
       if (!await saveDiaryFile(handoffFileName(days), file, assertCurrent)) return { done: false, diary };
-      showToast('파일을 저장했어요. AI 채팅에 첨부해 주세요.' + missed);
+      showToast('파일을 저장했어요. AI 채팅에 첨부해 주세요.' + missed, { why: 'unseen' });
     }
     return { done: true, diary };
   } catch {
