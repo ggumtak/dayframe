@@ -167,6 +167,19 @@ const steps = {
     expect(seen.plain === 'ok' && seen.mp3 === 'ok' && seen.speech === 'ok', 'an ordinary MP3 was refused', seen);
     return seen;
   },
+  /** Android's media service refuses a good file now and then: seen in about one import of twenty. */
+  async many(files: Files) {
+    await attach(OWNER);
+    const uris = [files.wav(), files.mp3(), files.plain(), files.vbr()], failed: string[] = [];
+    let i = 0;
+    for (const from = performance.now(); i < 80 && performance.now() - from < 70000; i++) {
+      const code = await invoke(OWNER, 'import', { name: 'many', uri: uris[i % uris.length] }).then(
+        async ({ local }) => { await invoke(OWNER, 'delete', { id: local }); }, (error: { code?: string }) => error.code ?? 'error');
+      if (code) failed.push(i + ' ' + code);
+    }
+    expect(!failed.length, 'good files were refused', failed);
+    return { imports: i };
+  },
   async mp3(files: Files) {
     await attach(OWNER);
     return playFile(files.mp3());

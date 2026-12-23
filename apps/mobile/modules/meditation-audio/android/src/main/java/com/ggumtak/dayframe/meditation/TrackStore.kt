@@ -151,21 +151,45 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   fun cleanup() { part.delete(); short.delete() }
 }
 
-/** Android's media service now and then refuses a good file, and takes the same one a moment later. */
-internal fun <T> insist(waits: List<Long> = listOf(100,300,600), attempt: () -> T): T {
-  for (wait in waits) {
-    try { return attempt() } catch (e: java.io.IOException) { Thread.sleep(wait) }
+/** Android's media service now and then refuses a good file, however often it is asked for it in the same way. So every
+ * further attempt opens it in another way. A file that no way opens cannot be played. */
+internal fun <T> insist(ways: List<() -> T>, waits: List<Long> = listOf(0,100,300,600)): T {
+  for ((i,wait) in waits.withIndex()) {
+    try { return ways[i % ways.size]() } catch (e: java.io.IOException) { Thread.sleep(wait) }
   }
-  return attempt()
+  return ways[waits.size % ways.size]()
+}
+private class Reader(file: File) : MediaDataSource() {
+  private val source = RandomAccessFile(file,"r")
+  override fun getSize() = source.length()
+  @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+    if (size == 0) return 0
+    source.seek(position)
+    return source.read(buffer,offset,size)
+  }
+  override fun close() = source.close()
 }
 private fun open(file: File): MediaExtractor {
   var tries = 0
-  return insist {
+  fun way(name: String, set: (MediaExtractor) -> Unit): () -> MediaExtractor = {
     val ex = MediaExtractor()
-    try { ex.setDataSource(file.path) } catch (e: Throwable) { ex.release(); tries++; throw e }
-    if (tries > 0) Log.w("DayframeMeditation","opened after $tries refusals")
+    try { set(ex) } catch (e: Throwable) {
+      ex.release()
+      tries++
+      Log.w("DayframeMeditation","refused by $name, ${file.length()} bytes")
+      throw e
+    }
+    if (tries > 0) Log.w("DayframeMeditation","opened after $tries refusals by $name")
     ex
   }
+  return insist(listOf(
+    way("path") { it.setDataSource(file.path) },
+    way("descriptor") { ex -> file.inputStream().use { ex.setDataSource(it.fd,0,file.length()) } },
+    way("reader") { ex ->
+      val reader = Reader(file)
+      try { ex.setDataSource(reader) } catch (e: Throwable) { reader.close(); throw e }
+    },
+  ))
 }
 
 internal val RATES = listOf(22050,24000,32000,44100,48000) // Speech is often recorded at the first two.

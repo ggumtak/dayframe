@@ -532,6 +532,7 @@ med_gone natural
 # Imported music. One refused file does not hide what happens to the next.
 med_file import 90
 med_file formats 90
+med_file many 110
 med_file mp3 90
 med_file vbr 90
 med_file long 120
@@ -574,7 +575,7 @@ adb shell cmd statusbar collapse
 med_step erase
 med_gone erase
 adb logcat -d > "$out/meditation-logcat.txt"
-grep -E "opened after|playback did not start|output or decoder stalled" "$out/meditation-logcat.txt" || true
+grep -E "refused by|opened after|playback did not start|output or decoder stalled" "$out/meditation-logcat.txt" || true
 if grep -E -A8 "FATAL EXCEPTION|ANR in $package" "$out/meditation-logcat.txt"; then med_fail "a crash or a hang in the log"; fi
 med_muted "since the last restart"
 grep "DAYFRAME_SELF_CHECK_MEDITATION" "$out/meditation-logcat.txt" > "$out/meditation.txt"

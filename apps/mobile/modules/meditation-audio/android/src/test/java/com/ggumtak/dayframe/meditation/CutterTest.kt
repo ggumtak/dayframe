@@ -212,14 +212,21 @@ class CutterTest {
     assertEquals(1.0,seam(1000,1200L*rate,rate,0),0.0)
     assertEquals(1.0,seam(1200L*rate-1,1200L*rate,rate,0),0.0)
   }
-  @Test fun aGoodFileRefusedOnceIsOpenedAndABadOneStillFails() {
+  @Test fun aRefusedFileIsOpenedInAnotherWayAndABadOneStillFails() {
+    val asked = mutableListOf<String>()
+    fun way(name: String, opens: Boolean) = { asked += name; if (opens) name else throw java.io.IOException() }
+    val waits = listOf(0L,0L,0L,0L)
+    assertEquals("path",insist(listOf(way("path",true),way("reader",true)),waits))
+    assertEquals(listOf("path"),asked)
+    asked.clear()
+    // The same way never works for this file.
+    assertEquals("reader",insist(listOf(way("path",false),way("descriptor",false),way("reader",true)),waits))
+    assertEquals(listOf("path","descriptor","reader"),asked)
+    asked.clear()
+    assertThrows(java.io.IOException::class.java) { insist(listOf(way("path",false),way("descriptor",false),way("reader",false)),waits) }
+    assertEquals(listOf("path","descriptor","reader","path","descriptor"),asked)
     var tries = 0
-    assertEquals("open",insist(listOf(0,0)) { if (tries++ == 0) throw java.io.IOException() else "open" })
-    tries = 0
-    assertThrows(java.io.IOException::class.java) { insist(listOf(0,0)) { tries++; throw java.io.IOException() } }
-    assertEquals(3,tries)
-    tries = 0
-    assertThrows(IllegalStateException::class.java) { insist(listOf(0,0)) { tries++; error("closed") } }
+    assertThrows(IllegalStateException::class.java) { insist<Unit>(listOf({ tries++; error("closed") }),waits) }
     assertEquals(1,tries)
   }
   @Test fun speechMp3sAreCutToo() {
