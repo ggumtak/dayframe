@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
 
 import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
 import { QuietSetting } from '@/features/focusGuard/QuietSetting';
@@ -9,6 +9,7 @@ import { AppPickerSheet } from '@/features/routineRun/AppPicker';
 import { routineApps } from '@/features/routineRun/store';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ToggleRow } from '@/features/settings/SettingsKit';
+import { Spot, SpotScroll } from '@/features/settings/Spot';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, space, useTheme } from '@/theme';
@@ -16,9 +17,11 @@ import { CARD_INSET, space, useTheme } from '@/theme';
 /** One of the screen's two parts: blocking apps while focusing, and the apps a routine run lets through. */
 function Section({ title }: { title: string }) {
   return (
-    <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.sectionTitle}>
-      {title}
-    </Txt>
+    <Spot name={title}>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.sectionTitle}>
+        {title}
+      </Txt>
+    </Spot>
   );
 }
 
@@ -53,7 +56,7 @@ export default function FocusBlock() {
   return (
     <Screen>
       <Header title="앱 차단 · 루틴 허용 앱" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <SpotScroll contentContainerStyle={styles.scroll}>
         <Section title="집중 중 차단할 앱" />
         <Card style={styles.card}>
           <View style={styles.cardHead}>
@@ -146,7 +149,7 @@ export default function FocusBlock() {
         <Card style={styles.card}>
           <QuietSetting />
         </Card>
-      </ScrollView>
+      </SpotScroll>
       <AppPickerSheet
         visible={picking}
         multi

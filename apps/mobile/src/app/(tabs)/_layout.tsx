@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recordStorage } from '@/features/sync/storage';
 import { onlineManager } from '@tanstack/react-query';
+import { router } from 'expo-router';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -194,23 +195,21 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
     else navigateToTab(key);
   }
   const moreFocused = more.some(n => n === focusedName);
+  // `stalled`: a queued write the server keeps failing (details in 설정's error log); it keeps retrying.
+  const syncNote = !online ? '오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '') : stalled ? '동기화 지연' : '';
   return (
     <View>
       <View onLayout={({ nativeEvent }) => setTabBarHeight(Math.round(nativeEvent.layout.height - insets.bottom))}
         style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
-        {!online ? (
-          <View style={styles.offline} accessibilityLiveRegion="polite">
-            <Icon name="wifi-off" size={12} color={colors.textFaint} />
-            <Txt variant="caption" tone="muted" tabular>
-              {'오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '')}
-            </Txt>
-          </View>
-        ) : stalled ? (
-          // A queued write the server keeps failing (details in 설정's error log); it keeps retrying.
-          <View style={styles.offline} accessibilityLiveRegion="polite">
-            <Icon name="cloud-off" size={12} color={colors.textFaint} />
-            <Txt variant="caption" tone="muted">동기화 지연</Txt>
-          </View>
+        {syncNote ? (
+          // Opens 계정, where how sync stands and 지금 동기화 are.
+          <Pressable accessibilityRole="button" accessibilityLabel={`${syncNote}, 계정 열기`} accessibilityLiveRegion="polite"
+            onPress={() => router.push('/settings/account')}
+            style={({ pressed }) => [styles.offline, pressed && { opacity: 0.6 }]}>
+            <Icon name={online ? 'cloud-off' : 'wifi-off'} size={12} color={colors.textFaint} />
+            <Txt variant="caption" tone="muted" tabular>{syncNote}</Txt>
+            <Icon name="chevron-right" size={12} color={colors.textFaint} />
+          </Pressable>
         ) : null}
         <Txt accessible={false} aria-hidden style={[styles.tabLabel, styles.tabLabelFocused, styles.measure]}
           maxFontSizeMultiplier={2} onLayout={({ nativeEvent: { layout } }) => {
@@ -317,5 +316,5 @@ const styles = StyleSheet.create({
   focusDot: {
     position: 'absolute', top: -2, right: -4, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5,
   },
-  offline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 6 },
+  offline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 40 },
 });

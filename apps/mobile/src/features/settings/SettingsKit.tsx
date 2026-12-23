@@ -1,6 +1,6 @@
 import { type Href, router } from 'expo-router';
-import { type ReactNode, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { type ReactNode, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { confirmCopy } from '@/components/confirmCopy';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -9,6 +9,10 @@ import {
 } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
+
+import { Spot, SpotScroll } from './Spot';
+
+const SHEET_LIST_MAX = 400;
 
 function IconTile({ name, tone = 'default' }: { name: IconName; tone?: 'default' | 'accent' | 'danger' }) {
   const { colors } = useTheme();
@@ -35,11 +39,11 @@ export function SettingsPage({ title, children, right }: { title: string; childr
     <Screen>
       <Header title={title} left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} right={right} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView
+        <SpotScroll
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 }}>
           {children}
-        </ScrollView>
+        </SpotScroll>
       </KeyboardAvoidingView>
     </Screen>
   );
@@ -50,20 +54,15 @@ export function SettingsGroup({ title, children, note, list }: { title?: string;
   return (
     <View style={styles.group}>
       {title ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.groupTitle}>{title}</Txt> : null}
-      <Card style={list ? styles.listCard : styles.card}>{children}</Card>
+      <Spot name={title} group>
+        <Card style={list ? styles.listCard : styles.card}>{children}</Card>
+      </Spot>
       {note ? <Txt variant="small" tone="muted" style={styles.groupNote}>{note}</Txt> : null}
     </View>
   );
 }
 
-/**
- * A setting with named values.
- * Short 2-option controls (or `inline`) render as a compact segmented control; everything else renders as a clean
- * key-value picker row that opens a bottom sheet with checkmarked rows.
- */
-export function ChoiceBlock<T extends string | number | null>({
-  icon, label, description, options, value, onChange, disabled, inline,
-}: {
+interface ChoiceBlockProps<T extends string | number | null> {
   icon?: IconName;
   label: string;
   description?: string;
@@ -74,7 +73,20 @@ export function ChoiceBlock<T extends string | number | null>({
   disabled?: readonly T[];
   /** Force inline segmented control (`true`) or key-value sheet picker (`false`). */
   inline?: boolean;
-}) {
+}
+
+/**
+ * A setting with named values.
+ * Short 2-option controls (or `inline`) render as a compact segmented control; everything else renders as a clean
+ * key-value picker row that opens a bottom sheet with checkmarked rows.
+ */
+export function ChoiceBlock<T extends string | number | null>(props: ChoiceBlockProps<T>) {
+  return <Spot name={props.label}><ChoiceRow {...props} /></Spot>;
+}
+
+function ChoiceRow<T extends string | number | null>({
+  icon, label, description, options, value, onChange, disabled, inline,
+}: ChoiceBlockProps<T>) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
 
@@ -132,7 +144,7 @@ export function ChoiceBlock<T extends string | number | null>({
             <Txt variant="body" style={styles.choiceLabel}>{label}</Txt>
             <View style={styles.choiceTrailing}>
               <View style={[styles.valueBadge, { backgroundColor: isMutedValue ? colors.surfaceMuted : colors.accentSoft }]}>
-                <Txt variant="smallStrong" tone={isMutedValue ? 'muted' : 'accent'} numberOfLines={1}>
+                <Txt variant="smallStrong" tone={isMutedValue ? 'muted' : 'accent'} numberOfLines={2}>
                   {currentLabel}
                 </Txt>
               </View>
@@ -163,14 +175,22 @@ export function ChoiceSheet<T extends string | number | null>({
   disabled?: readonly T[];
 }) {
   const { colors } = useTheme();
+  const list = useRef<ScrollViewInstance>(null);
+  const chosen = useRef({ y: 0, height: 0 });
+  // A long list opens with the current choice in view.
+  const reveal = () => {
+    const { y, height } = chosen.current;
+    if (y + height > SHEET_LIST_MAX) list.current?.scrollTo({ y: y - (SHEET_LIST_MAX - height) / 2, animated: false });
+  };
   return (
     <Sheet visible={visible} title={label} onClose={onClose}>
-      <ScrollView style={styles.sheetList} bounces={false}>
+      <ScrollView ref={list} style={styles.sheetList} bounces={false} onContentSizeChange={reveal}>
         {options.map((option, index) => {
           const selected = option.value === value;
           const off = !!disabled?.includes(option.value) && !selected;
           return (
-            <View key={String(option.value)} style={off ? styles.disabledOption : undefined}>
+            <View key={String(option.value)} style={off ? styles.disabledOption : undefined}
+              onLayout={selected ? ({ nativeEvent }) => { chosen.current = nativeEvent.layout; reveal(); } : undefined}>
               {index > 0 ? <Divider /> : null}
               <Row
                 icon={option.icon}
@@ -198,29 +218,31 @@ export function ToggleRow({ icon, label, description, value, onValueChange }: {
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable
-      accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }}
-      onPress={() => {
-        haptic.tap();
-        onValueChange(!value);
-      }}
-      style={({ pressed }) => [
-        styles.toggleRow,
-        pressed && { backgroundColor: colors.surfaceMuted },
-      ]}>
-      {icon ? <IconTile name={icon} /> : null}
-      <View style={styles.toggleBody}>
-        <Txt variant="body">{label}</Txt>
-        {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
-      </View>
-      <AppSwitch label={label} value={value} onValueChange={onValueChange} />
-    </Pressable>
+    <Spot name={label}>
+      <Pressable
+        accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }}
+        onPress={() => {
+          haptic.tap();
+          onValueChange(!value);
+        }}
+        style={({ pressed }) => [
+          styles.toggleRow,
+          pressed && { backgroundColor: colors.surfaceMuted },
+        ]}>
+        {icon ? <IconTile name={icon} /> : null}
+        <View style={styles.toggleBody}>
+          <Txt variant="body">{label}</Txt>
+          {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
+        </View>
+        <AppSwitch label={label} value={value} onValueChange={onValueChange} />
+      </Pressable>
+    </Spot>
   );
 }
 
 /**
- * A row that opens a screen: rounded icon tile, its name, and under the name what it is set to now (one line, cut at
- * the end), so a long name never pushes the value off a narrow phone.
+ * A row that opens a screen: rounded icon tile, its name, and under the name what it is set to now, so a long name
+ * never pushes the value off a narrow phone. Each may take a second line.
  */
 export function LinkRow({ icon, leading, label, detail, href, onPress, navigate, external, tone = 'default', disabled }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; href?: Href; onPress?: () => void;
@@ -238,37 +260,41 @@ export function LinkRow({ icon, leading, label, detail, href, onPress, navigate,
     else router.push(href);
   });
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={detail ? `${label}, ${detail}` : label}
-      accessibilityState={disabled ? { disabled: true } : undefined}
-      disabled={disabled}
-      onPress={open}
-      style={({ pressed }) => [
-        styles.link,
-        pressed && !disabled && { backgroundColor: colors.surfaceMuted },
-        disabled && styles.disabledRow,
-      ]}>
-      {leading ?? (icon ? <IconTile name={icon} tone={tone} /> : null)}
-      <View style={styles.linkText}>
-        <Txt variant="body" tone={tone === 'danger' ? 'danger' : 'default'} numberOfLines={1}>{label}</Txt>
-        {detail ? <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt> : null}
-      </View>
-      {tone === 'danger' ? null : (
-        <Icon name={external ? 'external-link' : 'chevron-right'} size={17} color={colors.textFaint} />
-      )}
-    </Pressable>
+    <Spot name={label}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={detail ? `${label}, ${detail}` : label}
+        accessibilityState={disabled ? { disabled: true } : undefined}
+        disabled={disabled}
+        onPress={open}
+        style={({ pressed }) => [
+          styles.link,
+          pressed && !disabled && { backgroundColor: colors.surfaceMuted },
+          disabled && styles.disabledRow,
+        ]}>
+        {leading ?? (icon ? <IconTile name={icon} tone={tone} /> : null)}
+        <View style={styles.linkText}>
+          <Txt variant="body" tone={tone === 'danger' ? 'danger' : 'default'} numberOfLines={2}>{label}</Txt>
+          {detail ? <Txt variant="small" tone="muted" numberOfLines={2}>{detail}</Txt> : null}
+        </View>
+        {tone === 'danger' ? null : (
+          <Icon name={external ? 'external-link' : 'chevron-right'} size={17} color={colors.textFaint} />
+        )}
+      </Pressable>
+    </Spot>
   );
 }
 
 /** A plain value line (no action): a name and its value on the right, or below when both do not fit on one line. */
 export function InfoRow({ icon, label, value }: { icon?: IconName; label: string; value: string }) {
   return (
-    <View style={styles.info} accessible accessibilityLabel={`${label} ${value}`}>
-      {icon ? <IconTile name={icon} /> : null}
-      <Txt variant="body" style={{ flexShrink: 1 }}>{label}</Txt>
-      <Txt variant="small" tone="muted" style={styles.infoValue} selectable>{value}</Txt>
-    </View>
+    <Spot name={label}>
+      <View style={styles.info} accessible accessibilityLabel={`${label} ${value}`}>
+        {icon ? <IconTile name={icon} /> : null}
+        <Txt variant="body" style={{ flexShrink: 1 }}>{label}</Txt>
+        <Txt variant="small" tone="muted" style={styles.infoValue} selectable>{value}</Txt>
+      </View>
+    </Spot>
   );
 }
 
@@ -328,11 +354,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   choiceBody: { flex: 1, minWidth: 0, gap: 3 },
-  choiceMain: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  choiceLabel: { flex: 1, minWidth: 88 },
-  choiceTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, maxWidth: '52%' },
+  // The value goes under the name when both do not fit on one line, instead of being cut.
+  choiceMain: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: 4 },
+  choiceLabel: { flexShrink: 1 },
+  choiceTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, marginLeft: 'auto' },
   valueBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, flexShrink: 1 },
-  sheetList: { maxHeight: 400 },
+  sheetList: { maxHeight: SHEET_LIST_MAX },
   sheetDesc: { paddingTop: space.md, paddingBottom: space.xs },
   disabledOption: { opacity: 0.45 },
   toggleRow: {
