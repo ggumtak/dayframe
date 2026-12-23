@@ -238,8 +238,16 @@ export async function restoreRecord(owner: string, key: string, expected: string
 
 export const recordStorage = {
   getItem: (key: string) => ordered(async () => {
-    if (ownerKeys.has(key) && !replica) return null;
-    return recordDisk.getItem(replica ? diskKey(replica.id, key) : key);
+    const r = replica;
+    if (ownerKeys.has(key) && !r) return null;
+    try {
+      return await recordDisk.getItem(r ? diskKey(r.id, key) : key);
+    } catch (error) {
+      // A store that takes a failed read for an empty record saves the next edit alone, and sync then deletes the rest
+      // everywhere. The account's rows were read when it was bound, so answer with that.
+      if (!r || replica !== r || !r.raw.has(key)) throw error;
+      return r.raw.get(key) ?? null;
+    }
   }),
   /** For showing or handing over the whole record: rejects with DamagedRecord where `getItem` answers null for lost parts. */
   getWhole: (key: string) => ordered(async () => {
