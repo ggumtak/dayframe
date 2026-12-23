@@ -21,6 +21,7 @@ import { deviceTimeZone } from '@/lib/dates';
 import { env } from '@/lib/env';
 import { withJosa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
+import { useMotion } from '@/theme';
 
 const unsentCopy = {
   title: (count: number) => `바뀐 내용 ${count}개를 보내지 못했어요`,
@@ -62,6 +63,7 @@ export default function Account() {
   const stalled = useWritesStalled();
   const about = useAbout();
   const records = useRecordSyncStatus();
+  const { sheetDuration } = useMotion();
   const stalledRef = useRef(stalled);
   const syncAbortRef = useRef<AbortController | null>(null);
   useScreenContext('settings');
@@ -83,10 +85,14 @@ export default function Account() {
   const handleSignOut = async () => {
     if (leaving) return;
     setLeaving(true);
+    // Android can drop a modal that opens while another is still closing.
+    const sheetClosed = new Promise<void>((resolve) => setTimeout(resolve, sheetDuration > 0 ? sheetDuration + 20 : 0));
     try {
       const left = await sendPendingWrites(stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS);
-      if (left > 0) setUnsent({ open: true, count: left });
-      else await signOut();
+      if (left > 0) {
+        await sheetClosed;
+        setUnsent({ open: true, count: left });
+      } else await signOut();
     } finally {
       setLeaving(false);
     }
