@@ -308,6 +308,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: 4,
     flexShrink: 0,
+    // Four keys wrap instead of squeezing the label away at large text sizes.
+    maxWidth: '60%',
   },
   keycap: {
     minWidth: 26,

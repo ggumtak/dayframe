@@ -1,7 +1,8 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView } from 'react-native';
 
-import { Sheet } from '@/components/ui';
+import { Row, Sheet } from '@/components/ui';
 
 import { BookEditor } from './BookEditor';
 import * as c from './copy';
@@ -19,13 +20,17 @@ const titles = {
 
 // Freeze the editor's input until close. An incoming sync updates the
 // dashboard behind it, never the draft or the expected revision of a save.
-export function ReadingSheet({ owner, initial, view, close }: {
-  owner: string; initial: Panel; view: ReadingView; close: () => void;
+export function ReadingSheet({ owner, initial, view, close, fromToday }: {
+  owner: string; initial: Panel; view: ReadingView; close: () => void; fromToday?: boolean;
 }) {
   const [panel, show] = useState(initial);
   const [visible, setVisible] = useState(true);
   const props = { owner, view, show, close: () => setVisible(false) };
   const book = 'bookId' in panel ? view.books.get(panel.bookId) : undefined;
+  const link = fromToday ? <Row icon="book-open" label={c.open} onPress={() => {
+    props.close();
+    router.push('/reading');
+  }} /> : null;
   return <Sheet visible={visible} title={panel.kind === 'log' && panel.date ? c.editLog : titles[panel.kind]}
     onClose={props.close} onExited={close}>
     <ScrollView key={panel.kind} style={{ flexShrink: 1 }} contentContainerStyle={s.sheet} keyboardShouldPersistTaps="handled">
@@ -33,9 +38,11 @@ export function ReadingSheet({ owner, initial, view, close }: {
       {panel.kind === 'order' ? <ReorderEditor {...props} /> : null}
       {panel.kind === 'add' || panel.kind === 'edit' ? <BookEditor {...props} book={book} /> : null}
       {panel.kind === 'manage' && book ? <BookActions {...props} book={book} /> : null}
-      {panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} /> : null}
+      {panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} link={link} /> : null}
       {panel.kind === 'history' ? <ReadingHistory {...props} /> : null}
       {panel.kind === 'review' && view.conflicts.length ? <ReadingReview {...props} /> : null}
+      {/* Leaving drops what was typed: not beside the new-book form, and ProgressEditor hides it once a page is typed. */}
+      {panel.kind !== 'add' && panel.kind !== 'log' ? link : null}
     </ScrollView>
   </Sheet>;
 }
@@ -44,7 +51,7 @@ function TodayEditor({ owner, view, close }: { owner: string; view: ReadingView;
   const [first] = useState(view);
   const initial: Panel = first.conflicts.length ? { kind: 'review' } : first.recent
     ? { kind: 'log', bookId: first.recent.id } : { kind: 'add' };
-  return <ReadingSheet owner={owner} view={first} initial={initial} close={close} />;
+  return <ReadingSheet owner={owner} view={first} initial={initial} close={close} fromToday />;
 }
 
 // Loaded only in response to the strip tap. No route change or calendar task.

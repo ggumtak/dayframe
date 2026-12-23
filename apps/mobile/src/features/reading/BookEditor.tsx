@@ -9,6 +9,7 @@ import { usageLine } from '@/features/ai/models';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { BOOK_SEARCH_MODEL, WEB_SEARCH_DISABLED } from '@/features/ai/searchRequest';
 import { Action, DayPicker, Field } from '@/features/growth/controls';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { uuid } from '@/lib/ids';
 import { radius, useTheme } from '@/theme';
 
@@ -164,6 +165,10 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     if (byIsbn) void lookup(catalog.isbn(isbn), choice => ({ choices: [choice] }));
     else if (title.trim()) void findBooks(title, author);
   }
+  const canFind = !!title.trim() || byIsbn;
+  // 책 추가: Ctrl+Enter taps 찾기, never 추가 (the owner's choice), so a book is not added without its details.
+  // 책 편집 leaves the key alone.
+  useSubmitShortcut(find, { canSubmit: canFind && !looking && !saving, enabled: !book });
   const list = (work: CatalogMatch, offset = 0) => lookup(catalog.editions(work.workId, offset),
     ({ choices, nextOffset }) => ({ work, choices, next: nextOffset }));
   function select(item: CatalogEdition) {
@@ -243,7 +248,7 @@ export function BookEditor({ owner, view, close, book }: EditorProps & { book?: 
     }} />
     <Field titled label={c.author} value={author} placeholder={c.optional} maxLength={READING_LIMITS.author}
       onChangeText={v => { setAuthor(v); resetSearch(); }} />
-    <Button kind="secondary" icon="search" label={c.findBook} loading={!!looking} disabled={!title.trim() && !byIsbn} onPress={find} />
+    <Button kind="secondary" icon="search" label={c.findBook} loading={!!looking} disabled={!canFind} onPress={find} />
     {looking ? <View style={s.between}>
       <Txt variant="small" tone="muted" style={s.flex}>{looking === 'ai' ? c.findBusy : c.lookupBusy}</Txt>
       <Button kind="ghost" label={c.cancel} onPress={resetSearch} />

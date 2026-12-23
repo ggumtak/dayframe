@@ -13,6 +13,7 @@ import { showToast, triggerActiveToastAction } from '@/lib/toast';
 
 import { useCurrentScreenContext, useKeyboard, useKeyHandler } from './manager';
 import { matchesCombo } from './normalize';
+import { tabKey } from './tabKey';
 import { type HardwareKeyEvent, KEY_PRIORITY } from './types';
 
 function tabRoute(name: TabName): Href {
@@ -78,7 +79,7 @@ export function GlobalShortcuts() {
         if (!event.repeat) toggleHelp();
         return true;
       }
-      if (matchesCombo(event, 'ctrl+shift+a') || matchesCombo(event, 'ctrl+n')) {
+      if (matchesCombo(event, 'ctrl+shift+a')) {
         if (!event.repeat) quickAdd.open();
         return true;
       }
@@ -108,6 +109,16 @@ export function GlobalShortcuts() {
         return false;
       }
 
+      // Tab / Shift+Tab: the next or previous bottom tab, while a tab screen is in front.
+      const tab = tabKey(event, segments, tabConfig);
+      if (tab) {
+        if (tab.to) {
+          haptic.tap();
+          router.navigate(tabRoute(tab.to));
+        }
+        return true;
+      }
+
       // Always active outside text inputs: help (?), modifier undo (Ctrl/Cmd+Z), and back (Escape).
       if (matchesCombo(event, '?')) {
         if (!event.repeat) toggleHelp();
@@ -135,17 +146,7 @@ export function GlobalShortcuts() {
         if (!event.repeat) quickAdd.open();
         return true;
       }
-      if (inSkin && (matchesCombo(event, 'n') || matchesCombo(event, 'shift+n'))) return false;
-      if (matchesCombo(event, 'n')) {
-        if (!event.repeat) {
-          if (segments[0] === '(tabs)' && segments[1] === 'habits') {
-            router.push('/habit/new');
-          } else {
-            quickAdd.open();
-          }
-        }
-        return true;
-      }
+      if (inSkin && matchesCombo(event, 'shift+n')) return false;
       if (matchesCombo(event, 'shift+n')) {
         if (!event.repeat) router.push('/habit/new');
         return true;
@@ -184,7 +185,7 @@ export function GlobalShortcuts() {
 
       return false;
     },
-    [blurActiveInput, drawerOpen, inSkin, navigateToTab, quickAdd, segments, singleKeyShortcuts, toggleHelp, togglePalette],
+    [blurActiveInput, drawerOpen, inSkin, navigateToTab, quickAdd, segments, singleKeyShortcuts, tabConfig, toggleHelp, togglePalette],
   );
 
   useKeyHandler(handleKey, { priority: KEY_PRIORITY.global });

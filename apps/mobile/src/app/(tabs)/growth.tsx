@@ -18,7 +18,7 @@ import { NewPractice, PracticeActions, PracticeEditor, ResumePractice } from '@/
 import { PracticeTimer, SessionEditor } from '@/features/growth/SessionEditor';
 import { useGrowth } from '@/features/growth/useGrowth';
 import { CalendarPicker, WeekCard, type WeekDraft, WeekEditor, WeekHistory } from '@/features/growth/Week';
-import { useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { useAddShortcut, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { PlansSection } from '@/features/reading/PlansSection';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -56,11 +56,14 @@ function Growth({ owner }: { owner: string }) {
   const scroll = useRef<ScrollViewInstance>(null);
   const practice = useRef<{ create(): void }>(null);
   useTabScrollTop('growth', scroll);
+  const canCreate = ready && !!log?.practices.length;
+  const create = () => practice.current?.create();
+  useAddShortcut(canCreate ? create : undefined);
   return (
     <Screen maxWidth={1024}>
       <Header title={TAB_LABELS.growth} right={<View style={styles.row}>
-        {ready && log?.practices.length ? <IconButton label="새 연습" name="plus" color={colors.textMuted}
-          onPress={() => practice.current?.create()} /> : null}
+        {canCreate ? <IconButton label="새 연습" name="plus" color={colors.textMuted}
+          onPress={create} /> : null}
         <AssistantButton />
         <IconButton label="설정" name="settings" color={colors.textMuted} onPress={() => router.push('/settings')} />
       </View>} />

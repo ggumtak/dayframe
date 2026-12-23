@@ -12,6 +12,7 @@ import {
   nextCursorAfterRemoval,
   normalizeWebCode,
   normalizeWebEvent,
+  viewStep,
 } from './normalize.ts';
 import type { HardwareKeyEvent } from './types.ts';
 
@@ -132,6 +133,17 @@ test('matchesCombo handles plain, shifted, question mark, plus, mod, ctrl, and a
   // Invalid or empty combos
   assert.equal(matchesCombo(makeEvent('n'), ''), false);
   assert.equal(matchesCombo(makeEvent('n'), 'hyper+n'), false);
+});
+
+test('viewStep accepts [ ] and Ctrl+[ ], and only the Ctrl pair survives with single-key shortcuts off', () => {
+  assert.deepEqual(['[', ']'].map(key => viewStep(makeEvent(key))), [-1, 1]);
+  assert.deepEqual(['[', ']'].map(key => viewStep(makeEvent(key, { ctrl: true }))), [-1, 1]);
+  assert.equal(viewStep(makeEvent(']', { shift: true })), 0);
+  assert.equal(viewStep(makeEvent('tab')), 0);
+  // 예정: the bare keys move the date.
+  assert.deepEqual([makeEvent('['), makeEvent('[', { shift: true }), makeEvent(']', { ctrl: true })].map(event => viewStep(event, 'shift+')), [0, -1, 1]);
+  assert.equal(isSingleKeyShortcut(makeEvent(']')), true);
+  assert.equal(isSingleKeyShortcut(makeEvent(']', { ctrl: true })), false);
 });
 
 test('normalizeWebCode maps physical codes independent of Korean IME and rejects system keys', () => {

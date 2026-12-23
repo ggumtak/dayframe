@@ -165,6 +165,15 @@ export default [
         await last.tap({ timeout: 3000 });
       } }, tap('하루의 다짐: ' + older.at(-1).text),
     ] },
+  ...['write', 'pick'].map(mode => ({
+    ...shared, name: 'records-menu-' + mode, path: '/', viewport: { width: 360, height: 760 }, steps: [
+      tap('더 보기'), { snap: 'menu' }, tap('하루의 다짐 정하기'), { snap: 'sheet' },
+      ...(mode === 'write' ? [fill('새 문구'), tap('새 다짐으로 표시'), tap('하루의 다짐: 새 문구')]
+        : [{ click: { text: previous } }, tap('하루의 다짐: ' + previous)]),
+      { click: { text: '표시 해제' } }, { rejectText: previous }, tap('더 보기'), tap('하루의 다짐 정하기'),
+    ],
+  })),
+  { ...shared, name: 'records-menu-active', path: '/', storage: active, steps: [seeResolution, tap('더 보기'), { rejectText: '하루의 다짐 정하기' }] },
   { ...shared, name: 'records-renders', path: '/', storage: active,
     initScript: shared.initScript + ';(' + instrument.toString() + ')();',
     steps: [seeResolution, tap('하루의 다짐: ' + text), tap('수정'),
@@ -211,7 +220,7 @@ export default [
     tap('하루의 다짐: 한 번 더 생각하자.'), tap('다른 다짐으로 바꾸기'), { snap: 'picker' }, { click: { text: previous } },
     tap('하루의 다짐: ' + previous), tap('다른 다짐으로 바꾸기'),
     { fill: { label: '다짐 입력', value: '매일 한 줄 쓰자.' } }, tap('새 다짐으로 표시'),
-    tap('하루의 다짐: 매일 한 줄 쓰자.'), tap('표시 해제'), { rejectText: '하루의 다짐' },
+    tap('하루의 다짐: 매일 한 줄 쓰자.'), tap('표시 해제'), { rejectText: '하루의 다짐: ' },
     { measure: async page => {
       const rows = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
       if (rows.length !== 4 || rows.some(row => 'activeResolutionAt' in row) || await selectionId(page) !== null ||

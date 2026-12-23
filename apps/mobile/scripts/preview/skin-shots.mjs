@@ -88,7 +88,6 @@ const screens = [
   ['selection', '/habits', [
     { press: 'v' }, text('물 8잔 마시기'), { expectText: '1개 선택됨' },
     { press: ']' }, ...simple, { press: 'Control+a' }, { measure: page => page.evaluate(() => window.getSelection()?.removeAllRanges()) }, { press: '[' }, { expectText: '1개 선택됨' },
-    { press: 'Tab' }, ...simple, { press: 'Tab' }, { expectText: '1개 선택됨' },
   ]],
   ['return', '/habits', roundTrip],
   ['legacy', '/skin', [...simple, bottomTab('집중'), bottomTab('습관'), { rejectText: '별사탕 폼' }]],

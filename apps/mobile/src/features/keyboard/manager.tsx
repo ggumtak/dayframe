@@ -14,6 +14,7 @@ import { Keyboard, Platform } from 'react-native';
 
 import { isDrawerOpen } from '@/features/drawer';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { cancelBackExit } from '@/lib/backExit';
 
 import HardwareKeys, { type NativeKeyEvent } from '../../../modules/hardware-keys';
 
@@ -181,6 +182,8 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
 
   const dispatch = useCallback((rawEvent: HardwareKeyEvent): boolean => {
     setKeyboardMode((prev) => (prev ? prev : true));
+    // Some keyboards send Esc as Back, so only the other keys count as doing something else.
+    if (rawEvent.key !== 'escape') cancelBackExit();
 
     const entries = Array.from(handlersRef.current.values());
     const modal =
