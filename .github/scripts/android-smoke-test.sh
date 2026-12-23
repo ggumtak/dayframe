@@ -524,6 +524,7 @@ med_file formats 90
 med_file mp3 90
 med_file vbr 90
 med_file long 120
+med_file m4a 120
 # Screen off and Doze for a whole session: fade, silence, bells, natural end. The player logs the loudest sample of
 # every second only while this property is set.
 adb shell setprop log.tag.DayframeMeditation DEBUG

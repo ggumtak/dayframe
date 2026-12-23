@@ -25,6 +25,30 @@ const files = {
   mp3: () => save('self-check.mp3', tagged(26)),
   /** 43 minutes of it, about 20 MB. */
   long: () => save('self-check-long.mp3', tagged(43 * 60 * 44100 / 1152 / 12)),
+  /** 43 minutes of silent AAC in an MP4 file whose index stands at its end, as phones record it. */
+  m4a() {
+    const silence = new Uint8Array([0x00, 0xc8, 0x00, 0x80, 0x23, 0x80]), count = Math.round(43 * 60 * 44100 / 1024);
+    const word = (...values: number[]) => values.flatMap(n => [n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255]);
+    const chars = (text: string) => [...text].map(c => c.charCodeAt(0));
+    const box = (name: string, ...body: number[][]) => {
+      const all = body.flat();
+      return [...word(all.length + 8), ...chars(name), ...all];
+    };
+    const zeros = (n: number) => Array<number>(n).fill(0);
+    const matrix = word(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000), length = count * 1024, body = count * silence.length;
+    const config = [3, 25, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0, ...word(64000, 64000), 5, 2, 0x12, 0x08, 6, 1, 2];
+    const sound = box('mp4a', zeros(6), [0, 1], zeros(8), [0, 1, 0, 16], zeros(4), word(44100 * 65536), box('esds', word(0), config));
+    const table = box('stbl', box('stsd', word(0, 1), sound), box('stts', word(0, 1, count, 1024)),
+      box('stsc', word(0, 1, 1, count, 1)), box('stsz', word(0, silence.length, count)), box('stco', word(0, 1, 32)));
+    const media = box('minf', box('smhd', word(0, 0)), box('dinf', box('dref', word(0, 1), box('url ', word(1)))), table);
+    const track = box('trak', box('tkhd', word(7, 0, 0, 1, 0, length), zeros(8), word(0, 0x01000000), matrix, word(0, 0)),
+      box('mdia', box('mdhd', word(0, 0, 0, 44100, length), [0x55, 0xc4, 0, 0]),
+        box('hdlr', word(0, 0), chars('soun'), zeros(13)), media));
+    const index = box('moov', box('mvhd', word(0, 0, 0, 44100, length, 0x10000, 0x01000000), zeros(8), matrix, zeros(24), word(2)), track);
+    const start = [...box('ftyp', chars('M4A '), word(0), chars('M4A isom')), ...word(body + 8), ...chars('mdat')]; // 32 bytes.
+    const packets = Array<Uint8Array>(count).fill(silence);
+    return save('self-check.m4a', join([new Uint8Array(start), ...packets, new Uint8Array(index)]));
+  },
   /** Sound whose first frame is 64 kbps and the rest 320, without a stated length. Android estimates the length from the
    * first frame and the size of the file: about five times too long. */
   vbr() {

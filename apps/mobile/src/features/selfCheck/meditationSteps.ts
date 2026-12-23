@@ -14,7 +14,7 @@ const TIMELINE = '4d454403-0000-8000-8000-0000005e1fc4';
 let session = 0;
 const fresh = () => '4d4544' + (16 + ++session).toString(16) + '-' + Date.now().toString(16).slice(-4) + '-8000-8000-0000005e1fc4';
 
-type Files = Record<'wav' | 'plain' | 'mp3' | 'long' | 'vbr' | 'silent' | 'hollow', () => string>;
+type Files = Record<'wav' | 'plain' | 'mp3' | 'long' | 'm4a' | 'vbr' | 'silent' | 'hollow', () => string>;
 type Report = Record<string, unknown>;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const read = () => invoke(OWNER, 'snapshot');
@@ -172,19 +172,8 @@ const steps = {
     return playFile(files.mp3());
   },
   /** 43 minutes: only the first 40 are kept, and they play. */
-  async long(files: Files) {
-    await attach(OWNER);
-    const uri = files.long(), from = performance.now();
-    const { local, trimmed } = await invoke(OWNER, 'import', { name: 'long', uri });
-    const took = Math.round(performance.now() - from);
-    expect(trimmed && !snapshot()?.importing, 'was not shortened', { trimmed });
-    const id = fresh();
-    await start(id, 45);
-    const seen = await advances();
-    await command(live(), 'stop', { outcome: 'cancel' });
-    await invoke(OWNER, 'delete', { id: local });
-    return { took, ...seen };
-  },
+  long: (files: Files) => playLong(files.long()),
+  m4a: (files: Files) => playLong(files.m4a()),
   /** An MP3 that claims to be five times longer than it is. */
   async vbr(files: Files) {
     await attach(OWNER);
@@ -205,6 +194,18 @@ const steps = {
     return {};
   },
 };
+async function playLong(uri: string) {
+  await attach(OWNER);
+  const from = performance.now();
+  const { local, trimmed } = await invoke(OWNER, 'import', { name: 'long', uri });
+  const took = Math.round(performance.now() - from);
+  expect(trimmed && snapshot()?.importing === undefined, 'was not shortened', { trimmed });
+  await start(fresh(), 45);
+  const seen = await advances();
+  await command(live(), 'stop', { outcome: 'cancel' });
+  await invoke(OWNER, 'delete', { id: local });
+  return { took, ...seen };
+}
 async function playFile(uri: string) {
   const { tracks, local, trimmed } = await invoke(OWNER, 'import', { name: 'self-check', uri });
   expect(local && tracks[local] === 'self-check' && !trimmed, 'the file was not imported whole', { tracks, trimmed });
