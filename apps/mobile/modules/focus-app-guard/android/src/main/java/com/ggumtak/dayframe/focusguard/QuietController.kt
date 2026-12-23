@@ -467,18 +467,23 @@ internal object QuietController {
     )
     var removed = false
     var failed = false
+    var unsaved = false
     if (verdict.action == NoticeAction.REMOVE) {
-      // Kept first, so nothing is lost if removing it fails halfway.
+      // Kept first, so nothing is lost if removing it fails halfway. One that could not be saved is not removed.
       val kept = runCatching { HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now) }.getOrNull()
-      removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
-      failed = !removed
-      // Still in the list: nothing to put back later.
-      if (!removed && kept != null) runCatching { HiddenNotices.forget(listener, kept) }
+      if (kept == null) unsaved = true
+      else {
+        removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
+        failed = !removed
+        // Still in the list: nothing to put back later.
+        if (!removed) runCatching { HiddenNotices.forget(listener, kept) }
+      }
     }
     // Package, action and rule only: never a title or text.
     val action = when {
       removed -> "removed"
       failed -> "cancel-failed"
+      unsaved -> "keep-failed"
       verdict.reason == "dnd" -> "dnd"
       else -> "kept"
     }

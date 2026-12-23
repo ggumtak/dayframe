@@ -11,10 +11,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
 import android.service.notification.StatusBarNotification
+import android.util.AtomicFile
 import androidx.core.app.NotificationCompat
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,8 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
  * notification (Dayframe's small icon and channel), without the original's buttons, replies, pictures or group.
  *
  * The text is kept on the phone only: in the app's no-backup folder (never in a backup or the copied error log),
- * bounded, and deleted as soon as it is posted back. The tap actions live in memory only, so a restart of the
- * process keeps the list but falls back to opening the app.
+ * bounded, and deleted as soon as it is posted back (`HiddenStore`). The tap actions live in memory only, so a restart
+ * of the process keeps the list but falls back to opening the app.
  */
 internal object HiddenNotices {
   private const val FILE = "quiet-hidden.json"
@@ -43,35 +44,51 @@ internal object HiddenNotices {
 
   private val taps = ConcurrentHashMap<String, PendingIntent>()
 
-  private fun file(context: Context) = File(context.noBackupFilesDir, FILE)
+  private var opened: HiddenStore? = null
 
   @Synchronized
-  private fun read(context: Context): List<JSONObject> = runCatching {
-    val file = file(context)
-    if (!file.exists()) return emptyList()
-    val array = JSONArray(file.readText())
-    (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-  }.getOrDefault(emptyList())
-
-  @Synchronized
-  private fun write(context: Context, entries: List<JSONObject>) {
-    runCatching {
-      val file = file(context)
-      if (entries.isEmpty()) file.delete() else file.writeText(JSONArray(entries).toString())
-    }
+  private fun store(context: Context): HiddenStore = opened ?: run {
+    val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, FILE))
+    HiddenStore(MAX_KEPT, { read(file) }, { write(file, it) }).also { opened = it }
   }
 
-  fun count(context: Context): Int = read(context).size
+  private fun read(file: AtomicFile): ByteArray? = try {
+    file.readFully()
+  } catch (missing: FileNotFoundException) {
+    if (file.baseFile.exists()) throw missing
+    null
+  }
+
+  private fun write(file: AtomicFile, bytes: ByteArray?) {
+    if (bytes == null) {
+      file.delete()
+      check(!file.baseFile.exists())
+      return
+    }
+    val out = file.startWrite()
+    try {
+      out.write(bytes)
+      file.finishWrite(out)
+    } catch (error: Throwable) {
+      file.failWrite(out)
+      throw error
+    }
+    // Android only logs a failed sync or rename.
+    check(file.readFully().contentEquals(bytes))
+  }
+
+  fun count(context: Context): Int = runCatching { store(context).pending().size }.getOrDefault(0)
 
   /** Drops a kept entry (its notification could not be removed after all). */
-  @Synchronized
   fun forget(context: Context, id: String) {
-    write(context, read(context).filter { it.optString("id") != id })
+    store(context).forget(id)
     taps.remove(id)
   }
 
-  /** Keeps what is needed to bring `sbn` back (called just before it is removed); returns the entry's id. */
-  @Synchronized
+  /**
+   * Keeps what is needed to bring `sbn` back (called just before it is removed); returns the entry's id. Throws when it
+   * could not be saved (a full phone): the notification must then stay where it is.
+   */
   fun keep(context: Context, sbn: StatusBarNotification, label: String, source: String, now: Long): String? {
     val notification = sbn.notification ?: return null
     val extras = notification.extras ?: Bundle()
@@ -83,8 +100,7 @@ internal object HiddenNotices {
       .put("x", text(extras).take(500))
       .put("w", notification.`when`.takeIf { it > 0L } ?: sbn.postTime)
       .put("s", source)
-    val entries = (read(context) + entry).takeLast(MAX_KEPT)
-    write(context, entries)
+    val entries = store(context).keep(entry)
     notification.contentIntent?.let { taps[id] = it }
     // Tap actions of entries no longer kept are let go.
     val ids = entries.mapTo(HashSet()) { it.optString("id") }
@@ -103,9 +119,11 @@ internal object HiddenNotices {
 
   /** Puts everything kept back into the notification list, silently, under one summary. Empties the store. */
   fun restore(context: Context): Int {
-    val entries = synchronized(this) { read(context).also { write(context, emptyList()) } }
-    if (entries.isEmpty()) return 0
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return 0
+    return store(context).giveBack { post(context, manager, it) }
+  }
+
+  private fun post(context: Context, manager: NotificationManager, entries: List<JSONObject>) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       runCatching {
         manager.createNotificationChannel(
@@ -120,7 +138,8 @@ internal object HiddenNotices {
     val pm = context.packageManager
     val icon = context.resources.getIdentifier("notification_icon", "drawable", context.packageName).takeIf { it != 0 }
       ?: context.applicationInfo.icon
-    val group = "dayframe-quiet-" + System.currentTimeMillis()
+    // The same for the same entries: put back a second time, they replace themselves and their summary.
+    val group = "dayframe-quiet-" + entries.first().optString("id")
     val newest = entries.sortedByDescending { it.optLong("w") }
     val shown = newest.take(MAX_SHOWN)
     val folded = newest.drop(MAX_SHOWN)
@@ -153,7 +172,7 @@ internal object HiddenNotices {
       if (text.length > 40) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
       runCatching { manager.notify("$TAG_ITEM:$id", ID, builder.build()) }
     }
-    taps.clear()
+    entries.forEach { taps.remove(it.optString("id")) }
 
     val sources = entries.map { it.optString("s") }.toSet()
     val who = when (sources) {
@@ -187,7 +206,6 @@ internal object HiddenNotices {
       .setContentIntent(open)
       .build()
     runCatching { manager.notify("$TAG_SUMMARY:$group", ID, summary) }
-    return entries.size
   }
 
   internal fun appIcon(context: Context, pkg: String): Bitmap? = runCatching {
