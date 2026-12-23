@@ -57,7 +57,7 @@ export const readingEditProperties = z.toJSONSchema(edit, { io: "input" }).prope
 
 const stale = "Reading revision changed. Read get_personal_record again and reconcile before retrying.";
 const invalid = "Invalid or unsupported reading record. Check the app. Do not overwrite.";
-const review = "Conflicting reading records. Resolve 두 기록 확인 in the app first.";
+const review = "Conflicting reading records. Resolve 서로 다른 기록 확인 in the app first.";
 const badEdit = "Check the reading action, edition, dates and bookmark bounds. No changes submitted.";
 function check(ok: unknown, message = badEdit): asserts ok {
   if (!ok) throw new RecordError(message);
