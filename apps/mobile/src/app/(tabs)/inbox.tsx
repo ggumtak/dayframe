@@ -20,6 +20,7 @@ import { keys } from '@/data/keys';
 import {
   byPosition, byPriority, bySchedule, byTitle, useCompletedTasks, useProjectActions, useProjects,
   useSectionActions, useSections, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex,
+  savePositions,
 } from '@/data/tasks';
 import {
   clipboardSummaryLabel, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
@@ -52,7 +53,6 @@ import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
-import { api } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -195,11 +195,6 @@ export default function Inbox() {
   const [filterEditName, setFilterEditName] = useState('');
   const [filterEditIcon, setFilterEditIcon] = useState<IconName>('filter');
   const [managingTags, setManagingTags] = useState(false);
-
-  const projectReorderQueue = useRef(Promise.resolve());
-  const projectReorderSeq = useRef(0);
-  const sectionReorderQueue = useRef(Promise.resolve());
-  const sectionReorderSeq = useRef(0);
 
   // Pinned projects sort first in the chip strip and "All" grouping; within each group, follow server position.
   const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
@@ -624,22 +619,9 @@ export default function Inbox() {
       .map((p, i) => ({ id: p.id, position: (i + 1) * 1024, prev: p.position }))
       .filter((u) => u.position !== u.prev);
     if (updates.length === 0) return;
-    const posMap = new Map(updates.map((u) => [u.id, u.position]));
-    queryClient.setQueryData<Project[]>(keys.projects, (list) =>
-      list?.map((p) => (posMap.has(p.id) ? { ...p, position: posMap.get(p.id)! } : p)),
-    );
     haptic.tap();
-    const seq = ++projectReorderSeq.current;
-    projectReorderQueue.current = projectReorderQueue.current.then(async () => {
-      try {
-        for (const u of updates) await api.updateProject(u.id, { position: u.position });
-        if (projectReorderSeq.current === seq) {
-          await queryClient.invalidateQueries({ queryKey: keys.projects });
-        }
-      } catch {
-        await queryClient.invalidateQueries({ queryKey: keys.projects });
-        showToast('목록 순서를 변경하지 못했습니다.', { tone: 'error' });
-      }
+    void savePositions('projects', updates).then((saved) => {
+      if (!saved) showToast('목록 순서를 변경하지 못했습니다.', { tone: 'error' });
     });
   };
 
@@ -702,22 +684,9 @@ export default function Inbox() {
       .map((s, i) => ({ id: s.id, position: (i + 1) * 1024, prev: s.position }))
       .filter((u) => u.position !== u.prev);
     if (updates.length === 0) return;
-    const posMap = new Map(updates.map((u) => [u.id, u.position]));
-    queryClient.setQueryData<Section[]>(keys.sections, (list) =>
-      list?.map((s) => (posMap.has(s.id) ? { ...s, position: posMap.get(s.id)! } : s)),
-    );
     haptic.tap();
-    const seq = ++sectionReorderSeq.current;
-    sectionReorderQueue.current = sectionReorderQueue.current.then(async () => {
-      try {
-        for (const u of updates) await api.updateSection(u.id, { position: u.position });
-        if (sectionReorderSeq.current === seq) {
-          await queryClient.invalidateQueries({ queryKey: keys.sections });
-        }
-      } catch {
-        await queryClient.invalidateQueries({ queryKey: keys.sections });
-        showToast('섹션 순서를 변경하지 못했습니다.', { tone: 'error' });
-      }
+    void savePositions('sections', updates).then((saved) => {
+      if (!saved) showToast('섹션 순서를 변경하지 못했습니다.', { tone: 'error' });
     });
   };
 

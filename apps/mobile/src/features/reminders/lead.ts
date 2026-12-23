@@ -3,28 +3,15 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { TimeFormat } from '../settings/prefs.ts';
 import type { Task } from '../../lib/shared.ts';
 
+import { clampLead, DAY_MINUTES, type TaskReminder } from '../../../../../packages/shared/reminderPrefs.ts';
 import type { ReminderSettings } from './plan.ts';
 
-/** Minutes before a task's time, or off. Absent means the default from settings. Any whole number of minutes is allowed. */
-export type TaskReminder = number | 'off';
-
-export const DAY_MINUTES = 1440;
-/** The longest lead the custom picker offers: 30 days. */
-export const MAX_LEAD_MINUTES = 30 * DAY_MINUTES;
+export { clampLead, cleanReminder, DAY_MINUTES, MAX_LEAD_MINUTES, type TaskReminder } from '../../../../../packages/shared/reminderPrefs.ts';
 
 /** One-tap choices for a timed task. */
 export const timedLeads: readonly number[] = [0, 5, 10, 15, 30, 60, DAY_MINUTES];
 /** One-tap choices for an all-day task: on its day, the day before, or two days before, at the settings hour. */
 export const allDayLeads: readonly number[] = [0, DAY_MINUTES, 2 * DAY_MINUTES];
-
-/** Reads a stored value back. Older versions stored 0, 5, 10, 30 or 60; anything unreadable counts as "not set". */
-export function cleanReminder(value: unknown): TaskReminder | undefined {
-  if (value === 'off') return 'off';
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return clampLead(value);
-}
-
-export const clampLead = (minutes: number) => Math.min(MAX_LEAD_MINUTES, Math.max(0, Math.round(minutes)));
 
 export interface LeadParts { days: number; hours: number; minutes: number }
 

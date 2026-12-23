@@ -20,7 +20,7 @@ const fields = { duration_minutes: "durationMinutes", interval_bell_minutes: "in
   sound_id: "soundId", sound_volume: "soundVolume", bell_volume: "bellVolume", completion_target: "completionTarget" } as const;
 
 export function rejectMeditationFields(args: Record<string, unknown>) {
-  if (Object.keys(args).some(k => Object.hasOwn(fields, k))) throw new RecordError("Use meditation_settings for these fields.");
+  if (Object.keys(args).some(k => Object.hasOwn(fields, k) && args[k] !== undefined)) throw new RecordError("Use meditation_settings for these fields.");
 }
 type Row = { revision: number; payload: unknown };
 const stale = "Read meditation_settings again before editing.";

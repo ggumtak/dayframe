@@ -8,23 +8,29 @@ import { habitModalOpen } from '@/features/taskRun/store';
 import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
 import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
+import { savePositions, type useTaskActions } from '@/data/tasks';
+import { deleteCustomTemplate, getCustomTemplates, restoreCustomTemplate, saveCustomTemplate } from '@/features/tasks/templates';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
 import { setTabHidden } from '@/features/settings/tabBar';
 import { getTabBarConfig, setTabBarConfig } from '@/features/settings/tabBarStore';
 
 import { guideRoute } from './appGuide';
+import { type ItemOrder, orderChange } from './itemCommands';
 import type { WorkspaceOperation } from './workspaceCommands';
 
 interface Applied {
   undo?: () => void;
   navigate?: () => void;
   timer?: boolean;
+  /** Not kept on this device first: false when the server did not take it. */
+  saved?: Promise<boolean>;
 }
 
-type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown> };
+type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown>;
+  order: () => ItemOrder; duplicate: (id: string) => Promise<(() => void) | null>; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
-export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
+export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null | Promise<Applied | null> {
   if ('meditation' in op) return null; // Asynchronous approval is handled by ask.tsx.
   switch (op.kind) {
     case 'complete_planning':
@@ -54,6 +60,32 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'reorder_day_types': {
       const applied = applyDayTypeEdit(op.edit);
       return applied && 'undo' in applied ? applied : null;
+    }
+    case 'duplicate_task':
+      return current.duplicate(op.target.id).then((undo) => undo && { undo });
+    case 'reorder_tasks':
+    case 'reorder_lists':
+    case 'reorder_sections': {
+      const change = orderChange(current.order(), op.kind, op.ids);
+      if (!change) return null;
+      if (op.kind === 'reorder_tasks') {
+        current.reorderTasks(change.next);
+        return { undo: () => current.reorderTasks(change.before) };
+      }
+      const rows = op.kind === 'reorder_lists' ? 'projects' : 'sections';
+      return { saved: savePositions(rows, change.next), undo: () => savePositions(rows, change.before) };
+    }
+    case 'add_template': {
+      if (getCustomTemplates().some(item => item.title === op.input.title)) return null;
+      const created = saveCustomTemplate({ ...op.input, icon: 'check-square' });
+      return { undo: () => deleteCustomTemplate(created.id) };
+    }
+    case 'delete_template': {
+      const index = getCustomTemplates().findIndex(item => item.id === op.template.id);
+      const template = getCustomTemplates()[index];
+      if (!template || template !== op.template) return null;
+      deleteCustomTemplate(template.id);
+      return { undo: () => restoreCustomTemplate(template, index) };
     }
     case 'search_tasks':
       return { navigate: () => router.push({ pathname: '/search', params: { q: op.query } }) };

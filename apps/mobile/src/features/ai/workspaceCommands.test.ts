@@ -208,6 +208,21 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
   }
 });
 
+const rows = (...ids: string[]) => ids.map((id, at) => ({ id, name: '이름 ' + id, position: at, group: 'g' }));
+const ordered: Workspace = { ...workspace, order: { reorder_tasks: rows('t', 'u'), reorder_lists: rows('p', 'q'), reorder_sections: rows('s1', 's2') },
+  templates: [{ id: 'own', title: '짐 싸기', icon: 'check-square', items: ['여권'] }, { id: 'app', title: '회의', icon: 'users', items: ['안건'], builtin: true }] };
+
+test('templates reach 에일리 with their items, only the owner’s own can be deleted, and a stray list value drops the action', () => {
+  assert.match(workspacePrompt(ordered), /"title":"짐 싸기","items":\["여권"\],"itemCount":1/);
+  assert.deepEqual(parse([make('delete_template', 'app')], ordered).actions, []);
+  assert.deepEqual(parse([make('add_template', '', { title: '회의', subtask: '안건' })], ordered).actions, []);
+  assert.deepEqual(parse([make('duplicate_task', 't', { subtask: '우유' })], ordered).actions, []);
+  const [made] = parse([{ kind: 'add_template', target_id: '', params: [{ key: 'title', value: '장보기' }, { key: 'subtask', value: '우유' },
+    { key: 'subtask', value: '빵' }, { key: 'add_tag', value: '외출' }] }], ordered).actions;
+  assert.ok(made.operation?.kind === 'add_template');
+  assert.deepEqual([made.operation.input.items, made.operation.input.tags], [['우유', '빵'], ['외출']]);
+});
+
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const reading = { ...workspace, attachment: readingAttachment(
     saveReading(new Map(), undefined, readingBook(1, 300, date)), 'paper-owner', date, '') };
@@ -238,6 +253,9 @@ test('every workspace action produces an identified preview and none can auto-ap
     start_run_focus: ['', {}, startable], advance_run_focus: ['', {}, inRun], stop_run_focus: ['', {}, inRun],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
     pause_focus: ['', {}, running], resume_focus: ['', {}, paused], finish_focus: ['', {}, running],
+    duplicate_task: ['t'], reorder_tasks: ['', { ordered_ids: 'u,t' }, ordered], reorder_lists: ['', { ordered_ids: 'q,p' }, ordered],
+    reorder_sections: ['', { ordered_ids: 's2,s1' }, ordered], delete_template: ['own', {}, ordered],
+    add_template: ['', { title: '장보기', subtask: '우유' }, ordered],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],
     add_mistake: ['', { mistake_text: '중복 예약' }], update_mistake: ['m', { reviewed: 'true', fix_plan: '일정 확인' }], delete_mistake: ['m'],
   };
