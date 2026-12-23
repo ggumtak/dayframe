@@ -24,6 +24,14 @@ for (const palette of ACCENTS) {
       }
     });
 
+    test(`${palette.label} ${mode}: the toast is readable grey that stands off the cards and the canvas`, () => {
+      assert.ok(ratio(c.text, c.toast) >= 7, `text ${ratio(c.text, c.toast).toFixed(2)}`);
+      assert.ok(ratio(c.accentText, c.toast) >= 4.5, `undo ${c.accentText} on ${c.toast}: ${ratio(c.accentText, c.toast).toFixed(2)}`);
+      assert.ok(ratio(c.danger, c.toast) >= 3, `error icon ${ratio(c.danger, c.toast).toFixed(2)}`);
+      for (const page of [c.background, c.surface]) assert.ok(ratio(c.toast, page) >= 1.15, `${c.toast} on ${page}`);
+      assert.ok(toOklch(c.toast).c < 0.03, 'a neutral');
+    });
+
     test(`${palette.label} ${mode}: accent graphics (rings, cells, checked boxes) reach 3:1 on the surface`, () => {
       assert.ok(ratio(c.accent, c.surface) >= 3, `${ratio(c.accent, c.surface).toFixed(2)}`);
       assert.ok(ratio(c.accent, c.surfaceElevated) >= 3, `${ratio(c.accent, c.surfaceElevated).toFixed(2)}`);

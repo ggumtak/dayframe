@@ -10,8 +10,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AileyCheer } from '@/components/AileyCheer';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
-import { elevation, radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
+import { radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
 
+const PILL_INSET = 14;
 const SWIPE_DISMISS_DISTANCE = 24;
 const SWIPE_DISMISS_VELOCITY = 400;
 
@@ -38,18 +39,16 @@ function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void
 
 type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
 
-function ToastCard({ toast, carried, compact, width }: {
-  toast: ActiveToast; carried?: boolean; compact: boolean; width: number;
-}) {
-  const { colors, isDark } = useTheme();
+function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: boolean; narrow: boolean }) {
+  const { colors } = useTheme();
   const { reduced } = useMotion();
+  const { fontScale } = useWindowDimensions();
   const isError = toast.tone === 'error';
+  const hasAction = !!(toast.actionLabel && toast.onAction);
+  // A plain message has nothing to tap, so touches go through to whatever is under it.
+  const passThrough = !isError && !hasAction;
   const { completionEffect } = usePersonalPrefs();
   const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
-  const small = compact && width < 226;
-  // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
-  const background = isDark ? colors.surfaceElevated : colors.text;
-  const foreground = isDark ? colors.text : colors.background;
 
   const dragY = useSharedValue(0);
   const reducedRef = useRef(reduced);
@@ -88,53 +87,46 @@ function ToastCard({ toast, carried, compact, width }: {
     opacity: interpolate(dragY.value, [0, 64], [1, 0.35], Extrapolation.CLAMP),
   }));
 
+  const message = (
+    <>
+      {isError ? <Feather name="alert-circle" size={16} color={colors.danger} /> : null}
+      <Text
+        // A completion stays one line: the start of the title and "완료" at its end both show. A reason must not be cut.
+        numberOfLines={toast.cheer ? 1 : (isError ? 4 : 3) + (fontScale > 1.3 ? 2 : 0)}
+        ellipsizeMode={toast.cheer ? 'middle' : 'tail'}
+        style={[type.small as TextStyle, styles.message, !passThrough && styles.messageInset, { color: colors.text }]}>
+        {toast.message}
+      </Text>
+    </>
+  );
+
   return (
     <Animated.View
       entering={reduced ? undefined : FadeInDown.duration(toast.cheer ? 110 : 180)}
       exiting={reduced ? undefined : FadeOutDown.duration(toast.cheer ? 85 : 160)}
+      pointerEvents={passThrough ? 'none' : 'auto'}
       style={styles.toastOuter}>
       <GestureDetector gesture={swipeDismiss}>
         <Animated.View
           accessibilityLiveRegion="polite"
           accessibilityRole="alert"
-          style={[
-            styles.toast,
-            (cheer || compact) && styles.compact,
-            compact && !cheer && { paddingLeft: space.md },
-            { backgroundColor: background },
-            isDark && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-            elevation(colors, 2),
-            dragStyle,
-          ]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${toast.message}, 닫기`}
-            onPress={dismissToast}
-            style={({ pressed }) => [styles.messageHit, (cheer || compact) && { gap: space.xs }, pressed && styles.messagePressed]}>
-            {cheer ? <AileyCheer size={small ? 34 : 46} /> : null}
-            {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
-            <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
-              {toast.message}
-            </Text>
-          </Pressable>
-          {toast.actionLabel ? (
+          style={[styles.toast, !passThrough && styles.touchable, dragStyle]}>
+          {/* The pill is drawn shorter than the 48 dp the undo button and an error can be tapped in. */}
+          <View pointerEvents="none" style={[styles.pill, !passThrough && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
+          {cheer ? <AileyCheer size={narrow ? 32 : 38} /> : null}
+          {isError && !hasAction ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`${toast.message}, 닫기`} onPress={dismissToast}
+              style={({ pressed }) => [styles.dismiss, pressed && styles.pressed]}>
+              {message}
+            </Pressable>
+          ) : message}
+          {hasAction ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={toast.actionLabel}
-              hitSlop={8}
-              onPress={() => { if (!triggerActiveToastAction()) dismissToast(); }}
-              style={({ pressed }) => [
-                styles.actionPill,
-                compact && { paddingHorizontal: small ? space.xs : space.sm },
-                isDark
-                  ? { backgroundColor: pressed ? colors.border : colors.surfaceMuted }
-                  : {
-                    borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: colors.border,
-                    backgroundColor: pressed ? colors.textMuted : 'transparent',
-                  },
-              ]}>
-              <Text maxFontSizeMultiplier={compact ? 1.35 : undefined} style={[type.smallStrong as TextStyle, { color: isDark ? colors.accentText : colors.background }]}>
+              onPress={() => { triggerActiveToastAction(); }}
+              style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+              <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
                 {toast.actionLabel}
               </Text>
             </Pressable>
@@ -173,13 +165,17 @@ export function ToastHost({
   useEffect(() => registerToastHost(hostId), [hostId]);
 
   const toast = snapshot.hostId === hostId ? snapshot.toast : null;
-  // Leave the check column tappable for every undo, including partial / reversed habit check-ins.
-  // The cheer flag only controls animation. It must not move the undo button.
-  const compact = !!(clearChecks && toast?.onAction && toast.actionLabel && toast.tone !== 'error');
-  const left = leftInset + (compact && clearChecks === 'left' ? 64 : space.lg);
-  const right = rightInset + (compact && clearChecks === 'right' ? 86 : space.lg);
+  const hasAction = !!(toast?.onAction && toast.actionLabel);
+  const isError = toast?.tone === 'error';
+  // Stay out of the check column, for an undo and for a plain message. An error is rare and needs the width to be read.
+  const clear = isError ? undefined : clearChecks;
+  const left = leftInset + (clear === 'left' ? 64 : space.lg);
+  // A plain message sits in the middle; an undo may reach further right, away from the checks.
+  const right = Math.max(rightInset + (clear === 'right' ? 86 : space.lg), clear === 'left' && !hasAction ? left : 0);
   const inline = inSheet === 'above' || (inSheet && snapshot.carried && toast?.cheer);
-  const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + (compact ? 5 : space.lg);
+  // The same 8 dp gap for both: a tappable toast has 4 dp of touch area below the drawn pill.
+  const gap = hasAction || isError ? space.xs : space.sm;
+  const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + gap;
 
   return (
     <View
@@ -191,7 +187,7 @@ export function ToastHost({
         <>
           {!inline ? <ToastKeyboardTracker onHeight={setKeyboardHeight} /> : null}
           <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried}
-            compact={compact} width={width - left - right} />
+            narrow={width - left - right < 226} />
         </>
       ) : null}
     </View>
@@ -201,17 +197,17 @@ export function ToastHost({
 const styles = StyleSheet.create({
   aboveSheet: { alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },
   wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
-  toastOuter: { maxWidth: 520, width: '100%' },
-  toast: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, borderRadius: radius.md, paddingHorizontal: space.lg,
-    minHeight: 58, paddingVertical: space.sm, width: '100%',
+  toastOuter: { maxWidth: '100%' },
+  toast: { flexDirection: 'row', alignItems: 'center', gap: space.sm, maxWidth: 420, paddingHorizontal: PILL_INSET },
+  touchable: { minHeight: 48 },
+  pill: { ...StyleSheet.absoluteFill, borderRadius: 18, borderWidth: 1 },
+  pillInset: { top: space.xs, bottom: space.xs, borderRadius: radius.xl },
+  message: { flexShrink: 1, marginVertical: 9 },
+  messageInset: { marginVertical: space.md },
+  dismiss: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1, minHeight: 48 },
+  action: {
+    minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center',
+    paddingHorizontal: PILL_INSET, marginLeft: -space.xs, marginRight: -PILL_INSET,
   },
-  compact: { paddingVertical: 2, paddingLeft: 4, paddingRight: space.sm, gap: space.xs, minHeight: 50 },
-  messageHit: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 42,
-  },
-  messagePressed: { opacity: 0.78 },
-  actionPill: {
-    paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.sm, minHeight: 32, justifyContent: 'center',
-  },
+  pressed: { opacity: 0.6 },
 });
