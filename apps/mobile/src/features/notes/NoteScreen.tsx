@@ -120,8 +120,15 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
 
   return (
     <Screen>
-      <Header title={c.title} left={<IconButton name="arrow-left" label={c.back} onPress={() => { void leave(); }} />}
-        right={<IconButton name="more-horizontal" label={c.menu} color={colors.textMuted} onPress={() => setSheet('menu')} />} />
+      <View style={styles.bar}>
+        <IconButton name="arrow-left" label={c.back} onPress={() => { void leave(); }} />
+        <TextInput {...title.inputProps} multiline scrollEnabled={false} onChangeText={value => write('title', value)}
+          onFocus={() => writer.focus('title')} onBlur={() => { void writer.blur('title'); }}
+          maxLength={NOTE_LIMITS.title} placeholder={c.titleHint} placeholderTextColor={colors.textFaint} accessibilityLabel={c.titleLabel}
+          returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => body.current?.focus()}
+          selectionColor={colors.accent} style={[styles.title, { color: colors.text }]} />
+        <IconButton name="more-horizontal" label={c.menu} color={colors.textMuted} onPress={() => setSheet('menu')} />
+      </View>
       <ScreenKeyboardAvoid>
         <View style={styles.page}>
           {view.failed ? (
@@ -146,11 +153,6 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
               <Icon name="chevron-right" size={18} color={colors.accentText} />
             </Pressable>
           ) : null}
-          <TextInput {...title.inputProps} multiline scrollEnabled={false} onChangeText={value => write('title', value)}
-            onFocus={() => writer.focus('title')} onBlur={() => { void writer.blur('title'); }}
-            maxLength={NOTE_LIMITS.title} placeholder={c.titleHint} placeholderTextColor={colors.textFaint} accessibilityLabel={c.titleLabel}
-            returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => body.current?.focus()}
-            selectionColor={colors.accent} style={[styles.title, { color: colors.text }]} />
           {view.book ? (
             <Pressable accessibilityRole="button" accessibilityLabel={c.linkedBook(view.book.title) + ', ' + c.changeBook} onPress={() => setSheet('book')}
               style={({ pressed }) => [styles.book, pressed && { opacity: 0.6 }]}>
@@ -194,7 +196,9 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
 const styles = StyleSheet.create({
   page: { flex: 1, paddingHorizontal: space.lg, gap: space.xs },
   notice: { gap: space.sm, paddingVertical: space.sm },
-  title: { ...type.heading, lineHeight: undefined, minHeight: 48, paddingVertical: space.sm, paddingHorizontal: 0 },
+  // The note's title is written in the bar itself. A long one makes the bar taller and leaves the buttons in place.
+  bar: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xs, paddingLeft: space.xs, paddingRight: space.sm, paddingVertical: 6 },
+  title: { ...type.appBar, lineHeight: undefined, flex: 1, minWidth: 0, minHeight: 40, paddingVertical: 6, paddingHorizontal: 0, textAlignVertical: 'center' },
   book: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
   text: { ...type.body, lineHeight: 26, flex: 1, minHeight: 120, paddingTop: space.sm, paddingBottom: space.lg, paddingHorizontal: 0 },
   sheet: { gap: space.sm },

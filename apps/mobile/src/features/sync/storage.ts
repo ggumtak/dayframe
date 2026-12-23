@@ -63,6 +63,8 @@ interface Replica {
   unreadable: Set<string>;
   /** Schedule feedback submitted without a reply yet, by record key. Kept on disk across a restart. */
   sent: Map<string, SentFeedback>;
+  /** Record values sent without their row coming back yet. The server may hold one of them although no reply said so. */
+  unanswered: Map<string, Json[]>;
   /** Unreadable domains whose acknowledged revisions were dropped, so the next complete pull restores them. */
   requested: Set<string>;
   /** Diary days on disk that no store can show. Every local write puts them back. */
@@ -86,7 +88,7 @@ const sentKey = (id: string) => 'account-sync/sent/' + id;
 // Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
 // feedback, and what a task opens and its 뽀모도로, in their owner's shadow even while signed in, using the normal wire key in memory.
 const scopedKeys = [feedbackDomain, taskAppsKey, taskPomosKey];
-const ownerKeys = new Set([activeResolutionKey, ...scopedKeys]);
+export const ownerKeys: ReadonlySet<string> = new Set([activeResolutionKey, ...scopedKeys]);
 const mirrorKeys = recordKeys.filter(key => !ownerKeys.has(key));
 const diskKey = (id: string, key: string) => ownerKeys.has(key) ? shadow(id, key) : key;
 const listeners = new Map<string, Set<(raw: string | null) => void>>();
@@ -836,6 +838,7 @@ export async function bindRecords(id: string, previous: string | null) {
       fromDisk: new Set([...raw].filter(([key, value]) => value !== null && !unreadable.has(key)).map(([key]) => key)),
       unreadable,
       sent: new Map(),
+      unanswered: new Map(),
       requested: new Set(),
       broken: new Map(),
       rewritten: new Set(),
@@ -1152,6 +1155,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   }
   const hasMoreLocalChanges = remainingDirty.length > 0;
 
+  for (const { key, value } of changes) if (key !== bucketRecord && !privateKey(key)) {
+    r.unanswered.set(key, [...(r.unanswered.get(key) ?? []).filter(v => !same(v, value)).slice(-7), value]);
+  }
   let rows: Row[];
   try {
     const known = { ...r.known, ...pageRevisions };
@@ -1191,10 +1197,11 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     const current = broken ? null : nextRecords[key] ?? null;
     // Written over while this exchange was on its way: the row merges now, without the old base.
     const lost = r.rewritten.delete(key) || broken;
-    const submitted = sent.get(key);
+    // What this device sent itself is common to both sides, even when the reply was lost and it was edited since.
+    const ours = r.unanswered.get(key)?.some(value => same(value,row.payload));
     // An unreadable domain has no trustworthy base. Merge as with an unknown device: absence takes the server's copy.
     const base = lost || r.unreadable.has(domain) ? null
-      : submitted && same(submitted.value,row.payload) ? row.payload : (r.base.get(key)?.payload ?? null);
+      : ours ? row.payload : (r.base.get(key)?.payload ?? null);
     const merged = mergeUnsettled(key, base, current, row, unsettled.get(key)) ?? mergeRecord(key, base, current, row.payload);
     settledSent.add(key);
     if (key === mistakeMemoKey && typeof current === 'string' && current && current !== merged) {
@@ -1277,6 +1284,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   for (const row of mirrorRows) {
     r.base.set(row.record_key,row);
     r.known[row.record_key] = row.revision;
+    r.unanswered.delete(row.record_key);
     if (row.record_key.endsWith('-previous-v1')) publish(row.record_key, null);
   }
   const settled = rows.length < PAGE_LIMIT && await settleUnreadable(r);

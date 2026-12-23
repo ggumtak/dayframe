@@ -11,7 +11,6 @@ import { appInfo } from '@/features/diagnostics/appInfo';
 import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
 import { exportPages, importPage } from '@/features/growth/state';
-import { activeResolutionKey } from '@/features/insights/model';
 import * as noteCopy from '@/features/notes/copy';
 import { exportNotes, importNotes, isNoteKey } from '@/features/notes/state';
 import { flushWriters } from '@/features/notes/writer';
@@ -30,15 +29,13 @@ import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
   accessNotes, notesProtection, accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
-  recordStorage, restoreRecord, saveRecordEdits,
+  ownerKeys, recordStorage, restoreRecord, saveRecordEdits,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
-
-import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback';
 
 import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
@@ -79,8 +76,8 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   // What is still being typed, or failed to save, would be missing from the file without a word.
   const unsaved = await saveRecordEdits(owner);
   checkAccount(owner);
-  // These two live under their owner's key.
-  const scoped = [activeResolutionKey, feedbackDomain];
+  // These live under their owner's key.
+  const scoped = [...ownerKeys].filter(isDeviceStoreKey);
   const keys = (await recordDisk.getAllKeys()).filter(key => !scoped.includes(key) && isDeviceStoreKey(key));
   const pairs = await recordDisk.multiGet(keys, true);
   for (const key of scoped) pairs.push([key, await recordStorage.getItem(key)]);

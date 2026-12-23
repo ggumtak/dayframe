@@ -1880,3 +1880,40 @@ test('a refused read after the account was bound answers with the bound row, so 
     assert.equal(await again.recordStorage.getItem(diaryKey), days);
   } finally { hooks.deregister(); }
 });
+
+test('a reply that never came · what was written, undone or deleted since stands, and the text sent before is no other version', async () => {
+  const hooks = memoryDevices();
+  try {
+    const phone = await loadStorage('device=lost-reply');
+    await phone.bindRecords('owner', null);
+    const rows = new Map<string, { record_key: string; revision: number; payload: Json }>();
+    const sync = async (reply = true) => {
+      for (let i = 0; i < 6; i++) if (!await phone.exchangeRecords('owner', async (known, changes) => {
+        for (const { key, revision, value } of changes) {
+          if ((rows.get(key)?.revision ?? 0) === revision) rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+        }
+        if (!reply) throw new Error('lost');
+        return [...rows.values()].filter(row => known[row.record_key] !== row.revision);
+      })) return;
+      assert.fail('did not settle');
+    };
+    const date = '2026-12-22', saturday = '2026-12-26', insightsKey = 'dayframe-insights-v1';
+    const item = { id: 'a', kind: 'insight', text: 'x', createdAt: '2026-12-22T00:00:00.000Z' };
+    const write = (day: string, week: string, items: object[]) => Promise.all([
+      phone.recordStorage.setItem(diaryKey, JSON.stringify({ [date]: { date, content: day } })),
+      phone.recordStorage.setItem(weeklyMemoKey, JSON.stringify({ [saturday]: { content: week } })),
+      phone.recordStorage.setItem(insightsKey, JSON.stringify(items)),
+    ]);
+    const stored = () => [diaryKey + '/' + date, weeklyMemoKey + '/' + saturday, insightsKey].map(key => rows.get(key)?.payload);
+    await write('A', 'A', []);
+    await sync();
+    await write('A B', 'A B', [item]);
+    await assert.rejects(sync(false), /lost/);
+    // Written on in the diary, the memo back as it was, the insight deleted.
+    await write('A B C', 'A', []);
+    await assert.rejects(sync(false), /lost/);
+    await sync();
+    assert.deepEqual(stored(), [{ date, content: 'A B C' }, { content: 'A' }, []]);
+    assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(diaryKey))!), { [date]: { date, content: 'A B C' } });
+  } finally { hooks.deregister(); }
+});
