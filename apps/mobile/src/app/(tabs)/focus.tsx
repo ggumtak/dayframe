@@ -25,6 +25,8 @@ import {
   clampInt, FOCUS_LIMITS, type FocusMode, setFocusPrefs, useFocusPrefs, weeklyFocusStats,
 } from '@/features/focus/prefs';
 import { PracticeRow } from '@/features/growth/GrowthBridge';
+import { taskPomos } from '@/features/tasks/taskPomo';
+import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 import { computeFocusClock, useFocusClock, useFocusStatus } from '@/features/focus/runtime';
 import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate } from '@/features/habits/goal';
@@ -388,7 +390,7 @@ export default function Focus() {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
     setTarget, setDurationOverride, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
-    endRest,
+    endRest, plan, skipPlan, planSet,
   } = status;
 
   useAssistantSource(isFocused, { screen: 'focus', view: running ? status.activeMode : prefs.mode,
@@ -484,7 +486,8 @@ export default function Focus() {
     }
 
     const linkedTaskObj = params.taskId ? byId.get(params.taskId) : undefined;
-    const taskLaunch = resolveTaskFocusLaunch({ duration_minutes: validParamMins ?? linkedTaskObj?.duration_minutes ?? null });
+    const taskLaunch = resolveTaskFocusLaunch({ duration_minutes: validParamMins ?? linkedTaskObj?.duration_minutes ?? null },
+      validParamMins === null && !!params.taskId && !!taskPomos.get()[params.taskId]);
     startFor({
       taskId: params.taskId ?? null,
       title: linkedTaskObj?.title,
@@ -584,7 +587,7 @@ export default function Focus() {
     if (item.kind === 'task') {
       setTarget({ kind: 'task', id: item.task.id });
       if (!running) {
-        const launch = resolveTaskFocusLaunch(item.task);
+        const launch = resolveTaskFocusLaunch(item.task, !!taskPomos.get()[item.task.id]);
         if (launch.mode) setFocusPrefs({ mode: launch.mode });
         setDurationOverride(launch.minutes);
       }
@@ -643,8 +646,9 @@ export default function Focus() {
     relink(task);
   };
 
-  const rounds = prefs.roundsBeforeLongBreak;
-  const completedInCycle = onBreak && rest?.long
+  const rounds = plan ? plan.rounds : prefs.roundsBeforeLongBreak;
+  const shortBreakMinutes = plan ? plan.rest : prefs.shortBreakMinutes;
+  const completedInCycle = plan ? plan.done : onBreak && rest?.long
     ? rounds
     : pomodoroRoundsToday % rounds;
 
@@ -705,7 +709,7 @@ export default function Focus() {
     showToast(targets.length === 1 ? '집중 기록을 삭제했습니다.' : `집중 기록 ${targets.length}개를 삭제했습니다.`);
   };
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
-  const canConfigure = !running && !onBreak && prefs.mode !== 'stopwatch';
+  const canConfigure = !running && !onBreak && !plan && prefs.mode !== 'stopwatch';
 
   const goalMinutes = personalPrefs.focusDailyGoalMinutes;
   const todayMinutes = Math.round(todayStats.seconds / 60);
@@ -734,8 +738,9 @@ export default function Focus() {
       const step = running ? 0 : viewStep(event);
       if (step) {
         if (!event.repeat) {
-          const nextMode = FOCUS_MODES[(FOCUS_MODES.indexOf(prefs.mode) + step + FOCUS_MODES.length) % FOCUS_MODES.length];
+          const nextMode = FOCUS_MODES[(FOCUS_MODES.indexOf(plan ? 'pomodoro' : prefs.mode) + step + FOCUS_MODES.length) % FOCUS_MODES.length];
           if (nextMode !== 'pomodoro' && onBreak) endRest();
+          skipPlan();
           setFocusPrefs({ mode: nextMode });
           haptic.tap();
         }
@@ -746,7 +751,7 @@ export default function Focus() {
           if (!event.repeat) extendFiveMin();
           return true;
         }
-        if (!running && prefs.mode !== 'stopwatch') {
+        if (!running && !plan && prefs.mode !== 'stopwatch') {
           setDurationOverride(null);
           if (prefs.mode === 'pomodoro') {
             setFocusPrefs({
@@ -769,7 +774,7 @@ export default function Focus() {
             return true;
           }
         }
-        if (!running && prefs.mode !== 'stopwatch') {
+        if (!running && !plan && prefs.mode !== 'stopwatch') {
           setDurationOverride(null);
           if (prefs.mode === 'pomodoro') {
             setFocusPrefs({
@@ -922,9 +927,10 @@ export default function Focus() {
   const modePicker = !running ? (
     <View style={{ alignSelf: 'stretch' }}>
       <Segmented<FocusMode>
-        value={prefs.mode}
+        value={plan ? 'pomodoro' : prefs.mode}
         onChange={(mode) => {
           if (mode !== 'pomodoro' && onBreak) endRest();
+          skipPlan();
           setFocusPrefs({ mode });
         }}
         options={[
@@ -938,7 +944,7 @@ export default function Focus() {
   const roundDots = (
     <View
       accessible style={styles.roundRow}
-      accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${prefs.shortBreakMinutes}분`}>
+      accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${shortBreakMinutes}분`}>
       <View style={styles.dotsWrap}>
         {Array.from({ length: rounds }, (_, index) => (
           <View
@@ -949,7 +955,7 @@ export default function Focus() {
       <Txt variant="caption" tone="muted" tabular>
         {onBreak
           ? `${completedInCycle}/${rounds}`
-          : `${completedInCycle}/${rounds}세트 완료 · 집중 ${effectiveMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분`}
+          : `${completedInCycle}/${rounds}세트 완료 · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
       </Txt>
     </View>
   );
@@ -1068,6 +1074,8 @@ export default function Focus() {
                   {activeTarget ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
 
+                {planSet ? <Txt variant="caption" tone="muted" tabular>{pomoCopy.set(planSet.current, planSet.total)}</Txt> : null}
+
                 {!isRunningStopwatch ? (
                   <FocusAdjustChips onShorten={shortenFiveMin} onExtend={extendFiveMin} />
                 ) : null}
@@ -1112,7 +1120,13 @@ export default function Focus() {
               </View>
             ) : (
               <>
-                {prefs.mode === 'pomodoro' ? (
+                {plan ? (
+                  <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
+                    {roundDots}
+                    <Txt variant="caption" tone="muted">{pomoCopy.note}</Txt>
+                    <Chip icon="sliders" label={pomoCopy.skip} onPress={skipPlan} />
+                  </View>
+                ) : prefs.mode === 'pomodoro' ? (
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                       {pomoPresets.map((preset) => {

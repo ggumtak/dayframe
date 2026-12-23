@@ -1,11 +1,9 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
 import { taskPomosKey } from '@/features/sync/records';
-import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, logicalDayStart, logicalToday } from '@/lib/dates';
 import { createLocalStore } from '@/lib/localStore';
 
-import { finishedRounds, parseTaskPomos, type Round, type TaskPomo, type TaskPomos } from '../../../../../packages/shared/taskPomodoro.ts';
+import { parseTaskPomos, type TaskPomo, type TaskPomos } from '../../../../../packages/shared/taskPomodoro.ts';
 
 export type { TaskPomo };
 
@@ -40,12 +38,4 @@ export const forgetTaskPomos = (ids: Iterable<string>) => whenRead(plans => with
 export function useTaskPomo(id: string | undefined): TaskPomo | undefined {
   const read = useCallback(() => (id ? taskPomos.get()[id] : undefined), [id]);
   return useSyncExternalStore(taskPomos.subscribe, read, read);
-}
-
-/** Sets of this pass finished today (the owner's day, from `dayStartHour`). */
-export function roundsToday(plan: TaskPomo, id: string, sessions: readonly Round[]): number {
-  const zone = deviceTimeZone(), hour = getPersonalPrefs().dayStartHour;
-  const day = logicalToday(zone, hour);
-  return finishedRounds(plan, id, sessions, logicalDayStart(day, zone, hour).epochMilliseconds,
-    logicalDayStart(day.add({ days: 1 }), zone, hour).epochMilliseconds);
 }

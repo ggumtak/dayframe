@@ -36,7 +36,7 @@ import {
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { recoveryAction } from './mcpRecovery.ts';
-import { DamagedRecord, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, taskAppsKey, weeklyMemoKey } from './records.ts';
+import { DamagedRecord, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, taskAppsKey, taskPomosKey, weeklyMemoKey } from './records.ts';
 
 // Node loads one isolated module per simulated device or restart.
 const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => import('./storage.ts?' + query);
@@ -274,7 +274,7 @@ test('insights · a legacy switch from A to B cannot transfer a selection or dat
   } finally { hooks.deregister(); }
 });
 
-test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline and an account switch', async () => {
+for (const taskKey of [taskAppsKey, taskPomosKey]) test(taskKey + ' · 3.6.0 beside a new phone, its upgrade, two devices offline and an account switch', async () => {
   const hooks = memoryDevices();
   try {
     const rows = new Map();
@@ -282,7 +282,7 @@ test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline an
       for (let i = 0; i < 6; i++) {
         if (!await phone.exchangeRecords(owner, async (known, changes) => {
           if (owner !== 'owner') {
-            assert.ok(!changes.some(c => c.key === taskAppsKey && c.value));
+            assert.ok(!changes.some(c => c.key === taskKey && c.value));
             return [];
           }
           for (const c of changes) {
@@ -294,8 +294,8 @@ test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline an
       }
       assert.fail('exchange did not settle');
     };
-    const read = async (phone: Awaited<ReturnType<typeof loadStorage>>) => JSON.parse(await phone.recordStorage.getItem(taskAppsKey) ?? 'null');
-    const write = (phone: Awaited<ReturnType<typeof loadStorage>>, value: object) => phone.recordStorage.setItem(taskAppsKey, JSON.stringify(value));
+    const read = async (phone: Awaited<ReturnType<typeof loadStorage>>) => JSON.parse(await phone.recordStorage.getItem(taskKey) ?? 'null');
+    const write = (phone: Awaited<ReturnType<typeof loadStorage>>, value: object) => phone.recordStorage.setItem(taskKey, JSON.stringify(value));
     const book = { app: 'book', appLabel: '책' }, video = { app: 'video' }, words = { app: 'words' };
     const phone = await loadStorage('device=apps-phone');
     await phone.bindRecords('owner', 'owner');
@@ -308,12 +308,12 @@ test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline an
     await sync(old);
     await old.recordStorage.setItem('dayframe-insights-v1', '[]');
     await sync(old);
-    assert.deepEqual(rows.get(taskAppsKey), { record_key: taskAppsKey, revision: 1, payload: { a: book, b: video } });
+    assert.deepEqual(rows.get(taskKey), { record_key: taskKey, revision: 1, payload: { a: book, b: video } });
     const tablet = await loadStorage('device=apps-tablet&upgraded');
     await tablet.bindRecords('owner', 'owner');
     await sync(tablet);
     assert.deepEqual(await read(tablet), { a: book, b: video });
-    assert.equal(rows.get(taskAppsKey).revision, 1);
+    assert.equal(rows.get(taskKey).revision, 1);
 
     // Offline on both: one deletes a and changes b, the other links c.
     await write(phone, { b: words });

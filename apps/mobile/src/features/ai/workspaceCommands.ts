@@ -1,6 +1,8 @@
 import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
+import type { TaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
+import { pomoCopy } from '../tasks/taskPomoCopy.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
@@ -54,7 +56,7 @@ export interface Workspace {
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
-  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null })[];
+  tasks: (Named & { checkOnly?: boolean; duration_minutes?: number | null; pomodoro?: TaskPomo })[];
   taskRun?: RunPreview;
   habits: (Named & { archived?: boolean })[];
   dayData?: DayData;
@@ -243,9 +245,9 @@ export function parseWorkspaceOperation(
     const habit = w.habits.find(item => item.id === id);
     if (task?.checkOnly || (id && (!!task === !!habit))) return null;
     if (task && !fields.size) {
-      const launch = resolveTaskFocusLaunch(task);
+      const launch = resolveTaskFocusLaunch(task, !!task.pomodoro);
       return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
-        detail: launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
+        detail: task.pomodoro ? pomoCopy.plan(task.pomodoro) : launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
     }
     const mode = get('focus_mode') ?? 'timer';
     if (mode !== 'stopwatch' && mode !== 'pomodoro' && mode !== 'timer') return null;

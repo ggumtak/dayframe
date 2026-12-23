@@ -2,7 +2,8 @@ import { useMinute } from '@/lib/clock';
 import { liveKinds, refreshKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dueMinutes, formatTime, sameInstant, logicalToday, deviceTimeZone } from '@/lib/dates';
-import { roundsToday, taskPomos } from '@/features/tasks/taskPomo';
+import { roundsToday } from '@/features/tasks/pomoRounds';
+import { taskPomos } from '@/features/tasks/taskPomo';
 import { splitToday } from '@/features/tasks/todayList';
 import { byPosition, isTaskHidden } from '@/data/tasks';
 import { appointments, nextAppointment } from './appointments';
@@ -67,8 +68,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const pomos = taskPomos.useValue();
   const step = stored?.steps[stored.index]?.id;
   const plan = step ? pomos[step] : undefined;
-  const saved = useMemo(() => (stored && plan ? follow(stored, focus.running ?? undefined, focus.rest) : stored),
-    [stored, plan, focus.running, focus.rest]);
+  const saved = stored && plan ? follow(stored, focus.running ?? undefined, focus.rest) : stored;
   const setsLeft = !!plan && !!step && !!sessions && roundsToday(plan, step, sessions) > 0;
   const ownedBreak = !!saved?.session && saved.session === focus.rest?.nextSessionId
     && focus.rest.taskId === saved.steps[saved.index].id;

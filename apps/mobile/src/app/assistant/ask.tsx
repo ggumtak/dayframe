@@ -1,4 +1,5 @@
 import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/assistant';
+import { taskPomos } from '@/features/tasks/taskPomo';
 import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
@@ -4069,7 +4070,7 @@ export default function AskAssistant() {
       dayUndo: account ? buildDayUndo(account.id, liveHabits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }))) : undefined,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
       taskRun: runRef.current.preview,
-      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id) })),
+      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes, checkOnly: checks.has(id), pomodoro: taskPomos.get()[id] })),
       habits: directoryHabits.all, lists: contextLists, filters,
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,

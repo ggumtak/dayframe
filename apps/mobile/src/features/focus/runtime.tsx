@@ -13,7 +13,8 @@ import { TaskRunProvider } from '@/features/taskRun/controller';
 import { runCopy } from '@/features/taskRun/copy';
 import { park, reserve } from '@/features/taskRun/model';
 import { claimRunTap, habitModalOpen, ownsSession, taskRun } from '@/features/taskRun/store';
-import { roundsToday, type TaskPomo, taskPomos } from '@/features/tasks/taskPomo';
+import { roundsToday } from '@/features/tasks/pomoRounds';
+import { type TaskPomo, taskPomos } from '@/features/tasks/taskPomo';
 import { hasUnpublishedStart, useFocusActions, useFocusSessions } from '@/data/focus';
 import { loadHabitHistory, periodProgress, requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { isTaskHidden, useTaskIndex, useTasks } from '@/data/tasks';
@@ -930,7 +931,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (override?.sessionId && cached.some(s => s.id === override?.sessionId)) return false;
     if (useTarget?.kind === 'task') {
       if (!pomosReady) {
-        showToast(runCopy.loading);
+        showToast(runCopy.loading, { why: 'blocked' });
         return false;
       }
       // One place fills in a task's plan, so every start (row, 집중 탭, keyboard, run, 에일리) gets the same sets.

@@ -50,6 +50,7 @@ const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
 const items = todo('batch 3: lists, sections, tags, filters, templates, task fields');
 const routines = todo('batch 4a: habit fields, reminders, rotations, break ideas, run lengths');
+const pomo = todo('batch 4c: a task’s own 뽀모도로 (focus, break, sets), kept in dayframe-task-pomodoro-v1 by task id; refused for a check-only task');
 const links = todo('batch 4b: app links');
 const writing = todo('batch 5: writing, growth and skin checks');
 const later = todo('batch 6: remaining records');
@@ -78,6 +79,8 @@ export const OPERATIONS: readonly Operation[] = [
   write('task.position', items, items),
   write('task.duplicate', items, items),
   write('task.app', links, links),
+  write('task.pomodoro', pomo, pomo),
+  remove('task.pomodoro_clear', pomo, pomo, { confirm: 'undo' }),
   remove('task.delete', ai('delete_task'), by('delete_task', 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Lists, sections, tags, filters, templates

@@ -101,37 +101,47 @@ test('links are read entry by entry, and a habit offers its own app or its only 
 test('task links survive an edit made before the stored record is read, follow copies, and go with a delete or the account', async (t) => {
   const hooks = registerHooks({ resolve(specifier, context, next) {
     if (specifier === '@/features/sync/storage') {
-      const mock = `export const disk = new Map([['dayframe-task-apps-v1', '{"old":{"app":"x","appLabel":"X"}}']]);
+      const mock = `export const disk = new Map([['dayframe-task-apps-v1', '{"old":{"app":"x","appLabel":"X"}}'],
+          ['dayframe-task-pomodoro-v1', '{"old":{"focus":50,"rest":10,"rounds":2},"broken":{"focus":0,"rest":5,"rounds":2}}']]);
         export const recordStorage = { getItem: async k => disk.get(k) ?? null, setItem: async (k, v) => { disk.set(k, v); }, removeItem: async k => { disk.delete(k); } };
         export const onRecordChange = () => {};`;
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
     }
     if (specifier === '@/lib/localStore') return next(new URL('../../lib/localStore.ts', import.meta.url).href, context);
     if (specifier === '@/features/sync/records') return next(new URL('../sync/records.ts', import.meta.url).href, context);
+    if (specifier === '@/features/tasks/taskPomo') return next(new URL('../tasks/taskPomo.ts', import.meta.url).href, context);
     if (specifier === './model') return next('./model.ts', context);
     return next(specifier, context);
   } });
   t.after(() => hooks.deregister());
   const { copyTaskApps, forgetTaskApps, setTaskApp, taskApps } = await import('./taskApps.ts');
   const { resetAccountLocalStores } = await import('@/lib/localStore');
+  const { setTaskPomo, taskPomos } = await import('@/features/tasks/taskPomo');
   const { disk } = await import('@/features/sync/storage') as unknown as { disk: Map<string, string> };
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
   const saved = () => JSON.parse(disk.get('dayframe-task-apps-v1') ?? 'null');
 
   setTaskApp('new', { app: 'y', appLabel: 'Y' });
+  setTaskPomo('new', { focus: 25, rest: 5, rounds: 3 });
   copyTaskApps([['old', 'copy'], ['none', 'nothing']]);
   await settle();
+  const long = { focus: 50, rest: 10, rounds: 2 }, short = { focus: 25, rest: 5, rounds: 3 };
+  assert.deepEqual(taskPomos.get(), { old: long, new: short, copy: long });
   const x = { app: 'x', appLabel: 'X' }, y = { app: 'y', appLabel: 'Y' };
   assert.deepEqual(saved(), { old: x, new: y, copy: x });
 
   forgetTaskApps(['old', 'none']);
   await settle();
   assert.deepEqual(saved(), { new: y, copy: x });
+  assert.deepEqual(JSON.parse(disk.get('dayframe-task-pomodoro-v1')!), { new: short, copy: long });
+  setTaskPomo('new', undefined);
+  await settle();
+  assert.deepEqual(taskPomos.get(), { copy: long });
   setTaskApp('new', undefined);
   assert.deepEqual(taskApps.get(), { copy: x });
 
   await resetAccountLocalStores();
-  assert.deepEqual([taskApps.get(), saved()], [{}, null]);
+  assert.deepEqual([taskApps.get(), saved(), taskPomos.get()], [{}, null, {}]);
 });
 
 test('에일리 links an installed app to a task, clears it, and never auto-adds with an unknown one', () => {
