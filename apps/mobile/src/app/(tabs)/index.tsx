@@ -5,14 +5,14 @@ import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, type ScrollViewInstance, Share, StyleSheet, View,
+  KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInLeft, SlideInRight } from 'react-native-reanimated';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
-import { Button, EmptyState, Icon, Loading, Row, Screen, SectionCard, Sheet } from '@/components/ui';
+import { Button, EmptyState, Loading, Screen, SectionCard, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
@@ -74,9 +74,9 @@ import { DateStrip, DaySwipe } from '@/features/today/DateStrip';
 import { habitRemaining } from '@/features/habits/remaining';
 import { DayPanel } from '@/features/today/DayPanel';
 import { DayOverview } from '@/features/today/DayOverview';
-import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { taskRun } from '@/features/taskRun/store';
+import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
@@ -421,6 +421,10 @@ export default function Today() {
     due, overdue.length, eveningSet, resolveLinkedBucket,
     listHabits.length ? pendingHabits.map(habit => habitGroupMap.get(habit.id) ?? 'anytime') : [],
   ), [overdue.length, due, eveningSet, resolveLinkedBucket, listHabits.length, pendingHabits, habitGroupMap]);
+
+  // What 전체 counts beyond the three slots: past tasks, and tasks and habits without a time.
+  const untimed = timeCounts.all - timeCounts.morning - timeCounts.afternoon - timeCounts.evening - overdue.length;
+  const outsideSlots = [overdue.length ? '지난 일 ' + overdue.length : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
 
   const slotDue = useMemo(
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
@@ -986,6 +990,13 @@ export default function Today() {
               </SectionCard>
             ) : null}
             {habitsPosition === 'bottom' && !selecting ? <TodayHabits dated={!isToday} habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
+            {slotTitle && outsideSlots && !selecting ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={outsideSlots + ', 전체 보기'} onPress={() => { haptic.tap(); selectTimeTab('all'); }}
+                style={({ pressed }) => [styles.unslotted, { opacity: pressed ? 0.6 : 1 }]}>
+                <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>{outsideSlots}</Txt>
+                <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
+              </Pressable>
+            ) : null}
             <PlanningEveningEntry today={isToday && !selecting} />
           </>}
           {!selecting && dayOffset <= 0 ? (
@@ -1144,5 +1155,6 @@ const styles = StyleSheet.create({
   phoneCards: { gap: 6 },
   phoneListCard: { marginHorizontal: space.sm, paddingBottom: 6 },
   aside: { opacity: 0.4 },
+  unslotted: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, paddingHorizontal: space.lg },
   overdueAbove: { marginBottom: CARD_GAP },
 });
