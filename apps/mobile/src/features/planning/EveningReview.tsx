@@ -17,18 +17,21 @@ import * as copy from './copy';
 import { DraftChanged, makePlanningDraft, planningDraft, putPlanningDraft, restoredDraft, tomorrowOf } from './draft';
 import { MAX_DRAFT_PRIORITIES, type PlanningDraft } from './extras';
 import { buildPlanningReview } from './review';
+import { ScheduleFeedbackCard } from './ScheduleFeedbackCard';
 import { useFinishPlanningRole } from './useFinishPlanningRole';
 import { useDraftConflicts, usePlanningDraft } from './usePlanningDraft';
 import { usePlanningRoles } from './usePlanningRoles';
 
 const LEFTOVERS_SHOWN = 4;
 
+type EveningProps = { owner: string; source: string; onEditingDay: (day?: string) => void };
+
 /**
  * Evening planning for tomorrow (`/morning-plan?mode=evening`). Day type and priorities are proposals saved as a
  * draft, applied only by the morning confirmation. Moving a leftover to tomorrow is a real move, with undo.
  * Saving logs the evening habit for `source` once; re-editing never logs again.
  */
-export function EveningReview({ owner, source }: { owner: string; source: string }) {
+export function EveningReview({ owner, source, onEditingDay }: EveningProps) {
   const target = tomorrowOf(source);
   const { draft, blocked, error, retry } = usePlanningDraft(target);
   if (error) return <>
@@ -38,10 +41,10 @@ export function EveningReview({ owner, source }: { owner: string; source: string
   if (blocked) return <Txt tone="muted">{copy.eveningBlocked}</Txt>;
   if (draft === undefined) return <Txt>{copy.planningLoad}</Txt>;
   // Unsaved choices belong to one account and one evening: a switch or a day rollover starts over.
-  return <EveningEditor key={owner + '\n' + source} owner={owner} source={source} target={target} live={draft} />;
+  return <EveningEditor key={owner + '\n' + source} owner={owner} source={source} target={target} live={draft} onEditingDay={onEditingDay} />;
 }
 
-function EveningEditor({ owner, source, target, live }: { owner: string; source: string; target: string; live: PlanningDraft | null }) {
+function EveningEditor({ owner, source, target, live, onEditingDay }: EveningProps & { target: string; live: PlanningDraft | null }) {
   const { colors } = useTheme();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const { tasks, byId, isLoading, isError } = useTaskIndex();
@@ -190,6 +193,7 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
   const tomorrowDate = Temporal.PlainDate.from(target);
   return <>
     <Txt tone="muted" variant="small">{copy.eveningGuide}</Txt>
+    <ScheduleFeedbackCard date={source} today={source} onEditingDay={onEditingDay} />
     {changedElsewhere ? <Card style={styles.card}>
       <Txt variant="smallStrong">{copy.eveningChanged}</Txt>
       <Chip label={copy.eveningReload} icon="refresh-cw" onPress={reload} style={styles.more} />

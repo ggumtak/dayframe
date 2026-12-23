@@ -1,0 +1,13 @@
+export const title = '스케줄 피드백';
+export const hint = '오늘 일정은 어땠나요? 한 줄로 남겨 보세요';
+export const pastHint = '그날 일정은 어땠나요? 한 줄로 남겨 보세요';
+export const shortHint = (past?: boolean) => past ? '그날 일정은 어땠나요?' : '오늘 일정은 어땠나요?';
+export const tooLong = '2,000자 이내로 줄이면 저장돼요.';
+export const done = '완료';
+export const show = (n: number) => '다른 기록 ' + n + '개 보기';
+export const hide = '접기';
+export const restore = '이 내용으로 바꾸기';
+export const discard = '지우기';
+export const aiLabel = '스케줄 피드백';
+export const aiTitle = (date: string, text: string) => date + (text ? ' 기록' : ' 기록 지우기');
+export const aiDetail = (text: string) => text || '이 날짜의 스케줄 피드백을 지워요.';
