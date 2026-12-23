@@ -132,9 +132,9 @@ test("a Pomodoro and a plain length replace each other, and subjects keep their 
   assert.deepEqual(stored.subjects[1], { name: "단어", minutes: 15, app: "com.books", appLabel: "책방" });
   Object.assign(stored.subjects[1], { later: true });
   stored.later = 1;
-  await b.ok("edit_item", edit({ subjects: [{ name: "단어" }, { name: "듣기" }], rounds: 0 }));
+  await b.ok("edit_item", edit({ subjects: [{ name: "단어" }, { name: "듣기" }], remove_subjects: ["독서"], rounds: 0 }));
   assert.deepEqual(b.records.get(meta)!.payload[walk], { pomodoro: { focus: 50, rest: 5, later: 1, subjects: [{ name: "단어", minutes: 15, app: "com.books", appLabel: "책방", later: true }, { name: "듣기" }] } });
-  await b.ok("edit_item", edit({ subjects: [] }));
+  await b.ok("edit_item", edit({ subjects: [], remove_subjects: ["단어", "듣기"] }));
   assert.deepEqual(b.records.get(meta)!.payload[walk], { pomodoro: { focus: 50, rest: 5, later: 1 } });
   shown = (await b.ok("edit_item", edit({ run_minutes: 20 }))).habit;
   assert.deepEqual(shown, { id: walk, name: "산책", run_minutes: 20 });
@@ -148,7 +148,7 @@ test("rotations are added, changed and kept whole around damaged entries", async
   const shown = (await b.ok("list_habits", { view: "run_setup" })).rotations;
   assert.deepEqual(shown, [{ id: "r", name: "언어", focus_minutes: 25, rest_minutes: 5, rounds: 3, subjects: [{ name: "독서" }, { name: "단어", habit_id: old }] }]);
   const change = { area: "rotations", id: "r", expected: "언어" };
-  await b.ok("edit_item", { ...change, rest_minutes: 10, subjects: [{ name: "산책", minutes: 15 }, { name: "독서" }] });
+  await b.ok("edit_item", { ...change, rest_minutes: 10, subjects: [{ name: "산책", minutes: 15 }, { name: "독서" }], remove_subjects: ["단어"] });
   assert.deepEqual(b.records.get(rotations)!.payload, [...damaged, { ...group, rest: 10, items: [{ name: "산책", habitId: walk, minutes: 15 }, group.items[0]] }]);
   await b.ok("edit_item", { ...change, name: "말", rounds: 0 });
   assert.equal(b.records.get(rotations)!.payload[3].repeatMode, "loop");
@@ -258,4 +258,127 @@ test("list_habits shows what is set, and still lists when the details cannot be 
   assert.deepEqual([emoji, start_after, run_minutes, reminder, priority], ["🚶", "wake", undefined, undefined, undefined]);
   await b.refused("list_habits", { view: "run_setup", habit_id: walk });
   await b.refused("list_habits", { view: "apps" });
+});
+
+const failing = (b: Backend, broken: (call: { method: string; path: string; query: URLSearchParams }) => boolean) => { b.hooks.lose = broken; };
+
+test("an empty subject list or one length never replaces a plain run length", async () => {
+  const b = await backend();
+  put(b, meta, { [walk]: { minutes: 30 } });
+  await b.ok("edit_item", edit({ priority: 1, subjects: [] }));
+  assert.deepEqual(b.records.get(meta)!.payload[walk], { minutes: 30, priority: 1 });
+  for (const alone of [{ rest_minutes: 10 }, { rounds: 2 }, { subjects: [], rest_minutes: 10 }]) {
+    assert.match(await b.refused("edit_item", edit({ priority: 2, ...alone })), /Nothing was changed.*no Pomodoro/);
+  }
+  assert.deepEqual(b.records.get(meta)!.payload[walk], { minutes: 30, priority: 1 });
+  assert.equal("pomodoro" in (await b.ok("add_habit", { name: "명상", subjects: [] })).added, false);
+  await b.refused("add_habit", { name: "일기", rest_minutes: 3 });
+  assert.equal(b.tables.habits.length, 5);
+  await b.ok("edit_item", edit({ focus_minutes: 40 }));
+  assert.deepEqual(b.records.get(meta)!.payload[walk], { priority: 1, pomodoro: { focus: 40, rest: 5 } });
+  // What cannot be read is neither replaced nor half kept.
+  for (const pomodoro of [3, { focus: "x", rest: 5, subjects: [{ name: "단어" }, { name: "듣기" }] }]) {
+    put(b, meta, { [walk]: { pomodoro } });
+    assert.match(await b.refused("edit_item", edit({ priority: 2, focus_minutes: 30 })), /stored Pomodoro of this habit cannot be read/);
+  }
+  put(b, meta, { [walk]: { pomodoro: { focus: 25, rest: 5, subjects: "x" } } });
+  assert.match(await b.refused("edit_item", edit({ priority: 2, subjects: [{ name: "단어" }, { name: "듣기" }] })), /stored subjects cannot be read/);
+});
+
+test("a subject another device added is never dropped by an older list", async () => {
+  const b = await backend();
+  const [word, listen, grammar] = [{ name: "단어", minutes: 10 }, { name: "듣기" }, { name: "문법", minutes: 30, app: "com.dict" }];
+  const pomodoro = { focus: 25, rest: 5, subjects: [word, listen, grammar] };
+  put(b, meta, { [walk]: { pomodoro } });
+  const older = { subjects: [{ name: "단어", minutes: 20 }, { name: "듣기" }] };
+  assert.match(await b.refused("edit_item", edit(older)), /would remove 문법/);
+  assert.match(await b.refused("edit_item", edit({ subjects: [] })), /would remove 단어, 듣기, 문법/);
+  assert.match(await b.refused("edit_item", edit({ remove_subjects: ["문법"] })), /goes with subjects/);
+  assert.deepEqual(b.records.get(meta)!.payload[walk], { pomodoro });
+  // Added between this server's read and its write.
+  put(b, meta, { [walk]: { pomodoro: { ...pomodoro, subjects: [word, listen] } } });
+  race(b, meta, { [walk]: { pomodoro } });
+  assert.match(await b.refused("edit_item", edit({ ...older, reminder: "08:00" })), /would remove 문법/);
+  assert.deepEqual([b.records.get(meta)!.payload[walk], b.records.has(reminders)], [{ pomodoro }, false]);
+  await b.ok("edit_item", edit({ ...older, remove_subjects: ["문법"] }));
+  assert.deepEqual(b.records.get(meta)!.payload[walk].pomodoro.subjects, [{ name: "단어", minutes: 20 }, listen]);
+
+  const group = { id: "r", name: "언어", focus: 25, rest: 5, repeatMode: "loop", items: [word, listen] };
+  put(b, rotations, [group]);
+  race(b, rotations, [{ ...group, items: pomodoro.subjects }]);
+  assert.match(await b.refused("edit_item", { area: "rotations", id: "r", expected: "언어", ...older }), /would remove 문법/);
+  assert.deepEqual(b.records.get(rotations)!.payload[0].items, pomodoro.subjects);
+});
+
+test("a rotation read from run_setup can be sent back, archived habit included", async () => {
+  const b = await backend();
+  put(b, rotations, [{ id: "r", name: "언어", focus: 25, rest: 5, repeatMode: "loop", items: [{ name: "옛것", habitId: old }, { name: "단어" }] }]);
+  const [{ subjects }] = (await b.ok("list_habits", { view: "run_setup" })).rotations;
+  const change = { area: "rotations", id: "r", expected: "언어" };
+  await b.ok("edit_item", { ...change, subjects, rest_minutes: 6 });
+  assert.equal(b.records.get(rotations)!.payload[0].items[0].habitId, old);
+  assert.match(await b.refused("edit_item", { ...change, subjects: [subjects[0], { name: "단어", habit_id: old }] }), /habit_id of 단어/);
+});
+
+test("only the Today order failing is said as that, with the rest saved", async () => {
+  const b = await backend();
+  put(b, meta, { [walk]: { after: read, timeOfDay: "evening" }, [read]: { timeOfDay: "evening" } });
+  put(b, order, ["habit:" + read, "habit:" + walk]);
+  failing(b, call => call.query.get("record_key") === "eq." + order);
+  const { habit: shown, warning } = await b.ok("edit_item", edit({ time_of_day: "morning", reminder: "07:00" }));
+  assert.deepEqual([shown.time_of_day, shown.start_after, shown.reminder], ["morning", undefined, "07:00"]);
+  assert.match(warning, /^Saved, except its place in the hand-sorted Today\./);
+  assert.doesNotMatch(warning, /details|Send the reminder/);
+});
+
+test("details that cannot be read never look like nothing is set", async () => {
+  const b = await backend();
+  put(b, meta, { [walk]: { emoji: "🚶", minutes: 30 }, [read]: "damaged" });
+  put(b, rotations, { damaged: true });
+  put(b, ideas, "x");
+  const setup = await b.ok("list_habits", { view: "run_setup" });
+  for (const part of [setup.rotations, setup.break_ideas]) assert.match(part, /Cannot be read/);
+  const row = async () => {
+    const { habits: listed, warning } = await b.ok("list_habits");
+    return [listed.find((item: { id: string }) => item.id === read).details_unread, listed.find((item: { id: string }) => item.id === walk).details_unread, typeof warning];
+  };
+  assert.deepEqual(await row(), [true, undefined, "undefined"]);
+  failing(b, call => call.path.endsWith("dayframe_account_records"));
+  assert.deepEqual(await row(), [true, true, "string"]);
+  let saved = false;
+  failing(b, call => (saved ||= call.path.endsWith("exchange_records")) && call.path.endsWith("dayframe_account_records"));
+  assert.match((await b.ok("edit_item", edit({ priority: 2 }))).warning, /^Saved\. Some habit details could not be read/);
+});
+
+test("add_habit answers with the new habit, and says when it cannot tell whether it was saved", async () => {
+  const b = await backend();
+  const { added } = await b.ok("add_habit", { name: "명상" });
+  assert.deepEqual([added.id, added.name], [b.tables.habits.at(-1)!.id, "명상"]);
+  failing(b, call => call.path.endsWith("/habits") && b.tables.habits.length > 5);
+  assert.match(await b.refused("add_habit", { name: "일기", priority: 1 }), /may already exist.*list_habits before adding/);
+  assert.equal(b.tables.habits.length, 6);
+  // The check answers that it is not there, so it was not saved and may be added again.
+  b.hooks.lose = undefined;
+  b.hooks.before = call => { if (call.method === "POST" && call.path.endsWith("/habits")) throw new TypeError("offline"); };
+  assert.doesNotMatch(await b.refused("add_habit", { name: "독후감" }), /may already exist/);
+  assert.equal(b.tables.habits.length, 6);
+});
+
+test("the token of a rotation covers app links it may not show", async () => {
+  const b = await backend();
+  const group = { id: "r", name: "언어", focus: 25, rest: 5, repeatMode: "loop", items: [{ name: "단어", app: "com.dict" }, { name: "듣기" }] };
+  put(b, rotations, [group]);
+  const preview = await b.ok("delete_task", { area: "rotations", id: "r" });
+  assert.match(preview.warning, /apps linked/);
+  assert.doesNotMatch(JSON.stringify(preview), /com\.dict/);
+  put(b, rotations, [{ ...group, items: [{ name: "단어", app: "com.other" }, { name: "듣기" }] }], 2);
+  assert.match((await b.ok("delete_task", { area: "rotations", id: "r", expected: "언어", confirm_token: preview.confirm_token, confirm_delete: true })).refused, /Changed since/);
+});
+
+test("a habit deleted during the edit is reported as gone", async () => {
+  const b = await backend();
+  b.hooks.before = call => {
+    if (call.path.endsWith("exchange_records")) b.tables.habits = b.tables.habits.filter(row => row.id !== walk);
+  };
+  assert.match(await b.refused("edit_item", edit({ priority: 1 })), /deleted on another device/);
 });

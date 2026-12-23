@@ -166,7 +166,8 @@ Assistant and MCP step operations never change parent logs. Undoing a check leav
 ## Habit details, rotations, break ideas and run lengths
 
 `add_habit` and `edit_item` area `habits` take the same optional details. Rename, archive and position stay separate edits, and the goal changes only in the app.
-Everything is checked before the first write. When only a later part fails, the reply says which part to send again.
+Everything is checked before the first write. When only a later part fails, the reply says which part is missing.
+A new `subjects` list that leaves out a stored subject is refused unless `remove_subjects` names it, so a list from an older read cannot drop one another device added.
 `list_habits` view `run_setup` lists rotations, break ideas, own run lengths and, with personal permission, the apps already linked in the owner's records.
 An app can be chosen only from that list, because the server does not know what is installed. Without the permission links are kept but not shown.
 Fields and entries the server does not know stay in the records. A list it cannot read is never overwritten.

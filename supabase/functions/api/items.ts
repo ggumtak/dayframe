@@ -1,3 +1,4 @@
+import { equalData } from "../../../packages/shared/dayChanges.ts";
 import { LIST_COLORS, LIST_ICONS, listColorEntry, type ListColorId } from "../../../packages/shared/listLook.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import { addSavedFilter, DEFAULT_SAVED_FILTERS, isQuickFilterKey, parseSavedFilters, QUICK_FILTER_KEYS, type SavedFilter } from "../../../packages/shared/savedFilters.ts";
@@ -221,8 +222,9 @@ export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
   const runs = area === "rotations" || area === "break_ideas" ? deletableRuns[area] : undefined;
   const missing = () => new RecordError("Nothing with that ID. Read " + (runs ? "list_habits view run_setup" : "list_projects") + " again.");
 
-  const settle = async (name: string, item: Args, warning: string, remove: () => Promise<unknown>) => {
-    const token = await confirmToken([area, id, item]);
+  /** `state`: everything the token vouches for, when that is more than may be shown. */
+  const settle = async (name: string, item: Args, warning: string, remove: () => Promise<unknown>, state: unknown = item) => {
+    const token = await confirmToken([area, id, state]);
     const preview = { preview: true, deleted: false, permanent: true, area, item, confirm_token: token, warning, hint: confirmHint };
     if (step === "preview") return preview;
     requireExpected(args, name);
@@ -269,14 +271,15 @@ export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
     const item: { id: string; name: string } | undefined = runs ? runs.list(stored, api.personal).find(row => row.id === id)
       : area === "filters" ? filtersOf(stored).map(showFilter).find(row => row.id === id)
       : parseTemplates(stored).map(showTemplate).find(row => row.id === id);
-    return { stored, item };
+    // App links stay unnamed without 개인 기록, so the row itself is what must not change.
+    return { stored, item, state: runs ? stored.find(withId(id)) : item };
   };
-  const { item } = find((await api.records(db => read(db, key)))?.payload ?? null);
+  const { item, state } = find((await api.records(db => read(db, key)))?.payload ?? null);
   if (!item) throw missing();
   return settle(item.name, item, runs?.warning ?? (area === "filters" ? "The filter is erased. The tasks it shows stay." : "The template is erased. Tasks made from it stay."),
     () => api.records(db => editRecord(db, read, key, payload => {
       const now = find(payload);
-      if (now.item && JSON.stringify(now.item) !== JSON.stringify(item)) throw new ConfirmFailure("It changed. Nothing was deleted. Preview again.");
+      if (now.item && !equalData(now.state, state)) throw new ConfirmFailure("It changed. Nothing was deleted. Preview again.");
       return now.item ? now.stored.filter(row => !withId(id)(row)) : payload;
-    })));
+    })), state);
 }

@@ -2035,6 +2035,24 @@ test('parseCommandReply supports habit_reminder, habit_pomodoro_subjects, update
   assert.equal(updAct.habitTarget, 4);
   assert.equal(updAct.habitReminderTime, 'off');
   assert.equal(updAct.habitPomodoroSubjects, 'clear');
+
+  // A part that cannot be read leaves the whole change out, and the reply names it. Nothing is applied in part.
+  const change = (kind: string, target_id: string, params: [string, string][]) =>
+    parseCommandReply({ reply: '바꿀게요.', intent: 'apply', actions: [{ kind, target_id, params: kv(params) }] }, { ...ctx, rotationIds: ['r1'] })!;
+  const bad = '독서|25|없는 앱, 영어|25';
+  for (const reply of [
+    change('update_habit', h1, [['habit_pomodoro', '50/10/4'], ['habit_pomodoro_subjects', bad]]), change('update_habit', h1, [['priority', '1'], ['habit_pomodoro_subjects', bad]]),
+    change('add_habit', '', [['title', '새 습관'], ['habit_pomodoro_subjects', bad]]), change('update_rotation', 'r1', [['rotation_rest', '9'], ['rotation_subjects', bad]]),
+    change('add_rotation', '', [['rotation_name', '언어'], ['rotation_subjects', bad]]),
+  ]) {
+    assert.deepEqual(reply.actions, []);
+    assert.ok(reply.reply.includes(bad), reply.reply);
+  }
+  assert.match(change('update_habit', h1, [['habit_pomodoro', '50/10/99'], ['habit_pomodoro_subjects', '독서, 영어']]).reply, /50\/10\/99/);
+  // Subjects alone never bring lengths of their own, so the stored ones stay.
+  const only = change('update_habit', h1, [['habit_pomodoro_subjects', '독서|clear, 영어']]).actions[0];
+  assert.equal(only.habitPomodoro, null);
+  assert.deepEqual(only.habitPomodoroSubjects, [{ name: '독서', minutes: 0 }, { name: '영어' }]);
 });
 
 test('commandUser renders rich habit metadata (app package, reminder, interleaved pomodoro), settings, rotations, and capped insights', () => {

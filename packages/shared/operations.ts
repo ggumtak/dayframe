@@ -101,7 +101,7 @@ export const OPERATIONS: readonly Operation[] = [
   write('habit.add', ai('add_habit'), by('add_habit', 'name', 'cadence', 'target_count')),
   write('habit.rename', ai('update_habit'), at('edit_item', 'habits', undefined, 'name')),
   write('habit.fields', ai('update_habit'), at('edit_item', 'habits', undefined, 'emoji', 'quote', 'priority', 'time_of_day', 'start_after', 'day_kinds', 'weekdays')),
-  write('habit.run_length', ai('update_habit'), at('edit_item', 'habits', undefined, 'run_minutes', 'focus_minutes', 'rest_minutes', 'rounds', 'subjects')),
+  write('habit.run_length', ai('update_habit'), at('edit_item', 'habits', undefined, 'run_minutes', 'focus_minutes', 'rest_minutes', 'rounds', 'subjects', 'remove_subjects')),
   write('habit.goal', ai('update_habit'), todo('needs a server change: the app moves the logs to a new habit')),
   write('habit.app', ai('update_habit'), at('edit_item', 'habits', undefined, 'app'), personal),
   write('habit.reminder', ai('set_habit_reminder'), at('edit_item', 'habits', undefined, 'reminder')),
@@ -117,7 +117,7 @@ export const OPERATIONS: readonly Operation[] = [
   write('step.check', ai('set_habit_step'), at('edit_item', 'habit_steps', 'set')),
   remove('step.delete', ai('delete_habit_step'), at('remove_habit', undefined, 'delete_step', 'expected', 'confirm_token')),
   read('run.read', INCLUDED, at('list_habits', undefined, 'run_setup')),
-  write('rotation.edit', ai('add_rotation', 'update_rotation'), at('edit_item', 'rotations', undefined, 'name', 'subjects', 'focus_minutes', 'rest_minutes', 'rounds')),
+  write('rotation.edit', ai('add_rotation', 'update_rotation'), at('edit_item', 'rotations', undefined, 'name', 'subjects', 'remove_subjects', 'focus_minutes', 'rest_minutes', 'rounds')),
   remove('rotation.delete', ai('delete_rotation'), at('delete_task', 'rotations', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
   write('run.lengths', ai('add_run_length', 'remove_run_length'), at('edit_item', 'run_lengths', undefined, 'add_minutes', 'remove_minutes')),
 

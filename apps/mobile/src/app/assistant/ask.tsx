@@ -204,7 +204,7 @@ import {
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
 import { routineDurations } from '@/features/routineRun/store';
-import { keepSubjectLinks, withAskedApp } from '@/features/routineRun/subjectApps';
+import { keepSubjectLinks, nextPomodoro, withAskedApp } from '@/features/routineRun/subjectApps';
 import { getPreference, writePreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
@@ -1041,8 +1041,13 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       if (label) parts.push(label);
     }
     if (action.habitPomodoro === 'clear') parts.push('뽀모도로 해제');
-    else if (action.habitPomodoro) parts.push(formatPomodoroDisplay(action.habitPomodoro));
-    else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
+    else {
+      const stored = existing ? habitMeta[existing.id]?.pomodoro : undefined;
+      if (action.habitPomodoro || Array.isArray(action.habitPomodoroSubjects)) {
+        parts.push(formatPomodoroDisplay(nextPomodoro(stored, action.habitPomodoro, action.habitPomodoroSubjects)));
+      }
+      if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
+    }
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
     if (action.habitPomodoroSubjects !== 'clear') parts.push(...describeSubjectApps(action.habitPomodoroSubjects));
@@ -1195,7 +1200,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       parts.push(`이름 → ${action.rotationName}`);
     }
     if (action.rotationSubjects?.length) {
-      parts.push(action.rotationSubjects.map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '), ...describeSubjectApps(action.rotationSubjects));
+      parts.push(keepSubjectLinks(action.rotationSubjects, existing?.items).map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '), ...describeSubjectApps(action.rotationSubjects));
     }
     if (action.rotationFocus !== null) parts.push(`집중 ${formatDurationMinutes(action.rotationFocus)}`);
     if (action.rotationRest !== null) parts.push(`휴식 ${formatDurationMinutes(action.rotationRest)}`);
@@ -3221,18 +3226,12 @@ export default function AskAssistant() {
           if (action.habitPomodoro === 'clear') {
             metaPatch.pomodoro = undefined;
             hasMetaChange = true;
-          } else if (action.habitPomodoro !== null) {
-            metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
-              ? {
-                ...action.habitPomodoro,
-                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects),
-              }
-              : action.habitPomodoro;
+          } else if (action.habitPomodoro || Array.isArray(action.habitPomodoroSubjects)
+            || (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects)) {
+            metaPatch.pomodoro = nextPomodoro(prevMeta?.pomodoro, action.habitPomodoro, Array.isArray(action.habitPomodoroSubjects)
+              ? enrichPomodoroSubjects(action.habitPomodoroSubjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects)
+              : action.habitPomodoroSubjects);
             metaPatch.minutes = undefined;
-            hasMetaChange = true;
-          } else if (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects) {
-            const { subjects: _removed, ...restPomodoro } = prevMeta.pomodoro;
-            metaPatch.pomodoro = restPomodoro;
             hasMetaChange = true;
           }
 
@@ -3241,7 +3240,7 @@ export default function AskAssistant() {
             hasMetaChange = true;
           } else if (typeof action.habitMinutes === 'number') {
             metaPatch.minutes = action.habitMinutes;
-            if (action.habitPomodoro === null) metaPatch.pomodoro = undefined;
+            if (action.habitPomodoro === null && !Array.isArray(action.habitPomodoroSubjects)) metaPatch.pomodoro = undefined;
             hasMetaChange = true;
           }
 

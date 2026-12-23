@@ -85,7 +85,10 @@ export function connectionUrl(baseUrl: string, token: string): string {
 }
 
 /** A failure the assistant should read and act on, as opposed to a protocol error. */
-class ToolFailure extends Error {}
+class ToolFailure extends Error {
+  /** Set when the API answered: 404 is the only proof that something is not there. */
+  status?: number;
+}
 
 // Per function instance. A cold start signs the owner in again, which costs two requests.
 const sessions = new Map<string, { token: string; expires: number }>();
@@ -197,7 +200,7 @@ function context(config: SupabaseConfig, { userId, personal }: { userId: string;
       const payload = await response.json() as { error?: { code?: string; message?: string; fields?: string[] } };
       if (!response.ok) {
         const detail = payload.error?.fields?.length ? " (" + payload.error.fields.join("; ") + ")" : "";
-        throw new ToolFailure((payload.error?.message ?? "Request failed") + detail);
+        throw Object.assign(new ToolFailure((payload.error?.message ?? "Request failed") + detail), { status: response.status });
       }
       return payload as T;
     },
@@ -1185,7 +1188,7 @@ export const tools: Tool[] = [
         return readRunSetup(api, record);
       }
       if (Object.keys(args).length) return habitSteps(api, args, "list");
-      const [all, details] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record)]);
+      const [all, { details, warning }] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record)]);
       const habits = all.filter((habit) => !habit.archived_at);
       return {
         habits: await Promise.all(habits.map(async (habit) => {
@@ -1200,6 +1203,7 @@ export const tools: Tool[] = [
             period_count: stats.current_period_count, streak: stats.current_streak, longest_streak: stats.longest_streak, ...details(habit.id),
           };
         })),
+        ...(warning ? { warning } : {}),
       };
     },
   },
@@ -1218,12 +1222,13 @@ export const tools: Tool[] = [
         ...(typeof args.target_count === "number" ? { target_count: Math.floor(args.target_count) } : {}),
       }).catch(async error => {
         // Its reply may be all that was lost.
-        const arrived = await api.call<Habit>("GET", "habits/" + id).catch(() => undefined);
-        if (arrived?.id !== id) throw error;
-        return arrived;
+        return await api.call<Habit>("GET", "habits/" + id).catch(check => {
+          if (check?.status === 404) throw error;
+          throw new ToolFailure("The habit may already exist. Look for it with list_habits before adding it again.");
+        });
       });
       const { failed } = await plan.finish(id);
-      return { added: { id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count, ...(hasHabitDetails(args) ? (await habitReader(api, record))(id) : {}) },
+      return { added: { id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count, ...(hasHabitDetails(args) ? (await habitReader(api, record)).details(id) : {}) },
         ...(failed.length ? { warning: "Habit saved without " + failed.join(" and ") + ". Set it with edit_item habits. Do not add again." } : {}) };
     },
   },
