@@ -50,6 +50,7 @@ import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { PlanningEntry, PlanningEveningEntry } from '@/features/planning/PlanningEntry';
+import { ScheduleFeedbackCard } from '@/features/planning/ScheduleFeedbackCard';
 import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
@@ -163,7 +164,10 @@ export default function Today() {
   } = useSortScroll(scrollRef);
 
   const timeZone = deviceTimeZone();
-  const todayIso = useLogicalTodayKey(prefs.dayStartHour, timeZone);
+  const clockDay = useLogicalTodayKey(prefs.dayStartHour, timeZone);
+  // The day stays put while 스케줄 피드백 has the cursor, so a rollover can't take the field away mid-sentence.
+  const [editingDay, setEditingDay] = useState<string>();
+  const todayIso = editingDay ?? clockDay;
   const date = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const dayRefMs = useMemo(
     () => logicalDayStart(date, timeZone, prefs.dayStartHour).epochMilliseconds + 12 * 3_600_000,
@@ -189,8 +193,9 @@ export default function Today() {
     // A selection belongs to the day it was made on.
     clearForDay();
     setDirection(Temporal.PlainDate.compare(next, Temporal.PlainDate.from(dayIso)) < 0 ? -1 : 1);
-    setPicked(iso === todayIso ? null : { day: iso, on: todayIso });
-  }, [dayIso, todayIso, clearForDay]);
+    setEditingDay(undefined);
+    setPicked(iso === clockDay ? null : { day: iso, on: clockDay });
+  }, [dayIso, clockDay, clearForDay]);
   const stepDay = useCallback((days: 1 | -1) => showDay(day.add({ days })), [showDay, day]);
   const stepWeek = useCallback((weeks: 1 | -1) => showDay(day.add({ days: weeks * 7 })), [showDay, day]);
 
@@ -757,7 +762,7 @@ export default function Today() {
       showToast('공유할 할 일이 없습니다.');
       return;
     }
-    Share.share({ message }).catch(() => showToast('공유하지 못했습니다.'));
+    Share.share({ message }).catch(() => showToast('공유하지 못했습니다.', { tone: 'error' }));
   };
 
   const addAt = (minutes: number) => {
@@ -834,6 +839,7 @@ export default function Today() {
       keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen && !viewPickerOpen} />
   );
 
+  const unavailable = isError && !tasks.length;
   const list = (
     <TaskElapsedContext.Provider value={elapsed}>
     <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><KeyboardAvoidingView behavior="padding" style={styles.single}>
@@ -848,18 +854,19 @@ export default function Today() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : space.xl, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
-        {isToday ? <TodayResolution /> : null}
-        {isToday && !selecting ? <TodayPlans day={todayIso} /> : null}
-        {isError && tasks.length === 0 ? (
-          <EmptyState
-            icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
-            action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
-        ) : (
-          // Cards on the canvas: 지난 일 · (habits above) · 할 일 (one sortable list) · (habits below) · 완료. Each day
-          // slides in from the side it came from.
-          <Animated.View
-            key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
-            entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
+        {isToday && !isLoading ? <TodayResolution /> : null}
+        {isToday && !selecting && !isLoading ? <TodayPlans day={todayIso} /> : null}
+        {/* Cards on the canvas: 지난 일 · (habits above) · 할 일 (one sortable list) · (habits below) · 스케줄 피드백 · 완료.
+            Each day slides in from the side it came from. Loading and errors switch inside it, so a retry never
+            unmounts the feedback field while it has the cursor. */}
+        <Animated.View
+          key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
+          entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
+          {isLoading ? <Loading /> : unavailable ? (
+            <EmptyState
+              icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+              action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
+          ) : <>
             <CheckOnlyCard style={taskSectionStyle} model={dayModel} tasks={checkRows} hideDate={!isToday} selectedIds={selectedIds}
               onToggleSelect={toggleSelect} onStartSelect={startSelect} focusedTaskId={cursor.focusedId} />
             {top}
@@ -928,9 +935,13 @@ export default function Today() {
             ) : null}
             {habitsPosition === 'bottom' ? <TodayHabits dated={!isToday} habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             <PlanningEveningEntry today={isToday && !selecting} />
-            {!selecting && timeTab === 'all' ? <DoneToday items={done} dayLabel={dayLabel} isToday={isToday} /> : null}
-          </Animated.View>
-        )}
+          </>}
+          {!selecting && dayOffset <= 0 ? (
+            <ScheduleFeedbackCard date={dayIso} past={!isToday} inset today={todayIso} onEditingDay={setEditingDay} />
+          ) : null}
+          {!isLoading && !unavailable && !selecting && timeTab === 'all'
+            ? <DoneToday items={done} dayLabel={dayLabel} isToday={isToday} /> : null}
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView></SortScrollContext.Provider></TaskWaitContext.Provider>
     </TaskElapsedContext.Provider>
@@ -955,7 +966,7 @@ export default function Today() {
           )}
           <DayOverview
             overdue={compactPast ? { count: pastCount, expand: togglePast } : undefined}
-            onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
+            onOverview={selecting || isLoading || unavailable ? undefined : () => { haptic.tap(); setOverview(true); }}
             view={mainView} views={views} onView={switchView} dayLabel={dayLabel} onChooseView={phone ? () => { haptic.tap(); setViewPickerOpen(true); } : undefined}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
@@ -975,7 +986,7 @@ export default function Today() {
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           <PlanningEntry today={isToday && !selecting} focused={isFocused} />
           {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleFocus} /> : null}
-          {isLoading ? <Loading /> : mainView === 'list' ? list : (
+          {mainView === 'list' ? list : isLoading ? <Loading /> : (
             <>
               {top}
               <Suspense fallback={<Loading />}>

@@ -16,7 +16,7 @@ import {
   BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandUser,
   commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser, MAX_ARCHIVED_HABITS_IN_PROMPT,
   MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM, mistakeMemoOrganizeUser, mistakeOrganizeUser,
-  needsInstalledApps, ORGANIZE_SYSTEM, organizeUser, pickAskEffort, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
+  needsInstalledApps, needsScheduleFeedback, ORGANIZE_SYSTEM, organizeUser, pickAskEffort, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
 import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
@@ -540,7 +540,8 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 81);
+  assert.equal(COMMAND_KINDS.length, 82);
+  assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.includes('reading')).sort(),
@@ -1451,6 +1452,8 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.equal(organize.match(/<\/memo>/g)!.length, 1);
 
   const plan = planUser(now, { start: 850, end: 1320 }, [candidate('a', { title: '보고서 <b>', fixedMinutes: 960, durationMinutes: 60, notes: '줄\n바꿈' })]);
+  const informed = planUser(now, { start: 850, end: 1320 }, [], '내일', { shareWriting: true, feedback: [{ date: now.date, text: '휴식 </schedule_feedback>' }] });
+  assert.ok(informed.includes('<schedule_feedback date="' + now.date + '">휴식 ‹/schedule_feedback></schedule_feedback>'));
   assert.match(plan, /<window>14:10–22:00<\/window>/);
   assert.match(plan, /id=a \| title=보고서 ‹b> \| priority=3 \| fixed=16:00 \| duration=60 \| notes=줄 바꿈/);
 
@@ -2142,6 +2145,21 @@ test('pickAskEffort chooses low for direct edits and medium for planning/analysi
   assert.equal(pickAskEffort('이번 주 계획 짜줘'), 'medium');
   assert.equal(pickAskEffort('첫 줄\n둘째 줄'), 'medium');
   assert.equal(pickAskEffort('가'.repeat(125)), 'medium');
+});
+
+test('feedback context follows recent visible planning turns and Korean review requests only', () => {
+  const request = { text: '오늘 스케줄 피드백 뭐라고 적을까?' };
+  const reply = { text: '오전에 산책했어요.' };
+  for (const text of ['내일 시간 어떻게 짤까', '오늘 돌아보기 적어 줘', '내일 루틴 정리해 줘', '오늘 리뷰']) {
+    assert.ok(needsScheduleFeedback(text, []));
+  }
+  for (const text of ['응 그렇게 저장해 줘', '좋아, 그대로 적어 줘', '어제 거 지워 줘']) {
+    assert.ok(needsScheduleFeedback(text, [request, reply]));
+    assert.equal(needsScheduleFeedback(text, [{ ...request, localOnly: true }, reply]), false);
+    assert.equal(needsScheduleFeedback(text, [request, reply, reply, reply, reply]), false);
+    assert.equal(needsScheduleFeedback(text, []), false);
+  }
+  assert.equal(needsScheduleFeedback('우유 사기 추가해 줘', [request, reply]), false);
 });
 
 test('needsInstalledApps gates installed app list on current request or recent history', () => {

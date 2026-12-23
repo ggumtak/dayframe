@@ -45,7 +45,7 @@ export function useBackup() {
     let active = true;
     void readPending(owner).then(value => {
       if (active) setHasPending(value);
-    }).catch(() => showToast('보관한 기록을 읽지 못했어요. 원본 파일을 보관해 주세요.'));
+    }).catch(() => showToast('보관한 기록을 읽지 못했어요. 원본 파일을 보관해 주세요.', { tone: 'error' }));
     return () => { active = false; };
   }, [owner]);
 
@@ -68,7 +68,7 @@ export function useBackup() {
         showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.'));
       } else if (action === 'send') {
         const result = await transfer.sendPending(owner);
-        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`);
+        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`, { tone: result.failed ? 'error' : 'default' });
       }
     } catch (error) {
       if (action === 'import') setPending(null);

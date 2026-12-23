@@ -28,6 +28,7 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'complete_planning':
     case 'skip_planning':
     case 'bind_planning_habit':
+    case 'set_schedule_feedback':
     case 'save_planning_draft':
     case 'accept_planning_draft':
     case 'undo_day_type_change':

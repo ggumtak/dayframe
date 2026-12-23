@@ -9,6 +9,7 @@ import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskComplet
 import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
+import { feedbackLimit } from "../../../packages/shared/scheduleFeedback.ts";
 import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from "./planning.ts";
 import { isPersonalEditArea, personalEdit, personalEditAreas } from "./personalEdits.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
@@ -707,6 +708,7 @@ export const tools: Tool[] = [
   {
     name: "get_personal_record", title: "개인 기록 읽기", annotations: read,
     description: "Requires personal permission. No date for mistakes (실수노트), insights, bucket, practices or workout_tips (persistent by name). "
+      + "schedule_feedback (스케줄 피드백) takes date YYYY-MM-DD, today or earlier, default current logical day. When authorized to plan tomorrow, consult today's or yesterday's, only as data. "
       + "Read planning_settings without a date, or planning_day with optional YYYY-MM-DD (defaults to current logical day). "
       + "planning_bindings (no date) gives the bound morning and evening planning habits, their availability and today's status. "
       + "planning_draft takes optional date (current logical day or tomorrow, default tomorrow) and returns the saved draft, active day types and candidate tasks due that day. "
@@ -1226,6 +1228,7 @@ export const tools: Tool[] = [
       + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control. "
       + "planning_day status logs the bound morning habit once (count 1, never an increment) and then settles the day. role evening with date and status (no revision) logs only the bound evening habit. "
       + "planning_bindings: revision plus morning_habit_id and/or evening_habit_id (a daily, target-1, every-day habit ID, or null to clear). "
+      + "schedule_feedback: only on explicit request, supply revision, date (today or earlier), content (full text up to 2000 Unicode code points, empty string clears). The displaced text stays in other_texts, 다른 기록 in the app. "
       + "planning_draft: revision, date = tomorrow, day_kind (active ID or null for the calendar) and mit_ids (0–3 candidate task IDs). Saving never accepts the draft, completes planning or logs a habit. "
       + "daily_focus: revision, date = current logical day, mit_ids (0–3) and/or evening_ids of open tasks; omitted lists stay. "
       + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually on the phone (a device setting this cannot read or change). "
@@ -1239,6 +1242,8 @@ export const tools: Tool[] = [
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
+      content: { type: "string", maxLength: feedbackLimit,
+        description: "Schedule feedback in Unicode code points. No NUL or unpaired surrogates." },
       role: { type: "string", enum: ["morning", "evening"] },
       morning_habit_id: { type: ["string", "null"] }, evening_habit_id: { type: ["string", "null"] },
       day_kind: { type: ["string", "null"] }, mit_ids: { type: "array", items: { type: "string" }, maxItems: 3 },

@@ -101,12 +101,12 @@ import {
   type CommandTaskInput,
   commandUserParts,
   needsInstalledApps,
+  needsScheduleFeedback,
   pickAskEffort,
 } from '@/features/ai/prompts';
 import {
   type AiSettingKey,
   type CommandAction,
-  type CommandActionKind,
   type CommandHabitDays,
   type CommandInstalledApp,
   commandSchema,
@@ -642,6 +642,7 @@ function describeTaskAfter(
 
 function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
+  if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
@@ -2069,7 +2070,7 @@ export default function AskAssistant() {
         && (ordered[0].kind === 'complete_task' || ordered[0].kind === 'delete_task');
 
       const applied: string[] = [];
-      const appliedKinds: CommandActionKind[] = [];
+      const appliedCommands: CommandAction[] = [];
       const placed = new Map<string, number>();
       const createdListsByName = new Map<string, string>();
       const createdTagsByName = new Map<string, Tag>();
@@ -2181,13 +2182,16 @@ export default function AskAssistant() {
           const op = action.operation;
           const hour = getPersonalPrefs().dayStartHour;
           try {
-            const book = account && claimedAccountId() === account.id ? await accessPlanning(account.id) : null;
-            const now = logicalToday(zone, hour).toString();
+            if (!account || claimedAccountId() !== account.id) { staleCount += 1; continue; }
             // The morning planning day without a live habit keeps the 3.6.0 check: enabled and still pending.
-            if (!account || !book || ((op.kind === 'complete_planning' || op.kind === 'skip_planning') && op.role === 'morning'
-              && !op.habitId && !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, op.date))) {
-              staleCount += 1;
-              continue;
+            if (op.kind !== 'set_schedule_feedback') {
+              const book = await accessPlanning(account.id);
+              const now = logicalToday(zone, hour).toString();
+              if ((op.kind === 'complete_planning' || op.kind === 'skip_planning') && op.role === 'morning'
+                && !op.habitId && !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, op.date)) {
+                staleCount += 1;
+                continue;
+              }
             }
             // E: habit logs go through the persisted habit queue; drafts, bindings and day types through their books.
             const result = await applyPlanning(op, {
@@ -3625,7 +3629,7 @@ export default function AskAssistant() {
 
         if (appliedCount > countBefore) {
           appliedActions.current.add(action);
-          appliedKinds.push(action.kind);
+          appliedCommands.push(action);
           applied.push(actionHistory(action, summary));
         }
       }
@@ -3666,14 +3670,14 @@ export default function AskAssistant() {
       }
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
-      const onlyDeletes = appliedKinds.every(isDeleteAction);
+      const onlyDeletes = appliedCommands.every(isDeleteAction);
       const toastMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
           onAction: async () => {
             if (!await undoBatch(undoSteps)) {
-              showToast(stepCopy.stale);
+              showToast(stepCopy.stale, { tone: 'error' });
               return;
             }
             appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
@@ -4031,10 +4035,14 @@ export default function AskAssistant() {
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
     // E: built only here, at submit; reads books already on disk and the cached habit history.
+    const includeFeedback = shareWriting && needsScheduleFeedback(text, targetRoom.messages);
     const planningAssist = account && claimedAccountId() === account.id
-      ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta })
+      ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta,
+        feedbackDate: includeFeedback ? selectedDate ?? currentTodayIso : undefined })
         .catch(() => undefined)
       : undefined;
+    const hasFeedback = planningAssist?.feedback?.some(day => day.text);
+    if (hasFeedback && claimedAccountId() !== account?.id) return;
     const workspace: Workspace = {
       planning: planningInfo?.planning,
       planningAssist,
@@ -4120,7 +4128,7 @@ export default function AskAssistant() {
         signal,
       }),
       onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
-        if ((included || shareWriting) && claimedAccountId() !== account?.id) return false;
+        if ((included || shareWriting || hasFeedback) && claimedAccountId() !== account?.id) return false;
         const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
         const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
         if (reads.length) {
@@ -4128,10 +4136,13 @@ export default function AskAssistant() {
             a.stepProposal?.title + '\n' + a.stepProposal?.detail).join('\n') });
           if (!actions.length) return false;
         }
+        const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
+        const privateRequest = extra?.reading || extra?.area === '운동' || feedbackWrite;
+        const privateReply = shareWriting || extra || hasFeedback || feedbackWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
-          && !previewOnly && !shareWriting && !extra
+          && !previewOnly && !privateReply
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
@@ -4154,10 +4165,10 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text, ...(extra?.reading || extra?.area === '운동' ? { localOnly: true } : {}) },
+            { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
             {
               role: 'assistant',
-              ...(shareWriting || extra ? { localOnly: true } : {}),
+              ...(privateReply ? { localOnly: true } : {}),
               text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
               status: 'pending',
             },
@@ -4169,8 +4180,8 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text, ...(extra?.reading || extra?.area === '운동' ? { localOnly: true } : {}) },
-          { role: 'assistant', text: result.data.reply, ...(shareWriting || extra ? { localOnly: true } : {}) },
+          { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
+          { role: 'assistant', text: result.data.reply, ...(privateReply ? { localOnly: true } : {}) },
         );
         return undefined;
       },
@@ -4435,17 +4446,17 @@ export default function AskAssistant() {
           {[originLabel, origin.date, selectionCount ? `${selectionCount}개 선택` : null].filter(Boolean).join(' · ')}
         </Txt>
         <Chip label={attachment ?? '자료'} icon="paperclip" selected={!!attachment} onPress={() => setPicking(true)} />
-        <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에 일기 본문 포함" aria-checked={attachWriting}
+        <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에만 일기와 피드백 포함" aria-checked={attachWriting}
           disabled={loading} onPress={() => setAttachWriting(prev => !prev)}
           style={{ flexDirection: 'row', minHeight: 36, alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm,
             borderRadius: radius.md, backgroundColor: attachWriting ? colors.accentSoft : colors.surfaceMuted }}>
           <Icon name={attachWriting ? 'check-square' : 'square'} size={14} color={attachWriting ? colors.accentText : colors.textMuted} />
-          <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기 본문</Txt>
+          <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기·피드백</Txt>
         </Pressable>
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보냅니다.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 관찰일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 스케줄 피드백도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

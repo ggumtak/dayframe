@@ -367,6 +367,21 @@ test("an offline completion keeps its own time, kept between 30 days ago and now
     [id, rev, new Date(twoDaysAgo.getTime() + 86_400_000).toISOString(), twoDaysAgo.toISOString()]);
 });
 
+test("the record exchange takes schedule feedback far longer than one device part, whole", async () => {
+  const key = "dayframe-schedule-feedback-v1/2026-12-23";
+  const value = { content: "길게 쓴 글 🌙 ".repeat(100_000), otherTexts: Array.from({ length: 200 }, (_, i) => i + "글".repeat(500)) };
+  await db.exec("begin");
+  try {
+    await as("authenticated", alice);
+    const { rows } = await db.query<{ revision: number; payload: unknown }>(
+      "select revision::integer, payload from dayframe_exchange_records('{}', $1) where record_key = $2",
+      [JSON.stringify([{ key, revision: 0, value }]), key]);
+    assert.deepEqual(rows, [{ revision: 1, payload: value }]);
+  } finally {
+    await db.exec("rollback");
+  }
+});
+
 test("reading books and goals round-trip through the unmodified owner-only account exchange", async () => {
   const first = book(), goal = plan(3), logged = mark(first, "2028-04-02", 19);
   const key = readingKey(first);

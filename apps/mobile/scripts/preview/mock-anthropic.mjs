@@ -185,6 +185,22 @@ function command(user) {
   })).filter((habit) => habit.id);
   const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
+  if (['plant care', '코드 리뷰', '코드에 피드백 줘', '오늘 일기를 편지 초안으로 바꿔 줘', '내일 계획', '응 그대로 해 줘'].includes(requestText)) {
+    return { intent: 'answer', reply: user.includes('fixture-feedback') ? 'fixture-private-reply' : '확인했어요.', actions: [] };
+  }
+
+  if (requestText === '오늘 스케줄 피드백 지워 줘') {
+    return { intent: 'apply', reply: '피드백을 확인해 주세요.',
+      actions: [commandAction('set_schedule_feedback', date, [['diary_mode', 'clear']])] };
+  }
+
+  if (requestText === '오늘 스케줄 피드백에 오전 산책을 기록해 줘') {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    const today = state.scheduleFeedback.find(day => day.date === date);
+    return { intent: 'apply', reply: '피드백을 확인해 주세요.',
+      actions: [commandAction('set_schedule_feedback', today.date, [['diary_content', '오전에 산책했어요.']])] };
+  }
+
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };
