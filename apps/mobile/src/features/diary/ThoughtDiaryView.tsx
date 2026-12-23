@@ -202,6 +202,7 @@ export interface ThoughtDiaryViewProps {
   onCalendarOpenChange: (open: boolean) => void;
   searchOpen: boolean;
   onSearchOpenChange: (open: boolean) => void;
+  onHandoff: () => void;
   listRef: React.RefObject<FlatList<string> | null>;
   actionsRef: React.RefObject<ThoughtDiaryActions | null>;
 }
@@ -626,6 +627,7 @@ export function ThoughtDiaryView({
   onCalendarOpenChange,
   searchOpen,
   onSearchOpenChange,
+  onHandoff,
   listRef,
   actionsRef,
 }: ThoughtDiaryViewProps) {
@@ -1337,6 +1339,12 @@ export function ThoughtDiaryView({
               <Txt variant="metaStrong" tone="accent">{compactTools ? '돌아보기' : '하루 돌아보기'}</Txt>
             </Pressable>
           ) : null}
+          <Pressable
+            accessibilityRole="button" accessibilityLabel="AI랑 읽기"
+            onPress={onHandoff} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            style={({ pressed }) => [styles.promptTrigger, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
+            <Txt variant="metaStrong" tone="accent">{compactTools ? 'AI 읽기' : 'AI랑 읽기'}</Txt>
+          </Pressable>
         </View>
 
         <View style={styles.paperTopRight}>

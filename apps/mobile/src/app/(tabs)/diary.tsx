@@ -7,6 +7,7 @@ import { Divider, Header, IconButton, Loading, Row, Screen, Segmented, Sheet, Tx
 import { useSession } from '@/data/session';
 import { BucketListBody } from '@/features/bucket/BucketList';
 import { type DiarySection, isDiarySection, SECTION_OPTIONS, type WritingSection, WRITING_SECTIONS } from '@/features/diary/sections';
+import { HandoffSheet } from '@/features/diary/HandoffSheet';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
@@ -38,7 +39,7 @@ export default function DiaryTab() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('diary', isFocused);
-  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string; review?: string; wish?: string }>();
+  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string; review?: string; wish?: string; handoff?: string }>();
   const prefs = usePersonalPrefs();
   const { account } = useSession();
 
@@ -49,6 +50,7 @@ export default function DiaryTab() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(params.handoff === '1');
   const [deleteTargetDateIso, setDeleteTargetDateIso] = useState<string | null>(null);
   const [insightSelecting, setInsightSelecting] = useState(false);
 
@@ -75,7 +77,7 @@ export default function DiaryTab() {
     linkDate ? { iso: linkDate, nonce: 1 } : null,
   );
   const [reviewDate, setReviewDate] = useState(reviewTarget);
-  const paramToken = JSON.stringify([params.section, params.date, params.at, params.review, params.wish]);
+  const paramToken = JSON.stringify([params.section, params.date, params.at, params.review, params.wish, params.handoff]);
   const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
     isDiarySection(params.section) ? params.section : linkDate ? 'thought' : null,
   );
@@ -86,6 +88,7 @@ export default function DiaryTab() {
     setMenuOpen(false);
     setSearchOpen(false);
     setCalendarOpen(false);
+    setHandoffOpen(params.handoff === '1');
     setReviewDate(reviewTarget);
     if (isDiarySection(params.section)) {
       setSectionOverride(params.section);
@@ -122,12 +125,12 @@ export default function DiaryTab() {
     setReviewDate(null);
     setCollectionOpen(false);
     // Consume a deep link on manual navigation so the same link works again.
-    if (params.section || params.date || params.wish || params.review) {
-      router.setParams({ section: undefined, date: undefined, at: undefined, review: undefined, wish: undefined });
+    if (params.section || params.date || params.wish || params.review || params.handoff) {
+      router.setParams({ section: undefined, date: undefined, at: undefined, review: undefined, wish: undefined, handoff: undefined });
     }
     setSectionOverride(null);
     setSection(next);
-  }, [activeSection, params.section, params.date, params.wish, params.review, setSection, todayIso, visibleDateIso]);
+  }, [activeSection, params.section, params.date, params.wish, params.review, params.handoff, setSection, todayIso, visibleDateIso]);
 
   const leaveCollection = useCallback(() => handleChangeSection(lastWriting.current), [handleChangeSection]);
 
@@ -224,6 +227,17 @@ export default function DiaryTab() {
     }
   }, []);
 
+  const flushThought = useCallback(() => thoughtActionsRef.current?.flush(), []);
+  const openHandoff = useCallback(() => {
+    haptic.tap();
+    setHandoffOpen(true);
+  }, []);
+  const closeHandoff = useCallback(() => {
+    setHandoffOpen(false);
+    // Consume the link, so the same one opens the sheet again.
+    if (params.handoff) router.setParams({ handoff: undefined });
+  }, [params.handoff]);
+
   const handleOpenMenu = useCallback(() => {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
@@ -250,7 +264,7 @@ export default function DiaryTab() {
 
   useKeyHandler(
     (event) => {
-      if (event.modal || collectionOpen || reviewDate || menuOpen || calendarOpen || searchOpen || !!deleteTargetDateIso) return false;
+      if (event.modal || collectionOpen || reviewDate || menuOpen || calendarOpen || searchOpen || handoffOpen || !!deleteTargetDateIso) return false;
       if (activeSection === 'thought' && (matchesCombo(event, 'ctrl+1') || matchesCombo(event, 'ctrl+2'))) {
         if (!event.repeat) thoughtActionsRef.current?.quickInsert(event.key === '1' ? 'arrow' : 'timestamp');
         return true;
@@ -367,6 +381,7 @@ export default function DiaryTab() {
           onCalendarOpenChange={setCalendarOpen}
           searchOpen={searchOpen}
           onSearchOpenChange={setSearchOpen}
+          onHandoff={openHandoff}
           listRef={thoughtListRef}
           actionsRef={thoughtActionsRef}
         />
@@ -500,6 +515,8 @@ export default function DiaryTab() {
           ) : null
         ) : null}
       </Sheet>
+
+      <HandoffSheet visible={handoffOpen && activeSection === 'thought'} onClose={closeHandoff} today={today} flush={flushThought} />
 
       <ConfirmSheet
         visible={!!deleteTargetDateIso}
