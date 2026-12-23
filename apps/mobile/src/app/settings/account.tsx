@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider } from '@/components/ui';
-import { queryClient, resumeWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
+import { queryClient, resumeWrites, sendPendingWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { keys } from '@/data/keys';
 import { useProfile, useSession } from '@/data/session';
 import { useAbout } from '@/features/diagnostics/useAbout';
@@ -21,6 +21,13 @@ import { deviceTimeZone } from '@/lib/dates';
 import { env } from '@/lib/env';
 import { withJosa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
+
+// Placeholder wording, on the string list for the copy pass.
+const unsentCopy = {
+  title: (count: number) => `아직 보내지 못한 변경이 ${count}개 있어요`,
+  message: '지금 로그아웃하면 이 변경은 사라져요. 인터넷 연결을 확인하고 잠시 뒤에 다시 해 주세요.',
+  confirm: '그래도 로그아웃',
+};
 
 const WRITE_RESUME_TIMEOUT_MS = 8_000;
 const STALLED_RESUME_TIMEOUT_MS = 4_000;
@@ -46,6 +53,9 @@ export default function Account() {
   const { account, signOut } = useSession();
   const { data: profile } = useProfile();
   const [confirm, setConfirm] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  // The count stays while the sheet closes.
+  const [unsent, setUnsent] = useState({ open: false, count: 0 });
   const [updatingZone, setUpdatingZone] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const online = useSyncExternalStore((notify) => onlineManager.subscribe(notify), () => onlineManager.isOnline(), () => true);
@@ -69,6 +79,19 @@ export default function Account() {
   const device = deviceTimeZone();
   const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}` : '')
     : stalled ? '동기화 지연' : pending > 0 ? `보내는 중 ${pending}` : '최신';
+
+  // Signing out drops queued writes for good, so send them first and ask again when some could not go.
+  const handleSignOut = async () => {
+    if (leaving) return;
+    setLeaving(true);
+    try {
+      const left = await sendPendingWrites(stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS);
+      if (left > 0) setUnsent({ open: true, count: left });
+      else await signOut();
+    } finally {
+      setLeaving(false);
+    }
+  };
 
   const handleUpdateTimeZone = async () => {
     if (updatingZone) return;
@@ -243,12 +266,17 @@ export default function Account() {
       </SettingsGroup>
 
       <SettingsGroup list>
-        <LinkRow icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
+        <LinkRow
+          icon="log-out" label="로그아웃" tone="danger" detail={leaving && pending > 0 ? `보내는 중 ${pending}` : undefined}
+          disabled={leaving} onPress={() => setConfirm(true)} />
       </SettingsGroup>
 
       <ConfirmSheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?"
         message="로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다. 버킷리스트와 가져오기 보관분은 이 기기에 남고 같은 계정으로 다시 로그인하면 볼 수 있습니다."
-        confirmLabel="로그아웃" icon="log-out" onConfirm={() => void signOut()} />
+        confirmLabel="로그아웃" icon="log-out" onConfirm={() => void handleSignOut()} />
+      <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ count }) => ({ open: false, count }))}
+        title={unsentCopy.title(unsent.count)} message={unsentCopy.message}
+        confirmLabel={unsentCopy.confirm} icon="log-out" onConfirm={() => void signOut()} />
     </SettingsPage>
   );
 }
