@@ -19,6 +19,7 @@ node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # dail
 node scripts/preview/run.mjs --shots scripts/preview/progress-shots.mjs   # check-ins, planning, goals and reflection
 node scripts/preview/run.mjs --shots scripts/preview/planning-shots.mjs --out scripts/preview/out/planning/light  # 360dp, synthetic account and device grants
 node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/planning-shots.mjs --out scripts/preview/out/planning/dark
+node scripts/preview/run.mjs --shots scripts/preview/feedback-shots.mjs  # 스케줄 피드백, render counts for ten characters, day rollover, copies, failed save, AI consent
 node scripts/preview/run.mjs --shots scripts/preview/review-shots.mjs --only review-summary,review-summary-large  # 실수노트, long summary, 원문 and fix plan at normal and 320 dp large type
 node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동, eight tabs, timers, focused fields with simulated keyboard space
 node scripts/preview/run.mjs --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/light  # swap, records, finish and rest at 320/360 dp, normal and double text
