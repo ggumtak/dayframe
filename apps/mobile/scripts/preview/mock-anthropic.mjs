@@ -230,6 +230,14 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '교차 과목 앱 바꿔 줘') {
+    const habit = (name) => new RegExp('(?:^|\\| )id=([^| \\n]+)[^\\n]*' + name, 'm').exec(/<habits>\n([\s\S]*?)\n<\/habits>/.exec(user)?.[1] ?? '')?.[1] ?? '';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('update_habit', habit('독서 20분'), [['habit_pomodoro_subjects', '단어, 듣기||com.example.books']]),
+      commandAction('update_habit', habit('명상 10분'), [['priority', '1'], ['habit_pomodoro_subjects', '호흡|25|없는 앱, 걷기|25']]),
+    ] };
+  }
+
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };
