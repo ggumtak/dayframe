@@ -314,6 +314,12 @@ test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline an
     for (const device of [phone, tablet, phone]) await sync(device);
     assert.deepEqual(await read(phone), { b: words, c: book });
     assert.deepEqual(await read(tablet), await read(phone));
+    // One picks the app again under another name, the other changes the app: a link never mixes the two.
+    await write(phone, { b: { app: 'words', appLabel: 'Words' }, c: book });
+    await write(tablet, { b: video, c: book });
+    for (const device of [phone, tablet, phone]) await sync(device);
+    assert.deepEqual(await read(phone), { b: video, c: book });
+    assert.deepEqual(await read(tablet), await read(phone));
     // The last link removed offline stays removed after a restart.
     await write(phone, {});
     const restarted = await loadStorage('device=apps-phone&restarted');
@@ -329,6 +335,19 @@ test('task apps · 3.6.0 beside a new phone, its upgrade, two devices offline an
     await restarted.detachRecords('other');
     await restarted.bindRecords('owner', null);
     assert.deepEqual(await read(restarted), { d: book });
+
+    // The account changes while an older version is installed again. It leaves rows it does not know where they are.
+    const rolledBack = await loadStorage('device=apps-phone&legacyInsights');
+    await rolledBack.bindRecords('owner', 'owner');
+    await rolledBack.detachRecords('owner');
+    await rolledBack.bindRecords('other', null);
+    const updated = await loadStorage('device=apps-phone&updated');
+    await updated.bindRecords('other', 'other');
+    assert.equal(await read(updated), null);
+    await sync(updated, 'other');
+    await updated.detachRecords('other');
+    await updated.bindRecords('owner', null);
+    assert.deepEqual(await read(updated), { d: book });
   } finally { hooks.deregister(); }
 });
 

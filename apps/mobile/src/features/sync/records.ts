@@ -238,6 +238,14 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     // Only old clients edit this string. The exchange archives any displaced value separately.
     return typeof remote === 'string' ? remote : typeof local === 'string' ? local : null;
   }
+  if (key === taskAppsKey && obj(local) && obj(remote)) {
+    // A link is one choice: the package and its name travel together.
+    const here = local, there = remote, prior = obj(base) ? base : {};
+    return Object.fromEntries(Object.keys({ ...there, ...here }).flatMap((id) => {
+      const link = same(here[id], prior[id]) ? there[id] : same(there[id], prior[id]) ? here[id] : here[id] ?? there[id];
+      return link === undefined ? [] : [[id, link]];
+    }));
+  }
   if (key === 'dayframe-reminder-overrides' && obj(local) && obj(remote)) {
     // Old clients only write tasks and habits. Only an explicit null turns off the diary cue.
     if (Object.hasOwn(local, 'rewriteTime') && !Object.hasOwn(remote, 'rewriteTime')) {
