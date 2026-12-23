@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { hideTasks, useTaskActions } from '@/data/tasks';
+import { hideTasks, useTaskActions, whenOriginalKept } from '@/data/tasks';
 import { createLocalStore } from '@/lib/localStore';
 
 import { parsePending, withoutPending, withPending } from './pendingDeletesModel';
@@ -14,16 +14,24 @@ const pendingDeletes = createLocalStore<string[]>({
   key: 'dayframe-pending-deletes-v1', initial: [], accountScoped: true, parse: parsePending,
 });
 
+// Originals whose copy was refused while their toast was up: they stay.
+const kept = new Set<string>();
+whenOriginalKept((id) => {
+  kept.add(id);
+  pendingDeletes.set((pending) => withoutPending(pending, [id]));
+});
+
 /**
  * A delete that waits for its undo toast: `undo` drops it, `commit` sends it (on the toast's close). Either way it is
  * forgotten here; until then it survives the app closing.
  */
 export function deferDelete(rootIds: readonly string[], remove: (id: string) => void) {
+  for (const id of rootIds) kept.delete(id);
   pendingDeletes.set((pending) => withPending(pending, rootIds));
   return {
     undo: () => pendingDeletes.set((pending) => withoutPending(pending, rootIds)),
     commit: () => {
-      for (const id of rootIds) remove(id);
+      for (const id of rootIds) if (!kept.has(id)) remove(id);
       pendingDeletes.set((pending) => withoutPending(pending, rootIds));
     },
   };

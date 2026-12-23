@@ -290,3 +290,22 @@ test('a session started on a task or habit deleted elsewhere is kept without its
   await assert.rejects(run(writes.startFocus, session));
   assert.equal(calls.length, 1);
 });
+
+test('a refused copy keeps the original it was to replace', async () => {
+  // 분리 and 묶기 make a copy and delete the original. Its new parent or list may be gone by the time the copy is sent.
+  for (const refused of ['copy', 'copy-child']) {
+    const rows = [row('old'), row('old-child', { parent_task_id: 'old' }), row('other')];
+    client.setQueryData(keys.tasks, rows);
+    calls = [];
+    reply = (request, body) => (request.startsWith('DELETE') ? new Response(null, { status: 204 })
+      : body.id === refused ? failure(400, 'INVALID_REFERENCE') : Response.json(row(String(body.id))));
+    const make = (id: string, extra = {}) => run(writes.createTask, { id, input: { title: id }, copyOf: 'old', ...extra }).catch(() => 'refused');
+    const copies = [make('copy'), make('copy-child')];
+    void run(writes.deleteTask, 'old').catch(() => {});
+    const other = run(writes.deleteTask, 'other');
+    assert.equal((await Promise.all(copies)).filter(result => result === 'refused').length, 1);
+    await other;
+    assert.deepEqual(calls.filter(call => call.request.startsWith('DELETE')).map(call => call.request), ['DELETE /tasks/other'], refused);
+    client.getMutationCache().clear();
+  }
+});

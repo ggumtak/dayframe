@@ -2,7 +2,7 @@ import { listChecks, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { ApiFailure, MutationAbortedError } from '@/lib/apiErrors';
+import { ApiFailure, MutationAbortedError, shouldRetryWrite } from '@/lib/apiErrors';
 import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
@@ -163,6 +163,21 @@ export interface CreateTaskVars extends TagProgress {
   taskKind?: TaskKind;
   created?: boolean;
   batchLine?: BatchLine;
+  /** The task whose place this copy takes (분리, 묶기), deleted once the copies are made. A refused copy keeps it. */
+  copyOf?: string;
+}
+
+/** Told the id of an original whose copy was refused, for a delete that still waits behind its undo toast. */
+let onOriginalKept: (id: string) => void = () => {};
+export const whenOriginalKept = (listener: (id: string) => void) => { onOriginalKept = listener; };
+
+function keepOriginal(id: string) {
+  onOriginalKept(id);
+  const cache = queryClient.getMutationCache();
+  for (const mutation of cache.findAll({ mutationKey: writes.deleteTask, status: 'pending' })) {
+    if (mutation.state.variables === id) cache.remove(mutation);
+  }
+  unhideTasks(openFamily(id));
 }
 
 queryClient.setQueryDefaults(keys.rejectedQuickAdds, { gcTime: Infinity, queryFn: skipToken });
@@ -222,6 +237,7 @@ queryClient.setMutationDefaults(writes.createTask, {
     const write = accountWrite();
     const { api, current } = write;
     const { task, repair } = await postTask(vars, write).catch(error => {
+      if (vars.copyOf && !vars.created && !shouldRetryWrite(error)) keepOriginal(vars.copyOf);
       const row = !vars.created && rejectedLine(error, vars);
       if (row && owner === claimedAccountId()) {
         queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
