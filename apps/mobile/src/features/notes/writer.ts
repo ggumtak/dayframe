@@ -205,9 +205,10 @@ export async function releaseWriter(owner: string, writer: NoteWriter): Promise<
   else writer.onSaved = forget;
   return saved;
 }
-/** When the app goes to the background or comes back. */
-export function flushWriters(owner: string) {
-  for (const [key, writer] of open) if (key.startsWith(owner + '/')) void writer.flush();
+/** Before the account is backed up or changes. Resolves to whether everything typed is on disk. */
+export async function flushWriters(owner: string): Promise<boolean> {
+  const mine = [...open].filter(([key]) => key.startsWith(owner + '/'));
+  return (await Promise.all(mine.map(([, writer]) => writer.flush()))).every(Boolean);
 }
 export const unsavedNotes = (owner: string) =>
   [...open].filter(([key, writer]) => key.startsWith(owner + '/') && !writer.users && writer.unsaved).map(([, writer]) => writer);

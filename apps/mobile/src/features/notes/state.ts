@@ -1,7 +1,7 @@
 import {
-  copyNote, isNoteKey, mergeNotes, noteKey, type NoteCopy, type NotePage, readNote,
+  addFileNote, copyNote, isNoteKey, mergeNotes, noteKey, type NoteCopy, type NotePage, purgeNote, readNote,
 } from '../../../../../packages/shared/notes.ts';
-import { type Book, type Change, type Incoming, pageStore, type ReplicaPage } from '../sync/pages.ts';
+import { type Book, type Change, type Incoming, isolatedPages, pageStore, type ReplicaPage } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
 
 export { isNoteKey, noteKey, readNote };
@@ -57,7 +57,8 @@ export function receiveNotes(book: NoteBook, rows: Incoming[], sent: Map<string,
       if (local && !same(local, base)) {
         // The version just sent may already be the parent of later writing, also after a lost reply and a restart.
         if (same(sent.get(key)?.value, base) || same(prior.unconfirmed, base)) value = local;
-        else if (!prior.imported?.includes(key)) {
+        else if (prior.imported?.includes(key)) value = addFileNote(base, local).page;
+        else {
           const merged = mergeNotes(prior.base, local, base);
           value = readNote(key, merged.page);
           keepSpill(result, value, merged.spill, blocked);
@@ -72,33 +73,38 @@ export function receiveNotes(book: NoteBook, rows: Incoming[], sent: Map<string,
   return result;
 }
 
-const pages = pageStore(notePrefix, isNoteKey, readNote, receiveNotes);
 export const notePages = {
-  ...pages,
+  // A damaged note is set aside alone, and a broken list of those is made again (as with e-book pages).
+  ...isolatedPages(pageStore(notePrefix, isNoteKey, readNote, receiveNotes), true),
   /** Long texts share one request with everything else, which has 20 seconds. */
   weight: (page: NotePage) => page.text.value.length + page.copies.reduce((sum, copy) => sum + (copy.text?.length ?? 0), 0),
   /** Typing goes on for minutes. Send it every two seconds, not at every pause. */
   slow: true as const,
-  // One batch normally. Only when that fails, find the unreadable notes and set just those aside (as with habit steps).
-  async loadBook(owner: string, disk: Parameters<typeof pages.loadBook>[1], blocked = new Set<string>(),
-    inventory?: readonly string[], damaged = new Set<string>()): Promise<NoteBook> {
-    const prefix = notePrefix(owner);
-    const keys = (inventory ?? await disk.getAllKeys()).filter(k => k.startsWith(prefix));
-    async function read(some: readonly string[]): Promise<NoteBook> {
-      try { return await pages.loadBook(owner, disk, blocked, some); }
-      catch (error) {
-        if (some.length < 2) {
-          const key = some[0]?.slice(prefix.length);
-          if (!key || !isNoteKey(key)) throw error;
-          damaged.add(key);
-          blocked.add(key);
-          return new Map();
-        }
-        const mid = Math.floor(some.length / 2);
-        const left = await read(some.slice(0, mid));
-        return new Map([...left, ...await read(some.slice(mid))]);
-      }
-    }
-    return read(keys);
-  },
 };
+
+/**
+ * Removes the writing of notes deleted 30 days ago. Only where this device holds exactly what the server had, so a note
+ * restored or written in elsewhere meanwhile refuses the change by its revision and stays.
+ */
+export function purgeExpired(book: NoteBook, uuid: () => string, now: number): NoteBook {
+  let result: Map<string, ReplicaPage<NotePage>> | undefined;
+  for (const [key, row] of book) {
+    if (row.pending || !row.base) continue;
+    const gone = purgeNote(row.base, uuid(), now);
+    if (gone !== row.base) (result ??= new Map(book)).set(key, { ...row, pending: gone });
+  }
+  return result ?? book;
+}
+
+/** What a backup file holds. The empty mark of a note removed for good has nothing to bring back. */
+export function exportNotes(book: NoteBook): Record<string, string> {
+  return Object.fromEntries(noteValues(book).filter(page => !page.purged).map(page => [noteKey(page.id), JSON.stringify(page)]));
+}
+
+/** A missing note comes back whole; one that is here keeps its text and gets the file's as a copy. */
+export function importNote(book: NoteBook, key: string, raw: string): NoteBook {
+  const file = readNote(key, JSON.parse(raw)), prior = book.get(key), here = current(prior);
+  if (!here) return file.purged ? book : new Map(book).set(key, { revision: 0, pending: file, imported: [key] });
+  const { page } = addFileNote(here, file);
+  return page === here ? book : new Map(book).set(key, { ...prior!, pending: page });
+}

@@ -217,11 +217,32 @@ export const copyNote = (copy: NoteCopy, book: NoteBookLink | null): NotePage =>
 export const noteBlank = (page: Pick<NotePage, 'title' | 'text' | 'copies'>) =>
   !page.title.value.trim() && !page.text.value.trim() && !page.copies.length;
 
+/** A book as a note remembers it. Null when it is not a real one, so a bad link never makes a note unsavable. */
+export const noteBook = (id: unknown, title: string): NoteBookLink | null =>
+  isNoteId(id) ? { id, title: cleanNoteText(title.slice(0, NOTE_LIMITS.bookTitle)) } : null;
+
+/**
+ * A note from a backup file beside the one that is here. The file only adds: its writing joins the copies unless it can
+ * be read here already, and a note deleted here stays deleted. What finds no room stays in the file only.
+ */
+export function addFileNote(page: NotePage, file: NotePage): { page: NotePage; left: number } {
+  if (page.id !== file.id) throw new Error('Note mismatch');
+  if (page.removed.value !== null || file.purged) return { page, left: 0 };
+  const had = (copy: NoteCopy) => page.copies.some(c => c.op === copy.op && c.at === copy.at);
+  const own: NoteCopy[] = [
+    { op: file.text.op, at: file.text.at, title: file.title.value, text: file.text.value },
+    { op: file.title.op, at: file.title.at, title: file.title.value, text: null },
+  ];
+  const added = tidy(page.title, page.text, [...page.copies, ...own, ...file.copies]).filter(copy => !had(copy));
+  const room = added.slice(0, NOTE_LIMITS.copies - page.copies.length);
+  return { page: room.length ? { ...page, copies: [...page.copies, ...room] } : page, left: added.length - room.length };
+}
+
 /** The first words of the note, for a list row or an untitled note's name. */
 export function noteLines(page: NotePage): { heading: string; rest: string } {
   const body = page.text.value.slice(0, 600).trim();
   const title = page.title.value.trim();
-  if (title) return { heading: title, rest: body.replace(/\s+/g, ' ').slice(0, 160) };
+  if (title) return { heading: title.replace(/\s+/g, ' '), rest: body.replace(/\s+/g, ' ').slice(0, 160) };
   const end = body.search(/\n/);
   const heading = (end < 0 ? body : body.slice(0, end)).trim().slice(0, 120);
   return { heading, rest: body.slice(heading.length).replace(/\s+/g, ' ').trim().slice(0, 160) };

@@ -8,7 +8,7 @@ import { useReading } from '@/features/reading/useReading';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 
-import type { NoteBookLink } from '../../../../../packages/shared/notes';
+import { noteBook, type NoteBookLink } from '../../../../../packages/shared/notes';
 import * as c from './copy';
 
 /** Mounted only while its sheet is open, so an ordinary note never loads the reading records. */
@@ -23,6 +23,6 @@ export function BookPicker({ owner, link, onPick }: { owner: string; link: NoteB
       ListHeaderComponent={link ? <Row icon="x" label={c.unlinkBook} onPress={() => onPick(null)} /> : undefined}
       ListEmptyComponent={<EmptyState title={c.noBooks} />}
       renderItem={({ item }) => <Row label={item.title} detail={item.author || undefined} detailBelow radioChecked={item.id === link?.id}
-        onPress={() => onPick({ id: item.id, title: item.title })} />} />
+        onPress={() => onPick(noteBook(item.id, item.title))} />} />
   );
 }

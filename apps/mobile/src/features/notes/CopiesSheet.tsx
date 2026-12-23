@@ -25,6 +25,7 @@ export function CopiesSheet({ visible, writer, copies, onClose }: {
   return (
     <Sheet visible={visible} onClose={onClose} title={c.othersTitle}>
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.list}>
+        <Txt variant="small" tone="muted">{c.othersHint}</Txt>
         {copies.map((copy, index) => {
           const key = copy.op + copy.at + (copy.text === null), all = open === key;
           const long = (copy.text?.length ?? 0) > 300 || (copy.text?.split('\n').length ?? 0) > LINES;
@@ -35,7 +36,7 @@ export function CopiesSheet({ visible, writer, copies, onClose }: {
               {copy.title.trim() ? <Txt variant="bodyStrong">{copy.title}</Txt> : null}
               {copy.text ? <Txt selectable numberOfLines={all ? undefined : LINES}>{copy.text}</Txt> : null}
               {long && !all ? <Button kind="ghost" label={c.showAll} onPress={() => setOpen(key)} /> : null}
-              <Button kind="secondary" label={c.useOther} onPress={() => { void change((page, op, now) => pickCopy(page, copy, op, now)); }} />
+              <Button kind="secondary" label={copy.text === null ? c.useOtherTitle : c.useOther} onPress={() => { void change((page, op, now) => pickCopy(page, copy, op, now)); }} />
               {copy.text !== null ? <Button kind="secondary" label={c.joinOther} onPress={() => {
                 void change((page, op, now) => {
                   const joined = joinCopy(page, copy, op, now);
@@ -43,7 +44,7 @@ export function CopiesSheet({ visible, writer, copies, onClose }: {
                   return joined;
                 });
               }} /> : null}
-              <Button kind="danger" label={c.dropOther} onPress={() => { void change(page => dropCopy(page, copy)); }} />
+              <Button kind="danger" label={copy.text === null ? c.dropOtherTitle : c.dropOther} onPress={() => { void change(page => dropCopy(page, copy)); }} />
             </View>
           );
         })}

@@ -6,10 +6,10 @@ import { AppState, Pressable, StyleSheet, TextInput, type TextInputInstance, Vie
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
 import { useWritingInput } from '@/features/diary/useWritingInput';
-import { syncSoon } from '@/features/sync/storage';
+import { onRecordFlush, syncSoon } from '@/features/sync/storage';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
-import { space, type, useTheme } from '@/theme';
+import { radius, space, type, useTheme } from '@/theme';
 
 import { cleanNoteText, isNoteId, NOTE_LIMITS, type NoteBookLink, noteKey, type NotePage, removeNote, restoreNote } from '../../../../../packages/shared/notes';
 import { BookPicker } from './BookPicker';
@@ -42,10 +42,12 @@ function useWriter(owner: string, id: string, page: NotePage | undefined, link: 
   const [writer] = useState(() => noteWriter(owner, noteStore(owner), id, page, link));
   useEffect(() => {
     writer.enter();
+    const stop = onRecordFlush(() => { void writer.flush(); });
     const app = AppState.addEventListener('change', () => { void writer.flush(); });
     return () => {
       writer.leave();
       app.remove();
+      stop();
       void releaseWriter(owner, writer).then(saved => {
         if (saved) syncSoon();
         else showToast(c.saveFailed, { tone: 'error' });
@@ -135,28 +137,35 @@ function Editor({ owner, id, page, link }: { owner: string; id: string; page?: N
               }} />
             </View>
           ) : null}
-          {view.copies.length ? <Row icon="copy" label={c.others(view.copies.length)} onPress={() => setSheet('copies')}
-            trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />} /> : null}
-          <TextInput {...title.inputProps} onChangeText={value => write('title', value)} onBlur={() => { void writer.flush(); }}
+          {view.copies.length ? (
+            <Pressable accessibilityRole="button" onPress={() => setSheet('copies')}
+              style={({ pressed }) => [styles.others, { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.6 }]}>
+              <Icon name="smartphone" size={16} color={colors.accentText} />
+              <Txt variant="smallStrong" tone="accent" style={styles.grow}>{c.others(view.copies.length)}</Txt>
+              <Icon name="chevron-right" size={18} color={colors.accentText} />
+            </Pressable>
+          ) : null}
+          <TextInput {...title.inputProps} multiline scrollEnabled={false} onChangeText={value => write('title', value)} onBlur={() => { void writer.flush(); }}
             maxLength={NOTE_LIMITS.title} placeholder={c.titleHint} placeholderTextColor={colors.textFaint} accessibilityLabel={c.titleLabel}
             returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => body.current?.focus()}
             selectionColor={colors.accent} style={[styles.title, { color: colors.text }]} />
           {view.book ? (
             <Pressable accessibilityRole="button" accessibilityLabel={c.linkedBook(view.book.title) + ', ' + c.changeBook} onPress={() => setSheet('book')}
               style={({ pressed }) => [styles.book, pressed && { opacity: 0.6 }]}>
-              <Icon name="book-open" size={15} color={colors.textMuted} />
-              <Txt variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>{c.linkedBook(view.book.title)}</Txt>
+              <Icon name="bookmark" size={15} color={colors.textMuted} />
+              <Txt variant="small" tone="muted" numberOfLines={2} style={{ flexShrink: 1 }}>{c.linkedBook(view.book.title)}</Txt>
+              <Icon name="chevron-right" size={15} color={colors.textFaint} />
             </Pressable>
           ) : null}
           <TextInput ref={body} {...text.inputProps} multiline autoFocus={!first.text && !view.removed} onChangeText={value => write('text', value)}
-            onBlur={() => { void writer.flush(); }} maxLength={NOTE_LIMITS.text} textAlignVertical="top" placeholder={c.textHint}
+            onBlur={() => { void writer.flush(); }} maxLength={NOTE_LIMITS.text} textAlignVertical="top" placeholder={link ? c.reviewHint : c.textHint}
             placeholderTextColor={colors.textFaint} accessibilityLabel={c.textLabel} selectionColor={colors.accent}
             style={[styles.text, { color: colors.text }]} />
         </View>
       </ScreenKeyboardAvoid>
 
-      <Sheet visible={sheet === 'menu'} onClose={() => setSheet(null)} title={c.title}>
-        <Row icon="book-open" label={view.book ? c.changeBook : c.linkBook} onPress={() => setSheet('book')} />
+      <Sheet visible={sheet === 'menu'} onClose={() => setSheet(null)} title={c.menu}>
+        <Row icon="bookmark" label={view.book ? c.changeBook : c.linkBook} onPress={() => setSheet('book')} />
         <Row icon="copy" label={c.copyText} onPress={copyAll} />
         {view.stored && !view.removed ? <Row icon="trash-2" tone="danger" label={c.remove} onPress={() => { void remove(); }} /> : null}
       </Sheet>
@@ -187,4 +196,6 @@ const styles = StyleSheet.create({
   book: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
   text: { ...type.body, lineHeight: 26, flex: 1, minHeight: 120, paddingTop: space.sm, paddingBottom: space.lg, paddingHorizontal: 0 },
   sheet: { gap: space.sm },
+  others: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 48, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm },
+  grow: { flex: 1, minWidth: 0 },
 });
