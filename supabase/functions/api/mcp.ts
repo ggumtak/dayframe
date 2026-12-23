@@ -656,7 +656,7 @@ export const tools: Tool[] = [
       + "workout_program gives four weeks of plans and saved sets for program_id (default active), block 1–3 (default current), optional exact exercise name and offset. Follow next_offset. "
       + "workout_sets takes a UTC month date for regular sets. workout_readiness requires a local date. workout_1rm takes no date. "
       + "For reading (독서), omit date. Returns today's combined pace, monthly goal, active and paused books, this month's finishes and per-record revisions. "
-      + "Follow nextOffset with offset. Optional target_books previews a first-month suggestion. Or pass book_id alone for one book.",
+      + "Follow nextOffset with offset. Optional target_books previews a first-month suggestion. Or pass book_id alone for one book. currentPage and totalPages are always original pages; ebookPage and ebookTotalPages appear for books also read on an e-reader.",
     inputSchema: object({ area: { type: "string", enum: [...areas, ...programAreas, "reading", ...planningAreas, ...personalEditAreas] }, date: line,
       program_id: line, block: { type: "integer", minimum: 1, maximum: 3 }, name: line,
       book_id: line, offset: { type: "integer", minimum: 0 }, target_books: { type: "integer", minimum: 1, maximum: 50 } }, ["area"]),
@@ -1153,7 +1153,7 @@ export const tools: Tool[] = [
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
-      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total). finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
+      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
     inputSchema: object({ ...readingEditProperties, area: { type: "string", enum: ["projects", "sections", "tags", "habits", "reading", "habit_steps", ...planningAreas, ...personalEditAreas] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },

@@ -7,6 +7,7 @@ import { connectionUrl, hashToken, tools } from "../supabase/functions/api/mcp.t
 import { archive, exerciseInfo, exerciseLabel, monthKey, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
 import { setTip } from "../packages/shared/workoutWriting.ts";
 import { book, id, mark as bookmark, plan, stamp } from "./readingFixtures.ts";
+import { ebookKey, editEbook, readEbook } from "../packages/shared/ebook.ts";
 import { readingKey, readReading } from "../packages/shared/reading.ts";
 import { editReadingBook, editReadingPlan } from "../packages/shared/readingEdits.ts";
 import { readingMonth } from "../packages/shared/readingMonth.ts";
@@ -1158,7 +1159,7 @@ test("reading projections exclude other records, hidden editions, removed IDs, d
   await reject({ action: "update_book", id: removed.id, title: "new", revision: 1 });
   assert.ok(calls.every(c => c.method === "GET"));
   for (const c of calls.filter(c => c.path.endsWith("dayframe_account_records"))) {
-    assert.match(c.query.get("record_key")!, /^(like|eq)\.dayframe-reading-v1-/);
+    assert.match(c.query.get("record_key")!, /^(like\.|eq\.|in\.\()dayframe-(reading|ebook)-v1-/);
   }
 });
 
@@ -1264,6 +1265,74 @@ test("reading rejects mixed actions, unsupported pages, forged keys and malforme
     assert.deepEqual(records.get(readingKey(b)), { revision: 1, payload });
   }
   assert.ok(calls.every(c => c.method === "GET"));
+});
+
+test("reading takes the e-reader's own page, converts it with the shared rule and keeps the typed page beside the bookmark", async t => {
+  t.mock.method(Date, "now", april);
+  const { put, get, edit, reject, records, calls } = await readingBackend({ paged: true });
+  const b = book(1, 100);
+  put(b);
+  put(plan());
+  assert.equal("ebookTotalPages" in (await get({ book_id: b.id })).value, false);
+  const log = { action: "log", id: b.id, date: today };
+  await reject({ ...log, revision: 1, ebook_page: 40 }, /no e-book total/);
+  const total = await edit({ action: "update_book", id: b.id, revision: 1, ebook_total_pages: 200 });
+  assert.equal(total.revision, 1);
+  assert.equal(total.book.ebookTotalPages, 200);
+  assert.deepEqual(records.get(readingKey(b)), { revision: 1, payload: b });
+  await reject({ ...log, revision: 1, ebook_page: 201 }, /over the e-book total of 200/);
+  await reject({ ...log, revision: 1, ebook_page: 40, through_page: 20 }, /exactly one/);
+  await reject({ ...log, revision: 1, pages: 4, ebook_total_pages: 300 }, /only with ebook_page/);
+  const saved = await edit({ ...log, revision: 1, ebook_page: 40 });
+  assert.deepEqual(saved.converted, { ebookPage: 40, ebookTotalPages: 200, originalPage: 20 });
+  assert.equal(saved.revision, 2);
+  assert.equal(saved.book.currentPage, 20);
+  assert.equal(saved.book.ebookPage, 40);
+  const row = readReading(readingKey(b), records.get(readingKey(b))!.payload);
+  assert.ok(row.kind === "book" && row.marks[today].head.value === 20);
+  // The next e-book page lands on the same original page. The bookmark isn't written again.
+  const same = await edit({ ...log, revision: 2, ebook_page: 41 });
+  assert.equal(same.revision, 2);
+  assert.equal(records.get(readingKey(b))!.revision, 2);
+  assert.equal(same.book.ebookPage, 41);
+  // A new font size with this entry. The saved bookmark counts as before.
+  const resized = await edit({ ...log, revision: 2, ebook_page: 90, ebook_total_pages: 300 });
+  assert.equal(resized.converted.originalPage, 30);
+  assert.equal((await get()).value.summary.creditedPages, 30);
+  assert.equal((await get()).value.books[0].ebookPage, 90);
+  // A paper entry leaves the typed page behind instead of showing a wrong one.
+  await edit({ ...log, revision: 3, through_page: 35 });
+  assert.equal((await get({ book_id: b.id })).value.ebookPage, null);
+  const done = await edit({ ...log, action: "finish", revision: 4, ebook_page: 300 });
+  assert.equal(done.book.currentPage, 100);
+  assert.equal(done.book.status, "finished");
+  assert.ok(readEbook(ebookKey(b.id), records.get(ebookKey(b.id))!.payload));
+  assert.ok(calls.filter(c => c.method === "POST").every(c => (c.body!.changes as unknown[]).length === 1));
+});
+
+test("reading never guesses an original page and an unreadable or failing e-book note never touches the log", async t => {
+  t.mock.method(Date, "now", april);
+  const { put, get, edit, reject, records, calls } = await readingBackend();
+  const unknown = book(2, null);
+  put(unknown);
+  records.set(ebookKey(unknown.id), { revision: 1, payload: editEbook(undefined, unknown.id, id(9), { total: 200 }) });
+  await reject({ action: "log", id: unknown.id, date: today, revision: 1, ebook_page: 40 }, /original total is unknown/);
+  const b = book(1, 100);
+  put(b);
+  records.set(ebookKey(b.id), { revision: 4, payload: { version: 2, future: true } });
+  const listed = (await get()).value.books;
+  assert.equal(listed.length, 2);
+  assert.equal("ebookPage" in listed.find((x: { id: string }) => x.id === b.id), false);
+  await reject({ action: "log", id: b.id, date: today, revision: 1, ebook_page: 40 }, /through_page/);
+  await reject({ action: "update_book", id: b.id, revision: 1, ebook_total_pages: 200 }, /through_page/);
+  assert.ok(calls.every(c => c.method === "GET"));
+  const both = await edit({ action: "update_book", id: b.id, revision: 1, author: "A", ebook_total_pages: 200 });
+  assert.match(both.warning, /Do not log this entry again/);
+  assert.equal(both.revision, 2);
+  assert.deepEqual(records.get(ebookKey(b.id)), { revision: 4, payload: { version: 2, future: true } });
+  const added = (await get()).value.newBookId;
+  const created = await edit({ action: "add_book", id: added, revision: 0, title: "B", total_pages: 100, pages_confirmed: true, ebook_total_pages: 200 });
+  assert.equal(created.book.ebookTotalPages, 200);
 });
 
 test("personal tools use exact v1 keys and exclude deleted items, alternatives and draft pages", async () => {
