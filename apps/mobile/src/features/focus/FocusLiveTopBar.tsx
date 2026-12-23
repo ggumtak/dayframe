@@ -12,7 +12,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Icon, type IconName, Txt } from '@/components/ui';
+import { Icon, Txt } from '@/components/ui';
 import { formatDuration } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -287,15 +287,17 @@ function FocusPillDismissTarget({ overTarget }: { overTarget: boolean }) {
 /** What the check does, by what the session is linked to. */
 const COMPLETE_LABEL = { task: '할 일 완료', habit: '습관 완료', none: '집중 완료' } as const;
 
-function PillWord({ icon, label, accessibilityLabel, strong, background, onPress }: {
-  icon?: IconName; label: string; accessibilityLabel?: string; strong?: boolean; background: string; onPress: () => void;
+function PillWord({ label, accessibilityLabel, strong, background, onPress }: {
+  label: string; accessibilityLabel?: string;
+  /** The one that finishes what the session is for, with a check mark. */
+  strong?: boolean; background: string; onPress: () => void;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} hitSlop={4} onPress={onPress}
       style={({ pressed }) => [styles.word, { backgroundColor: strong ? colors.accentSoft : background, opacity: pressed ? 0.72 : 1 }]}>
-      {icon ? <Icon name={icon} size={13} color={strong ? colors.accentText : colors.textMuted} /> : null}
+      {strong ? <Icon name="check" size={13} color={colors.accentText} /> : null}
       <Txt variant="smallStrong" tone={strong ? 'accent' : 'default'} numberOfLines={1} style={styles.wordText}>{label}</Txt>
     </Pressable>
   );
@@ -611,16 +613,16 @@ function FocusLiveTopBarInner() {
                 style={styles.words}>
                 {running ? (
                   <>
-                    <PillWord strong icon="check" label={COMPLETE_LABEL[activeTarget?.kind ?? 'none']} background={actionBg} onPress={handleComplete} />
-                    <PillWord icon="square" label="기록하고 종료" background={actionBg} onPress={handleCancel} />
+                    <PillWord strong label={COMPLETE_LABEL[activeTarget?.kind ?? 'none']} background={actionBg} onPress={handleComplete} />
+                    <PillWord label="기록하고 종료" background={actionBg} onPress={handleCancel} />
                   </>
                 ) : (
                   <>
-                    <PillWord icon="skip-forward" label="휴식 건너뛰기" background={actionBg} onPress={handleEndRest} />
+                    <PillWord label="휴식 건너뛰기" background={actionBg} onPress={handleEndRest} />
                     <PillWord label="+5분" accessibilityLabel="휴식 5분 연장" background={actionBg} onPress={handleExtendBreak} />
                   </>
                 )}
-                <PillWord icon="maximize-2" label="타이머 열기" background={actionBg} onPress={handleOpenFocus} />
+                <PillWord label="타이머 열기" background={actionBg} onPress={handleOpenFocus} />
               </Animated.View>
             ) : null}
           </Animated.View>
