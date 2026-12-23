@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -18,7 +18,7 @@ import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { useTheme } from '@/theme';
 
-import { bells, bellTimes, copy as c, fadeAfter, soundNames } from './copy';
+import { bells, bellTimes, copy as c, fadeAfter, importError, soundNames } from './copy';
 import { changeSettings, defaults, meditationPrefix, type Meditation, settings, sounds } from './state';
 import type { Receipt } from './settlement';
 import { prepare, resolveTarget, startMeditation } from './targets';
@@ -164,7 +164,6 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const [text, input] = useState('');
   const [track, choose] = useState('');
   const [busy, wait] = useState(false);
-  const cancelled = useRef(false);
   const [fade, remember] = useState(defaults.fadeAfterMinutes); // What playing to the end replaced.
   const [decision, decide] = useState<Awaited<ReturnType<typeof prepare>>>();
   const [review, check] = useState<Receipt>();
@@ -195,11 +194,16 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   };
   const pick = async () => {
     wait(true);
-    cancelled.current = false;
     try {
       const picked = await audio.pick();
-      if (picked) { await invoke(owner, 'import', picked); close(); }
-    } catch { if (!cancelled.current) showToast(c.invalid); } finally { wait(false); }
+      if (!picked) return;
+      const { trimmed } = await invoke(owner, 'import', picked);
+      if (trimmed) showToast(c.trimmed);
+      close();
+    } catch (error) {
+      const text = importError((error as { code?: string }).code);
+      if (text) showToast(text);
+    } finally { wait(false); }
   };
   const bind = (completionTarget: Meditation['completionTarget']) => save({ completionTarget }, true);
   const volume = (key: 'soundVolume' | 'bellVolume') => <Level label={key === 'soundVolume' ? c.volume : c.bellVolume}
@@ -311,11 +315,11 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
             <Action label={c.rename} onPress={() => { choose(id); input(title); open(c.rename); }} />
             <Action label={c.remove} onPress={() => { choose(id); open(c.remove); }} />
           </View>)}
-          <Action label={busy ? c.cancel : c.import} disabled={!native} onPress={() => {
-            if (!busy) { void pick(); return; }
-            cancelled.current = true; // Stopping it is not a broken file.
-            report(invoke(owner, 'cancelImport'));
-          }} />
+          {native?.importing === undefined ? <Action label={c.import} disabled={!native || busy} onPress={() => void pick()} />
+            : <View style={row}>
+              <Txt tabular style={{ flexGrow: 1 }}>{c.hold} {native.importing}%</Txt>
+              <Action label={c.cancel} onPress={() => report(invoke(owner, 'cancelImport'))} />
+            </View>}
           <Txt>{c.privacy}</Txt><Txt tone="muted">{c.limits}</Txt><Txt tone="muted">{c.dnd}</Txt>
         </>}
         {sheet === c.rename && <>

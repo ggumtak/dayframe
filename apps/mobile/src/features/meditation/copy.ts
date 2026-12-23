@@ -1,4 +1,4 @@
-import type { Meditation } from './state';
+import { fadeMinutes, type Meditation } from '../../../../../packages/shared/meditation.ts';
 
 export const soundNames = { amb_rain: '빗소리', amb_waves: '파도 소리', amb_drone: '깊은 울림', bgm_dawn: '새벽 안개' };
 export const copy = {
@@ -6,7 +6,10 @@ export const copy = {
   sound: '배경 소리', bell: '종소리', target: '할 일·습관', none: '설정 안 함', unbind: '연결 안 함',
   mine: '내 음악', import: '파일 가져오기', rename: '이름 바꾸기', remove: '삭제', listen: '미리 듣기',
   privacy: '가져온 음악은 이 기기에만 저장돼요. 동기화되거나 백업되지 않아요.',
-  limits: '100MB 이하 오디오 파일만 최대 30곡, 총 1GB까지 저장돼요.',
+  limits: '곡마다 앞부분 40분까지만 가져오고, 모두 30곡까지 넣어 둘 수 있어요.',
+  trimmed: '40분이 넘는 곡이라 앞부분 40분만 가져왔어요.',
+  tooLong: '너무 길고 줄일 수 없는 형식이라 못 넣었어요. 더 짧은 파일이나 MP3는 돼요.',
+  full: '이 곡을 넣기엔 음악 공간이 모자라요. 다른 곡을 지우면 자리가 생겨요.',
   dnd: '방해 금지 설정은 바꾸지 않아요.', volume: '배경 소리 크기', bellVolume: '종소리 크기',
   interval: '중간 종소리', final: '마무리 종소리', bellPreview: '종소리 미리 듣기',
   endNote: '마무리 종은 끝나기 직전에 울려요.', intervalNote: '설정한 시간으로는 중간 종이 울리지 않아요.',
@@ -30,11 +33,14 @@ export const copy = {
   },
   fade: '소리 작아지는 때', fadeOff: '끝까지 소리가 이어져요', silent: '이제 소리 없이 명상 중이에요', inputFade: '1~180분',
   fadeLate: '작아지는 때보다 명상이 짧아서 이번에는 끝까지 소리가 이어져요.',
-  fadeNote: '배경 소리가 2분 동안 천천히 작아지고, 그 뒤에는 종소리만 울려요.',
-  fadeOnly: '배경 소리가 2분 동안 천천히 작아져요.',
+  fadeNote: '배경 소리가 ' + fadeMinutes + '분 동안 천천히 작아지고, 그 뒤에는 종소리만 울려요.',
+  fadeOnly: '배경 소리가 ' + fadeMinutes + '분 동안 천천히 작아져요.',
   break: '휴식을 끝내고 명상으로 바꿀까요?', hold: '불러오는 중', direct: '직접 입력', off: '없음', saved: '저장',
 };
 export const fadeAfter = (minutes: number) => minutes + '분 뒤 소리가 작아져요';
+/** Why a file was not added. Nothing to say when the owner stopped it. */
+export const importError = (code?: string) => code === 'E_CANCELLED' || code === 'E_PICK' ? undefined
+  : code === 'E_LONG' ? copy.tooLong : code === 'E_FULL' ? copy.full : copy.invalid;
 /** The middle bells of one session. The last minute belongs to the closing bell. */
 export function bellTimes(interval: number, total: number) {
   const count = interval > 0 ? Math.ceil(total / interval) - 1 : 0;

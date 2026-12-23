@@ -1,6 +1,8 @@
 export const meditationKey = 'dayframe-meditation-v1';
 export const sounds = ['amb_rain', 'amb_waves', 'amb_drone', 'bgm_dawn'] as const;
 export type Sound = typeof sounds[number];
+/** How long the background takes to reach silence. The player has the same number in Timeline.kt (Tuning). */
+export const fadeMinutes = 2;
 export type Binding = { kind: 'none' } | { kind: 'habit' | 'task'; id: string };
 export type Meditation = {
   version: 1; durationMinutes: number; intervalBellMinutes: number; endBell: boolean;

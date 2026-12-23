@@ -181,10 +181,12 @@ internal fun loopEnd(frame: Long, start: Long, end: Long, rate: Int): Long? = wh
 }
 
 // A song that was cut stops in the middle of the music. Let it die away and come back instead of jumping.
+private fun cutFade(rate: Int) = rate*Tuning.CUT_FADE_MS/1000
+private fun cutReturn(rate: Int) = rate*Tuning.CUT_RETURN_MS/1000
 internal fun seam(frame: Long, end: Long, rate: Int, again: Long): Double = when {
   end < (KEEP_MS-1000)*rate/1000 -> 1.0
-  end-frame < 4L*rate -> (end-frame).toDouble()/(4*rate)
-  again >= 0 && frame-again < rate*3/2 -> (frame-again).toDouble()/(rate*3/2)
+  end-frame < cutFade(rate) -> (end-frame).toDouble()/cutFade(rate)
+  again >= 0 && frame-again < cutReturn(rate) -> (frame-again).toDouble()/cutReturn(rate)
   else -> 1.0
 }
 
@@ -260,7 +262,7 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
     try {
       val rate = info.rate
       repeat(42) { free.put(ShortArray(rate/20)) }
-      val overlap = rate*15/100
+      val overlap = rate*Tuning.SEAM_MS/1000
       val head = ShortArray(overlap)
       var pos = 0
       decode(file,info,0,{ closed || pos == overlap }) { head[pos++] = it.toShort() }
@@ -275,7 +277,7 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
         decode(file,info,start,{ closed || frame >= end }) { value ->
           val j = (frame - (end-overlap)).toInt()
           val mixed = if (j < 0) value else (value*(overlap-j)+head[j]*j)/overlap
-          buf[at++] = (mixed * .42 * seam(frame,end,rate,again)).toInt().toShort()
+          buf[at++] = (mixed * Tuning.IMPORTED * seam(frame,end,rate,again)).toInt().toShort()
           if (at == buf.size) {
             ready.put(buf)
             buf = free.take()

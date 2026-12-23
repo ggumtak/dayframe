@@ -186,4 +186,30 @@ class CutterTest {
     assertEquals(0x81.toByte(),file[42])
     assertTrue(f.cutter.ms in 40000..40100)
   }
+
+  @Test fun onlyALongFileThatNobodyFollowedToItsEndIsTooLong() {
+    // An MP3 without a length header may claim ten hours. Its frames were counted.
+    assertFalse(tooLong(cut(mp3(30,listOf(1,14),false)).cutter,10*hour))
+    assertFalse(tooLong(cut(sequenceOf("....ftypM4A ".toByteArray())).cutter,KEEP_MS))
+    assertTrue(tooLong(cut(sequenceOf("....ftypM4A ".toByteArray())).cutter,2*hour))
+    // Not one of the formats that can be followed.
+    assertTrue(tooLong(cut(sequenceOf(ByteArray(300000) { 3 })).cutter,2*hour))
+    // Changes its sample rate on the way.
+    val other = List(100) { ByteArray(384).also { it[0] = -1; it[1] = 0xfb.toByte(); it[2] = 0x94.toByte(); it[3] = 0xc0.toByte() } }.asSequence()
+    assertTrue(tooLong(cut(mp3(30,listOf(9),false)+other).cutter,2*hour))
+  }
+  @Test fun aCutSongDiesAwayAndComesBack() {
+    val rate = 44100
+    val end = 2400L*rate
+    assertEquals(1.0,seam(end-5L*rate,end,rate,-1),0.0)
+    assertEquals(.5,seam(end-2L*rate,end,rate,-1),.001)
+    assertTrue(seam(end-1,end,rate,-1) < .0001)
+    val again = 6615L
+    assertEquals(0.0,seam(again,end,rate,again),0.0)
+    assertEquals(1.0,seam(again+2L*rate,end,rate,again),0.0)
+    // From the start the first time, and any song that ends by itself, as before.
+    assertEquals(1.0,seam(again,end,rate,-1),0.0)
+    assertEquals(1.0,seam(1000,1200L*rate,rate,0),0.0)
+    assertEquals(1.0,seam(1200L*rate-1,1200L*rate,rate,0),0.0)
+  }
 }

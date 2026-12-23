@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { copy, importError } from './copy.ts';
+import { fadeMinutes } from '../../../../../packages/shared/meditation.ts';
+
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const native = {}, toasts = [];
   export const audio = { available: true, call: async (owner, op, input) => native.call(owner, op, input) };
@@ -65,6 +68,16 @@ test('a widget start that cannot begin always reports why, and never hides an er
     assert.equal(started, 2);
     audio.available = true;
   } finally { hooks.deregister(); }
+});
+
+test('the app and the player agree on how long the fade takes', () => {
+  const root = new URL('../../../modules/meditation-audio/android/src/main/java/com/ggumtak/dayframe/meditation/Timeline.kt', import.meta.url);
+  assert.match(readFileSync(root, 'utf8'), new RegExp('FADE_MINUTES = ' + fadeMinutes + '\\b'));
+});
+
+test('a file that was not added says why, and stopping it says nothing', () => {
+  assert.deepEqual(['E_CANCELLED', 'E_PICK', 'E_LONG', 'E_FULL', 'E_IMPORT', undefined].map(importError),
+    [undefined, undefined, copy.tooLong, copy.full, copy.invalid, copy.invalid]);
 });
 
 test('the phone module answers every operation the app can send', () => {
