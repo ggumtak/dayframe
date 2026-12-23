@@ -130,7 +130,7 @@ test("a Pomodoro and a plain length replace each other, and subjects keep their 
   assert.equal("run_minutes" in shown, false);
   const stored: any = b.records.get(meta)!.payload[walk].pomodoro;
   assert.deepEqual(stored.subjects[1], { name: "단어", minutes: 15, app: "com.books", appLabel: "책방" });
-  stored.subjects[1].later = true;
+  Object.assign(stored.subjects[1], { later: true });
   stored.later = 1;
   await b.ok("edit_item", edit({ subjects: [{ name: "단어" }, { name: "듣기" }], rounds: 0 }));
   assert.deepEqual(b.records.get(meta)!.payload[walk], { pomodoro: { focus: 50, rest: 5, later: 1, subjects: [{ name: "단어", minutes: 15, app: "com.books", appLabel: "책방", later: true }, { name: "듣기" }] } });

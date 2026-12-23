@@ -1141,29 +1141,35 @@ function parseDayKind(
 
 /**
  * Parses comma-separated multi-subject Pomodoro entries: `"과목명"` or `"과목명|분"` (e.g. `"일본어 공부|25, 독서|25"`).
+ * A third part links the subject's own app, by package or exact label (`"독서||com.books"`), or `clear` takes it away.
  * Requires 2..12 valid subjects (each name 1..60 chars, optional integer minutes 1..480); returns null if malformed.
  */
-export function parseSubjectsParam(raw: string): { name: string; minutes?: number }[] | null {
+export function parseSubjectsParam(raw: string, installedApps?: readonly CommandInstalledApp[]): PomodoroSubject[] | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const parts = trimmed.split(',');
   if (parts.length < 2 || parts.length > MAX_POMODORO_SUBJECTS) return null;
-  const subjects: { name: string; minutes?: number }[] = [];
+  const subjects: PomodoroSubject[] = [];
   for (const entry of parts) {
     const piece = entry.trim();
     if (!piece) return null;
     const segments = piece.split('|');
-    if (segments.length > 2) return null;
+    if (segments.length > 3) return null;
     const name = segments[0].replace(/\s+/g, ' ').trim();
     if (!name || name.length > 60) return null;
-    if (segments.length === 2) {
+    const subject: PomodoroSubject = { name };
+    if (segments.length === 2 || segments[1]?.trim()) {
       const minutes = parseCommandInt(segments[1], 1, 480, true);
       if (minutes === null) return null;
-      subjects.push({ name, minutes });
-    } else {
-      subjects.push({ name });
+      subject.minutes = minutes;
     }
+    if (segments.length === 3) {
+      const app = parseHabitApp(segments[2], installedApps, true);
+      if (!app) return null;
+      Object.assign(subject, app === 'clear' ? { app } : app);
+    }
+    subjects.push(subject);
   }
   return subjects.length >= 2 ? subjects : null;
 }
@@ -2065,7 +2071,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (hasNonEmptyValue(rawPomodoroSubjects)) {
         const lower = typeof rawPomodoroSubjects === 'string' ? rawPomodoroSubjects.trim().toLowerCase() : '';
         if (lower !== 'clear') {
-          const parsedSubjects = typeof rawPomodoroSubjects === 'string' ? parseSubjectsParam(rawPomodoroSubjects) : null;
+          const parsedSubjects = typeof rawPomodoroSubjects === 'string' ? parseSubjectsParam(rawPomodoroSubjects, installedApps) : null;
           if (!parsedSubjects) {
             paramsValid = false;
           } else {
@@ -2136,7 +2142,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         if (rawPomodoroSubjects.trim().toLowerCase() === 'clear') {
           habitPomodoroSubjects = 'clear';
         } else {
-          const parsedSubjects = parseSubjectsParam(rawPomodoroSubjects);
+          const parsedSubjects = parseSubjectsParam(rawPomodoroSubjects, installedApps);
           if (parsedSubjects) {
             habitPomodoroSubjects = parsedSubjects;
             if (habitPomodoro !== 'clear') {
@@ -2250,7 +2256,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     } else if (kind === 'add_rotation') {
       const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
       const rawSubjects = getRaw('rotation_subjects');
-      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects) : null;
+      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects, installedApps) : null;
       if (!rotationName || !rotationSubjects) continue;
 
       const rawFocus = getRaw('rotation_focus');
@@ -2288,7 +2294,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
       const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
       const rawSubjects = getRaw('rotation_subjects');
-      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects) : null;
+      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects, installedApps) : null;
+      if (hasNonEmptyValue(rawSubjects) && !rotationSubjects) continue;
       const rotationFocus = parseCommandInt(getRaw('rotation_focus'), 1, 480, true);
       const rotationRest = parseCommandInt(getRaw('rotation_rest'), 0, 120, true);
       const rotationRepeatMode = parseRotationRepeatMode(getRaw('rotation_repeat_mode'));

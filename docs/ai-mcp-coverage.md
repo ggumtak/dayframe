@@ -20,7 +20,7 @@
 |완료·완료한 일 다시 열기·완료 내역|최근 완료|○|완료 목록·회차|○|앱 즉시|반복 회차와 일반 완료는 다름|
 |지난 일 모두 오늘로·분산·날짜 없는 일 정리|○|오늘로·날짜 배치|○|모두 오늘로·개별 수정|앱 즉시, 외부 마지막 이동 한 묶음|외부 자동 분산은 전용 도구 없음|
 |오늘의 핵심·저녁·시작 조건·개별 알림|○|○|○|○|앱 즉시|핵심·저녁은 외부에서 개인 기록 권한 필요|
-|할 일에 앱 연결·바꾸기·끊기|○|○|×|×|앱 즉시|외부 도구 없음, 앱 열기는 휴대폰에서만|
+|할 일에 앱 연결·바꾸기·끊기|○|○|개인 기록 권한|개인 기록 권한|앱 즉시|외부는 이미 어딘가에 연결한 앱만, 앱 열기는 휴대폰에서만|
 |하위 작업 추가·이름·완료·상세|○|○|부모 ID 포함|○|앱 즉시|대화에서 빠진 항목은 지정 불가|
 |하위 작업 분리·묶기·순서|일부 순서|분리|부모 ID|분리·순서|직접 즉시|서버에서 부모 고정, 외부 분리는 복사 뒤 원본 삭제를 따로 확인|
 |복제·복사·붙여넣기·체크 일괄 해제|일부|복제·개별 다시 열기|내용|복제·개별 다시 열기|직접 작업별|클립보드는 기기 전용|
@@ -48,16 +48,17 @@
 |---|---|---|---|---|---|---|
 |습관 추가·이름 변경|○|○|○|○|앱 즉시|—|
 |시작일·일/주 단위·목표 횟수|○|생성·목표 이전|활성 주기·목표|생성|목표 이전은 되돌리기 없음|서버 기존 목표와 시작일 고정|
-|중요도(우선순위)·요일·유형 지정·모든 날|○|○|중요도·유형|×|앱 즉시|외부 개별 습관 설정 편집 없음|
-|시간대·순서·기상 후·연결·소요 시간·알림|○|○|×|×|앱 즉시|외부 부가 설정 없음|
-|이모지·응원 문구·색·연결 앱|색 제외|색 제외|×|×|—|색과 설치 앱 목록 제한|
+|중요도(우선순위)·요일·유형 지정·모든 날|○|○|○|○|앱 즉시|—|
+|시간대·순서·기상 후·연결·소요 시간·알림|○|○|○|○|앱 즉시|—|
+|이모지·응원 문구·색·연결 앱|색 제외|색 제외|색 제외|색 제외|앱 즉시|색은 앱에서도 더 쓰지 않음, 외부의 앱 연결은 개인 기록 권한과 이미 연결한 앱만|
 |기록 추가·횟수·건너뜀·동결·취소|오늘 캐시|오늘·과거|날짜별 내역|○|앱 즉시, 외부 마지막 삭제 한 건|새 기록이 있으면 복원 거절|
 |주간 달성·연속·통계·한눈에·남은 습관|오늘·주간 일부|화면 열기|현재 기간·연속·내역|×|—|화면별 집계 차이|
 |보관·보관 해제|유형별 합계·상세 최대 15개|○|이름·유형·중요도|○|보관 해제|외부에서 보관해도 이어진 습관의 순서를 앱처럼 정리|
 |습관 영구 삭제|○|○|○|○|되돌리기 없음|습관과 기록이 함께 사라짐|
 |여러 습관 완료·시간대·요일·차례로 묶기·연결 해제·보관|일부|여러 제안|일부|기록·보관 한 건씩|앱 즉시|기기 연결 순서 도구 없음|
 |루틴 실행·다음·중지·앱 열기|설정 일부|화면 열기|×|×|—|기기 실행 상태|
-|뽀모도로·교차 과목 순환 추가·수정·삭제|○|○|×|×|비서 삭제 즉시|외부 순환 도구 없음|
+|뽀모도로·교차 과목 순환 추가·수정·삭제|○|○|○|○|비서 삭제 즉시, 외부 되돌리기 없음|외부 삭제는 미리보기 확인 뒤|
+|쉬는 시간에 할 것 추가·삭제, 루틴 실행 시간 버튼 추가·삭제|○|○|○|○|앱 즉시, 외부 되돌리기 없음|외부에서 할 것을 삭제할 때는 미리보기 확인 뒤|
 |하루 유형 이름·ID·숨긴 기본 유형·사용처 조회|○|—|○|—|—|보관과 연결 끊긴 ID 별도 표시|
 |유형 추가·기본 유형 다시 표시|○|○|○|○|추가한 유형은 삭제로 취소|방금 추가한 유형을 같은 요청에서 바로 쓰지는 못함|
 |유형 이름·아이콘·순서 바꾸기|○|○|○|○|다시 바꾸면 됨|기본 유형 두 개의 이름과 자리는 고정|
@@ -136,6 +137,8 @@
 |앱|delete_habit|습관과 모든 기록을 삭제합니다. 되돌리기 없음. 보관하면 나중에 꺼낼 수 있습니다.|
 |앱|delete_task|열린 일은 직후 취소할 수 있습니다. 완료한 일은 영구 삭제하며 되돌리기 없음.|
 |앱|delete_rotation|삭제 직후 안내에서 취소하면 기존 순서에 다시 넣습니다.|
+|앱|delete_break_idea, remove_run_length|삭제 직후 취소하면 원래대로 돌아갑니다. 습관에 이미 설정한 시간은 그대로입니다.|
+|외부|delete_task rotations, break_ideas|미리 본 내용과 이름이 그대로일 때만 삭제합니다. 습관과 기록은 남습니다. 되돌리기 없음.|
 |앱|start_focus, pause_focus, resume_focus, finish_focus|다른 변경과 함께 제안하고 적용할 수 있습니다. 타이머 조작은 되돌리기 없음.|
 |앱|update_habit|주기·목표 변경도 다른 변경과 함께 적용합니다. 일반 수정은 즉시 취소할 수 있고 목표 이전은 되돌리기 없음.|
 |외부|delete_task|하위 작업과 완료 내역까지 영구 삭제합니다. 되돌리기 없음.|
@@ -159,3 +162,11 @@ rename takes title, move takes after_id (null for first), set takes date, day_re
 Use `remove_habit` mode `delete_step` with habit_id and step_id. Show the preview before resending with revision,
 expected title, confirm_token and confirm_delete true. Read again on conflict. Only a direct app checkbox tap completing a checklist can log an empty single-count day.
 Assistant and MCP step operations never change parent logs. Undoing a check leaves the habit log alone. Deleted habits retain detached step history.
+
+## Habit details, rotations, break ideas and run lengths
+
+`add_habit` and `edit_item` area `habits` take the same optional details. Rename, archive and position stay separate edits, and the goal changes only in the app.
+Everything is checked before the first write. When only a later part fails, the reply says which part to send again.
+`list_habits` view `run_setup` lists rotations, break ideas, own run lengths and, with personal permission, the apps already linked in the owner's records.
+An app can be chosen only from that list, because the server does not know what is installed. Without the permission links are kept but not shown.
+Fields and entries the server does not know stay in the records. A list it cannot read is never overwritten.

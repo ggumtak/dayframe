@@ -21,3 +21,10 @@ export function keepSubjectLinks(
     };
   });
 }
+
+/** The app 에일리 was asked to link to a 과목 wins over the one it kept; `clear` takes it away. */
+export function withAskedApp(subject: PomodoroSubject, asked: PomodoroSubject): PomodoroSubject {
+  if (!asked.app) return subject;
+  const { app: _app, appLabel: _label, ...rest } = subject;
+  return asked.app === 'clear' ? rest : { ...rest, app: asked.app, ...(asked.appLabel ? { appLabel: asked.appLabel } : {}) };
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { keepSubjectLinks } from './subjectApps.ts';
+import { keepSubjectLinks, withAskedApp } from './subjectApps.ts';
 
 const before = [
   { name: '일본어 단어', minutes: 25, app: 'com.ichi2.anki', appLabel: 'AnkiDroid' },
@@ -33,4 +33,11 @@ test('a link to a habit that is gone gives way to the live habit of the same nam
   assert.deepEqual(keepSubjectLinks([{ name: '독서', habitId: 'new' }], previous, live), [{ name: '독서', habitId: 'new', app: 'com.ridi' }]);
   assert.equal(keepSubjectLinks([{ name: '독서' }], previous, live)[0].habitId, 'old', 'nothing better was found');
   assert.equal(keepSubjectLinks([{ name: '독서', habitId: 'new' }], previous, () => true)[0].habitId, 'old');
+});
+
+test('an app asked for replaces the kept one, and clear takes it away', () => {
+  assert.deepEqual(withAskedApp(before[1], { name: '독서', app: 'com.new', appLabel: '새 앱' }), { ...before[1], app: 'com.new', appLabel: '새 앱' });
+  assert.deepEqual(withAskedApp(before[1], { name: '독서', app: 'com.new' }), { name: '독서', minutes: 25, habitId: 'h1', app: 'com.new' });
+  assert.deepEqual(withAskedApp(before[1], { name: '독서', app: 'clear' }), { name: '독서', minutes: 25, habitId: 'h1' });
+  assert.equal(withAskedApp(before[1], { name: '독서' }), before[1]);
 });

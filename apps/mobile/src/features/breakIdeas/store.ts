@@ -11,9 +11,12 @@ export const breakIdeas = createLocalStore<BreakIdea[]>({
   parse: raw => parseBreakIdeas(JSON.parse(raw)),
 });
 
-export function addBreakIdea(text: string): void {
+export function addBreakIdea(text: string): BreakIdea | null {
   const body = text.trim().slice(0, MAX_BREAK_IDEA_CHARS);
-  if (body) breakIdeas.set((list) => [...list, { id: uuid(), text: body }]);
+  if (!body) return null;
+  const idea = { id: uuid(), text: body };
+  breakIdeas.set((list) => [...list, idea]);
+  return idea;
 }
 
 export function removeBreakIdea(id: string): BreakIdea | undefined {

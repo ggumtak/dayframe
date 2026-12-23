@@ -119,7 +119,7 @@ export const OPERATIONS: readonly Operation[] = [
   read('run.read', INCLUDED, at('list_habits', undefined, 'run_setup')),
   write('rotation.edit', ai('add_rotation', 'update_rotation'), at('edit_item', 'rotations', undefined, 'name', 'subjects', 'focus_minutes', 'rest_minutes', 'rounds')),
   remove('rotation.delete', ai('delete_rotation'), at('delete_task', 'rotations', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
-  write('run.lengths', ai('add_run_length', 'delete_run_length'), at('edit_item', 'run_lengths', undefined, 'add_minutes', 'remove_minutes')),
+  write('run.lengths', ai('add_run_length', 'remove_run_length'), at('edit_item', 'run_lengths', undefined, 'add_minutes', 'remove_minutes')),
 
   // Day types
   read('day_type.read', INCLUDED, by('get_day_types')),

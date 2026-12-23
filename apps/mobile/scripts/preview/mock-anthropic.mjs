@@ -219,6 +219,17 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘') {
+    const idea = JSON.parse(/"breakIdeas":(\[.*?\])/.exec(user)?.[1] ?? '[]')[0];
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('add_break_idea', '', [['title', '창밖 보기']]),
+      commandAction('delete_break_idea', idea?.id ?? ''),
+      commandAction('add_run_length', '', [['duration_minutes', '40']]),
+      commandAction('remove_run_length', '', [['duration_minutes', '90']]),
+      commandAction('add_rotation', '', [['rotation_name', '언어'], ['rotation_subjects', '단어 외우기|25|com.example.books, 듣기|15']]),
+    ] };
+  }
+
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
     ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
   if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };

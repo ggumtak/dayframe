@@ -1,5 +1,6 @@
-import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/assistant';
+import { applyTaskApp, describeApp, describeSubjectApps, linkedTaskApps } from '@/features/appLink/assistant';
 import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
+import { breakIdeas } from '@/features/breakIdeas/store';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
@@ -200,7 +201,8 @@ import {
   rotationSummaryLabel,
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
-import { keepSubjectLinks } from '@/features/routineRun/subjectApps';
+import { routineDurations } from '@/features/routineRun/store';
+import { keepSubjectLinks, withAskedApp } from '@/features/routineRun/subjectApps';
 import { getPreference, writePreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
@@ -590,7 +592,7 @@ function enrichPomodoroSubjects(
       ...(meta?.app ? { app: meta.app } : {}),
       ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
     };
-  }), previous, (id) => active.has(id));
+  }), previous, (id) => active.has(id)).map((subject, index) => withAskedApp(subject, subjects[index]));
 }
 
 function formatOrderedPreview(names: readonly string[]): string {
@@ -1000,7 +1002,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     return {
       title: displayTitle,
       detail: [
-        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText, minutesText, appText, quoteText, reminder,
+        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText,
+        ...describeSubjectApps(action.habitPomodoroSubjects === 'clear' ? null : action.habitPomodoroSubjects), minutesText, appText, quoteText, reminder,
         taken ? '같은 이름의 습관 있음' : null,
       ].filter(Boolean).join(' · '),
       priority: action.priority,
@@ -1040,6 +1043,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
+    if (action.habitPomodoroSubjects !== 'clear') parts.push(...describeSubjectApps(action.habitPomodoroSubjects));
     parts.push(...describeApp(action.habitApp ?? undefined));
     if (action.habitEmoji === 'clear') parts.push('아이콘 삭제');
     else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
@@ -1175,7 +1179,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       : null;
     return {
       title: action.rotationName ?? '새 교차 뽀모도로',
-      detail: summary,
+      detail: [summary, ...describeSubjectApps(action.rotationSubjects)].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,
@@ -1189,7 +1193,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       parts.push(`이름 → ${action.rotationName}`);
     }
     if (action.rotationSubjects?.length) {
-      parts.push(action.rotationSubjects.map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '));
+      parts.push(action.rotationSubjects.map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '), ...describeSubjectApps(action.rotationSubjects));
     }
     if (action.rotationFocus !== null) parts.push(`집중 ${formatDurationMinutes(action.rotationFocus)}`);
     if (action.rotationRest !== null) parts.push(`휴식 ${formatDurationMinutes(action.rotationRest)}`);
@@ -4188,7 +4192,7 @@ export default function AskAssistant() {
       habits: directoryHabits.all, lists: contextLists, filters,
       order: itemOrder(liveOpen, liveProjects, liveSections, (id) => !!projectMetaRef.current[id]?.pinned),
       subtasks: (id) => [...liveOpen, ...liveCompletedSorted].filter((task) => task.parent_task_id === id).length,
-      templates: [...templates.custom, ...templates.builtin],
+      templates: [...templates.custom, ...templates.builtin], breakIdeas: await breakIdeas.getWhenReady(), runLengths: await routineDurations.getWhenReady(),
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
       dayData: { calendar: liveDayTypes, meta: liveHabitMeta },
