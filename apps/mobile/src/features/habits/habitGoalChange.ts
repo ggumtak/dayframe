@@ -63,6 +63,18 @@ const checksWaiting = (id: string) => queryClient.isMutating({
   predicate: (mutation) => (mutation.state.variables as { habitId?: string } | undefined)?.habitId === id,
 }) > 0;
 
+/** Deletes the copy that is not kept. Without a connection it waits in the write queue, so no second habit stays behind. */
+async function discard(id: string): Promise<void> {
+  try {
+    await api.deleteHabit(id);
+  } catch {
+    const waiting = queryClient.getMutationCache().build<void, Error, string, unknown>(queryClient, {
+      mutationKey: writes.deleteHabit, meta: { silentError: true },
+    });
+    void waiting.execute(id).catch(() => {});
+  }
+}
+
 const logsKey = (logs: readonly HabitLog[]) =>
   logs.map((log) => `${log.log_date} ${log.status} ${log.count}`).sort().join('\n');
 
@@ -95,6 +107,10 @@ async function runHabitGoalMigration(
     target_count: targetCount,
     timezone: habit.timezone,
     start_date: habit.start_date,
+  }).catch(async (error: unknown) => {
+    // It may have been made all the same: only the reply was lost.
+    await discard(newId);
+    throw error;
   });
 
   // Step 3: Replay every historical log onto `newId` with bounded concurrency; roll back `newId` on any error.
@@ -131,7 +147,7 @@ async function runHabitGoalMigration(
   }
 
   if (failed) {
-    await api.deleteHabit(newId).catch(() => {});
+    await discard(newId);
     throw replayError;
   }
 
@@ -140,7 +156,7 @@ async function runHabitGoalMigration(
     try {
       finalHabit = await api.updateHabit(newId, { archive: true });
     } catch (error) {
-      await api.deleteHabit(newId).catch(() => {});
+      await discard(newId);
       throw error;
     }
   }
@@ -164,7 +180,7 @@ async function runHabitGoalMigration(
     const latest = await api.habitLogs(oldId);
     if (checksWaiting(oldId) || logsKey(latest) !== logsKey(existingLogs)) throw new Error('Habit was checked during the change');
   } catch (error) {
-    await api.deleteHabit(newId).catch(() => {});
+    await discard(newId);
     throw error;
   }
 
@@ -235,20 +251,14 @@ async function runHabitGoalMigration(
     console.warn('[habitGoalChange] Could not move the meditation target');
   }
 
-  // Step 5: Delete old habit on the server (if this fails after `newId` succeeded, warn and still refresh caches).
-  let deletedOld = false;
-  try {
-    await api.deleteHabit(oldId);
-    deletedOld = true;
-  } catch (error) {
-    console.warn('[habitGoalChange] Failed to delete previous habit after migration:', error);
-  }
+  // Step 5: Delete the old habit on the server, now or once there is a connection again.
+  await discard(oldId);
 
   // Step 6: Update & invalidate React Query caches.
   await queryClient.cancelQueries({ queryKey: keys.habits });
   queryClient.setQueryData<Habit[]>(keys.habits, (habits) => {
     const list = (habits ?? []).filter((item) => item.id !== newId);
-    if (deletedOld && list.some((item) => item.id === oldId)) {
+    if (list.some((item) => item.id === oldId)) {
       return list.map((item) => (item.id === oldId ? finalHabit : item));
     }
     return [finalHabit, ...list];

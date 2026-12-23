@@ -34,7 +34,8 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       run('link'); store.book = edit(store.book); run('reply');
     };
     export const accessMeditation = async (owner, edit) => { store.meditation = edit(store.meditation ?? new Map()); };
-    export const queryClient = new Proxy({}, { get: (_, name) => () => name === 'isMutating' ? store.waiting ?? 0 : undefined }),
+    export const queryClient = new Proxy({}, { get: (_, name) => () => name === 'isMutating' ? store.waiting ?? 0
+        : name === 'getMutationCache' ? { build: () => ({ execute: async id => { store.queued = id; } }) } : undefined }),
       keys = queryClient, writes = {}, sendPendingWrites = async () => { run('send'); store.waiting = store.stuck; },
       habitOrder = { reload: () => {}, get: () => [], set: () => {} }, todayOrder = habitOrder,
       pomodoroRotations = habitOrder, taskLinks = habitOrder, loadReminderOverrides = () => ({habits:{}}),
@@ -53,7 +54,7 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
   } });
   try {
     const { changeHabitGoal } = await import('../habits/habitGoalChange.ts');
-    const { trace, store } = await import(url);
+    const { trace, store, api } = await import(url);
     const run = () => changeHabitGoal(habit, { cadence: 'daily', target_count: 2 });
     store.fail = 'read';
     await assert.rejects(run());
@@ -76,6 +77,20 @@ test('live goal flow links once after replay, tolerates uncertain disk replies a
       assert.deepEqual(settings(store.meditation).completionTarget, { kind: 'habit', id: id === old ? result.id : id });
       trace.length = 0;
     }
+    // No connection when the copy has to go, or a create whose reply was lost: the deletion waits in the write queue.
+    const removeNow = api.deleteHabit;
+    api.deleteHabit = async () => { throw Error('offline'); };
+    for (const fail of ['create', 'replay']) {
+      Object.assign(store, { fail, queued: undefined, created: undefined });
+      await assert.rejects(run());
+      assert.match(store.queued, /^[\da-f-]{36}$/);
+      assert.notEqual(store.queued, old);
+    }
+    store.fail = 'none';
+    await run();
+    assert.equal(store.queued, old);
+    api.deleteHabit = removeNow;
+    trace.length = 0;
     // Checks still on their way are sent first; while they can't be, nothing is copied.
     Object.assign(store, { fail: 'none', waiting: 1, stuck: 1 });
     await assert.rejects(run());
