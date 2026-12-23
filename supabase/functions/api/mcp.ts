@@ -6,12 +6,13 @@ import { appendStep, catalogKey, checksKey as stepChecksKey, emptySteps, project
 import { areas, type Area, memoChange, personalKey, personalValue, RecordError } from "../../../packages/shared/personalRecords.ts";
 import { DayError, dayKeys, dayTransaction, dayView, equalData, readDayData } from "../../../packages/shared/dayChanges.ts";
 import { Temporal } from "@js-temporal/polyfill";
-import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskCompletion, TaskTag, User } from "../../../packages/shared/types.ts";
+import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskTag, User } from "../../../packages/shared/types.ts";
 import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { MAX_DIARY_CHARS } from "../../../packages/shared/diary.ts";
 import { cleanHabit, cleanTasks } from "./cleanup.ts";
+import { completeWithSubtasks, CompletionFailure } from "./completion.ts";
 import { copyTask } from "./copyTask.ts";
 import { editHabit, editRunSetup, habitHelp, habitProperties, habitReader, hasHabitDetails, isRunArea, planHabit, readRunSetup, runAreas, runProperties } from "./habitDetails.ts";
 import { dayTypeActions, dayTypeFields, dayTypeHelp, editDayTypeRecord } from "./dayTypes.ts";
@@ -1107,14 +1108,13 @@ export const tools: Tool[] = [
   },
   {
     name: "complete_task", title: "Complete a task", annotations: { ...write, idempotentHint: false },
-    description: "Marks a task done (\"끝냈어\", \"했어\", \"완료\"). A repeating task moves to its next date instead of closing.",
+    description: "Marks a task done (\"끝냈어\", \"했어\", \"완료\"). A repeating task moves to its next date instead of closing. "
+      + "As in the app, a one-off task takes its open subtasks with it and a repeating checklist unchecks its subtasks for the next round. The answer counts them: tell the user. If it says it stopped halfway, follow what it says.",
     inputSchema: object({ task_id: taskId }, ["task_id"]),
     async run(api, args) {
-      const id = identifier(args.task_id, "task_id");
-      const task = await api.call<Task>("GET", "tasks/" + id);
-      const done = await api.call<TaskCompletion>("POST", "tasks/" + id + "/complete",
-        { request_id: crypto.randomUUID(), expected_updated_at: task.updated_at });
-      return done.task.completed_at ? { completed: task.title } : { completed: task.title, next_due: localDue(done.task) };
+      const { task, subtasks_completed, subtasks_reset } = await completeWithSubtasks(api, identifier(args.task_id, "task_id"));
+      return { completed: task.title, ...(task.completed_at ? {} : { next_due: localDue(task) }),
+        ...(subtasks_completed ? { subtasks_completed } : {}), ...(subtasks_reset ? { subtasks_reset } : {}) };
     },
   },
   {
@@ -1476,7 +1476,7 @@ async function dispatch(message: Message, api: () => Context): Promise<Json> {
         return done({ content: [{ type: "text", text: JSON.stringify(result) }] });
       } catch (error) {
         // Bad input is reported to the assistant so it can correct itself; anything else stays generic.
-        const reason = error instanceof ToolFailure || error instanceof ConfirmFailure || error instanceof RecordError || error instanceof DayError || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof ProgramFailure || error instanceof InvalidSchedule ? error.message
+        const reason = error instanceof ToolFailure || error instanceof ConfirmFailure || error instanceof CompletionFailure || error instanceof RecordError || error instanceof DayError || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof ProgramFailure || error instanceof InvalidSchedule ? error.message
           : error instanceof RangeError ? "That date or time does not exist" : "Dayframe could not complete this right now";
         return done({ content: [{ type: "text", text: reason }], isError: true });
       }

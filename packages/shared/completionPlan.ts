@@ -1,4 +1,4 @@
-// What completing tasks does to their subtasks, kept free of React Native so node:test can check it.
+// What completing tasks does to their subtasks, for the app and the MCP tool. Kept free of React Native so node:test can check it.
 
 interface PlanTask { id: string; parent_task_id: string | null; recurrence_rule: string | null }
 

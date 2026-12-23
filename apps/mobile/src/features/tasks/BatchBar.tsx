@@ -43,7 +43,7 @@ import {
   sharedParentDefaults, shiftedPlusOneDay,
 } from './batchGroup';
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
-import { completionPlan } from './completionPlan';
+import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColor } from './listColors';
 import { MAX_MIT_COUNT } from './mit';
 import { useDailyFocus } from './mitStore';
