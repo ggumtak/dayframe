@@ -101,7 +101,7 @@ export function stableUuid(text: string): string {
 export const HABIT_PREFIX = 'habit-';
 export interface HabitReminderInput {
   id: string; time: string; timezone: string;
-  /** The last day already covered by a met goal: today for a daily habit, Sunday for a weekly one. Null if not met. */
+  /** The last day already covered by a met goal: today for a daily habit, the end of its week for a weekly one. Null if not met. */
   doneThrough: string | null;
   /** The owner's day boundary (0–5 h past midnight): dates here are logical days, as in the app. */
   dayStartHour?: number;
