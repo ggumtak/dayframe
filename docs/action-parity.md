@@ -65,7 +65,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |F3 focus history and stats|Focus tab|`dayframe-focus-meta-v1`|context only|`list_history` focus|none|—|—|—|—|mcp.test|implemented|
 |F4 interleaved pomodoro|Focus tab|`dayframe-pomodoro-rotations-v1`, `dayframe-pomodoro-progress-v1`|`add_rotation`, `update_rotation`, `delete_rotation`|none yet|personal|yes|delete confirms|app toast|record sync|ai.test|next|
 |F5 break ideas|Focus break|`dayframe-break-ideas-v1`|none yet|none yet|personal|—|—|—|record sync|—|next|
-|W1 thought diary|Diary tab|diary record|`add_diary`, `delete_diary`|`get_personal_record` thought (read only)|personal|yes|delete confirms|app toast|record sync|ai.test|next|
+|W1 thought diary|Diary tab|diary record|`add_diary`, `delete_diary`, read via attachment|`get_personal_record` thought (one date or a range, read only)|personal|yes|delete confirms|app toast|record sync|ai.test|next|
 |W2 rewrite diary (우정잉 일기)|Diary tab|rewrite record|none (`open_screen` only)|none|—|—|—|—|record sync|—|excluded: private writing, never shared with an assistant|
 |W3 insights and commitments|Growth|`dayframe-insights-v1`|`add_insight`, `update_insight`, `delete_insight`|`get_personal_record` insights (read only)|personal|yes|delete confirms|app toast|record sync|ai.test|next|
 |W4 mistakes|Diary → 실수노트|`dayframe-mistake-notes-v1`, mistake memo|`add_mistake`, `update_mistake`, `delete_mistake`|`get_personal_record` mistakes (read only)|personal|yes|delete confirms|app toast|record sync|workspaceCommands.test|next|

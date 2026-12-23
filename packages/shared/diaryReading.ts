@@ -167,7 +167,7 @@ export function readingRules({ start, dayStartHour, kinds, appLines, other, open
   ].join('\n');
 }
 
-const splitsPair = (text: string, at: number) =>
+export const splitsPair = (text: string, at: number) =>
   at > 0 && at < text.length && /[\uD800-\uDBFF]/.test(text[at - 1]) && /[\uDC00-\uDFFF]/.test(text[at]);
 
 /** The end of a piece of `text` from `start`, at most `size` long: after a line break if one is near, never inside a character. */

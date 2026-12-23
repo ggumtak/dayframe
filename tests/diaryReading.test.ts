@@ -8,6 +8,7 @@ const at = '2026-01-01T00:00:00.000Z';
 const map = (days: Record<string, string | { content: string; otherTexts: string[] }>): DiaryMap =>
   parseDiaryMap(JSON.stringify(Object.fromEntries(Object.entries(days).map(([date, day]) =>
     [date, { createdAt: at, updatedAt: at, ...(typeof day === 'string' ? { content: day } : day) }]))));
+const whole = (text: string) => !/[\uD800-\uDFFF]/u.test(text);
 const file = (days: DiaryMap, start: string, hour = 0) => buildDiaryFile(readingDays(days, start), start, hour).text;
 
 test('the start date divides whole days, and only a cleared value means undecided', () => {
@@ -121,9 +122,9 @@ test('pieces of a long day join back exactly and never cut a character in half',
       i = end;
     }
     assert.equal(pieces.join(''), long);
-    assert.ok(pieces.every(piece => piece.isWellFormed()));
+    assert.ok(pieces.every(whole));
   }
   assert.equal(pieceEnd('짧은 글', 0, 100), 4);
-  assert.ok(long.slice(tailStart(long, 501)).isWellFormed());
+  assert.ok(whole(long.slice(tailStart(long, 501))));
   assert.equal(tailStart('짧은 글', 100), 0);
 });
