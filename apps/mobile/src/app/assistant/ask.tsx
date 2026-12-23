@@ -101,6 +101,7 @@ import { PRIORITY_LABEL } from '@/features/ai/labels';
 import {
   buildCommandTaskTree,
   collectCommandTaskIds,
+  commandTaskNotes,
   COMMAND_SYSTEM,
   type CommandCompletedTaskInput,
   type CommandDayScheduleInput,
@@ -122,6 +123,7 @@ import {
   type CommandHabitDays,
   type CommandInstalledApp,
   commandSchema,
+  notesMoved,
 } from '@/features/ai/schemas';
 import { appsForPrompt } from '@/features/ai/installedApps';
 import {
@@ -2679,6 +2681,10 @@ export default function AskAssistant() {
           if (action.taskKind && !kindOf) continue;
           const existing = liveTaskById.get(action.taskId);
           if (!existing) continue;
+          if (notesMoved(action, existing.notes)) {
+            staleCount += 1;
+            continue;
+          }
 
           const patch: TaskPatch = {};
           const revert: TaskPatch = {};
@@ -4372,6 +4378,7 @@ export default function AskAssistant() {
           tagIds: liveTags.map((tag) => tag.id),
           tagNames: liveTags.map((tag) => tag.name),
           taskIds: collectCommandTaskIds(contextTasks),
+          taskNotes: commandTaskNotes(contextTasks, shareWriting),
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
           steps,
           habitIds: contextHabits.map((habit) => habit.id),
