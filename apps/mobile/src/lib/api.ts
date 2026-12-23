@@ -10,6 +10,7 @@ import type {
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
 import { fetchText } from './supabaseFetch';
+import { tokenOwner } from './tokenOwner';
 
 export {
   ApiFailure, isPermanentFailure, isServerError, isUnreachable, MutationAbortedError, rejectsField, shouldRetryWrite,
@@ -96,7 +97,8 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
   let response = await send(path, options, token);
   if (response.status === 401 && !options.anonymous && options.retryUnauthorized !== false) {
     // The token can expire between the local check and the server's; refresh once and retry.
-    token = await refreshedToken(options.owner);
+    // The retry must go to the same account: the owner may have signed out and someone else in while this waited.
+    token = await refreshedToken(options.owner ?? (token ? tokenOwner(token) : undefined));
     if (token) response = await send(path, options, token);
   }
   if (response.failure) throw response.failure;
@@ -178,17 +180,22 @@ async function sincePages<T>(
 
 const json = <T>(path: string, method: string, body?: object) => request<T>(path, { method, body: body ?? {} });
 
-// Every page, conflict read and link shares the capture owner's token policy, including 401 retries.
-export function captureApi(owner: string) {
+/**
+ * What creating a task touches, bound to the account that wrote it: every page, conflict read and link stops, 401
+ * retries included, once another account is signed in. Used by the app's own task writes and by the widget.
+ */
+export function accountApi(owner: string) {
   if (!owner) throw new ApiFailure(401, 'UNAUTHORIZED', 'Missing account');
   const pages = <T>(path: string) => backupPages<T>((offset, limit) => accountRead(owner, path, { offset, limit }));
   return {
     projects: () => pages<Project>('/projects'),
+    createProject: (input: ProjectInput) => request<Project>('/projects', { owner, method: 'POST', body: input }),
     tags: () => pages<Tag>('/tags'),
     createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
     task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
     attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
+    detachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'DELETE' }),
   };
 }
 

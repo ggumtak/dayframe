@@ -1,14 +1,14 @@
 import { listChecks, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { MutationAbortedError } from '@/lib/apiErrors';
+import { ApiFailure, MutationAbortedError } from '@/lib/apiErrors';
 import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
-import { api, ApiFailure, rejectsField } from '@/lib/api';
+import { accountApi, api, rejectsField } from '@/lib/api';
 import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
@@ -50,12 +50,30 @@ function hasPendingTaskWrite(taskId: string): boolean {
   return hasOtherPendingTaskMutation(mutations, taskId);
 }
 
-async function ensureProject(name: string): Promise<Project> {
+/**
+ * One write of the signed-in account. Its text goes out only with that account's token, and `current` stops the write
+ * between requests: signed out, it waits in the queue like any 401; under another account it ends.
+ */
+function accountWrite() {
+  const owner = claimedAccountId();
+  const current = () => {
+    const now = claimedAccountId();
+    if (!now) throw new ApiFailure(401, 'UNAUTHORIZED', 'No session');
+    if (now !== owner) throw new MutationAbortedError();
+    return true;
+  };
+  current();
+  return { api: accountApi(owner!), current };
+}
+type AccountWrite = ReturnType<typeof accountWrite>;
+
+async function ensureProject(name: string, { api, current }: AccountWrite): Promise<Project> {
   const find = (list: Project[] | undefined) => list?.find((project) => sameName(project.name, name));
   const cached = find(queryClient.getQueryData<Project[]>(keys.projects));
   if (cached) return cached;
   try {
     const created = await api.createProject({ name });
+    current();
     queryClient.setQueryData<Project[]>(keys.projects, (list) => [...(list ?? []), created]);
     return created;
   } catch (error) {
@@ -66,13 +84,12 @@ async function ensureProject(name: string): Promise<Project> {
   }
 }
 
-async function ensureTag(name: string): Promise<Tag> {
+async function ensureTag(name: string, { api, current }: AccountWrite): Promise<Tag> {
   const find = (list: Tag[] | undefined) => list?.find(tag => tagKey(tag.name) === tagKey(name));
   const cached = find(queryClient.getQueryData<Tag[]>(keys.tags));
   if (cached) return cached;
-  const owner = claimedAccountId();
-  const tag = await resolveTag(name, api, () => owner === claimedAccountId());
-  if (owner !== claimedAccountId()) throw new MutationAbortedError();
+  const tag = await resolveTag(name, api, current);
+  current();
   queryClient.setQueryData<Tag[]>(keys.tags, list => list && [...list.filter(item => item.id !== tag.id), tag]);
   return tag;
 }
@@ -85,26 +102,42 @@ function validateTagIds(ids: string[]) {
   for (const tag of tags ?? []) if (ids.includes(tag.id)) validateTag(tag.name);
 }
 
+/**
+ * A confirmed kind on every cached copy of the task. Completing it while the change was in flight had already copied the
+ * old kind to the completed lists and the day's history, where undo and an offline backup would pick it up again.
+ * Only the rows change: their freshness still decides which copy is the newest and what is fetched again.
+ */
+function confirmKind(taskId: string, kind: TaskKind | undefined, draftsOnly = false) {
+  const stale = (task: Task) => task.id === taskId && task.kind !== kind && !(draftsOnly && task.user_id);
+  const edit = <T>(key: readonly unknown[], hit: (row: T) => boolean, change: (row: T) => T) => {
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: key })) {
+      const rows = query.state.data as T[] | undefined;
+      if (rows?.some(hit)) query.setState({ data: rows.map(row => (hit(row) ? change(row) : row)) });
+    }
+  };
+  for (const key of [keys.tasks, keys.completedTasks]) edit<Task>(key, stale, task => ({ ...task, kind }));
+  edit<TaskCompletion>(keys.done, row => stale(row.task), row => ({ ...row, task: { ...row.task, kind } }));
+}
+
 async function writeKind({ taskId, kind }: KindChange) {
-  const owner = claimedAccountId();
-  const current = () => !!owner && owner === claimedAccountId();
-  if (!current()) throw new MutationAbortedError();
+  const write = accountWrite();
+  const { api, current } = write;
   await hold(keys.tasks, keys.tags, keys.taskTags);
-  if (!current()) throw new MutationAbortedError();
+  current();
   const change: SetTaskTagsVars = { taskId, attach: [], detach: [] };
   if (kind === 'check') {
-    change.attach.push(await attachCheck(taskId, ensureTag, api.attachTag, current));
+    change.attach.push(await attachCheck(taskId, name => ensureTag(name, write), api.attachTag, current));
   } else {
     // Re-read on removal: another device may have created the tag since our last fetch.
     for (const tag of await api.tags()) {
       if (!isHiddenTag(tag.name)) continue;
-      if (!current()) throw new MutationAbortedError();
+      current();
       await api.detachTag(taskId, tag.id);
       change.detach.push(tag.id);
     }
   }
-  if (!current()) throw new MutationAbortedError();
-  editTasks(tasks => tasks.map(t => t.id === taskId ? { ...t, kind } : t));
+  current();
+  confirmKind(taskId, kind);
   queryClient.setQueryData<TaskTag[]>(keys.taskTags, links => links && applyOptimisticTaskTags(links, change));
 }
 
@@ -156,13 +189,26 @@ export function discardRejectedLine(row: RejectedLine) {
   });
 }
 
-async function postTask(vars: CreateTaskVars, owner: string | null) {
+/** Files the draft in the list its create will use, unless it was moved since: a backup has the row, not the queue. */
+function fileDraft({ id, input }: CreateTaskVars) {
+  const moved = queryClient.getMutationCache().findAll({ mutationKey: writes.updateTask, status: 'pending' }).some(m => {
+    const update = m.state.variables as UpdateTaskVars;
+    return update.id === id && 'project_id' in update.patch;
+  });
+  if (moved) return;
+  editTasks(rows => rows.map(row => (row.id === id && !row.user_id && !row.project_id
+    ? { ...row, project_id: input.project_id ?? null } : row)));
+}
+
+async function postTask(vars: CreateTaskVars, write: AccountWrite) {
+  const { api, current } = write;
   if (vars.created) return { task: await api.task(vars.id), repair: false };
-  await resolveNamedList(vars, ensureProject, resolvedListChecks, async () => {
-    if (!owner || owner !== claimedAccountId()) throw new MutationAbortedError();
+  await resolveNamedList(vars, name => ensureProject(name, write), resolvedListChecks, async () => {
+    current();
+    fileDraft(vars);
     await checkpointWrites();
   });
-  if (!owner || owner !== claimedAccountId()) throw new MutationAbortedError();
+  current();
   const kind = vars.taskKind ?? (vars.tagNames?.some(isHiddenTag) ? 'check' : undefined);
   return createOnce(api, { ...vars.input, id: vars.id, kind });
 }
@@ -171,9 +217,11 @@ queryClient.setMutationDefaults(writes.createTask, {
   scope,
   mutationFn: async (vars: CreateTaskVars) => {
     const owner = claimedAccountId();
-    const { task, repair } = await postTask(vars, owner).catch(error => {
+    const write = accountWrite();
+    const { api, current } = write;
+    const { task, repair } = await postTask(vars, write).catch(error => {
       const row = !vars.created && rejectedLine(error, vars);
-      if (row && owner && owner === claimedAccountId()) {
+      if (row && owner === claimedAccountId()) {
         queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
           ...(rows ?? []).filter(item => item.id !== row.id), row,
         ]);
@@ -181,14 +229,14 @@ queryClient.setMutationDefaults(writes.createTask, {
       throw error;
     });
     // A rejected tag does not mean the task itself failed. Never offer a second copy of it.
-    if (!owner || owner !== claimedAccountId()) throw new MutationAbortedError();
+    current();
     // From this point, pending ordinary tags have no say in classification. In
     // particular a replay may have just read another device's newer explicit choice.
     vars.created = true;
     vars.remainingTags ??= (vars.tagNames ?? []).filter(name => !isHiddenTag(name));
-    editTasks(tasks => tasks.map(row => row.id === task.id && !row.user_id ? { ...row, kind: task.kind } : row));
+    confirmKind(task.id, task.kind, true);
     if (vars.remainingTags.length) await checkpointWrites();
-    if (owner !== claimedAccountId()) throw new MutationAbortedError();
+    current();
     if (repair) {
       showToast(kindCopy.repair(task.title), {
         actionLabel: kindCopy.retry, onAction: () => {
@@ -197,11 +245,10 @@ queryClient.setMutationDefaults(writes.createTask, {
       });
     }
     await finishTags(vars, vars.tagNames ?? [], async name => {
-      if (owner !== claimedAccountId()) throw new MutationAbortedError();
-      const tag = await ensureTag(name);
-      if (owner !== claimedAccountId()) throw new MutationAbortedError();
+      current();
+      const tag = await ensureTag(name, write);
       await api.attachTag(task.id, tag.id);
-      if (owner !== claimedAccountId()) throw new MutationAbortedError();
+      current();
     }, checkpointWrites);
     return task;
   },
@@ -338,7 +385,7 @@ queryClient.setMutationDefaults(writes.completeTask, {
       const updated = list.map((item) => {
         if (!replaced && item.task.id === result.task.id && sameInstant(item.completed_at, optimisticAt)) {
           replaced = true;
-          return result;
+          return { ...result, task: { ...result.task, kind: result.task.kind ?? item.task.kind } };
         }
         return item;
       });
@@ -491,6 +538,7 @@ queryClient.setMutationDefaults(writes.setTaskTags, {
   scope,
   mutationFn: async (vars: SetTaskTagsVars) => {
     validateTagIds([...vars.attach, ...vars.detach]);
+    const { api } = accountWrite();
     const detachSet = new Set(vars.detach);
     const attachOnly = vars.attach.filter((tagId) => !detachSet.has(tagId));
     const overlap = vars.attach.filter((tagId) => detachSet.has(tagId));
@@ -557,6 +605,7 @@ queryClient.setMutationDefaults(writes.deleteSection, {
 queryClient.setMutationDefaults(writes.createProject, {
   scope,
   mutationFn: async (name: string) => {
+    const { api } = accountWrite();
     try {
       return await api.createProject({ name });
     } catch (error) {
@@ -612,6 +661,7 @@ queryClient.setMutationDefaults(writes.deleteProject, {
 queryClient.setMutationDefaults(writes.createTag, {
   scope,
   mutationFn: async (name: string) => {
+    const { api } = accountWrite();
     try {
       validateTag(name);
       return await api.createTag(name);
@@ -661,8 +711,9 @@ queryClient.setMutationDefaults(writes.attachTagByName, {
   meta: { silentError: true },
   mutationFn: async ({ taskId, name }: AttachTagByNameVars) => {
     validateTag(name);
-    const tag = await ensureTag(name);
-    await api.attachTag(taskId, tag.id);
+    const write = accountWrite();
+    const tag = await ensureTag(name, write);
+    await write.api.attachTag(taskId, tag.id);
     return tag;
   },
   onSuccess: (tag: Tag, { taskId }: AttachTagByNameVars) => {

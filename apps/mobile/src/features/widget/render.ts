@@ -25,7 +25,7 @@ import { completeOccurrence } from '@/features/reminders/complete';
 import { type AccentId, accentPalette, DEFAULT_ACCENT, parseAccent } from '@/features/settings/palettes';
 import { DEFAULT_PERSONAL_PREFS, parsePersonalPrefs, type StartOfWeek, type TimeFormat } from '@/features/settings/prefs';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
-import { ApiFailure, api, captureApi } from '@/lib/api';
+import { ApiFailure, api, accountApi } from '@/lib/api';
 import { deviceTimeZone, instantFor, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { countByDate } from '@/lib/occurrences';
@@ -784,7 +784,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
       ...(parsed?.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
       ...(parsed?.recurrence_local_time ? { recurrence_local_time: parsed.recurrence_local_time } : {}),
       ...(parsed?.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
-    }, parsed?.project ?? null, parsed?.tags ?? [], captureApi(owner), () => recordStorage.getItem('dayframe-project-meta-v1'),
+    }, parsed?.project ?? null, parsed?.tags ?? [], accountApi(owner), () => recordStorage.getItem('dayframe-project-meta-v1'),
     async () => !!owner && owner === await account(),
     () => changePendingAdds(items => checkpointCapture(items, item), true),
     async repair => {
@@ -1104,7 +1104,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
       };
       if (owner && (await readSnapshot()).repairs?.some(r => r.id === id && r.owner === owner)) {
         try {
-          await repairCheck(captureApi(owner), id, guard);
+          await repairCheck(accountApi(owner), id, guard);
           await update(current => ({ ...current, notice: null, repairs: current.repairs?.filter(r => r.id !== id) }));
           externalChange();
         } catch { /* Preserve the explicit repair action until the link is confirmed. */ }

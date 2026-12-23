@@ -138,13 +138,13 @@ test('all widget HTTP operations bind initial and refreshed tokens to the captur
     return next(name, context);
   } });
   t.after(() => hooks.deregister());
-  const { captureApi } = await import('../../lib/api.ts');
+  const { accountApi } = await import('../../lib/api.ts');
   const tokens: (string | null)[] = [];
   t.mock.method(globalThis, 'fetch', async (_path: string, init: RequestInit) => {
     tokens.push(new Headers(init.headers).get('Authorization'));
     return new Response('', { status: 401 });
   });
-  const bound = captureApi('A');
+  const bound = accountApi('A');
   for (const send of [bound.projects, bound.tags, () => bound.createTask(item), () => bound.task('t'),
     () => bound.createTag('office'), () => bound.attachTag('t', 'tag')]) {
     await assert.rejects(async () => send(), { status: 401 });

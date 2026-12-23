@@ -41,7 +41,7 @@ export function liveKinds(includeCompleted = false) {
 export function refreshKinds() {
   showToast(runCopy.loading, { actionLabel: '새로고침', onAction: () => {
     for (const key of [keys.tasks, keys.completedTasks, keys.tags, keys.taskTags]) {
-      void queryClient.invalidateQueries({ queryKey: key, refetchType: 'all' });
+      void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: 'all' });
     }
   } });
 }
