@@ -57,7 +57,7 @@ import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
-import { restoredSchedule } from './scheduleUndo';
+import { restoredSchedule, seriesPatches } from './scheduleUndo';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
 import type { TaskSelection } from './useTaskSelection';
 
@@ -434,7 +434,10 @@ export function BatchBar({
     }
 
     haptic.success();
-    for (const entry of entries) actions.update(entry.id, entry.patch);
+    for (const entry of entries) {
+      const task = selected.find((item) => item.id === entry.id)!;
+      for (const patch of seriesPatches(task, entry.patch)) actions.update(entry.id, patch);
+    }
     showToast(toastMessage(entries.length), {
       actionLabel: '실행 취소',
       onAction: () => {

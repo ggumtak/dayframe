@@ -1,4 +1,4 @@
-import type { Temporal } from '@js-temporal/polyfill';
+import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task, TaskPatch } from '../../lib/shared.ts';
 
@@ -32,6 +32,22 @@ export function restoredSchedule(before: ScheduleFields): TaskPatch[] {
   const { due_at, occurrence_at: slot } = before;
   if (!before.recurrence_rule || !due_at || !slot || Date.parse(slot) === Date.parse(due_at)) return [{ due_at, ...fields }];
   return [{ due_at: slot, ...fields }, { due_at, expected_due_at: slot, preserve_recurrence: true }];
+}
+
+/**
+ * The patches, in order, for a change of a repeat's time that keeps its date. With the current occurrence moved off its
+ * own day, one patch would start the series on the moved day: "every Monday, this week on Tuesday" given a new time
+ * would become every Tuesday. The series gets its time on its own day first, then the move is made again.
+ */
+export function seriesPatches(task: ScheduleFields & Pick<Task, 'timezone'>, patch: TaskPatch): TaskPatch[] {
+  if (patch.preserve_recurrence || !patch.due_at || !task.recurrence_rule || !task.due_at || !task.occurrence_at) return [patch];
+  if (patch.recurrence_rule !== undefined && patch.recurrence_rule !== task.recurrence_rule) return [patch];
+  const local = (at: string) => Temporal.Instant.from(at).toZonedDateTimeISO(task.timezone);
+  const due = local(patch.due_at);
+  const slotDay = local(task.occurrence_at).toPlainDate();
+  if (!due.toPlainDate().equals(local(task.due_at).toPlainDate()) || due.toPlainDate().equals(slotDay)) return [patch];
+  const slot = slotDay.toZonedDateTime({ timeZone: task.timezone, plainTime: due.toPlainTime() }).toInstant().toString();
+  return [{ ...patch, due_at: slot }, { due_at: patch.due_at, expected_due_at: slot, preserve_recurrence: true }];
 }
 
 /**
