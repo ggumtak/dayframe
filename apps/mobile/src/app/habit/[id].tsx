@@ -535,14 +535,15 @@ export default function HabitDetail() {
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
-  const summaryItems = [
-    groupLabel,
+  // On 설정 the 시간대 row right below already says the group.
+  const settingItems = [
     meta?.after === WAKE ? '기상 후' : parentHabit ? `↳ ${parentHabit.name}` : '',
     habitDaysList(meta?.days).length > 0 ? habitDaysLabel(meta?.days, customDayKinds, hiddenBuiltins) : '',
     weekdaysLabel(meta?.weekdays, prefs.startOfWeek),
     runSummary,
     meta?.appLabel ?? '',
   ].filter(Boolean);
+  const summaryItems = [groupLabel, ...settingItems];
   const goalMax = draftCadence === 'weekly' ? 7 : Math.max(20, habit.target_count);
   const goalDirty = draftCadence !== habit.cadence || draftTarget !== habit.target_count;
   const canDecreaseGoal = draftTarget > 1 && !savingGoal;
@@ -622,9 +623,9 @@ export default function HabitDetail() {
               <Stat label="총 완료" value={totalCompleted + unit} />
             </Pressable>
 
-            {habit.archived_at ? null : tab === 'settings' ? (
-              <Txt variant="small" tone="muted" numberOfLines={2}>{summaryItems.join(' · ')}</Txt>
-            ) : (
+            {habit.archived_at ? null : tab === 'settings' ? (settingItems.length ? (
+              <Txt variant="small" tone="muted" numberOfLines={2}>{settingItems.join(' · ')}</Txt>
+            ) : null) : (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`습관 설정: ${summaryItems.join(', ')}`}
