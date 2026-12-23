@@ -55,7 +55,7 @@ export default function FocusBlock() {
 
   return (
     <Screen>
-      <Header title="앱 차단 · 루틴 허용 앱" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
+      <Header title="앱 차단 · 루틴 허용 앱" wrapTitle left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <SpotScroll contentContainerStyle={styles.scroll}>
         <Section title="집중 중 차단할 앱" />
         <Card style={styles.card}>
