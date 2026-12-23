@@ -42,6 +42,15 @@ test('only finished rounds of this task and of the plan’s length are sets', ()
     round(at, { task_id: null }), round(at, { planned_seconds: 1500 }), round('bad')), 0);
 });
 
+test('a set left for another task is not done, and one the owner finished early is', () => {
+  const at = (id: string, hour: string) => round('2026-12-23T' + hour + ':00:00Z', { id });
+  const sessions = [at('x', '00'), at('y', '02'), at('z', '04')];
+  const count = (cut: Record<string, true>) => finishedRounds(plan, 'a', sessions, day.start, day.end, cut);
+  assert.equal(count({}), 0); // A full pass.
+  assert.equal(count({ y: true }), 2);
+  assert.equal(count({ x: true, y: true, other: true }), 1);
+});
+
 test('a planned task leaves its lengths to the runtime, an unplanned one keeps its duration', () => {
   assert.deepEqual(resolveTaskFocusLaunch({ duration_minutes: 30 }, true), { mode: undefined, minutes: null });
   assert.deepEqual(resolveTaskFocusLaunch({ duration_minutes: 30 }), { mode: 'timer', minutes: 30 });

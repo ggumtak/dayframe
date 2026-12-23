@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { metaStore } from '@/features/focus/meta';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalDayStart, logicalToday } from '@/lib/dates';
 
@@ -11,7 +12,7 @@ export function roundsToday(plan: TaskPomo, id: string, sessions: readonly Round
   const day = logicalToday(zone, hour);
   const first = from ? logicalToday(zone, hour, Temporal.Instant.from(from.started_at)) : day;
   return finishedRounds(plan, id, sessions, logicalDayStart(first, zone, hour).epochMilliseconds,
-    logicalDayStart(day.add({ days: 1 }), zone, hour).epochMilliseconds);
+    logicalDayStart(day.add({ days: 1 }), zone, hour).epochMilliseconds, metaStore.get().cut);
 }
 
 /** What the plan's next set needs, as a break keeps it. */

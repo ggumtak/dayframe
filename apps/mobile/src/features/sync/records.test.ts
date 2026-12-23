@@ -295,3 +295,9 @@ test('joined day types keep a full-length name in bounds and go past the limit r
   assert.deepEqual(parseDayTypeState(JSON.stringify(merged)), merged);
   assert.ok(merged.custom.every((item) => item.label.length <= MAX_DAY_KIND_LABEL_CHARS));
 });
+
+test('sets left on two devices both stay left', () => {
+  const key = 'dayframe-focus-meta-v1', base = { active: null, modes: {}, cut: { a: true } };
+  assert.deepEqual(mergeRecord(key, base, { ...base, cut: { a: true, b: true } }, { ...base, cut: { a: true, c: true } }),
+    { ...base, cut: { a: true, b: true, c: true } });
+});
