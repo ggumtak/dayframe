@@ -459,7 +459,9 @@ export default function Today() {
   // Dragging switches to manual order. Don't suddenly expand the overdue panel above the user's finger.
   const hasListWork = nowTask || (condensed && slotListHabits.length && pendingHabits.length);
   const overdueOpen = !foldedPast && (!isToday || timeTab !== 'all' || !hasListWork || expandedPast === todayIso);
-  const compactPast = condensed && !selecting && !overdueOpen && slotOverdue.length > 0;
+  // Overdue tasks that are all 체크만 show in their own card, but moving them to today still starts here.
+  const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
+  const compactPast = condensed && !selecting && !overdueOpen && pastCount > 0;
   const togglePast = () => {
     if (!overdueOpen) {
       setExpandedPast(todayIso);
@@ -779,17 +781,17 @@ export default function Today() {
   const habitsPosition = hasHabits && !selecting ? prefs.todayHabitsPosition : 'hidden';
 
   // 지난 일: a card above the list (scrolling with it) and above the timeline and the matrix.
-  const showOverdueRow = mainView === 'list' ? slotOverdue.length > 0 : overdue.length > 0;
+  const showOverdueRow = mainView === 'list' ? pastCount > 0 : overdue.length > 0;
   const top = showOverdueRow && !compactPast ? (
     mainView === 'list' ? (
       <SectionCard style={listCardStyle}
         header={(
-          <OverdueBar count={slotOverdue.length} moveText={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
+          <OverdueBar count={pastCount} moveText={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
             open={selecting || overdueOpen}
-            onToggle={selecting ? undefined : togglePast}
+            onToggle={selecting || (!slotOverdue.length && !condensed) ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
         )}>
-        {selecting || overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today"
+        {slotOverdue.length && (selecting || overdueOpen) ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today"
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
       </SectionCard>
     ) : (
@@ -952,7 +954,7 @@ export default function Today() {
             </DaySwipe>
           )}
           <DayOverview
-            overdue={compactPast ? { count: slotOverdue.length, expand: togglePast } : undefined}
+            overdue={compactPast ? { count: pastCount, expand: togglePast } : undefined}
             onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
             view={mainView} views={views} onView={switchView} dayLabel={dayLabel} onChooseView={phone ? () => { haptic.tap(); setViewPickerOpen(true); } : undefined}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
