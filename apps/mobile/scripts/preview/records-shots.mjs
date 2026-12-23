@@ -44,6 +44,24 @@ export default [
       await target.waitFor({ timeout: 3000 });
       if (!await target.evaluate(el => el.getBoundingClientRect().bottom < innerHeight)) throw Error('Wish out of view');
     } }, { snap: 'target' }, { click: { label: '기록으로 돌아가기' } }, { expectText: '관찰일기' }] },
+  // A half-typed wish waits while another one is edited.
+  { name: 'records-wish-draft', ...bucket, steps: [...bucket.steps, { measure: async page => {
+    const box = page.getByLabel('버킷리스트 입력');
+    await box.fill('아직 안 넣은 소망');
+    await page.getByLabel(wishes[0].title + ' 수정').click();
+    const edit = page.getByLabel('버킷리스트 수정');
+    if (await edit.inputValue() !== wishes[0].title) throw Error('Edit text');
+    await page.getByLabel('수정 취소').click();
+    if (await box.inputValue() !== '아직 안 넣은 소망') throw Error('Draft lost by a cancelled edit');
+    await page.getByLabel(wishes[0].title + ' 수정').click();
+    await edit.fill('제주 바닷가 걷기');
+    await page.getByText('저장', { exact: true }).click();
+    await page.getByText('제주 바닷가 걷기', { exact: true }).waitFor();
+    if (await box.inputValue() !== '아직 안 넣은 소망') throw Error('Draft lost by a saved edit');
+    await page.getByText('추가', { exact: true }).click();
+    await page.getByText('아직 안 넣은 소망', { exact: true }).waitFor();
+    if (await box.inputValue() !== '') throw Error('Box not cleared');
+  } }] },
   { name: 'records-redirect', ...bucket, path: '/bucket-list' },
   { name: 'records-remembered', ...bucket, path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'bucket' } },
   { name: 'records-inbox', path: '/inbox' },
