@@ -162,12 +162,14 @@ async function completeTask(request: Request, db: Supabase, id: string) {
   // Let the transaction detect completed requests that raced with this read.
   // An occurrence moved earlier than its slot must not come back as its own next occurrence;
   // completion-based repeats anchor from the actual completion time instead.
+  // Both count from when it was done, as the phone already showed: counted from now, a completion sent on a later day
+  // would skip the days between, and the completions made on them would find their occurrence gone.
   const now = Temporal.Now.instant();
   // An offline completion keeps the time it happened, within the same 30-day window the database applies.
   const doneAt = input.completed_at === undefined ? now : clampInstant(Temporal.Instant.from(input.completed_at),
     now.subtract({ hours: 30 * 24 }), now);
   const mode = item.recurrence_mode ?? "schedule";
-  const after = mode === "completion" ? doneAt : occurrenceFloor(item, now);
+  const after = mode === "completion" ? doneAt : occurrenceFloor(item, doneAt);
   const next = item.recurrence_rule && item.recurrence_anchor_at
     ? nextOccurrence(item.recurrence_rule, item.timezone, item.recurrence_anchor_at,
       after, item.all_day, item.recurrence_local_time, mode) : null;
