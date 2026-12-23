@@ -509,6 +509,31 @@ med_reopen
 med_step empty
 med_step natural 100
 med_gone natural
+# Screen off and Doze for a whole session: fade, silence, bells, natural end. The player logs the loudest sample of
+# every second only while this property is set.
+adb shell setprop log.tag.DayframeMeditation DEBUG
+med_step timeline
+adb shell input keyevent KEYCODE_SLEEP
+adb shell dumpsys battery unplug > /dev/null
+sleep 5
+adb shell dumpsys deviceidle force-idle || echo "::warning::This image would not enter Doze."
+sleep 215
+med_playing || med_fail "silence: the service stopped with the screen off"
+med_notified || med_fail "silence: the notification is gone"
+adb shell dumpsys power | grep -E "mWakefulness=|mIsPlugged" | tr -d '\r' | sort -u || true
+adb shell dumpsys power > "$out/meditation-power.txt" || true
+sleep 95
+adb logcat -d -v epoch -s DayframeMeditation:D > "$out/meditation-seconds.txt"
+adb shell dumpsys deviceidle unforce > /dev/null || true
+adb shell dumpsys battery reset
+adb shell setprop log.tag.DayframeMeditation INFO
+grep -q "mWakefulness=Awake" "$out/meditation-power.txt" && med_fail "silence: the screen was not off"
+python3 .github/scripts/android-meditation-seconds.py < "$out/meditation-seconds.txt" || med_fail "silence: wrong sound or bells"
+med_gone silence
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+sleep 2
+med_step finished
 med_step import 90
 med_step vbr 90
 # The buttons in the shade. Android's shade differs by version, so a button that cannot be found or tapped only warns.

@@ -22,9 +22,9 @@ async function refused(job: Promise<unknown>, what: string) {
   expect(reason, what + ' was accepted');
 }
 
-async function start(id: string, durationMinutes: number) {
+async function start(id: string, durationMinutes: number, extra: Partial<typeof defaults> = {}) {
   const source = snapshot()?.local || defaults.soundId; // Whichever sound is the default. Its length does not matter here.
-  const settings = { ...defaults, durationMinutes, intervalBellMinutes: 0 };
+  const settings = { ...defaults, durationMinutes, intervalBellMinutes: 0, fadeAfterMinutes: 0, ...extra };
   const spec = { settings, revision: 0, zone: 'UTC', hour: 0, date: new Date().toISOString().slice(0, 10), target: null };
   const { live } = await reserve(OWNER, token => invoke(OWNER, 'start', { token, id, command: id, spec, source }));
   expect(live?.id === id && live.phase === 'playing' && live.total === durationMinutes * 60000, 'did not start', live);
@@ -129,6 +129,20 @@ const steps = {
     expect(active === 60000 && total === 60000 && elapsed >= active, 'wrong minutes', { active, total, elapsed, clockChanged });
     expect(events > 0, 'the app was not told');
     return { active, elapsed, events };
+  },
+  /** Fades from minute 1 to 3, then only a bell each minute. The script turns the screen off and reads the player's log. */
+  async timeline() {
+    await attach(OWNER);
+    await start(SHORT, 5, { fadeAfterMinutes: 1, intervalBellMinutes: 1 });
+    return {};
+  },
+  /** It ended by itself with the screen off, and in the meantime told nobody that something was wrong. */
+  async finished() {
+    const opened = await attach(OWNER);
+    expect(!opened.live && !opened.interrupted, 'did not end by itself', opened);
+    const { active, elapsed } = await settle(SHORT, 'natural');
+    expect(active === 300000, 'wrong minutes', { active });
+    return { active, elapsed };
   },
   /** The library, with a file made here: import, loop, rename, choose, delete. */
   async import(files: Files) {
