@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { Temporal } from '@js-temporal/polyfill';
+import { runCopy as run } from '../../src/features/taskRun/copy.ts';
+import { pomoCopy as copy } from '../../src/features/tasks/taskPomoCopy.ts';
+import { createFixtures, TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
+
+const plan = { focus: 25, rest: 5, rounds: 3 }, min = 60_000;
+const rows = createFixtures().tasks.slice(2, 5);
+const [a, b] = rows;
+// Kept under its owner, like the apps tasks open (features/sync/storage.ts).
+const plansKey = 'account-sync/local/' + USER_ID + '/dayframe-task-pomodoro-v1';
+const titles = ['기획서 초안 쓰기', '책 읽기', '메모 정리'];
+const date = Temporal.Now.plainDateISO(TIME_ZONE).toString();
+const tap = label => ({ click: { label } });
+const check = measure => ({ measure });
+let db;
+const base = {
+  path: '/', viewport: { width: 360, height: 780 }, initScript: rpc + releases,
+  storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
+    [plansKey]: JSON.stringify({ [a.id]: plan }) },
+  prepare(next) {
+    db = next;
+    db.tasks = db.tasks.slice(2, 5).map((t, i) => ({ ...t, title: titles[i], recurrence_rule: null, duration_minutes: 60 }));
+    db.habits = [];
+    db.focusSessions = [];
+  },
+};
+const stored = (page, key) => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+const saved = page => stored(page, 'dayframe-task-run-v1');
+const see = (page, text) => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 6000 });
+const press = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
+const rest = ms => new Promise(done => setTimeout(done, ms));
+/** The page's clock, moved by hand: a whole plan in seconds, from the app's own timers. */
+const clock = check(async page => {
+  await page.clock.install({ time: Date.now() });
+  await page.reload();
+  await rest(2500);
+});
+const pass = async (page, minutes) => {
+  await page.clock.fastForward(minutes * min + 1500);
+  await rest(1500);
+};
+const link = check(async page => {
+  await press(page, '할 일이나 습관 연결');
+  await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
+  await see(page, copy.note);
+});
+const rounds = () => db.focusSessions.map(s => [s.task_id, s.planned_seconds, s.status]).reverse();
+const set = [a.id, 1500, 'completed'], on = [a.id, 1500, 'running'];
+const id = n => '00000000-0000-4000-8006-0000000000' + n;
+const session = (n, ago, more = {}) => {
+  const at = new Date(Date.now() - ago * min).toISOString();
+  return { id: id(n), user_id: USER_ID, task_id: a.id, habit_id: null, status: 'running',
+    created_at: at, started_at: at, ended_at: null, planned_seconds: 1500, ...more };
+};
+const steps = rows.map(t => ({ id: t.id, due: t.due_at }));
+const during = (shot, sessions, storage) => ({ ...shot,
+  prepare(next) {
+    base.prepare(next);
+    db.focusSessions = sessions();
+  }, storage: { ...base.storage, ...storage } });
+
+const flows = [
+  // 집중 tab: every set, both breaks, no break after the last, nothing started after it.
+  { ...base, name: 'pomo-focus-chain', path: '/focus', steps: [clock, link, check(async page => {
+    await see(page, copy.note);
+    await press(page, '집중 시작');
+    await rest(1200);
+    await see(page, copy.set(1, 3));
+    await pass(page, 25);
+    assert.deepEqual(rounds(), [set]);
+    await pass(page, 5);
+    assert.deepEqual(rounds(), [set, on]);
+    await see(page, copy.set(2, 3));
+    await pass(page, 25);
+    await pass(page, 5);
+    await see(page, copy.set(3, 3));
+    await pass(page, 25);
+    assert.deepEqual(rounds(), [set, set, set]);
+    assert.equal(await stored(page, 'dayframe-focus-rest-v1').catch(() => null), null);
+    await pass(page, 40);
+    assert.equal(db.focusSessions.length, 3);
+    assert.equal(new Set(db.focusSessions.map(s => s.id)).size, 3);
+  })] },
+  // Pausing in a set stops its clock and keeps its number.
+  { ...base, name: 'pomo-focus-pause', path: '/focus', steps: [clock, link, check(async page => {
+    await press(page, '집중 시작');
+    await rest(1000);
+    await pass(page, 10);
+    await press(page, '일시정지');
+    await pass(page, 60);
+    assert.deepEqual(rounds(), [on]);
+    await page.reload();
+    await see(page, '일시정지');
+    await see(page, copy.set(1, 3));
+    await rest(1000);
+    assert.deepEqual(rounds(), [on]);
+  })] },
+  { ...base, name: 'pomo-focus-skip', path: '/focus', steps: [link, tap(copy.skip), check(async page => {
+    assert.equal(await page.getByText(copy.note).filter({ visible: true }).count(), 0);
+    await press(page, '집중 시작');
+    await rest(1200);
+    assert.equal(await page.getByText(copy.set(1, 3)).filter({ visible: true }).count(), 0);
+  })] },
+  // The run stays on the task through its breaks, over a restart in one, then goes on.
+  { ...base, name: 'pomo-run', steps: [clock, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await see(page, copy.set(1, 3));
+    await pass(page, 25);
+    await see(page, copy.resting(2, 3));
+    const before = await saved(page);
+    assert.equal(before.index, 0);
+    await page.reload();
+    await see(page, copy.resting(2, 3));
+    assert.deepEqual(await saved(page), before);
+    await press(page, copy.startNow);
+    await rest(1500);
+    assert.deepEqual(rounds(), [set, on]);
+    assert.equal(db.focusSessions[0].id, before.session);
+    await see(page, copy.set(2, 3));
+    await pass(page, 25);
+    await pass(page, 5);
+    await see(page, copy.set(3, 3));
+    await pass(page, 25);
+    await see(page, run.next);
+    assert.equal((await saved(page)).index, 1);
+    assert.deepEqual(rounds(), [set, set, set]);
+    await press(page, run.next);
+    await rest(1500);
+    assert.deepEqual(rounds().at(-1), [b.id, 3600, 'running']);
+  })] },
+  { ...base, name: 'pomo-run-next', steps: [clock, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await pass(page, 25);
+    await press(page, copy.nextTask);
+    await rest(1500);
+    assert.equal((await saved(page)).index, 1);
+    assert.deepEqual(rounds(), [set, [b.id, 3600, 'running']]);
+    await pass(page, 6);
+    assert.equal(db.focusSessions.length, 2);
+  })] },
+  { ...base, name: 'pomo-run-end', steps: [clock, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await pass(page, 25);
+    await press(page, run.end);
+    await rest(1000);
+    assert.equal(await saved(page), null);
+    await pass(page, 40);
+    assert.deepEqual(rounds(), [set]);
+  })] },
+  // Killed in a round and opened an hour later: the round is recorded, the run waits at the same task.
+  { ...during({ name: 'pomo-run-killed' }, () => [session(41, 90)], {
+    'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date, session: id(41), index: 0, steps }) }),
+  path: '/', viewport: base.viewport, initScript: base.initScript, steps: [check(async page => {
+    await see(page, run.next);
+    await rest(1500);
+    assert.deepEqual(rounds(), [set]);
+    assert.equal((await saved(page)).index, 0);
+    await press(page, run.next);
+    await rest(1500);
+    assert.deepEqual(rounds(), [set, on]);
+    assert.equal((await saved(page)).index, 0);
+    await see(page, copy.set(2, 3));
+  })] },
+  // A second device that knows the session only from the server ends the round with the plan's break, not its own.
+  { ...during({ name: 'pomo-second-device' }, () => [session(43, 24.8), session(42, 60, { status: 'completed',
+    ended_at: new Date(Date.now() - 35 * min).toISOString() })],
+  { 'dayframe-focus-prefs-v1': JSON.stringify({ mode: 'pomodoro', focusMinutes: 45, shortBreakMinutes: 15 }) }),
+  path: '/focus', viewport: base.viewport, initScript: base.initScript, steps: [check(async page => {
+    await see(page, copy.set(2, 3));
+    await rest(13_000);
+    assert.deepEqual(rounds(), [set, set]);
+    const resting = await stored(page, 'dayframe-focus-rest-v1');
+    assert.deepEqual([resting.seconds, resting.nextFocusMinutes, resting.taskId], [300, 25, a.id]);
+  })] },
+];
+
+const looks = [360, 320].flatMap(width => {
+  const at = { ...base, viewport: { width, height: 780 }, initScript: base.initScript + (width === 320 ? largeText : '') };
+  const name = what => 'pomo-' + what + '-' + width;
+  return [
+    { ...at, name: name('detail'), path: '/task/' + a.id, steps: [
+      check(page => page.getByLabel(copy.row + ', ' + copy.plan(plan), { exact: true }).scrollIntoViewIfNeeded()), { snap: 'row' },
+      tap(copy.row + ', ' + copy.plan(plan)), { snap: 'sheet' },
+      { fill: { label: copy.rounds, value: '13' } }, { expectText: copy.range }, { snap: 'range' },
+      { fill: { label: copy.rounds, value: '4' } }, { click: { text: copy.lengths({ focus: 50, rest: 10 }) } }, tap(copy.save),
+      check(async page => assert.deepEqual(await stored(page, plansKey), { [a.id]: { focus: 50, rest: 10, rounds: 4 } })),
+      tap(copy.row + ', ' + copy.plan({ focus: 50, rest: 10, rounds: 4 })), tap(copy.clear),
+      check(async page => assert.deepEqual(await stored(page, plansKey), {})),
+    ] },
+    // A 체크만 task shows no plan and keeps it, for when it is a 집중 task again.
+    { ...at, name: name('check'), path: '/task/' + a.id, steps: [
+      check(async page => {
+        const row = page.getByLabel(copy.row + ', ' + copy.plan(plan), { exact: true });
+        await row.waitFor();
+        await page.getByText('체크만', { exact: true }).click();
+        await rest(1500);
+        assert.equal(await row.count(), 0);
+        assert.deepEqual(await stored(page, plansKey), { [a.id]: plan });
+        await page.screenshot({ path: process.env.TEMP + '/' + name('check-only') + '.png' });
+        await page.getByText('집중', { exact: true }).first().click();
+        await row.waitFor({ timeout: 6000 });
+      }),
+    ] },
+    { ...at, name: name('today'), steps: [] },
+    { ...at, name: name('focus'), path: '/focus', steps: [link, { expectText: copy.note }] },
+    { ...at, name: name('running'), path: '/focus', steps: [link, tap('집중 시작'), { expectText: copy.set(1, 3) }] },
+    { ...at, name: name('runbar'), steps: [clock, check(async page => {
+      await press(page, run.start);
+      await rest(1500);
+      await see(page, copy.set(1, 3));
+      await page.screenshot({ path: process.env.TEMP + '/' + name('runbar-set') + '.png' });
+      await pass(page, 25);
+      await see(page, copy.resting(2, 3));
+      for (const label of [copy.startNow, copy.nextTask, run.end]) {
+        const box = await page.getByLabel(label, { exact: true }).filter({ visible: true }).first().boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width, label + JSON.stringify(box));
+      }
+    })] },
+  ];
+});
+export default [...flows, ...looks];

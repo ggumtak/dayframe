@@ -59,8 +59,6 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const { morning } = usePlanningRoles();
   const morningSettled = resolveMorningSettlement(day, morning);
   const routine = useRoutineRun();
-  const starting = useIsMutating({ mutationKey: writes.startFocus, predicate: m =>
-    (m.state.variables as { id: string } | undefined)?.id === saved?.session }) > 0;
   const linked = focus.activeTarget?.kind === 'task' ? focus.activeTarget.id : undefined;
   const { checks, focusable } = useTaskKinds();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
@@ -69,6 +67,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const step = stored?.steps[stored.index]?.id;
   const plan = step ? pomos[step] : undefined;
   const saved = stored && plan ? follow(stored, focus.running ?? undefined, focus.rest) : stored;
+  const starting = useIsMutating({ mutationKey: writes.startFocus, predicate: m =>
+    (m.state.variables as { id: string } | undefined)?.id === saved?.session }) > 0;
   const setsLeft = !!plan && !!step && !!sessions && roundsToday(plan, step, sessions) > 0;
   const ownedBreak = !!saved?.session && saved.session === focus.rest?.nextSessionId
     && focus.rest.taskId === saved.steps[saved.index].id;

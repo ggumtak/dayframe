@@ -3,6 +3,7 @@ import { useMinute } from '@/lib/clock';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
+import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 import { liveKinds, useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { getSessionModSnapshot } from '@/features/focus/prefs';
@@ -15,8 +16,6 @@ import { useFocusStatus } from '@/features/focus/runtime';
 import { RunAction } from '@/features/routineRun/RoutineBar';
 import type { Task } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
-
-import { pomoCopy } from '@/features/tasks/taskPomoCopy';
 
 import { useTaskRun } from './controller';
 import { runCopy as copy } from './copy';

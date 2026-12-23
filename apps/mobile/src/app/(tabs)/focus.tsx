@@ -963,12 +963,14 @@ export default function Focus() {
   const renderPickerTask = (task: Task) => {
     const isFocusedRow = pickerCursor.isFocused('task:' + task.id);
     const isSelected = activeTarget?.kind === 'task' && activeTarget.id === task.id;
+    const pomo = taskPomos.get()[task.id];
+    const length = pomo ? pomoCopy.short(pomo) : task.duration_minutes ? `${task.duration_minutes}분` : null;
     return (
       <Pressable
         key={task.id}
         accessibilityRole="button"
         accessibilityState={{ selected: isSelected }}
-        accessibilityLabel={`${task.title}${task.duration_minutes ? `, ${task.duration_minutes}분` : ''}`}
+        accessibilityLabel={`${task.title}${length ? `, ${length}` : ''}`}
         onPress={() => selectPickerItem({ key: 'task:' + task.id, kind: 'task', task })}
         style={({ pressed }) => [
           styles.pickerRow,
@@ -980,8 +982,8 @@ export default function Focus() {
           <PriorityMark priority={task.priority} />
           {task.title}
         </Text>
-        {task.duration_minutes ? (
-          <Txt variant="small" tone={isSelected ? 'accent' : 'muted'} tabular>{`${task.duration_minutes}분`}</Txt>
+        {length ? (
+          <Txt variant="small" tone={isSelected ? 'accent' : 'muted'} tabular>{length}</Txt>
         ) : null}
         {isSelected ? <Icon name="check" size={16} color={colors.accentText} /> : null}
       </Pressable>
