@@ -35,9 +35,11 @@ function moveCursor(node: TextInputInstance, at: number) {
   else node.setSelection(at, at);
 }
 
-export function NumberInput({ id, field, label, value, change, focus, active, muted, readOnly, live }: {
+export function NumberInput({ id, field, label, value, change, focus, active, muted, readOnly, live, empty = '–' }: {
   id: string; field: Field; label: string; value: string; change: (v: string) => void;
   focus?: () => void; active: boolean; muted?: boolean; readOnly?: boolean; live?: boolean;
+  /** Shown while nothing is typed. */
+  empty?: string;
 }) {
   const { colors } = useTheme();
   const pad = useContext(PadContext);
@@ -83,7 +85,7 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
       if (validNumber(field, next)) change(next);
     }}
     accessibilityHint={value && muted ? '자동 입력' : undefined}
-    placeholder={field === 'kg' ? '맨몸' : '–'} placeholderTextColor={colors.textFaint}
+    placeholder={empty} placeholderTextColor={colors.textFaint}
     style={[sheet.input, !value ? type.small : muted ? { ...type.bodyStrong, fontSize: 17, fontWeight: '500' } : type.heading,
       Platform.OS === 'web' && { outlineWidth: 0 }, { backgroundColor: live ? 'transparent' : colors.surfaceMuted,
       color: muted ? colors.textMuted : colors.text, borderColor: active ? colors.accent : 'transparent' }]} />;

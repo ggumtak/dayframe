@@ -840,12 +840,15 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
   const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
   const unit = duration ? copy.seconds : copy.times;
   const last = planned ? s.last && [s.last.kg, s.last.reps] : recent;
+  // Only a set that was, or last time was, done without weight says so. Otherwise the empty field asks for one.
+  const noWeight = past || s.done || (last && !last[0]) ? copy.bodyOnly : '무게';
   const value = last && weight(last[0]) + ' × ' + (last[1] || '–') + unit;
   const chip = live && here && !s.done;
   const hint = last && (chip ? '최근 사용 ' : '지난번 ') + value;
   const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill, { paddingHorizontal: 2 }]}>
     <View ref={field === kind ? activeRow : undefined} collapsable={false} style={styles.fill}>
       <NumberInput id={s.id} field={kind} live={live} label={label + (kind === 'kg' ? ' 무게 kg' : duration ? ' ' + copy.seconds : ' 횟수')}
+        empty={kind === 'kg' ? noWeight : undefined}
         value={s[kind]} focus={choose} active={field === kind} muted={!!auto?.[kind]}
         readOnly={!past && s.done && !(kind === 'reps' && (!s.reps || field === 'reps'))}
         change={text => actions.current.value(id, s.id, { field: kind, value: text })} />
