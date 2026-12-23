@@ -26,7 +26,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const quiet = async () => {}, noop = () => null;
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
     quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
-    noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
+    noop as moveFocusEnd, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
     noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget };
   export const upcomingWidget = ({ rows }) => rows.flatMap(row => row.id ?? row.task?.id ?? []);
   export const registerWidgetTaskHandler = run => { state.widget = run; };
@@ -45,7 +45,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'react',
   'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '@/features/sync/storage', '@/features/focus/prefs',
-  '@/features/focus/rest', '@/features/focus/release', '@/features/settings/accountPreferences', '@/features/settings/prefsStore',
+  '@/features/focus/extend', '@/features/focus/rest', '@/features/focus/release', '@/features/settings/accountPreferences', '@/features/settings/prefsStore',
   '@/lib/alerts', '@/lib/api', '@/lib/auth', '@/lib/ids', '@/lib/toast', './widgets']);
 const { state } = await import(mock);
 let notify: typeof import('./notify.ts');

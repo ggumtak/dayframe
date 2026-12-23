@@ -25,6 +25,9 @@ export const widgetAlerts: {
   forTask?: (task: Task) => Promise<void>;
 } = {};
 
+/** Whether the app's screens are up (behind another app too): they listen as long as they are mounted. */
+export const appIsOpen = () => listeners.size > 0;
+
 export function externalChange(): void {
   listeners.forEach((listener) => listener());
 }

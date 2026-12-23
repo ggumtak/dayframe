@@ -33,7 +33,7 @@ export interface WidgetHabit {
 }
 
 export interface WidgetFocus {
-  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null } | null;
+  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null; habitId?: string | null } | null;
   /** The local day the totals belong to. */
   date: string;
   count: number;

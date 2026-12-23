@@ -61,7 +61,7 @@ function habitFigures(
 }
 
 function focusFigures(
-  sessions: { id: string; status: string; started_at: string; ended_at: string | null; planned_seconds: number; task_id: string | null }[],
+  sessions: { id: string; status: string; started_at: string; ended_at: string | null; planned_seconds: number; task_id: string | null; habit_id: string | null }[],
   dayStartHour: number,
   mod: FocusSessionMod,
   todayKey: string,
@@ -90,7 +90,7 @@ function focusFigures(
     seconds,
     // The widget's planned length includes +5분 extensions, as the Focus tab's does.
     running: running ? {
-      id: running.id, startedAt: running.started_at, taskId: running.task_id,
+      id: running.id, startedAt: running.started_at, taskId: running.task_id, habitId: running.habit_id,
       plannedSeconds: running.planned_seconds
         + (mod.id === running.id && running.planned_seconds !== STOPWATCH_MAX_SECONDS ? mod.extraSeconds : 0),
     } : null,

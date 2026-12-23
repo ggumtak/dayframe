@@ -87,6 +87,18 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
   });
 }
 
+/** The focus and break alerts still waiting, also those an earlier run of the app scheduled. */
+export async function waitingAlerts(): Promise<Partial<Record<AlertKey, { at: number; title: string; body: string }>>> {
+  const requests = supported ? await Notifications.getAllScheduledNotificationsAsync() : [];
+  const waiting: Partial<Record<AlertKey, { at: number; title: string; body: string }>> = {};
+  for (const key of ['focus', 'rest'] as const) {
+    const request = requests.find(({ identifier }) => identifier === 'dayframe-' + key);
+    const at = (request?.trigger as { value?: unknown } | null | undefined)?.value;
+    if (request && typeof at === 'number') waiting[key] = { at, title: request.content.title ?? '', body: request.content.body ?? '' };
+  }
+  return waiting;
+}
+
 export async function cancelAlert(key: AlertKey): Promise<void> {
   if (!supported) return;
   revision[key]++;

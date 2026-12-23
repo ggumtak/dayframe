@@ -12,6 +12,7 @@ import {
   completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
+import { type ExtendedFocus, moveFocusEnd } from '@/features/focus/extend';
 import { releaseFocus } from '@/features/focus/release';
 import { endLinkedRest } from '@/features/focus/rest';
 import { allDayKinds, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
@@ -544,7 +545,7 @@ async function startFocus(minutes: number): Promise<void> {
       if (!open) throw error;
       const openMod = await readFocusMod(open.id);
       const openRunning = {
-        id: open.id, startedAt: open.started_at, taskId: open.task_id,
+        id: open.id, startedAt: open.started_at, taskId: open.task_id, habitId: open.habit_id,
         plannedSeconds: open.planned_seconds + (open.planned_seconds === STOPWATCH_MAX_SECONDS ? 0 : openMod.extraSeconds),
       };
       if (!staleFocusFinish(openRunning, openMod, Date.now())) {
@@ -573,6 +574,9 @@ async function startFocus(minutes: number): Promise<void> {
   externalChange();
 }
 
+/** The session a tap or a notification ended last: a +5분 still on its way must not set anything for it again. */
+let endedFocus = '';
+
 async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   const running = (await readSnapshot()).focus?.running;
   const matched = running && running.id === id ? running : null;
@@ -584,6 +588,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
     await update((current) => ({ ...current, notice: '연결되지 않아 중단하지 못했습니다' }));
     return;
   }
+  endedFocus = id;
   await cancelAlert('focus');
   await cancelAlert('rest');
   releaseFocus();
@@ -616,7 +621,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
 
 async function extendFocus(id: string, addSeconds: number): Promise<void> {
   const delta = Number.isFinite(addSeconds) && addSeconds > 0 ? Math.round(addSeconds) : 300;
-  const extended: { startedAt?: string; plannedSeconds?: number; mod?: FocusSessionMod } = {};
+  let extended = null as ExtendedFocus | null;
   // Read and written inside the queue, so a second quick tap adds to the first.
   await update(async (current) => {
     const running = current.focus?.running;
@@ -626,19 +631,17 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
     setFocusSessionMod(mod);
     await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(mod)).catch(() => {});
     const plannedSeconds = running.plannedSeconds + delta;
-    Object.assign(extended, { startedAt: running.startedAt, plannedSeconds, mod });
+    extended = {
+      id: running.id, startedAt: running.startedAt, plannedSeconds, mod, addedMs: delta * 1000,
+      linked: running.taskId ? { kind: 'task', id: running.taskId } : running.habitId ? { kind: 'habit', id: running.habitId } : null,
+      nameOf: target => (target?.kind === 'task' ? current.tasks.find(task => task.id === target.id)?.title
+        : current.habits?.find(habit => habit.id === target?.id)?.name),
+      going: () => endedFocus !== running.id,
+    };
     return { ...current, notice: null, focus: { ...current.focus!, running: { ...running, plannedSeconds } } };
   });
-  const { startedAt, plannedSeconds, mod } = extended;
-  if (!startedAt || !plannedSeconds || !mod) return;
-
-  const nextEndMs = Date.parse(startedAt) + plannedSeconds * 1000 + mod.pausedMs;
-  const totalMinutes = Math.round(plannedSeconds / 60);
-  if (mod.pausedAt === null && nextEndMs > Date.now()) {
-    await scheduleAlert('focus', nextEndMs, `집중 ${totalMinutes}분 완료`, `${totalMinutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
-  }
-  // The break alert the app scheduled with the round would now ring early; the app sets it again when the break starts.
-  await cancelAlert('rest');
+  if (!extended) return;
+  await moveFocusEnd(extended);
   externalChange();
 }
 
@@ -672,6 +675,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
     } };
   });
   if (!saved.focus?.running) {
+    endedFocus = running.id;
     await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
     releaseFocus();
     setFocusSessionMod(EMPTY_SESSION_MOD);
