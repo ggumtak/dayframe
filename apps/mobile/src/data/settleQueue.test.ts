@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { SessionClaimGate, SettleQueue } from './settleQueue.ts';
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
+
+import { SessionClaimGate, SettleQueue, untilNone } from './settleQueue.ts';
 
 test('SettleQueue accumulates deferred invalidations across concurrent writes and flushes the union on the final write', () => {
   const queue = new SettleQueue();
@@ -86,4 +88,30 @@ test('SessionClaimGate resolves immediately to null when unconfigured or signed 
   const signedOut = new SessionClaimGate(true);
   signedOut.setAccount(null);
   assert.equal(await signedOut.waitReady(), null);
+});
+
+test('signing out waits for queued writes to land, gives up in time and reports what is still unsent', async () => {
+  const client = new QueryClient();
+  const cache = client.getMutationCache();
+  const waiting = () => client.isMutating({ mutationKey: ['write'] });
+  const wait = (ms: number) => untilNone(waiting, (notify) => cache.subscribe(notify), ms);
+  const listeners = () => (cache as unknown as { listeners: Set<unknown> }).listeners.size;
+  const release: (() => void)[] = [];
+  const send = () => new MutationObserver(client, {
+    mutationKey: ['write', 'x'], mutationFn: () => new Promise<void>((resolve) => { release.push(resolve); }),
+  }).mutate();
+
+  await wait(60_000);
+  const sends = [send(), send()];
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const landed = wait(60_000);
+  release.forEach((done) => done());
+  await Promise.all([landed, ...sends]);
+  assert.equal(waiting(), 0);
+
+  void send();
+  await wait(5);
+  assert.equal(waiting(), 1);
+  assert.equal(listeners(), 0);
+  client.clear();
 });

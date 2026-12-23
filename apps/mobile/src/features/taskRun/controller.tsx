@@ -14,7 +14,7 @@ import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { runCopy as copy, type runLabels } from './copy';
-import { advance, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
+import { advance, planningBlock, reconcile, type RunPreview, runSteps, sameDue, type TaskRun, waitingStep } from './model';
 import { habitModalOpen, lendRunTap, taskRun } from './store';
 
 type Action = keyof typeof runLabels;
@@ -88,7 +88,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     if (!stop && next) {
       // Approval can land between an optimistic task update and React's next commit.
       const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find(t => t.id === next.id);
-      if (!live || live.completed_at || live.parent_task_id || live.due_at !== following.steps[following.index].due
+      if (!live || live.completed_at || live.parent_task_id || !sameDue(live.due_at, following.steps[following.index].due)
         || live.title !== next.title || live.duration_minutes !== next.duration_minutes) return false;
     }
     if (queue.session) {
