@@ -30,16 +30,18 @@ export function parseTaskPomos(x: unknown): TaskPomos {
   return plans;
 }
 
-export type Round = { task_id: string | null; status: string; started_at: string; planned_seconds: number };
+export type Round = { id?: string; task_id: string | null; status: string; started_at: string; planned_seconds: number };
 
 /**
  * Sets already finished in the current pass of the plan: completed records of this task, of the plan's length, begun in
  * [start, end). A full pass starts over at 0, and another length (an old plan, a one-off timer) is not a set of it.
+ * Nor is one in `cut`, which the owner left for something else before its time was up.
  */
-export function finishedRounds(plan: TaskPomo, taskId: string, sessions: readonly Round[], start: number, end: number): number {
+export function finishedRounds(plan: TaskPomo, taskId: string, sessions: readonly Round[], start: number, end: number,
+  cut: Readonly<Record<string, true>> = {}): number {
   let count = 0;
   for (const s of sessions) {
-    if (s.task_id !== taskId || s.status !== 'completed' || s.planned_seconds !== plan.focus * 60) continue;
+    if (s.task_id !== taskId || s.status !== 'completed' || s.planned_seconds !== plan.focus * 60 || (s.id && cut[s.id])) continue;
     const at = Date.parse(s.started_at);
     if (at >= start && at < end) count++;
   }

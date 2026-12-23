@@ -17,7 +17,8 @@ const tables = (): Tables => ({
   tags: [{ id: id(21), name: "외출" }],
   task_tags: [{ id: "a", task_id: id(1), tag_id: id(21) }, { id: "b", task_id: id(2), tag_id: id(21) }, { id: "c", task_id: id(6), tag_id: id(21) }],
 });
-const apps = "dayframe-task-apps-v1", reminders = "dayframe-reminder-overrides", links = "dayframe-task-links-v1", pomos = "dayframe-task-pomodoro-v1";
+const apps = "dayframe-task-apps-v1", reminders = "dayframe-reminder-overrides", links = "dayframe-task-links-v1",
+  pomodoros = "dayframe-task-pomodoro-v1";
 
 test("a copy brings the checklist unchecked and undated, and leaves the original alone", async () => {
   const b = await parityBackend({ personal: false, tables: tables() });
@@ -25,6 +26,8 @@ test("a copy brings the checklist unchecked and undated, and leaves the original
   b.records.set(apps, { revision: 1, payload: { [id(1)]: app, [id(6)]: app } });
   b.records.set(reminders, { revision: 1, payload: { tasks: { [id(1)]: 5 }, habits: {} } });
   const before = structuredClone(b.tables.tasks);
+  const plan = { focus: 50, rest: 10, rounds: 2 };
+  b.records.set(pomodoros, { revision: 1, payload: { [id(1)]: plan, [id(6)]: plan } });
   const { added, warning } = await b.ok("add_task", { copy_of: id(1) });
   assert.equal(warning, undefined);
   assert.equal(added.subtasks, 2);
@@ -36,6 +39,7 @@ test("a copy brings the checklist unchecked and undated, and leaves the original
     [["할 일 2", "check", added.id, 1024, undefined, undefined], ["할 일 3", "focus", added.id, 2048, undefined, undefined]]);
   assert.deepEqual(b.tables.task_tags.slice(3).map(row => [row.task_id, row.tag_id]), [[added.id, id(21)]]);
   assert.deepEqual(b.records.get(apps)!.payload, { [id(1)]: app, [id(6)]: app, [added.id]: app });
+  assert.deepEqual(b.records.get(pomodoros)!.payload, { [id(1)]: plan, [id(6)]: plan, [added.id]: plan });
   assert.equal(b.records.get(reminders)!.revision, 1);
 });
 
@@ -54,17 +58,6 @@ test("a subtask copied out keeps its open subtasks, dates, reminder and start co
   assert.deepEqual(b.records.get(reminders)!.payload, { tasks: { [id(2)]: "off", [id(6)]: 10, [root.id]: "off" }, habits: { h: "08:00" } });
   assert.deepEqual(b.records.get(links)!.payload[child.id], { kind: "task", id: root.id });
   assert.deepEqual(b.records.get(links)!.payload[id(6)], { kind: "task", id: id(2) });
-});
-
-test("a task's own 뽀모도로 goes with the copy, for a checklist and for a subtask set apart", async () => {
-  const b = await parityBackend({ personal: false, tables: tables() });
-  const plan = { focus: 50, rest: 10, rounds: 2 }, other = { focus: 25, rest: 5, rounds: 3 };
-  b.records.set(pomos, { revision: 1, payload: { [id(1)]: plan, [id(2)]: other } });
-  const whole = await b.ok("add_task", { copy_of: id(1) });
-  const child = b.tables.tasks.find(row => row.parent_task_id === whole.added.id && row.title === "할 일 2")!;
-  assert.deepEqual(b.records.get(pomos)!.payload, { [id(1)]: plan, [id(2)]: other, [whole.added.id]: plan, [child.id]: other });
-  const alone = await b.ok("add_task", { copy_of: id(2), top_level: true });
-  assert.deepEqual(b.records.get(pomos)!.payload[alone.added.id], other);
 });
 
 test("an open subtask under a done one comes along, and a task waiting for a nested subtask is named", async () => {

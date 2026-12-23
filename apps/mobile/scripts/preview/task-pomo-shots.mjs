@@ -203,6 +203,42 @@ const flows = [
     await pass(page, 40);
     assert.deepEqual(rounds(), [set]);
   })] },
+  // Three minutes, then another task: the minutes are recorded, and the set is still to be done.
+  { ...base, name: 'pomo-switch', steps: [clock, check(async page => {
+    const go = async title => {
+      await page.getByRole('tab', { name: '할 일', exact: true }).last().click({ timeout: 4000 });
+      await rest(500);
+      await press(page, run.focus(title));
+      await rest(1200);
+    };
+    const move = async () => {
+      await page.getByText('전환', { exact: false }).filter({ visible: true }).last().click({ timeout: 4000 });
+      await rest(1500);
+    };
+    await go(titles[0]);
+    assert.deepEqual(rounds(), [on]);
+    await pass(page, 3);
+    await go(titles[1]);
+    await move();
+    assert.deepEqual(rounds(), [set, [b.id, 3600, 'running']], JSON.stringify(rounds()));
+    assert.ok(db.focusSessions.at(-1).ended_at);
+    await pass(page, 3);
+    await go(titles[0]);
+    await move();
+    assert.deepEqual(rounds().at(-1), on);
+    const meta = await stored(page, 'dayframe-focus-meta-v1');
+    assert.deepEqual([meta.active.remainingRounds, meta.active.totalRounds], [3, 3], JSON.stringify(meta));
+  })] },
+  { ...base, name: 'pomo-run-skip-cut', steps: [clock, check(async page => {
+    await press(page, run.start);
+    await rest(1500);
+    await pass(page, 3);
+    await press(page, run.skip);
+    await rest(1500);
+    assert.deepEqual([(await saved(page)).index, rounds()], [1, [set, [b.id, 3600, 'running']]]);
+    const { cut } = await stored(page, 'dayframe-focus-meta-v1');
+    assert.deepEqual(cut, { [db.focusSessions.at(-1).id]: true });
+  })] },
   // Killed in a round and opened an hour later: the round is recorded, the run waits at the same task.
   { ...during({ name: 'pomo-run-killed' }, () => [session(41, 90)], {
     'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date, session: id(41), index: 0, steps }) }),

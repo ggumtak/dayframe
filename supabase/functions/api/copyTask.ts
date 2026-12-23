@@ -8,7 +8,7 @@ import type { TaskAccess } from "./taskDetails.ts";
 // A copy of a task with what hangs on it, as 할 일 복제 and 상위 할 일로 분리 make it on the phone. The server never changes
 // a task's parent, so a subtask becomes a task of its own as a copy; deleting the original is a separate, confirmed step.
 const linksKey = "dayframe-task-links-v1", remindersKey = "dayframe-reminder-overrides", appsKey = "dayframe-task-apps-v1",
-  pomosKey = "dayframe-task-pomodoro-v1";
+  pomodorosKey = "dayframe-task-pomodoro-v1";
 /** What create_tasks_with_kind takes in one transaction. */
 const MAX_TASKS = 50;
 
@@ -86,7 +86,7 @@ export async function copyTask(api: TaskAccess, read: Read, id: string, alone: b
   const edit = (key: string, change: (map: Record<string, unknown>) => Record<string, unknown>) =>
     api.records(db => editRecord(db, read, key, payload => payload === null ? null : { ...asMap(payload), ...change(asMap(payload)) }));
   await carry("linked apps", () => edit(appsKey, map => again(map)));
-  await carry("own 뽀모도로", () => edit(pomosKey, map => again(map)));
+  await carry("뽀모도로", () => edit(pomodorosKey, map => again(map)));
   if (alone) {
     await carry("reminders", () => edit(remindersKey, all => isObject(all.tasks) ? { tasks: { ...all.tasks, ...again(all.tasks) } } : {}));
     await carry("start conditions", () => edit(linksKey, map => again(map, link =>

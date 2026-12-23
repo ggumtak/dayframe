@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useLogicalTodayKey } from '@/lib/clock';
+import { metaStore } from '@/features/focus/meta';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { haptic } from '@/lib/haptics';
 import { radius, space, useTheme } from '@/theme';
@@ -23,8 +24,9 @@ export function TaskPomoRow({ taskId }: { taskId: string }) {
   const { data: sessions } = useFocusSessions();
   const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
   const [editing, setEditing] = useState(false);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new day starts the plan over
-  const done = useMemo(() => (plan && sessions ? roundsToday(plan, taskId, sessions) : 0), [plan, sessions, taskId, today]);
+  const { cut } = metaStore.useValue();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new day starts the plan over, and a cut set is not done
+  const done = useMemo(() => (plan && sessions ? roundsToday(plan, taskId, sessions) : 0), [plan, sessions, taskId, today, cut]);
   const value = plan ? copy.plan(plan) : copy.none;
   return (
     <View>

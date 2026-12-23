@@ -62,6 +62,15 @@ export default [
     assert.equal(saved, 1);
   } }, tap('뒤로'), see('처음 쓰는 글')] },
   { ...base, name: 'notes-editor', path: open(1), steps: [see('연결한 책: 여름의 작은 도서관'), fits] },
+  { ...base, name: 'notes-title-bar', path: open(3), steps: [{ measure: async page => {
+    const title = page.getByLabel('글 제목'), bar = await title.boundingBox();
+    assert.equal(await page.getByText('자유노트', { exact: true }).filter({ visible: true }).count(), 0, 'the old bar title');
+    for (const label of ['뒤로', '이 글 관리']) assert.ok(Math.abs((await page.getByLabel(label).last().boundingBox()).y - bar.y) < 8, label);
+    await title.fill('바 안에서 고친 제목');
+    await new Promise(done => setTimeout(done, 900));
+    assert.ok(await page.evaluate(() => Object.keys(localStorage).some(key => key.includes('notes-v1') && localStorage[key].includes('바 안에서 고친 제목'))), 'saved');
+  } }, fits] },
+  { ...base, ...size(320), ...large, name: 'notes-long-title-320-large', path: open(4), steps: [see('본문은 짧아요.'), fits] },
   { ...base, ...size(320), ...large, name: 'notes-editor-320-large', path: open(1), steps: [see('연결한 책: 여름의 작은 도서관'), fits] },
   { ...base, ...size(320), name: 'notes-editor-320', path: open(4), steps: [see('본문은 짧아요.'), fits] },
   { ...base, name: 'notes-menu', path: open(1), steps: [tap('이 글 관리'), see('이 글 지우기')] },
