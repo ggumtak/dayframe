@@ -12,6 +12,7 @@ import {
 import { groupDefaults, groupIsDefault, type StartOfWeek, type TimeFormat } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ChoiceBlock, LinkRow, ResetDefaults, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
+import { Spot } from '@/features/settings/Spot';
 import { redrawWidgets } from '@/features/widget/render';
 import { sayDone } from '@/lib/say';
 import { space } from '@/theme';
@@ -96,19 +97,23 @@ export default function TodaySettings() {
         {activeKinds.length > 0 ? (
           <>
             <Divider />
-            <View style={styles.workWeekBlock}>
-              <Txt variant="body">{hasBuiltinsOnly ? '출근하는 요일' : '요일별 기본 유형'}</Txt>
-              <WorkWeekPicker />
-              <Txt variant="small" tone="muted">
-                {hasBuiltinsOnly ? '고르지 않은 요일은 쉬는 날이에요.' : '날짜별로 따로 지정하지 않은 날에 적용돼요.'}
-              </Txt>
-            </View>
+            <Spot name="출근하는 요일">
+              <View style={styles.workWeekBlock}>
+                <Txt variant="body">{hasBuiltinsOnly ? '출근하는 요일' : '요일별 기본 유형'}</Txt>
+                <WorkWeekPicker />
+                <Txt variant="small" tone="muted">
+                  {hasBuiltinsOnly ? '고르지 않은 요일은 쉬는 날이에요.' : '날짜별로 따로 지정하지 않은 날에 적용돼요.'}
+                </Txt>
+              </View>
+            </Spot>
             <Divider />
-            <LinkRow
-              icon="calendar"
-              label={hasBuiltinsOnly ? '날짜별 출근 · 쉬는 날' : '날짜별 하루 유형'}
-              detail={customDaysCount > 0 ? `직접 지정 ${customDaysCount}일` : '요일 기준 적용 중'}
-              onPress={() => setCalendarOpen(true)} />
+            <Spot name="날짜별">
+              <LinkRow
+                icon="calendar"
+                label={hasBuiltinsOnly ? '날짜별 출근 · 쉬는 날' : '날짜별 하루 유형'}
+                detail={customDaysCount > 0 ? `직접 지정 ${customDaysCount}일` : '요일 기준 적용 중'}
+                onPress={() => setCalendarOpen(true)} />
+            </Spot>
           </>
         ) : null}
       </SettingsGroup>

@@ -42,6 +42,7 @@ import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from 
 
 const RECENT_KEY = 'dayframe-recent-searches-v1';
 const MAX_RECENT = 10;
+const NO_TASKS: Task[] = [];
 const taskId = (task: Task) => task.id;
 const formatSearchToken = (prefix: string, name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
 const savedFilterIcon = (icon: string): IconName => (icon.trim() ? (icon.trim() as IconName) : 'filter');
@@ -352,14 +353,16 @@ export default function Search() {
     return map;
   }, [results, query, searchCtx]);
 
-  const completedResults = useMemo(() => {
-    if (!includeCompleted || !active) return [];
+  // Without 완료 포함, finished tasks are looked through only when no open one matches, to say that they do.
+  const completedMatches = useMemo(() => {
+    if (!active || (!includeCompleted && results.length)) return [];
     const pool = quickFilters.size > 0 ? applyQuickFilters(completedAll ?? [], quickFilters, filterCtx) : (completedAll ?? []);
     if (query.trim()) return searchTasks(pool, query, searchCtx).slice(0, 30);
     return [...pool]
       .sort((a, b) => Date.parse(b.completed_at ?? '') - Date.parse(a.completed_at ?? ''))
       .slice(0, 30);
-  }, [includeCompleted, active, quickFilters, completedAll, filterCtx, query, searchCtx]);
+  }, [includeCompleted, active, results.length, quickFilters, completedAll, filterCtx, query, searchCtx]);
+  const completedResults = includeCompleted ? completedMatches : NO_TASKS;
   const completedEntries = useMemo<CompletedEntry[]>(() => completedResults.flatMap((task) => (task.completed_at ? [{
     key: completedEntryKey(task.id, task.completed_at), task, completedAt: task.completed_at, isRecurring: false,
   }] : [])), [completedResults]);
@@ -417,10 +420,14 @@ export default function Search() {
     const map: Record<QuickFilterKey, number> = {
       overdue: 0, today: 0, week: 0, p1: 0, repeating: 0, checklist: 0, stale: 0, unscheduled: 0,
     };
+    // A subtask is counted only where its parent is not, as the opened list shows it (withoutNestedSubtasks).
+    const listed = new Map<string, Set<QuickFilterKey>>();
+    const children: Task[] = [];
     const todayByZone = new Map<string, PlainDate>([[zone, nowDate]]);
     for (const task of tasks) {
+      const keys = new Set<QuickFilterKey>();
       if (!task.due_at) {
-        map.unscheduled += 1;
+        keys.add('unscheduled');
       } else {
         const due = dueDate(task);
         if (due) {
@@ -430,26 +437,35 @@ export default function Search() {
             todayByZone.set(task.timezone, taskToday);
           }
           const delta = taskToday.until(due, { largestUnit: 'days' }).days;
-          if (delta < 0) map.overdue += 1;
+          if (delta < 0) keys.add('overdue');
           else if (delta === 0) {
-            map.today += 1;
-            map.week += 1;
+            keys.add('today');
+            keys.add('week');
           } else if (delta <= 7) {
-            map.week += 1;
+            keys.add('week');
           }
         }
       }
-      if (task.priority === 1) map.p1 += 1;
-      if (task.recurrence_rule) map.repeating += 1;
-      if ((subtaskProgress.get(task.id)?.total ?? 0) > 0) map.checklist += 1;
-      if (isStaleTask(task, nowMs, 14, prefs.dayStartHour)) map.stale += 1;
+      if (task.priority === 1) keys.add('p1');
+      if (task.recurrence_rule) keys.add('repeating');
+      if ((subtaskProgress.get(task.id)?.total ?? 0) > 0) keys.add('checklist');
+      if (isStaleTask(task, nowMs, 14, prefs.dayStartHour)) keys.add('stale');
+      listed.set(task.id, keys);
+      if (task.parent_task_id) children.push(task);
+      for (const key of keys) map[key] += 1;
+    }
+    for (const child of children) {
+      const above = listed.get(child.parent_task_id!);
+      if (above) for (const key of listed.get(child.id)!) if (above.has(key)) map[key] -= 1;
     }
     return map;
   }, [tasks, zone, nowDate, nowInstant, nowMs, prefs.dayStartHour, subtaskProgress]);
 
   const projectCounts = useMemo(() => {
     const map = new Map<string, number>();
+    const listOf = new Map(tasks.map((task) => [task.id, task.project_id]));
     for (const task of tasks) {
+      if (task.parent_task_id && listOf.get(task.parent_task_id) === task.project_id) continue;
       if (task.project_id) map.set(task.project_id, (map.get(task.project_id) ?? 0) + 1);
     }
     return map;
@@ -935,7 +951,7 @@ export default function Search() {
               action={filterList.length > 0 && !query.trim() && includeCompleted ? (
                 <Button label="필터 해제" kind="secondary" onPress={() => setQuickFilters(new Set())} />
               ) : !includeCompleted ? (
-                <Button label="완료 포함" kind="secondary" onPress={() => setIncludeCompleted(true)} />
+                <Button label={completedMatches.length ? `완료 포함 ${completedMatches.length}` : '완료 포함'} kind="secondary" onPress={() => setIncludeCompleted(true)} />
               ) : undefined} />
           )}
         </ScrollView>

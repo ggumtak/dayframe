@@ -43,7 +43,7 @@ import { useStartChoices } from '@/features/tasks/StartAfter';
 import type { TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
-import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { parseTypedTime, timeInputText } from '@/features/tasks/timeInput';
 import {
   describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, Temporal,
@@ -126,6 +126,8 @@ export interface QuickAddDefaults {
   dueToday?: boolean;
   /** With `dueToday`: that date instead of today (할 일 showing another day), as `YYYY-MM-DD`. */
   dueDate?: string;
+  /** The day whose whole list is in front: a task added to it needs no toast, its row says so (`YYYY-MM-DD`). */
+  shownDay?: string;
   /** Text to start from, such as a time picked on the timeline. */
   initialText?: string;
   /** Opens directly in multi-line checklist capture mode when `'checklist'`. */
@@ -478,6 +480,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const anchoredDate = hasAnchoredDate(parsedTokens);
   const draftDue = draft?.due_at ?? null;
   const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
+  const isTimedDraft = !!draftDue && !(draft?.all_day ?? true);
+  const draftMinutes = isTimedDraft && draftDue ? dueMinutes({ due_at: draftDue, timezone, all_day: false }) : null;
   const draftDateKey = draftPlainDate?.toString() ?? null;
   // Opening a blank sheet does not require sorting every possible predecessor.
   const startChoices = useStartChoices(undefined, draftDateKey, openPane === 'after' || !!afterChoice);
@@ -864,7 +868,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     if (validAfterChoice && !parent) setTaskLink(createdId, validAfterChoice);
     const when = due_at ? formatDue({ due_at, timezone, all_day: allDay }, personalPrefs.timeFormat, personalPrefs.dayStartHour) : null;
-    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : (when ? when + ' · ' + title : title + ' 추가됨')));
+    const seen = !parent && !!due_at && defaults.shownDay === dueDate({ due_at, timezone })?.toString();
+    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn || seen ? undefined : (when ? when + ' · ' + title : title + ' 추가됨')));
   };
 
   const effectiveCursor = cursor === null ? text.length : Math.min(cursor, text.length);
@@ -912,7 +917,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
   };
 
-  const parsedCustomTime = customTimeOpen ? parseTimeInput(customTimeText) : null;
+  const parsedCustomTime = customTimeOpen ? parseTypedTime(customTimeText, draftMinutes, personalPrefs.timeFormat) : null;
   const applyCustomTime = () => {
     if (parsedCustomTime === null) {
       haptic.warning();
@@ -1241,8 +1246,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     ? projects?.find((project) => project.id === effectiveDefaultProjectId)?.name
     : undefined;
   const selectedSectionName = effectiveSectionId ? availableSections.find((s) => s.id === effectiveSectionId)?.name : undefined;
-  const isTimedDraft = !!draftDue && !(draft?.all_day ?? true);
-  const draftMinutes = isTimedDraft && draftDue ? dueMinutes({ due_at: draftDue, timezone, all_day: false }) : null;
   const quickReminders = isTimedDraft ? timedQuickReminders : allDayQuickReminders;
   const effectiveReminder = normalizeReminderForMode(reminderChoice, isTimedDraft);
   const reminderChipLabel = formatReminderChip(reminderChoice, isTimedDraft);
@@ -1525,22 +1528,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               <Chip icon="arrow-right" label={bulkDateCount === null ? '다음 주' : '다음 주 · ' + bulkDateCount + '개'} selected={!!draftPlainDate && draftPlainDate.equals(nextMonday)} onPress={() => applyPickedDate(nextMonday)} />
               <Chip icon="slash" label={bulkDateCount === null ? '날짜 없음' : '모두 날짜 없음'} selected={!draftPlainDate} onPress={() => applyPickedDate(null)} />
             </ScrollView>
-            <MonthCalendar
-              initial={draftPlainDate ?? todayDate}
-              month={calendarMonth ?? (calendarCursor ?? draftPlainDate ?? todayDate).toPlainYearMonth()}
-              selected={calendarCursor ?? draftPlainDate}
-              today={todayDate}
-              onMonthChange={setCalendarMonth}
-              onSelect={applyPickedDate} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6, paddingTop: 2 }}>
-              {quickTimePresets.map((tp) => (
-                <Chip
-                  key={tp.label}
-                  icon="clock"
-                  label={personalPrefs.timeFormat === '24h' ? formatTime(tp.minutes, '24h') : tp.label}
-                  selected={draftMinutes === tp.minutes}
-                  onPress={() => applyPickedTime(draftMinutes === tp.minutes ? null : tp.word)} />
-              ))}
               <Chip
                 icon="edit-2"
                 label="시간 입력"
@@ -1554,6 +1542,14 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     setCustomTimeOpen(true);
                   }
                 }} />
+              {quickTimePresets.map((tp) => (
+                <Chip
+                  key={tp.label}
+                  icon="clock"
+                  label={personalPrefs.timeFormat === '24h' ? formatTime(tp.minutes, '24h') : tp.label}
+                  selected={draftMinutes === tp.minutes}
+                  onPress={() => applyPickedTime(draftMinutes === tp.minutes ? null : tp.word)} />
+              ))}
               {isTimedDraft ? (
                 <Chip icon="slash" label="시간 없음" onPress={() => applyPickedTime(null)} />
               ) : null}
@@ -1604,6 +1600,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 ) : null}
               </View>
             ) : null}
+            <MonthCalendar
+              initial={draftPlainDate ?? todayDate}
+              month={calendarMonth ?? (calendarCursor ?? draftPlainDate ?? todayDate).toPlainYearMonth()}
+              selected={calendarCursor ?? draftPlainDate}
+              today={todayDate}
+              onMonthChange={setCalendarMonth}
+              onSelect={applyPickedDate} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
               {quickDurationPresets.map((dp) => (
                 <Chip

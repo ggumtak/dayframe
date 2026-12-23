@@ -1,8 +1,9 @@
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, Chip, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
+import { Button, Chip, EmptyState, Icon, Loading, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
 import { useTasks } from '@/data/tasks';
 import { type AiResult, runAi } from '@/features/ai/client';
@@ -258,7 +259,7 @@ export default function Plan() {
     });
     cachedPlanContext = null;
     request.reset();
-    safeBack();
+    router.dismissTo({ pathname: '/', params: { day: date.toString(), at: String(Date.now()) } });
   };
 
   const postponeLeftOut = () => {
@@ -320,13 +321,13 @@ export default function Plan() {
   ) : null;
 
   const footer = state.status === 'loading' || state.status === 'error' ? undefined : preview ? (
-    <View style={{ flexDirection: 'row', gap: space.sm }}>
+    <View style={styles.footer}>
       {span ? (
-        <Button label="다시 만들기" kind="secondary" icon="refresh-cw" onPress={() => void propose()} style={{ flex: 1 }} />
+        <Button label="다시 만들기" kind="secondary" icon="refresh-cw" onPress={() => void propose()} style={styles.footerButton} />
       ) : (
-        <Button label="내일 계획" kind="secondary" icon="sunrise" onPress={() => switchTargetDay('tomorrow')} style={{ flex: 1 }} />
+        <Button label="내일 계획" kind="secondary" icon="sunrise" onPress={() => switchTargetDay('tomorrow')} style={styles.footerButton} />
       )}
-      <Button label={changing.length ? `적용 (${changing.length})` : '변경할 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={{ flex: 1.4 }} />
+      <Button label={changing.length ? `적용 (${changing.length})` : '변경할 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={styles.footerButton} />
     </View>
   ) : !candidates.length || !span ? undefined : (
     <Button label={targetDay === 'tomorrow' ? '내일 계획 세우기' : '계획 세우기'} leading={<AiIcon size={16} color={colors.onAccent} />} onPress={() => void propose()} />
@@ -406,10 +407,13 @@ export default function Plan() {
         {plan.blocks.length ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.sm }}>일정</Txt> : null}
         {plan.blocks.map((block) => {
           const alive = liveOpenById.has(block.candidate.id);
-          const on = alive && !skipped.has(block.candidate.id);
+          // Nothing to save for this one: it is not a choice, and the boxes then add up to the number on 적용.
+          const changes = blockChanges(block);
+          const keeps = alive && !changes.time && !changes.duration;
+          const on = alive && (keeps || !skipped.has(block.candidate.id));
           return (
             <View key={block.candidate.id} style={[styles.block, { borderBottomColor: colors.border, opacity: on ? 1 : 0.5 }]}>
-              <Toggle
+              {keeps ? <View style={styles.keeps}><Icon name="lock" size={14} color={colors.textFaint} /></View> : <Toggle
                 on={on} label={`${block.candidate.title} 포함`}
                 onPress={() => {
                   if (!alive) return;
@@ -419,7 +423,7 @@ export default function Plan() {
                     else next.add(block.candidate.id);
                     return next;
                   });
-                }} />
+                }} />}
               <View style={{ flex: 1, gap: 3 }}>
                 <View style={styles.blockTimeRow}>
                   <Txt variant="smallStrong" tone={on ? 'accent' : 'muted'} tabular>
@@ -543,6 +547,9 @@ export default function Plan() {
 }
 
 const styles = StyleSheet.create({
+  // Each button is as wide as its words at least; with large text they go under each other.
+  footer: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  footerButton: { flexGrow: 1 },
   dayToggleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   recoveryBox: { borderRadius: radius.md, padding: space.md, gap: space.sm },
   recoveryHead: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
@@ -550,6 +557,7 @@ const styles = StyleSheet.create({
   windowCard: { borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, padding: space.md },
   windowHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   block: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  keeps: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
   blockTimeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   left: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start', padding: space.md, borderRadius: radius.md },
   candidate: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },

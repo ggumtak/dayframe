@@ -67,7 +67,7 @@ export function useRecordSync(id?: string) {
           again ||= more;
         } while (again && !controller.signal.aborted && AppState.currentState !== 'background');
         if (!controller.signal.aborted) {
-          setStatus('최근 확인 ' + new Date().toLocaleTimeString('ko-KR'));
+          setStatus('최신');
           if (widgetRefreshNeeded) void redrawWidgets().catch(() => {});
         }
       } catch {

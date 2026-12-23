@@ -2,7 +2,8 @@ import { useTaskKinds } from './useTaskKinds';
 import { router } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  type NativeScrollEvent, type NativeSyntheticEvent, Pressable, StyleSheet, Text, type TextStyle, View,
+  type NativeScrollEvent, type NativeSyntheticEvent, Pressable, ScrollView as PlainScroll, StyleSheet, Text, type TextStyle,
+  View,
 } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -1430,7 +1431,7 @@ export function Timeline({
 
       <Sheet visible={!!pickedTask} onClose={() => setPickedTaskId(null)} title={pickedTask?.title}>
         {pickedTask ? (
-          <View style={{ gap: space.md }}>
+          <PlainScroll style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space.md }} showsVerticalScrollIndicator={false}>
             {pickedStart !== null ? (
               <Txt variant="small" tone="muted" tabular>
                 {formatRangeLabel(pickedStart, pickedDuration, timeFormat)}
@@ -1482,7 +1483,14 @@ export function Timeline({
                   onComplete(target);
                 }} />
               <Row
-                icon="calendar" label="종일로 빼기"
+                icon="calendar" label="일정 변경"
+                onPress={() => {
+                  const target = pickedTask;
+                  setPickedTaskId(null);
+                  onSchedule(target);
+                }} />
+              <Row
+                icon="slash" label="종일로 빼기"
                 detail={pickedTask.recurrence_rule ? '반복 전체' : undefined}
                 onPress={movePickedToAllDay} />
               <Row
@@ -1500,7 +1508,7 @@ export function Timeline({
                   flow.remove(target);
                 }} />
             </View>
-          </View>
+          </PlainScroll>
         ) : null}
       </Sheet>
 

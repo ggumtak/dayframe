@@ -10,7 +10,7 @@ import { useTheme } from '@/theme';
 
 /** Date navigation, day type and screen actions share the app bar. */
 export function TodayHeader({
-  date, isToday, dayLabel, onMore, onAi, onSettings, onSettingsHidden, moreActive, dayKind, onToggleDayKind, onDayKindLongPress,
+  date, isToday, dayLabel, onMore, onAi, onSearch, onSettings, onSettingsHidden, moreActive, dayKind, onToggleDayKind, onDayKindLongPress,
   onPickDate, onToday, routineLauncher,
 }: {
   /** The day shown. */
@@ -24,6 +24,7 @@ export function TodayHeader({
   onDayKindLongPress?: () => void;
   onMore: () => void;
   onAi: () => void;
+  onSearch: () => void;
   routineLauncher?: ReactNode;
   onSettings: () => void;
   /** Told whether the 설정 gear is hidden for width, so the ⋯ menu can offer 설정 instead. */
@@ -42,6 +43,8 @@ export function TodayHeader({
   const narrow = effectiveWidth < 395;
   const shortDate = !isToday || effectiveWidth < 365;
   const tight = !isToday && effectiveWidth < 350;
+  // Another day carries the 오늘 chip as well. Where the magnifier does not fit, the ⋯ menu still has 검색.
+  const showSearch = effectiveWidth >= (isToday ? 332 : narrow ? 378 : 420);
   const numericDate = routineLauncher && effectiveWidth < 310;
   useEffect(() => { onSettingsHidden?.(narrow); }, [narrow, onSettingsHidden]);
   const subtitle = shortDate ? `${date.month}/${date.day}${numericDate ? '' : ` ${weekday}`}` : `${date.month}월 ${date.day}일 ${weekday}`;
@@ -59,12 +62,13 @@ export function TodayHeader({
               <Txt variant="caption" tone="accent" style={styles.todayText}>오늘</Txt>
             </Pressable>
           )}
-          {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={narrow} iconOnly={!!numericDate} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
+          {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={effectiveWidth < 445} iconOnly={!!numericDate} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
         </View>
       )}
       right={(
         <View style={styles.actions}>
           <AiIconButton onPress={onAi} />
+          {showSearch ? <IconButton name="search" label="검색" onPress={onSearch} color={colors.textMuted} /> : null}
           {routineLauncher}
           <IconButton
             name="more-horizontal" label="더 보기" onPress={onMore}

@@ -4,15 +4,15 @@ import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 're
 import { AppSwitch, Button, Chip, Icon, IconButton, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { describeRecurrence, deviceTimeZone, dueMinutes, formatDue, instantFor, logicalToday, Temporal } from '@/lib/dates';
+import { describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { nextOccurrence, recurrence, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
 
+import { type DayCode, litRepeatDays, toggleRepeatDay } from './repeatDays';
 import { localTimeString } from './useTaskFlow';
 
 type Freq = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
-type DayCode = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
 
 const WEEKDAYS: { code: DayCode; label: string }[] = [
   { code: 'MO', label: '월' },
@@ -194,6 +194,9 @@ function RepeatPickerContent({
   const [weekdays, setWeekdays] = useState<DayCode[]>(initialParsed.weekdays);
   const [lastDay, setLastDay] = useState<boolean>(initialParsed.lastDay);
 
+  const start = mode === 'completion' ? null
+    : (dueAt ? dueDate({ due_at: dueAt, timezone }) : null) ?? logicalToday(timezone, dayStartHour);
+  const litDays = litRepeatDays(weekdays, start?.dayOfWeek ?? null);
   const customRule = buildRRule(frequency, interval, weekdays, lastDay);
   const unitLabel = frequency === 'DAILY' ? '일' : frequency === 'WEEKLY' ? '주' : frequency === 'MONTHLY' ? '개월' : '년';
   const modeChanged = !!currentRule && mode !== currentMode;
@@ -212,7 +215,7 @@ function RepeatPickerContent({
 
   const toggleDay = (code: DayCode) => {
     haptic.tap();
-    setWeekdays((prev) => (prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]));
+    setWeekdays((prev) => toggleRepeatDay(prev, start?.dayOfWeek ?? null, code));
   };
 
   const toggleCompletionMode = (next: boolean) => {
@@ -309,7 +312,7 @@ function RepeatPickerContent({
                 <Txt variant="caption" tone="muted">반복 요일</Txt>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   {WEEKDAYS.map((day) => {
-                    const active = weekdays.includes(day.code);
+                    const active = litDays.includes(day.code);
                     return (
                       <Pressable
                         key={day.code} accessibilityRole="checkbox" accessibilityLabel={day.label + '요일'} accessibilityState={{ checked: active }}
