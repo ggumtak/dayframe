@@ -85,3 +85,31 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
 
   return { prefixFor, matches, readPage, receivePages, loadBook, writeBook, writes, duringExchange };
 }
+
+// The fast path is a single batch. Isolate bad local pages on failure only.
+// A remote copy must never overwrite an unreadable local pending edit.
+export function isolatedPages<Page extends Json>(pages: ReturnType<typeof pageStore<Page>>): typeof pages {
+  return {
+    ...pages,
+    async loadBook(owner, disk, blocked = new Set<string>(), inventory, damaged = new Set<string>()) {
+      const prefix = pages.prefixFor(owner);
+      const keys = (inventory ?? await disk.getAllKeys()).filter(k => k.startsWith(prefix));
+      async function read(keys: readonly string[]): Promise<Book<Page>> {
+        try { return await pages.loadBook(owner, disk, blocked, keys); }
+        catch (error) {
+          if (keys.length < 2) {
+            const key = keys[0]?.slice(prefix.length);
+            if (!key || !pages.matches(key)) throw error;
+            damaged.add(key);
+            blocked.add(key);
+            return new Map();
+          }
+          const mid = Math.floor(keys.length / 2);
+          const left = await read(keys.slice(0, mid));
+          return new Map([...left, ...await read(keys.slice(mid))]);
+        }
+      }
+      return read(keys);
+    },
+  };
+}

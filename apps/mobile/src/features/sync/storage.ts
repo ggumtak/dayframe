@@ -10,7 +10,8 @@ import {
 import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
 import { stepPages } from '../habitSteps/state.ts';
-import { readingPages } from '../reading/state.ts';
+import { ebookPages, type EbookReplica } from '../reading/ebook.ts';
+import { readingPages, type ReadingReplica } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
 import { programDraft } from '../workout/program/state.ts';
@@ -382,6 +383,57 @@ export function stepProtection(owner: string): ReadonlySet<string> | undefined {
 export const eraseSteps = steps.erase;
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
+// The e-book pages typed beside reading bookmarks. Each book's row is protected on its own.
+const ebooks = scopedStore(ebookPages, undefined, () => true);
+export const { snapshot: ebookSnapshot, access: accessEbooks } = ebooks;
+export function ebookProtection(owner: string): ReadonlySet<string> | undefined {
+  return replica?.id === owner ? ebooks.get(replica).blocked : undefined;
+}
+export async function eraseReadingData(owner: string) {
+  await Promise.all([eraseReading(owner), ebooks.erase(owner)]);
+}
+/**
+ * A bookmark and the e-book page typed for it, in one disk transaction. The page is only a note: if its row can't be
+ * read or written here, the bookmark is saved alone. A save that is nothing but a note fails instead.
+ */
+export async function accessReadingWithEbooks(owner: string, change: (current: ReadingReplica) => ReadingReplica,
+  annotate: (current: EbookReplica) => EbookReplica): Promise<ReadingReplica> {
+  const r = replica;
+  await accessReading(owner);
+  await accessEbooks(owner).catch(() => {});
+  return ordered(async () => {
+    if (!r || replica !== r || r.id !== owner) throw new Error('Record account changed');
+    const log = reading.get(r), notes = ebooks.get(r);
+    const before = log.book;
+    if (!before || log.needsRead || log.erased || log.blocked?.size) throw new Error('Record unavailable');
+    const next = readingPages.duringExchange(before, change(before), log.sent);
+    const prior = notes.erased || notes.needsRead ? undefined : notes.book;
+    let noted = prior;
+    try {
+      if (!prior) throw new Error('Record unavailable');
+      noted = ebookPages.duringExchange(prior, annotate(prior), notes.sent);
+      for (const key of notes.blocked ?? []) if (prior.get(key) !== noted.get(key)) throw new Error('Record unavailable');
+    } catch (error) {
+      if (next === before) throw error;
+      noted = prior;
+    }
+    const pairs = prior && noted ? ebookPages.writes(owner, prior, noted) : [];
+    try {
+      if (next === before) { if (pairs.length) await recordDisk.multiSet(pairs); }
+      else await readingPages.writeBook(owner, { ...recordDisk, multiSet: rows => recordDisk.multiSet([...rows, ...pairs]) }, before, next);
+    } catch (error) {
+      log.needsRead = notes.needsRead = true;
+      throw error;
+    }
+    if (replica !== r || log.erased || notes.erased) throw new Error('Record account changed');
+    log.book = next;
+    notes.book = noted;
+    if (next !== before) publish(readingPages.prefixFor(owner), null);
+    if (noted !== prior) publish(ebookPages.prefixFor(owner), null);
+    if (next !== before || noted !== prior) edits.forEach(fn => fn());
+    return next;
+  });
+}
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
@@ -395,7 +447,7 @@ const planningDrafts = scopedStore({
     if (wroteDraftConflicts(after)) publish(draftConflictPrefix(owner), null);
   },
 }, undefined, canSendPlanningDraft);
-const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, steps];
+const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading, ebooks, steps];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const {
   snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,

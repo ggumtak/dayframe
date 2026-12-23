@@ -1,0 +1,64 @@
+import {
+  editEbook, ebookKey, type EbookNote, type EbookPage, isEbookKey, mergeEbooks, readEbook,
+} from '../../../../../packages/shared/ebook.ts';
+import { type Book, type Change, type Incoming, isolatedPages, pageStore } from '../sync/pages.ts';
+import { same } from '../sync/records.ts';
+
+export * from '../../../../../packages/shared/ebook.ts';
+
+export type EbookReplica = Book<EbookPage>;
+// Its own directory: an older version rejects every unfamiliar page under `local/reading-v1/`.
+export const ebookPrefix = (owner: string) => 'local/ebook-v1/' + encodeURIComponent(owner) + '/';
+export function ebookPage(book: EbookReplica, bookId: string) {
+  const row = book.get(ebookKey(bookId));
+  return row?.pending ?? row?.base;
+}
+
+/** Sets only the named fields on the newest local copy, so it never needs a stale check. */
+export function noteEbooks(book: EbookReplica, notes: EbookNote[], op: string): EbookReplica {
+  const next = new Map(book);
+  for (const { id, edit } of notes) {
+    const key = ebookKey(id);
+    next.set(key, { revision: 0, ...next.get(key), imported: undefined, pending: editEbook(ebookPage(next, id), id, op, edit) });
+  }
+  return next;
+}
+
+function receive(book: EbookReplica, rows: Incoming[], sent: Map<string, Change<EbookPage>>, blocked?: Set<string>): EbookReplica {
+  const next = new Map(book);
+  for (const { record_key: key, revision, payload } of rows) {
+    const prior = next.get(key);
+    try {
+      if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid e-book revision');
+      if (prior && revision <= prior.revision) continue;
+      const base = readEbook(key, payload);
+      const local = prior?.pending;
+      let value = base;
+      if (local && !same(local, base)) {
+        // As in the reading book: the row may be our own earlier edit coming back.
+        if (same(sent.get(key)?.value, base) || same(prior.unconfirmed, base)) value = local;
+        else if (!prior.imported?.length) value = mergeEbooks(prior.base, local, base);
+      }
+      next.set(key, same(value, base) ? { revision, base } : { revision, base, pending: value });
+    } catch (error) {
+      if (!blocked) throw error;
+      blocked.add(key);
+    }
+  }
+  return next;
+}
+
+export const ebookPages = isolatedPages(pageStore(ebookPrefix, isEbookKey, readEbook, receive));
+
+export function exportEbooks(book: EbookReplica): Record<string, string> {
+  return Object.fromEntries([...book].flatMap(([key, row]) => {
+    const page = row.pending ?? row.base;
+    return page ? [[key, JSON.stringify(page)]] : [];
+  }));
+}
+
+/** Like the reading book: whole missing rows only, never over a resident or not yet downloaded one. */
+export function importEbook(book: EbookReplica, key: string, raw: string): EbookReplica {
+  const pending = readEbook(key, JSON.parse(raw));
+  return book.has(key) ? book : new Map(book).set(key, { revision: 0, pending, imported: [key] });
+}
