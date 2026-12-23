@@ -89,16 +89,16 @@ const other = { promptUsed: null, createdAt: at, updatedAt: at };
 test('undoing an 에일리 diary write keeps the other device\'s text and anything typed since', async () => {
   const { getDiaryMap, restoreDeletedDiary, saveDiaryContent, writeDiary } = await import('./store.ts');
   restoreDeletedDiary({ ...other, date: '2026-12-24', content: '', otherTexts: ['다른 기기 글'] });
-  const write = writeDiary('2026-12-24', '에일리 글', 'append');
+  const write = writeDiary('2026-12-24', '에일리 글', 'append')!;
   assert.equal(getDiaryMap()['2026-12-24'].content, '에일리 글');
   write.undo();
   assert.deepEqual([getDiaryMap()['2026-12-24']?.content, getDiaryMap()['2026-12-24']?.otherTexts], ['', ['다른 기기 글']]);
   // A day that did not exist is gone again.
-  writeDiary('2026-12-25', '에일리 글', 'append').undo();
+  writeDiary('2026-12-25', '에일리 글', 'append')!.undo();
   assert.equal(getDiaryMap()['2026-12-25'], undefined);
   // Words typed after the write are never overwritten.
   saveDiaryContent('2026-12-26', '원래 글');
-  const later = writeDiary('2026-12-26', '에일리 글', 'append');
+  const later = writeDiary('2026-12-26', '에일리 글', 'append')!;
   saveDiaryContent('2026-12-26', '원래 글\n\n에일리 글\n이어 쓴 글');
   later.undo();
   assert.equal(getDiaryMap()['2026-12-26'].content, '원래 글');
@@ -109,14 +109,23 @@ test('에일리 덮어쓰기 keeps the earlier text as another text of that day,
   const { getDiaryMap, restoreDeletedDiary, writeDiary } = await import('./store.ts');
   const day = () => { const { content, otherTexts } = getDiaryMap()['2026-12-27']; return { content, otherTexts }; };
   restoreDeletedDiary({ ...other, date: '2026-12-27', content: '내가 쓴 긴 글', otherTexts: ['다른 기기 글'] });
-  const write = writeDiary('2026-12-27', '새 글', 'replace');
+  const write = writeDiary('2026-12-27', '새 글', 'replace')!;
   assert.deepEqual(day(), { content: '새 글', otherTexts: ['다른 기기 글', '내가 쓴 긴 글'] });
   assert.equal(write.kept, true);
   write.undo();
   assert.deepEqual(day(), { content: '내가 쓴 긴 글', otherTexts: ['다른 기기 글'] });
   // Nothing was there to keep, or nothing changed.
-  assert.equal(writeDiary('2026-12-28', '새 글', 'replace').kept, false);
-  assert.equal(writeDiary('2026-12-28', '새 글', 'replace').kept, false);
+  assert.equal(writeDiary('2026-12-28', '새 글', 'replace')?.kept, false);
+  assert.equal(writeDiary('2026-12-28', '새 글', 'replace')?.kept, false);
   assert.equal(getDiaryMap()['2026-12-28'].otherTexts, undefined);
-  assert.equal(writeDiary('2026-12-28', '더', 'append').kept, false);
+  assert.equal(writeDiary('2026-12-28', '더', 'append')?.kept, false);
+});
+
+test('an 에일리 write that no longer fits when it is written changes nothing', async () => {
+  const { getDiaryMap, restoreDeletedDiary, writeDiary } = await import('./store.ts');
+  // A sync made the day longer after the proposal was checked.
+  restoreDeletedDiary({ ...other, date: '2026-12-29', content: '가'.repeat(49_990) });
+  const before = getDiaryMap();
+  assert.equal(writeDiary('2026-12-29', '열 글자가 넘는 에일리 글', 'append'), null);
+  assert.equal(getDiaryMap(), before);
 });

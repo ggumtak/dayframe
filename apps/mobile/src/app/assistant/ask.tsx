@@ -2078,6 +2078,7 @@ export default function AskAssistant() {
       let navigate: (() => void) | undefined;
       let staleCount = 0;
       let diaryKept = false;
+      const unwritten: CommandAction[] = [];
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -3577,6 +3578,12 @@ export default function AskAssistant() {
           const trimmedContent = action.diaryContent.trim();
           if (!trimmedContent) continue;
           const written = writeDiary(targetDate, trimmedContent, action.diaryMode ?? 'append');
+          if (!written) {
+            // A sync filled the day after the check above. Its text stays in the proposal.
+            unwritten.push(action);
+            staleCount += 1;
+            continue;
+          }
           diaryKept ||= written.kept;
           undoSteps.push(written.undo);
           appliedCount += 1;
@@ -3600,8 +3607,9 @@ export default function AskAssistant() {
         }
       }
 
+      const left = unwritten.length ? unwritten.map((action, key) => ({ action, key, include: true })) : null;
       if (appliedCount === 0) {
-        setAskRoomDrafts(targetRoomId, null);
+        setAskRoomDrafts(targetRoomId, left);
         if (autoChat) {
           appendChatToRoom(
             targetRoomId,
@@ -3616,7 +3624,7 @@ export default function AskAssistant() {
 
       if (hadPermanentDelete) haptic.warning();
       else haptic.success();
-      setAskRoomDrafts(targetRoomId, null);
+      setAskRoomDrafts(targetRoomId, left);
 
       if (autoChat) {
         appendChatToRoom(

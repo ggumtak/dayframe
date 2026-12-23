@@ -136,12 +136,14 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
 
 /**
  * 에일리's 일기 쓰기. What 덮어쓰기 replaces stays under 이 날짜의 다른 기록 (`kept`).
+ * Null when all of it doesn't fit: nothing changes.
  * The undo puts the day back, and keeps the other device's text and words typed since.
  */
-export function writeDiary(date: string, text: string, mode: 'append' | 'replace'): { undo: () => void; kept: boolean } {
+export function writeDiary(date: string, text: string, mode: 'append' | 'replace'): { undo: () => void; kept: boolean } | null {
   const before = getDiaryMap()[date];
   const old = before?.content ?? '';
-  const next = mode === 'replace' || !old.trim() ? text : `${old.trimEnd()}\n\n${text}`;
+  const next = joinDiaryText(mode === 'replace' ? '' : old, text);
+  if (next === null) return null;
   const kept = mode === 'replace' && !!old.trim() && old !== next;
   const copied = kept && !before?.otherTexts?.includes(old);
   diaryStore.set(map => {
