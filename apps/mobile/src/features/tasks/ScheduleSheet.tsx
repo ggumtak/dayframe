@@ -519,20 +519,9 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     stageMinutes(pm ? minutes + 12 * 60 : minutes - 12 * 60);
   };
 
-  const applyTypedTime = () => {
-    if (typedMinutes === null) {
-      haptic.warning();
-      setTimeError(true);
-      return;
-    }
-    haptic.tap();
-    stageMinutes(typedMinutes);
-    setTimeText(null);
-    setTimeError(false);
-  };
-
+  /** 적용, or Enter in the field. A typed time that can't be read saves nothing and leaves the sheet open. */
   const commitTimePane = () => {
-    if (timeText !== null && timeText.trim() !== '' && typedMinutes === null) {
+    if (timeText !== null && typedMinutes === null) {
       haptic.warning();
       setTimeError(true);
       return;
@@ -621,7 +610,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
           return true;
         }
         if (timeText !== null && typedMinutes !== null) {
-          applyTypedTime();
+          commitTimePane();
           return true;
         }
       }
@@ -869,7 +858,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
 
             {timeText !== null ? (
               <View style={{ gap: space.xs }}>
-                <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row' }}>
                   <TextInput
                     value={timeText}
                     onChangeText={(next) => {
@@ -878,7 +867,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
                     }}
                     autoFocus selectTextOnFocus keyboardType="default" maxLength={16}
                     autoCapitalize="none" autoCorrect={false}
-                    placeholder="17:30, 오후 5시 반, 정오" placeholderTextColor={colors.textFaint} returnKeyType="done" onSubmitEditing={applyTypedTime}
+                    placeholder="17:30, 오후 5시 반, 정오" placeholderTextColor={colors.textFaint} returnKeyType="done" onSubmitEditing={commitTimePane}
                     accessibilityLabel="시간 입력 (예: 17:30, 오후 5시 반, 정오)"
                     style={[
                       type.bodyStrong,
@@ -891,7 +880,6 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
                         flex: 1,
                       },
                     ]} />
-                  <Button label="확인" kind="secondary" onPress={applyTypedTime} disabled={typedMinutes === null} style={{ minHeight: 44, paddingHorizontal: space.md }} />
                 </View>
                 <Txt
                   variant="caption" tone={typedMinutes !== null ? 'accent' : (timeError || timeText.trim() ? 'danger' : 'muted')}
