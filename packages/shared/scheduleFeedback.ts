@@ -8,9 +8,11 @@ export type ScheduleFeedbacks = Record<string, ScheduleFeedback>;
 
 export const feedbackDomain = 'dayframe-schedule-feedback-v1';
 export const feedbackKey = (date: string) => feedbackDomain + '/' + date;
-/** Unicode code points, which is also what a JSON Schema maxLength counts. */
+/**
+ * What an assistant may write or read at once, in Unicode code points (as a JSON Schema maxLength counts them).
+ * What she types has no limit, and no merge drops a copy: like the weekly memo, stored text is never cut.
+ */
 export const feedbackLimit = 2000;
-export const maxFeedbackCopies = 5;
 /** Postgres JSON refuses a NUL, and an unpaired surrogate is never a character she typed. */
 export const invalidFeedbackUnit = /[\u0000\uD800-\uDFFF]/u;
 export const feedbackLength = (text: string) => /[\uD800-\uDBFF]/.test(text) ? [...text].length : text.length;
@@ -18,6 +20,12 @@ export const feedbackLength = (text: string) => /[\uD800-\uDBFF]/.test(text) ? [
 export function validFeedbackText(text: unknown): text is string {
   return typeof text === 'string' && text.length <= feedbackLimit * 2 && !invalidFeedbackUnit.test(text)
     && feedbackLength(text) <= feedbackLimit;
+}
+
+/** The start of a long text for an assistant to read. */
+export function feedbackExcerpt(text: string): string {
+  if (feedbackLength(text) <= feedbackLimit) return text;
+  return Array.from(text.slice(0, feedbackLimit * 2)).slice(0, feedbackLimit).join('') + '…';
 }
 
 export function parseFeedback(date: string, value: unknown): ScheduleFeedback | null {
@@ -35,14 +43,13 @@ export function parseFeedbacks(value: unknown): ScheduleFeedbacks {
 }
 
 function withCopies(content: string, copies: readonly string[]): ScheduleFeedback {
-  const otherTexts = copies.filter(text => text.trim() && text !== content).slice(-maxFeedbackCopies);
+  const otherTexts = copies.filter(text => text.trim() && text !== content);
   return otherTexts.length ? { content, otherTexts } : { content };
 }
 
 /**
- * The weekly memo's comparison, with two differences: a copy one side restored or removed stays resolved, and only
- * the newest few are kept. A day without an acknowledged row started out empty, so an untouched empty field never
- * hides another device's text.
+ * The weekly memo's comparison, except that a copy one side restored or removed stays resolved. A day without an
+ * acknowledged row started out empty, so an untouched empty field never hides another device's text.
  */
 export function mergeFeedback(local: ScheduleFeedback, incoming: ScheduleFeedback, base?: ScheduleFeedback | null): ScheduleFeedback {
   const resolved = (side: ScheduleFeedback, other: ScheduleFeedback) => side.otherTexts?.filter(text =>
@@ -55,23 +62,24 @@ export function mergeFeedback(local: ScheduleFeedback, incoming: ScheduleFeedbac
   return withCopies(merged.content, merged.otherTexts ?? []);
 }
 
-/** Adds text beside `entry`, giving way to the copies already there when they are at the limit. */
+/** Adds text beside `entry`. */
 export function addFeedbackCopies(entry: ScheduleFeedback, texts: readonly string[]): ScheduleFeedback {
   const kept = entry.otherTexts ?? [];
   const added = [...new Set(texts)].filter(text => text.trim() && text !== entry.content && !kept.includes(text));
-  return added.length && kept.length < maxFeedbackCopies ? withCopies(entry.content, [...added, ...kept]) : entry;
+  return added.length ? withCopies(entry.content, [...kept, ...added]) : entry;
 }
 
-/** `expected` is the text the writer saw. Anything else stored meanwhile is kept as a copy. */
-export function replaceFeedback(prior: ScheduleFeedback | undefined, content: string, expected: string): ScheduleFeedback {
-  if (!validFeedbackText(content)) throw new Error('Invalid schedule feedback');
-  return prior ? mergeFeedback({ content }, prior, { content: expected }) : { content };
+/** An assistant's full replacement or clear. The text she had stays as a copy, as the weekly memo keeps it. */
+export function rewriteFeedback(prior: ScheduleFeedback | undefined, content: string): ScheduleFeedback {
+  return withCopies(content, prior ? [...prior.otherTexts ?? [], prior.content] : []);
 }
 
+/** Her own edit. `expected` is the text the editor showed. Anything else stored meanwhile is kept as a copy. */
 export function writeFeedback(map: ScheduleFeedbacks, date: string, content: string, expected: string): ScheduleFeedbacks {
   const prior = map[date];
   if ((prior?.content ?? '') === content || !parseRecordDate(date)) return map;
-  return { ...map, [date]: replaceFeedback(prior, content, expected) };
+  if (invalidFeedbackUnit.test(content)) throw new Error('Invalid schedule feedback');
+  return { ...map, [date]: prior ? mergeFeedback({ content }, prior, { content: expected }) : { content } };
 }
 
 /** Restoring keeps the text it replaces as a copy. Discarding never touches the main text. */
@@ -88,10 +96,13 @@ export function hydrateFeedbacks(stored: ScheduleFeedbacks, current: ScheduleFee
   return result;
 }
 
+/** Characters no one types and the server would refuse. */
+export const cleanFeedbackText = (text: string) => text.replace(new RegExp(invalidFeedbackUnit.source, 'gu'), '');
+
 /** What a backup file may hold: written days only, never a cleared one, and nothing the server would refuse. */
 export function cleanFeedbacks(value: unknown): ScheduleFeedbacks {
   return Object.fromEntries(Object.entries(parseFeedbacks(value)).flatMap(([date, { content, otherTexts = [] }]) => {
-    const entry = withCopies(validFeedbackText(content) ? content : '', otherTexts.filter(validFeedbackText));
+    const entry = withCopies(cleanFeedbackText(content), otherTexts.map(cleanFeedbackText));
     return entry.content.trim() || entry.otherTexts ? [[date, entry]] : [];
   }));
 }

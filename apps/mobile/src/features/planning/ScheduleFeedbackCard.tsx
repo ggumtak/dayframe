@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { AppState, Keyboard, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { Button, Card, Icon, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
@@ -10,13 +10,10 @@ import { onRecordFlush } from '@/features/sync/storage';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { CARD_INSET, radius, space, type as typography, useTheme } from '@/theme';
 
-import { feedbackLength, feedbackLimit } from '../../../../../packages/shared/scheduleFeedback';
 import * as copy from './feedbackCopy';
-import { feedbackEditor } from './feedbackEditor';
+import { dayHold, feedbackEditor } from './feedbackEditor';
 import { feedbackStore, resolveFeedback, saveFeedback } from './feedbackStore';
 import { useFeedbackKeyboard } from './useFeedbackKeyboard';
-
-const COUNT_FROM = 1500;
 
 type Props = {
   date: string;
@@ -50,23 +47,25 @@ function Editor({ owner, date, past, inset, today, onEditingDay }: Props & { own
   const actions = useRef<ViewInstance>(null);
   const [focused, setFocused] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  // Only a long text needs its length on screen, so ordinary typing leaves this at 0.
-  const [count, setCount] = useState(() => longCount(content));
+  const [hold] = useState(() => dayHold(onEditingDay));
   const { margin, reveal } = useFeedbackKeyboard(!!inset && focused, input, actions);
 
   useLayoutEffect(() => {
     const next = editor.receive(focused);
     if (next === undefined) return;
     replaceText(next);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- only when the stored text replaces what is shown
-    setCount(longCount(next));
   }, [content, editor, focused, replaceText]);
 
   useFocusEffect(useCallback(() => editor.flush, [editor]));
   useEffect(() => {
     const stopFlush = onRecordFlush(editor.flush);
-    return () => { stopFlush(); editor.flush(); onEditingDay(); };
-  }, [editor, onEditingDay]);
+    return () => { stopFlush(); editor.flush(); hold(); };
+  }, [editor, hold]);
+  useEffect(() => {
+    if (!focused) return;
+    const listener = Keyboard.addListener('keyboardDidHide', () => hold());
+    return () => listener.remove();
+  }, [focused, hold]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => {
       if (state !== 'active') editor.flush();
@@ -76,8 +75,6 @@ function Editor({ owner, date, past, inset, today, onEditingDay }: Props & { own
     return () => listener.remove();
   }, [editor, today]);
 
-  // A native UTF-16 limit could reject a valid paste. Keep an over-limit text intact for correction.
-  const tooLong = count > feedbackLimit;
   const copies = entry?.otherTexts ?? [];
   const lines = focused ? { min: 3, max: 7 } : { min: 2, max: 4 };
 
@@ -89,15 +86,13 @@ function Editor({ owner, date, past, inset, today, onEditingDay }: Props & { own
     <TextInput ref={input} accessibilityLabel={copy.title} multiline textAlignVertical="top" {...inputProps}
       editable={ready} placeholder={width / fontScale < 350 ? copy.shortHint(past) : past ? copy.pastHint : copy.hint}
       placeholderTextColor={colors.textMuted} underlineColorAndroid="transparent"
-      onFocus={() => { onEditingDay(today); setFocused(true); }}
-      onBlur={() => { editor.flush(); setFocused(false); onEditingDay(); }}
-      onChangeText={next => { editor.type(next); typedText(next); setCount(longCount(next)); }}
+      onFocus={() => { hold(today); setFocused(true); }}
+      onBlur={() => { editor.flush(); setFocused(false); hold(); }}
+      onChangeText={next => { hold(today); editor.type(next); typedText(next); }}
       style={[typography.body, styles.field, { color: colors.text, backgroundColor: colors.surfaceMuted,
         borderColor: focused ? colors.accent : colors.surfaceMuted,
         minHeight: 22 * fontScale * lines.min + 22, maxHeight: 22 * fontScale * lines.max + 22 }]} />
-    {tooLong ? <Txt tone="danger" variant="small">{copy.tooLong}</Txt> : null}
     {focused ? <View style={styles.actions} ref={actions} onLayout={reveal}>
-      {count ? <Txt tone="muted" variant="small">{count} / {feedbackLimit}</Txt> : null}
       <Button kind="ghost" label={copy.done} onPress={() => input.current?.blur()} />
     </View> : null}
     {copies.length ? <>
@@ -108,17 +103,12 @@ function Editor({ owner, date, past, inset, today, onEditingDay }: Props & { own
       {expanded ? copies.map(other => <View key={other} style={styles.copy}>
         <Txt selectable>{other}</Txt>
         <View style={styles.row}>
-          <Button label={copy.restore} kind="secondary" disabled={focused || tooLong} onPress={() => resolveFeedback(owner, date, other, true)} />
-          <Button label={copy.discard} kind="danger" disabled={focused || tooLong} onPress={() => resolveFeedback(owner, date, other, false)} />
+          <Button label={copy.restore} kind="secondary" disabled={focused} onPress={() => resolveFeedback(owner, date, other, true)} />
+          <Button label={copy.discard} kind="danger" disabled={focused} onPress={() => resolveFeedback(owner, date, other, false)} />
         </View>
       </View>) : null}
     </> : null}
   </Card>;
-}
-
-function longCount(text: string) {
-  const length = text.length > COUNT_FROM ? feedbackLength(text) : 0;
-  return length > COUNT_FROM ? length : 0;
 }
 
 const styles = StyleSheet.create({

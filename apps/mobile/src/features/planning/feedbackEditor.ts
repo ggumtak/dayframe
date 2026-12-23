@@ -1,7 +1,19 @@
-import { feedbackLength, feedbackLimit, invalidFeedbackUnit } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { cleanFeedbackText } from '../../../../../packages/shared/scheduleFeedback.ts';
 
 const SAVE_DELAY = 300;
-const invalidUnits = new RegExp(invalidFeedbackUnit.source, 'gu');
+
+/**
+ * Holds the day on screen while she writes, and reports only changes. Android's Back closes the keyboard but leaves the
+ * field focused, so that lets the day go until the next key.
+ */
+export function dayHold(change: (day?: string) => void) {
+  let held: string | undefined;
+  return (day?: string) => {
+    if (day === held) return;
+    held = day;
+    change(day);
+  };
+}
 
 /**
  * The draft of one day's feedback. Same pace as the weekly memo: saved 300 ms after the last key, and at once when the
@@ -17,7 +29,7 @@ export function feedbackEditor({ stored, save }: { stored: () => string; save: (
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
-    if (!dirty || feedbackLength(text) > feedbackLimit) return;
+    if (!dirty) return;
     // Text that arrived unseen can match what was typed. The next save still has to treat it as unseen.
     const current = stored();
     const unseen = current !== base && current === text;
@@ -29,7 +41,7 @@ export function feedbackEditor({ stored, save }: { stored: () => string; save: (
     flush,
     text: () => text,
     type(next: string) {
-      text = next.replace(invalidUnits, '');
+      text = cleanFeedbackText(next);
       dirty = true;
       clearTimeout(timer);
       timer = setTimeout(flush, SAVE_DELAY);

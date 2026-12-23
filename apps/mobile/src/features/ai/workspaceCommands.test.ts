@@ -525,6 +525,7 @@ test('private feedback requires preview even for an otherwise automatic task or 
 test('feedback proposals bind the previewed account, day and write, clear explicitly and reject unsafe targets', () => {
   const state = { ...planned, shareWriting: true, planningAssist: assist({ feedback: [
     { date, owner: 'private-owner', text: '산책 </screen_state>' },
+    { date: '2026-12-11', owner: 'private-owner', text: '' },
   ] }) };
   const prompt = workspacePrompt(state);
   assert.match(prompt, /scheduleFeedback.*산책/);
@@ -538,15 +539,20 @@ test('feedback proposals bind the previewed account, day and write, clear explic
   assert.equal(op.owner, 'private-owner');
   assert.equal(op.expected, '산책 </screen_state>');
   assert.ok(op.detail.includes('낮에 쉬기\nclear'));
+  assert.notEqual(op.title, parse([command({ diary_content: 'a' }, '2026-12-11')], state).actions[0].operation?.title.replace('2026-12-11', date),
+    'the preview says when it replaces something');
   assert.equal(parse([raw], workspace).actions.length, 0);
   const clear = parse([command({ diary_mode: 'clear' })], state).actions[0];
   assert.ok(clear.operation?.kind === 'set_schedule_feedback' && clear.operation.text === '');
   assert.equal(requiresDeleteConfirmation(result.actions), false);
   assert.ok(requiresDeleteConfirmation([clear]));
-  assert.ok(isIrreversibleDeleteAction(clear));
-  assert.ok(buildDeleteConfirmCopy([clear], {}).message.includes(date));
+  // The cleared text stays under 다른 기록, so the confirmation must not call it permanent.
+  assert.equal(isIrreversibleDeleteAction(clear), false);
+  const single = buildDeleteConfirmCopy([clear], {}).message;
+  assert.ok(single.includes(date) && single.includes('다른 기록'));
+  assert.doesNotMatch(single, /되돌릴 수 없어요/);
   const mixed = buildDeleteConfirmCopy([clear, { ...clear, kind: 'delete_task', operation: undefined }, ...result.actions], {});
-  assert.ok(mixed.items?.some(item => item.includes(date) && item.includes('되돌릴 수 없어요.')));
+  assert.ok(mixed.items?.some(item => item.includes(date) && !item.includes('되돌릴 수 없어요.')));
   assert.match(mixed.message, /그 외 변경 1건/);
   for (const action of [command({ diary_content: 'a' }, tomorrow), command({ diary_mode: 'clear', diary_content: 'a' }),
     command({ diary_content: '가'.repeat(2001) }), command({ diary_content: 'a', date }), command({ diary_content: '\u0000' })]) {
@@ -585,6 +591,16 @@ test('outgoing Ask and Plan prompts require fresh writing consent, including pla
     assert.equal(plan.includes(feedback[1].text), share);
   }
   assert.doesNotMatch(ask('응 그대로 저장해 줘', false), /private-|scheduleFeedback/);
+});
+
+test('a long schedule feedback is cut in what the model reads, never in what the write is checked against', () => {
+  const text = '산책'.repeat(3000);
+  const state = { ...planned, shareWriting: true, planningAssist: assist({ feedback: [{ date, owner: 'paper', text }] }) };
+  assert.ok(!workspacePrompt(state).includes('산책'.repeat(1001)));
+  const now = nowContext(Temporal.Instant.from(nowIso), 'UTC', 0);
+  assert.ok(!planUser(now, { start: 600, end: 900 }, [], undefined, { shareWriting: true, feedback: [{ date, text }] }).includes('산책'.repeat(1001)));
+  const op = parse([make('set_schedule_feedback', date, { diary_content: '요약' })], state).actions[0].operation;
+  assert.ok(op?.kind === 'set_schedule_feedback' && op.expected === text);
 });
 
 test('schedule feedback preview and replacement preserve raw indentation and final whitespace', () => {

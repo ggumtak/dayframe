@@ -1,5 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
-import { feedbackKey, feedbackLimit, parseFeedback, replaceFeedback, validFeedbackText } from "../../../packages/shared/scheduleFeedback.ts";
+import { feedbackKey, feedbackLimit, parseFeedback, rewriteFeedback, validFeedbackText } from "../../../packages/shared/scheduleFeedback.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import {
   defaultPlanning, planningDayKey, planningKey, planningWindow, readPlanningDay, readPlanningSettings,
@@ -61,7 +61,7 @@ export async function planningRecord(db: Supabase, read: Read, zone: string, hou
     const text = args.content;
     if (!validFeedbackText(text)) throw new RecordError("Supply valid content up to " + feedbackLimit + " Unicode code points.");
     if ((page?.content ?? "") === text) return { area, date, revision: prior };
-    const value = replaceFeedback(page, text, page?.content ?? "");
+    const value = rewriteFeedback(page, text);
     const revision = await compareAndSet(db, read, key, prior, value);
     return { area, date, revision };
   }

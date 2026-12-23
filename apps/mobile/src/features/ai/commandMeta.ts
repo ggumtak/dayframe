@@ -40,7 +40,7 @@ export function isDeleteAction(input: CommandAction | CommandActionKind): boolea
 }
 
 export function isIrreversibleDeleteAction(input: CommandAction | CommandActionKind): boolean {
-  return clearsFeedback(input) || IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
+  return IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
 }
 
 export function requiresDeleteConfirmation(actions: readonly CommandAction[]): boolean {
@@ -122,8 +122,7 @@ interface DeleteLine {
 
 function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sameKind: boolean): DeleteLine {
   if (action.stepProposal) return { label: action.stepProposal.title, detail: stepCopy.retained };
-  if (action.operation) return { label: action.operation.title, detail: action.operation.detail,
-    warning: clearsFeedback(action) ? confirmCopy.permanent : undefined };
+  if (action.operation) return { label: action.operation.title, detail: action.operation.detail };
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
     const tasks = action.projectId ? nonNegativeInt(lookup.listTaskCount?.(action.projectId)) : 0;

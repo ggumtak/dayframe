@@ -2,18 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  addFeedbackCopies, cleanFeedbacks, feedbackLength, hydrateFeedbacks, mergeFeedback, parseFeedbacks, receiveFeedback,
-  resolveFeedbackCopy, validFeedbackText, writeFeedback,
+  addFeedbackCopies, cleanFeedbacks, feedbackExcerpt, feedbackLength, hydrateFeedbacks, mergeFeedback, parseFeedbacks,
+  receiveFeedback, resolveFeedbackCopy, rewriteFeedback, validFeedbackText, writeFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
-import { feedbackEditor } from './feedbackEditor.ts';
+import { dayHold, feedbackEditor } from './feedbackEditor.ts';
 
 const day = '2026-12-23';
 
-test('2,000 code points is the limit, and NUL or half an emoji is refused', () => {
+test('an assistant may send 2,000 code points, and NUL or half an emoji is refused', () => {
   assert.equal(feedbackLength('a👩b'), 3);
   assert.ok(validFeedbackText('👩'.repeat(2000)));
   for (const bad of ['👩'.repeat(2001), 'a'.repeat(2001), 'a\u0000', '\ud83d', null]) assert.equal(validFeedbackText(bad), false);
-  assert.throws(() => writeFeedback({}, day, 'a'.repeat(2001), ''));
+  assert.throws(() => writeFeedback({}, day, 'a\u0000', ''));
+  // Her own longer text is stored whole. Only what an assistant is given of it is cut, never inside an emoji.
+  assert.equal(feedbackExcerpt('짧은 글'), '짧은 글');
+  assert.equal(feedbackExcerpt('a' + '👩'.repeat(2500)), 'a' + '👩'.repeat(1999) + '…');
+});
+
+test('an assistant rewrite or clear keeps the text she wrote', () => {
+  assert.deepEqual(rewriteFeedback(undefined, '첫 글'), { content: '첫 글' });
+  assert.deepEqual(rewriteFeedback({ content: '그녀의 긴 글' }, '요약'), { content: '요약', otherTexts: ['그녀의 긴 글'] });
+  assert.deepEqual(rewriteFeedback({ content: '요약', otherTexts: ['그녀의 긴 글'] }, ''),
+    { content: '', otherTexts: ['그녀의 긴 글', '요약'] });
+  assert.deepEqual(rewriteFeedback({ content: '', otherTexts: ['요약', '다른 글'] }, '요약'), { content: '요약', otherTexts: ['다른 글'] });
 });
 
 test('only real dates with readable text are parsed', () => {
@@ -21,7 +32,7 @@ test('only real dates with readable text are parsed', () => {
     '2026-12-22': { content: 1 } }), { [day]: { content: ' 원문\n' } });
   for (const bad of [null, [], 'text']) assert.deepEqual(parseFeedbacks(bad), {});
   assert.deepEqual(cleanFeedbacks({ [day]: { content: '' }, '2026-12-22': { content: 'a\u0000', otherTexts: ['b', 'c'.repeat(2001)] } }),
-    { '2026-12-22': { content: '', otherTexts: ['b'] } });
+    { '2026-12-22': { content: 'a', otherTexts: ['b', 'c'.repeat(2001)] } });
 });
 
 test('an ordinary edit or clear leaves no copy, and typing over an unseen text keeps it', () => {
@@ -53,10 +64,9 @@ test('an untouched or empty day adopts the stored text without a copy', () => {
     { [day]: { content: '입력', otherTexts: ['저장'] } });
 });
 
-test('import copies fill free places only', () => {
-  const full = { content: 'x', otherTexts: ['1', '2', '3', '4', '5'] };
-  assert.equal(addFeedbackCopies(full, ['6']), full);
-  assert.deepEqual(addFeedbackCopies({ content: 'x', otherTexts: ['1', '2', '3', '4'] }, ['6', '7']).otherTexts, ['7', '1', '2', '3', '4']);
+test('added copies join the ones already there, however many', () => {
+  const many = { content: 'x', otherTexts: ['1', '2', '3', '4', '5'] };
+  assert.deepEqual(addFeedbackCopies(many, ['6', '7', '3']).otherTexts, ['1', '2', '3', '4', '5', '6', '7']);
   const two = { content: 'x', otherTexts: ['1'] };
   assert.equal(addFeedbackCopies(two, ['x', '1', ' ']), two);
 });
@@ -67,6 +77,14 @@ test('the row right after an unanswered submission proves it was refused', () =>
   assert.deepEqual(receiveFeedback({ content: '보냄' }, { revision: 2, value: { content: '다른 기기' } }, base, sent),
     { content: '보냄', otherTexts: ['다른 기기'] });
   assert.deepEqual(receiveFeedback({ content: '더 씀' }, { revision: 2, value: { content: '보냄' } }, base, sent), { content: '더 씀' });
+});
+
+test('a refused text whose reply was lost is kept even beside many other copies', () => {
+  const copies = ['1', '2', '3', '4', '5'];
+  const base = { content: '원래', otherTexts: copies }, mine = { content: 'A의 긴 글', otherTexts: copies };
+  const kept = receiveFeedback(mine, { revision: 3, value: { content: 'B의 둘째 글', otherTexts: copies } }, base, { revision: 1, value: mine });
+  assert.equal(kept.content, 'B의 둘째 글');
+  assert.deepEqual([...kept.otherTexts!].sort(), [...copies, 'A의 긴 글'].sort());
 });
 
 function editing(content = '') {
@@ -122,17 +140,28 @@ test('unseen text that happens to match what was typed is still kept', () => {
   assert.deepEqual(state.map[day], { content: 'abcd', otherTexts: ['ab'] });
 });
 
-test('an over-limit text stays in the field unsaved until it is shortened, and a closed account takes nothing', () => {
+test('typed text of any length is saved, and a closed account takes nothing', () => {
   const { state, editor } = editing('짧은 글');
-  editor.type('가'.repeat(2001));
-  editor.flush();
-  assert.equal(state.saves, 0);
-  assert.equal(editor.receive(false), undefined);
-  editor.type('가'.repeat(2000));
+  const long = '가'.repeat(2300);
+  editor.type(long);
   state.open = false;
   editor.flush();
   assert.equal(state.map[day].content, '짧은 글');
   state.open = true;
   editor.flush();
-  assert.equal(state.map[day].content.length, 2000);
+  assert.deepEqual(state.map[day], { content: long });
+  // Leaving and coming back shows it again.
+  assert.equal(feedbackEditor({ stored: () => state.map[day].content, save: () => true }).text(), long);
+});
+
+test('the day is held while she writes, and let go once Back closes the keyboard', () => {
+  const calls: (string | undefined)[] = [];
+  const hold = dayHold(held => calls.push(held));
+  hold(day); // focus
+  hold(day); hold(day); // keys: the screen hears nothing new
+  hold(); // keyboard closed, field still focused
+  hold(); // blur
+  assert.deepEqual(calls, [day, undefined]);
+  hold(day); // a key on a hardware keyboard
+  assert.deepEqual(calls, [day, undefined, day]);
 });

@@ -10,7 +10,7 @@ import { boundHabitId, MAX_DRAFT_PRIORITIES, type PlanningBindings, type Plannin
 import { resolvePlanningRole, type RoleState } from '../planning/settlement.ts';
 import type { HabitSchedule } from '../habits/schedule.ts';
 
-import { validFeedbackText } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { feedbackExcerpt, validFeedbackText } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { describeMove, type changeDays } from '../../../../../packages/shared/dayChanges.ts';
 
 export const planningLabels = {
@@ -145,7 +145,7 @@ export function parsePlanningOperation(kind: PlanningCommandKind, id: string, ge
     const day = p.feedback?.find(row => row.date === id);
     const text = only('diary_mode') && get('diary_mode') === 'clear' ? '' : only('diary_content') ? get('diary_content') : undefined;
     if (!day || id > today || !validFeedbackText(text) || text === day.text) return null;
-    return { kind, owner: day.owner, date: id, text, expected: day.text, title: feedbackCopy.aiTitle(id, text),
+    return { kind, owner: day.owner, date: id, text, expected: day.text, title: feedbackCopy.aiTitle(id, text, day.text),
       detail: feedbackCopy.aiDetail(text) };
   }
   if (kind === 'save_planning_draft') {
@@ -186,7 +186,7 @@ export function planningPrompt(p: PlanningAssist | undefined, dayUndo: DayUndo |
     status: r.availability === 'live' && r.historyReady ? r.status : undefined });
   return {
     ...p && {
-      scheduleFeedback: shareWriting ? p.feedback?.map(({ date, text }) => ({ date, text })) : undefined,
+      scheduleFeedback: shareWriting ? p.feedback?.map(({ date, text }) => ({ date, text: feedbackExcerpt(text) })) : undefined,
       planningRoles: {
         date: p.date, tomorrow: p.tomorrow, bindingsReady: p.bindingsReady, morning: role(p.morning), evening: role(p.evening),
         candidates: p.candidates.slice(0, 40).map(({ id, name, morning, evening }) => ({ id, name,
