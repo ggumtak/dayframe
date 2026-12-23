@@ -19,6 +19,7 @@ import { applyDayKindWithUndo, DayKindChip, DayKindPickerSheet, useDayKindToggle
 import { DayKindCalendarSheet, DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import { dayKindIcon, dayKindLabel, habitApplies, habitDaysIcon, habitDaysList, habitDaysShortLabel, isDayKind } from '@/features/dayType/model';
 import { dayTypes, kindOfDate, useDayKinds } from '@/features/dayType/store';
+import { RunningRoutineBar } from '@/features/routineRun/RoutineBar';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
@@ -852,6 +853,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
           </View>
         )} />
       {switcher}
+      {isFocused && !selecting ? <RunningRoutineBar /> : null}
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
           <ScrollView

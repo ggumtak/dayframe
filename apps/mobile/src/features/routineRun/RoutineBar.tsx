@@ -130,6 +130,13 @@ export function RunAction({ icon, label, a11y, accent = false, onPress }: {
   );
 }
 
+const noToday = () => null;
+
+/** 습관: only the running routine, in 오늘's compact line. Mount it on the tab in front only, as it runs its own clock. */
+export function RunningRoutineBar() {
+  return useRoutineRun().active ? <View style={styles.belowTabs}><RoutineBar condensed renderToday={noToday} /></View> : null;
+}
+
 /**
  * One compact line for routines (오늘, 집중), shown only when there is one to run today or when day-long
  * routine-lock mode (방해금지 · 앱 차단 유지) is actively holding. While a run is going it shows the routine, its live
@@ -715,6 +722,7 @@ const styles = StyleSheet.create({
     marginHorizontal: CARD_INSET, marginBottom: CARD_GAP, paddingHorizontal: space.md, paddingVertical: 6,
     borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
+  belowTabs: { paddingTop: 6 },
   condensedOuter: { marginHorizontal: space.sm, marginBottom: 6 },
   barInner: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44,
