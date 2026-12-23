@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
-import { queryClient } from '@/data/client';
+import { checkpointWrites, queryClient } from '@/data/client';
 import { loadHabitHistory, useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
 import { dayMet } from '@/features/habits/goal';
@@ -156,7 +156,7 @@ export function useRoutineReconcile(): void {
           }
           if (!entry.checked) {
             let matchedStep: ActiveRunStepMeta | undefined;
-            if (activeMeta) {
+            if (activeMeta && !entry.counted) {
               const matchIdx = activeMeta.focusSteps.findIndex(
                 (step, idx) => idx >= activeMeta!.consumedFocusSteps && step.stepId === entry.id,
               );
@@ -171,9 +171,12 @@ export function useRoutineReconcile(): void {
               dayStartHour,
               Temporal.Instant.fromEpochMilliseconds(entry.endedAt),
             ).toString();
+            // Set counts belong to the day this device shows (see run.ts), which a habit kept elsewhere may not share.
+            const setDate = logicalToday(deviceTimeZone(), dayStartHour,
+              Temporal.Instant.fromEpochMilliseconds(entry.endedAt)).toString();
             if (activeMeta?.kind === 'rotation' && activeMeta.groupId && matchedStep?.itemKey) {
               recordGroupSlotDone({
-                date,
+                date: setDate,
                 groupId: activeMeta.groupId,
                 itemKey: matchedStep.itemKey,
                 totalSlots: activeMeta.groupTotalSlots ?? null,
@@ -186,8 +189,8 @@ export function useRoutineReconcile(): void {
               const habitTotalSets = matchedStep?.totalSetsForHabit
                 ?? habitPlannedTotalSets(metaMap[habit.id]?.pomodoro);
               let completedHabitSets: number | null = null;
-              if (habitTotalSets && habitTotalSets > 1) {
-                const updated = recordHabitSetDone({ date, habitId: habit.id, totalSets: habitTotalSets });
+              if (habitTotalSets && habitTotalSets > 1 && !entry.counted) {
+                const updated = recordHabitSetDone({ date: setDate, habitId: habit.id, totalSets: habitTotalSets });
                 completedHabitSets = updated.habits[habit.id]?.completedSets ?? null;
               }
               const deferSingleCountCheckIn = habit.cadence === 'daily'
@@ -202,6 +205,11 @@ export function useRoutineReconcile(): void {
                 // Keep the habit open with its partial set count (e.g. 1/3세트) until the remaining sets finish.
                 entry = { ...entry, checked: true };
               } else {
+                // Kept before the wait: the entry may be tried again, by this process or the next.
+                if (!entry.counted) {
+                  entry = { ...entry, counted: true };
+                  await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
+                }
                 const logs = await loadHabitHistory(habit.id, date);
                 if (logs) {
                   const log = logs.find((item) => item.log_date === date);
@@ -209,6 +217,8 @@ export function useRoutineReconcile(): void {
                     const count = (log?.status === 'completed' ? log.count : 0) + 1;
                     // Queued with the app's other writes, which go out when the phone is back online.
                     tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
+                    // On the disk before the entry says so: a process killed in between would lose the check-in.
+                    await checkpointWrites().catch(() => {});
                     names.push(habit.name);
                   }
                   entry = { ...entry, checked: true };
@@ -219,7 +229,7 @@ export function useRoutineReconcile(): void {
           // Written as one finished session, straight to the server: put through the focus timer's own queue it
           // would show up as a running session for a moment, and the timer would take it for its own.
           if (!entry.focusDone && entry.focusId) {
-            // The check-in above is queued. Noted first, since the app may be closed while the server is slow to answer.
+            // The check-in above is on the disk. Noted first, since the app may be closed while the server is slow to answer.
             if (entry.checked && !initialQueue[i].checked) {
               await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
             }

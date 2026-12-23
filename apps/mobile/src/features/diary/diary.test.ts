@@ -67,6 +67,7 @@ import {
   sortedDiaryEntries,
   toggleMistakeReviewed,
   updateMistakeFixPlan,
+  saveMistakeEdit,
   updateMistakeRawText,
   upsertDiaryEntry,
   weekRangeFor,
@@ -454,6 +455,21 @@ test('cold-start hydration mergers preserve prior entries alongside early writes
   assert.deepEqual(mergedMistakes.entries.map((e) => e.id).sort(), ['new', 'old']);
 });
 
+test('text saved for a day before the diary was read keeps the text that was already stored for it', () => {
+  const day = '2026-11-29';
+  const stored = { [day]: { ...upsertDiaryEntry({}, day, '아침에 쓴 긴 글', NOW_ISO)[day], otherTexts: ['다른 기기의 글'] } };
+  const early = upsertDiaryEntry({}, day, '09:10 ', LATER_ISO);
+  const merged = mergeDiaryMaps(stored, early)[day];
+  assert.equal(merged.content, early[day].content);
+  assert.equal(merged.createdAt, NOW_ISO);
+  assert.equal(merged.updatedAt, LATER_ISO);
+  assert.deepEqual(merged.otherTexts, ['다른 기기의 글', '아침에 쓴 긴 글']);
+  // The same text, or nothing stored, leaves no copy.
+  assert.deepEqual(mergeDiaryMaps(early, early), early);
+  const blank = { [day]: { ...stored[day], content: '', otherTexts: [early[day].content] } };
+  assert.equal(mergeDiaryMaps(blank, early)[day].otherTexts, undefined);
+});
+
 test('diary and mistake storage keys are automatically included in Dayframe device backups', () => {
   assert.equal(isDeviceStoreKey('dayframe-diary-entries-v1'), true);
   assert.equal(isDeviceStoreKey('dayframe-diary-rewrites-v1'), true);
@@ -765,4 +781,17 @@ test('records strip fits three writing sections while collection links and persi
   assert.deepEqual(WRITING_SECTIONS.map(row => row.label), ['관찰일기', '실수노트', '우정잉 일기']);
   for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket', 'note']) assert.ok(isDiarySection(id));
   assert.equal(isDiarySection('unknown'), false);
+});
+
+test('an edited mistake keeps its text when the note was changed or deleted elsewhere meanwhile', () => {
+  const state = addMistakeEntry({ entries: [], reviews: {} }, { id: 'm1', date: '2026-11-29', rawText: '처음 글', nowIso: NOW_ISO });
+  const opened = state.entries[0];
+  const texts = (next: typeof state) => next.entries.map(e => [e.id, e.date, e.rawText]);
+  assert.deepEqual(texts(saveMistakeEdit(state, opened, '고친 글', 'm2', LATER_ISO)), [['m1', '2026-11-29', '고친 글']]);
+  const deleted = { entries: [], reviews: {} };
+  assert.deepEqual(texts(saveMistakeEdit(deleted, opened, '고친 글', 'm2', LATER_ISO)), [['m2', '2026-11-29', '고친 글']]);
+  assert.equal(saveMistakeEdit(deleted, opened, '처음 글', 'm2', LATER_ISO), deleted, 'an unchanged text does not bring a deleted note back');
+  const elsewhere = updateMistakeRawText(state, 'm1', '다른 기기 글', LATER_ISO);
+  assert.deepEqual(texts(saveMistakeEdit(elsewhere, opened, '고친 글', 'm2', LATER_ISO)),
+    [['m1', '2026-11-29', '다른 기기 글'], ['m2', '2026-11-29', '고친 글']]);
 });

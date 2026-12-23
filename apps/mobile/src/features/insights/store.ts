@@ -27,20 +27,33 @@ export function addInsight(kind: InsightKind, text: string): Insight | null {
   return item;
 }
 
-export function updateInsight(id: string, patch: InsightPatch): void {
-  insights.set(list => list.map(item => item.id === id ? patchInsight(item, patch) : item));
+/** Every change is one write of the whole list, so many entries change together. */
+export function updateInsights(changes: readonly ({ id: string } & InsightPatch)[]): void {
+  const patches = new Map(changes.map(({ id, ...patch }) => [id, patch]));
+  insights.set(list => list.map(item => {
+    const patch = patches.get(item.id);
+    return patch ? patchInsight(item, patch) : item;
+  }));
 }
+export const updateInsight = (id: string, patch: InsightPatch): void => updateInsights([{ id, ...patch }]);
 
-export function removeInsight(id: string): Insight | undefined {
-  const removed = insights.get().find((item) => item.id === id);
-  insights.set((list) => list.filter((item) => item.id !== id));
+export function removeInsights(ids: readonly string[]): Insight[] {
+  const gone = new Set(ids);
+  const removed = insights.get().filter(item => gone.has(item.id));
+  insights.set(list => list.filter(item => !gone.has(item.id)));
   return removed;
 }
+export const removeInsight = (id: string): Insight | undefined => removeInsights([id])[0];
 
-/** Puts back an entry taken out by 실행 취소. */
-export function restoreInsight(item: Insight): void {
-  insights.set((list) => (list.some((old) => old.id === item.id) ? list : [...list, item]));
+/** Puts back entries taken out by 실행 취소. */
+export function restoreInsights(items: readonly Insight[]): void {
+  insights.set(list => {
+    const kept = new Set(list.map(item => item.id));
+    const missing = items.filter(item => !kept.has(item.id));
+    return missing.length ? [...list, ...missing] : list;
+  });
 }
+export const restoreInsight = (item: Insight): void => restoreInsights([item]);
 
 export const resolutionSelection = createLocalStore<ResolutionSelection | null>({
   key: activeResolutionKey, initial: null, accountScoped: true, parse: raw => parseSelection(JSON.parse(raw)), onError: warnLocalWrite,
