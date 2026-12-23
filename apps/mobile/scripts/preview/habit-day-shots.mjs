@@ -64,6 +64,9 @@ export default [
   { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
   { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, { wait: 300 }],
     prepare: db => { db.habitLogs.push({ user_id: USER_ID, habit_id: ids.weeklyHabit, log_date: today.toString(), status: 'skipped', count: 0, created_at: new Date().toISOString() }); } },
+  // Holding the check button opens its menu; the row is picked up from anywhere else on it.
+  { name: 'habits-hold-check', path: '/habits', storage: storage(),
+    steps: [{ drag: { label: '명상 10분 기록', steps: 0, hold: 900 } }, { expectText: '건너뛰기' }] },
   { name: 'routine-launcher-320', path: '/', storage: launcherStorage, viewport: { width: 320, height: 680 },
     initScript: routine(false, false) },
   { name: 'routine-chooser-360', path: '/', storage: launcherStorage, viewport: SMALL,
