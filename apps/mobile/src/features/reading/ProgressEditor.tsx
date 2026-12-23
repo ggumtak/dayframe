@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button, Divider, Icon, Row, Txt } from '@/components/ui';
@@ -36,7 +36,9 @@ function Ways({ value, options, onChange }: { value: Way; options: Way[]; onChan
   </View>;
 }
 
-export function ProgressEditor({ owner, view, show, close, book, date, ebooks }: EditorProps & { book: ReadingBookPage; date?: string }) {
+export function ProgressEditor({ owner, view, show, close, book, date, ebooks, link }: EditorProps & {
+  book: ReadingBookPage; date?: string; link?: ReactNode;
+}) {
   const { colors } = useTheme();
   const { day, summary } = view;
   const [choosing, choose] = useState(false);
@@ -93,6 +95,8 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
     : readerPage !== null && readerTotal && readerPage > readerTotal ? c.ebookOver(readerTotal)
       : range ? c.ebookRange(range.min, range.max) : c.logError;
   const canRemove = prior != null;
+  // Leaving drops what was typed, so the way out shows only while both boxes are as they opened.
+  const footer = input === start(selected, when, way).text && totalInput === (savedTotal?.toString() ?? '') ? link : null;
   const change = (value: Way) => {
     setWay(value);
     setInput(start(selected, when, value).text);
@@ -136,6 +140,7 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
     {view.active.map(item => <Row key={item.id} label={item.edition.head.value.title}
       radioChecked={item.id === selected.id} detail={c.bookmark(bookProgress(item, day).currentPage)}
       onPress={() => reset(item, day)} />)}
+    {footer}
   </>;
 
   return <>
@@ -209,6 +214,7 @@ export function ProgressEditor({ owner, view, show, close, book, date, ebooks }:
         {canRemove ? <Button kind="ghost" label={c.deleteLog} onPress={() => remove(true)} /> : null}
       </> : null}
     </>}
+    {footer}
   </>;
 }
 

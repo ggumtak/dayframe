@@ -131,6 +131,9 @@ export default [
   shot('progress', 'active', '/', [tap(c.todayOpen), text(c.todayComplete(145))]),
   shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), text(c.amountShort(30, 30))]),
   shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.todayPages)]),
+  // Leaving would drop a typed page, so the way out waits until it is saved or undone.
+  shot('typed-page', 'active', '/', [tap(c.todayOpen), text(c.open), fill(c.inputPage, '130'), { rejectText: c.open }, { snap: 'typed' },
+    fill(c.inputPage, '127'), text(c.open), fill(c.inputPage, '130'), tap(c.save), text(c.amountShort(15, 30))]),
   shot('finish-early', 'active', '/', [tap(c.todayOpen), tap(c.finish), text(c.finishCheck),
     { snap: 'ask' }, { click: { text: c.cancel } }, text(c.todayComplete(145)), tap(c.finish), tap(c.finish), text(c.finishToast(book))]),
   shot('keyboard-done', 'active', '/', [tap(c.todayOpen), fill(c.inputPage, '130'), { press: 'Enter' }, text(c.amountShort(15, 30))]),

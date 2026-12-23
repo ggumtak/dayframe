@@ -7,6 +7,7 @@ import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
+import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 import type { Tips } from '../../../../../packages/shared/workoutWriting';
@@ -647,7 +648,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           if (pad || memoInput.current?.isFocused() || keyboard) hidePad();
           else if (mode !== 'main') go();
           else if (router.canGoBack()) router.back();
-          else router.navigate('/');
+          else router.navigate(tabBeforeWorkout());
         }} />}
       {error && <Link danger text="저장 실패 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
       <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>

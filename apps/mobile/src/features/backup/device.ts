@@ -1,3 +1,6 @@
+import {
+  addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
+} from '../../../../../packages/shared/scheduleFeedback.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
@@ -138,6 +141,10 @@ const notes: Record<string, (raw: string) => object | undefined> = {
   },
   [weeklyMemoKey]: raw => {
     const map = parseWeeklyMemos(raw);
+    return Object.keys(map).length ? map : undefined;
+  },
+  [feedbackDomain]: raw => {
+    const map = cleanFeedbacks(JSON.parse(raw));
     return Object.keys(map).length ? map : undefined;
   },
   [rewriteKey]: raw => {
@@ -320,6 +327,10 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       const here = parseWeeklyMemo(id, prior);
       const there = parseWeeklyMemo(id, next);
       if (here && there) merged[id] = mergeWeeklyMemo(here, there);
+    } else if (key === feedbackDomain) {
+      // The file's text joins the copies. It never replaces a text, a clear or a copy kept here.
+      const here = parseFeedback(id, prior), there = parseFeedback(id, next);
+      if (here && there) merged[id] = addFeedbackCopies(here, [...there.otherTexts ?? [], there.content]);
     } else if (key === rewriteKey) {
       const here = parseRewriteDay(id, prior);
       const there = parseRewriteDay(id, next);

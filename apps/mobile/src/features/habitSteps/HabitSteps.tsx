@@ -170,6 +170,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
   const [menu, setMenu] = useState('');
   // An online last tick sends its own check-in (tapStep). Do not call it missing while that is on its way.
   const [sent, setSent] = useState(false);
+  const newest = useRef<Tap>(null);
   const applying = useRef(false);
   const [draft, edit] = useState<{ step?: Step } | null>(null);
   const [confirm, remove] = useState<{ step: Step; rows: Step[] } | null>(null);
@@ -184,12 +185,14 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
     const prior = attempts.current.get(row.id);
     const tap = checkboxIntent(prior, row, dated ? date : stepToday(habit), uuid);
     attempts.current.set(row.id, tap);
+    newest.current = tap;
     setSent(tap.checked && onlineManager.isOnline() && steps.every(s => s.checked || s.id === row.id));
     try {
       const result = await tapStep(owner, habit, tap, prior === tap);
       if (attempts.current.get(row.id) === tap) attempts.current.delete(row.id);
       if (result.last && !draft) expand(false);
       setMenu('');
+      if (!await result.checkIn && newest.current === tap) setSent(false);
     } catch (error) { notify(error); }
   };
   const apply = async (action: StepAction, expected?: Step[]) => {

@@ -28,7 +28,7 @@ import { provenHistoryQuery, trackHabitHistory } from './habitHistory';
 import { keys } from './keys';
 import { createCacheStorage } from './persistCache';
 import { createPersistQueue } from './persistQueue';
-import { SessionClaimGate, SettleQueue } from './settleQueue';
+import { SessionClaimGate, SettleQueue, untilNone } from './settleQueue';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
@@ -134,7 +134,8 @@ const cacheStorage = createCacheStorage(AsyncStorage, CACHE_KEY, uuid);
 const cacheWrites = createPersistQueue(
   snapshot => cacheStorage.write(snapshot, new Date().toISOString().slice(0, 10)),
   cacheStorage.removeClient,
-  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
+  // Not about the undo on screen, which still works.
+  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error', why: 'blocked' }),
 );
 
 export const flushPersistedClient = cacheWrites.flush;
@@ -262,6 +263,18 @@ export function resumePendingWritesIfReady(): void {
 /** Number of optimistic writes currently in flight or queued while offline. */
 export function usePendingWriteCount(): number {
   return useIsMutating({ mutationKey: ['write'] });
+}
+
+/**
+ * Before a sign-out, which discards the queue: tries to send what is waiting, for at most `ms`, and resolves with how
+ * many writes are still unsent. Offline it doesn't wait.
+ */
+export async function sendPendingWrites(ms: number): Promise<number> {
+  const waiting = () => queryClient.isMutating({ mutationKey: ['write'] });
+  if (!waiting() || !onlineManager.isOnline()) return waiting();
+  resumePendingWritesIfReady();
+  await untilNone(waiting, (notify) => queryClient.getMutationCache().subscribe(notify), ms);
+  return waiting();
 }
 
 /** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */

@@ -36,12 +36,19 @@ export default function PlanningScreen() {
 
 function EveningPlan() {
   const { owner, date } = usePlanning();
+  return <EveningScreen key={owner} owner={owner} liveDate={date} />;
+}
+
+function EveningScreen({ owner, liveDate }: { owner?: string; liveDate: string }) {
+  // As on Today, the evening being reviewed stays put while 스케줄 피드백 has the cursor.
+  const [editingDay, setEditingDay] = useState<string>();
+  const date = editingDay ?? liveDate;
   return (
     <Screen>
       <Header title={copy.eveningTitle} subtitle={Temporal.PlainDate.from(date).add({ days: 1 }).toString()}
         left={<IconButton name="arrow-left" label={copy.planningBack} onPress={safeBack} />} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {owner ? <EveningReview owner={owner} source={date} /> : <Txt>{copy.planningLoad}</Txt>}
+        {owner ? <EveningReview owner={owner} source={date} onEditingDay={setEditingDay} /> : <Txt>{copy.planningLoad}</Txt>}
       </ScrollView>
     </Screen>
   );

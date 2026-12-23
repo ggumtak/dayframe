@@ -30,6 +30,10 @@ export function ReadingSheet({ owner, initial, view, close, fromToday }: {
   const book = 'bookId' in panel ? view.books.get(panel.bookId) : undefined;
   // Only an offline first open has to wait, for one small local read.
   const ready = ebooks !== undefined;
+  const link = fromToday ? <Row icon="book-open" label={c.open} onPress={() => {
+    props.close();
+    router.push('/reading');
+  }} /> : null;
   return <Sheet visible={visible} title={panel.kind === 'log' && panel.date ? c.editLog : titles[panel.kind]}
     onClose={props.close} onExited={close}>
     <ScrollView key={panel.kind} style={{ flexShrink: 1 }} contentContainerStyle={s.sheet} keyboardShouldPersistTaps="handled">
@@ -38,14 +42,11 @@ export function ReadingSheet({ owner, initial, view, close, fromToday }: {
       {!ready ? <Loading /> : null}
       {ready && (panel.kind === 'add' || panel.kind === 'edit') ? <BookEditor {...props} book={book} /> : null}
       {ready && panel.kind === 'manage' && book ? <BookActions {...props} book={book} /> : null}
-      {ready && panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} /> : null}
+      {ready && panel.kind === 'log' && book ? <ProgressEditor {...props} book={book} date={panel.date} link={link} /> : null}
       {panel.kind === 'history' ? <ReadingHistory {...props} /> : null}
       {panel.kind === 'review' && view.conflicts.length ? <ReadingReview {...props} /> : null}
-      {/* Not beside the new-book form, where leaving would drop what was typed. */}
-      {fromToday && panel.kind !== 'add' ? <Row icon="book-open" label={c.open} onPress={() => {
-        props.close();
-        router.push('/reading');
-      }} /> : null}
+      {/* Leaving drops what was typed: not beside the new-book form, and ProgressEditor hides it once a page is typed. */}
+      {panel.kind !== 'add' && panel.kind !== 'log' ? link : null}
     </ScrollView>
   </Sheet>;
 }

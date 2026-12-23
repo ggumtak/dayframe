@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, Platform, Pressable, type ScrollViewInstance, type ViewInstance, StyleSheet, TextInput, View,
+  BackHandler, Keyboard, Platform, Pressable, type ScrollViewInstance, type TextInputInstance, type ViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,6 +46,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const saving = useRef(false);
+  const input = useRef<TextInputInstance>(null);
   const draftVersion = useRef(0);
 
   useEffect(() => {
@@ -134,7 +135,8 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
     }
   }
 
-  useAddShortcut(rows && !editing && draft.trim() ? save : undefined, { typing: 'any' });
+  // With nothing to save yet, the key puts the cursor where the text goes.
+  useAddShortcut(!rows || editing ? undefined : draft.trim() ? save : () => input.current?.focus(), { typing: 'any' });
 
   const completed = rows?.filter(row => row.done).length ?? 0;
   return (
@@ -146,7 +148,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
         ) : <Loading /> : (
           <>
             <View style={[styles.inputBar, { backgroundColor: colors.surface, borderColor: editing ? colors.accent : colors.border }]}>
-              <TextInput
+              <TextInput ref={input}
                 key={editing?.id ?? 'new'} autoFocus={!!editing} selectTextOnFocus={!!editing}
                 accessibilityLabel={editing ? '버킷리스트 수정' : '버킷리스트 입력'}
                 value={draft} placeholder="해보고 싶은 일"

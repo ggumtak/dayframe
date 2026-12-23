@@ -14,21 +14,24 @@ import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
 import * as copy from './copy';
-import { DraftChanged, makePlanningDraft, planningDraft, putPlanningDraft, restoredDraft, tomorrowOf } from './draft';
+import { DraftChanged, draftTasksReady, makePlanningDraft, planningDraft, putPlanningDraft, restoredDraft, tomorrowOf } from './draft';
 import { MAX_DRAFT_PRIORITIES, type PlanningDraft } from './extras';
 import { buildPlanningReview } from './review';
+import { ScheduleFeedbackCard } from './ScheduleFeedbackCard';
 import { useFinishPlanningRole } from './useFinishPlanningRole';
 import { useDraftConflicts, usePlanningDraft } from './usePlanningDraft';
 import { usePlanningRoles } from './usePlanningRoles';
 
 const LEFTOVERS_SHOWN = 4;
 
+type EveningProps = { owner: string; source: string; onEditingDay: (day?: string) => void };
+
 /**
  * Evening planning for tomorrow (`/morning-plan?mode=evening`). Day type and priorities are proposals saved as a
  * draft, applied only by the morning confirmation. Moving a leftover to tomorrow is a real move, with undo.
  * Saving logs the evening habit for `source` once; re-editing never logs again.
  */
-export function EveningReview({ owner, source }: { owner: string; source: string }) {
+export function EveningReview({ owner, source, onEditingDay }: EveningProps) {
   const target = tomorrowOf(source);
   const { draft, blocked, error, retry } = usePlanningDraft(target);
   if (error) return <>
@@ -38,13 +41,15 @@ export function EveningReview({ owner, source }: { owner: string; source: string
   if (blocked) return <Txt tone="muted">{copy.eveningBlocked}</Txt>;
   if (draft === undefined) return <Txt>{copy.planningLoad}</Txt>;
   // Unsaved choices belong to one account and one evening: a switch or a day rollover starts over.
-  return <EveningEditor key={owner + '\n' + source} owner={owner} source={source} target={target} live={draft} />;
+  return <EveningEditor key={owner + '\n' + source} owner={owner} source={source} target={target} live={draft} onEditingDay={onEditingDay} />;
 }
 
-function EveningEditor({ owner, source, target, live }: { owner: string; source: string; target: string; live: PlanningDraft | null }) {
+function EveningEditor({ owner, source, target, live, onEditingDay }: EveningProps & { target: string; live: PlanningDraft | null }) {
   const { colors } = useTheme();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
-  const { tasks, byId, isLoading, isError } = useTaskIndex();
+  const { tasks, byId, isPending, isError } = useTaskIndex();
+  // Saving against a task list that never loaded would drop every priority of the draft.
+  const tasksReady = draftTasksReady({ tasks, isPending, isError });
   const flow = useTaskFlow();
   const kinds = useDayKinds();
   const calendarKind = useDayKind(target);
@@ -55,7 +60,7 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
   const [start, setStart] = useState(live);
   const [kind, setKind] = useState<string | null>(live?.dayKind ?? null);
   const [picks, setPicks] = useState<readonly string[]>(live?.mitIds ?? []);
-  const [busy, setBusy] = useState<'save' | 'skip' | 'log'>();
+  const [busy, setBusy] = useState<'save' | 'skip'>();
   const [logPending, setLogPending] = useState(false);
   const [allLeft, setAllLeft] = useState(false);
   const [allSchedule, setAllSchedule] = useState(false);
@@ -127,20 +132,6 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
       setBusy(undefined);
     }
   }
-  async function retryLog() {
-    if (saving.current) return;
-    saving.current = true;
-    setBusy('log');
-    try {
-      if (await logEvening()) {
-        showToast(copy.eveningSaved);
-        safeBack();
-      }
-    } finally {
-      saving.current = false;
-      setBusy(undefined);
-    }
-  }
   async function skip() {
     if (saving.current || !evening.id) return;
     saving.current = true;
@@ -190,6 +181,7 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
   const tomorrowDate = Temporal.PlainDate.from(target);
   return <>
     <Txt tone="muted" variant="small">{copy.eveningGuide}</Txt>
+    <ScheduleFeedbackCard date={source} today={source} onEditingDay={onEditingDay} />
     {changedElsewhere ? <Card style={styles.card}>
       <Txt variant="smallStrong">{copy.eveningChanged}</Txt>
       <Chip label={copy.eveningReload} icon="refresh-cw" onPress={reload} style={styles.more} />
@@ -219,7 +211,7 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
         <Txt tone="muted" variant="caption" tabular>{leftovers.length}</Txt>
       </View>
       <Txt variant="caption" tone="muted">{copy.eveningMoveHint}</Txt>
-      {isLoading ? <Txt variant="small" tone="muted">{copy.planningLoad}</Txt>
+      {isPending ? <Txt variant="small" tone="muted">{copy.planningLoad}</Txt>
         : isError && !tasks.length ? <Txt variant="small" tone="muted">{copy.planningTaskError}</Txt>
           : !leftovers.length ? <Txt variant="small" tone="muted">{copy.eveningLeftoversNone}</Txt> : null}
       {visibleLeft.map(task => (
@@ -243,7 +235,7 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
           <Txt variant="small" numberOfLines={2} style={{ flex: 1 }}>{task.title}</Txt>
         </View>
       ))}
-      {!tomorrow.timed.length && !isLoading ? <Txt variant="small" tone="muted">{copy.eveningNoSchedule}</Txt> : null}
+      {!tomorrow.timed.length && tasksReady ? <Txt variant="small" tone="muted">{copy.eveningNoSchedule}</Txt> : null}
       {tomorrow.timed.length > 3 ? <Chip label={allSchedule ? copy.planningLess : copy.planningMore(tomorrow.timed.length - 3)}
         onPress={() => setAllSchedule(!allSchedule)} style={styles.more} /> : null}
       {tomorrow.projected.length ? <>
@@ -271,13 +263,11 @@ function EveningEditor({ owner, source, target, live }: { owner: string; source:
           <Txt style={{ flex: 1 }} numberOfLines={2} variant={on ? 'bodyStrong' : 'body'}>{task.title}</Txt>
         </Pressable>;
       })}
-      {!tomorrow.choices.length && !isLoading ? <Txt variant="small" tone="muted">{copy.eveningNoChoices}</Txt> : null}
+      {!tomorrow.choices.length && tasksReady ? <Txt variant="small" tone="muted">{copy.eveningNoChoices}</Txt> : null}
     </Card>
-    {logPending ? <Button icon="check" label={copy.eveningLogRetry} onPress={() => void retryLog()}
-      disabled={!!busy} loading={busy === 'log'} />
-      : <Button icon="check" label={copy.eveningSave} onPress={() => void save()}
-        disabled={!!busy || isLoading || (isError && !tasks.length)}
-        loading={busy === 'save'} />}
+    {/* A retry saves again too, so choices changed since are kept. The same choices write nothing. */}
+    <Button icon="check" label={logPending ? copy.eveningLogRetry : copy.eveningSave} onPress={() => void save()}
+      disabled={!!busy || !tasksReady} loading={busy === 'save'} />
     {eveningBound && evening.status === 'pending' && !logPending ? <View style={styles.actions}>
       <Button kind="ghost" label={copy.eveningSkip} onPress={() => void skip()} disabled={!!busy}
         loading={busy === 'skip'} style={styles.action} />

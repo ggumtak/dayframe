@@ -145,6 +145,16 @@ test('reject old server, duplicate and invalid receipts, never retry 401 or dele
   assert.deepEqual(calls, [...Array(replies.length + 1).fill('PUT ' + path), guarded, 'PUT ' + path, guarded]);
 });
 
+test('says whether the server confirmed the day, so a refused last step can offer the check', async () => {
+  assert.equal(await insert(), true);
+  for (const reply of [() => Response.json({ inserted: false, receipt: null }), () => new Response('', { status: 400 }), () => { throw Error('response lost'); }, () => Response.json({ status: 'completed' })]) {
+    state.reply = reply;
+    assert.equal(await insert(), false);
+  }
+  onlineManager.setOnline(false);
+  assert.equal(await insert(), false);
+});
+
 test('switching owner before Undo sends nothing', async () => {
   await insert();
   state.owner = 'someone else';

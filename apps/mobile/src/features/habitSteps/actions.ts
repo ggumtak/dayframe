@@ -74,7 +74,7 @@ export async function applyStepProposal(owner: string, target: Habit, proposal: 
 
 // Only the checkbox handler can originate an insert. A retry, including a successful
 // read-back after an ambiguous disk reply, never synthesizes a parent completion.
-export async function tapStep(owner: string, habit: Habit, tap: Tap, retry: boolean) {
+export async function tapStep(owner: string, habit: Habit, tap: Tap, retry: boolean): Promise<{ last: boolean; checkIn?: Promise<boolean> }> {
   const { date, op, step, checked } = tap;
   const onlineAtTap = onlineManager.isOnline();
   const result = await commitStep(owner, habit, date, { kind: 'set', step, checked }, { op })
@@ -88,7 +88,7 @@ export async function tapStep(owner: string, habit: Habit, tap: Tap, retry: bool
   const logs = habitHistory(habit.id, date);
   if (live && logs && shouldCheckIn(true, live, logs.find(log => log.log_date === date))) {
     const progress = periodProgress(live, logs, date, getPersonalPrefs().startOfWeek);
-    void checkInFromStep(owner, habit.id, date, checkInMessage(live, progress, 1, habitDateLabel(date, stepToday(live))));
+    return { ...result, checkIn: checkInFromStep(owner, habit.id, date, checkInMessage(live, progress, 1, habitDateLabel(date, stepToday(live)))) };
   }
   return result;
 }
