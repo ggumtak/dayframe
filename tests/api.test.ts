@@ -277,6 +277,38 @@ test("an offline completion sends its time, and a completion-based repeat counts
   assert.equal(sent.length, 3);
 });
 
+test("a scheduled repeat completed offline moves to the slot after the completion, not after the reply", async () => {
+  // Offline over three days: each day's completion was made, and shown, before the next one. The first must not jump
+  // to tomorrow, or the days after it are refused as already gone and their completions are lost.
+  const day = 86_400_000;
+  const midnight = Math.floor(Date.now() / day) * day;
+  const at = (days: number, hours = 0) => new Date(midnight + days * day + hours * 3_600_000).toISOString();
+  let due = at(-3);
+  const sent: Array<Record<string, string>> = [];
+  const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
+    switch (new URL(String(input)).pathname) {
+      case "/auth/v1/user": return Response.json({ id: userId });
+      case "/rest/v1/task_completions": return Response.json([]);
+      case "/rest/v1/tasks": return Response.json([{ due_at: due, occurrence_at: due, recurrence_anchor_at: at(-10),
+        all_day: true, recurrence_rule: "FREQ=DAILY", recurrence_mode: "schedule", timezone: "UTC",
+        recurrence_local_time: null, updated_at: at(-3) }]);
+      case "/rest/v1/rpc/complete_task": {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        due = body.p_next_due;
+        return Response.json({});
+      }
+      default: throw new Error("Unexpected request");
+    }
+  } });
+  for (const days of [-3, -2, -1]) {
+    assert.equal(Date.parse(due), Date.parse(at(days)), "the next day's occurrence is still there to complete");
+    assert.equal((await handler(request("tasks/" + habitId + "/complete", "POST",
+      { request_id: userId, expected_updated_at: at(-3), completed_at: at(days, 20) }))).status, 200);
+  }
+  assert.deepEqual(sent.map((body) => Date.parse(body.p_next_due)), [at(-2), at(-1), at(0)].map((iso) => Date.parse(iso)));
+});
+
 test("habits can be archived and unarchived via PATCH archive boolean", async () => {
   const bodies: unknown[] = [];
   const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
