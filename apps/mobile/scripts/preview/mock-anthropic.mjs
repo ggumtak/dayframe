@@ -219,6 +219,10 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '이번 주 다짐은 그림으로 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_practice_pledge', '00000000-0000-4000-8010-000000000004', [['pledge_text', '하루에 한 장씩 그리기']])] };
+  if (requestText === '다음 주 한 가지 다짐 바꿔 줘') return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+    commandAction('set_week_commitment', '', [['commitment', '물도 마시기']])] };
   if (requestText === '오늘 연습이랑 이번 주 다짐 적어 줘' || requestText === '발표는 이뤘고 바다는 지워 줘') {
     const id = '00000000-0000-4000-8010-000000000001';
     return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: requestText.startsWith('발표')

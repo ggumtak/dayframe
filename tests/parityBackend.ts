@@ -22,7 +22,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
   const metadata: Record<string, any> = { ...options.metadata };
   const profile = { id: owner, timezone: "Asia/Seoul", new_task_date: "today" };
   const calls: Call[] = [];
-  const hooks: { before?(call: Call): void; lose?(call: Call): boolean } = {};
+  const hooks: { before?(call: Call): void; lose?(call: Call): boolean; encode?(json: string): string } = {};
 
   const answer = ({ method, path, query, body }: Call): Response => {
     if (path === "/auth/v1/user") {
@@ -93,7 +93,7 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
   const call = async (name: string, args: object = {}) => {
     const response = await handler(new Request("https://edge.invalid/functions/v1/api/mcp/" + token, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      body: (hooks.encode ?? String)(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })),
     }));
     const { result } = await response.json();
     const text = result.content[0].text as string;

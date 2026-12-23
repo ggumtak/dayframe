@@ -264,6 +264,8 @@ test("practices: add, pin one at a time, pause, resume and archive", async () =>
   const b = await parityBackend({ tables: { habits: [habit] } });
   put(b, bucket, { wishes: [{ id: "w1", title: "기타 배우기", done: false }], deletedIds: [] });
   const a = await edit(b, "practices", { name: "기타", goal: "한 곡 끝까지", bucket_id: "w1", unit: "곡", target_date: "2027-05-01", pinned: true, habit_id: uuid(5) });
+  // Sent again with everything it holds, its own habit is not taken for another practice's.
+  assert.deepEqual(await edit(b, "practices", { name: "기타", habit_id: uuid(5) }), { area: "practices", id: a.id, changed: false, note: "Already saved with these words. Nothing was added again." });
   const c = await edit(b, "practices", { name: "그림" });
   assert.equal((await edit(b, "practices", { name: "그림" })).id, c.id);
   assert.match(await refuse(b, "practices", { id: c.id, revision: 2, habit_id: uuid(5) }), /already linked/);
@@ -322,6 +324,8 @@ test("practice weeks: one pledge for this or the next week, whatever day the wee
   assert.equal(pledge.date, monday);
   assert.equal((await edit(b, "practice_week", add)).id, pledge.id);
   await refuse(b, "practice_week", { ...add, content: "다른 약속" });
+  b.tables.tasks = [{ id: uuid(6), name: "악보 찾기" }];
+  assert.match(await refuse(b, "practice_week", { ...add, task_id: uuid(6) }), /already has its pledge/);
   await refuse(b, "practice_week", { ...add, date: shift(monday, 14) });
   await refuse(b, "practice_week", { ...add, date: past });
   await edit(b, "practice_week", { date: monday, id: pledge.id, revision: 1, result: "some", content: "이틀에 한 번" });
@@ -361,6 +365,13 @@ function skin(section: (id: string) => object) {
   return { version: 1, copies: [], document: { title: "피부", routines: [{ id: "m", ...section("am") }, { id: "e", ...section("pm") }],
     week: Array.from({ length: 7 }, () => ["m", "e"]) } };
 }
+
+test("diary: a whole day fits however the client writes its letters", async () => {
+  const b = await parityBackend(), content = "가".repeat(50_000);
+  b.hooks.encode = json => json.replace(/[^\x20-\x7e]/g, letter => "\\u" + letter.charCodeAt(0).toString(16).padStart(4, "0"));
+  assert.equal((await edit(b, "thought", { date: past, content })).changed, true);
+  assert.equal(got(b, thoughtKey).content, content);
+});
 
 test("a repeat is only a fresh entry with the same words, so a real second one is saved", async () => {
   const b = await parityBackend();
