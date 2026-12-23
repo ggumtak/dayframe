@@ -407,9 +407,11 @@ export const TaskRow = memo(function TaskRow({
   const pomo = useTaskPomo(task.id);
   const app = appLinksAvailable && today && !selectable && !inlineSubtask && !task.completed_at ? linked : undefined;
   const side = showStart || !!app;
+  // Selecting takes the buttons away but keeps the row's lines, so the rows below do not move.
+  const keepsLines = side || (!!selectable && today && !hideStart && !isSubtask && !task.completed_at);
   // Two buttons side by side leave a small screen or large text too little room for the title.
   const stackSide = showStart && !!app && column.width / Math.max(1, PixelRatio.getFontScale()) < 340;
-  const stackDetails = today && ((side && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
+  const stackDetails = today && ((keepsLines && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".

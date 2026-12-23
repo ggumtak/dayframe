@@ -348,6 +348,21 @@ export function dayProgress(open: number, done: number): number | null {
   return Math.max(0, Math.min(1, done / total));
 }
 
+/**
+ * The task rows on screen, in order: what the cursor walks and 전체 선택 takes. Rows folded away (지난 일, a group) are
+ * left out, so a batch never reaches a task the owner does not see. Groups unfold while selecting.
+ */
+export function shownTasks({ past, pastOpen, groups, foldedGroups, selecting, mit, evening, flat }: {
+  past: readonly Task[]; pastOpen: boolean; groups: readonly TodayGroup[] | null; foldedGroups: ReadonlySet<string>;
+  selecting: boolean; mit: readonly Task[]; evening: readonly Task[]; flat: readonly Task[];
+}): Task[] {
+  const first = pastOpen ? past : [];
+  if (!groups) return [...first, ...flat];
+  return [...first, ...mit, ...groups.flatMap(group => (
+    !selecting && foldedGroups.has(group.key) ? [] : [...group.overdue, ...group.due]
+  )), ...evening];
+}
+
 /** Only tasks in the visible time bucket may be moved by the scoped action.
  * Counts deliberately exclude habit rows, completions and projected repeats. */
 export function tomorrowChoices(all: readonly Task[], visible: readonly Task[], label?: string) {
