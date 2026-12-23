@@ -8,7 +8,7 @@ test('기록 keyboard help lists every section in shortcut order', () => {
   const [records] = sectionsForContext('diary');
   assert.equal(records.title, '기록 화면');
   assert.equal(records.items.find(item => item.keys.includes(']'))?.detail,
-    '관찰일기·실수노트·깨달음·우정잉 일기·버킷리스트');
+    '관찰일기·실수노트·깨달음·우정잉 일기·버킷리스트·자유노트');
 });
 
 test('every shortcut section has unique id, title, and valid non-empty items', () => {

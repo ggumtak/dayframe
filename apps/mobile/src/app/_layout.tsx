@@ -75,6 +75,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="settings/planning" />
         <Stack.Screen name="bucket-list" />
         <Stack.Screen name="reading" />
+        <Stack.Screen name="note" />
         <Stack.Screen name="skin" />
         <Stack.Screen name="task/[id]" />
         <Stack.Screen name="habit/[id]" />

@@ -74,8 +74,8 @@ import {
 } from './model.ts';
 import { isDiarySection, SECTION_OPTIONS, WRITING_SECTIONS } from './sections.ts';
 
-test('기록 links and remembered choices accept exactly the five section IDs in keyboard order', () => {
-  assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'mistake', 'insight', 'rewrite', 'bucket']);
+test('기록 links and remembered choices accept exactly the six section IDs in keyboard order', () => {
+  assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'mistake', 'insight', 'rewrite', 'bucket', 'note']);
   for (const { value, label } of SECTION_OPTIONS) {
     assert.ok(isDiarySection(value));
     assert.equal(isDiarySection(label), false);
@@ -742,6 +742,6 @@ test('a comfort scroll that is still running is not started over', () => {
 
 test('records strip fits three writing sections while collection links and persisted values remain valid', () => {
   assert.deepEqual(WRITING_SECTIONS.map(row => row.label), ['관찰일기', '실수노트', '우정잉 일기']);
-  for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket']) assert.ok(isDiarySection(id));
+  for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket', 'note']) assert.ok(isDiarySection(id));
   assert.equal(isDiarySection('unknown'), false);
 });

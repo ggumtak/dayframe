@@ -95,6 +95,9 @@ export function onRecordEdit(fn: (slow?: boolean) => void) {
   return () => { edits.delete(fn); };
 }
 
+/** Sends what is waiting now instead of at the slow pace of typing. */
+export function syncSoon() { edits.forEach(fn => fn()); }
+
 export function acceptRecordRestore(key: string, raw: string) { publish(key, raw); }
 
 function publish(key: string, raw: string | null) {

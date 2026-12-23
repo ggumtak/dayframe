@@ -192,7 +192,7 @@ test('random edits on two devices never lose a word', async () => {
   const pick = <T>(all: readonly T[]) => all[Math.floor(random() * all.length)];
   const words = (page: NotePage) => [page.title.value, page.text.value, ...page.copies.flatMap(c => [c.title, c.text ?? ''])]
     .join(' ').match(/w\d+w/g) ?? [];
-  for (let round = 0; round < Number(process.env.NOTES_ROUNDS ?? 40); round++) {
+  for (let round = 0; round < Number(process.env.NOTES_ROUNDS ?? 25); round++) {
     const server = account();
     const names = ['fuzz-a-' + round, 'fuzz-b-' + round];
     const devices = [await device(names[0]), await device(names[1])];

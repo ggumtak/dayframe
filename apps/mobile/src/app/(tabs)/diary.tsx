@@ -6,7 +6,7 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider, Header, IconButton, Loading, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { BucketListBody } from '@/features/bucket/BucketList';
-import { type DiarySection, isDiarySection, SECTION_OPTIONS, type WritingSection, WRITING_SECTIONS } from '@/features/diary/sections';
+import { type DiarySection, isCollection, isDiarySection, SECTION_OPTIONS, type WritingSection, WRITING_SECTIONS } from '@/features/diary/sections';
 import { HandoffSheet } from '@/features/diary/HandoffSheet';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
@@ -25,6 +25,8 @@ import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
 import { insights } from '@/features/insights/store';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { NotesBody, openNewNote } from '@/features/notes/NotesBody';
+import * as noteCopy from '@/features/notes/copy';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -107,11 +109,11 @@ export default function DiaryTab() {
     }
   }
   const activeSection: DiarySection = sectionOverride ?? section;
-  const collection = activeSection === 'insight' || activeSection === 'bucket';
-  const lastWriting = useRef<WritingSection>(section === 'insight' || section === 'bucket' ? 'thought' : section);
+  const collection = isCollection(activeSection);
+  const lastWriting = useRef<WritingSection>(isCollection(section) ? 'thought' : section);
   useEffect(() => {
-    if (!collection) lastWriting.current = activeSection;
-  }, [activeSection, collection]);
+    if (!isCollection(activeSection)) lastWriting.current = activeSection;
+  }, [activeSection]);
 
   const handleChangeSection = useCallback((next: DiarySection) => {
     thoughtActionsRef.current?.flush();
@@ -170,7 +172,8 @@ export default function DiaryTab() {
 
   const insightScrollRef = useRef<ScrollViewInstance>(null);
   const bucketScrollRef = useRef<ScrollViewInstance>(null);
-  const activeScrollRef = activeSection === 'bucket' ? bucketScrollRef
+  const noteListRef = useRef<FlatList>(null);
+  const activeScrollRef = activeSection === 'bucket' ? bucketScrollRef : activeSection === 'note' ? noteListRef
     : activeSection === 'thought' ? thoughtTabScrollRef
     : activeSection === 'rewrite' ? rewriteActionsRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
   useTabScrollTop('diary', activeScrollRef);
@@ -180,7 +183,7 @@ export default function DiaryTab() {
   const targetDiaryDateIso = visibleDateIso ?? activeDateIso;
   const rewriteDate = activeDateIso <= todayIso ? activeDateIso : todayIso;
   // No date, search terms, draft or other entry data from private sections.
-  useAssistantSource(isFocused, activeSection === 'rewrite' || activeSection === 'bucket' ? { screen: activeSection } : {
+  useAssistantSource(isFocused, activeSection === 'rewrite' || activeSection === 'bucket' || activeSection === 'note' ? { screen: activeSection } : {
     screen: 'diary', view: SECTION_OPTIONS.find(item => item.value === activeSection)?.label,
     date: activeSection === 'thought' ? targetDiaryDateIso : activeSection === 'mistake' ? (pinnedWeekSatIso ?? currentWeekSatIso) : undefined });
   const activeWeekSatIso = pinnedWeekSatIso ?? currentWeekSatIso;
@@ -320,7 +323,8 @@ export default function DiaryTab() {
   return (
     <Screen>
       <Header
-        title={activeSection === 'insight' ? '깨달음' : activeSection === 'bucket' ? '버킷리스트' : TAB_LABELS.diary}
+        title={activeSection === 'insight' ? '깨달음' : activeSection === 'bucket' ? '버킷리스트'
+          : activeSection === 'note' ? noteCopy.title : TAB_LABELS.diary}
         left={collection ? <IconButton name="arrow-left" label="기록으로 돌아가기" onPress={leaveCollection} /> : undefined}
         right={(
           <View style={styles.headerActions}>
@@ -338,6 +342,7 @@ export default function DiaryTab() {
               mistakeFlushRef.current?.();
               rewriteActionsRef.current?.flush();
             }} />
+            {activeSection === 'note' ? <IconButton name="plus" label={noteCopy.write} onPress={openNewNote} /> : null}
             {menuHasItems ? (
               <IconButton
                 name="more-horizontal"
@@ -362,6 +367,7 @@ export default function DiaryTab() {
       <Sheet visible={collectionOpen} onClose={() => setCollectionOpen(false)} title="모아보기">
         <Row icon="sun" label="깨달음" onPress={() => handleChangeSection('insight')} />
         <Row icon="star" label="버킷리스트" onPress={() => handleChangeSection('bucket')} />
+        <Row icon="edit-3" label={noteCopy.title} onPress={() => handleChangeSection('note')} />
       </Sheet>
 
       {activeSection === 'thought' ? (
@@ -391,6 +397,8 @@ export default function DiaryTab() {
       ) : activeSection === 'bucket' ? (
         account ? <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused}
           wishId={params.wish} at={params.at ?? params.wish} /> : <Loading />
+      ) : activeSection === 'note' ? (
+        account ? <NotesBody key={account.id} owner={account.id} listRef={noteListRef} focused={isFocused} /> : <Loading />
       ) : activeSection === 'insight' ? (
         <InsightView
           scrollRef={insightScrollRef}

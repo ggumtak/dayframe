@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { after, mock, test } from 'node:test';
+
+import { editNote, newNote, NOTE_KEEP_MS, NOTE_LIMITS, type NotePage, purgeNote, removeNote, restoreNote } from '../../../../../packages/shared/notes.ts';
+
+import { type NoteBook, notePage, noteValues, saveNote } from './state.ts';
+import { account, device, type Device, type Exchange, memoryDisks, owner } from './testDevices.ts';
+import { flushWriters, NoteWriter, noteWriter, releaseWriter, unsavedNotes } from './writer.ts';
+
+after(memoryDisks());
+const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const start = 1_800_000_000_000;
+let ids = 100;
+const uuid = () => id(ids++);
+
+function memoryStore(...pages: NotePage[]) {
+  const store = {
+    book: pages.reduce<NoteBook>((all, page) => saveNote(all, undefined, page), new Map()), writes: 0, broken: false, uuid, now: () => Date.now(),
+    async access(change?: (book: NoteBook) => NoteBook) {
+      await Promise.resolve();
+      if (store.broken) throw new Error('disk full');
+      const next = change ? change(store.book) : store.book;
+      if (next !== store.book) store.writes++;
+      store.book = next;
+      return next;
+    },
+  };
+  return store;
+}
+const text = (store: { book: NoteBook }, note = id(1)) => notePage(store.book, note)?.text.value;
+
+test('typing is on disk at every pause, and every two seconds without one', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: start });
+  const store = memoryStore();
+  const writer = new NoteWriter(store, id(1));
+  let typed = '';
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  for (let ms = 0; ms < 6000; ms += 100) {
+    typed += '가';
+    writer.change({ text: typed });
+    t.mock.timers.tick(100);
+    await settle();
+    // Killed now: at most the last two seconds are missing.
+    assert.ok((text(store)?.length ?? 0) >= typed.length - 21, `${ms} ms`);
+  }
+  assert.ok(store.writes <= 4, 'and not at every letter');
+  t.mock.timers.tick(300);
+  await settle();
+  assert.equal(text(store), typed);
+  const { writes } = store;
+  t.mock.timers.tick(600_000);
+  await settle();
+  assert.equal(store.writes, writes, 'nothing keeps running after that');
+});
+
+test('a new note exists only once something is written, and an emptied one can be recovered', async () => {
+  const store = memoryStore();
+  const none = new NoteWriter(store, id(1), undefined, { id: id(9), title: '책' });
+  none.change({ text: '  \n' });
+  assert.equal(await none.close(), true);
+  assert.equal(store.book.size, 0);
+  const typedAndCleared = new NoteWriter(store, id(1));
+  typedAndCleared.change({ text: '잠깐' });
+  await typedAndCleared.flush();
+  typedAndCleared.change({ text: '' });
+  await typedAndCleared.close();
+  assert.equal(notePage(store.book, id(1))?.purged, true);
+
+  const note = newNote(id(2), uuid(), start, { title: '제목', text: '본문' });
+  const kept = memoryStore(note);
+  const writer = new NoteWriter(kept, note.id, note);
+  writer.change({ title: '', text: '' });
+  await writer.close();
+  const page = notePage(kept.book, note.id)!;
+  assert.ok(page.removed.value);
+  assert.deepEqual([page.title.value, page.text.value], ['제목', '본문']);
+});
+
+test('text that cannot be saved stays with the writer, also after leaving, until the disk takes it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = memoryStore();
+  const writer = noteWriter(owner, store, id(1));
+  writer.change({ text: '용량이 없을 때 쓴 글' });
+  store.broken = true;
+  assert.equal(await releaseWriter(owner, writer), false);
+  assert.equal(writer.view.failed, true);
+  assert.deepEqual(unsavedNotes(owner), [writer]);
+  assert.equal(noteWriter(owner, store, id(1)), writer, 'opening it again shows the same text');
+  store.broken = false;
+  t.mock.timers.tick(10_000);
+  await writer.flush();
+  assert.equal(text(store), '용량이 없을 때 쓴 글');
+  assert.equal(writer.view.failed, false);
+  assert.deepEqual(unsavedNotes(owner), []);
+  assert.notEqual(noteWriter(owner, store, id(1), notePage(store.book, id(1))), writer, 'and then it is gone');
+});
+
+test('text typed while the previous save is under way is saved after it', async () => {
+  const store = memoryStore();
+  const writer = new NoteWriter(store, id(1));
+  writer.change({ text: '하나' });
+  const saving = writer.flush();
+  writer.change({ text: '하나 둘' });
+  assert.equal(await saving, true);
+  assert.equal(text(store), '하나 둘');
+});
+
+test('an idle editor shows what arrives; a field being typed in keeps her text and the other becomes a copy', async () => {
+  const note = newNote(id(1), uuid(), start, { title: '제목', text: '본문' });
+  const store = memoryStore(note);
+  const writer = new NoteWriter(store, note.id, note);
+  const arrive = (from: NotePage, fields: { title?: string; text?: string }) => {
+    const page = editNote(from, uuid(), Date.now(), fields);
+    store.book = saveNote(store.book, from, page);
+    writer.receive(notePage(store.book, note.id));
+    return page;
+  };
+  const one = arrive(note, { text: '다른 기기 1' });
+  assert.deepEqual([writer.draft.text, writer.view.epoch, writer.unsaved], ['다른 기기 1', 1, false]);
+  writer.change({ text: '다른 기기 1 이어서' });
+  arrive(one, { title: '새 제목', text: '다른 기기 2' });
+  assert.deepEqual([writer.draft.title, writer.draft.text], ['새 제목', '다른 기기 1 이어서']);
+  assert.equal(await writer.flush(), true);
+  const page = notePage(store.book, note.id)!;
+  assert.deepEqual([page.title.value, page.text.value, page.copies.map(c => c.text)], ['새 제목', '다른 기기 1 이어서', ['다른 기기 2']]);
+  assert.equal(writer.view.copies.length, 1);
+});
+
+test('a note deleted elsewhere while open says so, and writing in it brings it back', async () => {
+  const note = newNote(id(1), uuid(), start, { text: '본문' });
+  const store = memoryStore(note);
+  const writer = new NoteWriter(store, note.id, note);
+  store.book = saveNote(store.book, note, removeNote(note, uuid(), start + 5));
+  writer.receive(notePage(store.book, note.id));
+  assert.equal(writer.view.removed, true);
+  assert.ok(notePage(store.book, note.id)!.removed.value, 'only looking does not');
+  writer.change({ text: '본문 더' });
+  await writer.flush();
+  assert.deepEqual([writer.view.removed, notePage(store.book, note.id)!.removed.value], [false, null]);
+  await writer.act((page, op, now) => removeNote(page, op, now));
+  assert.equal(writer.view.removed, true);
+});
+
+test('letters the database refuses never reach it, and do not leave the note unsaved for ever', async () => {
+  const store = memoryStore();
+  const writer = new NoteWriter(store, id(1));
+  writer.change({ text: '가\0나\ud83d' });
+  assert.equal(await writer.flush(), true);
+  assert.equal(text(store), '가나');
+  writer.change({ text: 'a'.repeat(NOTE_LIMITS.text) });
+  assert.equal(await writer.flush(), true);
+  assert.equal(writer.unsaved, false);
+});
+
+test('an account change keeps the unsaved text in memory for the account that wrote it', async () => {
+  const d = await device('writer-switch');
+  const writer = noteWriter(owner, { access: change => d.accessNotes(owner, change), uuid }, id(5));
+  writer.change({ text: '바뀌기 직전' });
+  await d.detachRecords(owner);
+  await d.bindRecords('other', null);
+  assert.equal(await releaseWriter(owner, writer), false);
+  assert.equal((await d.accessNotes('other')).size, 0);
+  await d.detachRecords('other');
+  await d.bindRecords(owner, null);
+  flushWriters(owner);
+  await writer.flush();
+  assert.equal(notePage(await d.read(), id(5))?.text.value, '바뀌기 직전');
+});
+
+test('two open editors on two devices, random typing, syncs and restarts: no saved word is lost', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let seed = Number(process.env.NOTES_SEED ?? 7);
+  const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const chance = (p: number) => random() < p;
+  const pick = <T>(all: readonly T[]) => all[Math.floor(random() * all.length)];
+  const words = (page: NotePage) => [page.title.value, page.text.value, ...page.copies.flatMap(c => [c.title, c.text ?? ''])].join(' ').match(/w\d+w/g) ?? [];
+  for (let round = 0; round < Number(process.env.NOTES_ROUNDS ?? 15); round++) {
+    const server = account();
+    let now = start;
+    const names = ['write-a-' + round, 'write-b-' + round];
+    const devices: Device[] = [await device(names[0]), await device(names[1])];
+    const writers: (NoteWriter | undefined)[] = [];
+    const typed = new Set<string>(), given = new Set<string>();
+    let count = 0;
+    const flaky: Exchange = async (known, changes) => {
+      if (chance(0.15)) throw Error('no line');
+      const rows = await server.exchange(known, changes);
+      if (chance(0.15)) throw Error('lost reply');
+      return rows;
+    };
+    // Words typed since the last save of each device: only a kill may take them.
+    const loose: [Set<string>, Set<string>] = [new Set(), new Set()];
+    const saved = (n: number) => { loose[n].forEach(word => typed.add(word)); loose[n].clear(); };
+    for (let step = 0; step < 100; step++) {
+      now += Math.floor(random() * 3000);
+      const n = chance(0.5) ? 0 : 1, d = devices[n];
+      if (!writers[n]) {
+        const page = pick(noteValues(await d.read()).filter(p => !p.purged));
+        writers[n] = new NoteWriter({ access: change => d.accessNotes(owner, change), uuid, now: () => now + n * 7000 }, page?.id ?? uuid(), page);
+      }
+      const writer = writers[n]!;
+      const kind = random();
+      if (kind < 0.5) {
+        const word = 'w' + count++ + 'w';
+        loose[n].add(word);
+        const field = chance(0.85) ? 'text' as const : 'title' as const;
+        const shown = writer.draft[field].split(' ').filter(Boolean);
+        if (shown.length > 2 && chance(0.3)) given.add(shown.shift()!);
+        writer.change({ [field]: [...shown, word].join(' ') });
+        if (chance(0.4) && await writer.flush()) saved(n);
+      } else if (kind < 0.6) {
+        d.disk.rows.set('fault', pick(['before', 'after']));
+        await writer.flush();
+        d.disk.rows.delete('fault');
+      } else if (kind < 0.8) {
+        await d.sync(flaky).catch(error => assert.match(String(error), /no line|lost reply/));
+        writer.receive(notePage(await d.read(), writer.id));
+      } else if (kind < 0.88) {
+        if (await writer.close()) { saved(n); writers[n] = undefined; }
+      } else if (kind < 0.94) {
+        if (await writer.flush()) {
+          saved(n);
+          if (writer.view.stored) await writer.act((page, op, at) => page.removed.value === null ? removeNote(page, op, at)
+            : chance(0.6) ? restoreNote(page, op, at) : (words(page).forEach(w => given.add(w)), purgeNote(page, op, at + 2 * NOTE_KEEP_MS)));
+          if (notePage(await d.read(), writer.id)?.purged) writers[n] = undefined;
+        }
+      } else {
+        loose[n].clear();
+        writers[n] = undefined;
+        devices[n] = await device(names[n]);
+      }
+    }
+    for (const n of [0, 1]) if (await (writers[n]?.flush() ?? true)) saved(n);
+    for (let i = 0; i < 4; i++) for (const d of devices) await d.sync(server.exchange);
+    const [a, b] = await Promise.all(devices.map(async d => new Map(noteValues(await d.read()).map(p => [p.id, p]))));
+    assert.deepEqual(a, b, 'round ' + round);
+    const kept = new Set([...a.values()].flatMap(words));
+    assert.deepEqual([...typed].filter(word => !kept.has(word) && !given.has(word)), [], 'round ' + round);
+  }
+  mock.timers.reset();
+});
