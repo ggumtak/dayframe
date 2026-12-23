@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { arrangeToday } from '../tasks/todayOrder.ts';
-import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
+import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, sameDue, type TaskRun, waitingStep } from './model.ts';
 
 const row = (id: string) => ({ id, due_at: '2026-12-20T00:00:00Z', parent_task_id: null, completed_at: null });
 const rows = ['a', 'b', 'c', 'd'].map(row);
@@ -30,6 +30,15 @@ test('a future repeat, removal or check-off cannot become the next step', () => 
   const done = nextOpen(offered, changed);
   assert.equal(done.index, run.steps.length);
   assert.equal(nextOpen(done, tasks), done);
+});
+
+test('a task added offline stays the next step once the server writes its time its own way', () => {
+  const synced = new Map(tasks);
+  synced.set('b', { ...row('b'), due_at: '2026-12-20T00:00:00+00:00' });
+  assert.equal(advance(run, synced).index, 1);
+  assert.equal(sameDue('2026-12-20T09:00:00+09:00', run.steps[1].due), true);
+  assert.equal(sameDue('2026-12-20T00:01:00+00:00', run.steps[1].due), false);
+  assert.equal(sameDue(null, run.steps[1].due), false);
 });
 
 test('restart retains only a matching session and never adopts another session on the same task', () => {
