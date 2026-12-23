@@ -1016,7 +1016,7 @@ export function useTaskActions() {
       const { input } = vars;
       const taskKind = initialKind(vars, listChecks(input.project_id));
       const names = (vars.tagNames ?? []).filter(name => !isHiddenTag(name));
-      if (names.length !== vars.tagNames?.length && vars.tagNames?.length) showToast(kindCopy.reserved);
+      if (names.length !== vars.tagNames?.length && vars.tagNames?.length) showToast(kindCopy.reserved, { why: 'blocked' });
       create({ ...vars, id, taskKind, tagNames: taskKind === 'check' ? [CHECK_ONLY_TAG, ...names] : names,
         ...(vars.batchLine ? { batchLine: { ...vars.batchLine, taskKind } } : {}),
       });

@@ -705,7 +705,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
 
   const addTag = async () => {
     const name = newTag.trim().replace(/^@/, '');
-    if (isHiddenTag(name)) return showToast(kindCopy.reserved);
+    if (isHiddenTag(name)) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!name) return;
     setNewTag('');
     try {

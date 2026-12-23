@@ -775,7 +775,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (pendingSave.current) return void finishSave();
     const checklist = asChecklist && !parent;
     const { accepted, rejected: invalid } = splitQuickBatch(multiLines.map(parseLine), checklist);
-    if (accepted.some(line => line.parsedLine?.tags.some(isHiddenTag))) return showToast(kindCopy.reserved);
+    if (accepted.some(line => line.parsedLine?.tags.some(isHiddenTag))) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!accepted.length) {
       setLengthError(true);
       return;
@@ -832,7 +832,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     const siblings = tasks.filter((task) => (parent
       ? task.parent_task_id === parent.id
       : !task.parent_task_id && task.project_id === projectId));
-    if (parsed?.tags.some(isHiddenTag)) return showToast(kindCopy.reserved);
+    if (parsed?.tags.some(isHiddenTag)) return showToast(kindCopy.reserved, { why: 'blocked' });
     const createdId = actions.create({
       taskKind: kindOverride,
       ...(recovery ? { batchLine: { text: singleSource, plainText } } : {}),

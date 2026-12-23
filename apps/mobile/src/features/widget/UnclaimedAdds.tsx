@@ -54,7 +54,7 @@ export const UnclaimedAdds = memo(function UnclaimedAdds() {
     // A retry already under way read the queue before the claim, so the second call is the one that sends them.
     await retryPendingQuickAdds().catch(() => {});
     await retryPendingQuickAdds().catch(() => {});
-    if ((await readPendingAdds()).some((item) => ids.has(item.id) && !item.created)) showToast(copy.later);
+    if ((await readPendingAdds()).some((item) => ids.has(item.id) && !item.created)) showToast(copy.later, { why: 'background' });
   };
   const discard = async () => {
     if (!await settle(() => discardUnclaimedAdds(ids))) return;

@@ -879,7 +879,7 @@ export function BatchBar({
 
   const addBatchTag = () => {
     const name = newTag.trim().replace(/^@/, '');
-    if (isHiddenTag(name)) return showToast(kindCopy.reserved);
+    if (isHiddenTag(name)) return showToast(kindCopy.reserved, { why: 'blocked' });
     if (!name || !count) return;
     setNewTag('');
     const existing = (tags ?? []).find((tag) => sameName(tag.name, name));
