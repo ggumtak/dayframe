@@ -1,3 +1,6 @@
+import { Temporal } from '@js-temporal/polyfill';
+
+import { sameInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Task } from '../../lib/shared.ts';
 
 export type Step = { id: string; due: string };
@@ -5,7 +8,23 @@ export type TaskRun = {
   owner: string; date: string; steps: Step[]; index: number;
   /** Only this session belongs to the run. Null means waiting for the owner or finished. */
   session: string | null;
+  pausedAlerts?: string[];
+  observed?: { session: string; keys: string[] };
+  appointment?: Step;
 };
+
+export const occurrence = ({ id, due }: Step) => id + '|' + Temporal.Instant.from(due).toString();
+
+function parseKeys(raw: unknown) {
+  if (!Array.isArray(raw)) return null;
+  const result = new Set<string>();
+  for (const key of raw) {
+    if (typeof key !== 'string' || !/^[^|]+\|[^|]+$/.test(key)) return null;
+    const [id, due] = key.split('|');
+    try { result.add(occurrence({ id, due })); } catch { return null; }
+  }
+  return [...result];
+}
 
 export function parseRun(raw: string): TaskRun | null {
   const run = JSON.parse(raw);
@@ -15,38 +34,52 @@ export function parseRun(raw: string): TaskRun | null {
     || new Set(run.steps.map((s: Step) => s.id)).size !== run.steps.length
     || !Number.isInteger(run.index) || run.index < 0 || run.index > run.steps.length
     || (run.session !== null && (!text(run.session) || run.index === run.steps.length))) return null;
+  if (run.pausedAlerts !== undefined) {
+    run.pausedAlerts = parseKeys(run.pausedAlerts);
+    if (!run.pausedAlerts) return null;
+  }
+  if (run.observed !== undefined) {
+    const keys = parseKeys(run.observed?.keys);
+    if (!keys || !text(run.observed.session)) return null;
+    if (run.observed.session === run.session) run.observed.keys = keys;
+    else delete run.observed;
+  }
+  if (run.appointment !== undefined && (!text(run.appointment?.id) || !text(run.appointment?.due)
+    || !Number.isFinite(Date.parse(run.appointment.due)))) return null;
   return run;
 }
 
 type Row = Pick<Task, 'id' | 'parent_task_id' | 'completed_at' | 'due_at'>;
-export function runSteps(rows: readonly Row[]): Step[] {
-  return rows.flatMap(t => t.due_at && !t.completed_at && !t.parent_task_id ? [{ id: t.id, due: t.due_at }] : []);
+const none = new Set<string>();
+export function runSteps(rows: readonly Row[], checks: ReadonlySet<string> = none): Step[] {
+  return rows.flatMap(t => !checks.has(t.id) && t.due_at && !t.completed_at && !t.parent_task_id ? [{ id: t.id, due: t.due_at }] : []);
 }
 
-/** By moment: a task added on this phone keeps its own `…Z` text until the server's `…+00:00` row replaces it. */
-export const sameDue = (due: string | null, step: string) => !!due && (due === step || Date.parse(due) === Date.parse(step));
-
 /** A future occurrence of a repeating task shares its ID. Never pull it into this run. */
-export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>): TaskRun {
+export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string> = none): TaskRun {
   let index = run.index;
   while (index < run.steps.length) {
     const step = run.steps[index];
     const task = tasks.get(step.id);
-    if (task && !task.completed_at && !task.parent_task_id && sameDue(task.due_at, step.due)) break;
+    if (task && !checks.has(task.id) && !task.completed_at && !task.parent_task_id && sameInstant(task.due_at, step.due)) break;
     index++;
   }
   return index === run.index ? run : { ...run, index };
 }
 
-export function advance(run: TaskRun, tasks: ReadonlyMap<string, Row>) {
-  return nextOpen({ ...run, session: null, index: run.index + 1 }, tasks);
+export function advance(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string> = none) {
+  const { appointment: _appointment, observed: _observed, ...rest } = run;
+  return nextOpen({ ...rest, session: null, index: run.index + 1 }, tasks, checks);
 }
 
 /** Never infer ownership from a task ID, or launch anything during hydration. */
 export function reconcile(run: TaskRun, tasks: ReadonlyMap<string, Row>,
-  sessions: readonly Pick<FocusSession, 'id' | 'status' | 'task_id'>[], linked: string | undefined, starting: boolean) {
+  sessions: readonly Pick<FocusSession, 'id' | 'status' | 'task_id'>[], linked: string | undefined, starting: boolean,
+  checks: ReadonlySet<string> = none, ownedBreak = false) {
   const running = sessions.find(s => s.status === 'running');
-  if (!run.session) return running ? null : nextOpen(run, tasks);
+  if (!run.session) return running ? null : nextOpen(run, tasks, checks);
+  if (checks.has(run.steps[run.index].id)) return null;
+  if (!running && ownedBreak) return run;
   if (running?.id === run.session) {
     const id = run.steps[run.index].id;
     return running.task_id === id && linked === id ? run : null;
@@ -55,7 +88,7 @@ export function reconcile(run: TaskRun, tasks: ReadonlyMap<string, Row>,
   const owned = sessions.find(s => s.id === run.session);
   if (!owned && starting) return run;
   if (running || owned?.task_id !== run.steps[run.index].id) return null;
-  return advance(run, tasks);
+  return advance(run, tasks, checks);
 }
 
 /** Between steps only the run's own next step may start, and only through the run. */
@@ -75,5 +108,6 @@ export function planningBlock(settings: { enabled: boolean } | undefined, settle
 }
 
 export type RunPreview = {
+  appointment?: string; errands?: number;
   key: string; current?: string; next?: string; count: number; active: boolean; canStart: boolean;
 };

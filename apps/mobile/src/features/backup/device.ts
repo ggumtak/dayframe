@@ -161,7 +161,7 @@ const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
   'dayframe-habit-meta-v1': v => keyed(v, habit),
   'dayframe-project-meta-v1': v => keyed(v, item => object(item) ? {
     ...pick(item, ['color', 'icon']),
-    ...Object.fromEntries(['checklistMode', 'pinned', 'showProgress'].filter(k => typeof item[k] === 'boolean').map(k => [k, item[k]])),
+    ...Object.fromEntries(['checklistMode', 'pinned', 'showProgress', 'checkOnlyDefault'].filter(k => typeof item[k] === 'boolean').map(k => [k, item[k]])),
   } : undefined),
   'dayframe-task-links-v1': v => keyed(v, link => object(link) && (link.kind === 'task' || link.kind === 'habit') && text(link.id)
     ? { kind: link.kind, id: link.id } : undefined),

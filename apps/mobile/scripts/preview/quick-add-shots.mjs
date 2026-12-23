@@ -1,6 +1,7 @@
 // Quick Add: what reads as applied and what is only a default or an insertion shortcut.
 // Web renders the token highlight; Android never does (see highlightOverlay), and real Samsung IME
 // composition must be checked on a device. Run with and without --dark.
+import { createFixtures } from './fixtures.mjs';
 import { quickAddCopy } from '../../src/features/quick-add/copy.ts';
 
 const viewport = { width: 360, height: 760 };
@@ -36,3 +37,20 @@ export default [
     open, type('회의 매일'), { viewport: { width: 360, height: 420 } }, labels(['반복 지우기']),
   ] },
 ];
+
+export const listKindSteps = {
+  storage: { 'dayframe-project-meta-v1': JSON.stringify({
+    [createFixtures().tasks[2].project_id]: { color: '#3574F0', icon: 'hash', checkOnlyDefault: true },
+  }) },
+  steps: [open, type('치약 사기 #업무'),
+    { measure: async page => {
+      if (await page.getByRole('radio', { name: '체크만' }).getAttribute('aria-checked') !== 'true') {
+        throw new Error('List default not selected');
+      }
+    } }, { snap: 'preset' }, { measure: page => page.getByRole('radio', { name: '집중' }).click() },
+    { measure: async page => {
+      if (await page.getByRole('radio', { name: '집중' }).getAttribute('aria-checked') !== 'true') {
+        throw new Error('Manual override not selected');
+      }
+    } }],
+};

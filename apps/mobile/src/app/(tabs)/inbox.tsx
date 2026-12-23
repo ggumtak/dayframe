@@ -1,3 +1,4 @@
+import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1626,6 +1627,10 @@ export default function Inbox() {
                   patchProjectMeta(selected.id, { pinned: val });
                 }} />
             )} />
+          <Row icon="check-square" label={kindCopy.listDefault} trailing={(
+            <AppSwitch value={selectedMeta?.checkOnlyDefault === true}
+              onValueChange={val => { if (selected) patchProjectMeta(selected.id, { checkOnlyDefault: val }); }} />
+          )} />
           <Row
             icon="bar-chart-2" label="진행률 표시"
             trailing={(

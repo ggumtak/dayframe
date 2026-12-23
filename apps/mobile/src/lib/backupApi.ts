@@ -15,7 +15,7 @@ export function backupApi(owner: string) {
     sections: () => all<Section>('/sections'),
     tags: () => all<Tag>('/tags'),
     // Without state or parent filters the API includes completed tasks and subtasks.
-    tasks: () => all<Task>('/tasks'),
+    tasks: () => all<Task>('/tasks', { include_kind: 'true' }),
     taskTags: () => all<TaskTag>('/task-tags'),
     completionsSince: (from: string) => all<TaskCompletion>('/task-completions', { from }),
     habits: () => all<Habit>('/habits'),

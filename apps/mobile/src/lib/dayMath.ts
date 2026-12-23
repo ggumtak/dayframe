@@ -203,3 +203,17 @@ export function isPastDue(
     return false;
   }
 }
+
+/** Compares two nullable ISO instants by moment, ignoring how each one is formatted. */
+export function sameInstant(a: string | null, b: string | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) return false;
+  try {
+    return Temporal.Instant.compare(Temporal.Instant.from(a), Temporal.Instant.from(b)) === 0;
+  } catch {
+    return a === b;
+  }
+}

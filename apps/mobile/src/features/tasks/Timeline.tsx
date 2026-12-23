@@ -1,3 +1,4 @@
+import { useTaskKinds } from './useTaskKinds';
 import { router } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -667,6 +668,7 @@ export function Timeline({
   const flow = useTaskFlow();
   const taskActions = useTaskActions();
   const startTaskFocus = useStartTaskFocus();
+  const { focusable } = useTaskKinds();
   const { byId: openById } = useTaskIndex();
   const mayPlace = usePlacementGuard();
   const { data: completedAll } = useCompletedTasks();
@@ -1468,7 +1470,9 @@ export function Timeline({
             </View>
 
             <View>
-              <Row icon="play" label="집중 시작" detail={formatDurationMinutes(pickedDuration)} onPress={startFocusForPicked} />
+              {focusable.has(pickedTask.id) && (
+                <Row icon="play" label="집중 시작" detail={formatDurationMinutes(pickedDuration)} onPress={startFocusForPicked} />
+              )}
               <Row
                 icon="check" label="완료"
                 onPress={() => {

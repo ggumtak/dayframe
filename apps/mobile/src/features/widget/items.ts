@@ -5,6 +5,7 @@ import { logicalToday } from '../../lib/dayMath.ts';
 import type { NextOccurrence } from '../../lib/occurrences.ts';
 import { occurrenceDates } from '../../lib/occurrences.ts';
 import type { HabitLog, Priority, Task } from '../../lib/shared.ts';
+import type { CaptureOutcome } from './capture.ts';
 
 export type WidgetTask = Pick<Task, 'id' | 'title' | 'due_at' | 'all_day' | 'timezone' | 'priority' | 'updated_at' | 'recurrence_rule'>
   & Partial<Pick<Task, 'recurrence_mode' | 'recurrence_anchor_at' | 'recurrence_local_time' | 'occurrence_at'>>
@@ -57,6 +58,7 @@ export interface WidgetSnapshot {
   calendarSelectedDate?: string | null;
   /** A short note for the header, such as a failed completion. */
   notice?: string | null;
+  repairs?: import('./capture').Repair[];
 }
 
 export interface WidgetRow {
@@ -502,16 +504,20 @@ export function calendarDateRows(
 
 /**
  * Sends a widget quick add typed just now. The text is saved first, because Android can end the headless task
- * before a stalled request times out, and it stays saved until the server has it or refuses it outright.
+ * before a stalled request times out, and it stays saved until the server has it (tags included) or refuses it outright.
  * Every try uses the same task id, so a retry after a lost reply meets a 409 instead of adding a second task.
+ * When the text cannot be saved it is still sent, and `send` learns that this is the only try. An acknowledged add whose
+ * removal fails is settled by the next retry.
  */
 export async function sendSavedFirst<T extends { id: string }>(
   item: T,
   change: (edit: (items: T[]) => T[]) => Promise<void>,
-  send: () => Promise<'done' | 'retry' | 'dropped'>,
-): Promise<'done' | 'retry' | 'dropped'> {
-  await change((items) => [...items.filter((other) => other.id !== item.id), item]);
-  const outcome = await send();
-  if (outcome !== 'retry') await change((items) => items.filter((other) => other.id !== item.id));
+  send: (saved: boolean) => Promise<CaptureOutcome>,
+): Promise<CaptureOutcome> {
+  const saved = await change((items) => [...items.filter((other) => other.id !== item.id), item]).then(() => true, () => false);
+  const outcome = await send(saved);
+  if (outcome === 'done' || outcome === 'dropped') {
+    await change((items) => items.filter((other) => other.id !== item.id)).catch(() => {});
+  }
   return outcome;
 }

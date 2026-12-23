@@ -11,7 +11,7 @@ export function splitQuickBatch<T extends { title: string }>(lines: T[], checkli
 }
 
 /** Local-only recovery text travels with the queued mutation, never in a task or its notes. */
-export type BatchLine = { text: string; plainText: boolean };
+export type BatchLine = { text: string; plainText: boolean; taskKind?: 'focus' | 'check' };
 export type RejectedLine = BatchLine & {
   id: string; notes?: string | null; parentTaskId?: string | null; projectId?: string | null; sectionId?: string | null;
 };

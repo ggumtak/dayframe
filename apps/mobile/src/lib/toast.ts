@@ -254,15 +254,18 @@ export function triggerActiveToastAction(): boolean {
   return true;
 }
 
-/** Ends an undo now, on screen or set aside, so a delete it still holds back is sent. An error stays. */
-export function endUndo(): void {
-  dropHeldUndo();
-  if (hasAction(snapshot.toast)) close(true, true);
-}
-
 /** Hides the current toast now, running its `onDismiss`. */
 export function dismissToast(): void {
   close(true, true);
+}
+
+/**
+ * Ends the undo on screen, or the one that stepped aside, sending what it held back: once signed out or closed the app
+ * no longer could. Other messages, an error too, stay.
+ */
+export function endUndo(): void {
+  dropHeldUndo();
+  if (hasAction(snapshot.toast)) close(true, true);
 }
 
 export function getToastSnapshot(): ToastSnapshot {

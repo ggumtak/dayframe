@@ -1,3 +1,4 @@
+import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -372,7 +373,10 @@ export default function Focus() {
   const params = useLocalSearchParams<{ taskId?: string; habitId?: string; duration?: string; autostart?: string; at?: string }>();
   const { data: sessions } = useFocusSessions();
   const { data: habits } = useHabits();
-  const { tasks, byId, children } = useTaskIndex();
+  const { tasks: allTasks, byId, children } = useTaskIndex();
+  const { focusable } = useTaskKinds();
+  const tasks = useMemo(() => allTasks.filter(t => focusable.has(t.id)),
+    [allTasks, focusable]);
   const { completedChildren } = useSubtaskProgress();
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
