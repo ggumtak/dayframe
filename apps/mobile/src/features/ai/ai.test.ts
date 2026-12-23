@@ -540,7 +540,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 108);
+  assert.equal(COMMAND_KINDS.length, 112);
   assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
@@ -1259,7 +1259,7 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
 });
 
 test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
-  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'merge_day_type', 'delete_day_type',
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type',
     'delete_wish', 'delete_practice_log', 'delete_practice_pledge']);
   assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit',
     'delete_wish', 'delete_practice_log', 'delete_practice_pledge']);
@@ -1749,6 +1749,13 @@ test('parseSubjectsParam parses multi-subject Pomodoro strings and rejects inval
     { name: '에세이', minutes: 20 },
   ]);
 
+  const apps = [{ package: 'com.books', label: '책방' }];
+  assert.deepEqual(parseSubjectsParam('독서|25|책방, 단어||com.books, 영어|10|clear', apps), [
+    { name: '독서', minutes: 25, app: 'com.books', appLabel: '책방' }, { name: '단어', app: 'com.books', appLabel: '책방' },
+    { name: '영어', minutes: 10, app: 'clear' },
+  ]);
+  for (const bad of ['독서|25|없는 앱, 영어', '독서|25|, 영어', '독서|25|책방|1, 영어', '독서|, 영어']) assert.equal(parseSubjectsParam(bad, apps), null);
+
   // Invalid: <2 subjects, >12 subjects, empty entry, extra pipe, bad minutes, >60 char name
   assert.equal(parseSubjectsParam(''), null);
   assert.equal(parseSubjectsParam('독서|25'), null);
@@ -2030,6 +2037,24 @@ test('parseCommandReply supports habit_reminder, habit_pomodoro_subjects, update
   assert.equal(updAct.habitTarget, 4);
   assert.equal(updAct.habitReminderTime, 'off');
   assert.equal(updAct.habitPomodoroSubjects, 'clear');
+
+  // A part that cannot be read leaves the whole change out, and the reply names it. Nothing is applied in part.
+  const change = (kind: string, target_id: string, params: [string, string][]) =>
+    parseCommandReply({ reply: '바꿀게요.', intent: 'apply', actions: [{ kind, target_id, params: kv(params) }] }, { ...ctx, rotationIds: ['r1'] })!;
+  const bad = '독서|25|없는 앱, 영어|25';
+  for (const reply of [
+    change('update_habit', h1, [['habit_pomodoro', '50/10/4'], ['habit_pomodoro_subjects', bad]]), change('update_habit', h1, [['priority', '1'], ['habit_pomodoro_subjects', bad]]),
+    change('add_habit', '', [['title', '새 습관'], ['habit_pomodoro_subjects', bad]]), change('update_rotation', 'r1', [['rotation_rest', '9'], ['rotation_subjects', bad]]),
+    change('add_rotation', '', [['rotation_name', '언어'], ['rotation_subjects', bad]]),
+  ]) {
+    assert.deepEqual(reply.actions, []);
+    assert.ok(reply.reply.includes(bad), reply.reply);
+  }
+  assert.match(change('update_habit', h1, [['habit_pomodoro', '50/10/99'], ['habit_pomodoro_subjects', '독서, 영어']]).reply, /50\/10\/99/);
+  // Subjects alone never bring lengths of their own, so the stored ones stay.
+  const only = change('update_habit', h1, [['habit_pomodoro_subjects', '독서|clear, 영어']]).actions[0];
+  assert.equal(only.habitPomodoro, null);
+  assert.deepEqual(only.habitPomodoroSubjects, [{ name: '독서', minutes: 0 }, { name: '영어' }]);
 });
 
 test('commandUser renders rich habit metadata (app package, reminder, interleaved pomodoro), settings, rotations, and capped insights', () => {

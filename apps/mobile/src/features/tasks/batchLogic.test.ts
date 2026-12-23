@@ -5,8 +5,9 @@ import type { Task } from '../../lib/shared.ts';
 import {
   changesAny, deletePlan, isStartRelease, resolveSelected, snapshotFields, START_TAP_GUARD_MS, toggleSelectAll, toggleSelected,
 } from './batchUndo.ts';
+import { batchGroupTargets } from './batchGroup.ts';
 import { completedDeletePlan, completedDeleteMessage, completedEntryKey } from './completedEntries.ts';
-import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion.ts';
+import { openTree, promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion.ts';
 
 function makeTask(id: string, extra: Partial<Task> = {}): Task {
   return {
@@ -134,4 +135,29 @@ test('deleting completed entries hides one-off trees and dismisses repeat occurr
   assert.equal(completedEntryKey('repeat', '2026-11-30T01:00:00Z'), plan.dismissKeys[0]);
   assert.equal(completedDeleteMessage(1), '완료 기록을 삭제했습니다.');
   assert.equal(completedDeleteMessage(3), '완료 기록 3개를 삭제했습니다.');
+});
+
+test('an open subtask under a finished one is copied with its nearest open ancestor, not lost with the original', () => {
+  const top = makeTask('top'), sub = makeTask('sub', { parent_task_id: 'top' }), low = makeTask('low', { parent_task_id: 'done2' });
+  const lowest = makeTask('lowest', { parent_task_id: 'low' }), stray = makeTask('stray', { parent_task_id: 'closed' });
+  const done = [makeTask('done1', { parent_task_id: 'sub' }), makeTask('done2', { parent_task_id: 'done1' }), makeTask('closed')];
+  const open = [top, sub, low, lowest, stray];
+  const tree = openTree(open, done)!;
+  assert.deepEqual([...familyOf(tree)('sub')].sort(), ['low', 'lowest', 'sub']);
+  assert.equal(tree.find(task => task.id === 'low')!.parent_task_id, 'sub');
+  assert.equal(tree.find(task => task.id === 'stray')!.parent_task_id, 'closed');
+  assert.equal(low.parent_task_id, 'done2');
+  // Finished on another device: the open list is newer than the finished one.
+  assert.equal(openTree(open, done.slice(0, 1)), null);
+  // Not known yet whether the finished parent belongs to a copied task: nothing is copied or deleted.
+  assert.equal(openTree(open, undefined), null);
+  assert.deepEqual(openTree([top, sub], undefined), [top, sub]);
+  const loop = [makeTask('a', { parent_task_id: 'x' })];
+  assert.deepEqual(openTree(loop, [makeTask('x', { parent_task_id: 'y' }), makeTask('y', { parent_task_id: 'x' })]), loop);
+});
+
+test('a selected task below a finished one counts as part of the selected task above it', () => {
+  const sub = makeTask('sub', { parent_task_id: 'top' }), low = makeTask('low', { parent_task_id: 'done' });
+  const { roots, skippedSubtasks } = batchGroupTargets([sub, low], [makeTask('top'), sub, low], [makeTask('done', { parent_task_id: 'sub' })]);
+  assert.deepEqual([roots, skippedSubtasks], [[sub], [low]]);
 });

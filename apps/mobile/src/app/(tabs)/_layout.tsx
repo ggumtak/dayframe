@@ -9,12 +9,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { setTabBarHeight, TAB_BAR_HEIGHT } from '@/components/tabBarHeight';
 import { Icon, Row, Sheet, Txt } from '@/components/ui';
 import { usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
 import { useFocusStatus } from '@/features/focus/runtime';
-import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
 import { getPreference } from '@/features/settings/accountPreferences';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -196,7 +196,8 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const moreFocused = more.some(n => n === focusedName);
   return (
     <View>
-      <View style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
+      <View onLayout={({ nativeEvent }) => setTabBarHeight(Math.round(nativeEvent.layout.height - insets.bottom))}
+        style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
         {!online ? (
           <View style={styles.offline} accessibilityLiveRegion="polite">
             <Icon name="wifi-off" size={12} color={colors.textFaint} />

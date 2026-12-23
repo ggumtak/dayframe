@@ -2,7 +2,8 @@
 //   node scripts/preview/run.mjs --shots scripts/preview/toast-shots.mjs --out scripts/preview/out/toast/light [--dark]
 import assert from 'node:assert/strict';
 
-import { largeText } from './record-preview.mjs';
+import { USER_ID } from './fixtures.mjs';
+import { largeText, offline, releases, rpc } from './record-preview.mjs';
 
 const SMALL = { width: 360, height: 760 };
 const TASK = '우유랑 계란 사기';
@@ -35,16 +36,62 @@ const clear = (bars) => ({ measure: async (page) => {
 }, noSettle: true });
 const layout = clear(true);
 const shown = [{ wait: 350, noSettle: true }, layout];
-// At double text the tab bar grows past the fixed TAB_BAR_HEIGHT that app/_layout.tsx places the toast by.
-const shownLarge = [{ wait: 350, noSettle: true }, clear(false)];
+
+/** The bottom toast must say this and offer (or not offer) an undo. */
+const says = (message, undo = false) => ({ measure: async (page) => {
+  const toast = page.locator('[role="alert"]').filter({ hasText: message }).first();
+  await toast.waitFor({ timeout: 3000 });
+  assert.equal(await toast.locator('[aria-label="실행 취소"]').count(), undo ? 1 : 0, message);
+}, noSettle: true });
+/** The change shows by itself: no toast, and a screen reader is still told. */
+const onlySpoken = (message) => ({ measure: async (page) => {
+  await page.locator('[aria-live="polite"]').filter({ hasText: message }).first().waitFor({ state: 'attached', timeout: 3000 });
+  assert.equal(await page.locator('[role="alert"]').count(), 0, `a toast beside "${message}"`);
+}, noSettle: true });
+// The bar grows by the 오프라인 line; the toast must follow.
+const goOffline = { measure: async (page) => {
+  await page.context().setOffline(true);
+  await page.getByText('오프라인', { exact: false }).last().waitFor({ timeout: 3000 });
+} };
+const undo = { click: { label: '실행 취소' } };
+
+const seoulToday = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+const mine = { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID };
+const rotation = {
+  ...mine,
+  'dayframe-pomodoro-rotations-v1': JSON.stringify([{ id: 'r1', name: '두 과목', focus: 25, rest: 5, repeatMode: 'cycles', cycles: 3,
+    items: [{ name: '영어' }, { name: '수학' }] }]),
+  'dayframe-pomodoro-progress-v1': JSON.stringify({ date: seoulToday, habits: {},
+    groups: { r1: { completedSlots: 3, totalSlots: 6, completedByItem: {} } } }),
+};
+const resetSets = { click: { label: '두 과목 오늘 세트 초기화' }, noSettle: true };
+const resetCount = (count) => ({ measure: async (page) =>
+  assert.equal(await page.locator('[aria-label="두 과목 오늘 세트 초기화"]').filter({ visible: true }).count(), count) });
+const copies = { ...mine, 'dayframe-diary-section': 'thought', 'dayframe-diary-entries-v1': JSON.stringify({ [seoulToday]: { date: seoulToday, content: '예시 일기', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+  otherTexts: ['예시 첫째 글', '예시 둘째 글'] } }) };
+const openCopies = { click: { text: '이 날짜의 다른 기록 · 2개' } };
+const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fill: { label: '목록 이름', value: '여행' } }, { press: 'Enter', noSettle: true }, message];
 
 export default [
-  { name: 'toast-plain', path: '/', steps: [{ press: 'r', noSettle: true }, ...shown] },
+  { name: 'toast-plain', path: '/settings', steps: [{ press: 'r', noSettle: true }, says('새로고침 중입니다.')] },
+  { name: 'toast-none-refresh', path: '/', steps: [{ press: 'r', noSettle: true }, onlySpoken('새로고침 중입니다.')] },
+  { name: 'toast-none-list', path: '/inbox', steps: newList(onlySpoken('#여행 목록을 만들었습니다.')) },
+  { name: 'toast-list-offline', path: '/inbox', initScript: offline,
+    steps: [...newList(says('인터넷에 연결되면 #여행 목록이 표시됩니다.')), ...shown] },
+  { name: 'toast-reset', path: '/habits', storage: rotation, initScript: rpc + releases,
+    steps: [resetCount(1), resetSets, says('초기화했어요', true), resetCount(0), undo, resetCount(1), resetSets, { wait: 350, noSettle: true }] },
+  { name: 'toast-diary-copy', path: '/diary?section=thought', storage: copies, initScript: rpc + releases, steps: [openCopies, { click: { text: '모두 지우기' }, noSettle: true },
+    says('다른 기록을 모두 지웠습니다.', true), undo, { expectText: '이 날짜의 다른 기록 · 2개' }] },
   { name: 'toast-undo', path: '/', storage: spark, steps: [complete, ...shown] },
   { name: 'toast-undo-360', path: '/', viewport: SMALL, storage: spark, steps: [complete, ...shown] },
   { name: 'toast-undo-ailey', path: '/', steps: [complete, ...shown] },
-  { name: 'toast-undo-large', path: '/', viewport: SMALL, initScript: largeText, steps: [complete, ...shownLarge] },
+  { name: 'toast-undo-large', path: '/', viewport: SMALL, initScript: largeText, steps: [complete, ...shown] },
+  { name: 'toast-undo-large-offline', path: '/', viewport: { width: 320, height: 700 }, initScript: largeText, steps: [goOffline, complete, ...shown] },
   { name: 'toast-undo-list', path: '/inbox', storage: spark,
     steps: [{ click: { label: '휴대폰 사진 백업 완료' }, noSettle: true }, ...shown] },
   { name: 'toast-error', path: '/', steps: [failWrites, complete, { wait: 900, noSettle: true }, layout] },
+  { name: 'ai-key-320-large', path: '/ai-key', viewport: { width: 320, height: 700 }, initScript: largeText, steps: [{ measure: async (page) => {
+    const box = await page.locator('[aria-label="붙여넣기"]').first().boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 320 - 16, JSON.stringify(box));
+  } }] },
 ];

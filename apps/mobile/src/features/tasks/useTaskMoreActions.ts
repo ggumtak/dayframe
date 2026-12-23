@@ -5,6 +5,7 @@ import type { IconName } from '@/components/ui';
 import { useSubtaskProgress, useTagNames, useTaskIndex } from '@/data/tasks';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, dueBucket, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
@@ -66,7 +67,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
           const result = dailyFocus.toggleMit(task.id);
           if (result.full) {
             haptic.warning();
-            showToast('오늘의 핵심은 최대 3개까지 고정할 수 있습니다.');
+            showToast('오늘의 핵심은 최대 3개까지 고정할 수 있습니다.', { why: 'blocked' });
             return;
           }
           haptic.tap();
@@ -137,8 +138,8 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
         close();
         const payload = hasSubs ? toMarkdownChecklist(task, openSubs, doneSubs) : task.title;
         void Clipboard.setStringAsync(payload)
-          .then(() => showToast(hasSubs ? '체크리스트를 복사했습니다.' : '제목을 복사했습니다.'))
-          .catch(() => {});
+          .then(() => showCopied(hasSubs ? '체크리스트를 복사했습니다.' : '제목을 복사했습니다.'))
+          .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
       },
     });
     return list;

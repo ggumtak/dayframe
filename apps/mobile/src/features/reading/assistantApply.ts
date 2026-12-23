@@ -12,7 +12,7 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
   const edits = actions.flatMap(({ operation }) => operation && 'reading' in operation ? [operation] : []);
   if (!owner || claimedAccountId() !== owner) return false;
   if (!edits.length || edits.length !== actions.length) {
-    showToast(c.selectReadingOnly);
+    showToast(c.selectReadingOnly, { why: 'blocked' });
     return false;
   }
   let batch;
@@ -20,13 +20,13 @@ export async function applyReadingSelection(actions: CommandAction[], owner: str
     batch = readingBatch(owner, edits, newStamp(today), uuid, Date.now());
   } catch {
     showToast(edits[0].reading.view.day === today && edits[0].reading.owner === owner
-      ? c.selectReadingOnly : c.refreshReading);
+      ? c.selectReadingOnly : c.refreshReading, { why: 'blocked' });
     return false;
   }
   try {
     const celebrated = await persistReading(owner, today, batch.writes, batch.guard, batch.notes);
     if (claimedAccountId() !== owner) return false;
-    if (!celebrated) showToast(c.readingSaved);
+    if (!celebrated) showToast(c.readingSaved, { why: 'unseen' });
     return true;
   } catch {
     if (claimedAccountId() === owner) showToast(c.refreshReading, { tone: 'error' });

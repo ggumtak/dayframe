@@ -1,5 +1,7 @@
 import type { CommandHabitApp, CommandInstalledApp } from '@/features/ai/schemas';
 
+import type { PomodoroSubject } from '@/features/routineRun/durations';
+
 import { appLinkCopy } from './copy';
 import type { LinkedApp } from './model';
 import { setTaskApp, taskApps } from './taskApps';
@@ -9,6 +11,10 @@ type AppChange = CommandHabitApp | 'clear' | undefined;
 
 export const describeApp = (change: AppChange): string[] =>
   !change ? [] : [change === 'clear' ? appLinkCopy.aiClear : appLinkCopy.ai(change.appLabel)];
+
+/** The same for each 과목 of a 뽀모도로 whose app changes. */
+export const describeSubjectApps = (subjects: readonly PomodoroSubject[] | null | undefined): string[] => (subjects ?? []).flatMap(({ name, app, appLabel }) =>
+  describeApp(!app ? undefined : app === 'clear' ? app : { app, appLabel: appLabel ?? app }).map(text => name + ' ' + text));
 
 /** Applies it, and returns the undo steps. */
 export function applyTaskApp(taskId: string, change: AppChange): (() => void)[] {

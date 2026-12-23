@@ -1,8 +1,10 @@
+import { appName, readTaskApps } from "../../../packages/shared/appLinks.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import { cleanReminder, MAX_LEAD_MINUTES, type TaskReminder } from "../../../packages/shared/reminderPrefs.ts";
 import { canFollowTask, parseTaskLinks, repositionInTodayOrder, taskDescendantIds, type TaskLink } from "../../../packages/shared/taskLinks.ts";
 import { positionsFor } from "../../../packages/shared/taskOrdering.ts";
 import type { Habit, Section, Task } from "../../../packages/shared/types.ts";
+import { appProperty, chooseApp, linkedApps, requireApps, taskAppsKey } from "./appLinks.ts";
 import { asMap, editRecord, isObject, type Read } from "./records.ts";
 import type { Supabase } from "./http.ts";
 
@@ -10,6 +12,8 @@ import type { Supabase } from "./http.ts";
 // after. Section and place are columns. The reminder and the start condition are account records, as on the phone.
 type Args = Record<string, unknown>;
 export interface TaskAccess {
+  /** 개인 기록 is allowed on this connection. */
+  personal: boolean;
   all<T>(path: string, limit?: number): Promise<T[]>;
   call<T>(method: string, path: string, body?: Record<string, unknown>): Promise<T>;
   records<T>(run: (db: Supabase) => Promise<T>): Promise<T>;
@@ -28,6 +32,7 @@ export const detailProperties = {
   reminder: { type: ["integer", "string"], description: "Minutes before the due time (0–" + MAX_LEAD_MINUTES + "), off, or default for the app's setting. An all-day task rings only whole days early (1440 = the day before)" },
   start_after: { description: "The task waits until this open task or habit is done. none removes it",
     oneOf: [{ type: "string", enum: ["none"] }, refTo("task_id", "from list_tasks"), refTo("habit_id", "from list_habits")] },
+  app: { ...appProperty, description: appProperty.description + ". Opens when the owner starts the task's timer" },
 } as const;
 export const placeProperty = {
   description: "Place among the open tasks of the same list section, or among the subtasks of one parent. Shown where the owner sorts by hand",
@@ -155,6 +160,18 @@ export async function planDetails(api: TaskAccess, read: Read, place: Place, cur
     }) });
   }
 
+  if (args.app !== undefined) {
+    requireApps(api.personal);
+    const link = chooseApp(await api.records(db => linkedApps(db, read)), args.app);
+    later.push({ name: "the linked app", run: id => api.records(db => editRecord(db, read, taskAppsKey, payload => {
+      const all = asMap(payload);
+      if (!link && !(id in all)) return payload;
+      const { [id]: old, ...others } = all;
+      const { app: _app, appLabel: _label, ...kept } = asMap(isObject(old) ? old : null);
+      return link ? { ...others, [id]: { ...kept, ...link } } : others;
+    })) });
+  }
+
   return { patch, async finish(id) {
     const failed: string[] = [];
     for (const { name, run } of later) {
@@ -164,21 +181,23 @@ export async function planDetails(api: TaskAccess, read: Read, place: Place, cur
   } };
 }
 
-export type DetailReader = (task: Task) => { section?: string; reminder?: TaskReminder; start_after?: { task_id: string } | { habit_id: string } };
+export type DetailReader = (task: Task) => { section?: string; reminder?: TaskReminder; app?: string; start_after?: { task_id: string } | { habit_id: string } };
 
-/** Section, own reminder and start condition for a list of tasks. Tasks are still listed when these cannot be read. */
+/** Section, own reminder, start condition and, with 개인 기록, the linked app for a list of tasks. Tasks are still listed when these cannot be read. */
 export async function detailReader(api: TaskAccess, read: Read): Promise<DetailReader> {
   const [sections, records] = await Promise.all([
     api.all<Section>("sections").catch(() => []),
-    api.records(db => Promise.all([read(db, linksKey), read(db, remindersKey)])).catch(() => []),
+    api.records(db => Promise.all([read(db, linksKey), read(db, remindersKey), api.personal ? read(db, taskAppsKey) : undefined])).catch(() => []),
   ]);
   const names = new Map(sections.map(section => [section.id, section.name]));
   const links = parseTaskLinks(records[0]?.payload);
   const own = isObject(records[1]?.payload) && isObject(records[1].payload.tasks) ? records[1].payload.tasks : {};
+  const apps = readTaskApps(records[2]?.payload);
   return task => {
     const section = task.section_id && names.get(task.section_id), reminder = cleanReminder(own[task.id]), link = links[task.id];
     return {
       ...(section ? { section } : {}), ...(reminder === undefined ? {} : { reminder }),
+      ...(apps[task.id] ? { app: appName(apps[task.id]) } : {}),
       ...(link ? { start_after: link.kind === "task" ? { task_id: link.id } : { habit_id: link.id } } : {}),
     };
   };

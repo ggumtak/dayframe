@@ -252,7 +252,7 @@ export function CalendarPicker({ owner, item, close }: Props & { item: Commitmen
         flush: flushPersistedClient,
       });
       close();
-      showToast('일정을 추가했어요.');
+      showToast('일정을 추가했어요.', { why: 'unseen' });
     });
   }
   return (

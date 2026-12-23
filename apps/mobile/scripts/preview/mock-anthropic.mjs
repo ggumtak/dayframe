@@ -230,6 +230,23 @@ function command(user) {
       : [commandAction('log_practice', id, [['did', '두 번째 문단까지 말하기'], ['next', '세 번째 문단'], ['duration_minutes', '15'], ['measured', '95']]),
         commandAction('set_practice_pledge', id, [['pledge_text', '발표 첫 이 분을 원고 없이 녹음하기']]),
         commandAction('update_practice', id, [['goal', '영어로 십 분 발표하기'], ['target_date', '2099-05-01']])] };
+  if (requestText === '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘') {
+    const idea = JSON.parse(/"breakIdeas":(\[.*?\])/.exec(user)?.[1] ?? '[]')[0];
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('add_break_idea', '', [['title', '창밖 보기']]),
+      commandAction('delete_break_idea', idea?.id ?? ''),
+      commandAction('add_run_length', '', [['duration_minutes', '40']]),
+      commandAction('remove_run_length', '', [['duration_minutes', '90']]),
+      commandAction('add_rotation', '', [['rotation_name', '언어'], ['rotation_subjects', '단어 외우기|25|com.example.books, 듣기|15']]),
+    ] };
+  }
+
+  if (requestText === '교차 과목 앱 바꿔 줘') {
+    const habit = (name) => new RegExp('(?:^|\\| )id=([^| \\n]+)[^\\n]*' + name, 'm').exec(/<habits>\n([\s\S]*?)\n<\/habits>/.exec(user)?.[1] ?? '')?.[1] ?? '';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [
+      commandAction('update_habit', habit('독서 20분'), [['habit_pomodoro_subjects', '단어, 듣기||com.example.books']]),
+      commandAction('update_habit', habit('명상 10분'), [['priority', '1'], ['habit_pomodoro_subjects', '호흡|25|없는 앱, 걷기|25']]),
+    ] };
   }
 
   const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],

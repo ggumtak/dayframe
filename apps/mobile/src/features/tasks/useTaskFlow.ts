@@ -155,7 +155,7 @@ export function useTaskFlow() {
     const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour) : null;
     const message = !task.recurrence_rule
-      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : task.title + ' 완료')
+      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : task.title + ' · 완료')
       : completedChildren.length > 0
         ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 초기화` : `완료했습니다. 하위 작업 ${completedChildren.length}개를 초기화했습니다.`)
         : (when ? `다음 일정: ${when}` : '완료했습니다. 다음 일정으로 넘어갑니다.');
@@ -267,7 +267,7 @@ export function useTaskFlow() {
     let usedPreserve = false;
     const scope = date ? timeChangeScope(task, timeChanged, minutes, !!options?.occurrenceOnly) : 'series';
     if (scope === 'refuse') {
-      showToast('반복하는 종일 할 일은 이날만 시간을 정할 수 없어요.');
+      showToast('반복하는 종일 할 일은 이날만 시간을 정할 수 없어요.', { why: 'blocked' });
       return () => {};
     }
 

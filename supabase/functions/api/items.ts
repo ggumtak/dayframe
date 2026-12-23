@@ -1,3 +1,4 @@
+import { equalData } from "../../../packages/shared/dayChanges.ts";
 import { LIST_COLORS, LIST_ICONS, listColorEntry, type ListColorId } from "../../../packages/shared/listLook.ts";
 import { RecordError } from "../../../packages/shared/personalRecords.ts";
 import { addSavedFilter, DEFAULT_SAVED_FILTERS, isQuickFilterKey, parseSavedFilters, QUICK_FILTER_KEYS, type SavedFilter } from "../../../packages/shared/savedFilters.ts";
@@ -6,6 +7,7 @@ import { positionsFor } from "../../../packages/shared/taskOrdering.ts";
 import { type ChecklistTemplate, newTemplate, parseTemplates } from "../../../packages/shared/templates.ts";
 import type { Priority, Project, Section, Tag, Task, TaskTag } from "../../../packages/shared/types.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
+import { deletableRuns } from "./habitDetails.ts";
 import { asMap, editRecord, isObject, type Read } from "./records.ts";
 import { reference, type TaskAccess } from "./taskDetails.ts";
 
@@ -208,7 +210,7 @@ export async function addTemplate(api: TaskAccess, read: Read, args: Args) {
   return { added: showTemplate(created) };
 }
 
-export const deletableAreas = ["sections", "tags", "filters", "templates"] as const;
+export const deletableAreas = ["sections", "tags", "filters", "templates", "rotations", "break_ideas"] as const;
 
 /** Everything here is deleted for good, so each needs the preview's token and the exact name. */
 export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
@@ -217,10 +219,12 @@ export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
   if (!deletableAreas.some(name => name === area)) throw new ConfirmFailure("area must be one of " + deletableAreas.join(", ") + ".");
   if ("task_id" in args) throw new ConfirmFailure("Supply either task_id, or area with id.");
   const id = words(args.id, "id", 100), step = deleteStep(args);
-  const missing = () => new RecordError("Nothing with that ID. Read list_projects again.");
+  const runs = area === "rotations" || area === "break_ideas" ? deletableRuns[area] : undefined;
+  const missing = () => new RecordError("Nothing with that ID. Read " + (runs ? "list_habits view run_setup" : "list_projects") + " again.");
 
-  const settle = async (name: string, item: Args, warning: string, remove: () => Promise<unknown>) => {
-    const token = await confirmToken([area, id, item]);
+  /** `state`: everything the token vouches for, when that is more than may be shown. */
+  const settle = async (name: string, item: Args, warning: string, remove: () => Promise<unknown>, state: unknown = item) => {
+    const token = await confirmToken([area, id, state]);
     const preview = { preview: true, deleted: false, permanent: true, area, item, confirm_token: token, warning, hint: confirmHint };
     if (step === "preview") return preview;
     requireExpected(args, name);
@@ -260,20 +264,22 @@ export async function deleteItem(api: TaskAccess, read: Read, args: Args) {
     return settle(tag.name, { id, name: tag.name, tasks: links.filter(link => link.tag_id === id).length, filters_naming_it: naming },
       "The tag is erased and taken off every task, done ones too. The tasks stay. Filters that name it find nothing by it.", () => removeRow(tag.name));
   }
-  const [key, fallback] = area === "filters" ? [filtersKey, DEFAULT_SAVED_FILTERS] as const : [templatesKey, []] as const;
+  const [key, fallback] = runs ? [runs.key, []] as const : area === "filters" ? [filtersKey, DEFAULT_SAVED_FILTERS] as const : [templatesKey, []] as const;
   const find = (payload: unknown) => {
     const stored = rows(payload, fallback);
     single(stored, id);
-    const item = area === "filters" ? filtersOf(stored).map(showFilter).find(row => row.id === id)
+    const item: { id: string; name: string } | undefined = runs ? runs.list(stored, api.personal).find(row => row.id === id)
+      : area === "filters" ? filtersOf(stored).map(showFilter).find(row => row.id === id)
       : parseTemplates(stored).map(showTemplate).find(row => row.id === id);
-    return { stored, item };
+    // App links stay unnamed without 개인 기록, so the row itself is what must not change.
+    return { stored, item, state: runs ? stored.find(withId(id)) : item };
   };
-  const { item } = find((await api.records(db => read(db, key)))?.payload ?? null);
+  const { item, state } = find((await api.records(db => read(db, key)))?.payload ?? null);
   if (!item) throw missing();
-  return settle(item.name, item, area === "filters" ? "The filter is erased. The tasks it shows stay." : "The template is erased. Tasks made from it stay.",
+  return settle(item.name, item, runs?.warning ?? (area === "filters" ? "The filter is erased. The tasks it shows stay." : "The template is erased. Tasks made from it stay."),
     () => api.records(db => editRecord(db, read, key, payload => {
       const now = find(payload);
-      if (now.item && JSON.stringify(now.item) !== JSON.stringify(item)) throw new ConfirmFailure("It changed. Nothing was deleted. Preview again.");
+      if (now.item && !equalData(now.state, state)) throw new ConfirmFailure("It changed. Nothing was deleted. Preview again.");
       return now.item ? now.stored.filter(row => !withId(id)(row)) : payload;
-    })));
+    })), state);
 }

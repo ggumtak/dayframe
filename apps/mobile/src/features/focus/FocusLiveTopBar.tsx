@@ -397,7 +397,7 @@ function FocusLiveTopBarInner() {
       if (over && meta.sessionKey) {
         haptic.light();
         setDismissedPillKey(meta.sessionKey);
-        showToast('집중 미니 바를 숨겼습니다. 집중 탭에서 다시 볼 수 있어요.');
+        showToast('집중 미니 바를 숨겼습니다. 집중 탭에서 다시 볼 수 있어요.', { why: 'unseen' });
         return;
       }
       translateX.set(meta.reduced ? 0 : withSpring(0, SPRING_GENTLE));

@@ -48,8 +48,6 @@ const personal: Options = { personal: true };
 const INCLUDED = none('에일리 receives this with every request');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
-const routines = todo('batch 4a: habit fields, reminders, rotations, break ideas, run lengths');
-const links = todo('batch 4b: app links');
 const later = todo('batch 6: remaining records');
 const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
@@ -75,7 +73,7 @@ export const OPERATIONS: readonly Operation[] = [
   write('task.promote_subtask', ai('promote_subtask'), by('add_task', 'copy_of', 'top_level')),
   write('task.position', ai('reorder_tasks'), by('update_task', 'position')),
   write('task.duplicate', ai('duplicate_task'), by('add_task', 'copy_of')),
-  write('task.app', links, links),
+  write('task.app', ai('add_task', 'update_task'), by('update_task', 'app'), personal),
   remove('task.delete', ai('delete_task'), by('delete_task', 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
 
   // Lists, sections, tags, filters, templates
@@ -101,9 +99,11 @@ export const OPERATIONS: readonly Operation[] = [
   read('habit.list', INCLUDED, by('list_habits', 'date')),
   write('habit.add', ai('add_habit'), by('add_habit', 'name', 'cadence', 'target_count')),
   write('habit.rename', ai('update_habit'), at('edit_item', 'habits', undefined, 'name')),
-  write('habit.fields', ai('update_habit'), routines),
-  write('habit.app', ai('update_habit'), links),
-  write('habit.reminder', ai('set_habit_reminder'), routines),
+  write('habit.fields', ai('update_habit'), at('edit_item', 'habits', undefined, 'emoji', 'quote', 'priority', 'time_of_day', 'start_after', 'day_kinds', 'weekdays')),
+  write('habit.run_length', ai('update_habit'), at('edit_item', 'habits', undefined, 'run_minutes', 'focus_minutes', 'rest_minutes', 'rounds', 'subjects', 'remove_subjects')),
+  write('habit.goal', ai('update_habit'), todo('needs a server change: the app moves the logs to a new habit')),
+  write('habit.app', ai('update_habit'), at('edit_item', 'habits', undefined, 'app'), personal),
+  write('habit.reminder', ai('set_habit_reminder'), at('edit_item', 'habits', undefined, 'reminder')),
   write('habit.log', ai('log_habit'), by('log_habit', 'status', 'count', 'date')),
   write('habit.order', ai('reorder_habits'), at('edit_item', 'habits', undefined, 'position'), personal),
   write('habit.archive', ai('archive_habit'), at('remove_habit', undefined, 'archive')),
@@ -115,9 +115,10 @@ export const OPERATIONS: readonly Operation[] = [
   write('step.move', ai('move_habit_step'), at('edit_item', 'habit_steps', 'move')),
   write('step.check', ai('set_habit_step'), at('edit_item', 'habit_steps', 'set')),
   remove('step.delete', ai('delete_habit_step'), at('remove_habit', undefined, 'delete_step', 'expected', 'confirm_token')),
-  write('rotation.edit', ai('add_rotation', 'update_rotation'), routines),
-  remove('rotation.delete', ai('delete_rotation'), routines),
-  write('run.lengths', routines, routines),
+  read('run.read', INCLUDED, at('list_habits', undefined, 'run_setup')),
+  write('rotation.edit', ai('add_rotation', 'update_rotation'), at('edit_item', 'rotations', undefined, 'name', 'subjects', 'remove_subjects', 'focus_minutes', 'rest_minutes', 'rounds')),
+  remove('rotation.delete', ai('delete_rotation'), at('delete_task', 'rotations', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
+  write('run.lengths', ai('add_run_length', 'remove_run_length'), at('edit_item', 'run_lengths', undefined, 'add_minutes', 'remove_minutes')),
 
   // Day types
   read('day_type.read', INCLUDED, by('get_day_types')),
@@ -137,8 +138,8 @@ export const OPERATIONS: readonly Operation[] = [
   device('focus.timer', ai('start_focus', 'pause_focus', 'resume_focus', 'finish_focus'), PHONE),
   device('focus.task_run', ai('start_run_focus', 'advance_run_focus', 'stop_run_focus'), PHONE),
   device('focus.blocked_apps', none('phone-only: the list of installed apps stays on the device'), none('phone-only: an outside assistant must not weaken the guard')),
-  write('break_idea.edit', routines, routines),
-  remove('break_idea.delete', routines, routines),
+  write('break_idea.edit', ai('add_break_idea'), at('edit_item', 'break_ideas', undefined, 'ideas')),
+  remove('break_idea.delete', ai('delete_break_idea'), at('delete_task', 'break_ideas', undefined, 'preview_only', 'expected', 'confirm_token', 'confirm_delete')),
   remove('focus.delete_record', later, later),
 
   // Settings

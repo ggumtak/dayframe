@@ -144,8 +144,8 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
         }
       }
       if (Platform.OS !== 'web') void prepareAlerts().then(granted => {
-        if (!granted) showToast(copy.noAlert);
-      }).catch(() => showToast(copy.noAlert));
+        if (!granted) showToast(copy.noAlert, { why: 'blocked' });
+      }).catch(() => showToast(copy.noAlert, { why: 'blocked' }));
     });
   }
 

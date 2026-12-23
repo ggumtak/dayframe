@@ -73,9 +73,9 @@ export default function FocusBlock() {
             onPress={() => {
               try {
                 if (guard) guard.openSettings();
-                else showToast('Android 앱에서 사용할 수 있어요.');
+                else showToast('Android 앱에서 사용할 수 있어요.', { why: 'blocked' });
               } catch {
-                showToast('휴대폰 접근성 설정에서 Dayframe 집중 앱 차단을 선택해 주세요.');
+                showToast('휴대폰 접근성 설정에서 Dayframe 집중 앱 차단을 선택해 주세요.', { why: 'blocked' });
               }
             }} />
         </Card>

@@ -266,6 +266,7 @@ test('every workspace action produces an identified preview and none can auto-ap
   const bucket: Workspace = { ...mine, attachment: { area: '버킷리스트', date, record: wishes, writing: { wishes } } };
   const growth: Workspace = { ...mine, attachment: { area: '성장', date, record: { practices: [practice], day: [log], week: [pledge] },
     writing: { practices: [practice], sessions: [log], week: '2026-12-07', pledge } } };
+  const breaks = { ...workspace, breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],
     add_reading_book: ['reading-plan', { title: 'Paper Moon' }, reading],
@@ -304,6 +305,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     log_practice: ['p1', { did: '연주' }, growth], update_practice_log: ['e1', { next: '빠르게' }, growth], delete_practice_log: ['e1', {}, growth],
     set_practice_pledge: ['p1', { pledge_text: '이틀에 한 번' }, growth], delete_practice_pledge: ['k1', {}, growth],
     check_skin: ['step-m', { half: 'morning', checked: 'true' }, { ...mine, attachment: { area: '피부', date, record: { document: routine, checks }, writing: { skin: { document: routine, checks } } } }],
+    add_break_idea: ['', { title: '창밖 보기' }, breaks], delete_break_idea: ['water', {}, breaks],
+    add_run_length: ['', { duration_minutes: '90' }, breaks], remove_run_length: ['', { duration_minutes: '40' }, breaks],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],
     add_mistake: ['', { mistake_text: '중복 예약' }], update_mistake: ['m', { reviewed: 'true', fix_plan: '일정 확인' }], delete_mistake: ['m'],
   };
