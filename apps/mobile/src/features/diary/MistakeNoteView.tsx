@@ -500,6 +500,10 @@ export function MistakeNoteView({
     [isCurrentWeek, weekOptions, currentSaturday],
   );
 
+  // Written last Saturday for this week. Read here, changed on its own page.
+  const lastSaturdayIso = shiftReviewWeek(currentSaturday, -1).toString();
+  const promise = isCurrentWeek ? store.reviews[lastSaturdayIso]?.weeklyCommitment.trim() : '';
+
   const newRawText = useRef('');
   const composerInput = useRef<TextInputInstance>(null);
   const [canAdd, setCanAdd] = useState(false);
@@ -812,6 +816,25 @@ export function MistakeNoteView({
               onChangeWeekSaturday(unfinished.weekSaturday);
             }}
           />
+        ) : null}
+
+        {promise ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`이번 주 한 가지 다짐: ${promise}`}
+            onPress={() => {
+              finishMemoEditing();
+              haptic.tap();
+              onChangeWeekSaturday(lastSaturdayIso);
+            }}
+            style={({ pressed }) => [styles.promise, pressed && { opacity: 0.65 }]}>
+            <Icon name="compass" size={16} color={colors.textMuted} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Txt variant="caption" tone="muted">이번 주 한 가지 다짐</Txt>
+              <Txt variant="body" numberOfLines={3}>{promise}</Txt>
+            </View>
+            <Icon name="chevron-right" size={16} color={colors.textFaint} />
+          </Pressable>
         ) : null}
 
         {/* Saturday Review Progress Hairline (DESIGN.md rule 17: progress line alone, matching TodayHeader) */}
@@ -1404,6 +1427,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  promise: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: space.sm, marginBottom: space.sm },
   weekCenter: {
     flex: 1,
     alignItems: 'center',
