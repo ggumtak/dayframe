@@ -46,6 +46,8 @@ const remove = (id: string, aiSide: AiSide, mcpSide: McpSide, options: Options =
 
 const personal: Options = { personal: true };
 const INCLUDED = none('에일리 receives this with every request');
+const NOTE_WRITING = todo('에일리 reads the attached notes and cannot write in them yet');
+const NOTE_DELETE = none('deleting and restoring a note stay in the app, beside its trash');
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
 const items = todo('batch 3: lists, sections, tags, filters, templates, task fields');
@@ -205,6 +207,11 @@ export const OPERATIONS: readonly Operation[] = [
   write('practice.edit', writing, writing, personal),
   remove('practice.delete_session', writing, writing, personal),
 
+  read('notes.read', INCLUDED, at('get_personal_record', 'free_notes'), personal),
+  write('notes.add', NOTE_WRITING, at('edit_item', 'free_notes', 'add_note'), personal),
+  write('notes.edit', NOTE_WRITING, at('edit_item', 'free_notes', 'update_note'), personal),
+  write('notes.append', NOTE_WRITING, at('edit_item', 'free_notes', 'append_note'), personal),
+  remove('notes.delete', NOTE_WRITING, NOTE_DELETE, personal),
   // Skin, workout, reading
   read('skin.read', INCLUDED, by('get_skincare_routine')),
   write('skin.edit', later, by('set_skincare_routine', 'document', 'section')),

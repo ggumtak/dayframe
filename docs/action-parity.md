@@ -75,6 +75,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |W6 bucket list and practices|Growth|growth records|read via attachment|`get_personal_record` bucket, practices, practice_day, practice_week (read only)|personal|—|—|—|record sync|mcp.test|next|
 |W7 legacy memo copies|none (archive)|legacy record|none|none|—|—|—|—|record sync|—|excluded: read-only archive of an old format|
 |W8 AI review notes|Review screen|`dayframe-ai-review-v1`|none|none|—|—|—|—|record sync|—|excluded: produced by the in-app review itself|
+|W10 free notes (자유노트, 독후감)|Diary → 자유노트, Reading → a book|one record per note, `dayframe-note-v1-`|read via attachment|`get_personal_record` free_notes, `edit_item` free_notes (add, update, append; deleting and restoring stay in the app)|personal|yes|—|replaced text kept in the note|online only|mcp.test|next|
 |W9 에일리 chat|Ask screen|ask chat record|none|none|—|—|—|—|record sync|—|excluded: the assistant's own conversation|
 |R1 reading|Reading tab|reading book|`set_reading_goal`, `add_reading_book`, `log_reading`, `update_reading_book`|`get_personal_record` reading, `edit_item` reading, `list_history` reading|personal|yes|no|revision guard|online only|mcp.test, workspaceCommands.test|implemented|
 |K1 skincare routine and checks|Skin tab|skin records|read via attachment|`get_skincare_routine`, `set_skincare_routine`, `get_personal_record` skin_checks (read only)|personal for checks on other days; the routine none|yes|no|older text kept|record sync|mcp.test|next|
@@ -143,7 +144,7 @@ params or new `area` values.
 
 |Tool|Rows|
 |---|---|
-|`get_personal_record`|T9, T10, P1–P5, W1, W3, W4, W6, R1, K1, X2, X3|
+|`get_personal_record`|T9, T10, P1–P5, W1, W3, W4, W6, W10, R1, K1, X2, X3|
 |`set_weekly_memo`|W5|
 |`list_history`|F3, A5, R1|
 |`get_day_types`|D2, D3, H7|
@@ -160,11 +161,11 @@ params or new `area` values.
 |`list_habits`, `add_habit`|H1|
 |`log_habit`|H2|
 |`remove_habit`|H3, H4|
-|`edit_item`|L1–L3, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1|
+|`edit_item`|L1–L3, H1, H3, H6, D1, D4, P1–P5, T9, T10, R1, W10|
 
 Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, `practice_day`, `practice_week`,
 `skin_checks`, `workout_month`, `workout_memos`, `workout_tips`, `workout_program`, `workout_readiness`, `workout_1rm`,
-`workout_sets`, `reading`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
+`workout_sets`, `reading`, `free_notes`, `planning_settings`, `planning_day`, `planning_bindings` (E), `planning_draft` (E),
 `schedule_feedback`, `daily_focus` (E), `today_order` (E); history areas `focus`, `completions`, `completed`, `habit`; edit areas
 `projects`, `project_meta`, `sections`, `tags`, `habits`, `day_types`.
 
@@ -232,5 +233,5 @@ The same gaps, one line each, are the `todo` entries of `packages/shared/operati
 2. Lists, sections, tags, filters, templates and the remaining task fields (L1, L2, L3, T5, T6, T11, T12, T13, T14).
    Deleting a whole list through MCP waits for the owner's answer: it removes every task in it for good.
 3. Habit fields, reminders, rotations and break ideas (H1, H5, H7, F4, F5), then app links for habits, subjects and tasks (T19).
-4. Writing, growth and skin checks (W1, W3, W4, W6). Rewrite diary stays excluded (W2).
+4. Writing, growth and skin checks (W1, W3, W4, W6, W10). Rewrite diary stays excluded (W2).
 5. Workout routines and the skincare document in 에일리 (X1, K1).
