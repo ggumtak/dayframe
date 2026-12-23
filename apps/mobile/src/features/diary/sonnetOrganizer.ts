@@ -7,12 +7,14 @@ import { AiError, type AiErrorKind } from '@/features/ai/errors';
 import { readKey } from '@/features/ai/keyStore';
 import type { AiModelId } from '@/features/ai/models';
 import {
+  MEMO_SEND_LIMIT,
   MISTAKE_MEMO_ORGANIZE_SYSTEM,
   MISTAKE_ORGANIZE_SYSTEM,
   mistakeMemoOrganizeUser,
   mistakeOrganizeUser,
 } from '@/features/ai/prompts';
 import {
+  MAX_ORGANIZED_MEMO_CHARS,
   mistakeMemoOrganizeSchema,
   mistakeOrganizeSchema,
   type OrganizedMistakeMemo,
@@ -356,7 +358,7 @@ export function cancelMemoOrganization(week: string): void {
 
 export type OrganizeMemoResult =
   | { ok: true; previousMemo: string; organizedMemo: string }
-  | { ok: false; reason: 'empty' | 'cancelled' | 'error' };
+  | { ok: false; reason: 'empty' | 'tooLong' | 'cancelled' | 'error' };
 
 /** Each request, its status and its undo belong to the Saturday the owner opened. */
 export async function organizeMistakeMemoWithSonnet(weekSaturday: string): Promise<OrganizeMemoResult> {
@@ -375,6 +377,10 @@ export async function organizeMistakeMemoWithSonnet(weekSaturday: string): Promi
     if (writtenPlans.length === 0 && !existingMemo.trim()) {
       setMemoStatus(weekSaturday, idle);
       return { ok: false, reason: 'empty' };
+    }
+    if (existingMemo.trim().length > MEMO_SEND_LIMIT) {
+      setMemoStatus(weekSaturday, idle);
+      return { ok: false, reason: 'tooLong' };
     }
     if (!key) {
       setMemoStatus(weekSaturday, { ...idle, errorKind: 'no_key' });
@@ -397,6 +403,10 @@ export async function organizeMistakeMemoWithSonnet(weekSaturday: string): Promi
     if (getWeeklyMemo(weekSaturday) !== existingMemo) {
       setMemoStatus(weekSaturday, idle);
       return { ok: false, reason: 'cancelled' };
+    }
+    if (result.data.memo.length > MAX_ORGANIZED_MEMO_CHARS) {
+      setMemoStatus(weekSaturday, { ...idle, lastResult: { model: result.model, usage: result.usage } });
+      return { ok: false, reason: 'tooLong' };
     }
     saveWeeklyMemo(weekSaturday, result.data.memo, existingMemo);
     setMemoStatus(weekSaturday, { ...idle, lastResult: { model: result.model, usage: result.usage } });

@@ -858,13 +858,16 @@ export function mistakeOrganizeUser(
   ].join('\n');
 }
 
+/** 메모 AI 정리 replaces the whole memo, so a longer one is refused instead of being sent in part. */
+export const MEMO_SEND_LIMIT = 16_000;
+
 export function mistakeMemoOrganizeUser(
   now: NowContext,
   weekSaturday: string,
   existingMemo: string,
   writtenPlans: { number: number; fixPlan: string; mistakeContext: string }[],
 ): string {
-  const cleanMemo = existingMemo.trim().slice(0, 16_000).replace(/<\/existing_memo>/gi, '');
+  const cleanMemo = existingMemo.trim().slice(0, MEMO_SEND_LIMIT).replace(/<\/existing_memo>/gi, '');
   const planRows = writtenPlans.map((item) =>
     `${item.number}번 | plan=${line(item.fixPlan).slice(0, 2000)} | context=${line(item.mistakeContext).slice(0, 160)}`);
   return [

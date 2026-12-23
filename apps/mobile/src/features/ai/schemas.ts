@@ -2472,5 +2472,6 @@ export function parseOrganizedMistakeMemo(raw: unknown): OrganizedMistakeMemo | 
     .filter(Boolean);
   const memo = [...new Set(lines)].map(line => '• ' + line).join('\n');
   if (!memo) return null;
-  return { memo: memo.slice(0, MAX_ORGANIZED_MEMO_CHARS) };
+  // Never cut: this replaces what the owner wrote. The organizer refuses a longer answer.
+  return { memo };
 }
