@@ -96,15 +96,22 @@ export function purgeExpired(book: NoteBook, uuid: () => string, now: number): N
   return result ?? book;
 }
 
-/** What a backup file holds. The empty mark of a note removed for good has nothing to bring back. */
-export function exportNotes(book: NoteBook): Record<string, string> {
-  return Object.fromEntries(noteValues(book).filter(page => !page.purged).map(page => [noteKey(page.id), JSON.stringify(page)]));
-}
+/** Every note as it is now, with the marks of those removed for good. `sanitizeDevice` leaves the marks out of a file. */
+export const exportNotes = (book: NoteBook): Record<string, string> =>
+  Object.fromEntries(noteValues(book).map(page => [noteKey(page.id), JSON.stringify(page)]));
 
 /** A missing note comes back whole; one that is here keeps its text and gets the file's as a copy. */
-export function importNote(book: NoteBook, key: string, raw: string): NoteBook {
-  const file = readNote(key, JSON.parse(raw)), prior = book.get(key), here = current(prior);
-  if (!here) return file.purged ? book : new Map(book).set(key, { revision: 0, pending: file, imported: [key] });
-  const { page } = addFileNote(here, file);
-  return page === here ? book : new Map(book).set(key, { ...prior!, pending: page });
+export function importNotes(book: NoteBook, rows: readonly (readonly [string, string])[]): { book: NoteBook; left: number } {
+  const next = new Map(book);
+  let left = 0;
+  for (const [key, raw] of rows) {
+    const file = readNote(key, JSON.parse(raw)), prior = next.get(key), here = current(prior);
+    if (!here) next.set(key, { revision: 0, pending: file, imported: [key] });
+    else {
+      const added = addFileNote(here, file);
+      left += added.left;
+      if (added.page !== here) next.set(key, { ...prior!, pending: added.page });
+    }
+  }
+  return { book: rows.some(([key]) => next.get(key) !== book.get(key)) ? next : book, left };
 }
