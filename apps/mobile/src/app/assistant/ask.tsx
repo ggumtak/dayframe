@@ -176,6 +176,7 @@ import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands
 import { undoFailed } from '@/features/ai/writingCopy';
 import { AppliedRow } from '@/features/ai/AppliedRow';
 import type { AppliedItem } from '@/features/ai/laterUndo';
+import { takeBackIn, takeBackOrder, takeBackWeek } from '@/features/ai/takeBack';
 import { useLaterUndo } from '@/features/ai/useLaterUndo';
 import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
@@ -273,6 +274,8 @@ import {
   PROJECT_COLORS,
   type ProjectMeta,
   setProjectMeta,
+  getProjectMeta,
+  undoProjectMeta,
   useProjectMetaMap,
 } from '@/features/tasks/projectMeta';
 import { promotedSubtaskInput, rootSiblingsIn } from '@/features/tasks/subtaskPromotion';
@@ -2448,7 +2451,7 @@ export default function AskAssistant() {
           const hasMeta = action.listColor !== null || action.listIcon !== null || action.listChecklistMode !== null
             || action.listPinned !== null || action.listShowProgress !== null || action.listCheckOnlyDefault !== undefined;
           if (hasMeta && targetProjectId) {
-            const prevMeta = projectMetaRef.current[targetProjectId];
+            const prevMeta = getProjectMeta(targetProjectId);
             const nextMeta: ProjectMeta = {
               ...prevMeta,
               ...(action.listCheckOnlyDefault !== undefined ? { checkOnlyDefault: action.listCheckOnlyDefault } : {}),
@@ -2461,10 +2464,7 @@ export default function AskAssistant() {
             setProjectMeta(targetProjectId, nextMeta);
             if (!newlyCreated) {
               const id = targetProjectId;
-              undoSteps.push(() => {
-                if (prevMeta) setProjectMeta(id, prevMeta);
-                else deleteProjectMeta(id);
-              });
+              undoSteps.push(() => undoProjectMeta(id, prevMeta, nextMeta));
             }
           }
           if (newlyCreated && targetProjectId) {
@@ -2478,11 +2478,14 @@ export default function AskAssistant() {
         } else if (action.kind === 'update_list' && action.projectId) {
           const existing = liveProjectById.get(action.projectId);
           if (!existing) continue;
-          const localUndo: (() => void)[] = [];
+          const localUndo: (() => unknown)[] = [];
           if (action.title && action.title !== existing.name) {
-            const prevName = existing.name;
-            projectActions.rename(existing.id, action.title);
-            localUndo.push(() => projectActions.rename(existing.id, prevName));
+            const prevName = existing.name, nextName = action.title;
+            projectActions.rename(existing.id, nextName);
+            localUndo.push(() => {
+              if (queryClient.getQueryData<Project[]>(keys.projects)?.find((list) => list.id === existing.id)?.name.trim() !== nextName.trim()) return false;
+              return projectActions.rename(existing.id, prevName);
+            });
           }
           const metaPatch: Partial<ProjectMeta> = {};
           if (action.listColor !== null) {
@@ -2495,15 +2498,13 @@ export default function AskAssistant() {
           if (action.listCheckOnlyDefault !== undefined) metaPatch.checkOnlyDefault = action.listCheckOnlyDefault;
           if (action.listShowProgress !== null) metaPatch.showProgress = action.listShowProgress;
           if (Object.keys(metaPatch).length > 0) {
-            const prevMeta = projectMetaRef.current[existing.id];
+            const prevMeta = getProjectMeta(existing.id);
+            const nextMeta: ProjectMeta = { ...(prevMeta ?? { color: PROJECT_COLORS[0], icon: 'hash' }), ...metaPatch };
             patchProjectMeta(existing.id, metaPatch);
-            localUndo.push(() => {
-              if (prevMeta) setProjectMeta(existing.id, prevMeta);
-              else deleteProjectMeta(existing.id);
-            });
+            localUndo.push(() => undoProjectMeta(existing.id, prevMeta, nextMeta));
           }
           if (localUndo.length > 0) {
-            undoSteps.push(() => localUndo.forEach((step) => step()));
+            undoSteps.push(() => undoBatch(localUndo));
             appliedCount += 1;
           }
         } else if (action.kind === 'delete_list' && action.projectId) {
@@ -3445,12 +3446,12 @@ export default function AskAssistant() {
         } else if (action.kind === 'archive_habit' && action.habitId) {
           const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
           if (!existing || existing.archived_at) continue;
-          habitActions.archive(existing.id);
+          const unarchive = habitActions.archive(existing.id);
           undoSteps.push(() => {
             const currentHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? liveHabits;
             const liveIds = new Set(currentHabits.filter((h) => !h.archived_at).map((h) => h.id));
             relinkUnarchivedHabit(existing.id, liveIds);
-            habitActions.unarchive(existing.id);
+            unarchive();
           });
           appliedCount += 1;
         } else if (action.kind === 'unarchive_habit' && action.habitId) {
@@ -3491,12 +3492,9 @@ export default function AskAssistant() {
           && action.dayWeekdays?.length
         ) {
           const prevState = dayTypes.get();
-          const prevWeek = { ...prevState.week };
-          const prevKinds = { ...prevState.kinds };
           for (const wd of action.dayWeekdays) setWeekdayKind(wd, action.dayKind);
-          undoSteps.push(() => {
-            dayTypes.set((current) => ({ ...current, week: prevWeek, kinds: prevKinds }));
-          });
+          const nextState = dayTypes.get();
+          undoSteps.push(() => takeBackIn(dayTypes, (now) => takeBackWeek(now, prevState, nextState)));
           appliedCount += 1;
         } else if (action.kind === 'update_setting' && action.settingKey && action.settingValue !== null) {
           const key = action.settingKey;
@@ -3832,9 +3830,10 @@ export default function AskAssistant() {
           const fullHabitOrder = [...nextHead, ...trailing];
           habitOrder.set(fullHabitOrder);
           todayOrder.set((order) => syncHabitsInTodayOrder(order, fullHabitOrder));
+          const nextTodayOrder = [...todayOrder.get()];
           undoSteps.push(() => {
-            habitOrder.set(prevHabitOrder);
-            todayOrder.set(prevTodayOrder);
+            const habitsBack = takeBackIn(habitOrder, (now) => takeBackOrder(now, prevHabitOrder, fullHabitOrder));
+            return takeBackIn(todayOrder, (now) => takeBackOrder(now, prevTodayOrder, nextTodayOrder)) && habitsBack;
           });
           appliedCount += 1;
         } else if (action.kind === 'reorder_today' && action.orderedIds.length >= 2) {
@@ -3857,7 +3856,7 @@ export default function AskAssistant() {
           const prevTodayOrder = [...todayOrder.get()];
           const nextOrder = [...resolvedKeys, ...prevTodayOrder.filter((key) => !seen.has(key))];
           todayOrder.set(nextOrder);
-          undoSteps.push(() => todayOrder.set(prevTodayOrder));
+          undoSteps.push(() => takeBackIn(todayOrder, (now) => takeBackOrder(now, prevTodayOrder, nextOrder)));
           appliedCount += 1;
         } else if (action.kind === 'add_diary' && action.diaryContent) {
           const targetDate = action.diaryDate ?? liveTodayIso;
