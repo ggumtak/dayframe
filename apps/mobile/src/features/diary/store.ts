@@ -31,7 +31,6 @@ import {
   updateMistakeRawText,
   upsertDiaryEntry,
 } from './model';
-import { rewrites } from './rewriteStore';
 import { hydrateWeeklyMemos, memoCopies, parseWeeklyMemos, type WeeklyMemos, writeWeeklyMemo } from './weeklyMemo';
 
 export const DIARY_STORAGE_KEY = diaryKey;

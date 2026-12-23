@@ -25,7 +25,7 @@ const pledged = { ...storage,
 const saturday = today0.add({ days: (6 - today0.dayOfWeek + 7) % 7 }).toString();
 const committed = { 'account-sync/mirror-owner': USER_ID, 'dayframe-mistake-notes-v1': JSON.stringify({ entries: [], reviews: { [saturday]: { weekSaturday: saturday, weeklyInsight: null, weeklyCommitment: '나가기 전에 한 번 더 보기', organizedAt: null, updatedAt: today + 'T00:00:00.000Z' } } }) };
 const read = (page, key) => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
-const says = text => ({ measure: page => page.getByText(text).first().waitFor({ timeout: 5000 }) });
+const says = text => ({ measure: page => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 5000 }) });
 const ask = (area, text) => [...saveKey(), { click: { label: '자유 부탁' } }, { click: { label: '자료' } }, { click: { label: area } }, { wait: 600 },
   { fill: { label: '자유 부탁 메시지', value: text } }, { click: { label: '보내기' } }, { wait: 1000 }, { snap: 'preview' }];
 const shot = (name, width, steps, store = storage) => ({ name: name + '-' + width, path: '/assistant', viewport: { width, height: 780 }, storage: store, initScript: rpc + '\n' + releases, steps });
@@ -51,5 +51,5 @@ export default [360, 320].flatMap(width => [
   shot('ai-pledge-moved', width, [...ask('성장', '이번 주 다짐은 그림으로 바꿔 줘'), says(/연습에서 이번 주 다짐을 옮겨요.*연결 비움/)], pledged),
   // 일기·피드백 is off, so the present 다짐 was not in the request.
   shot('ai-unseen', width, [...saveKey(), { click: { label: '자유 부탁' } }, { fill: { label: '자유 부탁 메시지', value: '다음 주 한 가지 다짐 바꿔 줘' } },
-    { click: { label: '보내기' } }, { wait: 1000 }, { snap: 'reply' }, says(/제안은 뺐어요/), { wait: 400 }], committed),
+    { click: { label: '보내기' } }, says(/제안은 뺐어요/), { wait: 400 }], committed),
 ]);
