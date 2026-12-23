@@ -15,6 +15,7 @@ import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
 import { planningKeys, validCutoff } from '../planning/assistant.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
+import { isViewSetting, parsePresets, parseViewSetting, VIEW_SETTING_KEYS, windowOf, windowText } from './moreSettings.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
 import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
 import { programParams } from './programWriting.ts';
@@ -307,6 +308,13 @@ export const AI_SETTING_KEYS = [
   'swipe_right_primary',
   'swipe_right_secondary',
   'ai_auto_reset_days',
+  // Views, quick add and the rest
+  ...VIEW_SETTING_KEYS,
+  'new_task_date',
+  'quick_add_presets',
+  'single_key_shortcuts',
+  'focus_mode',
+  'plan_day_window',
 ] as const;
 
 export type AiSettingKey = typeof AI_SETTING_KEYS[number];
@@ -1168,6 +1176,8 @@ const SETTING_TIME_FORMATS = new Set(['12h', '24h']);
 const SETTING_TODAY_HABITS_POSITIONS = new Set(['top', 'bottom', 'list', 'hidden']);
 const SETTING_TODAY_BADGE_MODES = new Set(['overdue', 'off']);
 const SETTING_STARTUP_TABS = new Set(['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'workout', 'diary', 'last']);
+const SETTING_NEW_TASK_DATES = new Set(['today', 'none']);
+const SETTING_FOCUS_MODES = new Set(['pomodoro', 'timer', 'stopwatch']);
 const SETTING_FOCUS_QUIET = new Set(['hide', 'dnd', 'off']);
 const SETTING_FOCUS_SOUND = new Set(['earphones', 'alert', 'off']);
 const SETTING_REMINDER_LEADS = new Set([0, 5, 10, 15, 30, 60]);
@@ -1203,6 +1213,7 @@ function parseSettingIntSet(value: unknown, allowed: ReadonlySet<number>): strin
 }
 
 function parseSettingValue(key: AiSettingKey, value: unknown, allowedListNames: readonly string[]): string | null {
+  if (isViewSetting(key)) return parseViewSetting(key, value);
   switch (key) {
     case 'theme_mode':
       return parseSettingEnum(value, SETTING_THEME_MODES);
@@ -1286,6 +1297,18 @@ function parseSettingValue(key: AiSettingKey, value: unknown, allowedListNames: 
       return parseSettingEnum(value, SETTING_SWIPE_RIGHT_SECONDARIES);
     case 'ai_auto_reset_days':
       return parseSettingIntSet(value, SETTING_AI_AUTO_RESET_DAYS);
+    case 'new_task_date':
+      return parseSettingEnum(value, SETTING_NEW_TASK_DATES);
+    case 'quick_add_presets':
+      return parsePresets(value);
+    case 'single_key_shortcuts':
+      return parseSettingBoolString(value);
+    case 'focus_mode':
+      return parseSettingEnum(value, SETTING_FOCUS_MODES);
+    case 'plan_day_window': {
+      const window = windowOf(value);
+      return window && windowText(window);
+    }
     default: {
       const exhaustive: never = key;
       return exhaustive;

@@ -225,7 +225,7 @@ test("connector cache contract: tools/list has exactly the shipped names, in ord
   for (const tool of [listed[0], listed[22]]) {
     assert.ok(tool.inputSchema.properties.area.enum.includes("schedule_feedback"));
     assert.deepEqual(tool.inputSchema.properties.area.enum.slice(-6),
-      ["planning_settings", "planning_day", "planning_bindings", "planning_draft", "daily_focus", "today_order"]);
+      ["planning_settings", "planning_day", "planning_bindings", "planning_draft", "daily_focus", "today_order", "settings"]);
   }
   // Confirmation and dry runs are optional additions to the shipped schemas, never new required fields.
   for (const index of [4, 5, 15, 21]) {

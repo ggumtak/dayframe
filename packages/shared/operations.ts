@@ -53,7 +53,7 @@ const routines = todo('batch 4a: habit fields, reminders, rotations, break ideas
 const links = todo('batch 4b: app links');
 const writing = todo('batch 5: writing, growth and skin checks');
 const later = todo('batch 6: remaining records');
-const settings = todo('batch 2: tabs, order, sort and views');
+const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
 export const OPERATIONS: readonly Operation[] = [
   // Tasks
@@ -142,25 +142,24 @@ export const OPERATIONS: readonly Operation[] = [
   remove('focus.delete_record', later, later),
 
   // Settings
+  read('settings.read', INCLUDED, at('get_personal_record', 'settings'), personal),
   write('settings.tabs_shown', ai('hide_tab', 'show_tab'), settings, personal),
   write('settings.tabs_order', ai('reorder_tabs'), settings, personal),
   write('settings.start_screen', setting('startup_tab'), settings, personal),
-  write('settings.today_view', settings, settings, personal),
-  write('settings.list_view', settings, settings, personal),
-  write('settings.plan_views', settings, settings, personal),
+  write('settings.today_view', setting('today_view', 'today_sort', 'today_group', 'today_done'), settings, personal),
+  write('settings.list_view', setting('list_sort', 'list_done_window'), settings, personal),
+  write('settings.plan_views', setting('upcoming_view', 'matrix_scope'), settings, personal),
   write('settings.look', setting('theme_mode', 'accent', 'density', 'completion_effect'), settings, personal),
   write('settings.today', setting('start_of_week', 'time_format', 'today_habits_position', 'today_badge_mode'), settings, personal),
-  write('settings.quick_add', setting('quick_add_keep_open', 'quick_add_default_project'), settings, personal),
-  write('settings.quick_add_more', settings, settings, personal),
+  write('settings.quick_add', setting('new_task_date', 'quick_add_keep_open', 'quick_add_default_project', 'quick_add_presets'), settings, personal),
   write('settings.gestures', setting('swipe_left', 'swipe_right_primary', 'swipe_right_secondary', 'haptics_enabled'), settings, personal),
-  write('settings.keyboard', settings, settings, personal),
-  write('settings.focus', setting('focus_minutes', 'short_break_minutes', 'long_break_minutes', 'rounds_before_long_break', 'timer_minutes',
+  write('settings.keyboard', setting('single_key_shortcuts'), settings, personal),
+  write('settings.focus', setting('focus_mode', 'focus_minutes', 'short_break_minutes', 'long_break_minutes', 'rounds_before_long_break', 'timer_minutes',
     'auto_next_focus', 'focus_daily_goal_minutes', 'focus_keep_awake', 'focus_sound', 'focus_overlay'), settings, personal),
-  write('settings.focus_mode', settings, settings, personal),
   write('settings.focus_guard', setting('focus_quiet', 'focus_quiet_breaks', 'focus_quiet_until_routines_done', 'focus_block_until_routines_done'),
-    settings, personal),
+    none('phone-only: an outside assistant must not weaken the guard')),
   write('settings.reminders', setting('reminders_enabled', 'reminders_lead_minutes', 'reminders_all_day_hour', 'reminders_briefing_hour'), settings, personal),
-  write('settings.ai_window', settings, settings, personal),
+  write('settings.ai_window', setting('plan_day_window'), settings, personal),
   write('settings.chat_reset', setting('ai_auto_reset_days'), none('only about the conversation inside the app')),
   write('settings.day_start', setting('day_start_hour'), none('phone-only: moves what today means and can shift logs')),
   device('settings.ai_model', none('phone-only: the owner decides what a request costs'), none('phone-only: the owner decides what a request costs')),
