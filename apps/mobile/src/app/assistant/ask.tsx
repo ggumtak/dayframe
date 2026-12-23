@@ -1,5 +1,6 @@
-import { applyTaskApp, describeApp, linkedTaskApps } from '@/features/appLink/assistant';
+import { applyTaskApp, describeApp, describeSubjectApps, linkedTaskApps } from '@/features/appLink/assistant';
 import { copyTaskApps, taskApps } from '@/features/appLink/taskApps';
+import { breakIdeas } from '@/features/breakIdeas/store';
 import { inferTaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { copySources, kindReader, liveKinds } from '@/features/tasks/useTaskKinds';
@@ -161,12 +162,15 @@ import { accessPlanning, accessWorkoutPair, accessWorkouts, accessSteps, program
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
+import { isWritingKind, isWritingOperation } from '@/features/ai/writingCommands';
+import { undoFailed } from '@/features/ai/writingCopy';
+import { applyWriting } from '@/features/ai/writingRuntime';
 import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
 import { diaryWritesFit } from '@/features/diary/model';
-import { getDiaryMap, getMistakeStore, weeklyMemos, writeDiary } from '@/features/diary/store';
+import { getDiaryMap, getMistakeStore, loadDiaryStores, weeklyMemos, writeDiary } from '@/features/diary/store';
 import type { FocusMode } from '@/features/focus/model';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
@@ -204,7 +208,8 @@ import {
   rotationSummaryLabel,
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
-import { keepSubjectLinks } from '@/features/routineRun/subjectApps';
+import { routineDurations } from '@/features/routineRun/store';
+import { keepSubjectLinks, nextPomodoro, withAskedApp } from '@/features/routineRun/subjectApps';
 import { getPreference, writePreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
@@ -595,7 +600,7 @@ function enrichPomodoroSubjects(
       ...(meta?.app ? { app: meta.app } : {}),
       ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
     };
-  }), previous, (id) => active.has(id));
+  }), previous, (id) => active.has(id)).map((subject, index) => withAskedApp(subject, subjects[index]));
 }
 
 function formatOrderedPreview(names: readonly string[]): string {
@@ -710,6 +715,7 @@ function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
   if (action.kind === 'set_schedule_feedback') return COMMAND_KIND_LABEL[action.kind] + ' · ' + summary.title;
   if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
+  if (isWritingKind(action.kind)) return COMMAND_KIND_LABEL[action.kind];
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
   }
@@ -1005,7 +1011,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     return {
       title: displayTitle,
       detail: [
-        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText, minutesText, appText, quoteText, reminder,
+        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText,
+        ...describeSubjectApps(action.habitPomodoroSubjects === 'clear' ? null : action.habitPomodoroSubjects), minutesText, appText, quoteText, reminder,
         taken ? '같은 이름의 습관 있음' : null,
       ].filter(Boolean).join(' · '),
       priority: action.priority,
@@ -1041,10 +1048,16 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       if (label) parts.push(label);
     }
     if (action.habitPomodoro === 'clear') parts.push('뽀모도로 해제');
-    else if (action.habitPomodoro) parts.push(formatPomodoroDisplay(action.habitPomodoro));
-    else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
+    else {
+      const stored = existing ? habitMeta[existing.id]?.pomodoro : undefined;
+      if (action.habitPomodoro || Array.isArray(action.habitPomodoroSubjects)) {
+        parts.push(formatPomodoroDisplay(nextPomodoro(stored, action.habitPomodoro, action.habitPomodoroSubjects)));
+      }
+      if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
+    }
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
+    if (action.habitPomodoroSubjects !== 'clear') parts.push(...describeSubjectApps(action.habitPomodoroSubjects));
     parts.push(...describeApp(action.habitApp ?? undefined));
     if (action.habitEmoji === 'clear') parts.push('아이콘 삭제');
     else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
@@ -1180,7 +1193,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       : null;
     return {
       title: action.rotationName ?? '새 교차 뽀모도로',
-      detail: summary,
+      detail: [summary, ...describeSubjectApps(action.rotationSubjects)].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,
@@ -1194,7 +1207,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       parts.push(`이름 → ${action.rotationName}`);
     }
     if (action.rotationSubjects?.length) {
-      parts.push(action.rotationSubjects.map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '));
+      parts.push(keepSubjectLinks(action.rotationSubjects, existing?.items).map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '), ...describeSubjectApps(action.rotationSubjects));
     }
     if (action.rotationFocus !== null) parts.push(`집중 ${formatDurationMinutes(action.rotationFocus)}`);
     if (action.rotationRest !== null) parts.push(`휴식 ${formatDurationMinutes(action.rotationRest)}`);
@@ -2286,6 +2299,18 @@ export default function AskAssistant() {
             staleCount += 1;
             continue;
           }
+        } else if (action.operation && isWritingOperation(action.operation)) {
+          const undo = account && !autoChat
+            ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
+          if (!undo) {
+            staleCount += 1;
+            continue;
+          }
+          if (undo === 'permanent') {
+            allUndoable = false;
+            hadPermanentDelete = true;
+          } else undoSteps.push(undo);
+          appliedCount += 1;
         } else if (action.operation) {
           const outcome = await applyWorkspaceOperation(action.operation, focusRef.current, {
             run: runRef.current, tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
@@ -3221,18 +3246,12 @@ export default function AskAssistant() {
           if (action.habitPomodoro === 'clear') {
             metaPatch.pomodoro = undefined;
             hasMetaChange = true;
-          } else if (action.habitPomodoro !== null) {
-            metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
-              ? {
-                ...action.habitPomodoro,
-                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects),
-              }
-              : action.habitPomodoro;
+          } else if (action.habitPomodoro || Array.isArray(action.habitPomodoroSubjects)
+            || (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects)) {
+            metaPatch.pomodoro = nextPomodoro(prevMeta?.pomodoro, action.habitPomodoro, Array.isArray(action.habitPomodoroSubjects)
+              ? enrichPomodoroSubjects(action.habitPomodoroSubjects, liveHabitById.values(), liveMeta, prevMeta?.pomodoro?.subjects)
+              : action.habitPomodoroSubjects);
             metaPatch.minutes = undefined;
-            hasMetaChange = true;
-          } else if (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects) {
-            const { subjects: _removed, ...restPomodoro } = prevMeta.pomodoro;
-            metaPatch.pomodoro = restPomodoro;
             hasMetaChange = true;
           }
 
@@ -3241,7 +3260,7 @@ export default function AskAssistant() {
             hasMetaChange = true;
           } else if (typeof action.habitMinutes === 'number') {
             metaPatch.minutes = action.habitMinutes;
-            if (action.habitPomodoro === null) metaPatch.pomodoro = undefined;
+            if (action.habitPomodoro === null && !Array.isArray(action.habitPomodoroSubjects)) metaPatch.pomodoro = undefined;
             hasMetaChange = true;
           }
 
@@ -3819,7 +3838,7 @@ export default function AskAssistant() {
           actionLabel: '실행 취소',
           onAction: async () => {
             if (!await undoBatch(undoSteps)) {
-              showToast(stepCopy.stale, { tone: 'error' });
+              showToast(undoFailed, { tone: 'error' });
               return;
             }
             appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
@@ -3876,10 +3895,14 @@ export default function AskAssistant() {
     followEnd.current = true;
     composerRef.current?.clear();
 
+    // On a cold start nothing has read these yet, and an empty 실수노트 would pass for one without a 다짐.
+    insights.get();
+    resolutionSelection.get();
     const [liveOverrides, liveFocusPrefs, liveReminderSettings] = await Promise.all([
       loadReminderOverrides(),
       loadFocusPrefs(),
       loadReminderSettings(),
+      loadDiaryStores(),
     ]);
     if (scope.signal.aborted || getAskRoomRuntime(targetRoomId).status === 'loading') return;
     if ((included || shareWriting) && (!account || claimedAccountId() !== account.id
@@ -4205,7 +4228,7 @@ export default function AskAssistant() {
       // Left out of the card until the finished ones are read too.
       subtasks: (id) => queryClient.getQueryData(keys.completedTasks)
         ? [...liveOpen, ...liveCompletedSorted].filter((task) => task.parent_task_id === id).length : 0,
-      templates: [...templates.custom, ...templates.builtin],
+      templates: [...templates.custom, ...templates.builtin], breakIdeas: await breakIdeas.getWhenReady(), runLengths: await routineDurations.getWhenReady(),
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,
       dayData: { calendar: liveDayTypes, meta: liveHabitMeta },
@@ -4216,6 +4239,9 @@ export default function AskAssistant() {
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
       insights: visibleInsights,
+      resolution: resolutionSelection.get(),
+      commitments: Object.fromEntries(Object.entries(getMistakeStore().reviews).flatMap(([week, review]) => review.weeklyCommitment ? [[week, review.weeklyCommitment]] : [])),
+      newId: uuid,
       diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
       mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
       shareWriting,

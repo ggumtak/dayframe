@@ -1,5 +1,6 @@
 import { parseRecordDate } from './recordDate.ts';
 import { object, validId, validIds } from './bucket.ts';
+import type { StartOfWeek } from './prefs.ts';
 
 export const practicesKey = 'dayframe-practices-v1';
 export const daysKey = 'dayframe-practice-days-v1';
@@ -125,3 +126,16 @@ export function readPage(key: string, raw: unknown): Page {
   }
   return raw as Page;
 }
+
+export function addDays(day: string, days: number): string {
+  const date = new Date(day);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** The first day of the week `day` is in, which is the key of that week's page. */
+export function weekOf(day: string, start: StartOfWeek): string {
+  const weekday = new Date(day).getUTCDay();
+  return addDays(day, -(start === 'monday' ? (weekday + 6) % 7 : weekday));
+}
+export const inWeek = (day: string, week: string) => day >= week && day <= addDays(week, 6);

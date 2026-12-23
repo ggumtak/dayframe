@@ -10,9 +10,10 @@ import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskComplet
 import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
-import { feedbackLimit } from "../../../packages/shared/scheduleFeedback.ts";
+import { MAX_DIARY_CHARS } from "../../../packages/shared/diary.ts";
 import { cleanHabit, cleanTasks } from "./cleanup.ts";
 import { copyTask } from "./copyTask.ts";
+import { editHabit, editRunSetup, habitHelp, habitProperties, habitReader, hasHabitDetails, isRunArea, planHabit, readRunSetup, runAreas, runProperties } from "./habitDetails.ts";
 import { dayTypeActions, dayTypeFields, dayTypeHelp, editDayTypeRecord } from "./dayTypes.ts";
 import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from "./planning.ts";
 import { isPersonalEditArea, logicalDay, personalEdit, personalEditAreas } from "./personalEdits.ts";
@@ -20,6 +21,7 @@ import { settingsRecord } from "./settings.ts";
 import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule, nextOccurrence, occurrenceFloor } from "./schedule.ts";
 import { addTemplate, deletableAreas, deleteItem, editFilter, editListLook, itemHelp, itemProperties, listLook, moveItem, readItems } from "./items.ts";
+import { deleteWriting, editWriting, isWritingArea, isWritingDelete, writingActions, writingAreas, writingDeleteHelp, writingDeletes, writingHelp, writingProperties } from "./writing.ts";
 import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
@@ -84,7 +86,10 @@ export function connectionUrl(baseUrl: string, token: string): string {
 }
 
 /** A failure the assistant should read and act on, as opposed to a protocol error. */
-class ToolFailure extends Error {}
+class ToolFailure extends Error {
+  /** Set when the API answered: 404 is the only proof that something is not there. */
+  status?: number;
+}
 
 // Per function instance. A cold start signs the owner in again, which costs two requests.
 const sessions = new Map<string, { token: string; expires: number }>();
@@ -196,7 +201,7 @@ function context(config: SupabaseConfig, { userId, personal }: { userId: string;
       const payload = await response.json() as { error?: { code?: string; message?: string; fields?: string[] } };
       if (!response.ok) {
         const detail = payload.error?.fields?.length ? " (" + payload.error.fields.join("; ") + ")" : "";
-        throw new ToolFailure((payload.error?.message ?? "Request failed") + detail);
+        throw Object.assign(new ToolFailure((payload.error?.message ?? "Request failed") + detail), { status: response.status });
       }
       return payload as T;
     },
@@ -450,6 +455,13 @@ async function personal(api: Context, args: Json, edit: boolean) {
   const zone = await api.timezone();
   const access = rest(api);
   return api.records(async db => personalEdit(db, record, zone, await dayStart(db), args, edit, access));
+}
+
+/** The owner's private writing, only with the personal permission. */
+function writing(api: Context, args: Json, run: typeof editWriting) {
+  requirePersonal(api);
+  return run({ records: api.records, timezone: api.timezone, dayStart, habits: rest(api).habits,
+    task: id => api.call<Task>("GET", "tasks/" + identifier(id, "task_id")) }, record, args);
 }
 
 async function appSettings(api: Context, args: Json, edit: boolean) {
@@ -887,7 +899,7 @@ export const tools: Tool[] = [
   {
     name: "list_tasks", title: "List tasks", annotations: read,
     description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all. "
-      + "Each task shows its section, own reminder and start_after when it has them.",
+      + "Each task shows its section, own reminder, linked app and start_after when it has them.",
     inputSchema: object({
       kind: kindField, view: { type: "string", enum: ["today", "overdue", "upcoming", "inbox", "all"] },
       project: { type: "string", description: "Only tasks in the project with this name" },
@@ -924,7 +936,7 @@ export const tools: Tool[] = [
     description: "Adds a task to the user's to-do list (할 일 추가, 일정 넣기, 리마인더, \"~해야 해\"). Adds it from natural language in Korean or English. Dates (내일, 11월 25일, next Tue), times (저녁 7시, 7pm), "
       + "repeats (매일, 매주 월수금, 매달 말일, every weekday, yearly), #project, @tag and p1–p4 are understood; the rest becomes the title. "
       + "Set parent_task_id to add a subtask. Text without a date follows the user's setting: by default it is due today, so it shows in "
-      + "their Today view; include a date in the text to schedule it elsewhere. section, reminder and start_after are optional. "
+      + "their Today view; include a date in the text to schedule it elsewhere. section, reminder, start_after and app are optional. "
       + "To copy an existing task (복제) send only copy_of, without text: its checklist comes along, unchecked. With top_level true a subtask is copied out as a task of its own (상위 할 일로 분리); the original stays until you delete it with delete_task. Change the copy with update_task.",
     inputSchema: object({
       kind: kindField, text: { type: "string", description: "The task as the user said it" },
@@ -1058,7 +1070,7 @@ export const tools: Tool[] = [
       const listed = listName ? (await api.all<Project>("projects")).find(item => sameName(item.name, listName))?.id ?? "new" : null;
       const details = await planDetails(api, record, { id, project: listName === undefined ? current.project_id : listed, parent: current.parent_task_id },
         listName === undefined ? current.section_id : null, args);
-      const extra = args.reminder !== undefined || args.start_after !== undefined;
+      const extra = args.reminder !== undefined || args.start_after !== undefined || args.app !== undefined;
       if (listName !== undefined) Object.assign(patch, { project_id: listName ? (await ensureProject(api, listName)).id : null, section_id: null });
       Object.assign(patch, details.patch);
       if (!kind && !move && !extra && !Object.keys(patch).length && !adding.length && !dropping.length) {
@@ -1106,9 +1118,11 @@ export const tools: Tool[] = [
       + "Without confirm_delete and confirm_token it only returns a preview (title, subtasks, completed state, confirm_token) and deletes nothing. "
       + "After the owner explicitly confirms that preview, call again with expected = the exact title, its confirm_token and confirm_delete true. "
       + "If the task changed since the preview, a fresh preview comes back and nothing is deleted. "
-      + "For a section, tag, saved filter or checklist template supply area and id from list_projects instead of task_id, with the same two steps (expected = the exact name). Their tasks stay.",
-    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas] }, id: line, ...confirmProperties }),
+      + "For a section, tag, saved filter or checklist template supply area and id from list_projects instead of task_id, with the same two steps (expected = the exact name). Their tasks stay. The same goes for a rotation (교차 뽀모도로) or break idea, with the ID from list_habits view run_setup. "
+      + writingDeleteHelp.trimEnd(),
+    inputSchema: object({ task_id: taskId, area: { type: "string", enum: [...deletableAreas, ...writingDeletes] }, id: line, date: line, ...confirmProperties }),
     async run(api, args) {
+      if (isWritingDelete(args.area)) return writing(api, args, deleteWriting);
       if ("area" in args) return deleteItem(api, record, args);
       const id = identifier(args.task_id, "task_id");
       const step = deleteStep(args);
@@ -1176,11 +1190,16 @@ export const tools: Tool[] = [
   },
   {
     name: "list_habits", title: "List habits", annotations: read,
-    description: "Lists the user's habits (습관, 루틴) with today's progress and the current streak. With include_steps true and habit_id, read 50 ordered steps on a logical date with revision and day_revision. Follow nextOffset.",
-    inputSchema: object({ habit_id: habitId, include_steps: { type: "boolean" }, date: line, offset: { type: "integer", minimum: 0 } }),
+    description: "Lists the user's habits (습관, 루틴) with today's progress, the current streak and what is set: look, priority, place in the day, days, reminder, length in 루틴 실행. view run_setup lists instead the 교차 뽀모도로 rotations, break ideas (쉬는 시간에 할 것), own run lengths and, with personal permission, the apps that can be linked. With include_steps true and habit_id, read 50 ordered steps on a logical date with revision and day_revision. Follow nextOffset.",
+    inputSchema: object({ view: { type: "string", enum: ["run_setup"] }, habit_id: habitId, include_steps: { type: "boolean" }, date: line, offset: { type: "integer", minimum: 0 } }),
     async run(api, args) {
+      if (args.view !== undefined) {
+        if (args.view !== "run_setup" || Object.keys(args).length !== 1) throw new ToolFailure("view run_setup takes nothing else");
+        return readRunSetup(api, record);
+      }
       if (Object.keys(args).length) return habitSteps(api, args, "list");
-      const habits = (await api.all<Habit>("habits")).filter((habit) => !habit.archived_at);
+      const [all, { details, warning }] = await Promise.all([api.all<Habit>("habits"), habitReader(api, record)]);
+      const habits = all.filter((habit) => !habit.archived_at);
       return {
         habits: await Promise.all(habits.map(async (habit) => {
           const today = Temporal.Now.plainDateISO(habit.timezone).toString();
@@ -1191,24 +1210,36 @@ export const tools: Tool[] = [
           return {
             id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count, today,
             today_status: log?.status ?? "not logged", today_count: log?.count ?? 0,
-            period_count: stats.current_period_count, streak: stats.current_streak, longest_streak: stats.longest_streak,
+            period_count: stats.current_period_count, streak: stats.current_streak, longest_streak: stats.longest_streak, ...details(habit.id),
           };
         })),
+        ...(warning ? { warning } : {}),
       };
     },
   },
   {
     name: "add_habit", title: "Add a habit", annotations: write,
-    description: "Creates a habit. cadence is daily (target_count times a day) or weekly (target_count days a week). These cannot be changed later.",
+    description: "Creates a habit. cadence is daily (target_count times a day) or weekly (target_count days a week). These cannot be changed later. Everything else is optional and can be changed with edit_item habits.",
     inputSchema: object({
       name: { type: "string" }, cadence: { type: "string", enum: ["daily", "weekly"] }, target_count: { type: "integer", minimum: 1, maximum: 100 },
+      ...habitProperties,
     }, ["name"]),
     async run(api, args) {
+      const plan = await planHabit(api, record, undefined, args);
+      const id = crypto.randomUUID();
       const habit = await api.call<Habit>("POST", "habits", {
-        name: text(args.name, "name", 120), cadence: cadence(args.cadence), timezone: await api.timezone(),
+        id, name: text(args.name, "name", 120), cadence: cadence(args.cadence), timezone: await api.timezone(),
         ...(typeof args.target_count === "number" ? { target_count: Math.floor(args.target_count) } : {}),
+      }).catch(async error => {
+        // Its reply may be all that was lost.
+        return await api.call<Habit>("GET", "habits/" + id).catch(check => {
+          if (check?.status === 404) throw error;
+          throw new ToolFailure("The habit may already exist. Look for it with list_habits before adding it again.");
+        });
       });
-      return { added: { id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count } };
+      const { failed } = await plan.finish(id);
+      return { added: { id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count, ...(hasHabitDetails(args) ? (await habitReader(api, record)).details(id) : {}) },
+        ...(failed.length ? { warning: "Habit saved without " + failed.join(" and ") + ". Set it with edit_item habits. Do not add again." } : {}) };
     },
   },
   {
@@ -1305,14 +1336,14 @@ export const tools: Tool[] = [
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
       + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total) or ebook_page (absolute page on the e-reader, converted here; tell the owner both pages from the result). ebook_total_pages goes with add_book, update_book or ebook_page. finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly. "
       + "settings (앱 설정, 탭, 보기, 정렬): only on explicit request, supply expected (version from get_personal_record settings) and settings {name: value} with only what changes. Tabs left out of tab_order follow in their old order. "
-      + itemHelp + dayTypeHelp.trimEnd(),
-    inputSchema: object({ ...readingEditProperties, ...itemProperties, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "filters", "templates", "habits", "reading", "habit_steps", "day_types", ...planningAreas, ...personalEditAreas, "settings"] },
-      ...dayTypeFields, icon: { type: "string", enum: [...new Set([...dayTypeFields.icon.enum, ...LIST_ICONS])] }, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions])] },
+      + writingHelp + itemHelp + habitHelp + dayTypeHelp.trimEnd(),
+    inputSchema: object({ ...readingEditProperties, ...itemProperties, ...habitProperties, ...runProperties, ...writingProperties, area: { type: "string", enum: ["projects", "sections", "tags", "project_meta", "filters", "templates", "habits", "reading", "habit_steps", "day_types", ...runAreas, ...writingAreas, ...planningAreas, ...personalEditAreas, "settings"] },
+      ...dayTypeFields, icon: { type: "string", enum: [...new Set([...dayTypeFields.icon.enum, ...LIST_ICONS])] }, action: { type: "string", enum: [...new Set([...readingActions, ...dayTypeActions, ...writingActions])] },
       habit_id: habitId, step_action: { type: "string", enum: ["add", "rename", "move", "set"] }, step_id: line,
       after_id: { type: ["string", "null"] }, checked: { type: "boolean" }, day_revision: { type: "integer", minimum: 0 },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
-      content: { type: "string", maxLength: feedbackLimit,
-        description: "Schedule feedback in Unicode code points. No NUL or unpaired surrogates." },
+      content: { type: "string", maxLength: MAX_DIARY_CHARS,
+        description: "The full text, for schedule_feedback up to 2000 Unicode code points. No NUL or unpaired surrogates." },
       role: { type: "string", enum: ["morning", "evening"] },
       morning_habit_id: { type: ["string", "null"] }, evening_habit_id: { type: ["string", "null"] },
       day_kind: { type: ["string", "null"] }, mit_ids: { type: "array", items: { type: "string" }, maxItems: 3 },
@@ -1335,11 +1366,14 @@ export const tools: Tool[] = [
           throw new ToolFailure("Unknown tag");
         }
       }
+      if (isRunArea(area)) return editRunSetup(api, record, area, args);
+      if (area === "habits" && hasHabitDetails(args)) return editHabit(api, record, identifier(args.id, "id"), args);
       if (area === "day_types") return editDayType(api, args);
       if (area === "habit_steps") return habitSteps(api, args, "edit");
       if (isPlanningArea(area)) return planning(api, args, true);
       if (isPersonalEditArea(area)) return personal(api, args, true);
       if (area === "settings") return appSettings(api, args, true);
+      if (isWritingArea(area)) return writing(api, args, editWriting);
       if (area === "reading") {
         requirePersonal(api);
         return readingToday(api, args, editReading);
@@ -1440,7 +1474,8 @@ export async function handleMcp(request: Request, config: SupabaseConfig, token:
   let body: unknown;
   try {
     const raw = await request.text();
-    if (raw.length > 262_144) throw new Error("too large");
+    // A whole diary day of 50,000 characters, each sent as \uXXXX, still fits.
+    if (raw.length > 400_000) throw new Error("too large");
     body = JSON.parse(raw);
   } catch {
     return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);

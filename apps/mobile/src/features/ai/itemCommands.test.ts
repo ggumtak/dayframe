@@ -14,7 +14,8 @@ const order = itemOrder(
   id => id === 'pin',
 );
 const mine = { id: 'mine', title: '짐 싸기', icon: 'check-square', items: ['여권'] };
-const w = { tasks: [{ id: 'a', name: '일 a' }], subtasks: () => 2, order, templates: [mine] };
+const w = { tasks: [{ id: 'a', name: '일 a' }], subtasks: () => 2, order, templates: [mine],
+  breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
 const parse = (kind: Parameters<typeof parseItemOperation>[0], id = '', fields: Record<string, unknown> = {}) =>
   parseItemOperation(kind, id, new Map(Object.entries(fields)), w);
 
@@ -65,4 +66,20 @@ test('a template keeps what was asked and never replaces or half-saves one', () 
   }
   assert.equal(parse('delete_template', 'mine')?.title, '짐 싸기');
   assert.equal(parse('delete_template', builtinTemplates[0].id), null);
+});
+
+test('a break idea is added once, and only a listed one is deleted', () => {
+  assert.deepEqual(parse('add_break_idea', '', { title: ' 창밖  보기 ' }), { kind: 'add_break_idea', text: '창밖 보기', title: '창밖 보기', detail: '' });
+  for (const title of ['물  한 잔', ' ', '가'.repeat(121), 3]) assert.equal(parse('add_break_idea', '', { title }), null);
+  assert.equal(parse('add_break_idea', 'water', { title: '스트레칭' }), null);
+  assert.equal(parse('delete_break_idea', 'water')?.title, '물 한 잔');
+  assert.equal(parse('delete_break_idea', 'gone'), null);
+  assert.equal(parse('delete_break_idea', 'water', { title: '물' }), null);
+});
+
+test('a run length is added when it is new and removed when it is there, never 25', () => {
+  assert.equal(parse('add_run_length', '', { duration_minutes: '90' })?.title, '1시간 30분');
+  assert.equal(parse('remove_run_length', '', { duration_minutes: '40' })?.title, '40분');
+  for (const minutes of ['25', '40', '0', '481', '1.5', '']) assert.equal(parse('add_run_length', '', { duration_minutes: minutes }), null);
+  for (const minutes of ['25', '90']) assert.equal(parse('remove_run_length', '', { duration_minutes: minutes }), null);
 });

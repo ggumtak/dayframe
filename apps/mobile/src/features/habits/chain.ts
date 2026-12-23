@@ -1,18 +1,7 @@
-import { WAKE } from '../../../../../packages/shared/habitLinks.ts';
+import { canFollow, WAKE } from '../../../../../packages/shared/habitLinks.ts';
 
-export { WAKE };
+export { canFollow, WAKE };
 type Links = Record<string, { after?: string } | undefined>;
-
-export function canFollow(id: string, parent: string, links: Links): boolean {
-  const seen = new Set([id]);
-  let cursor: string | undefined = parent;
-  while (cursor && cursor !== WAKE) {
-    if (seen.has(cursor)) return false;
-    seen.add(cursor);
-    cursor = links[cursor]?.after;
-  }
-  return true;
-}
 
 /**
  * The links among `shown` habits only (today's, say): each habit follows the nearest habit up its chain that is shown,

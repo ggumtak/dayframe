@@ -90,8 +90,37 @@ test('record proposals show all proposed writing before applying it', () => {
     make('update_insight', 'i', { insight_text: text }),
     make('add_mistake', '', { mistake_text: text }),
     make('update_mistake', 'm', { mistake_text: text, fix_plan: plan }),
-  ]);
+  ], { ...workspace, shareWriting: true });
   assert.deepEqual(actions.map(a => a.operation?.detail), [text, text, text + ' · 개선 계획 ' + plan]);
+});
+
+test('text the assistant did not see whole is never replaced, and the reply says why', () => {
+  const long = '가'.repeat(700) + ' 끝 문장', week = '2026-12-12';
+  const shared: Workspace = { ...workspace, shareWriting: true, newId: () => 'new', commitments: { [week]: long },
+    mistakes: Array.from({ length: 8 }, (_, i) => ({ ...workspace.mistakes[0], id: 'm' + i, rawText: long + i, fixPlan: long })) };
+  const state = JSON.parse(workspacePrompt(shared).split('<screen_state>\n')[1].split('\n</screen_state>')[0]);
+  // What may be written back is sent whole.
+  assert.equal(state.weekCommitments[week], long);
+  assert.deepEqual([state.mistakes[6].text, state.mistakes[6].plan, state.mistakes[7].text], [long + 6, long, undefined]);
+  assert.equal(JSON.parse(workspacePrompt({ ...shared, diaries: [{ ...diary, content: '가'.repeat(1601) }] })
+    .split('<screen_state>\n')[1].split('\n</screen_state>')[0]).diaries[0].text, '가'.repeat(1600) + '…(cut)');
+  const commit = make('set_week_commitment', '', { commitment: long + ' 물도 마시기' });
+  assert.equal(parse([commit], shared).actions.length, 1);
+  const hidden = { ...shared, shareWriting: false };
+  const old = { ...shared, commitments: { [week]: '지금', '2026-12-19': 'b', '2026-12-26': 'c', '2027-01-02': 'd' } };
+  const insights = [{ ...workspace.insights[0], text: long }];
+  for (const [raw, w, why] of [
+    [commit, hidden, /다음 주 한 가지 다짐/], [make('set_week_commitment', '', { commitment: 'clear' }), hidden, /다음 주 한 가지 다짐/], [commit, old, /다음 주 한 가지 다짐/],
+    [make('update_mistake', 'm0', { mistake_text: '새 글' }), hidden, /실수노트/], [make('update_mistake', 'm0', { fix_plan: '새 계획' }), hidden, /실수노트/],
+    [make('update_mistake', 'm7', { mistake_text: '새 글' }), shared, /실수노트/], [make('update_insight', 'i', { insight_text: '새 글' }), { ...shared, insights }, /깨달음/],
+  ] as const) {
+    const result = parse([raw], w);
+    assert.deepEqual(result.actions, [], raw.kind);
+    assert.match(result.reply!, why);
+  }
+  // Nothing is replaced here.
+  assert.equal(parse([commit], { ...hidden, commitments: {} }).actions.length, 1);
+  assert.equal(parse([make('update_mistake', 'm0', { reviewed: 'true' }), make('update_insight', 'i', { pinned: 'true' })], { ...hidden, insights }).actions.length, 2);
 });
 
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {
@@ -225,6 +254,19 @@ test('templates reach 에일리 with their items, only the owner’s own can be 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const reading = { ...workspace, attachment: readingAttachment(
     saveReading(new Map(), undefined, readingBook(1, 300, date)), 'paper-owner', date, '') };
+  // 버킷리스트, 성장 and 피부 as attached. Each lets only what was shown be changed.
+  const wishes = [{ id: 'w1', title: '바다 보기', done: false }, { id: 'w2', title: '별 보기', done: false }];
+  const practice = { id: 'p1', kind: 'practice' as const, name: '기타', createdAt: 1, updatedAt: 1 };
+  const log = { id: 'e1', kind: 'entry' as const, day: date, practiceId: 'p1', did: '코드', createdAt: 1, updatedAt: 1 };
+  const pledge = { id: 'k1', kind: 'week' as const, week: '2026-12-07', practiceId: 'p1', text: '매일 십 분', createdAt: 1, updatedAt: 1 };
+  const steps = (id: string) => ({ id, title: id, blocks: [{ steps: [{ id: 'step-' + id, text: '세안하기' }] }] });
+  const routine = { title: '피부', routines: [steps('m')], week: Array.from({ length: 7 }, () => ['m', 'm'] as [string, string]) };
+  const checks = { version: 1 as const, exercise: false, checked: [] };
+  const mine: Workspace = { ...workspace, newId: () => 'new', commitments: {}, resolution: null };
+  const bucket: Workspace = { ...mine, attachment: { area: '버킷리스트', date, record: wishes, writing: { wishes } } };
+  const growth: Workspace = { ...mine, attachment: { area: '성장', date, record: { practices: [practice], day: [log], week: [pledge] },
+    writing: { practices: [practice], sessions: [log], week: '2026-12-07', pledge } } };
+  const breaks = { ...workspace, breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],
     add_reading_book: ['reading-plan', { title: 'Paper Moon' }, reading],
@@ -255,6 +297,16 @@ test('every workspace action produces an identified preview and none can auto-ap
     duplicate_task: ['t'], reorder_tasks: ['', { ordered_ids: 'u,t' }, ordered], reorder_lists: ['', { ordered_ids: 'q,p' }, ordered],
     reorder_sections: ['', { ordered_ids: 's2,s1' }, ordered], delete_template: ['own', {}, ordered],
     add_template: ['', { title: '장보기', subtask: '우유' }, ordered],
+    choose_resolution: ['i', {}, mine], clear_resolution: ['', {}, { ...mine, resolution: { id: 'i', at: nowIso } }],
+    set_week_commitment: ['', { commitment: '한 번 더 보기' }, mine], link_mistake_task: ['m', { linked_task: 't' }, mine],
+    add_wish: ['', { title: '새 소망' }, mine], update_wish: ['w1', { wish_done: 'true' }, bucket],
+    reorder_wishes: ['', { ordered_ids: 'w2,w1' }, bucket], delete_wish: ['w1', {}, bucket],
+    add_practice: ['', { title: '그림' }, mine], update_practice: ['p1', { goal: '한 곡' }, growth],
+    log_practice: ['p1', { did: '연주' }, growth], update_practice_log: ['e1', { next: '빠르게' }, growth], delete_practice_log: ['e1', {}, growth],
+    set_practice_pledge: ['p1', { pledge_text: '이틀에 한 번' }, growth], delete_practice_pledge: ['k1', {}, growth],
+    check_skin: ['step-m', { half: 'morning', checked: 'true' }, { ...mine, attachment: { area: '피부', date, record: { document: routine, checks }, writing: { skin: { document: routine, checks } } } }],
+    add_break_idea: ['', { title: '창밖 보기' }, breaks], delete_break_idea: ['water', {}, breaks],
+    add_run_length: ['', { duration_minutes: '90' }, breaks], remove_run_length: ['', { duration_minutes: '40' }, breaks],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],
     add_mistake: ['', { mistake_text: '중복 예약' }], update_mistake: ['m', { reviewed: 'true', fix_plan: '일정 확인' }], delete_mistake: ['m'],
   };
