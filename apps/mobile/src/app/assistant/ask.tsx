@@ -36,6 +36,7 @@ import {
   isTaskHidden,
   nextDueAfterComplete,
   nextPosition,
+  openFamily,
   unhideTasks,
   useProjectActions,
   useProjects,
@@ -45,9 +46,9 @@ import {
   useTags,
   useTaskActions,
   useTasks,
-  withDescendants,
   setTaskKind,
 } from '@/data/tasks';
+import { withDescendants } from '@/data/taskTree';
 import { api } from '@/lib/api';
 import {
   appendChatToRoom,
@@ -2937,7 +2938,7 @@ export default function AskAssistant() {
             return changed ? next : previous;
           });
 
-          const hidden = [...withDescendants(openSnapshot, existing.id)];
+          const hidden = [...openFamily(existing.id)];
           hidden.forEach((id) => deletedInBatch.add(id));
           hideTasks(hidden);
           const pendingDelete = deferDelete([existing.id], taskActions.remove);
@@ -3000,8 +3001,7 @@ export default function AskAssistant() {
               flowHandledToast = true;
               appliedCount += 1;
             } else {
-              const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
-              const ids = [...withDescendants(openSnapshot, openTarget.id)].filter((id) => !deletedInBatch.has(id));
+              const ids = [...openFamily(openTarget.id)].filter((id) => !deletedInBatch.has(id));
               if (!ids.length) continue;
               ids.forEach((id) => deletedInBatch.add(id));
               const deletedSet = new Set(ids);
