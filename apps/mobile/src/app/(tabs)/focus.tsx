@@ -1005,7 +1005,7 @@ export default function Focus() {
         right={(
           <View style={styles.headerActions}>
             <AssistantButton />
-            {!running && !onBreak ? <QuickAddHeaderButton /> : null}
+            <QuickAddHeaderButton />
             <IconButton
               name="more-horizontal"
               label="더 보기"
