@@ -42,7 +42,7 @@ import { AssignDate } from '@/features/tasks/PlanDates';
 import { unscheduledIds } from '@/features/tasks/planningDays';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
-import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, setProjectMeta, useProjectMetaMap } from '@/features/tasks/projectMeta';
+import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { CompletedEntriesCard } from '@/features/tasks/CompletedEntriesCard';
 import { type CompletedEntry, completedEntryKey } from '@/features/tasks/CompletedTaskRow';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
@@ -524,10 +524,7 @@ export default function Inbox() {
     const chosenColor = projectColor;
     const chosenIcon = projectIcon;
     if (editor.mode === 'create') {
-      projectActions.create(trimmed, (created) => {
-        setProjectMeta(created.id, { color: chosenColor, icon: chosenIcon });
-        selectScope(created.id);
-      });
+      projectActions.create(trimmed, (created) => selectScope(created.id), { color: chosenColor, icon: chosenIcon });
       // Online the new list opens. Offline nothing appears before it is sent.
       if (onlineManager.isOnline()) sayDone(`#${trimmed} 목록을 만들었습니다.`);
       else showToast(`인터넷에 연결되면 #${trimmed} 목록이 표시됩니다.`, { why: 'unseen' });

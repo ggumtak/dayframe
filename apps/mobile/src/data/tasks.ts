@@ -1,4 +1,4 @@
-import { listChecks, resolvedListChecks } from '@/features/tasks/projectMeta';
+import { type ListLook, listChecks, patchProjectMeta, projectMetaReady, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
@@ -613,6 +613,7 @@ queryClient.setMutationDefaults(writes.setTaskTags, {
 
 export interface UpdateSectionVars { id: string; patch: SectionPatch }
 export interface RenameVars { id: string; name: string }
+export type CreateProjectVars = string | { name: string; look?: ListLook };
 
 queryClient.setMutationDefaults(writes.createSection, {
   scope,
@@ -657,16 +658,25 @@ queryClient.setMutationDefaults(writes.deleteSection, {
 
 queryClient.setMutationDefaults(writes.createProject, {
   scope,
-  mutationFn: async (name: string) => {
-    const { api } = accountWrite();
+  // A bare name is what earlier versions left in the queue.
+  mutationFn: async (vars: CreateProjectVars) => {
+    const { name, look } = typeof vars === 'string' ? { name: vars } : vars;
+    const { api, current } = accountWrite();
+    let project: Project;
     try {
-      return await api.createProject({ name });
+      project = await api.createProject({ name });
     } catch (error) {
       const existing = error instanceof ApiFailure && error.status === 409
-        ? (await api.projects()).find((project) => sameName(project.name, name)) : undefined;
+        ? (await api.projects()).find((item) => sameName(item.name, name)) : undefined;
       if (!existing) throw error;
-      return existing;
+      project = existing;
     }
+    // Here, since the screen that chose it is often gone when a list made offline is sent.
+    if (look && await projectMetaReady()) {
+      current();
+      patchProjectMeta(project.id, look);
+    }
+    return project;
   },
   onSuccess: (project: Project) => {
     queryClient.setQueryData<Project[]>(keys.projects, (list) => [...(list ?? []).filter((item) => item.id !== project.id), project]);
@@ -940,11 +950,11 @@ export function useSectionActions() {
 
 /** Create, rename, or delete a project; deleting cascades to its tasks on the server. */
 export function useProjectActions() {
-  const create = useMutation<Project, Error, string>({ mutationKey: writes.createProject, scope });
+  const create = useMutation<Project, Error, CreateProjectVars>({ mutationKey: writes.createProject, scope });
   const rename = useMutation<Project, Error, RenameVars>({ mutationKey: writes.updateProject, scope });
   const remove = useMutation<void, Error, string>({ mutationKey: writes.deleteProject, scope });
   return {
-    create: (name: string, onSuccess?: (project: Project) => void) => create.mutate(name, { onSuccess }),
+    create: (name: string, onSuccess?: (project: Project) => void, look?: ListLook) => create.mutate({ name, look }, { onSuccess }),
     rename: (id: string, name: string) => rename.mutate({ id, name }),
     remove: (id: string) => remove.mutate(id),
     creating: create.isPending,

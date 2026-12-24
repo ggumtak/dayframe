@@ -1,5 +1,6 @@
 import { createLocalStore } from '@/lib/localStore';
 
+import { renameInFilters, type Renames } from './filterNames';
 import {
   addSavedFilter,
   DEFAULT_SAVED_FILTERS,
@@ -43,6 +44,14 @@ export function getSavedFilters(): SavedFilter[] {
 
 export function saveFilter(input: NewSavedFilterInput): void {
   store.set((prev) => addSavedFilter(prev, input));
+}
+
+/** Filters find lists and tags by name, so a new name goes into them too. `renames` is empty most of the time. */
+export async function followRenames(renames: Renames, current: () => boolean): Promise<void> {
+  if (!renames.lists.size && !renames.tags.size) return;
+  // Written before the stored filters are read, this would replace them with the starter set.
+  if (!await store.getWhenReady().then(() => true, () => false) || !current()) return;
+  store.set((prev) => renameInFilters(prev, renames));
 }
 
 /** Undo just the last edit if the filter collection is still the one the user approved. */

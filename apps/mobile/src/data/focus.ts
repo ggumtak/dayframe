@@ -1,11 +1,15 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import { api, ApiFailure } from '@/lib/api';
+import { closeRefused, endRefused } from '@/features/focus/refused';
+import { EMPTY_SESSION_MOD, focusSessionModReady, STOPWATCH_MAX_SECONDS } from '@/features/focus/prefs';
+import { staleFocusFinish } from '@/features/widget/items';
+import { accountInsert, api, ApiFailure } from '@/lib/api';
+import { isPermanentFailure } from '@/lib/apiErrors';
 import { uuid } from '@/lib/ids';
 import type { FocusSession } from '@/lib/shared';
 
-import { hold, queryClient, settle } from './client';
+import { claimedAccountId, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 
 const scope = { id: 'dayframe-writes' };
@@ -32,24 +36,85 @@ export function hasUnpublishedStart(sessions: readonly FocusSession[], taskOnly 
   }) > 0;
 }
 
+/**
+ * Its task or habit was deleted elsewhere before this was sent. The minutes are kept without the link, as the server does
+ * for a session whose task is deleted later.
+ */
+async function withoutDeadLink<T>(vars: StartFocusVars, send: (vars: StartFocusVars) => Promise<T>): Promise<T> {
+  try {
+    return await send(vars);
+  } catch (error) {
+    if (!(error instanceof ApiFailure && error.code === 'INVALID_REFERENCE') || !(vars.task_id || vars.habit_id)) throw error;
+    return send({ ...vars, task_id: null, habit_id: null });
+  }
+}
+
+/** Saves a session that is already over, whatever runs on another device meanwhile. Sent again, it changes nothing. */
+const saveEnded = (started: StartFocusVars, status: 'completed' | 'cancelled', ended_at: string) => {
+  const user_id = claimedAccountId();
+  if (!user_id) throw new ApiFailure(401, 'UNAUTHORIZED', 'No session');
+  return withoutDeadLink(started, async (vars) => {
+    const row: FocusSession = {
+      id: vars.id, user_id, created_at: vars.started_at, task_id: vars.task_id ?? null, habit_id: vars.habit_id ?? null,
+      started_at: vars.started_at, ended_at, planned_seconds: vars.planned_seconds, status,
+    };
+    try {
+      await accountInsert(user_id, 'focus_sessions', row);
+    } catch (error) {
+      if (!(error instanceof ApiFailure && error.status === 409)) throw error;
+    }
+    return row;
+  });
+};
+
+/** Ends a session left running past its time, which only a device that is on does by itself. False while it still has time. */
+async function closeOver(open: FocusSession): Promise<boolean> {
+  if (open.planned_seconds === STOPWATCH_MAX_SECONDS) return false;
+  const mod = await focusSessionModReady();
+  const own = mod.id === open.id ? mod : EMPTY_SESSION_MOD;
+  const over = staleFocusFinish({ id: open.id, startedAt: open.started_at, plannedSeconds: open.planned_seconds + own.extraSeconds }, own, Date.now());
+  if (!over) return false;
+  try {
+    await api.finishFocus(open.id, { status: over.status, ended_at: new Date(over.endedAt).toISOString() });
+  } catch (error) {
+    // Ended or deleted meanwhile.
+    if (!isPermanentFailure(error) || (error as ApiFailure).status === 401) throw error;
+  }
+  return true;
+}
+
+/** The server holds one running session. Refused for another device's, one begun offline is saved whole instead. */
+async function startOrSave(vars: StartFocusVars): Promise<FocusSession> {
+  const send = () => withoutDeadLink(vars, api.startFocus);
+  const conflict = (error: unknown): ApiFailure => {
+    if (error instanceof ApiFailure && error.status === 409) return error;
+    throw error;
+  };
+  let refusal: ApiFailure;
+  try { return await send(); } catch (error) { refusal = conflict(error); }
+  const sessions = await api.focusSessions();
+  // The ID already exists when an earlier attempt reached the server but its reply was lost.
+  const existing = sessions.find((session) => session.id === vars.id);
+  if (existing) return existing;
+  // Over already: its end waits in the queue behind this start, and will find the same end saved.
+  const ended = queryClient.getMutationCache().findAll({ mutationKey: writes.finishFocus, status: 'pending' })
+    .map((mutation) => mutation.state.variables as FinishFocusVars).find((item) => item.id === vars.id);
+  if (ended) return saveEnded(vars, ended.status, ended.ended_at);
+  const open = sessions.find((session) => session.status === 'running');
+  if (!open || await closeOver(open)) {
+    try { return await send(); } catch (error) { refusal = conflict(error); }
+  }
+  const here = queryClient.getQueryData<FocusSession[]>(keys.focus)?.find((session) => session.id === vars.id);
+  const ended_at = here?.status === 'running' ? await endRefused(vars) : null;
+  if (!ended_at) throw refusal;
+  const saved = await saveEnded(vars, 'completed', ended_at);
+  await closeRefused(vars, ended_at);
+  return saved;
+}
+
 queryClient.setMutationDefaults(writes.startFocus, {
   scope,
-  mutationFn: async (vars: StartFocusVars) => {
-    try {
-      return await api.startFocus(vars).catch((error: unknown) => {
-        // Its task or habit was deleted elsewhere before this start was sent. The minutes are kept without the link,
-        // as the server does for a session whose task is deleted later.
-        if (!(error instanceof ApiFailure && error.code === 'INVALID_REFERENCE') || !(vars.task_id || vars.habit_id)) throw error;
-        return api.startFocus({ ...vars, task_id: null, habit_id: null });
-      });
-    } catch (error) {
-      // The ID already exists when an earlier attempt reached the server but its reply was lost.
-      if (!(error instanceof ApiFailure && error.status === 409)) throw error;
-      const existing = (await api.focusSessions()).find((session) => session.id === vars.id);
-      if (!existing) throw error;
-      return existing;
-    }
-  },
+  mutationFn: startOrSave,
   onMutate: async (vars: StartFocusVars) => {
     await hold(keys.focus);
     const draft: FocusSession = {

@@ -3980,7 +3980,22 @@ export default function AskAssistant() {
     void applyActions(selectedActions, { roomId });
   };
 
+  /** What was typed goes back into the box whenever it did not reach 에일리. */
   const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
+    const owner = claimedAccountId();
+    const cleared: { putBack?: () => void } = {};
+    let failed = false;
+    try {
+      await send(cleared, override, previewOnly, targetRoomOverride);
+    } catch {
+      failed = true;
+    }
+    if (!cleared.putBack || owner !== claimedAccountId()) return;
+    cleared.putBack();
+    if (failed) showToast('메시지를 보내지 못했어요. 입력창에 다시 넣어 뒀어요.', { tone: 'error' });
+  };
+
+  const send = async (cleared: { putBack?: () => void }, override: string | undefined, previewOnly: boolean, targetRoomOverride?: string) => {
     const scope = requestScope.current;
     if (!scope) return;
     const text = (override ?? composerRef.current?.getText() ?? '').trim();
@@ -4008,6 +4023,12 @@ export default function AskAssistant() {
     setAttachment(undefined);
     followEnd.current = true;
     composerRef.current?.clear();
+    cleared.putBack = () => {
+      composerRef.current?.restoreIfEmpty(text);
+      if (activeRoomIdRef.current !== targetRoomId) return;
+      setAttachWriting(shareWriting);
+      setAttachment(included || undefined);
+    };
 
     // On a cold start nothing has read these yet, and an empty 실수노트 would pass for one without a 다짐.
     insights.get();
@@ -4385,11 +4406,12 @@ export default function AskAssistant() {
     });
 
     if (promptParts.prefix.length + promptParts.dynamic.length > 180000) {
-      composerRef.current?.restoreIfEmpty(text);
       showToast('요청 자료가 너무 커요. 자료를 줄여 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
-    await runAskInBackground({
+    const { putBack } = cleared;
+    cleared.putBack = undefined;
+    const answer = await runAskInBackground({
       privateTurn: !!extra?.program,
       signal: scope.signal,
       roomId: targetRoomId,
@@ -4495,6 +4517,8 @@ export default function AskAssistant() {
         }
       },
     });
+    // Another screen came in front and took the request back.
+    if (!answer && scope.signal.aborted) cleared.putBack = putBack;
   };
 
   const submitRef = useRef(submit);
@@ -4802,7 +4826,11 @@ export default function AskAssistant() {
       ) : null}
 
       {loading ? (
-        <AiLoading compact message="답장을 작성하고 있어요" onCancel={() => cancelAskRoom(roomId)} />
+        <AiLoading compact message="답장을 작성하고 있어요" onCancel={() => {
+          const text = runtime.pendingPrompt;
+          cancelAskRoom(roomId);
+          composerRef.current?.restoreIfEmpty(text);
+        }} />
       ) : null}
 
       {runtime.status === 'error' && runtime.error ? (

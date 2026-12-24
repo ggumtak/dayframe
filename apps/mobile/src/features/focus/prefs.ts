@@ -32,6 +32,7 @@ export const EMPTY_SESSION_MOD: FocusSessionMod = { id: '', pausedAt: null, paus
 const MOD_KEY = 'dayframe-focus-session-mod';
 let currentMod: FocusSessionMod = EMPTY_SESSION_MOD;
 let modLoaded = false;
+let modRead: Promise<void> = Promise.resolve();
 const modListeners = new Set<() => void>();
 
 function normalizeSessionMod(raw: string | null): FocusSessionMod {
@@ -57,7 +58,7 @@ function normalizeSessionMod(raw: string | null): FocusSessionMod {
 function ensureModLoaded() {
   if (modLoaded) return;
   modLoaded = true;
-  recordStorage.getItem(MOD_KEY)
+  modRead = recordStorage.getItem(MOD_KEY)
     .then((raw) => {
       if (!raw) return;
       const next = normalizeSessionMod(raw);
@@ -90,6 +91,13 @@ function subscribeSessionMod(listener: () => void): () => void {
 
 export function getSessionModSnapshot(): FocusSessionMod {
   ensureModLoaded();
+  return currentMod;
+}
+
+/** The same once the stored value is read, for writes sent again right after a restart. */
+export async function focusSessionModReady(): Promise<FocusSessionMod> {
+  ensureModLoaded();
+  await modRead;
   return currentMod;
 }
 
