@@ -1,5 +1,5 @@
-import { onlineManager } from '@tanstack/react-query';
-import { useEffect, useSyncExternalStore } from 'react';
+import { onlineManager, useIsRestoring } from '@tanstack/react-query';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { redrawWidgets } from '@/features/widget/render';
@@ -7,7 +7,7 @@ import { auth } from '@/lib/auth';
 import { env } from '@/lib/env';
 
 import { syncFetchJson } from './http';
-import { exchangeRecords, onRecordChange, onRecordEdit, reloadWidgetRecord } from './storage';
+import { exchangeRecords, onRecordChange, onRecordEdit, reloadWidgetRecord, retryFailedSaves } from './storage';
 
 // Only widget redraws need an allow-list. All recordKeys, including both daily
 // diary stores, use onRecordEdit and exchangeRecords below.
@@ -19,6 +19,8 @@ const WIDGET_SYNC_KEYS = [
 ] as const;
 
 export const IDLE_SYNC_MS = 120_000;
+/** The first exchange waits for an idle moment this long at most. React Native adds seconds of its own to an idle callback's limit. */
+const FIRST_SYNC_MS = 3000;
 
 let status = '연결 대기';
 const listeners = new Set<() => void>();
@@ -34,6 +36,8 @@ export const SYNC_OFFLINE = '연결되면 동기화', SYNC_RETRY = '동기화 �
 export const useRecordSyncStatus = () => useSyncExternalStore(subscribe, getStatus, getStatus);
 
 export function useRecordSync(id?: string) {
+  const restoring = useIsRestoring();
+  const screenReady = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
@@ -41,14 +45,31 @@ export function useRecordSync(id?: string) {
     let again = false;
     let delay: ReturnType<typeof setTimeout> | undefined;
     let widgetRefreshNeeded = false;
+    // The first exchange reads and compares every record kept here. The first screen shows the same records without
+    // it, so it is drawn before. NetInfo's first answer comes in that time too, and must not start it either.
+    let waiting = true;
+    let idle: ReturnType<typeof requestIdleCallback> | undefined;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const stopWaiting = () => {
+      waiting = false;
+      if (idle !== undefined) cancelIdleCallback(idle);
+      idle = undefined;
+      clearTimeout(limit);
+    };
     const unsubs = WIDGET_SYNC_KEYS.map((key) => onRecordChange(key, () => {
       if (running) widgetRefreshNeeded = true;
     }));
-    const run = async () => {
+    const run = async (leaving = false) => {
       clearTimeout(delay);
       delay = undefined;
-      if (controller.signal.aborted || AppState.currentState === 'background') return;
-      if (!onlineManager.isOnline()) { setStatus(SYNC_OFFLINE); return; }
+      if (controller.signal.aborted || (AppState.currentState === 'background' && !leaving)) return;
+      if (!onlineManager.isOnline()) {
+        setStatus(SYNC_OFFLINE);
+        void retryFailedSaves(id);
+        return;
+      }
+      // Started by an edit, it is the first one.
+      stopWaiting();
       if (running) { again = true; return; }
       running = true;
       widgetRefreshNeeded = false;
@@ -81,16 +102,36 @@ export function useRecordSync(id?: string) {
       // A long text being typed is sent every five seconds: each request also names every record known here. Anything else goes at once, and takes the text along.
       if (slow && delay !== undefined) return;
       clearTimeout(delay);
-      delay = setTimeout(run, slow ? 5000 : 450);
+      delay = setTimeout(() => void run(), slow ? 5000 : 450);
     });
     // Edits, coming to the front and reconnecting sync at once. The idle poll only brings other devices'
     // changes and retries a failed sync while the app stays open. Each poll wakes the radio, so keep it slow.
-    const timer = setInterval(run, IDLE_SYNC_MS);
-    const focus = AppState.addEventListener('change', value => { if (value === 'active') void reloadWidgetRecord(id).then(run).catch(() => {}); });
-    const online = onlineManager.subscribe(value => { if (value) void run(); });
-    void run();
+    const timer = setInterval(() => void run(), IDLE_SYNC_MS);
+    const begin = (leaving = false) => {
+      if (!waiting) return;
+      stopWaiting();
+      void run(leaving);
+    };
+    const focus = AppState.addEventListener('change', value => {
+      if (value === 'active') {
+        void reloadWidgetRecord(id).then(() => { if (!waiting) void run(); }).catch(() => {});
+        return;
+      }
+      void retryFailedSaves(id);
+      // Closed before the screen was idle: what waits from last time still goes out.
+      begin(true);
+    });
+    const online = onlineManager.subscribe(value => { if (value && !waiting) void run(); });
+    screenReady.current = () => {
+      if (!waiting || limit !== undefined) return;
+      if (typeof requestIdleCallback !== 'function') return begin();
+      idle = requestIdleCallback(() => begin());
+      limit = setTimeout(begin, FIRST_SYNC_MS);
+    };
     return () => {
       controller.abort();
+      stopWaiting();
+      screenReady.current = undefined;
       clearTimeout(delay);
       clearInterval(timer);
       focus.remove();
@@ -100,4 +141,6 @@ export function useRecordSync(id?: string) {
       setStatus('연결 대기');
     };
   }, [id]);
+  // The saved lists come first: they are what the first screen shows.
+  useEffect(() => { if (!restoring) screenReady.current?.(); }, [id, restoring]);
 }

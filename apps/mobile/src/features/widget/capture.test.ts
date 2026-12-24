@@ -159,7 +159,7 @@ test('all widget HTTP operations bind initial and refreshed tokens to the captur
       export const refreshedToken = async owner => owner === 'A' ? null : 'wrong';
     `],
     ['./env', "export const apiBase = 'https://test.invalid', env = { supabaseKey: 'test' };"],
-    ['../data/habitHistory', 'export const readHabitHistory = () => {};'],
+    ['../data/habitHistory', 'export const readHabitHistory = () => {}, addHistory = () => {};'],
   ]);
   const hooks = registerHooks({ resolve(name, context, next) {
     const source = mocks.get(name);

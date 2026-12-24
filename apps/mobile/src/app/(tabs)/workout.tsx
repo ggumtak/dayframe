@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Pressable, FlatList, useWindowDimensions, View } from 'react-native';
+import { Pressable, FlatList, useWindowDimensions, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
@@ -11,7 +11,7 @@ import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSour
 import { useAddShortcut, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { accessWorkouts, onRecordChange, retryWorkouts, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
 import { BackToRecords } from '@/features/records/BackToRecords';
-import { Action, Link, Option, SortPanel, styles, Tile } from '@/features/workout/Controls';
+import { Action, Link, Option, Parts, SortPanel, styles, Tile } from '@/features/workout/Controls';
 import type { PlanItem, SessionLog } from '../../../../../packages/shared/workoutProgram';
 import { copy as programCopy } from '@/features/workout/program/copy';
 import { historyEntry } from '@/features/workout/program/live';
@@ -24,6 +24,7 @@ import {
   saveEntry, tipsOf, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, logicalDateForInstant, type PlainDate, Temporal } from '@/lib/dates';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -145,8 +146,7 @@ function Workout({ owner }: { owner: string }) {
   const ordering = focused && sort && !active && !edit;
   useEffect(() => {
     if (!ordering) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { sorting(false); return true; });
-    return () => back.remove();
+    return onBack(() => { sorting(false); return true; });
   }, [ordering]);
   const change = useCallback((fn: (before: WorkoutBook) => WorkoutBook) => {
     return accessWorkouts(owner, fn).then(() => {});
@@ -254,14 +254,14 @@ const ProgramLog = memo(function ProgramLog({ log, today, open }: { log: Session
       onPress={() => open(historyEntry(log), log)} style={styles.line}>
       <View style={[styles.fill, { gap: 2 }]}>
         <Txt variant="bodyStrong">{log.name}</Txt>
-        <Txt variant="small" tone="muted" tabular>{[dayLabel(log.date, today), minutes(log), progress(sets)].join(' · ')}</Txt>
+        <Parts parts={[dayLabel(log.date, today), minutes(log), progress(sets)]} />
       </View>
       <Icon name="chevron-right" color={colors.textMuted} />
     </Pressable>
   </Card>;
 });
 const names = (entry: Entry) => entry.blocks.flat().slice(0, 20).map(([label]) => exerciseInfo(label).name).join(' · ');
-const size = (entry: Entry) => entry.blocks.flat().length + '종목 · ' + entry.blocks.flat().flatMap(e => e[1]).length + '세트';
+const size = (entry: Entry) => [entry.blocks.flat().length + '종목', entry.blocks.flat().flatMap(e => e[1]).length + '세트'];
 const minutes = ({ start, end }: { start: number; end: number }) => Math.floor((end - start) / 60000) + '분';
 const progress = (sets: { done: boolean }[]) => sets.filter(s => s.done).length + '/' + sets.length + '세트';
 
@@ -292,7 +292,7 @@ function NextRoutine({ entry, place, expanded, start, ...row }: RoutineProps) {
         style={[styles.fill, { gap: 2, minHeight: 48 }]}>
         <View style={[styles.wrap, { rowGap: 0 }]}>
           <Txt variant="smallStrong" tone="accent">다음 운동</Txt>
-          <Txt variant="smallStrong" tone="muted" tabular>{size(entry)}</Txt>
+          <Parts variant="smallStrong" parts={size(entry)} />
         </View>
         <View style={[styles.row, { gap: 8 }]}>
           {place !== undefined && <Txt variant="heading" tone="accent" tabular>{place}</Txt>}
@@ -314,7 +314,7 @@ const RoutineRow = memo(function RoutineRow({ entry, place, past, today, dayStar
   const summary = useMemo(() => {
     if (!past) return size(entry);
     const day = dayLabel(logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!, today);
-    return [day, minutes(entry), progress(entry.blocks.flat().flatMap(e => e[1].map(s => ({ done: s[3] }))))].join(' · ');
+    return [day, minutes(entry), progress(entry.blocks.flat().flatMap(e => e[1].map(s => ({ done: s[3] }))))];
   }, [entry, past, today, dayStart]);
   return <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
     <View style={styles.row}>
@@ -323,7 +323,7 @@ const RoutineRow = memo(function RoutineRow({ entry, place, past, today, dayStar
         {place !== undefined && <Txt variant="section" tone="muted" tabular style={{ minWidth: 20 }}>{place}</Txt>}
         <View style={[styles.fill, { gap: 1 }]}>
           <Txt variant="bodyStrong">{entry.name}</Txt>
-          <Txt variant="small" tone="muted" tabular>{summary}</Txt>
+          <Parts parts={summary} />
         </View>
       </Pressable>
       <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => row.expand(expanded ? '' : entry.id)} />

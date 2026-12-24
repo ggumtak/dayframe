@@ -463,3 +463,19 @@ test('what a full disk refuses is still handed to a backup', async () => {
   assert.deepEqual(await p.storage.saveRecordEdits('a'), []);
   assert.deepEqual(await p.read(), { content: '메모리에만 있는 글' });
 });
+
+test('a restart waits for what a full disk refused, on the account and on this phone alone', async () => {
+  const p = await phone(device('refused'));
+  assert.equal(p.storage.recordsAtRisk(), false);
+  p.disk().fail = () => true;
+  await assert.rejects(p.storage.recordStorage.setItem('dayframe-box-drafts-v1', '{"mistake":"아직 여기만"}'));
+  assert.equal(p.storage.recordsAtRisk(), true);
+  p.disk().fail = undefined;
+  await p.storage.recordStorage.setItem('dayframe-last-tab', 'inbox');
+  assert.equal(p.storage.recordsAtRisk(), true);
+  await p.storage.recordStorage.setItem('dayframe-box-drafts-v1', '{}');
+  assert.equal(p.storage.recordsAtRisk(), false);
+  p.disk().fail = () => true;
+  await assert.rejects(p.type('메모리에만 있는 글'));
+  assert.equal(p.storage.recordsAtRisk(), true);
+});

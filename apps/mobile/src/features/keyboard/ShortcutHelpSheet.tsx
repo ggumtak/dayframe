@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
-  BackHandler,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -16,6 +15,7 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconButton, Txt } from '@/components/ui';
+import { onBack } from '@/lib/back';
 import { useLayout } from '@/lib/layoutContext';
 import { elevation, radius, space, type, useMotion, useTheme } from '@/theme';
 
@@ -100,11 +100,10 @@ function ShortcutHelpOverlay() {
   const sections = useMemo(() => sectionsForContext(screenContext), [screenContext]);
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       closeHelp();
       return true;
     });
-    return () => subscription.remove();
   }, [closeHelp]);
 
   const scrollBy = useCallback((delta: number) => {

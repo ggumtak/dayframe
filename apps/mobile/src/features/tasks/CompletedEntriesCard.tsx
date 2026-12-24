@@ -1,8 +1,9 @@
 import { useFocusEffect } from 'expo-router';
 import { memo, type ReactNode, useCallback, useMemo, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { SectionCard, Txt } from '@/components/ui';
+import { onBack } from '@/lib/back';
 import { haptic } from '@/lib/haptics';
 import { radius, space, useTheme } from '@/theme';
 
@@ -35,11 +36,10 @@ export const CompletedEntriesCard = memo(function CompletedEntriesCard({ entries
 
   useFocusEffect(useCallback(() => {
     if (!selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setSelectedKeys(null);
       return true;
     });
-    return () => back.remove();
   }, [selecting]));
   useFocusEffect(useCallback(() => () => setSelectedKeys(null), []));
 

@@ -12,6 +12,7 @@ import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
+import { noteUse, whileBusy } from '@/lib/inUse';
 import { nextOccurrence, occurrenceFloor, type Task } from '@/lib/shared';
 
 import { cancelOccurrence } from './cancel';
@@ -106,7 +107,7 @@ export async function requestReminderPermission(force = false): Promise<Permissi
   if (state !== 'undetermined') return state;
   if (!force && await AsyncStorage.getItem(ASKED_KEY).catch(() => null)) return state;
   await AsyncStorage.setItem(ASKED_KEY, '1').catch(() => {});
-  const result = await Notifications.requestPermissionsAsync().catch(() => null);
+  const result = await whileBusy(() => Notifications.requestPermissionsAsync()).catch(() => null);
   return result?.granted ? 'granted' : result?.canAskAgain ? 'undetermined' : 'denied';
 }
 
@@ -498,13 +499,14 @@ export function listenForReminders(
     const briefing = parseBriefingReminderId(id);
     const rewriteDate = parseRewriteReminderId(id);
     if (!task && !habit && !briefing && !rewriteDate) return;
+    noteUse();
     if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
       if (rewriteDate) open({ rewriteDate });
       else if (briefing) open({ today: true });
       else if (task) open({ taskId: task.taskId });
       else open({ habitId: habit!.habitId });
     } else if (AppState.currentState === 'active') {
-      void handleReminderAction(response).then(changed);
+      void whileBusy(() => handleReminderAction(response)).then(changed);
     }
   };
   const subscription = Notifications.addNotificationResponseReceivedListener(respond);

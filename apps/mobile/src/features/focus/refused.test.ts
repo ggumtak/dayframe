@@ -51,6 +51,9 @@ test('only one cut short is no finished set, and its alerts and pause go', async
   assert.deepEqual([state.cut, state.cancelled, state.mod], ['s', ['focus', 'rest'], none]);
   refused.tellRefused(short, new Date().toISOString());
   assert.match(state.toast, /10분/);
+  Object.assign(state, { mod: { ...none, id: 's', pausedMs: 1 }, cut: null, cancelled: [] });
+  await refused.closeRefused(short, new Date().toISOString(), true);
+  assert.deepEqual([state.cut, state.cancelled, state.mod], ['s', [], none]);
   state.cut = null;
   const whole = session(25);
   await refused.closeRefused(whole, new Date(Date.parse(whole.started_at) + 25 * MIN).toISOString());

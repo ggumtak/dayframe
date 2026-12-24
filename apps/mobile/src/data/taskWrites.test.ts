@@ -34,7 +34,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const runCopy = { loading: '' };
   export const EMPTY_SESSION_MOD = { id: '', pausedAt: null, pausedMs: 0, extraSeconds: 0 }, STOPWATCH_MAX_SECONDS = 28800;
   export const focusSessionModReady = async () => state.mod ?? EMPTY_SESSION_MOD;
-  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; state.savedCut = state.saves; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
+  export const endRefused = async vars => state.end ?? null, closeRefused = async (vars, end, another) => { state.closed = vars.id + (another ? ' but its alerts' : ''); state.savedCut = state.saves; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
 `);
 const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared', '@/features/settings/prefsStore',
   '@/features/focus/refused', '@/features/focus/prefs', '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
@@ -282,6 +282,34 @@ test('a backup between finding the list and creating the task keeps the list', a
   }
 });
 
+test('a note written on two devices keeps both texts, one save after another', async () => {
+  let notes: string | null = '약속 강남';
+  reply = (request, body) => {
+    if (request === 'PATCH /tasks/t') notes = body.notes as string | null;
+    return Response.json({ id: 't', title: 't', kind: 'check', notes });
+  };
+  const save = (from: string, to: string | null) => run(writes.updateTask, { id: 't', patch: { notes: to }, notesFrom: from });
+  await save('약속', '약속 3');
+  await save('약속 3', '약속 3시');
+  assert.equal(notes, '약속 3시\n약속 강남');
+  // Nothing else was written: the text goes out as it is, also when it is cleared.
+  notes = '약속';
+  await save('약속', null);
+  assert.equal(notes, null);
+  // Other edits, and those queued by an earlier version, are sent without a look.
+  calls = [];
+  await run(writes.updateTask, { id: 't', patch: { title: 'x' }, notesFrom: '' });
+  await run(writes.updateTask, { id: 't', patch: { notes: 'y' } });
+  assert.deepEqual(calls.map(call => call.request), ['PATCH /tasks/t', 'PATCH /tasks/t']);
+  // Another account signed in after the look.
+  notes = '남의 글';
+  const before = calls.length, answer = reply;
+  reply = (request, body) => { state.claimed = state.session = 'B'; return answer(request, body); };
+  await assert.rejects(save('', '내 글'), MutationAbortedError);
+  assert.deepEqual([notes, calls.length], ['남의 글', before + 1]);
+  state.claimed = state.session = 'A';
+});
+
 test('one kind refresh asks again for the shared lists only', async () => {
   const fetched: string[] = [];
   const cache = async (key: readonly string[]) => {
@@ -386,9 +414,15 @@ test('a session begun offline while another device runs one is kept', async () =
     other = { ...other, status: 'completed' };
     // The queue is read back from storage after a restart.
     await run(writes.startFocus, JSON.parse(JSON.stringify(vars)));
-    assert.deepEqual([saved.map(item => [item.status, item.ended_at]), state.closed, state.told], [[['completed', first]], null, 'mine']);
+    assert.deepEqual([saved.map(item => [item.status, item.ended_at]), state.closed, state.told], [[['completed', first]], 'mine', 'mine']);
     other = { ...other, status: 'running' };
   }
+  // The alerts of a session begun since stay.
+  saved = [];
+  state.closed = null;
+  client.setQueryData(keys.focus, [{ ...mine, id: 'next', status: 'running' }]);
+  await run(writes.startFocus, { ...mine, cut_at: at(-1) });
+  assert.deepEqual([saved.length, state.closed], [1, 'mine but its alerts']);
 
   // Ended by the owner while the answers were on their way: that end counts.
   saved = [];
@@ -461,9 +495,9 @@ test('모두 오늘로 sent a day late leaves what was due on the day of the tap
   const tapped = Date.now() - day;
   const due = (at: number) => ({ due_at: new Date(at).toISOString(), timezone: 'Asia/Seoul', all_day: true });
   const rows = [row('late', due(tapped - 2 * day)), row('that-day', due(tapped))];
-  reply = (request) => (request === 'GET /tasks' ? Response.json({ items: rows, nextOffset: null }) : Response.json(rows[0]));
+  reply = (request) => (request === 'GET /rest/v1/tasks_with_kind' ? Response.json(rows) : Response.json(rows[0]));
   await run(writes.rescheduleOverdue, { at: tapped });
-  assert.deepEqual(calls.map(call => call.request), ['GET /tasks', 'PATCH /tasks/late']);
+  assert.deepEqual(calls.map(call => call.request), ['GET /rest/v1/tasks_with_kind', 'PATCH /tasks/late']);
 });
 
 test('taking back 다시 열기 keeps the time a task was done', async () => {

@@ -1,7 +1,7 @@
 import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Fragment, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
@@ -66,6 +66,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { priorityLabel, priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
 import { syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
+import { onBack } from '@/lib/back';
 import { useHabitDates, useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -74,6 +75,7 @@ import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
+import { useUnsaved } from '@/lib/useUnsaved';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 const NO_LOGS: HabitLog[] = [];
@@ -191,6 +193,7 @@ export default function Habits() {
   useFocusEffect(useCallback(() => () => select(false), []));
   // Drafts are session-only, scoped to the owner, and survive unmounting the reader.
   const [edit, onEdit] = useState<SkinEdit>();
+  useUnsaved(!!edit);
   const showHabits = useCallback(() => select(false), []);
   useScreenContext(skin ? 'skin' : 'habits', focused);
   useAssistantSource(focused && skin, { screen: 'skin' });
@@ -617,11 +620,10 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
 
   useFocusEffect(useCallback(() => {
     if (!isFocused || !selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setSelectedHabitIds(null);
       return true;
     });
-    return () => back.remove();
   }, [isFocused, selecting]));
   useFocusEffect(useCallback(() => () => setSelectedHabitIds(null), []));
 

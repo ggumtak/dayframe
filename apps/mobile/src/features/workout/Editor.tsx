@@ -1,19 +1,21 @@
 import { router } from 'expo-router';
 import { Fragment, memo, type ReactElement, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { AppState, Keyboard, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Divider, Header, Icon, type IconName, Row, Txt } from '@/components/ui';
+import { onBack } from '@/lib/back';
 import { haptic } from '@/lib/haptics';
+import { noteOpen } from '@/lib/inUse';
 import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 import type { Tips } from '../../../../../packages/shared/workoutWriting';
 import type { ExerciseGroups, OneRM, Rpe, SetResult } from '../../../../../packages/shared/workoutProgram';
 
-import { Action, Input, Link, Note, Option, Panel, revealInput, SortPanel, styles, Tile } from './Controls';
+import { Action, Input, Link, Note, Option, Panel, Parts, revealInput, SortPanel, styles, Tile } from './Controls';
 import { AlternativeChips, type Picker, SwapNotice } from './AlternativesPicker';
 import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
@@ -40,9 +42,9 @@ import { GroupHeader, QuickRpe, SetDetails } from './program/SetControls';
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
 export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
-/** One recorded exercise on a line, written like 최근 기록: 42.5×8 · 42.5×7. A skipped set is a dash. */
+/** One recorded exercise, written like 최근 기록: 42.5×8, 42.5×7. A skipped set is a dash. */
 const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
-  s.done ? (s.kg || copy.bodyOnly) + '×' + (s.reps || '–') + unit(s) : '–').join(' · ');
+  s.done ? (s.kg || copy.bodyOnly) + '×' + (s.reps || '–') + unit(s) : '–');
 /** What to lift, or nothing while the set is still empty. */
 const goal = (s: Lift, unit: string) => [s.kg && weight(s.kg), s.reps && s.reps + unit].filter(Boolean).join(' × ');
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
@@ -431,9 +433,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const hide = Keyboard.addListener('keyboardDidHide', () => { showKeyboard(false); memoInput.current?.blur(); });
     return () => { show.remove(); hide.remove(); };
   }, [focused]);
+  // Back is taken only while this tab is in front, but an edit is unsaved behind another tab too.
+  useEffect(() => noteOpen(), []);
   useEffect(() => {
     if (!focused) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       if (overlay.current?.dismissMenu()) return true;
       if (memoInput.current?.isFocused()) memoInput.current.blur();
       else if (pad) hidePad();
@@ -444,7 +448,6 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       else return false;
       return true;
     });
-    return () => back.remove();
   }, [focused, mode, live, close, pad, hidePad, keyboard]);
 
   function addSet(ex: Exercise) {
@@ -768,7 +771,7 @@ const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, follo
   return <Card style={{ paddingHorizontal: CARD_PAD, paddingVertical: 2 }}>
     {turns.length > 1 && <View style={[styles.row, { marginTop: 6, paddingHorizontal: space.xs }]}>
       <Icon name="link" size={14} color={colors.accentText} />
-      <Txt tone="accent" variant="smallStrong" tabular>슈퍼세트{round < rounds ? ' · ' + (round + 1) + '/' + rounds + '라운드' : ''}</Txt>
+      <Parts tone="accent" variant="smallStrong" parts={round < rounds ? ['슈퍼세트', round + 1 + '/' + rounds + '라운드'] : ['슈퍼세트']} />
     </View>}
     {group.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)}
       info={meta.find(e => e.id === ex.id)} guide={guide} maximum={max && relevantMax(ex.name, max)} program={program}
@@ -803,9 +806,9 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
   const upcoming = live ? work.find(s => !s.done) : work[0];
   const count = live ? work.filter(s => s.done).length + '/' + work.length + '세트' : work.length + '세트';
   // Folded, one line says how far it is and what to lift, or what was lifted.
-  const glance = open ? maximum == null ? '' : copy.maxOf(maximum)
-    : past || finished ? count + ' · ' + performance(ex.sets, s => timed(groupOf(info, s.id)) ? copy.seconds : '')
-    : [count, upcoming && goal(upcoming, unitOf(upcoming))].filter(Boolean).join(' · ');
+  const glance = open ? maximum == null ? [] : [copy.maxOf(maximum)]
+    : past || finished ? [count, ...performance(ex.sets, s => timed(groupOf(info, s.id)) ? copy.seconds : '')]
+    : [count, upcoming ? goal(upcoming, unitOf(upcoming)) : ''].filter(Boolean);
   const duration = info?.groups.some(g => timed(g));
   const showGroups = program || (info && (info.groups.length > 1 || info.groups[0]?.kind !== 'work'));
   const planId = info?.plannedExerciseId;
@@ -819,15 +822,14 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
     {j > 0 && <Divider />}
     <View style={[styles.row, { gap: 0 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')}
-        accessibilityState={{ expanded: open }} accessibilityValue={glance ? { text: glance } : undefined} onPress={toggle}
+        accessibilityState={{ expanded: open }} accessibilityValue={glance.length ? { text: glance.join(' · ') } : undefined} onPress={toggle}
         style={[styles.fill, styles.row, { minHeight: 52, paddingLeft: 4, paddingVertical: 5, gap: 6 }]}>
         <View style={[styles.fill, { gap: 1 }]}>
           <Txt key={String(large)} variant={open && !large ? 'heading' : 'bodyStrong'} numberOfLines={open || large ? 3 : 2}
             style={large && { fontSize: Math.min(16, 26 / scale), lineHeight: Math.min(22, 35 / scale) }}>{ex.name}</Txt>
-          {!!glance && <View style={[styles.row, { gap: 4 }]}>
+          {!!glance.length && <View style={[styles.row, { gap: 4 }]}>
             {finished && !open && <Icon name="check" size={14} color={colors.accentText} />}
-            <Txt tone="muted" tabular variant="small"
-              style={{ flexShrink: 1, fontSize: Math.min(13, 20 / scale), lineHeight: Math.min(18, 27 / scale) }}>{glance}</Txt>
+            <Parts parts={glance} style={{ fontSize: Math.min(13, 20 / scale), lineHeight: Math.min(18, 27 / scale) }} />
           </View>}
         </View>
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.textMuted} />

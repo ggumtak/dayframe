@@ -1,7 +1,6 @@
 import { type Href, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   type LayoutChangeEvent,
@@ -35,6 +34,7 @@ import { TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/set
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { priorityMark } from '@/features/tasks/priority';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { onBack } from '@/lib/back';
 import { formatDue, isPastDue } from '@/lib/dates';
 import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
 import { say } from '@/lib/say';
@@ -203,11 +203,10 @@ function CommandPaletteOverlay() {
   );
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       handleClose(true);
       return true;
     });
-    return () => subscription.remove();
   }, [handleClose]);
 
   useInputCapture({ tab: true, arrows: true, enabled: paletteOpen });

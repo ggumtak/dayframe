@@ -1,7 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { BackHandler } from 'react-native';
 
+import { onBack } from '@/lib/back';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 
@@ -40,11 +40,10 @@ export function useTaskSelection(): TaskSelection {
 
   useFocusEffect(useCallback(() => {
     if (!selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setSelectedIds(null);
       return true;
     });
-    return () => back.remove();
   }, [selecting]));
   // Blur (another tab, a pushed screen) and unmount end it.
   useFocusEffect(useCallback(() => () => setSelectedIds(null), []));

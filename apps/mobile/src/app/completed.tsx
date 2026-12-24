@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View,
+  Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +24,7 @@ import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { api } from '@/lib/api';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import {
   deviceTimeZone, formatDate, formatTime, logicalDayStart, sameInstant, Temporal,
@@ -115,11 +116,10 @@ export default function Completed() {
 
   useEffect(() => {
     if (!selecting || !isFocused) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setSelectedIds(null);
       return true;
     });
-    return () => sub.remove();
   }, [selecting, isFocused]);
 
   const names = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project.name])), [projects]);

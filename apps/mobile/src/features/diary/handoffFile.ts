@@ -1,6 +1,8 @@
 import { Directory, File, FileMode } from 'expo-file-system';
 import { Platform } from 'react-native';
 
+import { whileBusy } from '@/lib/inUse';
+
 import { type DiaryFile, type SaveTarget, saveVerified } from './handoff';
 
 const MIME = 'text/plain';
@@ -51,5 +53,5 @@ async function choose(name: string, assertCurrent: () => void): Promise<SaveTarg
 
 /** False when she closed the save screen. The app keeps no copy, and never deletes the document after an error. */
 export function saveDiaryFile(name: string, file: DiaryFile, assertCurrent: () => void): Promise<boolean> {
-  return saveVerified(() => choose(name, assertCurrent), file, assertCurrent);
+  return whileBusy(() => saveVerified(() => choose(name, assertCurrent), file, assertCurrent));
 }

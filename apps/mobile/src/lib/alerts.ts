@@ -2,6 +2,8 @@ import * as Notifications from 'expo-notifications';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 import { Platform } from 'react-native';
 
+import { whileBusy } from './inUse.ts';
+
 /** The moments worth interrupting for: focus, break and workout rest deadlines. */
 export type AlertKey = 'focus' | 'rest' | 'workout';
 const WORKOUT_CHANNEL = 'workout-rest';
@@ -32,7 +34,7 @@ async function prepare(): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
   if (!current.canAskAgain) return false;
-  return (await Notifications.requestPermissionsAsync()).granted;
+  return (await whileBusy(() => Notifications.requestPermissionsAsync())).granted;
 }
 
 /**

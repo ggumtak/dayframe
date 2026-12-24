@@ -1,5 +1,5 @@
 import { type ReactNode, useRef } from 'react';
-import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, type StyleProp, StyleSheet, type TextStyle, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import { Button, Card, Icon, IconButton, type IconName, Txt } from '@/components/ui';
@@ -28,6 +28,15 @@ export function Link({ text, label, run, danger }: { text: string; label?: strin
   </Pressable>;
 }
 
+/** Counts on a line, like 6종목 · 21세트. Korean may break between any two letters, so each part stands alone and stays whole. */
+export function Parts({ parts, variant = 'small', tone = 'muted', style }: {
+  parts: string[]; variant?: 'small' | 'smallStrong'; tone?: 'muted' | 'accent'; style?: StyleProp<TextStyle>;
+}) {
+  return <View style={sheet.parts}>
+    {parts.map((part, i) => <Txt key={i} variant={variant} tone={tone} tabular style={style}>{part + (i < parts.length - 1 ? ' ·' : '')}</Txt>)}
+  </View>;
+}
+
 /** A named action in a row of equals. It outlines itself, so it reads as a button and not as loose words. */
 export function Tile({ icon, text, label, run, selected, scale }: {
   icon: IconName; text: string; label?: string; run: () => void; selected?: boolean; scale?: number;
@@ -46,6 +55,7 @@ export function Tile({ icon, text, label, run, selected, scale }: {
 }
 
 const sheet = StyleSheet.create({
+  parts: { flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, columnGap: 4 },
   tile: { flexGrow: 1, minHeight: 48, paddingHorizontal: space.sm, paddingVertical: 6, justifyContent: 'center',
     borderRadius: radius.md, borderWidth: 1 },
 });
