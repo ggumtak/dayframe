@@ -51,23 +51,24 @@ internal class PcmRenderer(
       if (route >= 0 && route != id) finish("route") else route = id
     }
   }
-  private val info = file?.let { inspect(it) }
+  // The four backgrounds are recordings that come with the app. They play and repeat as the owner's own music does.
+  private val input = file?.let(::added) ?: when (source) {
+    "amb_rain" -> builtIn(ctx,R.raw.amb_rain)
+    "amb_waves" -> builtIn(ctx,R.raw.amb_waves)
+    "amb_drone" -> builtIn(ctx,R.raw.amb_drone)
+    "bgm_dawn" -> builtIn(ctx,R.raw.bgm_dawn)
+    else -> null
+  }
+  private val imported = file != null
+  private val info = input?.let { inspect(it) }
   private val rate = info?.rate ?: RATE
-  private val imported = file
   private fun samples(id: Int): ShortArray {
     val bytes = ctx.resources.openRawResource(id).use { it.readBytes() }
     return converted(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer(),rate)
   }
   private val silent = silentAfter(fade)
   // Nothing is loaded or decoded for a background that is already over.
-  private val loop = if (saved >= silent) null else when (source) {
-    "amb_rain" -> samples(R.raw.amb_rain)
-    "amb_waves" -> samples(R.raw.amb_waves)
-    "amb_drone" -> samples(R.raw.amb_drone)
-    "bgm_dawn" -> samples(R.raw.bgm_dawn)
-    "bell" -> samples(R.raw.bell_interval)
-    else -> null
-  }
+  private val loop = if (source == "bell" && saved < silent) samples(R.raw.bell_interval) else null
   val timeline = Timeline(rate,interval,ending,samples(R.raw.bell_interval),samples(R.raw.bell_end),bed,bell,fade,saved*rate/1000)
   private val size = max(rate*3/10, AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)/2)
   val queuedMs = size*1000L/rate
@@ -99,10 +100,12 @@ internal class PcmRenderer(
       else manager.requestAudioFocus(lost,AudioManager.STREAM_MUSIC,gain)
     check(focus == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
     ContextCompat.registerReceiver(ctx,noisy,IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),ContextCompat.RECEIVER_NOT_EXPORTED)
-    if (imported != null && saved < silent) {
+    if (input != null && saved < silent) {
       synchronized(this) {
         check(playback.running())
-        song = Song(imported,info!!,saved)
+        // After a pause the app's own sounds begin again: Android places an Ogg file a few milliseconds off after a jump
+        // into it, and then its end would no longer meet its beginning.
+        song = Song(input,info!!,if (imported) saved else 0,if (imported) Tuning.IMPORTED else 1.0)
       }
       song!!.prime()
     }

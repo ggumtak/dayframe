@@ -12,6 +12,6 @@
   <string name="meditation_title">%1$s · %2$d분 명상</string>
   <string name="meditation_rain">빗소리</string>
   <string name="meditation_waves">파도 소리</string>
-  <string name="meditation_drone">깊은 울림</string>
-  <string name="meditation_dawn">새벽 안개</string>
+  <string name="meditation_drone">싱잉볼 울림</string>
+  <string name="meditation_dawn">시냇물 소리</string>
 </resources>
