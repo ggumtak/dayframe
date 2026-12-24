@@ -144,10 +144,15 @@ export default [{
       await press('더').click();
       await shown(page.getByText(label, { exact: true })).click();
     };
-    const tab = async label => { await step('tab ' + label, name => timed(page, name, go(label))); };
+    // Here a tab's code is loaded when it is first opened, which a phone does not do. Until its content is there, nothing is measured yet.
+    const drawn = async label => {
+      const before = await page.evaluate(() => document.querySelectorAll('*').length);
+      return () => page.waitForFunction(count => document.querySelectorAll('*').length > count + 40, before, { timeout: 60_000, polling: 'raf' }).catch(() => console.log('  not drawn: ' + label));
+    };
+    const tab = async (label, first = true) => { await step('tab ' + label, async name => timed(page, name, go(label), first ? await drawn(label) : undefined)); };
     for (const label of ['예정', '목록', '집중', '습관', '기록', '운동', '성장']) await tab(label);
     await page.screenshot({ path: process.env.PREVIEW_BUILD_DIR + '/growth.png' });
-    await tab('할 일');
+    await tab('할 일', false);
     await page.screenshot({ path: process.env.PREVIEW_BUILD_DIR + '/today.png' });
     await step('open a task', name => timed(page, name, () => task().click()));
     await page.screenshot({ path: process.env.PREVIEW_BUILD_DIR + '/task.png' });

@@ -28,6 +28,7 @@ import { SubtaskMenu } from './SubtaskMenu';
 import { TaskElapsedContext, TaskWaitContext } from './taskLinks';
 import { TaskMenu } from './TaskMenu';
 import { positionsFor } from './taskOrdering';
+import { ROWS_FIRST } from './useRowTurns';
 import { useTaskFlow } from './useTaskFlow';
 import { TaskSelectionContext } from './useTaskSelection';
 
@@ -267,6 +268,8 @@ export interface TaskRowsProps {
   tasks: Task[];
   /** Multi-day calendars replace many whole sections at once. Keep row gestures, skip per-row layout work. */
   staticLayout?: boolean;
+  /** Rows further down a screen of several lists, still waiting for their turn; see `useRowTurns`. */
+  later?: boolean;
   hideStart?: boolean;
   hideDate?: boolean;
   /** Leaves the project name off each row, for lists already grouped by project. */
@@ -428,13 +431,11 @@ export function useTaskRowRenderers({
 
 /** Rows a list mounts before 더 보기: hundreds at once stall the screen. Drag lists place every row, so they show all. */
 export const ROWS_SHOWN = 50;
-/** About a screenful. A list draws these at once when it opens and the others right after, so a tab never waits for all. */
-const ROWS_FIRST = 14;
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideStart, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
-  focusedTaskId, variant, badge, staticLayout,
+  focusedTaskId, variant, badge, staticLayout, later,
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -449,15 +450,17 @@ export const TaskRows = memo(function TaskRows({
   const rowBackground = onSurface ? colors.surface : restingBackground;
   const { reorder } = model;
   const [limit, setLimit] = useState(ROWS_SHOWN);
-  // 0: the first rows. 1: all of them, put there without an animation. 2: as usual.
-  const [stage, setStage] = useState(() => (tasks.length > ROWS_FIRST ? 0 : 2));
+  // A long list draws a screenful at once when it opens and the others right after, so a tab never waits for all.
+  // 0: the first rows, or none while it is `later`. 1: all of them, put there without an animation. 2: as usual.
+  const [stage, setStage] = useState(() => (later || tasks.length > ROWS_FIRST ? 0 : 2));
   useEffect(() => {
-    if (stage < 2) startTransition(() => setStage(stage + 1));
-  }, [stage]);
-  const opening = stage === 0 && !selecting && !focusedTaskId && tasks.length > ROWS_FIRST;
+    if (stage < 2 && !later) startTransition(() => setStage(stage + 1));
+  }, [stage, later]);
+  const first = later ? 0 : ROWS_FIRST;
+  const opening = stage === 0 && !selecting && !focusedTaskId && tasks.length > first;
   // Selecting shows every row (전체 선택 must never act on hidden ones), and the keyboard cursor pulls its row in.
   const cursorAt = focusedTaskId && tasks.length > limit ? tasks.findIndex((task) => task.id === focusedTaskId) : -1;
-  const shown = opening ? tasks.slice(0, ROWS_FIRST)
+  const shown = opening ? tasks.slice(0, first)
     : selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
   const more = !opening && tasks.length > shown.length ? (
     <Pressable
