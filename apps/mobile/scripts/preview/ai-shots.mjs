@@ -7,7 +7,7 @@
 import { ids, MORNING, USER_ID } from './fixtures.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
-const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
+export const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const WRONG_KEY = 'sk-ant-api03-wrong' + 'x'.repeat(60) + 'zzzz';
 const NO_FALLBACK_KEY = 'sk-ant-api03-nofallback' + 'x'.repeat(60) + 'abcd';
 

@@ -21,6 +21,7 @@ import {
 import type { SubtaskProgress } from '@/lib/smart';
 
 import { type AccountWrite, accountWrite } from './accountWrite';
+import { createCompletedList } from './completedList';
 import { createOnce, finishTags, initialKind, resolveNamedList, type TagProgress } from './taskCreate';
 import { checkpointWrites, claimedAccountId, flushPersistedClient, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
@@ -95,6 +96,7 @@ function validateTagIds(ids: string[]) {
  * Only the rows change: their freshness still decides which copy is the newest and what is fetched again.
  */
 function confirmKind(taskId: string, kind: TaskKind | undefined, draftsOnly = false) {
+  if (!draftsOnly) completedList.setKind(taskId, kind);
   const stale = (task: Task) => task.id === taskId && task.kind !== kind && !(draftsOnly && task.user_id);
   const edit = <T>(key: readonly unknown[], hit: (row: T) => boolean, change: (row: T) => T) => {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: key })) {
@@ -896,12 +898,27 @@ export function useTasks() {
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: api.projects });
 export const useSections = () => useQuery({ queryKey: keys.sections, queryFn: api.sections });
 export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags, select: visibleTags<Tag> });
-export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
+export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: readTaskTags });
+const completedList = createCompletedList({ all: api.completedTasks, changed: api.tasksChanged, from: api.completedFrom });
+const readCompleted = () => completedList.read(claimedAccountId() ?? '', !queryClient.getQueryData(keys.completedTasks));
+/** For a kind another device may have changed, which only a whole read shows. */
+export const forgetCompleted = completedList.forget;
+let kindLinks: string | undefined;
+/** The links of tasks and tags. A kind is one of them and leaves no trace on the task, so when those moved the finished list is read whole. */
+export async function readTaskTags(): Promise<TaskTag[]> {
+  const links = await api.taskTags();
+  const hidden = new Set(queryClient.getQueryData<Tag[]>(keys.tags)?.filter(tag => isHiddenTag(tag.name)).map(tag => tag.id));
+  const now = links.filter(link => hidden.has(link.tag_id)).map(link => link.task_id).sort().join();
+  if (kindLinks !== undefined && kindLinks !== now) forgetCompleted();
+  kindLinks = now;
+  return links;
+}
+
 /** Completed tasks, minus any hidden behind a pending "undo delete". */
 export function useCompletedTasks() {
   const version = useSyncExternalStore(subscribeHidden, getHiddenVersion, getHiddenVersion);
   const query = useQuery({
-    queryKey: keys.completedTasks, queryFn: api.completedTasks, staleTime: 60_000, meta: { persist: false },
+    queryKey: keys.completedTasks, queryFn: readCompleted, staleTime: 60_000, meta: { persist: false },
   });
   const all = query.data;
   const data = useMemo(() => (version >= 0 ? all?.filter((task) => !hiddenIds.has(task.id)) : all), [all, version]);
