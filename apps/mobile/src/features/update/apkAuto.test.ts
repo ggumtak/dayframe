@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  afterSession, type ApkAutoPhone, createApkAuto, DOWNLOAD_RETRY_MS, expectedBuild, IDLE_DELAY_MS, IDLE_EXPIRY_MS, quietTimes,
+  afterSession, type ApkAutoPhone, type ApkRecord, createApkAuto, DOWNLOAD_RETRY_MS, DOWNLOAD_TRIES, expectedBuild, IDLE_DELAY_MS,
+  IDLE_EXPIRY_MS, parseApkRecord, quietTimes,
 } from './apkAutoModel.ts';
 import type { ReleaseInfo } from './version.ts';
 
@@ -13,14 +14,15 @@ const release = (version: string): ReleaseInfo => ({
 /** A phone whose download holds whatever build was fetched last. */
 function fake(changes: Partial<ApkAutoPhone> = {}) {
   const log: string[] = [];
-  const state = { now: 1_000_000_000, active: true, busy: false, file: null as number | null };
+  const state = { now: 1_000_000_000, active: true, busy: false, file: null as number | null, installed: 30800, record: null as ApkRecord | null };
   const phone: ApkAutoPhone = {
-    now: () => state.now, active: () => state.active, busy: () => state.busy, silent: () => 'yes',
+    now: () => state.now, installedBuild: () => state.installed, active: () => state.active, readyToClose: async () => !state.busy, silent: () => 'yes',
     freeNetwork: async () => true, ringTimes: async () => [],
     saved: () => (state.file ? 'file:///auto.apk' : null),
     download: async (wanted) => { state.file = expectedBuild(wanted); log.push('download ' + state.file); return 'file:///auto.apk'; },
     remove: () => { state.file = null; log.push('remove'); },
-    refusal: async (_uri, build) => (state.file === build ? null : 'other-version'),
+    refusal: async (_uri, build) => (state.file! <= state.installed ? 'not-newer' : state.file === build ? null : 'other-version'),
+    recall: async () => state.record, remember: async (record) => { state.record = record; },
     arm: async (_uri, build, delay, expires, quiet) => {
       assert.equal(delay, IDLE_DELAY_MS);
       assert.equal(expires, state.now + IDLE_EXPIRY_MS);
@@ -64,12 +66,13 @@ test('nothing is armed while something would be cut off', async () => {
 });
 
 test('coming back or starting something while the alarms are read stops the arming', async () => {
-  for (const back of [(it: ReturnType<typeof fake>) => { it.state.active = true; void it.auto.entered(); }, (it: ReturnType<typeof fake>) => it.auto.hold()]) {
+  for (const back of [(it: ReturnType<typeof fake>) => { it.state.active = true; void it.auto.entered(); }, (it: ReturnType<typeof fake>) => it.auto.drop()]) {
     let answer = (_times: unknown[]) => {};
     const it = fake({ ringTimes: () => new Promise((resolve) => { answer = resolve; }) });
     await it.auto.aim(release('3.9.0'));
     it.state.active = false;
     const leaving = it.auto.left();
+    await new Promise(setImmediate);
     back(it);
     answer([]);
     await leaving;
@@ -108,12 +111,50 @@ test('only an unmetered network and a phone that needs no tap are used', async (
   }
 });
 
-test('a file that is not the offered build is thrown away and not fetched again', async () => {
-  const { auto, log } = fake({ refusal: async () => 'wrong-signer' });
+test('a file that is not the offered build is thrown away and not fetched again, also after a restart', async () => {
+  const { auto, log, phone } = fake({ refusal: async () => 'wrong-signer' });
   await auto.aim(release('3.9.0'));
   await auto.entered();
   assert.deepEqual(events(log), ['download 30900', 'remove']);
   assert.equal(auto.readyFor(release('3.9.0')), null);
+  await createApkAuto(phone).aim(release('3.9.0'));
+  assert.deepEqual(events(log), ['download 30900', 'remove']);
+  await createApkAuto(phone).aim(release('3.9.1'));
+  assert.equal(events(log).filter((line) => line === 'download 30901').length, 1);
+});
+
+test('nothing is fetched while it is not known what went wrong before', async () => {
+  let broken = true;
+  const { auto, log } = fake({ recall: async () => { if (broken) throw new Error('disk'); return null; } });
+  await auto.aim(release('3.9.0'));
+  assert.deepEqual(events(log), []);
+  broken = false;
+  await auto.entered();
+  assert.deepEqual(events(log), ['download 30900']);
+});
+
+test('a release that is not above the installed build is never fetched', async () => {
+  for (const installed of [30900, 31000, NaN]) {
+    const { auto, log, state } = fake();
+    state.installed = installed;
+    await auto.aim(release('3.9.0'));
+    assert.deepEqual(events(log), []);
+  }
+});
+
+test('leftovers are deleted at launch, a newer download is kept', async () => {
+  const left = async (build: number) => {
+    const { auto, log, state } = fake();
+    state.file = build;
+    await auto.tidy();
+    return events(log);
+  };
+  assert.deepEqual(await left(30800), ['remove']);
+  assert.deepEqual(await left(30900), []);
+  const cut = fake({ refusal: async () => 'unreadable' });
+  cut.state.file = 30900;
+  await cut.auto.tidy();
+  assert.deepEqual(events(cut.log), ['remove']);
 });
 
 test('a complete download from an earlier run is used, an older one replaced', async () => {
@@ -126,15 +167,35 @@ test('a complete download from an earlier run is used, an older one replaced', a
   assert.deepEqual(events(kept.log), ['download 30901']);
 });
 
-test('a failed download waits before the next try', async () => {
+test('a failed download waits before the next try, over restarts too, and is given up in the end', async () => {
   let tries = 0;
-  const { auto, state } = fake({ download: async () => { tries++; throw new Error('offline'); } });
+  const { phone, state } = fake({ download: async () => { tries++; throw new Error('offline'); } });
+  const start = () => createApkAuto(phone).aim(release('3.9.0'));
+  await start();
+  await start();
+  assert.equal(tries, 1);
+  for (let i = 0; i < 5; i++) {
+    state.now += DOWNLOAD_RETRY_MS;
+    await start();
+  }
+  assert.equal(tries, DOWNLOAD_TRIES);
+  assert.equal(state.record?.givenUp, true);
+});
+
+test('a download cut short is tried again later', async () => {
+  const { auto, log, state } = fake({ refusal: async () => 'unreadable' });
   await auto.aim(release('3.9.0'));
   await auto.entered();
-  assert.equal(tries, 1);
+  assert.deepEqual(events(log), ['download 30900', 'remove']);
   state.now += DOWNLOAD_RETRY_MS;
   await auto.entered();
-  assert.equal(tries, 2);
+  assert.equal(log.filter((line) => line.startsWith('download')).length, 2);
+});
+
+test('the record on disk is read only when it is whole', () => {
+  const record = { build: 30900, fails: 1, failedAt: 5, givenUp: false };
+  assert.deepEqual(parseApkRecord(JSON.stringify(record)), record);
+  for (const raw of [null, '', '{', 'null', '{"build":30900}', JSON.stringify({ ...record, build: 'x' })]) assert.equal(parseApkRecord(raw), null);
 });
 
 test('an update by hand stops the one fetched ahead, which goes on afterwards', async () => {
@@ -157,7 +218,7 @@ test('an update by hand stops the one fetched ahead, which goes on afterwards', 
 
 test('once Android wants a tap the version is left to the banner', async () => {
   let armed = 0;
-  const { auto, state } = fake({ arm: async () => { armed++; return 'needs-tap'; } });
+  const { auto, state, phone, log } = fake({ arm: async () => { armed++; return 'needs-tap'; } });
   await auto.aim(release('3.9.0'));
   for (let i = 0; i < 2; i++) {
     state.active = false;
@@ -167,6 +228,14 @@ test('once Android wants a tap the version is left to the banner', async () => {
   }
   assert.equal(armed, 1);
   assert.ok(auto.readyFor(release('3.9.0')));
+  // After a restart the file still serves the tap, without another download.
+  const again = createApkAuto(phone);
+  await again.aim(release('3.9.0'));
+  state.active = false;
+  await again.left();
+  assert.equal(armed, 1);
+  assert.ok(again.readyFor(release('3.9.0')));
+  assert.equal(log.filter((line) => line.startsWith('download')).length, 1);
 });
 
 test('quiet times are the coming alarms, in order', () => {

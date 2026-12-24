@@ -7,6 +7,8 @@ import { env } from '@/lib/env';
 
 import ApkInstaller from '../../../modules/apk-installer';
 import { afterSession } from './apkAutoModel';
+import { setApkClosing } from './apkClosing';
+import { readyToClose, saveForApk } from './apkHold';
 import { isStaleApk, isTrustedApkUrl, type ReleaseInfo, UpdateError } from './version';
 
 export { UpdateError };
@@ -62,10 +64,29 @@ export async function downloadApk(
 }
 
 const SESSION_ANSWER_MS = 60_000;
+/** Long enough to read that the app closes. */
+const CLOSING_MS = 2500;
 
-/** Installs without a tap where Android allows it. False: open Android's installer instead. */
+/**
+ * Installs without a tap where Android allows it and nothing would be cut off. False: open Android's installer
+ * instead, whose question gives the user a last chance to finish what is running.
+ */
 async function installInSession(file: File, build: number): Promise<boolean> {
   if (!ApkInstaller?.installSession || ApkInstaller.silentInstall?.() !== 'yes') return false;
+  const free = async () => !ApkInstaller?.holdsInstall?.() && await readyToClose('tapped');
+  if (!await free()) return false;
+  setApkClosing(true);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, CLOSING_MS));
+    // Something may have begun meanwhile, from a notification or the widget.
+    return await free() && await commitSession(file, build);
+  } finally {
+    setApkClosing(false);
+  }
+}
+
+async function commitSession(file: File, build: number): Promise<boolean> {
+  if (!ApkInstaller?.installSession) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let answer: string;
   try {
@@ -97,7 +118,9 @@ export async function installApk(file: File, expected?: number | null): Promise<
     if (info.signerMatches === false) throw new UpdateError('wrong-signer', 'APK is signed with a different key');
     if (Number.isInteger(installed) && info.versionCode <= installed) throw new UpdateError('not-newer', 'APK is not newer');
     if (expected && info.versionCode !== expected) throw new UpdateError('untrusted', 'APK is not the offered build');
-    if (!await installInSession(file, info.versionCode)) ApkInstaller.install(file.contentUri);
+    if (await installInSession(file, info.versionCode)) return;
+    await saveForApk();
+    ApkInstaller.install(file.contentUri);
     return;
   }
   await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {

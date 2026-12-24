@@ -44,7 +44,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const cancelScheduledNotificationAsync = async id => { if (state.alerts.delete(id)) state.log.push('-' + id); };
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'react',
-  'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '@/features/sync/storage', '@/features/focus/prefs',
+  'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '../../../modules/apk-installer', '@/features/sync/storage', '@/features/focus/prefs',
   '@/features/focus/extend', '@/features/focus/rest', '@/features/focus/release', '@/features/settings/accountPreferences', '@/features/settings/prefsStore',
   '@/lib/alerts', '@/lib/api', '@/lib/auth', '@/lib/ids', '@/lib/toast', './widgets']);
 const { state } = await import(mock);

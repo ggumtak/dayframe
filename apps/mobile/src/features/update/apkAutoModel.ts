@@ -10,6 +10,8 @@ export const IDLE_DELAY_MS = 5 * 60_000;
 /** An update that found no quiet moment in this time waits for the app to be opened again. */
 export const IDLE_EXPIRY_MS = 3 * 24 * 60 * 60_000;
 export const DOWNLOAD_RETRY_MS = 60 * 60_000;
+/** Downloads of one release that may fail before it is left to a tap. */
+export const DOWNLOAD_TRIES = 3;
 const MAX_QUIET_TIMES = 200;
 
 /** The build number a release must turn out to have. */
@@ -41,12 +43,32 @@ export function afterSession(answer: string): 'done' | 'open-installer' | { fail
   return answer === 'prompted' || answer === 'aborted' || answer === 'timeout' ? 'done' : 'open-installer';
 }
 
+/** What went wrong with one build, kept over restarts so that 57 MB are not fetched again at each. */
+export interface ApkRecord {
+  build: number;
+  fails: number;
+  failedAt: number;
+  /** Not fetched or installed ahead any more: a bad file, or Android wants a tap. */
+  givenUp: boolean;
+}
+
+export function parseApkRecord(raw: string | null): ApkRecord | null {
+  try {
+    const { build, fails, failedAt, givenUp } = JSON.parse(raw ?? 'null') as ApkRecord;
+    return Number.isInteger(build) && Number.isInteger(fails) && Number.isFinite(failedAt) && typeof givenUp === 'boolean'
+      ? { build, fails, failedAt, givenUp } : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface ApkAutoPhone {
   now(): number;
+  installedBuild(): number;
   /** Whether the app is on screen. */
   active(): boolean;
-  /** Whether closing the app now would lose or interrupt something. */
-  busy(): boolean;
+  /** Nothing would be lost by closing the app, and everything is on disk. */
+  readyToClose(): Promise<boolean>;
   silent(): string;
   freeNetwork(): Promise<boolean>;
   ringTimes(): Promise<unknown[]>;
@@ -57,37 +79,64 @@ export interface ApkAutoPhone {
   refusal(uri: string, build: number): Promise<string | null>;
   arm(uri: string, build: number, delayMs: number, expiresAt: number, quiet: number[]): Promise<string>;
   disarm(): void;
+  recall(): Promise<ApkRecord | null>;
+  remember(record: ApkRecord): Promise<void>;
 }
 
 export function createApkAuto(phone: ApkAutoPhone) {
   let target: { release: ReleaseInfo; build: number } | null = null;
   let ready: { build: number; uri: string } | null = null;
   let running: AbortController | null = null;
-  let failedAt = -Infinity;
   /** Raised whenever the app comes back, so an arming that was under way is dropped. */
   let turn = 0;
-  const givenUp = new Set<number>();
+  let record: ApkRecord | null = null;
+  let recalled: Promise<void> | null = null;
+
+  const recordFor = (build: number): ApkRecord => (record?.build === build ? record : { build, fails: 0, failedAt: 0, givenUp: false });
+  async function note(next: ApkRecord): Promise<void> {
+    record = next;
+    await phone.remember(next).catch(() => {});
+  }
+  // Without the record nothing is fetched: a bad release would come down at every start.
+  const recall = () => (recalled ??= phone.recall().then((found) => { record ??= found; }, (error) => { recalled = null; throw error; }));
+
+  async function check(release: ReleaseInfo, build: number, signal: AbortSignal): Promise<void> {
+    await recall();
+    const known = recordFor(build);
+    const kept = phone.saved();
+    if (kept && await phone.refusal(kept, build) === null) {
+      if (!signal.aborted) ready = { build, uri: kept };
+      return;
+    }
+    const since = phone.now() - known.failedAt;
+    if (signal.aborted || known.givenUp || (known.fails > 0 && since >= 0 && since < DOWNLOAD_RETRY_MS)) return;
+    if (!await phone.freeNetwork() || signal.aborted) return;
+    try {
+      const uri = await phone.download(release, signal);
+      const why = await phone.refusal(uri, build);
+      if (why === null) {
+        if (!signal.aborted) ready = { build, uri };
+        return;
+      }
+      phone.remove();
+      // Cut short counts as a failed download; anything else will not get better.
+      if (why !== 'unreadable') return await note({ ...known, givenUp: true });
+    } catch {
+      // Counted below, unless it was stopped on purpose.
+    }
+    if (signal.aborted) return;
+    const fails = known.fails + 1;
+    await note({ build, fails, failedAt: phone.now(), givenUp: fails >= DOWNLOAD_TRIES });
+  }
 
   /** Fetches the release while the app is open, on a network that costs nothing. */
   async function prepare(): Promise<void> {
-    if (!target || running || ready?.build === target.build || givenUp.has(target.build) || !phone.active()) return;
-    if (phone.silent() !== 'yes' || phone.now() - failedAt < DOWNLOAD_RETRY_MS) return;
-    const { release, build } = target;
+    if (!target || running || ready?.build === target.build || !phone.active() || phone.silent() !== 'yes') return;
     const controller = running = new AbortController();
     try {
-      let uri = phone.saved();
-      if (!uri || await phone.refusal(uri, build) !== null) {
-        if (!await phone.freeNetwork() || controller.signal.aborted) return;
-        uri = await phone.download(release, controller.signal);
-        if (await phone.refusal(uri, build) !== null) {
-          phone.remove();
-          givenUp.add(build);
-          return;
-        }
-      }
-      if (!controller.signal.aborted) ready = { build, uri };
+      await check(target.release, target.build, controller.signal);
     } catch {
-      if (!controller.signal.aborted) failedAt = phone.now();
+      // An unreadable file or record: the next time the app is opened tries again.
     } finally {
       running = null;
     }
@@ -98,17 +147,18 @@ export function createApkAuto(phone: ApkAutoPhone) {
   /** The app went to the background: hands the update to Android's job, unless something is going on. */
   async function left(): Promise<void> {
     const mine = ++turn;
-    if (!target || ready?.build !== target.build || givenUp.has(target.build) || phone.busy()) return;
+    if (!target || ready?.build !== target.build || recordFor(target.build).givenUp) return;
     const { uri, build } = ready;
-    const stale = () => mine !== turn || phone.active() || target?.build !== build || phone.busy();
+    const stale = () => mine !== turn || phone.active() || target?.build !== build;
     try {
+      if (!await phone.readyToClose() || stale()) return;
       const now = phone.now();
       const quiet = quietTimes(await phone.ringTimes(), now);
       if (stale()) return;
       const answer = await phone.arm(uri, build, IDLE_DELAY_MS, now + IDLE_EXPIRY_MS, quiet);
       if (stale()) phone.disarm();
       if (answer === 'missing') ready = null;
-      else if (answer !== 'armed' && answer !== 'failed') givenUp.add(build);
+      else if (answer === 'needs-tap' || answer === 'tried') await note({ ...recordFor(build), givenUp: true });
     } catch {
       // Unknown alarms or a failed call: leave the update for the next time the app is left.
       if (mine === turn) phone.disarm();
@@ -127,17 +177,23 @@ export function createApkAuto(phone: ApkAutoPhone) {
     /** The release to install, or null while there is none or an update by hand is under way. */
     aim(release: ReleaseInfo | null): Promise<void> {
       const build = release && expectedBuild(release);
-      if (target?.build === (build ?? undefined)) return Promise.resolve();
-      target = release && build ? { release, build } : null;
+      const next = release && build && build > phone.installedBuild() ? { release, build } : null;
+      if (target?.build === next?.build) return Promise.resolve();
+      target = next;
       running?.abort();
       turn++;
       phone.disarm();
       return prepare();
     },
-    /** Something that must not be cut off has begun, also from a widget or a notification. */
-    hold(): void {
-      turn++;
-      phone.disarm();
+    /** Drops an arming that is under way. */
+    drop(): void { turn++; },
+    /** Deletes a download that is of no more use: installed since, broken or another app's. Once per start. */
+    async tidy(): Promise<void> {
+      const kept = phone.saved();
+      if (!kept || running || ready) return;
+      // No release has build 0, so a usable file is refused for its version alone.
+      const why = await phone.refusal(kept, 0);
+      if (why !== 'other-version' && !running && !ready) phone.remove();
     },
     /** The checked download of that release, so that an update by hand need not fetch it again. */
     readyFor(release: ReleaseInfo): string | null {
