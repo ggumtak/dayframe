@@ -35,9 +35,11 @@ function moveCursor(node: TextInputInstance, at: number) {
   else node.setSelection(at, at);
 }
 
-export function NumberInput({ id, field, label, value, change, focus, active, muted, readOnly, live, empty = '–' }: {
+export function NumberInput({ id, field, label, value, change, focus, active, muted, readOnly, live, here, size = 20, empty = '–' }: {
   id: string; field: Field; label: string; value: string; change: (v: string) => void;
   focus?: () => void; active: boolean; muted?: boolean; readOnly?: boolean; live?: boolean;
+  /** On the row being done now, over its tinted wash. */
+  here?: boolean; size?: number;
   /** Shown while nothing is typed. */
   empty?: string;
 }) {
@@ -85,10 +87,13 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
       if (validNumber(field, next)) change(next);
     }}
     accessibilityHint={value && muted ? '자동 입력' : undefined}
-    placeholder={empty} placeholderTextColor={colors.textFaint}
-    style={[sheet.input, !value ? type.small : muted ? { ...type.bodyStrong, fontSize: 17, fontWeight: '500' } : type.heading,
-      Platform.OS === 'web' && { outlineWidth: 0 }, { backgroundColor: live ? 'transparent' : colors.surfaceMuted,
-      color: muted ? colors.textMuted : colors.text, borderColor: active ? colors.accent : 'transparent' }]} />;
+    placeholder={empty} placeholderTextColor={colors.textMuted}
+    style={[sheet.input, !value ? type.small : muted || (readOnly && live) ? { ...type.bodyStrong, fontWeight: '500' } : type.heading,
+      !!value && { fontSize: size, lineHeight: Math.ceil(size * 1.3) },
+      Platform.OS === 'web' && { outlineWidth: 0 }, {
+        backgroundColor: readOnly && live ? 'transparent' : here ? colors.surface : colors.surfaceMuted,
+        color: muted ? colors.textMuted : colors.text,
+        borderColor: active ? colors.accent : here && !readOnly ? colors.control : 'transparent' }]} />;
 }
 
 const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '00']];
@@ -124,7 +129,7 @@ export const NumberPad = memo(function NumberPad({ field, scale, record, ready =
         <Txt variant={primary ? 'bodyStrong' : 'heading'} tabular numberOfLines={primary && record && !condensed ? 2 : 1}
           adjustsFontSizeToFit={primary && record}
           style={{ color, textAlign: 'center', fontSize: primary && record && condensed ? Math.min(13, 14 / scale) : Math.min(primary ? 17 : 22, (primary ? 24 : 30) / scale), lineHeight: Math.min(28, 36 / scale) }}>
-          {!primary ? k : !record ? '다음' : condensed ? '세트 기록' : '세트\n기록'}
+          {!primary ? k : !record ? '다음' : condensed ? '세트 완료' : '세트\n완료'}
         </Txt>}
     </Pressable>;
   }

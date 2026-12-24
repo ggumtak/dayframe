@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import { FlatList, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View, type ViewInstance } from 'react-native';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, TextInput, type TextInputInstance, View, type ViewInstance } from 'react-native';
 
 import { Button, Card, Divider, Icon, Txt } from '@/components/ui';
 import { useSubmitShortcut } from '@/features/keyboard';
@@ -9,6 +9,7 @@ import type { Tip } from '../../../../../packages/shared/workoutWriting';
 
 import { Action, Link, Panel, styles } from './Controls';
 import { type memoBuffer, writingInput, type WritingJournal } from './memoDraft';
+import { type NoteLine, noteLines, noteRows } from './notes';
 import type { MemoLine, RecentSession } from './previous';
 
 function recentDate(start: number) {
@@ -16,7 +17,7 @@ function recentDate(start: number) {
   return (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '년 ') + (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
 }
 
-function RecentRecords({ rows, scale }: { rows: RecentSession[]; scale: number }) {
+export function RecentRecords({ rows, scale }: { rows: RecentSession[]; scale: number }) {
   const { colors } = useTheme();
   const size = { fontSize: Math.min(14, 18 / scale), lineHeight: Math.min(20, 25 / scale) };
   return <ScrollView nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled"
@@ -53,83 +54,65 @@ export type Writing = {
   flush(): void;
 };
 
-// The whole area is one target even when it contains three short lines.
-// Expansion is bounded so the first set stays within reach on small phones.
-export function ExerciseInfo({ note, tip, last, scale }: { note: string; tip?: string; last?: string; scale: number }) {
+const noteLimit = 6, lineLimit = 2;
+
+// The routine's note is what to do today, so an open card shows it whole. Only a very long one waits behind a press.
+export function ExerciseInfo({ note, tip, last, scale, width }: {
+  note: string; tip?: string; last?: string; scale: number; width: number;
+}) {
   const { colors } = useTheme();
-  const [selected, select] = useState<string>();
-  const height = useRef(0);
-  const scroll = useRef<ScrollViewInstance>(null);
-  const lines: { icon: 'info' | 'zap' | 'rotate-ccw'; text: string }[] = [];
-  if (note) lines.push({ icon: 'info', text: note });
-  if (tip) lines.push({ icon: 'zap', text: '팁 ' + tip });
-  if (last) lines.push({ icon: 'rotate-ccw', text: '지난번: ' + last });
-  if (!lines.length) return null;
-  const active = lines.find(line => line.icon === selected);
-  const expanded = !!active;
-  const primary = active ?? lines[lines.length - 1];
-  const title = primary.icon === 'rotate-ccw' ? '지난번 메모' : primary.icon === 'zap' ? '팁' : '비고';
-  const content = <Pressable accessibilityRole="button" accessibilityLabel={title + (expanded ? ' 접기' : ' 펼치기')}
-    accessibilityHint={lines.map(v => v.text).join('\n')} accessibilityState={{ expanded }}
-    onLayout={e => { height.current = e.nativeEvent.layout.height; }}
-    onPress={({ nativeEvent }) => {
-      if (expanded) return select(undefined);
-      // One large button with equal-height rows. Open at the touched line,
-      // or the latest memo for a screen reader / keyboard activation.
-      const y = 'offsetY' in nativeEvent ? Number(nativeEvent.offsetY) : nativeEvent.locationY;
-      const index = y > 0 ? Math.floor(y * lines.length / height.current) : -1;
-      select((lines[index] ?? primary).icon);
-    }}
-    style={{ minHeight: 48, justifyContent: 'center', gap: 2, paddingVertical: 3, paddingHorizontal: 4 }}>
-    {lines.map(line => <View key={line.icon} pointerEvents="none" style={[styles.row, { alignItems: 'flex-start', gap: 7 }]}
-      onLayout={selected === line.icon ? e => scroll.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 3), animated: false }) : undefined}>
-      <View style={{ paddingTop: 3 }}><Icon name={line.icon} size={15} color={colors.textMuted} /></View>
-      <Txt key={line === active ? 'full' : scale} variant="small" tone="muted" numberOfLines={line === active ? undefined : 1}
-        style={[styles.fill, sheet.line, line !== active && { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(21, 26 / scale) }]}>
-        {line === active ? line.text : line.text.replace(/\s+/g, ' ')}
-      </Txt>
-    </View>)}
-  </Pressable>;
-  return expanded ? <ScrollView ref={scroll} nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled"
-    style={{ maxHeight: 164 + 28 * (lines.length - 1) }}>{content}</ScrollView> : content;
+  const [expanded, expand] = useState(false);
+  const size = { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(20, 26 / scale) };
+  const lines = useMemo(() => noteLines(note), [note]);
+  const extra: { icon: 'zap' | 'rotate-ccw'; text: string }[] = [];
+  if (tip) extra.push({ icon: 'zap', text: '팁 ' + tip });
+  if (last) extra.push({ icon: 'rotate-ccw', text: '지난번: ' + last });
+  if (!lines.length && !extra.length) return null;
+  const rows = (list: NoteLine[]) => noteRows(list, width, size.fontSize * scale);
+  const cut = rows(lines) > noteLimit || extra.some(line => rows([line]) > lineLimit);
+  const title = lines.length ? '비고' : tip ? '팁' : '지난번 메모';
+  const shown = lines.map((line, i) => ({ line, left: expanded || !cut ? undefined : noteLimit - rows(lines.slice(0, i)) }))
+    .filter(({ left }) => left === undefined || left > 0);
+  const content = <>
+    <View style={[styles.fill, { gap: 2 }]}>
+      {shown.map(({ line, left }, i) => <View key={i} style={[styles.row, { alignItems: 'flex-start', gap: 6 }]}>
+        {line.week && <Txt variant="smallStrong" tone="muted" tabular style={size}>{line.week}</Txt>}
+        <Txt variant="small" tabular style={[styles.fill, size]} numberOfLines={left}>{line.text}</Txt>
+      </View>)}
+      {extra.map(line => <View key={line.icon} style={[styles.row, { alignItems: 'flex-start', gap: 6 }]}>
+        <View style={{ paddingTop: 3 }}><Icon name={line.icon} size={14} color={colors.textMuted} /></View>
+        <Txt variant="small" tone="muted" style={[styles.fill, size]} numberOfLines={expanded ? undefined : lineLimit}>{line.text}</Txt>
+      </View>)}
+    </View>
+    {cut && <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />}
+  </>;
+  const style = [styles.row, { paddingHorizontal: 4, paddingBottom: 6 }];
+  return cut ? <Pressable accessibilityRole="button" accessibilityLabel={title + (expanded ? ' 접기' : ' 펼치기')}
+    accessibilityHint={[note, ...extra.map(line => line.text)].filter(Boolean).join('\n')} accessibilityState={{ expanded }}
+    onPress={() => expand(!expanded)} style={[style, { alignItems: 'flex-end', minHeight: 48 }]}>{content}</Pressable>
+    : <View style={style}>{content}</View>;
 }
 
 // The caret and composition belong to this field. Typing never sets state
 // on Editor, its FlatList or the siblings containing set inputs.
-export const MemoField = memo(function MemoField({ id, name, initial, writing: { buffer, begin, attach, reveal, flush, records }, recent, scale }: {
-  id: string; name: string; initial?: string; writing: Writing; recent?: RecentSession[]; scale: number;
+export const MemoField = memo(function MemoField({ id, name, initial, writing: { buffer, begin, attach, reveal, flush }, folded, scale }: {
+  id: string; name: string; initial?: string; writing: Writing; scale: number;
+  /** On a folded card only a written line shows. */
+  folded?: boolean;
 }) {
   const { colors } = useTheme();
   const [editing, edit] = useState(false);
-  const [show, expand] = useState(false);
-  const history = useRef<ViewInstance>(null);
   const [text, setText] = useState(() => buffer.read(id) ?? initial ?? '');
   const label = name + ' 한 줄 메모';
-  if (!editing) return <>
-    <View style={styles.row}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={text}
-        onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
-        onPress={() => { begin(); expand(false); edit(true); }}
-        style={({ pressed }) => [styles.fill, styles.line, sheet.field, { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' }]}>
-        <Icon name="edit-3" size={15} color={colors.textMuted} />
-        <Txt key={scale} numberOfLines={1} variant="small" tone="muted" style={[styles.fill, sheet.line,
-          { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(21, 26 / scale) }]}>{text.trim() || '한 줄 메모'}</Txt>
-      </Pressable>
-      {recent && <Pressable accessibilityRole="button" accessibilityLabel={name + ' 최근 기록 ' + (show ? '접기' : '펼치기')}
-        accessibilityState={{ expanded: show }} onPress={() => { Keyboard.dismiss(); expand(!show); }}
-        style={[styles.line, { gap: 4, paddingHorizontal: 5 }]}>
-        {show && <Txt variant="small" tone="muted"
-          style={{ fontSize: Math.min(13, 15 / scale), lineHeight: Math.min(20, 22 / scale) }}>kg×회</Txt>}
-        <Txt key={scale} variant="smallStrong" tone={show ? 'accent' : 'muted'}
-          style={{ fontSize: Math.min(14, 18 / scale), lineHeight: Math.min(21, 25 / scale) }}>최근 기록</Txt>
-        <Icon name={show ? 'chevron-up' : 'chevron-down'} size={16} color={show ? colors.accentText : colors.textMuted} />
-      </Pressable>}
-    </View>
-    {show && recent && <View ref={history} collapsable={false}
-      onLayout={() => { if (history.current) records(history.current); }}>
-      <RecentRecords rows={recent} scale={scale} />
-    </View>}
-  </>;
+  if (!editing && folded && !text.trim()) return null;
+  if (!editing) return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={text}
+    onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
+    onPress={() => { begin(); edit(true); }}
+    style={({ pressed }) => [styles.line, sheet.field, { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' }]}>
+    <Icon name="edit-3" size={15} color={colors.textMuted} />
+    <Txt key={scale} numberOfLines={folded ? 1 : 2} variant="small" tone={text.trim() ? 'default' : 'muted'} style={[styles.fill, sheet.line,
+      { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(21, 26 / scale) }]}>{text.trim() || '한 줄 메모'}</Txt>
+  </Pressable>;
   return <View style={[styles.line, sheet.field, { backgroundColor: colors.surfaceMuted, paddingRight: 0, borderWidth: 1, borderColor: colors.accent }]}>
     <TextInput ref={attach} accessibilityLabel={label} autoFocus value={text} maxLength={memoLimit}
       placeholder="한 줄 메모" placeholderTextColor={colors.textMuted} returnKeyType="done" submitBehavior="blurAndSubmit"

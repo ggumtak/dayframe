@@ -49,10 +49,10 @@ function Review({ draft, counts, busy, stale, large, width, height, jump, save, 
           item.unfinished && '미완료 ' + item.unfinished + '개'].filter(Boolean).join(large ? '\n' : ' · ');
         return <Pressable accessibilityRole="button" accessibilityLabel={item.name + ', ' + detail}
           accessibilityHint={item.first.index + 1 + '세트로 이동'} disabled={busy}
-          onPress={() => jump(item)} style={[styles.line, { paddingVertical: space.sm }]}>
-          <View style={styles.fill}>
-            <Txt variant="bodyStrong" numberOfLines={height < 420 ? 1 : 2}>{item.name}</Txt>
-            <Txt tone="muted" variant="small" tabular>{detail}</Txt>
+          onPress={() => jump(item)} style={[styles.line, { paddingVertical: 6 }]}>
+          <View style={[styles.fill, !large && !(item.missing && item.unfinished) && styles.row, { gap: large ? 0 : space.sm }]}>
+            <Txt variant="bodyStrong" style={!large && { flexGrow: 1, flexShrink: 1 }} numberOfLines={height < 420 ? 1 : 2}>{item.name}</Txt>
+            <Txt tone="muted" variant="small" tabular style={{ flexShrink: 0 }}>{detail}</Txt>
           </View>
           <Icon name="chevron-right" size={18} color={colors.textMuted} />
         </Pressable>;

@@ -1,9 +1,9 @@
 import { type ReactNode, useRef } from 'react';
-import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import { Button, Card, Icon, IconButton, type IconName, Txt } from '@/components/ui';
-import { CARD_GAP, CARD_INSET, radius, type, useTheme } from '@/theme';
+import { CARD_GAP, CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 export const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -27,6 +27,28 @@ export function Link({ text, label, run, danger }: { text: string; label?: strin
     <Txt variant="bodyStrong" tone={danger ? 'danger' : 'accent'}>{text}</Txt>
   </Pressable>;
 }
+
+/** A named action in a row of equals. It outlines itself, so it reads as a button and not as loose words. */
+export function Tile({ icon, text, label, run, selected, scale }: {
+  icon: IconName; text: string; label?: string; run: () => void; selected?: boolean; scale?: number;
+}) {
+  const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const by = scale ?? fontScale;
+  return <Pressable accessibilityRole="button" accessibilityLabel={label ?? text}
+    accessibilityState={selected === undefined ? undefined : { expanded: selected }} onPress={run}
+    style={({ pressed }) => [styles.row, sheet.tile, { gap: 6, borderColor: selected ? colors.accent : colors.border,
+      backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
+    <Icon name={icon} size={16} color={selected ? colors.accentText : colors.textMuted} />
+    <Txt variant="smallStrong" tone={selected ? 'accent' : 'default'}
+      style={{ fontSize: Math.min(13, 20 / by), lineHeight: Math.min(18, 27 / by) }}>{text}</Txt>
+  </Pressable>;
+}
+
+const sheet = StyleSheet.create({
+  tile: { flexGrow: 1, minHeight: 48, paddingHorizontal: space.sm, paddingVertical: 6, justifyContent: 'center',
+    borderRadius: radius.md, borderWidth: 1 },
+});
 
 export function Input({ label, value, change, auto }: {
   label: string; value: string; change: (v: string) => void; auto?: boolean;

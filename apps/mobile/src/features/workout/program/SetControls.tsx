@@ -106,8 +106,8 @@ export function GroupHeader({ ex, info, group, live, collapsed, toggle, skip, fi
     {live && info.sets.some((s, i) => s.groupId === group.id && !ex.sets[i].done) &&
       <Link text={skipped ? copy.undoWarm : copy.skipWarm} run={skip} />}
   </View>;
-  return <View style={{ paddingHorizontal: space.xs, paddingVertical: space.sm }}>
+  return <View style={[styles.wrap, { paddingHorizontal: space.xs, paddingTop: hint ? 0 : 6, justifyContent: 'space-between' }]}>
     <Txt variant="smallStrong" tone="accent" tabular>{label}</Txt>
-    {hint && <Link text={copy.backoff(hint.kg)} run={fill} />}
+    {hint && <View style={{ flexShrink: 1 }}><Link text={copy.backoff(hint.kg)} run={fill} /></View>}
   </View>;
 }

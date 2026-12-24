@@ -52,7 +52,8 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
   }, [live, origin, view.readable]);
   const archiveOnly = live && !!origin && (!day || view.bad.has(indexKey) || !view.index.progress.some(p => p.id === origin.id));
   const guidance = archiveOnly ? copy.archiveOnly :
-    day?.items.map(i => i.type === 'exercise' ? i.note : i.text).filter(Boolean).join('\n');
+    day?.items.map(i => i.type === 'exercise' ? '' : i.text).filter(Boolean).join('\n');
+  const guide = useMemo(() => new Map(day?.items.flatMap(i => i.type === 'exercise' && i.note ? [[i.id, i.note] as const] : [])), [day]);
   const running = session && details && view.current?.draft.id === draft.id ? view.current : undefined;
   const reading = running?.readinessId ? readinessOf(view.readable, running.date).find(row => row.id === running.readinessId) : undefined;
   const [rating, rate] = useState(false);
@@ -64,8 +65,8 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
       .then(() => rate(false)).catch(() => showToast(copy.failed, { tone: 'error' })).finally(() => save(false));
   };
   const written = !!reading, offered = !!running;
-  const top = useMemo(() => !guidance && !offered ? undefined : <View style={styles.stack}>
-    {guidance ? <Card><Txt>{guidance}</Txt></Card> : null}
+  const top = useMemo(() => !guidance && !offered ? undefined : <View>
+    {guidance ? <Card style={{ paddingVertical: 10 }}><Txt variant="small">{guidance}</Txt></Card> : null}
     {offered && <View style={[styles.line, { paddingHorizontal: 12 }]}>
       <Txt variant="smallStrong" tone="muted" style={styles.fill}>{copy.readiness}</Txt>
       <Link text={written ? copy.change : copy.write} label={copy.readiness + ' ' + (written ? copy.change : copy.write)} run={() => rate(true)} />
@@ -85,7 +86,7 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
     void write.catch(() => showToast(copy.undoError, { tone: 'error' }));
   };
 
-  return <><Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, top }}
+  return <><Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, guide, top }}
     program={!!origin} max={view.max} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
