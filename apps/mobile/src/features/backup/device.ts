@@ -6,7 +6,7 @@ import {
 } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
-import { currentModel } from '../ai/models.ts';
+import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
@@ -79,7 +79,7 @@ const preferences: Record<string, (row: Row) => object> = {
   }),
   'dayframe-focus-prefs': normalizeFocusPrefs,
   'dayframe-ai-prefs-v1': v => ({
-    model: currentModel(v.model) && v.model, // as saved: an older one is read as its successor
+    model: isModelId(v.model) ? v.model : undefined,
     dayStart: typeof v.dayStart === 'number' ? v.dayStart : undefined,
     dayEnd: typeof v.dayEnd === 'number' ? v.dayEnd : undefined,
   }),
@@ -127,7 +127,7 @@ function habit(v: Json) {
 
 function review(v: Row) {
   const r = v.review;
-  if (!object(r) || !text(r.headline) || !object(v.range) || !object(v.usage) || !currentModel(v.model)) return;
+  if (!object(r) || !text(r.headline) || !object(v.range) || !object(v.usage) || !isModelId(v.model)) return;
   return {
     ...pick(v, ['createdAt', 'model']), range: pick(v.range, ['from', 'to']),
     usage: { input: Number(v.usage.input) || 0, output: Number(v.usage.output) || 0 },
