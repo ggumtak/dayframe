@@ -1,0 +1,202 @@
+// The focus timer itself on a clock moved by hand: pause and resume, the break after a set, ending early, and a restart
+// while a set is paused or after it has run out.
+import assert from 'node:assert/strict';
+import { MORNING, USER_ID } from './fixtures.mjs';
+import { releases, rpc } from './record-preview.mjs';
+
+const min = 60_000;
+let db;
+const base = {
+  now: MORNING, path: '/focus', viewport: { width: 390, height: 844 }, initScript: rpc + releases,
+  storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
+  prepare(next) {
+    db = next;
+    db.focusSessions = [];
+  },
+};
+const check = measure => ({ measure });
+const rest = ms => new Promise(done => setTimeout(done, ms));
+const stored = (page, key) => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+const breakNow = page => stored(page, 'dayframe-focus-rest-v1');
+const mod = page => stored(page, 'dayframe-focus-session-mod');
+const visible = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true });
+const press = async (page, label) => {
+  await visible(page, label).last().click({ timeout: 5000 });
+  await rest(700);
+};
+const see = (page, text) => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 6000 });
+const pass = async (page, minutes) => {
+  await page.clock.fastForward(Math.round(minutes * min));
+  await rest(1300);
+};
+/** The app is not running for `minutes`: a plain file of the same site is open instead. */
+const closed = async (page, minutes) => {
+  const home = page.url();
+  await page.goto(new URL('/metadata.json', home).href);
+  await page.clock.fastForward(Math.round(minutes * min));
+  await page.goto(home);
+  await page.waitForFunction(() => document.body.innerText.trim().length > 0);
+  await rest(2500);
+};
+const sets = () => db.focusSessions.map(s => s.status).reverse();
+const net = s => (Date.parse(s.ended_at) - Date.parse(s.started_at)) / 1000;
+/** Clicks take real seconds too, so an early end is a few seconds over the minutes passed. */
+const near = (seconds, minutes, slack = 25) =>
+  assert.ok(seconds >= minutes * 60 && seconds <= minutes * 60 + slack, `${seconds}s recorded for ${minutes} min`);
+const start = async page => {
+  await press(page, '집중 시작');
+  assert.deepEqual(sets(), ['running']);
+};
+const today = async page => {
+  await page.getByRole('tab', { name: '할 일', exact: true }).last().click({ timeout: 4000 });
+  await rest(700);
+};
+/** The pill over the other tabs, opened to its second line. */
+const pill = async (page, label) => {
+  await page.locator('[aria-label$="컨트롤 펼치기"]').filter({ visible: true }).first().click({ timeout: 4000 });
+  await rest(500);
+  await press(page, label);
+};
+
+export default [
+  { ...base, name: 'timer-pause-resume-end', steps: [check(async page => {
+    await start(page);
+    await pass(page, 10);
+    await press(page, '일시정지');
+    await pass(page, 30);
+    assert.deepEqual(sets(), ['running']);
+    await press(page, '이어하기');
+    const { pausedMs } = await mod(page);
+    near(pausedMs / 1000, 30);
+    await pass(page, 14);
+    assert.deepEqual(sets(), ['running']);
+    assert.equal(await breakNow(page), null);
+    await pass(page, 1.1);
+    assert.deepEqual(sets(), ['completed']);
+    const [done] = db.focusSessions;
+    assert.equal(net(done), 1500);
+    // The break counts from the end of the set, not from when the app noticed.
+    assert.equal((await breakNow(page)).endsAt, Date.parse(done.started_at) + pausedMs + 30 * min);
+    await visible(page, '휴식 건너뛰기').first().waitFor({ timeout: 4000 });
+  })] },
+  { ...base, name: 'timer-break-starts-next', steps: [check(async page => {
+    await start(page);
+    await pass(page, 25.02);
+    const { endsAt } = await breakNow(page);
+    await pass(page, 4);
+    assert.deepEqual(sets(), ['completed']);
+    await pass(page, 1);
+    assert.deepEqual(sets(), ['completed', 'running']);
+    assert.equal(await breakNow(page), null);
+    const late = Date.parse(db.focusSessions[0].started_at) - endsAt;
+    assert.ok(late >= 0 && late < 5000, late + ' ms after the break');
+    await visible(page, '일시정지').first().waitFor({ timeout: 4000 });
+    await pass(page, 25);
+    assert.deepEqual(sets(), ['completed', 'completed']);
+    assert.equal(net(db.focusSessions[0]), 1500);
+  })] },
+  ...['tab', 'pill'].map(where => ({ ...base, name: 'timer-end-break-' + where, steps: [check(async page => {
+    await start(page);
+    await pass(page, 25.02);
+    await pass(page, 2);
+    if (where === 'pill') await today(page);
+    await visible(page, '휴식 건너뛰기').first().click({ timeout: 5000 });
+    await rest(700);
+    assert.equal(await breakNow(page), null);
+    await pass(page, 40);
+    assert.deepEqual(sets(), ['completed']);
+  })] })),
+  // 기록하고 종료 on the pill: no break after it.
+  { ...base, name: 'timer-stop-resumed', steps: [check(async page => {
+    await start(page);
+    await pass(page, 3);
+    await press(page, '일시정지');
+    await pass(page, 12);
+    await press(page, '이어하기');
+    await pass(page, 2);
+    await today(page);
+    await pill(page, '기록하고 종료');
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 5);
+    assert.equal(await breakNow(page), null);
+    assert.equal(await mod(page), null);
+  })] },
+  { ...base, name: 'timer-stop-while-paused', steps: [check(async page => {
+    await start(page);
+    await pass(page, 3);
+    await press(page, '일시정지');
+    await pass(page, 12);
+    await today(page);
+    await pill(page, '기록하고 종료');
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 3);
+  })] },
+  // 완료 on the 집중 tab, past the half: recorded without a question, and the break begins.
+  { ...base, name: 'timer-complete-early', steps: [check(async page => {
+    await start(page);
+    await pass(page, 15);
+    await press(page, '일시정지');
+    await pass(page, 20);
+    await press(page, '이어하기');
+    await press(page, '완료');
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 15);
+    assert.ok(await breakNow(page));
+  })] },
+  { ...base, name: 'timer-stop-under-minute', steps: [check(async page => {
+    await start(page);
+    await pass(page, 0.4);
+    await press(page, '일시정지');
+    await pass(page, 12);
+    await today(page);
+    await pill(page, '기록하고 종료');
+    await see(page, '1분 미만 집중은 기록되지 않습니다.');
+    assert.deepEqual(sets(), ['cancelled']);
+    assert.equal(await breakNow(page), null);
+  })] },
+  { ...base, name: 'timer-reload-paused', steps: [check(async page => {
+    await start(page);
+    await pass(page, 10);
+    await press(page, '일시정지');
+    const before = await mod(page);
+    await page.reload();
+    await visible(page, '이어하기').first().waitFor({ timeout: 8000 });
+    assert.deepEqual(await mod(page), before);
+    // Closed for longer than what was left of the set: a paused one does not run out.
+    await closed(page, 60);
+    await visible(page, '이어하기').first().waitFor({ timeout: 8000 });
+    assert.deepEqual(await mod(page), before);
+    assert.deepEqual(sets(), ['running']);
+    await press(page, '이어하기');
+    await pass(page, 14);
+    assert.deepEqual(sets(), ['running']);
+    await pass(page, 1.1);
+    assert.deepEqual(sets(), ['completed']);
+    assert.equal(net(db.focusSessions[0]), 1500);
+    assert.ok(await breakNow(page));
+  })] },
+  // [minutes closed, statuses after, whether a break is on]. A set, a break of 5 minutes, and half an hour of grace.
+  ...[[18, ['completed'], true], [25, ['completed', 'running'], false], [120, ['completed'], false]].map(([away, after, resting]) => ({
+    ...base, name: 'timer-reload-ended-' + away, steps: [check(async page => {
+      await start(page);
+      await pass(page, 5);
+      await press(page, '일시정지');
+      await pass(page, 7);
+      await press(page, '이어하기');
+      await pass(page, 4);
+      const { pausedMs } = await mod(page);
+      await closed(page, away);
+      assert.deepEqual(sets(), after);
+      const first = db.focusSessions.at(-1);
+      assert.equal(net(first), 1500);
+      const pause = await breakNow(page);
+      assert.equal(!!pause, resting);
+      if (resting) assert.equal(pause.endsAt, Date.parse(first.started_at) + pausedMs + 30 * min);
+      const count = db.focusSessions.length;
+      await page.reload();
+      await rest(2500);
+      assert.equal(db.focusSessions.length, count);
+      assert.deepEqual(sets(), after);
+    })],
+  })),
+];

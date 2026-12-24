@@ -47,6 +47,8 @@ internal object QuietController {
   private const val KEY_SPAN_PAUSES = "spanPauses"
   private const val KEY_RELEASE_BLOCKED = "releaseBlocked"
   private const val MIRROR_CLEAR_DELAY_MS = 2_000L
+  /** A message and its group's heading arrive within this of each other. */
+  private const val GROUP_SETTLE_MS = 2_000L
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
@@ -496,12 +498,17 @@ internal object QuietController {
     runCatching { GuardLog.notification(listener, now, pkg, action, if (heads) "group" else verdict.reason) }
   }
 
-  /** The heading of a group with notifications from before the stretch: removing it would take those away too. */
+  /**
+   * The heading of a group that still holds notifications not put away: from before the stretch, or come while this
+   * service was away. Removing it would take those with it, unsaved. One that came just now is being put away itself.
+   */
   private fun headsEarlier(listener: NotificationListenerService, sbn: StatusBarNotification, earlier: Set<String>): Boolean {
-    if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 || earlier.isEmpty()) return false
+    if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) return false
     return runCatching {
-      listener.activeNotifications.orEmpty().any { it.key != sbn.key && it.groupKey == sbn.groupKey && it.key in earlier }
-    }.getOrDefault(false)
+      listener.activeNotifications.orEmpty().any {
+        it.key != sbn.key && it.groupKey == sbn.groupKey && (it.key in earlier || it.postTime < sbn.postTime - GROUP_SETTLE_MS)
+      }
+    }.getOrDefault(true)
   }
 
   private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

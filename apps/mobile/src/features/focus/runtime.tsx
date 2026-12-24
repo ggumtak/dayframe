@@ -1537,6 +1537,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const currentRemaining = Math.max(0, currentPlanned - currentElapsed);
       if (!isRunningStopwatch) scheduleRunningAlert(currentRemaining, currentPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     } else {
+      // Over already: it ends by itself, also when its notification was tapped a moment too late.
+      const endsAt = Date.parse(running.started_at) + activeMod.pausedMs + (running.planned_seconds + activeMod.extraSeconds) * 1000;
+      if (!isRunningStopwatch && t >= endsAt) return;
       void cancelAlert('focus');
       void cancelAlert('rest');
       setFocusSessionMod({ id: running.id, pausedAt: t, pausedMs: activeMod.pausedMs, extraSeconds: activeMod.extraSeconds });
