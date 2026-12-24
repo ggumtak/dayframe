@@ -86,9 +86,15 @@ export function getAiChannelStatus(channelKey: string): AiRequestStatus {
   return best;
 }
 
-/** True while any channel is waiting for its answer, or keeps one that would have to be asked for again. */
+/** The weekly review. It is on disk once it is done (features/ai/prefs.ts), and a failed one had nothing typed. */
+export const REVIEW_CHANNEL = 'review';
+
+/** Whether a channel is waiting for its answer, or keeps in memory an answer or the text of a failed request. */
+export const channelWaits = (key: string, status: AiRequestStatus): boolean =>
+  status === 'loading' || (status !== 'idle' && key !== REVIEW_CHANNEL);
+
 export function aiChannelsWaiting(): boolean {
-  return [...channels.values()].some(({ state }) => state.status === 'loading' || state.status === 'done');
+  return [...channels].some(([key, { state }]) => channelWaits(key, state.status));
 }
 
 /** Reads the current typed state snapshot of a named AI channel. */

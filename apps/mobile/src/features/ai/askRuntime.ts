@@ -245,6 +245,11 @@ export function getAskGlobalSummary(): AskGlobalSummary {
   return globalSummary;
 }
 
+/** True while a room holds something that is only in memory: a private answer, or a failed request with the text to send again. */
+export function askRoomsKeepText(): boolean {
+  return [...rooms.values()].some(({ state }) => !!state.privateTurn || (state.status === 'error' && !!state.lastSubmit));
+}
+
 export function useAskGlobalSummary(): AskGlobalSummary {
   return useSyncExternalStore(subscribeGlobal, getAskGlobalSummary, getAskGlobalSummary);
 }
