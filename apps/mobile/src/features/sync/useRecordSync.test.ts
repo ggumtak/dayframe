@@ -7,7 +7,7 @@ test('record sync polls every 2 minutes when idle, but edits, foreground and rec
   (globalThis as Record<string, unknown>).__recordSyncTest = state;
   const shared = 'const s = globalThis.__recordSyncTest;';
   const mocks = new Map([
-    ['react', `${shared} export const useEffect = fn => { s.stop = fn(); }; export const useSyncExternalStore = (_s, get) => get();`],
+    ['react', `${shared} export const useEffect = fn => { const stop = fn(); if (stop) s.stop = stop; }; export const useRef = current => ({ current }); export const useSyncExternalStore = (_s, get) => get();`],
     ['react-native', `${shared} export const AppState = { get currentState() { return s.front; },
       addEventListener: (_e, fn) => { s.focus = fn; return { remove() {} }; } };`],
     ['@tanstack/react-query', `${shared} export const useIsRestoring = () => s.restoring; export const onlineManager = { isOnline: () => !s.offline,
@@ -80,8 +80,23 @@ test('record sync polls every 2 minutes when idle, but edits, foreground and rec
   };
   state.restoring = true;
   useStart();
-  assert.equal(state.stop, undefined, 'the saved lists are read first');
+  assert.equal(state.idle, null, 'the saved lists are read first');
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.equal(state.exchanges, 0);
+  state.retries = 0;
+  state.front = 'background';
+  state.focus!('background');
+  await settle();
+  assert.deepEqual([state.exchanges, state.retries], [1, 1], 'closed meanwhile, what waits still goes out');
+  state.stop!();
   state.restoring = false;
+
+  useStart();
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.deepEqual([state.exchanges, state.idle], [1, null], 'never idle, it starts after 3 seconds');
+  state.stop!();
 
   useStart(true);
   state.offline = false;
@@ -113,6 +128,14 @@ test('record sync polls every 2 minutes when idle, but edits, foreground and rec
   t.mock.timers.tick(450);
   await settle();
   assert.equal(state.exchanges, 1, 'an edit does not wait for it');
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.deepEqual([state.exchanges, state.idle], [1, null], 'and takes its place');
   state.stop!();
-  assert.equal(state.idle, null, 'signing out takes it back');
+
+  useStart();
+  state.stop!();
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.deepEqual([state.exchanges, state.idle], [0, null], 'signing out takes it back');
 });
