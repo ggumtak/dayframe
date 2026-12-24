@@ -1,7 +1,9 @@
 package com.ggumtak.dayframe.apkinstaller
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateRulesTest {
@@ -44,7 +46,7 @@ class UpdateRulesTest {
   private val now = 1_000_000_000L
   private val plan = IdlePlan("/cache/update.apk", 30900, now + 3_600_000)
   private val quiet = IdleFacts(now, 30800, fileExists = true, silent = "yes", refusedVersion = 0, tries = 0,
-    screenOn = false, inFront = false, working = false)
+    screenOn = false, inFront = false, working = false, notices = false, screenOpen = false)
 
   private fun check(step: IdleStep, reason: String, facts: IdleFacts, of: IdlePlan = plan) =
     assertEquals(IdleVerdict(step, reason), UpdateRules.idle(of, facts))
@@ -54,6 +56,9 @@ class UpdateRulesTest {
     check(IdleStep.WAIT, "screen-on", quiet.copy(screenOn = true))
     check(IdleStep.WAIT, "in-front", quiet.copy(inFront = true))
     check(IdleStep.WAIT, "working", quiet.copy(working = true))
+    // An unread reminder would vanish with the update, though it can be swiped away.
+    check(IdleStep.WAIT, "notices", quiet.copy(notices = true))
+    check(IdleStep.WAIT, "screen-open", quiet.copy(screenOpen = true))
   }
 
   @Test fun givesUpInsteadOfTryingForever() {
@@ -65,6 +70,15 @@ class UpdateRulesTest {
     check(IdleStep.INSTALL, "", quiet.copy(refusedVersion = 30800))
     check(IdleStep.INSTALL, "", quiet.copy(tries = 1))
     check(IdleStep.STOP, "tried", quiet.copy(tries = UpdateRules.MAX_TRIES))
+  }
+
+  @Test fun aScreenLeftOpenHoldsForDaysNotForEver() {
+    val day = 24 * 60 * 60_000L
+    assertTrue(UpdateRules.stillOpen(now, now))
+    assertTrue(UpdateRules.stillOpen(now - 2 * day, now))
+    // A clock set back leaves the time in the future.
+    assertTrue(UpdateRules.stillOpen(now + day, now))
+    assertFalse(UpdateRules.stillOpen(now - 4 * day, now))
   }
 
   @Test fun keepsClearOfAlarms() {

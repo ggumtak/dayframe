@@ -92,6 +92,8 @@ class ApkInstallerModule : Module() {
 
     Function("disarmIdleInstall") { IdleInstall.disarm(context.applicationContext) }
 
+    Function("holdsInstall") { IdleInstall.holding(context) }
+
     Function("lastIdleInstall") { IdleInstall.last(context) }
 
     AsyncFunction("cleanUpSessions") { SessionInstaller.abandonLeftovers(context.applicationContext) }

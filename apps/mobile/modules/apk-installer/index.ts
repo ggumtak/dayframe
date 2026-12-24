@@ -29,6 +29,8 @@ interface ApkInstaller {
   /** Installs once the screen is off and nothing of the app runs. 'armed', or why not. Times are ms since the epoch. */
   armIdleInstall?(fileUri: string, versionCode: number, delayMs: number, expiresAt: number, quietTimes: number[]): Promise<string>;
   disarmIdleInstall?(): void;
+  /** Whether a player runs or the widget's quick-add popup is open: an install would cut it off. */
+  holdsInstall?(): boolean;
   /** Why the last idle install has not happened, for diagnostics. */
   lastIdleInstall?(): string | null;
   /** Frees the half-written sessions of an earlier process. */

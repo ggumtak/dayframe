@@ -1,7 +1,6 @@
 package com.ggumtak.dayframe.apkinstaller
 
 import android.app.ActivityManager
-import android.app.Notification
 import android.app.NotificationManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
@@ -131,6 +130,8 @@ internal object IdleInstall {
     screenOn = screenOn(context),
     inFront = inFront(context),
     working = working(context),
+    notices = notices(context),
+    screenOpen = OpenScreens.any(context, System.currentTimeMillis()),
   )
 
   fun screenOn(context: Context): Boolean =
@@ -149,14 +150,18 @@ internal object IdleInstall {
     return tasks.any { task -> runCatching { task.taskInfo?.isVisible == true }.getOrDefault(false) }
   }
 
-  /** Whether an install would cut something off. Anything that cannot be read counts as running. */
+  /** Whether an install would cut off work or typed text, also one the user asked for. */
+  fun holding(context: Context): Boolean = working(context) || OpenScreens.any(context, System.currentTimeMillis())
+
+  // What cannot be read counts as there.
   @Suppress("DEPRECATION") // Still lists the caller's own services, which is all this needs.
   private fun working(context: Context): Boolean = runCatching {
-    val services = context.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
-    val lasting = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR or Notification.FLAG_FOREGROUND_SERVICE
-    services.any { it.service.packageName == context.packageName && (it.started || it.foreground) } ||
-      context.getSystemService(NotificationManager::class.java).activeNotifications
-        .any { it.packageName == context.packageName && it.notification.flags and lasting != 0 }
+    context.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+      .any { it.service.packageName == context.packageName && (it.started || it.foreground) }
+  }.getOrDefault(true)
+
+  private fun notices(context: Context): Boolean = runCatching {
+    context.getSystemService(NotificationManager::class.java).activeNotifications.isNotEmpty()
   }.getOrDefault(true)
 
   private fun prefs(context: Context): SharedPreferences =

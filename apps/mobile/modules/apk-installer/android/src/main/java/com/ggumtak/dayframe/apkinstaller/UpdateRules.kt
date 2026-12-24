@@ -27,8 +27,12 @@ internal data class IdleFacts(
   val tries: Int,
   val screenOn: Boolean,
   val inFront: Boolean,
-  /** A started or foreground service, or a notification that cannot be swiped away: focus, meditation, a routine. */
+  /** A started or foreground service, such as the meditation player. */
   val working: Boolean,
+  /** Any notification of the app in the shade: Android drops them all with an update, read or not. */
+  val notices: Boolean,
+  /** See [OpenScreens]. */
+  val screenOpen: Boolean,
 )
 
 internal enum class IdleStep { INSTALL, WAIT, STOP }
@@ -40,6 +44,8 @@ internal object UpdateRules {
   const val MAX_TRIES = 2
   private const val QUIET_BEFORE_MS = 3 * 60_000L
   private const val QUIET_AFTER_MS = 60_000L
+  /** A screen Android removed without telling the app must not hold updates back for ever. */
+  private const val SCREEN_MS = 3 * 24 * 60 * 60_000L
 
   /** Whether [archive] may replace [installed]; null when either's certificates could not be read. */
   fun sameKey(installed: ApkFacts, archive: ApkFacts): Boolean? = when {
@@ -68,6 +74,8 @@ internal object UpdateRules {
     else -> "yes"
   }
 
+  fun stillOpen(since: Long, now: Long): Boolean = now - since < SCREEN_MS
+
   fun idle(plan: IdlePlan, facts: IdleFacts): IdleVerdict = when {
     plan.versionCode <= facts.installedVersion -> stop("installed")
     facts.now >= plan.expiresAt -> stop("expired")
@@ -78,6 +86,8 @@ internal object UpdateRules {
     facts.screenOn -> wait("screen-on")
     facts.inFront -> wait("in-front")
     facts.working -> wait("working")
+    facts.screenOpen -> wait("screen-open")
+    facts.notices -> wait("notices")
     plan.quietTimes.any { facts.now in it - QUIET_BEFORE_MS..it + QUIET_AFTER_MS } -> wait("alarm-soon")
     else -> IdleVerdict(IdleStep.INSTALL, "")
   }
