@@ -30,6 +30,12 @@ export type RewriteDay = { happiness?: Happiness } & (
 export type RewriteMap = Record<string, RewriteDay>;
 export const rewriteId = (entry: RewriteEntry) => entry.id ?? 'legacy';
 
+/** A deleted id is never used again. What comes back gets another one, the same on every device. */
+export function liveId(id: string, deleted: { includes(id: string): boolean } | undefined): string {
+  while (deleted?.includes(id)) id = 'restore-' + id;
+  return id;
+}
+
 export function rewriteEntries(day?: RewriteDay): RewriteEntry[] {
   if (!day || !('original' in day)) return [];
   const { more, deletedIds: _deleted, happiness: _line, ...first } = day;
@@ -225,13 +231,23 @@ function mergeHappiness(a?: Happiness, b?: Happiness, base?: Happiness) {
 }
 
 /** Only explicit tombstones remove siblings. Even an unchanged local row may
- * contain entries and deletions stripped by an older writer. */
+ * contain entries and deletions stripped by an older writer. An entry written on
+ * where the deletion was not known yet stays, as a diary day does. */
 export function mergeRewriteDays(local: RewriteDay, remote: RewriteDay, base?: RewriteDay): RewriteDay {
   const here = byId(identifyFirst(local, base, remote));
   const there = byId(identifyFirst(remote, base, local));
   const prior = byId(base && identifyFirst(base, undefined, 'original' in local && local.id ? local : remote));
   const deleted = new Set([...(base?.deletedIds ?? []), ...(local.deletedIds ?? []), ...(remote.deletedIds ?? [])]);
   const entries: RewriteEntry[] = [];
+  for (const id of deleted) {
+    const before = prior.get(id);
+    for (const side of [here, there]) {
+      const entry = side.get(id);
+      if (!before || !entry || sameVersion(entry, before)) continue;
+      const kept = liveId(id, [...deleted]), other = side.get(kept);
+      side.set(kept, other ? mergeRewriteEntries(other, { ...entry, id: kept }) : { ...entry, id: kept });
+    }
+  }
   for (const id of new Set([...here.keys(), ...there.keys(), ...prior.keys()])) {
     if (deleted.has(id)) continue;
     const a = here.get(id), b = there.get(id), before = prior.get(id);
@@ -255,8 +271,7 @@ export function importRewriteDay(local: RewriteDay, incoming: RewriteDay): Rewri
   const entries = byId(local);
   const deleted = new Set(local.deletedIds);
   for (const item of rewriteEntries(incoming)) {
-    let id = rewriteId(item);
-    while (deleted.has(id)) id = 'restore-' + id;
+    const id = liveId(rewriteId(item), [...deleted]);
     const existing = entries.get(id);
     entries.set(id, existing ? appendRewriteVersions(existing, item) : id === rewriteId(item) ? item : { ...item, id });
   }
@@ -290,7 +305,12 @@ export function writeRewrite(
   id = base ? rewriteId(base) : 'legacy',
 ): RewriteMap {
   if (!parsePlainDate(date) || text.length > MAX_DIARY_CHARS || (base && base.date !== date)) return map;
-  if (map[date]?.deletedIds?.includes(id) || (base && id !== rewriteId(base))) return map;
+  if (base && id !== rewriteId(base)) return map;
+  if (map[date]?.deletedIds?.includes(id)) {
+    // Deleted on another device while this was being typed. The text stays, as an entry of its own.
+    if (!base || !text.trim()) return map;
+    id = liveId(id, map[date].deletedIds);
+  }
   const prior = byId(map[date]).get(id);
   const original = base?.original ?? '';
   const rewrite = base?.rewrite ?? '';

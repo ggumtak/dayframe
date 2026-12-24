@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { isTaskHidden } from '@/data/tasks';
+import { forgetCompleted, isTaskHidden, readTaskTags } from '@/data/tasks';
 import { runCopy } from '../taskRun/copy';
 import { showToast } from '@/lib/toast';
 import { api } from '@/lib/api';
@@ -18,7 +18,7 @@ export const useTaskKinds = () => useContext(TaskKinds);
 export function useKindProjection(tasks: Task[] | undefined, failed: boolean) {
   const restoring = useIsRestoring();
   const { data: tags, isError: tagsFailed } = useQuery({ queryKey: keys.tags, queryFn: api.tags });
-  const { data: links, isError: linksFailed } = useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
+  const { data: links, isError: linksFailed } = useQuery({ queryKey: keys.taskTags, queryFn: readTaskTags });
   const pending = useMutationState({
     // Other writes would only change the length of this list, and with it every reader of the kinds.
     filters: { mutationKey: ['write', 'task'], status: 'pending', predicate: m => !!pendingKind(m.options.mutationKey?.[2], m.state.variables) },
@@ -44,6 +44,7 @@ export function liveKinds(includeCompleted = false) {
 
 export function refreshKinds() {
   showToast(runCopy.loading, { actionLabel: '새로고침', onAction: () => {
+    forgetCompleted();
     for (const key of [keys.tasks, keys.completedTasks, keys.tags, keys.taskTags]) {
       void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: 'all' });
     }

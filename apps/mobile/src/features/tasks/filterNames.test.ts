@@ -89,6 +89,14 @@ test('only the refused one of several renames is taken back', () => {
   assert.deepEqual(run.see(renamesBetween([list('0', '일')], [list('0', '업무'), list('b', '일')])), ['#업무 @우리']);
 });
 
+test('two refused renames of one list in a row are both taken back', () => {
+  const run = phone('#업무', '#작업');
+  const other = [list('b', '일'), list('c', '작업')];
+  run.see(renamesBetween([list('a', '업무')], [list('a', '일')]));
+  assert.deepEqual(run.see(renamesBetween([list('a', '일')], [list('a', '작업')])), ['#작업', '#작업']);
+  assert.deepEqual(run.see(renamesBetween([list('a', '작업')], [list('a', '업무'), ...other])), ['#업무', '#작업']);
+});
+
 test('what was written comes back from storage whole or not at all', () => {
   assert.deepEqual(parseWritten('{}'), []);
   assert.deepEqual(parseWritten('[null, 1, {"mark":"#"}, {"mark":"#","item":{"id":"a","from":"b","to":"c"},"words":[{}]}]'), []);

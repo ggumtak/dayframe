@@ -49,9 +49,10 @@ import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import {
   deleteSavedFilter, pinnedSavedFilters, renameFilter, type SavedFilter, toggleSavedFilterPin, useSavedFilters,
 } from '@/features/tasks/savedFilters';
-import { positionsFor, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
+import { positionsFor, ROWS_SHOWN, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
+import { useRowTurns } from '@/features/tasks/useRowTurns';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -465,6 +466,14 @@ export default function Inbox() {
     const validIds = new Set(projectSections.map((s) => s.id));
     return tasks.filter((t) => !t.section_id || !validIds.has(t.section_id));
   }, [hasSections, tasks, projectSections]);
+
+  const lists = useMemo(() => {
+    const rows = (key: string, count: number) => ({ key, rows: collapsedSections.has(key) ? 0 : Math.min(count, ROWS_SHOWN) });
+    if (allProjectGroups) return allProjectGroups.map((group) => rows(group.key, group.tasks.length));
+    if (!hasSections) return [];
+    return [rows('', unsectionedTasks.length), ...projectSections.map((section) => rows(section.id, tasksBySection.get(section.id)?.length ?? 0))];
+  }, [allProjectGroups, hasSections, projectSections, tasksBySection, unsectionedTasks, collapsedSections]);
+  const waiting = useRowTurns(effectiveScope + listFilter, lists);
 
   const selectScope = useCallback((next: Scope) => {
     clearSelection();
@@ -1118,7 +1127,7 @@ export default function Inbox() {
                 )}>
                   {!collapsed ? (
                     <TaskRows
-                      model={model} tasks={group.tasks} hideProject selectedIds={selectedIds}
+                      model={model} tasks={group.tasks} later={waiting.has(group.key)} hideProject selectedIds={selectedIds}
                       onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   ) : null}
                 </SectionCard>
@@ -1161,7 +1170,7 @@ export default function Inbox() {
                     {!collapsed ? (
                       sectionTasks.length > 0 ? (
                         <TaskRows
-                          model={model} tasks={sectionTasks} sortable={canSortManually} hideProject
+                          model={model} tasks={sectionTasks} later={waiting.has(section.id)} sortable={canSortManually} hideProject
                           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                       ) : (
                         <Pressable

@@ -2,7 +2,7 @@ import { useTaskKinds } from './useTaskKinds';
 import { useLayout } from '@/lib/layoutContext';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, startTransition } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
@@ -28,6 +28,7 @@ import { SubtaskMenu } from './SubtaskMenu';
 import { TaskElapsedContext, TaskWaitContext } from './taskLinks';
 import { TaskMenu } from './TaskMenu';
 import { positionsFor } from './taskOrdering';
+import { ROWS_FIRST } from './useRowTurns';
 import { useTaskFlow } from './useTaskFlow';
 import { TaskSelectionContext } from './useTaskSelection';
 
@@ -267,6 +268,8 @@ export interface TaskRowsProps {
   tasks: Task[];
   /** Multi-day calendars replace many whole sections at once. Keep row gestures, skip per-row layout work. */
   staticLayout?: boolean;
+  /** Rows further down a screen of several lists, still waiting for their turn; see `useRowTurns`. */
+  later?: boolean;
   hideStart?: boolean;
   hideDate?: boolean;
   /** Leaves the project name off each row, for lists already grouped by project. */
@@ -427,12 +430,12 @@ export function useTaskRowRenderers({
 }
 
 /** Rows a list mounts before 더 보기: hundreds at once stall the screen. Drag lists place every row, so they show all. */
-const ROWS_SHOWN = 50;
+export const ROWS_SHOWN = 50;
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideStart, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
-  focusedTaskId, variant, badge, staticLayout,
+  focusedTaskId, variant, badge, staticLayout, later,
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -447,10 +450,19 @@ export const TaskRows = memo(function TaskRows({
   const rowBackground = onSurface ? colors.surface : restingBackground;
   const { reorder } = model;
   const [limit, setLimit] = useState(ROWS_SHOWN);
+  // A long list draws a screenful at once when it opens and the others right after, so a tab never waits for all.
+  // 0: the first rows, or none while it is `later`. 1: all of them, put there without an animation. 2: as usual.
+  const [stage, setStage] = useState(() => (later || tasks.length > ROWS_FIRST ? 0 : 2));
+  useEffect(() => {
+    if (stage < 2 && !later) startTransition(() => setStage(stage + 1));
+  }, [stage, later]);
+  const first = later ? 0 : ROWS_FIRST;
+  const opening = stage === 0 && !selecting && !focusedTaskId && tasks.length > first;
   // Selecting shows every row (전체 선택 must never act on hidden ones), and the keyboard cursor pulls its row in.
   const cursorAt = focusedTaskId && tasks.length > limit ? tasks.findIndex((task) => task.id === focusedTaskId) : -1;
-  const shown = selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
-  const more = tasks.length > shown.length ? (
+  const shown = opening ? tasks.slice(0, first)
+    : selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
+  const more = !opening && tasks.length > shown.length ? (
     <Pressable
       accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
       style={({ pressed }) => [styles.more, { opacity: pressed ? 0.6 : 1 }]}>
@@ -468,7 +480,7 @@ export const TaskRows = memo(function TaskRows({
   if (allowSort) {
     return (
       <SortableList
-        items={tasks} keyOf={keyOfTask}
+        items={opening ? shown : tasks} keyOf={keyOfTask} enabled={!opening}
         renderItem={(task, index) => renderRow(task, index === tasks.length - 1)}
         renderDetail={(task, index) => renderSubtasks(task, index === tasks.length - 1)}
         onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={hold} />
@@ -489,7 +501,7 @@ export const TaskRows = memo(function TaskRows({
           <Animated.View
             key={task.id}
             layout={reduced ? undefined : ROW_LAYOUT}
-            entering={reduced ? undefined : ROW_ENTERING}
+            entering={reduced || stage < 2 ? undefined : ROW_ENTERING}
             exiting={reduced ? undefined : ROW_EXITING}
             style={{ backgroundColor: rowBackground }}>
             {renderTask(task, index === shown.length - 1)}

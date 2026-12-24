@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { fakeSession } from './fixtures.mjs';
 import { handleAnthropic, isAnthropicMessages } from './mock-anthropic.mjs';
-import { createMockApi, isApiPath, isAuthPath } from './mock-api.mjs';
+import { createMockApi, isApiPath, isAuthPath, isTablePath } from './mock-api.mjs';
 import { serve } from './server.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -230,7 +230,7 @@ async function takeShot(browser, baseUrl, shot, options) {
         if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
         return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: 'false' });
       }
-      if (isApiPath(pathname) || isAuthPath(pathname)) {
+      if (isApiPath(pathname) || isAuthPath(pathname) || isTablePath(pathname)) {
         const method = request.method();
         if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
         let body;
