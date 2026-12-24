@@ -1,7 +1,7 @@
 import { recordStorage } from '@/features/sync/storage';
 import { readPreference, useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
 
-import { type AiModelId, DEFAULT_MODEL, isModelId } from './models';
+import { type AiModelId, currentModel, DEFAULT_MODEL } from './models';
 import type { WeeklyReview } from './schemas';
 import type { ReviewRange } from './review';
 
@@ -21,7 +21,8 @@ function accept(raw: unknown): Partial<AiPrefs> {
   const value = raw as Record<string, unknown>;
   const minutes = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 24 * 60 ? v : undefined);
   const result: Partial<AiPrefs> = {};
-  if (isModelId(value.model)) result.model = value.model;
+  const model = currentModel(value.model);
+  if (model) result.model = model;
   const start = minutes(value.dayStart);
   const end = minutes(value.dayEnd);
   if (start !== undefined && end !== undefined && end > start) Object.assign(result, { dayStart: start, dayEnd: end });
@@ -53,7 +54,8 @@ export async function readCachedReview(): Promise<CachedReview | null> {
     const raw = await recordStorage.getItem(REVIEW_KEY);
     if (!raw) return null;
     const value = JSON.parse(raw) as CachedReview;
-    return value && value.review && typeof value.review.headline === 'string' && value.range ? value : null;
+    if (!value || !value.review || typeof value.review.headline !== 'string' || !value.range) return null;
+    return { ...value, model: currentModel(value.model) ?? DEFAULT_MODEL };
   } catch {
     return null;
   }

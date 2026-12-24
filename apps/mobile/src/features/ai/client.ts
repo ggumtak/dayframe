@@ -4,7 +4,7 @@
 // - Requests are non-streaming (React Native's fetch cannot stream) and cancellable through `signal`.
 // - Replies use structured outputs (`output_config.format`): forced tool use and assistant prefill are
 //   rejected by these models. Thinking is always on; `output_config.effort` sets how much.
-// - Opus 5.5 and Sonnet 5.5 send `fallbacks: "default"` (beta server-side-fallback-2026-07-01), so a request
+// - Opus 5.6 and Sonnet 5.6 send `fallbacks: "default"` (beta server-side-fallback-2026-07-01), so a request
 //   their safety classifiers decline is retried on the model Anthropic recommends, inside the same call.
 //   Haiku 5.5 has no server-side fallback. Neither could be tried against the live API when this was
 //   written, so a 400 invalid_request_error on a request that sent them is retried once without them, and
@@ -144,6 +144,10 @@ export async function runAi<T>({ feature, system, user, userPrefix, schema, effo
     if (response.stop_reason === 'max_tokens' || response.stop_reason === 'model_context_window_exceeded') {
       throw new AiError('max_tokens', `stop_reason ${response.stop_reason} · 출력 ${response.usage.output_tokens} 토큰`);
     }
+    // New with 5.6 and not in the SDK's types yet: the reply does not fit the schema. Asking again usually helps.
+    if ((response.stop_reason as string | null) === 'schema_enforcement_failed') {
+      throw new AiError('invalid', `stop_reason schema_enforcement_failed · ${response.model}`);
+    }
     const text = response.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
     let raw: unknown;
     try {
@@ -160,7 +164,7 @@ export async function runAi<T>({ feature, system, user, userPrefix, schema, effo
 }
 
 /**
- * 책 찾기: one web-search request on the owner's own key, pinned to Sonnet 5.5 whatever the global model
+ * 책 찾기: one web-search request on the owner's own key, pinned to Sonnet 5.6 whatever the global model
  * preference. Only the system prompt and the user text the caller builds are sent (see bookSearch.ts).
  */
 export async function runAiSearch({ system, user, signal }: {

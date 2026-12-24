@@ -1,25 +1,33 @@
 // Models the owner can choose, what they cost, and how the key is shown. No React Native imports: tested with node:test.
 
-export type AiModelId = 'claude-opus-5-5' | 'claude-sonnet-5-5' | 'claude-haiku-5-5';
+export type AiModelId = 'claude-opus-5-6' | 'claude-sonnet-5-6' | 'claude-haiku-5-5';
 export type AiEffort = 'low' | 'medium';
 
-export const DEFAULT_MODEL: AiModelId = 'claude-sonnet-5-5';
+export const DEFAULT_MODEL: AiModelId = 'claude-sonnet-5-6';
 
 export const AI_MODELS: { id: AiModelId; name: string; note: string }[] = [
-  { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', note: '균형 잡힌 성능 · 기본' },
-  { id: 'claude-opus-5-5', name: 'Opus 5.5', note: '가장 정교함 · 두 배 비용' },
+  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', note: '균형 잡힌 성능 · 기본' },
+  { id: 'claude-opus-5-6', name: 'Opus 5.6', note: '가장 정교함 · 두 배 비용' },
   { id: 'claude-haiku-5-5', name: 'Haiku 5.5', note: '가장 빠르고 저렴함' },
 ];
 
 /** US dollars per million tokens (standard rate, prompts under 100K tokens). */
 export const PRICING: Record<AiModelId, { input: number; output: number }> = {
-  'claude-opus-5-5': { input: 4, output: 20 },
-  'claude-sonnet-5-5': { input: 2, output: 10 },
+  'claude-opus-5-6': { input: 4, output: 20 },
+  'claude-sonnet-5-6': { input: 2, output: 10 },
   'claude-haiku-5-5': { input: 0.1, output: 0.5 },
 };
 
 export const isModelId = (value: unknown): value is AiModelId =>
-  value === 'claude-opus-5-5' || value === 'claude-sonnet-5-5' || value === 'claude-haiku-5-5';
+  value === 'claude-opus-5-6' || value === 'claude-sonnet-5-6' || value === 'claude-haiku-5-5';
+
+const REPLACED: Record<string, AiModelId> = { 'claude-opus-5-5': 'claude-opus-5-6', 'claude-sonnet-5-5': 'claude-sonnet-5-6' };
+
+/** A model saved on a phone or in a backup, as the one offered now. Nothing for an unknown one. */
+export function currentModel(value: unknown): AiModelId | undefined {
+  if (isModelId(value)) return value;
+  return typeof value === 'string' && Object.hasOwn(REPLACED, value) ? REPLACED[value] : undefined;
+}
 
 /** Haiku 5.5 has no server-side refusal fallback; the other two take `fallbacks: "default"`. */
 export const hasServerFallback = (model: AiModelId): boolean => model !== 'claude-haiku-5-5';

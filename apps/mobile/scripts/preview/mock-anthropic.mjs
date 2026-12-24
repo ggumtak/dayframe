@@ -473,7 +473,7 @@ export function handleAnthropic(method, headers, body, log) {
   if (key.includes('nofallback') && body?.fallbacks !== undefined) {
     return error(400, 'invalid_request_error', `Unexpected value(s) \`${betas.join(',')}\` for the \`anthropic-beta\` header.`);
   }
-  if (!['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].includes(model)) return error(404, 'not_found_error', 'model: ' + model);
+  if (!['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'].includes(model)) return error(404, 'not_found_error', 'model: ' + model);
   for (const banned of ['temperature', 'top_p', 'top_k']) if (banned in body) return error(400, 'invalid_request_error', banned + ' is not supported');
   if (body.tool_choice && ['any', 'tool'].includes(body.tool_choice.type)) return error(400, 'invalid_request_error', 'tool_choice: type "tool" and "any" are not supported for this model.');
   if (body.thinking && body.thinking.type !== 'adaptive') return error(400, 'invalid_request_error', 'thinking.type must be adaptive');
