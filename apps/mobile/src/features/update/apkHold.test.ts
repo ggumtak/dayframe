@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { afterEach, before, beforeEach, mock, test } from 'node:test';
 
+import type { GoingOn } from './autoApply.ts';
 import { apkHeld, heldInMoment, readyToClose, setApkInUse } from './apkHold.ts';
 
-const quiet = {
-  updateId: null, awayMs: 0, inFront: true, onTab: true, used: true, openedByLink: true, apkUpdate: true, somethingOpen: false, messageShown: false,
-  focusRunning: false, meditation: false, routineRun: false, unsavedText: false, unsent: false,
+const quiet: GoingOn = {
+  onTab: true, apkUpdate: true, somethingOpen: false, sheetOpen: false, fieldFocused: false, unsavedText: false, messageShown: false,
+  workGoingOn: false, focusRunning: false, onBreak: false, focusChosen: false, taskRun: false, routineRun: false, meditation: false,
+  workout: false, assistantWaiting: false, unsent: false,
 };
 let undo = () => {};
 afterEach(() => undo());
@@ -14,7 +16,8 @@ afterEach(() => undo());
 test('anything the user is in the middle of holds an update, also what is added later', () => {
   assert.equal(heldInMoment(quiet, 'idle'), null);
   assert.equal(heldInMoment(quiet, 'tapped'), null);
-  for (const key of ['focusRunning', 'meditation', 'routineRun', 'unsavedText', 'unsent', 'somethingNew']) {
+  const kinds = Object.keys(quiet).filter((key) => !['onTab', 'apkUpdate', 'messageShown'].includes(key));
+  for (const key of [...kinds, 'somethingNew']) {
     assert.equal(heldInMoment({ ...quiet, [key]: true }, 'idle'), key);
     assert.equal(heldInMoment({ ...quiet, [key]: true }, 'tapped'), key);
   }
@@ -34,19 +37,17 @@ test('while nothing answers, or the answer fails, every update is held', async (
   assert.equal(await readyToClose('tapped'), false);
 });
 
-test('the app closes only once everything is saved and still nothing goes on', async () => {
-  let looks = 0;
-  const ready = (save: () => Promise<boolean>, second: object = quiet) => {
+test('the app closes only once everything is saved and nothing has begun meanwhile', async () => {
+  let now = quiet;
+  const ready = (save: () => Promise<boolean>) => {
     undo();
-    looks = 0;
-    undo = setApkInUse({ look: async () => (++looks === 1 ? quiet : second), save });
+    undo = setApkInUse({ look: async () => now, save });
     return readyToClose('idle');
   };
   assert.equal(await ready(async () => true), true);
-  assert.equal(looks, 2);
   assert.equal(await ready(async () => false), false);
   assert.equal(await ready(async () => { throw new Error('full'); }), false);
-  assert.equal(await ready(async () => true, { ...quiet, focusRunning: true }), false);
+  assert.equal(await ready(async () => { now = { ...quiet, focusRunning: true }; return true; }), false);
 });
 
 // The tapped update and the two entry points without a screen, with the app's own code; only Android is replaced.
@@ -110,7 +111,7 @@ test('a tapped update closes the app only after a pause, and only when nothing g
 test('with a timer, a player or an open popup Android asks first', async () => {
   undo = setApkInUse({ look: async () => ({ ...quiet, focusRunning: true }), save: async () => { state.log.push('save'); return true; } });
   await tapped();
-  assert.deepEqual(state.log, ['save', 'ask']);
+  assert.deepEqual(state.log, ['save', 'save', 'ask']);
   undo();
   undo = setApkInUse({ look: async () => quiet, save: async () => true });
   Object.assign(state, { log: [], playing: true });
@@ -119,7 +120,7 @@ test('with a timer, a player or an open popup Android asks first', async () => {
 });
 
 test('something begun during the pause stops the silent install', async () => {
-  let now: object = quiet;
+  let now = quiet;
   undo = setApkInUse({ look: async () => now, save: async () => true });
   mock.timers.enable({ apis: ['setTimeout'] });
   try {

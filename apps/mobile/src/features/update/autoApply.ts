@@ -47,6 +47,10 @@ export interface Moment {
   unsent: boolean;
 }
 
+/** What holds back anything that closes the app, whenever it does. */
+export type GoingOn = Omit<Moment,
+  'updateId' | 'runningId' | 'triedId' | 'awayMs' | 'sinceReturnMs' | 'inFront' | 'used' | 'openedByLink'>;
+
 const never = [
   'used', 'openedByLink', 'somethingOpen', 'sheetOpen', 'fieldFocused', 'unsavedText', 'messageShown', 'workGoingOn',
   'focusRunning', 'onBreak', 'focusChosen', 'taskRun', 'routineRun', 'meditation', 'workout', 'assistantWaiting', 'apkUpdate', 'unsent',

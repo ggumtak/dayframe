@@ -21,7 +21,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'expo-notifications', 'expo-localization', 'react-native',
   '@/features/settings/accountPreferences', '@/features/settings/prefsStore', '@/features/widget/render', '@/lib/api', '@/lib/shared',
-  './cancel', './complete', './overrides', './settings']);
+  './cancel', './complete', './overrides', './settings', '../../../modules/apk-installer']);
 const { state } = await import(mock);
 let notify: typeof import('./notify.ts');
 before(async () => {

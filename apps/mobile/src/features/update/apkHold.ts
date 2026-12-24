@@ -1,10 +1,9 @@
+import type { GoingOn } from './autoApply.ts';
+
 /** What an APK update asks before it closes the app. No platform imports, so it runs under node:test. */
 export interface ApkInUse {
-  /**
-   * Everything the user may be in the middle of, read now: the moment the over-the-air update looks at. Each true
-   * answer holds the update, also one added later, except those in `beside`.
-   */
-  look(): Promise<object>;
+  /** Everything the user may be in the middle of, read now. A kind added later holds the update too. */
+  look(): Promise<GoingOn>;
   /** Puts everything on disk. False when that failed. */
   save(): Promise<boolean>;
 }
@@ -12,17 +11,13 @@ export interface ApkInUse {
 /** 'idle': the app was left and closes unseen. 'tapped': the user asked for the update on its own screen. */
 export type ApkUpdateKind = 'idle' | 'tapped';
 
-/** Says where the app is or how it was opened, not that something would be lost. */
-const beside: Record<ApkUpdateKind, readonly string[]> = {
-  idle: ['inFront', 'used', 'openedByLink', 'apkUpdate', 'onTab'],
-  tapped: ['inFront', 'used', 'openedByLink', 'apkUpdate', 'onTab', 'messageShown'],
-};
-
-export function heldInMoment(moment: object, kind: ApkUpdateKind): string | null {
-  const seen = Object.entries(moment);
-  // Left on a screen opened from a tab: the user would come back to another one.
-  if (kind === 'idle' && seen.some(([key, value]) => key === 'onTab' && value !== true)) return 'onTab';
-  return seen.find(([key, value]) => value === true && !beside[kind].includes(key))?.[0] ?? null;
+export function heldInMoment({ onTab, ...now }: GoingOn, kind: ApkUpdateKind): string | null {
+  // Left on a screen opened from a tab: the user would come back to another one, without what it kept.
+  if (kind === 'idle' && !onTab) return 'onTab';
+  const held = Object.entries(now).find(([key, value]) => value
+    // The update itself, and for a tapped one a message that was on screen when it was tapped.
+    && key !== 'apkUpdate' && !(kind === 'tapped' && key === 'messageShown'));
+  return held?.[0] ?? null;
 }
 
 let inUse: ApkInUse | null = null;
@@ -51,7 +46,7 @@ export async function saveForApk(): Promise<boolean> {
   }
 }
 
-/** Whether the app may close: nothing going on, everything on disk, and still nothing going on. */
+/** Whether the app may close: everything is on disk, and after that nothing is going on. */
 export async function readyToClose(kind: ApkUpdateKind): Promise<boolean> {
-  return await apkHeld(kind) === null && await saveForApk() && await apkHeld(kind) === null;
+  return await saveForApk() && await apkHeld(kind) === null;
 }

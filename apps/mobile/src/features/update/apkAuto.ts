@@ -17,17 +17,10 @@ import type { ReleaseInfo } from './version';
 const file = () => new File(Paths.cache, 'dayframe-auto-update.apk');
 
 const RECORD_KEY = 'dayframe-apk-auto-v1';
-const rings = new Set<() => unknown[] | Promise<unknown[]>>();
 
-/** Adds times (ms) at which the app must be able to ring, besides its scheduled notifications. */
-export function addRingTimes(read: () => unknown[] | Promise<unknown[]>): () => void {
-  rings.add(read);
-  return () => { rings.delete(read); };
-}
-
+/** When the app has to ring. All its alerts are scheduled notifications; the native alarms belong to a run, which holds. */
 async function ringTimes(): Promise<unknown[]> {
-  const [alerts, ...others] = await Promise.all([Notifications.getAllScheduledNotificationsAsync(), ...[...rings].map((read) => read())]);
-  return [...alerts.map(({ trigger }) => (trigger as { value?: unknown } | null)?.value), ...others.flat()];
+  return (await Notifications.getAllScheduledNotificationsAsync()).map(({ trigger }) => (trigger as { value?: unknown } | null)?.value);
 }
 
 const auto = createApkAuto({
@@ -53,6 +46,8 @@ const auto = createApkAuto({
 });
 
 onCancelIdleInstall(auto.drop);
+
+export const fetchingApk = auto.fetching;
 
 /** The already downloaded and checked APK of that release, or null. */
 export function readyApk(release: ReleaseInfo): File | null {

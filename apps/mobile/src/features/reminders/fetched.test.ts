@@ -15,7 +15,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
-    defineTask: (_, run) => { state.button = run; } };
+    defineTask: (_, run) => { state.button = run; }, disarmIdleInstall: () => { state.disarmed++; } };
   export const defineTask = (_, run) => { state.button = run; };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
   export const auth = { getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
@@ -90,7 +90,7 @@ async function waiting(...writes: [string[], unknown][]) {
 let list: Task[];
 beforeEach(() => {
   list = [];
-  Object.assign(state, { unreadable: '', granted: true, session: 'me', scheduling: null, alerts: new Map(), log: [], ids: 0,
+  Object.assign(state, { unreadable: '', granted: true, session: 'me', scheduling: null, alerts: new Map(), log: [], ids: 0, disarmed: 0,
     disk: new Map([['dayframe-account', 'me'], ['dayframe-widget', '{"signedIn":true,"tasks":[]}'], ['dayframe-reminder-settings', settings()]]),
     api: { openTasks: async () => [...list], projects: async () => [{ id: 'home', name: 'home' }], completionsSince: async () => [] },
   });
@@ -106,6 +106,16 @@ test('a task added on another device rings although the app stays closed, once',
   // Nor does the app plan it again when it opens.
   await app(list, { list: { at: Date.now() + 1, known: new Set([milk.id]) } });
   assert.deepEqual(state.log, ['+task1']);
+});
+
+test('an alert planned while the app is away takes a waiting app update back, a refresh without one does not', async () => {
+  await refresh();
+  assert.equal(state.disarmed, 0);
+  list = [task(1, soon(2 * HOUR))];
+  await refresh();
+  assert.equal(state.disarmed, 1);
+  await refresh();
+  assert.equal(state.disarmed, 1);
 });
 
 test('a task moved, completed or deleted on another device keeps no old alert', async () => {

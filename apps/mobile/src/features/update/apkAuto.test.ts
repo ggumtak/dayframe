@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -196,6 +197,35 @@ test('the record on disk is read only when it is whole', () => {
   const record = { build: 30900, fails: 1, failedAt: 5, givenUp: false };
   assert.deepEqual(parseApkRecord(JSON.stringify(record)), record);
   for (const raw of [null, '', '{', 'null', '{"build":30900}', JSON.stringify({ ...record, build: 'x' })]) assert.equal(parseApkRecord(raw), null);
+});
+
+test('what goes on is asked after everything else, right before the install is handed over', async () => {
+  const order: string[] = [];
+  const { auto, state } = fake({
+    ringTimes: async () => { order.push('alarms'); return []; }, readyToClose: async () => { order.push('in use'); return true; },
+    arm: async () => { order.push('arm'); return 'armed'; },
+  });
+  await auto.aim(release('3.9.0'));
+  state.active = false;
+  await auto.left();
+  assert.deepEqual(order, ['alarms', 'in use', 'arm']);
+});
+
+test('it is known while a release is being fetched, so that no restart cuts it short', async () => {
+  let arrive = () => {};
+  const { auto, state } = fake({ download: () => new Promise((resolve) => { arrive = () => { state.file = 30900; resolve('file:///auto.apk'); }; }) });
+  assert.equal(auto.fetching(), false);
+  const going = auto.aim(release('3.9.0'));
+  await new Promise(setImmediate);
+  assert.equal(auto.fetching(), true);
+  arrive();
+  await going;
+  assert.equal(auto.fetching(), false);
+});
+
+test('a dismissed quick add has lost its text before an install may come', () => {
+  const kept = /DRAFT_TTL_MS = (\d+) \* 60 \* 1000/.exec(readFileSync(new URL('../quick-add/QuickAdd.tsx', import.meta.url), 'utf8'));
+  assert.ok(IDLE_DELAY_MS > Number(kept?.[1]) * 60_000);
 });
 
 test('an update by hand stops the one fetched ahead, which goes on afterwards', async () => {

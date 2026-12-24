@@ -1,3 +1,4 @@
+import { AWAY_MS } from './autoApply.ts';
 import { type ReleaseInfo, type UpdateFailure, versionCodeOf } from './version.ts';
 
 /**
@@ -5,8 +6,8 @@ import { type ReleaseInfo, type UpdateFailure, versionCodeOf } from './version.t
  * apkAuto.ts connects it to the phone.
  */
 
-/** The app has to have been left this long before an update may install. */
-export const IDLE_DELAY_MS = 5 * 60_000;
+/** The app has to have been left this long, as for an over-the-air update: a dismissed quick add keeps its text for ten minutes. */
+export const IDLE_DELAY_MS = AWAY_MS;
 /** An update that found no quiet moment in this time waits for the app to be opened again. */
 export const IDLE_EXPIRY_MS = 3 * 24 * 60 * 60_000;
 export const DOWNLOAD_RETRY_MS = 60 * 60_000;
@@ -151,10 +152,11 @@ export function createApkAuto(phone: ApkAutoPhone) {
     const { uri, build } = ready;
     const stale = () => mine !== turn || phone.active() || target?.build !== build;
     try {
-      if (!await phone.readyToClose() || stale()) return;
+      const times = await phone.ringTimes();
+      // Asked last, so that the answer is not old when the install is handed over.
+      if (stale() || !await phone.readyToClose() || stale()) return;
       const now = phone.now();
-      const quiet = quietTimes(await phone.ringTimes(), now);
-      if (stale()) return;
+      const quiet = quietTimes(times, now);
       const answer = await phone.arm(uri, build, IDLE_DELAY_MS, now + IDLE_EXPIRY_MS, quiet);
       if (stale()) phone.disarm();
       if (answer === 'missing') ready = null;
@@ -185,6 +187,8 @@ export function createApkAuto(phone: ApkAutoPhone) {
       phone.disarm();
       return prepare();
     },
+    /** While a release is being fetched ahead. */
+    fetching: () => running !== null,
     /** Drops an arming that is under way. */
     drop(): void { turn++; },
     /** Deletes a download that is of no more use: installed since, broken or another app's. Once per start. */
