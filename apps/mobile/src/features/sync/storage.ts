@@ -204,6 +204,9 @@ function keepBroken(r: Replica, raw: string) {
   return pack(diaryKey, { ...Object.fromEntries(r.broken), ...days });
 }
 
+/** What the disk refused and nothing tries again: rows of this phone alone, such as a draft. Stored later, it is off this list. */
+const refused = new Set<string>();
+
 function write(key: string, raw: string | null) {
   const r = replica;
   // Account store resets run after detach and must leave offline choices intact.
@@ -227,8 +230,12 @@ function write(key: string, raw: string | null) {
     if (r && key === diaryKey) await payOwed(r);
     await (raw === null ? recordDisk.removeItem(target) : recordDisk.setItem(target, raw));
   });
+  if (!r || !allowed.has(key)) return persisted.then(() => { refused.delete(target); }, (error) => {
+    refused.add(target);
+    throw error;
+  });
   return persisted.then(() => {
-    if (r?.raw.get(key) === raw) r.pendingDisk.delete(key);
+    if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
   });
 }
 
@@ -1055,7 +1062,7 @@ let sending = false;
  * be sent is safe: it is compared with its base again at the next start.
  */
 export function recordsAtRisk(): boolean {
-  return !replica || sending || replica.pendingDisk.size > 0 || replica.unanswered.size > 0;
+  return !replica || sending || replica.pendingDisk.size > 0 || replica.unanswered.size > 0 || refused.size > 0;
 }
 
 /** Tries a failed write again. An exchange does so first, but none runs offline or in the background, where the app may be killed next. */
