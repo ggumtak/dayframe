@@ -26,6 +26,12 @@ test('what both wrote in one place stays, this device\'s first', () => {
   assert.equal(mergeNotes('약속', '약속 강남', ''), '약속 강남');
 });
 
+test('changes to neighbouring lines leave no line of before behind', () => {
+  assert.equal(mergeNotes(lines('p', 'q'), lines('p', 'q2'), lines('p1', 'q')), lines('p1', 'q2'));
+  assert.equal(mergeNotes(lines('p', 'q'), lines('p', 'q2'), 'q'), 'q2');
+  assert.equal(mergeNotes(lines('p', 'q'), lines('p', 'q2'), 'p1\r\nq'), lines('p1', 'q2'));
+});
+
 test('saves of a text still being typed, and one sent twice, add nothing double', () => {
   // The queue sends each step on its own, each made from the one before.
   const steps = ['약속', '약속 3', '약속 3시', lines('약속 3시', '우산')];

@@ -34,7 +34,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const runCopy = { loading: '' };
   export const EMPTY_SESSION_MOD = { id: '', pausedAt: null, pausedMs: 0, extraSeconds: 0 }, STOPWATCH_MAX_SECONDS = 28800;
   export const focusSessionModReady = async () => state.mod ?? EMPTY_SESSION_MOD;
-  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; state.savedCut = state.saves; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
+  export const endRefused = async vars => state.end ?? null, closeRefused = async (vars, end, another) => { state.closed = vars.id + (another ? ' but its alerts' : ''); state.savedCut = state.saves; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
 `);
 const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared', '@/features/settings/prefsStore',
   '@/features/focus/refused', '@/features/focus/prefs', '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
@@ -417,12 +417,12 @@ test('a session begun offline while another device runs one is kept', async () =
     assert.deepEqual([saved.map(item => [item.status, item.ended_at]), state.closed, state.told], [[['completed', first]], 'mine', 'mine']);
     other = { ...other, status: 'running' };
   }
-  // A session begun since keeps its alert.
+  // The alerts of a session begun since stay.
   saved = [];
   state.closed = null;
   client.setQueryData(keys.focus, [{ ...mine, id: 'next', status: 'running' }]);
   await run(writes.startFocus, { ...mine, cut_at: at(-1) });
-  assert.deepEqual([saved.length, state.closed], [1, null]);
+  assert.deepEqual([saved.length, state.closed], [1, 'mine but its alerts']);
 
   // Ended by the owner while the answers were on their way: that end counts.
   saved = [];
