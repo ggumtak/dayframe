@@ -1,3 +1,4 @@
+import { mergeNotes } from '@/features/tasks/noteMerge';
 import { type ListLook, listChecks, patchProjectMeta, projectMetaReady, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
@@ -297,11 +298,27 @@ queryClient.setMutationDefaults(writes.createTask, {
   onSettled: () => settle(keys.tasks, keys.taskTags, keys.projects, keys.tags),
 });
 
-export interface UpdateTaskVars { id: string; patch: TaskPatch }
+export interface UpdateTaskVars {
+  id: string;
+  patch: TaskPatch;
+  /** The text `patch.notes` was made from. With it, what another device wrote there meanwhile is kept. */
+  notesFrom?: string;
+}
+
+const MAX_NOTES = 10_000;
+
+async function sendTaskUpdate({ id, patch, notesFrom }: UpdateTaskVars): Promise<Task> {
+  if (notesFrom === undefined || !('notes' in patch) || patch.notes === undefined) return api.updateTask(id, patch);
+  const { api: account, current } = accountWrite();
+  const there = (await account.task(id)).notes ?? '';
+  current();
+  const notes = mergeNotes(notesFrom, patch.notes ?? '', there);
+  return account.updateTask(id, notes.length > MAX_NOTES ? patch : { ...patch, notes: notes.trim() ? notes : null });
+}
 
 queryClient.setMutationDefaults(writes.updateTask, {
   scope,
-  mutationFn: (vars: UpdateTaskVars) => api.updateTask(vars.id, vars.patch),
+  mutationFn: sendTaskUpdate,
   onMutate: async (vars: UpdateTaskVars) => {
     await hold(keys.tasks);
     // Mirrors the server: a one-time move remembers the slot it left; any other schedule edit starts afresh.
@@ -1074,7 +1091,7 @@ export function useTaskActions() {
       });
       return id;
     },
-    update: (id: string, patch: TaskPatch) => update({ id, patch }),
+    update: (id: string, patch: TaskPatch, notesFrom?: string) => update({ id, patch, ...(notesFrom === undefined ? {} : { notesFrom }) }),
     complete: (task: Task, doneAt?: string | null) => complete(completionVars(task, doneAt)),
     reopen: (task: Task) => reopen(task),
     remove: (id: string) => remove(id),

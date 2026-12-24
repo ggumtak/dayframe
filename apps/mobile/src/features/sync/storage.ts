@@ -1041,6 +1041,12 @@ export async function saveRecordEdits(owner: string): Promise<[string, string | 
   return [...r.pendingDisk].map(key => [key, r.raw.get(key) ?? null]);
 }
 
+/** Tries a failed write again. An exchange does so first, but none runs offline or in the background, where the app may be killed next. */
+export async function retryFailedSaves(owner: string): Promise<void> {
+  const r = replica;
+  if (r?.id === owner && r.pendingDisk.size) await savePending(r).catch(() => {});
+}
+
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;
 
 let exchangeQueue: Promise<unknown> = Promise.resolve();

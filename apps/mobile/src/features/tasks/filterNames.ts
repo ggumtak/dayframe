@@ -58,12 +58,10 @@ const KEPT = 20;
  * alone the filter would seem to mean that list. `written` is what the earlier calls gave back.
  */
 export function followRenames(filters: SavedFilter[], written: Written[], lists: Renames, tags: Renames): Followed {
-  const refused = written.filter(({ mark, item }) => (mark === '#' ? lists : tags).changes
-    .some(({ id, from, to }) => id === item.id && from === item.to && to === item.from));
-  const undo = refused.flatMap(({ words }) => words);
-  const restored = undo.length ? editWords(filters, (word, place, filter) =>
+  const refused = [...lists.changes.flatMap(change => stepsBack(written, '#', change)), ...tags.changes.flatMap(change => stepsBack(written, '@', change))];
+  const restored = refused.reduce((now, { words }) => editWords(now, (word, place, filter) =>
     // Words added in front since move it. Then only a word that is there once can be told.
-    undo.find(old => old.filter === filter && old.to === word && (old.place === place || once(filters, filter, word)))?.from ?? word) : filters;
+    words.find(old => old.filter === filter && old.to === word && (old.place === place || once(now, filter, word)))?.from ?? word), filters);
   const added = new Map<Rename, Written>();
   const next = editWords(restored, (word, place, filter) => {
     const [, sign, mark, rest] = /^(-?)([#@])(.+)$/s.exec(word) ?? [];
@@ -78,6 +76,19 @@ export function followRenames(filters: SavedFilter[], written: Written[], lists:
   });
   if (!refused.length && !added.size) return { filters: next, written };
   return { filters: next, written: [...written.filter(entry => !refused.includes(entry)), ...added.values()].slice(-KEPT) };
+}
+
+/** The renames `change` takes back, the latest first. Several refused in a row come back as one. */
+function stepsBack(written: readonly Written[], mark: Mark, { id, from, to }: Rename): Written[] {
+  const steps: Written[] = [];
+  let name = from;
+  for (const entry of [...written].reverse()) {
+    if (entry.mark !== mark || entry.item.id !== id || entry.item.to !== name) continue;
+    steps.push(entry);
+    name = entry.item.from;
+    if (name === to) return steps;
+  }
+  return [];
 }
 
 const once = (filters: SavedFilter[], id: string, word: string) =>

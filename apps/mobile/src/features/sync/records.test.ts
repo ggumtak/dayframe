@@ -229,14 +229,20 @@ test('one rewrite row keeps independent additions, even from an empty day, and c
   assert.deepEqual(mergeRecord(key, all, left, right), conflict);
   assert.deepEqual(mergeRecord(key, right, right, conflict), conflict);
   const deleted = { ...a, more: [c], deletedIds: ['b'] };
-  for (const base of [null, all]) {
-    assert.deepEqual(mergeRecord(key, base, deleted, left), deleted);
-    assert.deepEqual(mergeRecord(key, base, right, deleted), deleted);
-  }
+  // Unchanged elsewhere, or with nothing to tell a change by, a deletion stands.
+  assert.deepEqual(mergeRecord(key, all, deleted, all), deleted);
+  assert.deepEqual(mergeRecord(key, all, all, deleted), deleted);
+  assert.deepEqual(mergeRecord(key, null, deleted, left), deleted);
+  assert.deepEqual(mergeRecord(key, null, right, deleted), deleted);
+  // Written on elsewhere before the deletion was known, the text stays under a new id.
+  const kept = (entry: typeof b) => ({ ...a, more: [{ ...entry, id: 'restore-b' }, c], deletedIds: ['b'] });
+  assert.deepEqual(mergeRecord(key, all, deleted, left), kept(phone));
+  assert.deepEqual(mergeRecord(key, all, right, deleted), kept(tablet));
   const withoutFirst = { ...b, more: [c], deletedIds: ['a'] };
   assert.deepEqual(mergeRecord(key, all, withoutFirst, left), { ...phone, more: [c], deletedIds: ['a'] });
   const none = { date, deletedIds: ['a', 'b', 'c'] };
-  assert.deepEqual(mergeRecord(key, all, none, conflict), none);
+  assert.deepEqual(mergeRecord(key, all, none, all), none);
+  assert.deepEqual(mergeRecord(key, conflict, none, conflict), none);
   assert.deepEqual(mergeRecord(key, all, { ...all, more: [b, c, make('d', 4)] }, none),
     { ...make('d', 4), deletedIds: none.deletedIds });
 });
