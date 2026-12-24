@@ -1,5 +1,6 @@
 import { createLocalStore } from '@/lib/localStore';
 
+import { followRenames, parseWritten, type Renames, type Written } from './filterNames';
 import {
   addSavedFilter,
   DEFAULT_SAVED_FILTERS,
@@ -45,9 +46,16 @@ export function saveFilter(input: NewSavedFilterInput): void {
   store.set((prev) => addSavedFilter(prev, input));
 }
 
+/** Renames that a refusal may still take back, which can come after a restart. On this phone only: never synced, never in a backup. */
+const written = createLocalStore<Written[]>({ key: 'dayframe-filter-renames-v1', initial: [], parse: parseWritten, accountScoped: true });
+
 /** Edits the stored filters once they are read. Before that, it would replace them with the starter set. */
-export async function editFilters(edit: (filters: SavedFilter[]) => SavedFilter[], current: () => boolean): Promise<void> {
-  if (await store.getWhenReady().then(() => true, () => false) && current()) store.set(edit);
+export async function followInFilters(lists: Renames, tags: Renames, current: () => boolean): Promise<void> {
+  const ready = await Promise.all([store.getWhenReady(), written.getWhenReady()]).then(() => true, () => false);
+  if (!ready || !current()) return;
+  const next = followRenames(store.get(), written.get(), lists, tags);
+  written.set(next.written);
+  store.set(next.filters);
 }
 
 /** Undo just the last edit if the filter collection is still the one the user approved. */
