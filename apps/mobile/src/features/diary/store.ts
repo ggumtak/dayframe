@@ -246,10 +246,11 @@ export function editMistake(id: string, rawText: string): void {
   mistakeStore.set((prev) => updateMistakeRawText(prev, id, rawText, nowIso));
 }
 
-/** From the edit sheet: `opened` is the note as the sheet showed it. */
-export function saveOpenedMistake(opened: MistakeEntry, rawText: string): void {
+/** From the edit sheet: `opened` is the note as the sheet showed it. True when the text became a note of its own. */
+export function saveOpenedMistake(opened: MistakeEntry, rawText: string): boolean {
   const id = uuid(), nowIso = new Date().toISOString();
   mistakeStore.set(prev => saveMistakeEdit(prev, opened, rawText, id, nowIso));
+  return mistakeStore.get().entries.some(entry => entry.id === id);
 }
 
 export function saveMistakeTask(id: string, taskId: string | undefined, expected?: string): void {

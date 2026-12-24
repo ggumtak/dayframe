@@ -1,7 +1,9 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
+import { loadEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
+import { EDIT_RESUMED } from '@/features/diary/editDraftsModel';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { showToast } from '@/lib/toast';
@@ -21,6 +23,7 @@ export const TodayResolution = memo(function TodayResolution() {
   const selection = resolutionSelection.useValue();
   const item = activeResolution(list, selection);
   const { colors } = useTheme();
+  useEffect(loadEditDrafts, []);
   const [panel, setPanel] = useState<Panel | null>(null);
   const close = () => setPanel(null);
   const hide = (target: ResolutionTarget) => {
@@ -101,21 +104,32 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   const draft = useRef(original?.text ?? '');
   const { inputProps, replaceText, typedText } = useWritingInput(original?.text ?? '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
+  // The same draft as in the 깨달음 list: leaving without 저장 keeps it.
+  const { open: openEdit, typed: typedEdit, finish: finishEdit, from: editFrom, resumed } = useEditDraft((text) => {
+    draft.current = text;
+    replaceText(text);
+    setChange(text.trim() === opening.current?.text.trim() ? 'clean' : 'dirty');
+  });
 
   // Let Android own IME composition. Only replace text while the editor is clean.
+  const started = useRef(false);
   useLayoutEffect(() => {
-    if (current && change === 'clean' && current.text !== opening.current?.text) {
-      opening.current = current;
-      draft.current = current.text;
-      replaceText(current.text);
-    }
-  }, [current, change, replaceText]);
+    if (!original || change !== 'clean') return;
+    const saved = current ?? (started.current ? undefined : original);
+    if (!saved || (started.current && saved.text === opening.current?.text)) return;
+    started.current = true;
+    opening.current = saved;
+    openEdit(`insight:${saved.id}`, saved.text);
+  }, [original, current, change, openEdit]);
 
   const submit = () => {
-    const separate = opening.current ? saveInsightText(opening.current, draft.current) : replaceTodayResolution(target, draft.current);
+    const opened = opening.current, from = editFrom();
+    if (opened && from === null) return;
+    const separate = opened ? saveInsightText({ ...opened, text: from ?? opened.text }, draft.current) : replaceTodayResolution(target, draft.current);
     if (separate) {
       showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.', { why: 'unseen' });
     }
+    finishEdit();
     close();
   };
   useSubmitShortcut(submit, { canSubmit: change === 'dirty' });
@@ -133,12 +147,21 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
         accessibilityLabel="다짐 입력" placeholder="앞으로 지킬 다짐" placeholderTextColor={colors.textFaint}
         onChangeText={text => {
           draft.current = text;
+          typedEdit(text);
           typedText(text);
           const unchanged = text.trim() === opening.current?.text.trim();
           setChange(unchanged ? 'clean' : text.trim() ? 'dirty' : 'empty');
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
-      <Button label={editing ? '저장' : selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary" disabled={change !== 'dirty'} onPress={submit} />
+      {resumed ? <Txt variant="small" tone="muted">{EDIT_RESUMED}</Txt> : null}
+      {editing ? (
+        <View style={styles.actions}>
+          <Button label="취소" kind="secondary" onPress={() => { finishEdit(); close(); }} />
+          <Button label="저장" kind="primary" disabled={change !== 'dirty'} onPress={submit} style={{ flex: 1 }} />
+        </View>
+      ) : (
+        <Button label={selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary" disabled={change !== 'dirty'} onPress={submit} />
+      )}
     </View>
   );
 }
@@ -169,6 +192,7 @@ const styles = StyleSheet.create({
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   scroll: { flexGrow: 0, flexShrink: 1 },
   editor: { gap: space.sm, paddingHorizontal: space.md },
+  actions: { flexDirection: 'row', gap: space.sm },
   input: {
     ...(type.body as object), fontFamily, minHeight: 96, maxHeight: 180, padding: space.md, borderRadius: radius.md,
   },

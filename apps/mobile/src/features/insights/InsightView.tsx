@@ -5,6 +5,8 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, Segmented, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useBoxDraft } from '@/features/diary/boxDrafts';
+import { dropEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
+import { EDIT_RESUMED } from '@/features/diary/editDraftsModel';
 import { formatDiaryDay } from '@/features/diary/model';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
@@ -275,6 +277,7 @@ export function InsightView({
     if (!count) return;
     haptic.warning();
     const removed = removeInsights(selectedItems.map((item) => item.id));
+    const restoreDrafts = dropEditDrafts(removed.map((item) => `insight:${item.id}` as const));
     exitSelecting();
     if (removed.length > 0) {
       showToast(
@@ -284,6 +287,7 @@ export function InsightView({
           onAction: () => {
             haptic.light();
             restoreInsights(removed);
+            restoreDrafts();
           },
         },
       );
@@ -491,17 +495,33 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
   }
   const editor = useWritingInput(item?.text ?? '');
   const replaceText = editor.replaceText;
+  const { open: openEdit, typed: typedEdit, close: closeEdit, finish: finishEdit, from: editFrom, waiting: draftWaiting, resumed } = useEditDraft((text) => {
+    draftRef.current = text;
+    replaceText(text);
+  });
 
+  // However the sheet closes, what was typed and not saved is still there the next time.
+  const itemId = item?.id, itemText = item?.text ?? '';
   useEffect(() => {
-    const next = item?.text ?? '';
-    draftRef.current = next;
-    replaceText(next);
-  }, [item?.id, item?.text, replaceText]);
+    if (!itemId) return undefined;
+    openEdit(`insight:${itemId}`, itemText);
+    return closeEdit;
+  }, [itemId, itemText, openEdit, closeEdit]);
 
   const handleSave = (patch?: Partial<Pick<Insight, 'pinned' | 'kind'>>) => {
-    if (item && saveInsightText(item, draftRef.current, patch)) {
+    const from = editFrom();
+    if (!item || from === null) return;
+    if (patch && draftWaiting()) {
+      // Pinned or moved without touching the text: the draft goes on waiting, the saved text stays.
+      saveInsightText(item, item.text, patch);
+      closeEdit();
+      onClose();
+      return;
+    }
+    if (saveInsightText({ ...item, text: from }, draftRef.current, patch)) {
       showToast('작성한 글을 깨달음에 따로 저장했어요.', { why: 'unseen' });
     }
+    finishEdit();
     onClose();
   };
   useSubmitShortcut(() => handleSave(), { canSubmit: canSave, enabled: !!item, layer: 'sheet' });
@@ -518,6 +538,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               {...editor.inputProps}
               onChangeText={(next) => {
                 draftRef.current = next;
+                typedEdit(next);
                 editor.typedText(next);
                 setCanSave(Boolean(next.trim()));
               }}
@@ -546,14 +567,17 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                 icon="trash-2" label="삭제" tone="danger"
                 onPress={() => {
                   const removed = removeInsight(item.id);
+                  closeEdit();
+                  const restoreDraft = dropEditDrafts([`insight:${item.id}`]);
                   onClose();
-                  if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreInsight(removed) });
+                  if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => { restoreInsight(removed); restoreDraft(); } });
                 }} />
             </View>
             {markerFailed ? <Txt variant="small" tone="muted">{MARKER_FAILED}</Txt> : null}
           </ScrollView>
+          {resumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
           <View style={styles.sheetActions}>
-            <Button label="취소" kind="secondary" onPress={onClose} style={{ flex: 1 }} />
+            <Button label="취소" kind="secondary" onPress={() => { finishEdit(); onClose(); }} style={{ flex: 1 }} />
             <Button label="저장" kind="primary" disabled={!canSave} onPress={() => handleSave()} style={{ flex: 2 }} />
           </View>
         </>
