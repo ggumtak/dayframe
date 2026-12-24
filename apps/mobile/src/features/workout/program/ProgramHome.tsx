@@ -4,7 +4,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { Button, Card, Chip, Divider, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 import { dayKey, type DayRef, type PlanItem, type ProgramIndex } from '../../../../../../packages/shared/workoutProgram';
-import { Action, Link, styles } from '../Controls';
+import { Link, styles } from '../Controls';
 import { copy, groupLabel } from './copy';
 import { Blocks } from './FourWeeks';
 import { canPickWorkbook } from './import/picker';
@@ -16,19 +16,20 @@ export function ProgramHome({ current, choose, begin, skip }: {
 }) {
   const { day, template, done, conflict, missing } = current;
   return <Card style={styles.stack}>
-    <View style={styles.row}>
-      <Txt style={styles.fill} variant="section" tone="accent" numberOfLines={1}>{template.name}</Txt>
-      <Link text={copy.chooseDay} run={choose} />
-    </View>
     {done && <View style={styles.row}>
       <Icon name="check-circle" size={20} />
       <Txt variant="heading" tone="accent">{copy.done}</Txt>
     </View>}
-    {done && day && <Txt variant="small" tone="muted">{copy.nextDay}</Txt>}
-    <Txt variant="heading">{day ? copy.when(day) : copy.finished}</Txt>
+    <View style={[styles.row, { alignItems: 'flex-start' }]}>
+      <View style={[styles.fill, { gap: 2 }]}>
+        <Txt variant="smallStrong" tone="accent">{template.name}{done && day ? ' · ' + copy.nextDay : ''}</Txt>
+        <Txt variant="heading">{day ? copy.when(day) : copy.finished}</Txt>
+      </View>
+      <Link text={copy.chooseDay} run={choose} />
+    </View>
     {day?.optional && <Txt variant="smallStrong" tone="accent">{copy.optional}</Txt>}
     {conflict ? <Txt tone="muted">{copy.chooseAgain}</Txt> : done && day ? <Txt tone="muted">{copy.completedHint}</Txt> :
-      day && !missing && <Button icon="play" label={copy.start} onPress={begin} />}
+      day && !missing && <Button icon="play" label={copy.start} style={{ minHeight: 56 }} onPress={begin} />}
     {day?.optional && !done && !conflict && !missing && <Link text={copy.skipDay} run={skip} />}
   </Card>;
 }
@@ -39,31 +40,20 @@ export const PlanRow = memo(function PlanRow({ item, open }: { item: PlanItem; o
     {item.type === 'choice' && <Txt variant="smallStrong" tone="accent">{copy.chooseHint}</Txt>}
     <Txt tone="muted">{item.text}</Txt>
   </Card>;
-  return <Card style={{ paddingVertical: space.sm }}>
+  return <Card style={{ paddingVertical: 4 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={copy.fourFor(item.name)} onPress={() => open(item.name)}
       style={styles.line}>
       <View style={[styles.fill, { gap: space.xs }]}>
         <Txt variant="bodyStrong">{item.name}</Txt>
-        {item.groups.map(group => <Txt key={group.id} variant="smallStrong" tone="muted" tabular>{groupLabel(group)}</Txt>)}
+        <View style={[styles.wrap, { columnGap: space.md, rowGap: 0 }]}>
+          {item.groups.map(group => <Txt key={group.id} variant="smallStrong" tone="muted" tabular>{groupLabel(group)}</Txt>)}
+        </View>
         {!!item.note && <Txt variant="small" tone="muted">{item.note}</Txt>}
       </View>
       <Icon name="bar-chart-2" color={colors.accentText} size={20} />
     </Pressable>
   </Card>;
 });
-
-export function Switcher({ name, choose, max }: { name?: string; choose: () => void; max: () => void }) {
-  const { colors } = useTheme();
-  return <View style={[styles.wrap, { gap: space.sm, justifyContent: 'flex-end' }]}>
-    <Pressable onPress={choose} accessibilityRole="button" accessibilityLabel={copy.switcher}
-      style={[styles.line, { flexGrow: 1, flexShrink: 1, paddingHorizontal: space.sm }]}>
-      <Icon name="repeat" size={16} color={colors.textMuted} />
-      <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{name ? copy.switchProgram : copy.modes}</Txt>
-      <Icon name="chevron-down" size={18} color={colors.textMuted} />
-    </Pressable>
-    <Link text={copy.maximum} run={max} />
-  </View>;
-}
 
 export function Library({ index, close, activate, load, busy }: {
   index: ProgramIndex; close: () => void; activate: (id: string | null) => void; load: () => void; busy: boolean;
@@ -107,8 +97,10 @@ export function Days({ current, close, set }: { current: Today; close: () => voi
 }
 
 export function RoutineToggle({ open, toggle }: { open: boolean; toggle: () => void }) {
-  return <View style={[styles.row, { justifyContent: 'space-between', paddingLeft: space.md }]}>
-    <Link text={copy.routineList} run={toggle} />
-    <Action icon={open ? 'chevron-up' : 'chevron-down'} label={copy.showRoutines} run={toggle} />
-  </View>;
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel={copy.routineList} accessibilityState={{ expanded: open }} onPress={toggle}
+    style={[styles.line, { paddingHorizontal: space.md }]}>
+    <Txt variant="bodyStrong" style={styles.fill}>{copy.routineList}</Txt>
+    <Icon name={open ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} />
+  </Pressable>;
 }

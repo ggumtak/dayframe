@@ -94,6 +94,18 @@ test('a picker or permission question is known while it is in front of the app',
  * closed, a box that shows another row meanwhile), or hands to a component that stays, must be held with `useUnsaved`.
  * Boxes of the screens in app/ are safe, as nothing restarts while one of those is open; only the tabs stay behind.
  */
+/** Components of ours that pass their text on as `change`, not `onChangeText`: each box made with one counts where it is used. */
+const wrappers = ['Field', 'Input', 'Note', 'NumberInput'];
+const wrapped = new RegExp(String.raw`<(?:${wrappers.join('|')})\b(?:=>|[^>])*?\bchange=`, 'g');
+const boxCount = (text: string) => (text.match(/\bonChangeText=/g) ?? []).length + (text.match(wrapped) ?? []).length;
+
+test('every component that hides a text box behind `change` is known', () => {
+  const found = files.flatMap(({ text }) => text.split(/^(?=(?:export )?(?:const|function) )/m)
+    .filter((part) => /\bonChangeText=/.test(part) && /\bchange: \(\w+: string\) => void/.test(part))
+    .map((part) => /(?:const|function) (\w+)/.exec(part)![1]));
+  assert.deepEqual([...new Set(found)].sort(), wrappers);
+});
+
 test('every other text box was checked for text that outlives it', () => {
   const checked: Record<string, number> = {
     // Kept on disk while typing.
@@ -106,7 +118,7 @@ test('every other text box was checked for text that outlives it', () => {
     'features/habits/HabitLookPicker.tsx': 1, 'features/habitSteps/HabitSteps.tsx': 1, 'features/reading/BookEditor.tsx': 7,
     'features/reading/GoalEditor.tsx': 2, 'features/reading/ProgressEditor.tsx': 2, 'features/reminders/ReminderChips.tsx': 2,
     'features/routineRun/RoutineRunSetup.tsx': 5, 'features/tasks/TaskList.tsx': 1, 'features/tasks/TaskPomoRow.tsx': 1,
-    'features/workout/program/Measures.tsx': 1,
+    'features/workout/program/ImportPreview.tsx': 1, 'features/workout/program/Measures.tsx': 1,
     // Starts over each time its sheet opens.
     'app/(tabs)/inbox.tsx': 3, 'features/routineRun/RotationSheet.tsx': 1, 'features/tasks/BatchBar.tsx': 4,
     'features/tasks/ScheduleSheet.tsx': 2, 'features/tasks/SubtaskMenu.tsx': 1, 'features/tasks/TagManageSheet.tsx': 1,
@@ -117,20 +129,22 @@ test('every other text box was checked for text that outlives it', () => {
     'features/ai/Breakdown.tsx': 1,
     // The whole workout editor holds, also behind another tab.
     'features/workout/AlternativesPicker.tsx': 1, 'features/workout/Controls.tsx': 2, 'features/workout/ExerciseWriting.tsx': 2,
-    'features/workout/NumberPad.tsx': 1,
+    'features/workout/NumberPad.tsx': 1, 'features/workout/Editor.tsx': 5,
     // Held in app/(tabs)/habits.tsx, which keeps the text.
-    'features/skin/Editor.tsx': 1,
+    'features/skin/Editor.tsx': 8,
     // Only searches.
     'app/(tabs)/focus.tsx': 1, 'features/ai/ScreenFinder.tsx': 1, 'features/diary/DiarySheets.tsx': 1, 'features/growth/controls.tsx': 1,
     'features/keyboard/CommandPalette.tsx': 1, 'features/notes/NotesBody.tsx': 1, 'features/records/RecordsSearch.tsx': 1,
     'features/routineRun/AppPicker.tsx': 1,
   };
-  const boxes = files.filter(({ name, text }) => /\bonChangeText=/.test(text) && !/^app\/(?!\(tabs\))/.test(name) && !/\buseUnsaved\(/.test(text));
-  assert.deepEqual(Object.fromEntries(boxes.map(({ name, text }) => [name, text.match(/\bonChangeText=/g)!.length]).sort()),
+  const boxes = files.filter(({ name, text }) => boxCount(text) > 0 && !/^app\/(?!\(tabs\))/.test(name) && !/\buseUnsaved\(/.test(text));
+  assert.deepEqual(Object.fromEntries(boxes.map(({ name, text }) => [name, boxCount(text)]).sort()),
     Object.fromEntries(Object.entries(checked).sort()));
 });
 
 test('text that is known to outlive its box is held', () => {
   assert.deepEqual(using(/\buseUnsaved\(/), ['app/(tabs)/habits.tsx', 'features/breakIdeas/BreakIdeas.tsx', 'features/bucket/BucketList.tsx',
     'features/meditation/Meditation.tsx', 'lib/useUnsaved.ts']);
+  // While it is mounted, whatever is typed or chosen in it.
+  assert.ok(using(/\buseEffect\(\(\) => noteOpen\(\), \[\]\)/).includes('features/workout/Editor.tsx'));
 });

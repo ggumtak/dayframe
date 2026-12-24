@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { exerciseLabel } from '../../../../packages/shared/workout.ts';
 import { setTip } from '../../../../packages/shared/workoutWriting.ts';
 import { USER_ID } from './fixtures.mjs';
-import { largeText, offline, releases, rpc } from './record-preview.mjs';
+import { largeText, offline, record, releases, rpc } from './record-preview.mjs';
 
 const first = '은별 접기', choice = '달빛 굴리기', partner = '바람 묶기';
 const prefix = 'local/workout-v1/' + USER_ID + '/dayframe-workout-v1';
@@ -49,13 +49,13 @@ const adjust = [tap('휴식 15초 늘리기'), tap('휴식 15초 줄이기')];
 const steps = (width, height) => [
   tap(plan.name + ' 시작'), wait(), shot('card'),
   { measure: async page => {
-    assert.equal(await page.getByLabel('지난번 메모 펼치기', { exact: true }).count(), 1);
+    assert.equal(await page.getByText('지난번: 작은 점 두 개가 보였다.', { exact: true }).count(), 1);
     const row = page.getByLabel(first + ' 1세트 무게 kg', { exact: true }).first();
     assert.ok((await row.boundingBox()).y < 550, 'First set must stay on screen');
   }, noSettle: true },
   tap(first + ' 최근 기록 펼치기'), wait(), { rejectText: '가장 오래된 별', noSettle: true }, shot('recent'),
   tap(first + ' 최근 기록 접기'), tap(first + ' 한 줄 메모'), fill(first + ' 한 줄 메모', '별빛이 둥글게 번졌다.'),
-  tap('메모 입력 완료'), tap('다음 세트 기록'), tap('다음 세트 기록'), wait(),
+  tap('메모 입력 완료'), record, record, wait(),
   tap(first + ' 운동 교체'), tap(choice), wait(), shot('swap'),
   tap('지난 값 사용'), tap('이번 운동에만 적용'), wait(550), checkField(input, false),
   { scroll: -2000, noSettle: true }, wait(), shot('split'),
@@ -65,7 +65,7 @@ const steps = (width, height) => [
   ...adjust, wait(), checkField(memo), shot('memo'), tap('건너뛰기'), wait(), checkField(memo),
   tap('메모 입력 완료'), { viewport: { width, height }, noSettle: true }, wait(),
   tap(choice + ' 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'),
-  tap('다음 세트 기록'), tap('종료'), wait(550), shot('finish'),
+  record, tap('종료'), wait(550), shot('finish'),
   tap('돌아가서 채우기'), wait(600), checkField(choice + ' 1세트 횟수'), shot('jump'),
   tap('7'), tap('숫자판 닫기'), tap('종료'), tap('이대로 저장'), tap('기록'), tap(plan.name + ' 기록 열기'),
   { expectText: first, noSettle: true }, { expectText: choice, noSettle: true },
@@ -117,7 +117,7 @@ shots.push({ ...shots[3], name: 'batch1-long', viewport: { width: 320, height: 5
 
 shots.push({ ...shots[0], name: 'batch1-resume', steps: [
   tap(plan.name + ' 시작'), tap(first + ' 한 줄 메모'), fill(first + ' 한 줄 메모', '이슬 한 방울'),
-  tap('메모 입력 완료'), tap('다음 세트 기록'), tap(first + ' 운동 교체'), tap(choice),
+  tap('메모 입력 완료'), record, tap(first + ' 메뉴'), tap('교체'), tap(choice),
   tap('기본으로 저장'), wait(), { expectText: '이슬 한 방울', noSettle: true }, tap('실행 취소'), wait(),
   { measure: async page => {
     const saved = await active(page);
@@ -127,10 +127,10 @@ shots.push({ ...shots[0], name: 'batch1-resume', steps: [
     assert.equal(saved.blocks[0][1].sets[0].last.kg, '12.5');
     await page.reload({ waitUntil: 'load' });
   } },
-  { expectText: '이슬 한 방울', noSettle: true }, tap('다음 세트 기록'), { expectText: '12.5 kg × 9회', noSettle: true },
+  { expectText: '이슬 한 방울', noSettle: true }, record, { measure: page => page.getByLabel(choice + ' 1세트 지난번 12.5 kg × 9회 적용', { exact: true }).waitFor({ timeout: 3000 }), noSettle: true },
   tap(choice + ' 운동 교체'), tap('다른 운동 찾기'), fill('운동 이름', '꽃빛 세기'), tap('교체'), wait(),
   tap('꽃빛 세기 메뉴'), tap('교체'), wait(), tap('다른 운동 찾기'), fill('운동 이름', choice), tap('지난 값 사용'), tap('교체'), wait(),
-  tap('모두'), tap('모두 완료'), tap('모두 완료 취소'), tap('종료'), tap('이대로 저장'), tap('기록'),
+  tap(choice + ' 모두 완료'), tap('모두 완료'), tap('되돌리기, 모두 완료 취소'), tap('종료'), tap('이대로 저장'), tap('기록'),
   tap(plan.name + ' 기록 열기'), tap(first + ' 펼치기'), { expectText: '이슬 한 방울' },
 ] });
 
@@ -152,8 +152,8 @@ shots.push({ ...shots[3], name: 'batch1-unfinished', steps: [
 ] });
 
 shots.push({ ...shots[0], name: 'batch1-complete', steps: [
-  tap(plan.name + ' 시작'), ...Array.from({ length: 7 }, () => tap('다음 세트 기록')),
-  tap(first + ' 운동 교체'), tap(choice), { rejectText: '이번 운동만', noSettle: true },
+  tap(plan.name + ' 시작'), ...Array.from({ length: 7 }, () => record),
+  tap(first + ' 메뉴'), tap('교체'), tap(choice), { rejectText: '이번 운동만', noSettle: true },
   tap('기본으로 저장'), wait(550), { measure: async page => {
     const draft = await active(page);
     assert.equal(draft.blocks[0].length, 2);

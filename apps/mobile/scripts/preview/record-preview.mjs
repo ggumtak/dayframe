@@ -50,3 +50,9 @@ export const largeText = `document.addEventListener('DOMContentLoaded', () => {
   new MutationObserver(scale).observe(document.body, { childList:true, subtree:true });
   scale();
 });`;
+
+/** The big key. It names the set it finishes, and ignores a second press this soon after the last. */
+export const record = { measure: async page => {
+  await page.waitForTimeout(420);
+  await page.locator('[aria-label*="세트 완료하기"]:visible').click({ timeout: 5000 });
+}, noSettle: true };
