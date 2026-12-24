@@ -46,9 +46,13 @@ export function mergeNotes(base: string, mine: string, theirs: string): string {
   const [from, here, there] = [base, mine, theirs].map(text => (text ? text.split(/\r?\n/) : []));
   const inHere = matched(from, here), inThere = matched(from, there);
   const newHere = added(here, inHere), newThere = added(there, inThere);
+  // Sent again after its answer was lost: all of it is in the other text already, though perhaps in another place.
+  const written = (lines: string[][]) => new Set(lines.flat().filter(line => line.trim()));
+  const mineNow = written(newHere), theirsNow = written(newThere);
+  const landed = [...mineNow].every(line => theirsNow.has(line));
   const merged: string[] = [];
   for (let i = 0; i <= from.length; i++) {
-    const a = newHere[i], b = newThere[i];
+    const a = newHere[i], b = landed && !same(newHere[i], newThere[i]) ? newThere[i].filter(line => !mineNow.has(line)) : newThere[i];
     merged.push(...a);
     if (!a.length) merged.push(...b);
     else if (!same(a, b)) merged.push(...b.filter(line => line.trim() && !a.includes(line)));

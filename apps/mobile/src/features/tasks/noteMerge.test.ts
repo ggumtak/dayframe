@@ -32,6 +32,30 @@ test('changes to neighbouring lines leave no line of before behind', () => {
   assert.equal(mergeNotes(lines('p', 'q'), lines('p', 'q2'), 'p1\r\nq'), lines('p1', 'q2'));
 });
 
+test('a save sent again after its answer was lost adds nothing', () => {
+  const base = lines('p', 'q'), mine = lines('a', 'p', 'q');
+  const once = mergeNotes(base, mine, 'q');
+  assert.equal(once, lines('a', 'q'));
+  assert.equal(mergeNotes(base, mine, once), once);
+  // The same line written by both in two places is no such save.
+  assert.equal(mergeNotes(lines('A', 'B'), lines('A', '우유', 'B', '빵'), lines('A', 'B', '우유')), lines('A', '우유', 'B', '빵', '우유'));
+  let seed = 11;
+  const random = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  let next = 0;
+  const edited = (text: string[], by: string) => text.flatMap(line => {
+    const what = random(6);
+    return what === 0 ? [] : what === 1 ? [by + next++] : what === 2 ? [by + next++, line] : [line];
+  });
+  for (let run = 0; run < 20_000; run++) {
+    const from = Array.from({ length: 1 + random(5) }, (_, n) => 'l' + n);
+    const here = edited(from, 'm').join('\n'), there = edited(from, 't').join('\n');
+    const first = mergeNotes(from.join('\n'), here, there);
+    const again = mergeNotes(from.join('\n'), here, first).split('\n').filter(Boolean);
+    assert.equal(new Set(again).size, again.length, JSON.stringify({ from, here, there, first, again }));
+    assert.deepEqual([...again].sort(), first.split('\n').filter(Boolean).sort());
+  }
+});
+
 test('saves of a text still being typed, and one sent twice, add nothing double', () => {
   // The queue sends each step on its own, each made from the one before.
   const steps = ['약속', '약속 3', '약속 3시', lines('약속 3시', '우산')];
