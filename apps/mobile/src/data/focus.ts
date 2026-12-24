@@ -108,7 +108,12 @@ async function startOrSave(vars: StartFocusVars): Promise<FocusSession> {
   const write = accountWrite();
   const { api: account, current } = write;
   // Ended here on an earlier try. Sent as a start, it would run again.
-  if (vars.cut_at) return saveEnded(write, vars, { status: 'completed', ended_at: vars.cut_at });
+  if (vars.cut_at) {
+    // Closed before this was done. The alert may by now be that of a session begun since.
+    const since = queryClient.getQueryData<FocusSession[]>(keys.focus)?.some((session) => session.status === 'running' && session.id !== vars.id);
+    if (!since) await closeRefused(vars, vars.cut_at);
+    return saveEnded(write, vars, { status: 'completed', ended_at: vars.cut_at });
+  }
   const send = () => withoutDeadLink(vars, (input) => { current(); return account.startFocus(input); });
   const conflict = (error: unknown): ApiFailure => {
     if (error instanceof ApiFailure && error.status === 409) return error;

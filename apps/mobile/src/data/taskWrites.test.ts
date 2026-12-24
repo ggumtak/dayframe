@@ -414,9 +414,15 @@ test('a session begun offline while another device runs one is kept', async () =
     other = { ...other, status: 'completed' };
     // The queue is read back from storage after a restart.
     await run(writes.startFocus, JSON.parse(JSON.stringify(vars)));
-    assert.deepEqual([saved.map(item => [item.status, item.ended_at]), state.closed, state.told], [[['completed', first]], null, 'mine']);
+    assert.deepEqual([saved.map(item => [item.status, item.ended_at]), state.closed, state.told], [[['completed', first]], 'mine', 'mine']);
     other = { ...other, status: 'running' };
   }
+  // A session begun since keeps its alert.
+  saved = [];
+  state.closed = null;
+  client.setQueryData(keys.focus, [{ ...mine, id: 'next', status: 'running' }]);
+  await run(writes.startFocus, { ...mine, cut_at: at(-1) });
+  assert.deepEqual([saved.length, state.closed], [1, null]);
 
   // Ended by the owner while the answers were on their way: that end counts.
   saved = [];
