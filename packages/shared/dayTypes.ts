@@ -607,7 +607,44 @@ export function habitApplies(days: HabitDays, kind: DayKind, activeIds?: readonl
   return false;
 }
 
-export interface FreezeHabit { id: string; cadence: 'daily' | 'weekly'; start_date: string; days: HabitDays; weekdays?: HabitWeekdays }
+/** Which days a habit had before a change: in force on every date before `until` (and after the entry before it). */
+export interface PastSchedule { until: string; days?: HabitDays; weekdays?: HabitWeekdays }
+
+/** Reads stored earlier schedules, oldest first. Damaged entries are dropped. */
+export function parsePastSchedules(value: unknown): PastSchedule[] {
+  if (!Array.isArray(value)) return [];
+  const list: PastSchedule[] = [];
+  for (const item of value as (Partial<Record<keyof PastSchedule, unknown>> | null)[]) {
+    if (!item || typeof item.until !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.until)) continue;
+    const days = normalizeHabitDays(item.days), weekdays = normalizeWeekdays(item.weekdays);
+    list.push({ until: item.until, ...(days ? { days } : {}), ...(weekdays ? { weekdays } : {}) });
+  }
+  return list.sort((a, b) => a.until.localeCompare(b.until));
+}
+
+/**
+ * The earlier schedules to keep once a habit's days change from `before` to `after` on `todayIso`, so the change counts
+ * from today and the days it sat out stay excused. Changing it again the same day keeps what was in force that morning,
+ * and setting it back leaves no trace. Undefined when there is nothing to keep.
+ */
+export function pastSchedulesAfter(
+  stored: unknown, before: Omit<PastSchedule, 'until'>, after: Omit<PastSchedule, 'until'>, todayIso: string,
+): PastSchedule[] | undefined {
+  const same = (a: Omit<PastSchedule, 'until'>, b: Omit<PastSchedule, 'until'>) =>
+    [...habitDaysList(a.days)].sort().join() === [...habitDaysList(b.days)].sort().join()
+    && String(normalizeWeekdays(a.weekdays)) === String(normalizeWeekdays(b.weekdays));
+  const oldest = shiftDate(todayIso, -KEEP_PAST_DAYS);
+  const list = parsePastSchedules(stored).filter((entry) => entry.until > oldest);
+  if (!same(before, after) && !list.some((entry) => entry.until >= todayIso)) {
+    list.push(...parsePastSchedules([{ until: todayIso, ...before }]));
+  }
+  if (list.length && same(list[list.length - 1], after)) list.pop();
+  return list.length ? list : undefined;
+}
+
+export interface FreezeHabit {
+  id: string; cadence: 'daily' | 'weekly'; start_date: string; days: HabitDays; weekdays?: HabitWeekdays; pastSchedules?: unknown;
+}
 
 /**
  * Collects all dates eligible for releasing stale auto-freezes: `recentDates` plus any past date (<= `todayIso`)
@@ -628,6 +665,7 @@ export function releaseDatesFromAuto(recentDates: readonly string[], auto: reado
  * Days a daily habit sits out (a habit for another day kind, or a weekday it is not set for) are marked frozen,
  * so its streak carries over them instead of breaking: a streak counts its scheduled days. Returns the marks to add
  * for `dates`, and the marks made earlier to take back because the day turned out to be one the habit belongs to after all.
+ * A new schedule counts from the day it was set: a day the habit sat out under the schedule of that time stays excused.
  * `logged(habitId, date)` is the status already recorded, if any; `auto` holds the marks this made before.
  */
 export function freezePlan(
@@ -639,14 +677,22 @@ export function freezePlan(
   const release: { habitId: string; date: string }[] = [];
   for (const habit of habits) {
     if (habit.cadence !== 'daily') continue;
+    const past = parsePastSchedules(habit.pastSchedules);
     for (const date of dates) {
       if (habit.start_date > date) continue;
       const status = logged(habit.id, date);
       const key = autoKey(habit.id, date);
-      if (!habitApplies(habit.days, kindOf(date), activeIds) || !onWeekday(habit.weekdays, date)) {
+      const kind = kindOf(date);
+      const sitsOut = (schedule: Omit<PastSchedule, 'until'>) =>
+        !habitApplies(schedule.days, kind, activeIds) || !onWeekday(schedule.weekdays, date);
+      const then = past.find((entry) => date < entry.until);
+      if (sitsOut(habit) || (then && sitsOut(then))) {
         // A mark already made is not made twice: it may still be on its way, or the owner took it off by hand.
         if (status === undefined && !auto.has(key)) freeze.push({ habitId: habit.id, date });
       } else if (status === 'frozen' && auto.has(key)) {
+        // The day types it had then are gone (merged or deleted), so nobody can tell any more: the mark stays.
+        const known = habitDaysList(then?.days);
+        if (known.length && activeIds && !known.some((id) => activeIds.includes(id))) continue;
         release.push({ habitId: habit.id, date });
       }
     }

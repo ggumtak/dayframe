@@ -7,7 +7,7 @@ import {
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
-import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
+import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState, parsePastSchedules } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
 import { isDiaryView } from '../diary/sections.ts';
@@ -113,12 +113,12 @@ const subject = (item: { name: string; minutes?: number; habitId?: string }) =>
 
 function habit(v: Json) {
   if (!object(v)) return;
-  const step = normalizePomodoro(v.pomodoro);
+  const step = normalizePomodoro(v.pomodoro), past = parsePastSchedules(v.pastSchedules);
   const fields = {
     ...pick(v, ['after', 'emoji', 'color', 'quote']),
     timeOfDay: text(v.timeOfDay) && ['morning', 'afternoon', 'evening', 'anytime'].includes(v.timeOfDay) ? v.timeOfDay : undefined,
     priority: v.priority === 1 || v.priority === 2 || v.priority === 3 || v.priority === 4 ? v.priority : undefined,
-    days: normalizeHabitDays(v.days), weekdays: normalizeWeekdays(v.weekdays),
+    days: normalizeHabitDays(v.days), weekdays: normalizeWeekdays(v.weekdays), pastSchedules: past.length ? past : undefined,
     minutes: typeof v.minutes === 'number' && v.minutes > 0 && v.minutes <= 480 ? v.minutes : undefined,
     pomodoro: step ? { ...step, subjects: step.subjects?.map(subject) } : undefined,
   };
@@ -376,7 +376,7 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       if (key === 'dayframe-habit-meta-v1') {
         // Adding a competing mode would change what the local habit actually does,
         // even though neither side wrote to the same field.
-        for (const group of [['minutes', 'pomodoro'], ['after', 'timeOfDay'], ['days', 'weekdays']]) {
+        for (const group of [['minutes', 'pomodoro'], ['after', 'timeOfDay'], ['days', 'weekdays', 'pastSchedules']]) {
           if (group.some(k => Object.hasOwn(prior, k))) {
             for (const k of group) if (!Object.hasOwn(prior, k)) delete fields[k];
           }

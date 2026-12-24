@@ -8,7 +8,7 @@ import {
   allDayKinds, autoKey, dayKindCellBadge, dayKindLabel, dayKindOn, defaultDayKind, EMPTY_DAY_TYPE_STATE,
   freezePlan, habitApplies, habitDaysLabel, habitDaysList, habitDaysShortLabel, hiddenBuiltinOptions,
   isoWeekday, KEEP_PAST_DAYS, mergeDayTypeStates, nextDayKind, normalizeHabitDays, normalizeWeekdays, onWeekday,
-  parseDayTypeState, parseWeek, releaseDatesFromAuto, shiftDate, toggleHabitDay, weekdayKind,
+  parseDayTypeState, parsePastSchedules, parseWeek, pastSchedulesAfter, releaseDatesFromAuto, shiftDate, toggleHabitDay, weekdayKind,
   withAddedCustomDayKind, withDayKind, withoutHabitDay, withRemovedCustomDayKind, withRemovedDayKind,
   withRestoredBuiltinDayKind, withWeekdayKind,
 } from './model.ts';
@@ -346,4 +346,42 @@ test('habitApplies and freezePlan fall back safely when a habit references custo
     activeBuiltinsOnly,
   );
   assert.deepEqual(plan.freeze, []);
+});
+
+test('a new schedule counts from the day it is set, so past excused days keep the streak', () => {
+  const weekdaysOnly = [1, 2, 3, 4, 5], sat = '2026-11-28', sun = '2026-11-29', today = '2026-12-04';
+  const auto = new Set([autoKey('h', sat), autoKey('h', sun)]);
+  const kindOf = (date: string) => dayKindOn(date, {});
+  const logged = (_id: string, date: string) => (date === sat || date === sun ? 'frozen' : undefined);
+  const habit = { id: 'h', cadence: 'daily' as const, start_date: '2026-01-01', days: undefined };
+  const past = pastSchedulesAfter(undefined, { weekdays: weekdaysOnly }, {}, today);
+  assert.deepEqual(past, [{ until: today, weekdays: weekdaysOnly }]);
+  assert.deepEqual(freezePlan([{ ...habit, pastSchedules: past }], [sat, sun], kindOf, logged, auto).release, []);
+  // The same for a habit of work days that becomes one for every day.
+  const work = pastSchedulesAfter(undefined, { days: 'work' }, {}, today);
+  assert.deepEqual(freezePlan([{ ...habit, pastSchedules: work }], [sat, sun], kindOf, logged, auto, ['work', 'rest']).release, []);
+  // A day type since merged away says nothing about those days, so the marks stay too.
+  assert.deepEqual(freezePlan([{ ...habit, pastSchedules: [{ until: today, days: 'c_gone' }] }], [sat, sun], kindOf, logged, auto, ['work', 'rest']).release, []);
+  // Calling that Saturday a work day still gives it back, and today follows the new schedule.
+  const asWork = (date: string) => dayKindOn(date, { [sat]: 'work' });
+  assert.deepEqual(freezePlan([{ ...habit, pastSchedules: work }], [sat, sun], asWork, logged, auto, ['work', 'rest']).release, [{ habitId: 'h', date: sat }]);
+  const onSaturday = pastSchedulesAfter(undefined, { weekdays: weekdaysOnly }, {}, sat);
+  assert.deepEqual(freezePlan([{ ...habit, pastSchedules: onSaturday }], [sat], kindOf, logged, auto).release, [{ habitId: 'h', date: sat }]);
+  // A weekend whose mark was not made yet is still excused after the change.
+  assert.deepEqual(freezePlan([{ ...habit, pastSchedules: past }], [sat, sun, today], kindOf, () => undefined, new Set()).freeze,
+    [{ habitId: 'h', date: sat }, { habitId: 'h', date: sun }]);
+});
+
+test('trying a schedule out and setting it back the same day leaves no trace', () => {
+  const today = '2026-12-04', every = {}, week = { weekdays: [1, 2, 3, 4, 5] }, monday = { weekdays: [1] };
+  const first = pastSchedulesAfter(undefined, every, week, today);
+  assert.deepEqual(first, [{ until: today }]);
+  assert.deepEqual(pastSchedulesAfter(first, week, monday, today), first);
+  assert.equal(pastSchedulesAfter(first, week, every, today), undefined);
+  // A later change is added; one older than the kept marks is dropped, and nothing changes for the same days again.
+  assert.deepEqual(pastSchedulesAfter(first, week, every, '2026-12-20'), [{ until: today }, { until: '2026-12-20', ...week }]);
+  assert.deepEqual(pastSchedulesAfter(first, week, every, '2027-12-20'), [{ until: '2027-12-20', ...week }]);
+  assert.deepEqual(pastSchedulesAfter(first, week, week, '2026-12-20'), first);
+  assert.deepEqual(parsePastSchedules([null, { until: 'x' }, { until: '2026-12-09', days: ['work'], weekdays: [9] }, { until: today }]),
+    [{ until: today }, { until: '2026-12-09', days: 'work' }]);
 });
