@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { QuadrantIcon } from '@/components/QuadrantIcon';
@@ -11,6 +11,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { type TaskSelection, TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
+import { onBack } from '@/lib/back';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, dueDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -130,11 +131,10 @@ export function EisenhowerView({
   // Android back clears an active selection first (via useTaskSelection), then leaves the enlarged quadrant.
   useFocusEffect(useCallback(() => {
     if (!enlarged || selection.selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setEnlarged(null);
       return true;
     });
-    return () => back.remove();
   }, [enlarged, selection.selecting]));
 
   const cursor = useListCursor(visibleTasks, taskId, {

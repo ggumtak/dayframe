@@ -5,7 +5,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { router, useSegments } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, type StyleProp, StyleSheet,
+  Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, type StyleProp, StyleSheet,
   TextInput, type TextInputInstance, useWindowDimensions, View, type ViewStyle,
 } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn } from 'react-native-reanimated';
@@ -44,6 +44,7 @@ import type { TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import { parseTypedTime, timeInputText } from '@/features/tasks/timeInput';
+import { onBack } from '@/lib/back';
 import {
   describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, Temporal,
@@ -576,7 +577,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       if (customTimeOpen) {
         setCustomTimeOpen(false);
         setCustomTimeText('');
@@ -590,7 +591,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       closeSheet(true);
       return true;
     });
-    return () => back.remove();
   }, [openPane, customTimeOpen, closePane, closeSheet]);
 
   const recognised = { background: colors.accentSoft, foreground: colors.accentText };

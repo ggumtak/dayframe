@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  BackHandler,
   Keyboard,
   Platform,
   Pressable,
@@ -35,6 +34,7 @@ import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { addInsight, removeInsight } from '@/features/insights/store';
 import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
+import { onBack } from '@/lib/back';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
@@ -189,12 +189,11 @@ function AutoSaveField({
   useEffect(() => { finishRef.current = finishEditing; });
   useFocusEffect(useCallback(() => {
     if (!isEditing) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       inputRef.current?.blur();
       finishRef.current();
       return true;
     });
-    return () => back.remove();
   }, [isEditing]));
 
   useEffect(() => {
@@ -756,11 +755,10 @@ export function MistakeNoteView({
   const composerCloses = reviewFocusMode && composerOpenOnReview;
   useFocusEffect(useCallback(() => {
     if (!composerCloses) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setComposerOpenOnReview(false);
       return true;
     });
-    return () => back.remove();
   }, [composerCloses]));
   useSubmitShortcut(handleAddMistake, { canSubmit: canAdd, enabled: showComposer, field: composerInput });
   // With nothing to save yet, the key puts the cursor where the text goes.

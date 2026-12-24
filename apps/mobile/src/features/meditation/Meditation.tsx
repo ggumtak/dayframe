@@ -14,6 +14,7 @@ import { accessMeditation, meditationSnapshot, onRecordChange } from '@/features
 import { useUpdate } from '@/features/update/useUpdate';
 import { dueDate } from '@/lib/dayMath';
 import { haptic } from '@/lib/haptics';
+import { whileBusy } from '@/lib/inUse';
 import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { useTheme } from '@/theme';
@@ -200,7 +201,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const pick = async () => {
     wait(true);
     try {
-      const picked = await audio.pick();
+      const picked = await whileBusy(async () => audio.pick());
       if (!picked) return;
       const { trimmed } = await invoke(owner, 'import', picked);
       if (trimmed) showToast(c.trimmed, { why: 'unseen' });

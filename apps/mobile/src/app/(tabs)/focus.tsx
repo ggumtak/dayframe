@@ -3,7 +3,7 @@ import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
+  Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
   useWindowDimensions, View,
 } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -49,6 +49,7 @@ import { ChoiceSheet, ToggleRow } from '@/features/settings/SettingsKit';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { onBack } from '@/lib/back';
 import {
   dueBucket, formatDuration, formatDurationMinutes, formatMinutes, formatTime, logicalDateForInstant, logicalToday, Temporal,
 } from '@/lib/dates';
@@ -449,11 +450,10 @@ export default function Focus() {
 
   useFocusEffect(useCallback(() => {
     if (!selectingRecords) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setSelectedRecordIds(null);
       return true;
     });
-    return () => back.remove();
   }, [selectingRecords]));
   useFocusEffect(useCallback(() => () => setSelectedRecordIds(null), []));
   /**
