@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildFocusLivePayload, liveNotificationSyncKey } from './liveNotificationModel.ts';
+import { buildFocusLivePayload, liveNotificationSyncKey, liveSession } from './liveNotificationModel.ts';
 
 const START = Date.parse('2026-11-30T10:00:00.000Z');
 const ACCENT = '#3B66F0';
@@ -127,4 +127,23 @@ test('buildFocusLivePayload shows linked target on breaks and respects autoNextF
   assert.ok(brk);
   assert.equal(brk.title, '휴식 중 · 보고서 작성');
   assert.equal(brk.subtitle, '5분 휴식');
+});
+
+test('every payload names its session, so a tap kept while the app was closed reaches no other one', () => {
+  const at = (running: { id: string } | null, pausedAt: number | null, stopwatch: boolean, endsAt: number | null) => buildFocusLivePayload({
+    running: running && { ...running, started_at: new Date(START).toISOString(), planned_seconds: stopwatch ? 28_800 : 1500 },
+    activeMod: { pausedAt, pausedMs: 0, extraSeconds: 0 },
+    isRunningStopwatch: stopwatch,
+    activeMode: stopwatch ? 'stopwatch' : 'pomodoro',
+    rest: endsAt === null ? null : { endsAt, seconds: 300, long: false },
+    targetName: undefined, nowMs: START + 60_000, accentColor: ACCENT,
+  })?.session;
+  assert.equal(at({ id: 's1' }, null, false, null), 's1');
+  assert.equal(at({ id: 's1' }, START + 30_000, false, null), 's1');
+  assert.equal(at({ id: 's2' }, null, true, null), 's2');
+  assert.equal(at(null, null, false, START + 300_000), 'rest:' + (START + 300_000));
+  // A set that starts out of the break is another one, and a longer break is not the break that was tapped.
+  assert.notEqual(liveSession({ id: 's3' }, { endsAt: 1 }), liveSession(null, { endsAt: 1 }));
+  assert.notEqual(liveSession(null, { endsAt: 1 }), liveSession(null, { endsAt: 2 }));
+  assert.equal(liveSession(null, null), '');
 });

@@ -40,7 +40,7 @@ internal object GuardLog {
   }
 
   /**
-   * A notification was posted: what was done with it (removed / cancel-failed / dnd / kept) and why. Package, action
+   * A notification was posted: what was done with it (removed / cancel-failed / keep-failed / dnd / kept) and why. Package, action
    * and rule only, never its content. Saved, so it outlives the app being stopped before the log is copied.
    */
   @Synchronized

@@ -1,6 +1,7 @@
 import { claimedAccountId } from '@/data/client';
 import { MeditationPill } from '@/features/meditation/Meditation';
 import { meditating, useLiveId, useMeditation } from '@/features/meditation/transport';
+import { taskRun } from '@/features/taskRun/store';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -21,11 +22,13 @@ import { showToast } from '@/lib/toast';
 import { elevation, radius, space, SPRING_GENTLE, SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
 
 import FocusLiveNotification, { type FocusLiveAction } from '../../../modules/focus-live-notification';
-import { buildFocusLivePayload, liveNotificationSyncKey } from './liveNotificationModel';
+import { buildFocusLivePayload, liveNotificationSyncKey, liveSession } from './liveNotificationModel';
+import { metaStore } from './meta';
 import {
   DISMISS_TARGET_BOTTOM_OFFSET, DISMISS_TARGET_SIZE, focusPillSessionKey, isInsideDismissZone,
   isPillDismissedForSession, PILL_AUTO_COLLAPSE_MS, shouldResetDismissedPill, togglePillExpanded,
 } from './pillModel';
+import { useFocusSessionModReady } from './prefs';
 import { useFocusRuntime, useFocusStatus } from './runtime';
 
 const RING_SIZE = 20;
@@ -165,23 +168,37 @@ function FocusLiveNotificationBridgeInner() {
     };
   });
 
+  const answer = useCallback((action: FocusLiveAction, at?: number) => {
+    if (meditating()) return;
+    const h = handlersRef.current;
+    if (action === 'pause' && !h.isPaused) h.togglePause(at);
+    else if (action === 'resume' && h.isPaused) h.togglePause(at);
+    else if (action === 'extend5') h.extendFiveMin();
+    else if (action === 'stop') h.stop('completed', { at });
+    else if (action === 'complete') h.completeFromPill(at);
+    else if (action === 'cancel') h.stop('completed', { skipRest: true, at });
+    else if (action === 'endRest') h.endRest();
+  }, []);
+
   useEffect(() => {
     if (!FocusLiveNotification) return;
-    const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => {
-      if (meditating()) return;
-      const h = handlersRef.current;
-      if (action === 'pause' && !h.isPaused) h.togglePause();
-      else if (action === 'resume' && h.isPaused) h.togglePause();
-      else if (action === 'extend5') h.extendFiveMin();
-      else if (action === 'stop') h.stop('completed');
-      else if (action === 'complete') h.completeFromPill();
-      else if (action === 'cancel') h.stop('completed', { skipRest: true });
-      else if (action === 'endRest') h.endRest();
-    });
+    const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => answer(action));
     return () => {
       sub.remove();
     };
-  }, []);
+  }, [answer]);
+
+  // A button tapped while the app was closed or swiped away opened it: it is answered once its own session is back
+  // with its pauses, rounds and task run. Android hands it out once, and for about a minute only.
+  const session = liveSession(running, rest);
+  const modReady = useFocusSessionModReady();
+  const metaReady = metaStore.useHydrated();
+  const runReady = taskRun.useHydrated();
+  useEffect(() => {
+    if (!session || !modReady || !metaReady || !runReady) return;
+    const kept = FocusLiveNotification?.takeAction?.(session);
+    if (kept) answer(kept.action, kept.at);
+  }, [answer, metaReady, modReady, runReady, session]);
 
   const lastKeyRef = useRef<string>('none');
 

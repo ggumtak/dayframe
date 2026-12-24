@@ -36,6 +36,12 @@ export interface FocusLiveNotificationSpec {
   progressMax: number;
   canExtend: boolean;
   accentColor: string;
+  session: string;
+}
+
+/** What the notification shows, by name: the running session, or this break. A tap kept for later is answered by it only. */
+export function liveSession(running: { id: string } | null, rest: { endsAt: number } | null): string {
+  return running ? running.id : rest ? 'rest:' + rest.endsAt : '';
 }
 
 const PROGRESS_MAX = 1000;
@@ -67,6 +73,7 @@ function modeName(mode: FocusMode): string {
  */
 export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNotificationSpec | null {
   const { running, activeMod, isRunningStopwatch, activeMode, rest, targetName, nowMs, accentColor } = input;
+  const session = liveSession(running, rest);
 
   if (running) {
     const startedMs = Date.parse(running.started_at);
@@ -92,6 +99,7 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
         progressMax: PROGRESS_MAX,
         canExtend: false,
         accentColor,
+        session,
       };
     }
 
@@ -110,6 +118,7 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
         progressMax: PROGRESS_MAX,
         canExtend: false,
         accentColor,
+        session,
       };
     }
 
@@ -127,6 +136,7 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
       progressMax: PROGRESS_MAX,
       canExtend: true,
       accentColor,
+      session,
     };
   }
 
@@ -148,6 +158,7 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
       progressMax: PROGRESS_MAX,
       canExtend: false,
       accentColor,
+      session,
     };
   }
 

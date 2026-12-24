@@ -323,8 +323,7 @@ internal object FocusOverlay {
   }
 
   private fun dispatchOrOpen(context: Context, action: String) {
-    val delivered = FocusLiveNotificationModule.dispatchAction(action)
-    if (!delivered) openApp(context, routine = false)
+    if (!FocusLiveRenderer.answer(context, action)) openApp(context, routine = false)
   }
 
   private fun sendRoutineAction(context: Context, action: String) {

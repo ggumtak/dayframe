@@ -21,6 +21,11 @@ export function completedFocusEnd(
   return Math.max(start + 1000, Math.min(netEnd, limit));
 }
 
+/** When a button tapped with the app closed counts: at the tap, which the app answers up to a minute later. */
+export function tapTime(at: unknown, notBefore: number, now: number): number {
+  return typeof at === 'number' && Number.isFinite(at) ? Math.min(now, Math.max(at, notBefore)) : now;
+}
+
 /** The round after `id`. Every device that finishes the same round or break derives the same one. */
 export function nextRoundId(id: string): string {
   const tail = (parseInt(id.slice(-8), 16) + 1) >>> 0;

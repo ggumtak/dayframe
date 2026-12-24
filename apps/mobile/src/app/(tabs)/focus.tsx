@@ -1128,7 +1128,7 @@ export default function Focus() {
                   <Button
                     label={isPaused ? '이어하기' : '일시정지'}
                     icon={isPaused ? 'play' : 'pause'}
-                    onPress={togglePause} />
+                    onPress={() => togglePause()} />
                   <View style={{ flexDirection: 'row', gap: space.sm }}>
                     <Button label="취소" kind="ghost" icon="x" onPress={requestCancel} style={{ flex: 1 }} />
                     <Button

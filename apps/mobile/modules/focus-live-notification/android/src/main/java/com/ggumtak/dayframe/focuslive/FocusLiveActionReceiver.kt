@@ -62,9 +62,8 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       return
     }
     val action = intent?.getStringExtra(EXTRA_ACTION) ?: return
-    val delivered = FocusLiveNotificationModule.dispatchAction(action)
-    if (!delivered) {
-      // App JS context was cold/killed; open the Focus tab cleanly so the user can see and control the timer.
+    if (!FocusLiveRenderer.answer(context, action)) {
+      // No screen of the app is there to answer (closed or swiped away): it opens and answers the kept tap.
       val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse("dayframe:///focus")).apply {
         setPackage(context.packageName)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

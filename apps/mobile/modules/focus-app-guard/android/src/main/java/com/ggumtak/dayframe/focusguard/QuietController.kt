@@ -47,6 +47,8 @@ internal object QuietController {
   private const val KEY_SPAN_PAUSES = "spanPauses"
   private const val KEY_RELEASE_BLOCKED = "releaseBlocked"
   private const val MIRROR_CLEAR_DELAY_MS = 2_000L
+  /** A message and its group's heading arrive within this of each other. */
+  private const val GROUP_SETTLE_MS = 2_000L
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
@@ -454,10 +456,11 @@ internal object QuietController {
     val extras = notification.extras
     val media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
       extras?.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true
+    val earlier = prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty()
     val verdict = GuardRules.notice(
       NoticeInput(
         pkg = pkg, now = now, mode = mode(listener), quietUntil = until,
-        preexisting = sbn.key in prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty(),
+        preexisting = sbn.key in earlier,
         alertOnce = notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0,
         allowed = allowed(listener, now, routine), own = listener.packageName,
         ongoing = sbn.isOngoing, clearable = sbn.isClearable,
@@ -467,22 +470,45 @@ internal object QuietController {
     )
     var removed = false
     var failed = false
-    if (verdict.action == NoticeAction.REMOVE) {
-      // Kept first, so nothing is lost if removing it fails halfway.
-      val kept = runCatching { HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now) }.getOrNull()
-      removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
-      failed = !removed
-      // Still in the list: nothing to put back later.
-      if (!removed && kept != null) runCatching { HiddenNotices.forget(listener, kept) }
+    var unsaved = false
+    val heads = verdict.action == NoticeAction.REMOVE && headsEarlier(listener, sbn, earlier)
+    if (verdict.action == NoticeAction.REMOVE && !heads) {
+      // Kept first, so nothing is lost if removing it fails halfway. One that could not be saved, or that Android
+      // would not show again, is not removed.
+      val kept = runCatching {
+        if (!HiddenNotices.canReturn(listener)) null
+        else HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now)
+      }.getOrNull()
+      if (kept == null) unsaved = true
+      else {
+        removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
+        failed = !removed
+        // Still in the list: nothing to put back later.
+        if (!removed) runCatching { HiddenNotices.forget(listener, kept) }
+      }
     }
     // Package, action and rule only: never a title or text.
     val action = when {
       removed -> "removed"
       failed -> "cancel-failed"
+      unsaved -> "keep-failed"
       verdict.reason == "dnd" -> "dnd"
       else -> "kept"
     }
-    runCatching { GuardLog.notification(listener, now, pkg, action, verdict.reason) }
+    runCatching { GuardLog.notification(listener, now, pkg, action, if (heads) "group" else verdict.reason) }
+  }
+
+  /**
+   * The heading of a group that still holds notifications not put away: from before the stretch, or come while this
+   * service was away. Removing it would take those with it, unsaved. One that came just now is being put away itself.
+   */
+  private fun headsEarlier(listener: NotificationListenerService, sbn: StatusBarNotification, earlier: Set<String>): Boolean {
+    if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) return false
+    return runCatching {
+      listener.activeNotifications.orEmpty().any {
+        it.key != sbn.key && it.groupKey == sbn.groupKey && (it.key in earlier || it.postTime < sbn.postTime - GROUP_SETTLE_MS)
+      }
+    }.getOrDefault(true)
   }
 
   private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

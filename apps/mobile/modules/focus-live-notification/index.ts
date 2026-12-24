@@ -25,6 +25,8 @@ export interface FocusLiveNotificationPayload {
   canExtend: boolean;
   /** Hex accent color matching the active Dayframe theme (`colors.accent`). */
   accentColor: string;
+  /** The session or break shown (`liveSession`), for a tap the app answers later. Ignored by 3.9.0 and older. */
+  session?: string;
 }
 
 export interface FocusLiveSubscription {
@@ -54,6 +56,8 @@ interface FocusLiveNotificationNativeModule {
   isAvailable(): boolean;
   show(payload: FocusLiveNotificationPayload): void;
   dismiss(): void;
+  /** The button tapped for `session` within the last minute while no screen could answer it, once (missing in 3.9.0 and older). */
+  takeAction?(session: string): { action: FocusLiveAction; at: number } | null;
   /** The app's accent now, for a routine run's notification (missing before 3.0.2). */
   setAccent?(hex: string): void;
   /** Missing on builds made before 2.1.0. */
