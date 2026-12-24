@@ -21,29 +21,28 @@ export function renamesBetween(before: readonly Named[] | undefined, now: readon
 /** As the search reads it back: in quotes with a space inside. A name with a quote of its own is found without spaces. */
 const asTerm = (name: string) => (name.includes('"') ? name.replace(/^[\s"]+|\s+/g, '') : /\s/.test(name) ? `"${name}"` : name);
 
-function newTerm(term: string, { changes, taken }: Renames): string | undefined {
+type Mark = '#' | '@';
+/** One word a rename changed in a filter: `place` counts the words of the query, so the same word written by the owner stays. */
+interface Word { filter: string; place: number; from: string; to: string }
+/** What a rename wrote into which filters, by the id of the list or tag. */
+export interface Written { mark: Mark; item: Rename; words: Word[] }
+export interface Followed { filters: SavedFilter[]; written: Written[] }
+
+function renameOf(term: string, { changes, taken }: Renames): Rename | undefined {
   // Something has this name now: the filter finds that, and another device may have changed the filter already.
   if (taken.has(normalizeExactName(term))) return undefined;
   const open = changes.filter(({ from }) => !taken.has(normalizeExactName(from)));
-  return (open.find(({ from }) => normalizeExactName(from) === normalizeExactName(term))
+  return open.find(({ from }) => normalizeExactName(from) === normalizeExactName(term))
     // Typed without its spaces, a name is found all the same.
-    ?? open.find(({ from }) => foldText(from) === foldText(term)))?.to;
-}
-
-function renameInQuery(query: string, lists: Renames, tags: Renames): string {
-  return query.replace(SEARCH_TOKEN_RE, (token) => {
-    const [, sign, mark, rest] = /^(-?)([#@])(.+)$/s.exec(token) ?? [];
-    if (!rest) return token;
-    const name = newTerm(unquoteStructuredTerm(rest), mark === '#' ? lists : tags);
-    return name === undefined ? token : sign + mark + asTerm(name.trim());
-  });
+    ?? open.find(({ from }) => foldText(from) === foldText(term));
 }
 
 /** The same list when nothing in it changes. */
-export function renameInFilters(filters: SavedFilter[], lists: Renames, tags: Renames): SavedFilter[] {
+function editWords(filters: SavedFilter[], edit: (word: string, place: number, filter: string) => string): SavedFilter[] {
   let changed = false;
   const next = filters.map((filter) => {
-    const query = renameInQuery(filter.query, lists, tags);
+    let place = 0;
+    const query = filter.query.replace(SEARCH_TOKEN_RE, word => edit(word, place++, filter.id));
     if (query === filter.query) return filter;
     changed = true;
     return { ...filter, query };
@@ -51,27 +50,43 @@ export function renameInFilters(filters: SavedFilter[], lists: Renames, tags: Re
   return changed ? next : filters;
 }
 
-/** What a rename wrote into which filters, by the id of the list or tag. */
-interface Written { item: Rename; queries: { id: string; from: string; to: string }[] }
+/** Oldest first; a refusal comes long before this many more renames. */
+const KEPT = 20;
 
 /**
  * Follows renames and takes one back when it is refused. A refused name is usually one another list has, so by the names
- * alone the filter would seem to mean that list.
+ * alone the filter would seem to mean that list. `written` is what the earlier calls gave back.
  */
-export function filterFollower() {
-  let written: Written[] = [];
-  return (filters: SavedFilter[], lists: Renames, tags: Renames): SavedFilter[] => {
-    const changes = [...lists.changes, ...tags.changes];
-    const back = written.filter(({ item }) => changes.some(({ id, from, to }) => id === item.id && from === item.to && to === item.from));
-    written = written.filter(entry => !back.includes(entry));
-    const undo = new Map(back.flatMap(({ queries }) => queries.map(query => [query.id, query] as const)));
-    const restored = undo.size ? filters.map((filter) => {
-      const query = undo.get(filter.id);
-      return query?.to === filter.query ? { ...filter, query: query.from } : filter;
-    }) : filters;
-    const next = renameInFilters(restored, lists, tags);
-    const queries = next.flatMap((filter, i) => (filter === restored[i] ? [] : [{ id: filter.id, from: restored[i].query, to: filter.query }]));
-    if (queries.length) written = [...written, ...changes.map(item => ({ item, queries }))].slice(-20);
-    return next;
-  };
+export function followRenames(filters: SavedFilter[], written: Written[], lists: Renames, tags: Renames): Followed {
+  const refused = written.filter(({ mark, item }) => (mark === '#' ? lists : tags).changes
+    .some(({ id, from, to }) => id === item.id && from === item.to && to === item.from));
+  const undo = refused.flatMap(({ words }) => words);
+  const restored = undo.length ? editWords(filters, (word, place, filter) =>
+    // Words added in front since move it. Then only a word that is there once can be told.
+    undo.find(old => old.filter === filter && old.to === word && (old.place === place || once(filters, filter, word)))?.from ?? word) : filters;
+  const added = new Map<Rename, Written>();
+  const next = editWords(restored, (word, place, filter) => {
+    const [, sign, mark, rest] = /^(-?)([#@])(.+)$/s.exec(word) ?? [];
+    if (!rest) return word;
+    const item = renameOf(unquoteStructuredTerm(rest), mark === '#' ? lists : tags);
+    if (!item) return word;
+    const to = sign + mark + asTerm(item.to.trim());
+    const entry = added.get(item) ?? { mark: mark as Mark, item, words: [] };
+    entry.words.push({ filter, place, from: word, to });
+    added.set(item, entry);
+    return to;
+  });
+  if (!refused.length && !added.size) return { filters: next, written };
+  return { filters: next, written: [...written.filter(entry => !refused.includes(entry)), ...added.values()].slice(-KEPT) };
+}
+
+const once = (filters: SavedFilter[], id: string, word: string) =>
+  filters.find(filter => filter.id === id)?.query.match(SEARCH_TOKEN_RE)?.filter(item => item === word).length === 1;
+
+export function parseWritten(raw: string): Written[] {
+  const text = (...values: unknown[]) => values.every(value => typeof value === 'string');
+  const data: unknown = JSON.parse(raw);
+  return (Array.isArray(data) ? data as Written[] : []).filter(entry => (entry?.mark === '#' || entry?.mark === '@')
+    && text(entry.item?.id, entry.item?.from, entry.item?.to) && Array.isArray(entry.words)
+    && entry.words.every(word => text(word?.filter, word?.from, word?.to) && Number.isInteger(word.place)));
 }

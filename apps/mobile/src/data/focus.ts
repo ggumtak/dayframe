@@ -23,6 +23,8 @@ export interface StartFocusVars {
   planned_seconds: number;
   task_id?: string | null;
   habit_id?: string | null;
+  /** Written into the queued start itself when it was ended here for another device's session, so a retry or a restart saves this same end. */
+  cut_at?: string;
 }
 
 /** A tap can land after mutate() but before onMutate publishes its optimistic session.
@@ -66,17 +68,19 @@ const saveEnded = ({ owner, current }: AccountWrite, started: StartFocusVars, { 
     return row;
   });
 
-/** Its device may have paused or extended a session without that being known here. Only one this long past its time is given up. */
+/** Its device may have paused or extended a session, and what is known of that here may be old. Only one this long past its time is given up. */
 const LEFT_BEHIND_MS = 3 * 3_600_000;
 
 /** Ends a session left running past its time, which only a device that is on does by itself. False while it may still have time. */
 async function closeOver({ api: account, current }: AccountWrite, open: FocusSession): Promise<boolean> {
   if (open.planned_seconds === STOPWATCH_MAX_SECONDS) return false;
   const mod = await focusSessionModReady();
-  const known = mod.id === open.id;
-  const over = staleFocusFinish({ id: open.id, startedAt: open.started_at, plannedSeconds: open.planned_seconds + (known ? mod.extraSeconds : 0) },
-    known ? mod : EMPTY_SESSION_MOD, Date.now());
-  if (!over || (!known && Date.now() - over.endedAt < LEFT_BEHIND_MS)) return false;
+  const pause = mod.id === open.id ? mod : EMPTY_SESSION_MOD;
+  const plannedSeconds = open.planned_seconds + pause.extraSeconds;
+  const over = staleFocusFinish({ id: open.id, startedAt: open.started_at, plannedSeconds }, pause, Date.now());
+  // From when its time would have run out: the end of a paused one is the pause, long before that.
+  const due = Date.parse(open.started_at) + plannedSeconds * 1000 + pause.pausedMs;
+  if (!over || Date.now() - due < LEFT_BEHIND_MS) return false;
   current();
   try {
     await account.finishFocus(open.id, { status: over.status, ended_at: new Date(over.endedAt).toISOString() });
@@ -99,13 +103,12 @@ function endedHere(id: string): FocusEnd | undefined {
   return here && here.status !== 'running' && here.ended_at ? { status: here.status, ended_at: here.ended_at } : undefined;
 }
 
-/** Sessions ended here because another device's runs, until the owner is told. */
-const cutHere = new Set<string>();
-
 /** The server holds one running session. Refused for another device's, one begun offline is saved whole instead. */
 async function startOrSave(vars: StartFocusVars): Promise<FocusSession> {
   const write = accountWrite();
   const { api: account, current } = write;
+  // Ended here on an earlier try. Sent as a start, it would run again.
+  if (vars.cut_at) return saveEnded(write, vars, { status: 'completed', ended_at: vars.cut_at });
   const send = () => withoutDeadLink(vars, (input) => { current(); return account.startFocus(input); });
   const conflict = (error: unknown): ApiFailure => {
     if (error instanceof ApiFailure && error.status === 409) return error;
@@ -130,7 +133,7 @@ async function startOrSave(vars: StartFocusVars): Promise<FocusSession> {
   // Gone from the list alone says nothing: any refresh leaves out what the server does not have yet.
   if (!now || (pendingWrites(writes.deleteFocus) as string[]).includes(vars.id)) throw refusal;
   // The timer stops first. Still shown as running without its pauses and +5분, it would take itself for finished.
-  cutHere.add(vars.id);
+  vars.cut_at = now;
   editSessions((list) => list.map((session) => (session.id === vars.id ? { ...session, status: 'completed', ended_at: now } : session)));
   await closeRefused(vars, now);
   return saveEnded(write, vars, { status: 'completed', ended_at: now });
@@ -140,7 +143,7 @@ queryClient.setMutationDefaults(writes.startFocus, {
   scope,
   mutationFn: async (vars: StartFocusVars) => {
     const session = await startOrSave(vars);
-    if (cutHere.delete(vars.id) && session.ended_at) tellRefused(vars, session.ended_at);
+    if (vars.cut_at) tellRefused(vars, vars.cut_at);
     return session;
   },
   onMutate: async (vars: StartFocusVars) => {
