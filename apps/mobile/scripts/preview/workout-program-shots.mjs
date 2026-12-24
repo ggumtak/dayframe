@@ -10,7 +10,7 @@ import { programDiskPrefix } from '../../src/features/workout/program/replica.ts
 import { archive, makeParts, options } from './workout-synthetic.ts';
 import { instrument } from './workout-render-shots.mjs';
 import { USER_ID } from './fixtures.mjs';
-import { offline, releases, rpc } from './record-preview.mjs';
+import { offline, record as next, releases, rpc } from './record-preview.mjs';
 
 const bytes = archive(makeParts());
 const data = await parseWorkbook(bytes, options);
@@ -68,9 +68,8 @@ const inSheet = label => check(page => page.getByLabel(label, { exact: true }).l
 const closeSheet = check(page => page.mouse.click(10, 24));
 const shot = (name, steps, data = storage) => ({ name: 'program-' + name, path: '/workout', storage: data,
   viewport: { width: 360, height: 780 }, deviceScaleFactor: 1, initScript: offline + rpc + releases, steps });
-const next = tap('다음 세트 기록');
 const begin = [tap('운동 시작'), wait()];
-const finish = [tap('마치기'), tap('기록만 저장'), wait()];
+const finish = [wait(420), tap('마치기'), tap('기록만 저장'), wait()];
 const clocks = page => page.evaluate(() => window.workoutClocks.size);
 const renders = page => page.evaluate(() => window.workoutCounts);
 let baseline;
@@ -164,8 +163,8 @@ export default [
     }), expect('읽지 못한 줄 48개'), wait(), snap('preview'), tap('가져와서 시작하기'), wait(),
     expect('프로그램 1 · 1주차 · 1일차')], base),
   shot('warmup', [...begin, tap('워밍업 1×8'), tap(lift + ' 1세트 완료'), wait(),
-    absent('휴식 15초 늘리기'), expect('전체 0/4 완료'), snap('checked')]),
+    absent('휴식 15초 늘리기'), expect('0/4세트 · 프로그램 1'), snap('checked')]),
   shot('protected', [expect('일부 운동 정보를 불러오지 못했어요. 원본은 그대로 두고 있어요.'), snap('notice'),
-    tap('새벽 안개 시작'), wait(), expect('전체 0/2 완료')],
+    tap('새벽 안개 시작'), wait(), expect('0/2세트')],
     { ...storage, [prefix + templateKey(template.id)]: seed('{"version":2}') }),
 ];

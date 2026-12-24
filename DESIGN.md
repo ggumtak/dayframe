@@ -108,22 +108,35 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   The 피부 section opens on today's logical weekday and shows morning and evening products together. The current
   period uses the accent. Whole rows toggle today's checks. Other weekdays and the week overview are read-only.
   자세히 shows the original steps, notes, references and saved versions. Narrow tables repeat each column heading.
-- **운동** keeps the workout name, elapsed time, 종료, rest timer and progress above the cards. The exercise
-  title appears once. Tap it or the repeat icon to switch. The chevron folds the card. 비고, 팁 and 지난번
-  share one muted area, one line each. Tap a line to expand it by up to 164 dp, then scroll to read more. 한 줄 메모 opens the
-  system keyboard and stays available on folded live cards. ⋮ opens beside the button and includes 메모 기록
-  and 팁 편집. The routine editor also offers 팁 below 비고. Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
-  최근 기록 shares the memo row on open cards. Expand it for up to three dates, kg×회, gaps and memos.
+- **운동** answers three things between sets: which set, what to lift, and where to press. Nothing on the live screen is
+  said twice. The top bar holds the name, one count (`12/36세트`), the clock and 종료, with the rest timer under it.
+  The action bar is one filled 72 dp key that names the set it finishes, with its target and exercise under it (`2세트 완료하기` ·
+  `32.5 kg × 9회`), and a small 되돌리기 beside it (dim until there is something to take back). Nothing else goes in that bar: the key keeps
+  the width. A second press within 400 ms counts as the same press. 되돌리기 takes back a set, 모두 완료 or numbers filled in from 지난번.
+  Home shows the next routine once, in its own card with all its exercises and 시작. The list below skips it and keeps
+  the saved numbers. 자유 운동 · 프로그램 · 최고 무게 are three equal outlined keys. Rows carry a name and one line of counts, not exercise names.
+  Only a past 자유 운동 also shows its first exercises, because they all have the same name.
+  A folded exercise is one name (up to two lines) and one line: sets done and the next target, or the result when finished.
+  한 줄 메모 shows on it once a set is done or a line is written. The whole title folds and opens the card, so a stray press never swaps an exercise.
+  ⋮ opens beside the button and includes 교체, 메모 기록 and 팁 편집.
+  An open exercise reads note → sets → `세트 추가 · 최근 기록 · 교체 · 모두 완료` → 한 줄 메모. 모두 완료 is on the current exercise only and asks first. The 비고 shows whole, each week on its own
+  line (`notes.ts`), because the app does not know which week it is and must not guess. Weeks that share a plan (`1·4주`) stay together, and a line that can
+  be read in two ways stays whole. Past six lines, or with a 팁 or 지난번 메모 over two, the text folds behind a press. Text is never cut without that press. The routine editor puts 비고, 팁 and 대체 운동 below the sets.
+  Sets are a grid: 세트 · 지난번 · kg · 회 · 완료. 지난번 stays put while typing, and has an accent outline when a press fills in different numbers.
+  When large text leaves no room for that column it goes under the row, only when it differs.
+  Open fields are boxes, finished ones are plain. The current row has the accent edge, the wash and a 완료 box; the 완료 target is 62 × 48 dp.
+  Number sizes come from the width and text size (`grid` in `Editor.tsx`), never from shrinking to fit while typing.
+  Empty fields use small regular `textMuted`, suggestions use medium `textMuted`, and entries use bold `text`.
+  All meet 4.5:1 on both row backgrounds. Controls have 48 dp targets.
+  Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
+  최근 기록 opens up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
   and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.
   종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
   이대로 저장 to keep the log as entered.
-  Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if its numbers differ.
-  Empty fields use small regular `textFaint`, suggestions use medium `textMuted`, and entries use bold `text`.
-  All three meet 4.5:1 on both row backgrounds. Controls have 48 dp targets. Large text stacks the fields.
   The number pad takes the action bar's place
-  while editing. 다음 changes fields. On the last field of an open set the same key says 세트 기록 and does what its box does;
-  it stays dim until a count is typed. 다음 세트 기록 on the bar records the current set. Rest keeps counting after the alert.
+  while editing. 다음 changes fields. On the last field of an open set the same key says 세트 완료 and does what its box does;
+  it stays dim until a count is typed. Rest keeps counting after the alert.
   The sheet marks the current exercise and
   routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
   Reorder views have drag and labelled arrows.

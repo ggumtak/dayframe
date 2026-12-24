@@ -6,8 +6,7 @@ import { Icon, ProgressBar, Txt } from '@/components/ui';
 import { CARD_INSET, radius, useTheme } from '@/theme';
 
 import { Action, styles } from './Controls';
-import { copy } from './program/copy';
-import { adjust, clock, clocks, type current, type Draft, type Rest } from './model';
+import { adjust, clock, clocks, type Draft, type Rest } from './model';
 
 function useNow(focused: boolean) {
   const [now, set] = useState(Date.now);
@@ -29,10 +28,11 @@ function useNow(focused: boolean) {
   return now;
 }
 
-export function Live({ draft, focused, change, compact, padOpen, back, finish, spot, counts, warmups, rating, program }: {
-  warmups?: ReadonlySet<string>; rating?: ReactNode; program?: boolean;
+export function Live({ draft, focused, change, compact, padOpen, back, finish, left, counts, rating, program }: {
+  rating?: ReactNode; program?: boolean;
   draft: Draft; focused: boolean; change: (rest: Rest | null) => void; compact: boolean; padOpen: boolean;
-  spot: ReturnType<typeof current>; counts: { done: number; count: number };
+  /** A set is still open. */
+  left: boolean; counts: { done: number; count: number };
   back: () => void; finish: () => void;
 }) {
   const { colors } = useTheme();
@@ -47,8 +47,10 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
   const now = useNow(focused);
   // A check can land between ticks. Never display an extra second at start.
   const { total, rest, stale } = clocks(draft, Math.max(now, draft.rest?.start ?? 0));
-  const grouped = spot && spot.memberCount > 1;
-  const work = spot && (warmups?.size ? spot.exercise.sets.filter(s => !warmups.has(s.id)) : spot.exercise.sets);
+  // A program names its workout 프로그램 1 · 3주차 · 1일차. The day comes first, the block goes with the count.
+  const names = program ? draft.name.split(' · ') : [];
+  const [title, block] = names.length > 1 ? [names.slice(1).join(' · '), names[0]] : [draft.name];
+  const progress = left ? counts.done + '/' + counts.count + '세트' : draft.blocks.length ? '모든 세트 완료' : '운동을 추가해 주세요';
   const awake = focused && !stale;
   useEffect(() => {
     if (!awake || Platform.OS === 'web') return;
@@ -63,14 +65,14 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
     : rest.left === 0 ? '+' + clock(rest.elapsed - (rest.planned ?? 0)) : clock(rest.left);
   const restBar = timer && rest && <View style={[styles.row, { gap: 6 }, combined && styles.fill,
     combined && width >= 480 && { minWidth: 260 }]}>
-    <View key={String(compact)} style={[styles.fill, compact && styles.row]}>
-      {compact && !combined && <Icon name="clock" size={16} color={colors.accentText} />}
-      <Txt variant="display" tone="accent" tabular numberOfLines={1} adjustsFontSizeToFit
+    <View key={String(compact)} style={[styles.fill, styles.row, { gap: 6 }]}>
+      {!combined && <Icon name="clock" size={16} color={colors.accentText} />}
+      <Txt variant="display" tone="accent" tabular numberOfLines={1}
         accessibilityLabel={'휴식 ' + remaining}
-        style={[limit(compact ? 22 : 32, compact ? (remaining.length > 5 ? 18 : 24) : remaining.length > 5 ? 29 : 34),
-          { flexShrink: 1 }]}>{remaining}</Txt>
-      {!compact && <Txt variant="smallStrong" tone="muted" tabular style={limit(13, 15)}>
-        {rest.left === null ? '휴식' : '휴식 ' + rest.elapsed + '초'}
+        style={[limit(compact ? 22 : 30, compact ? (remaining.length > 5 ? 18 : 24) : remaining.length > 5 ? 24 : remaining.length > 4 ? 27 : 32),
+          { flexShrink: 0 }]}>{remaining}</Txt>
+      {!compact && <Txt variant="small" tone="muted" tabular numberOfLines={2} style={[limit(12, remaining.length > 4 ? 11 : 13), { flexShrink: 1 }]}>
+        {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초'}
       </Txt>}
     </View>
     {(rest.left === null ? [15] : [-15, 15]).map(delta =>
@@ -86,35 +88,26 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
       <Icon name="skip-forward" size={20} color={colors.textMuted} />
     </Pressable>
   </View>;
-  return <View style={{ backgroundColor: colors.surface, paddingHorizontal: CARD_INSET, paddingVertical: short ? 0 : 6,
+  return <View style={{ backgroundColor: colors.surface, paddingHorizontal: CARD_INSET, paddingVertical: short ? 0 : 4,
     borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
     <Txt accessible={false} aria-hidden onLayout={e => measure(e.nativeEvent.layout.height)}
       style={{ position: 'absolute', opacity: 0, lineHeight: 20 }}>가</Txt>
     <View key={scale} style={{ gap: 4 }}>
       <View style={[styles.row, { marginLeft: -8, gap: 8 }]}>
         <Action icon="arrow-left" label="뒤로" run={back} />
-        {(!combined || width >= 560) && <Txt variant="appBar" accessibilityRole="header"
-          style={[styles.fill, program ? limit(16, 17) : limit(20, 21)]} numberOfLines={program ? 2 : 1}>
-          {program ? copy.liveTitle(draft.name) : draft.name}
-        </Txt>}
-        {combined ? restBar : <Txt variant="title" tabular style={limit(27, total >= 6000 ? 20 : 26)}>{clock(total)}</Txt>}
+        {(!combined || width >= 560) && <View style={styles.fill}>
+          <Txt variant="appBar" accessibilityRole="header" style={limit(18, 20)} numberOfLines={1}>{title}</Txt>
+          <Txt variant="smallStrong" tone="muted" tabular style={limit(13, 15)} numberOfLines={1} accessibilityLiveRegion="polite">
+            {[progress, block].filter(Boolean).join(' · ')}
+          </Txt>
+        </View>}
+        {combined ? restBar : <Txt variant="title" tabular style={limit(24, total >= 6000 ? 20 : 25)}>{clock(total)}</Txt>}
         {(!combined || width >= 480) && <Pressable accessibilityRole="button" accessibilityLabel="종료" onPress={finish}
           style={({ pressed }) => [styles.action, { paddingHorizontal: 14, borderRadius: radius.pill,
             backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
           <Txt variant="bodyStrong" style={limit(15, 17)}>종료</Txt>
         </Pressable>}
       </View>
-      {(!compact || height >= 700) && <View style={[styles.row, { gap: 8, paddingBottom: 3 }]} accessibilityLiveRegion="polite">
-        <Txt variant="smallStrong" tone="muted" style={[limit(13, 15), styles.fill]} numberOfLines={1}>
-          {spot ? '전체 ' + counts.done + '/' + counts.count + ' 완료' : draft.blocks.length ? '모든 세트 완료' : '운동을 추가해 주세요'}
-        </Txt>
-        {spot && work && !grouped && !warmups?.has(spot.set.id) && <Txt variant="smallStrong" tone="muted" tabular style={limit(13, 15)}>
-          {work.indexOf(spot.set) + 1}/{work.length} 세트
-        </Txt>}
-        {grouped && <Txt variant="smallStrong" tone="accent" style={limit(13, 14)}>
-          슈퍼세트 {spot.member + 1}/{spot.memberCount} · {spot.round + 1}라운드
-        </Txt>}
-      </View>}
       {!short && <ProgressBar value={counts.count ? counts.done / counts.count : 0} height={3} />}
       {!combined && restBar}
       {!compact && rating}

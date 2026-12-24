@@ -93,7 +93,7 @@ export default [
     { wait: 500 }, press('Control+n'), at('/habit/new'), { measure: page => page.goBack() }, at('/habits'),
     ...walk('Tab', '/focus'), ...adds('Control+n'),
     ...walk('Tab', '/growth'), press('Control+n'), text('새 연습'), fill('연습 이름', '매듭'), { snap: 'growth' }, press('Escape'), { wait: 500 },
-    ...walk('Tab', '/workout'), press('Control+n'), { measure: page => page.getByText('+ 운동 추가', { exact: true }).first().waitFor({ timeout: 4000 }) }, { snap: 'workout' },
+    ...walk('Tab', '/workout'), press('Control+n'), { measure: page => page.getByText('운동 추가', { exact: true }).first().waitFor({ timeout: 4000 }) }, { snap: 'workout' },
     press('Control+n'), still('/workout'), tap('취소'), { wait: 500 },
     ...walk('Tab', '/diary'), press('Control+n'), still('/diary'),
   ] },
