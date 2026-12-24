@@ -71,14 +71,18 @@ export interface Ports {
   save: () => Promise<boolean>;
   tried: () => Promise<string | null>;
   remember: (id: string | null) => Promise<void>;
+  /** Lays the plain start colour over the app, so that no tap falls between the last look and the restart. */
+  cover: () => Promise<void>;
+  uncover: () => void;
   apply: () => Promise<void>;
 }
 
 /**
  * One try, soon after the app came back. The id is on disk before the restart, so an update that does not start, or
- * comes back as the same version, is left to the banner and the next cold start. True when the restart was asked for.
+ * comes back as the same version, is left to the banner and the next cold start. True when the restart was asked for;
+ * in every other case the app is uncovered again.
  */
-export async function tryUpdate({ look, save, tried, remember, apply }: Ports): Promise<boolean> {
+export async function tryUpdate({ look, save, tried, remember, cover, uncover, apply }: Ports): Promise<boolean> {
   const triedId = await tried();
   let updateId: string | null = null;
   const clear = async () => {
@@ -89,11 +93,19 @@ export async function tryUpdate({ look, save, tried, remember, apply }: Ports): 
   };
   if (!await clear()) return false;
   if (!await save() || !await clear()) return false;
-  await remember(updateId);
-  if (!await clear()) {
-    await remember(triedId);
-    return false;
+  let restarting = false;
+  try {
+    await cover();
+    if (!await clear()) return false;
+    await remember(updateId);
+    if (!await clear()) {
+      await remember(triedId);
+      return false;
+    }
+    await apply();
+    restarting = true;
+    return true;
+  } finally {
+    if (!restarting) uncover();
   }
-  await apply();
-  return true;
 }

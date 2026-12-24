@@ -71,15 +71,17 @@ function phone({ looks = [{}], saved = true, tried = null }: { looks?: Partial<M
     save: async () => { log.push('save'); return saved; },
     tried: async () => stored,
     remember: async (id) => { stored = id; log.push('remember ' + id); },
+    cover: async () => { log.push('cover'); },
+    uncover: () => { log.push('uncover'); },
     apply: async () => { log.push('apply'); },
   };
   return { ports, log, stored: () => stored };
 }
 
-test('everything is on disk and the try is remembered before the restart', async () => {
+test('everything is on disk, the app is covered and the try is remembered before the restart', async () => {
   const { ports, log } = phone();
   assert.equal(await tryUpdate(ports), true);
-  assert.deepEqual(log, ['save', 'remember new', 'apply']);
+  assert.deepEqual(log, ['save', 'cover', 'remember new', 'apply']);
 });
 
 test('an update that did not start is not tried again, a newer one is', async () => {
@@ -93,8 +95,9 @@ test('an update that did not start is not tried again, a newer one is', async ()
 });
 
 test('a refused restart still counts as the one try', async () => {
-  const { ports, stored } = phone();
+  const { ports, log, stored } = phone();
   await assert.rejects(tryUpdate({ ...ports, apply: async () => { throw new Error('refused'); } }));
+  assert.equal(log.at(-1), 'uncover');
   assert.equal(stored(), 'new');
   assert.equal(await tryUpdate(ports), false);
 });
@@ -105,7 +108,7 @@ test('a failed save never restarts', async () => {
   assert.deepEqual(full.log, ['save']);
   const broken = phone();
   await assert.rejects(tryUpdate({ ...broken.ports, remember: async () => { throw new Error('disk'); } }));
-  assert.deepEqual(broken.log, ['save']);
+  assert.deepEqual(broken.log, ['save', 'cover', 'uncover']);
 });
 
 test('a touch while saving stops it', async () => {
@@ -114,9 +117,27 @@ test('a touch while saving stops it', async () => {
   assert.deepEqual(log, ['save']);
 });
 
-test('a touch at the last moment stops it and the update keeps its try', async () => {
-  const { ports, stored } = phone({ looks: [{}, {}, { used: true }], tried: 'older' });
+test('a touch that lands while the cover comes up stops it and uncovers the app', async () => {
+  const { ports, log, stored } = phone({ looks: [{}, {}, { used: true }] });
   assert.equal(await tryUpdate(ports), false);
+  assert.deepEqual(log, ['save', 'cover', 'uncover']);
+  assert.equal(stored(), null);
+});
+
+test('the cover goes away when it, or a look under it, fails', async () => {
+  const broken = async () => { throw new Error('no'); };
+  const unseen = phone();
+  await assert.rejects(tryUpdate({ ...unseen.ports, cover: broken }));
+  assert.deepEqual(unseen.log, ['save', 'uncover']);
+  const blind = phone();
+  await assert.rejects(tryUpdate({ ...blind.ports, look: () => blind.log.includes('cover') ? broken() : blind.ports.look() }));
+  assert.deepEqual(blind.log, ['save', 'cover', 'uncover']);
+});
+
+test('a touch at the last moment stops it and the update keeps its try', async () => {
+  const { ports, log, stored } = phone({ looks: [{}, {}, {}, { used: true }], tried: 'older' });
+  assert.equal(await tryUpdate(ports), false);
+  assert.deepEqual(log, ['save', 'cover', 'remember new', 'remember older', 'uncover']);
   assert.equal(stored(), 'older');
 });
 

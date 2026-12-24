@@ -1,15 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSegments } from 'expo-router';
 import * as Updates from 'expo-updates';
-import { useEffect, useRef } from 'react';
-import { AppState, Linking, TextInput } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Linking, StyleSheet, TextInput, View } from 'react-native';
 
 import { flushPersistedClient, queryClient } from '@/data/client';
 import { useSession } from '@/data/session';
-import { getAskGlobalSummary } from '@/features/ai/askRuntime';
+import { askRoomsKeepText, getAskGlobalSummary } from '@/features/ai/askRuntime';
 import { aiChannelsWaiting } from '@/features/ai/useAiRequest';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { occupied } from '@/features/meditation/transport';
+import { flushWriters } from '@/features/notes/writer';
 import { isRoutineRunActive } from '@/features/routineRun/run';
 import { accessWorkoutPair, recordsAtRisk, settleRecords } from '@/features/sync/storage';
 import { habitModalOpen, taskRun } from '@/features/taskRun/store';
@@ -26,6 +27,8 @@ import { useUpdate } from './useUpdate';
 const TRIED_KEY = 'dayframe-auto-update-tried-v1';
 /** A widget may open the app at its root: no more than a normal start. */
 const ROOT_LINK = /^dayframe:\/*$/;
+/** The cover goes away by itself after this, whatever became of the restart. */
+const COVER_MS = 5000;
 
 const writesWaiting = () => queryClient.getMutationCache().getAll().some((write) => write.state.status === 'pending');
 
@@ -42,6 +45,17 @@ export function AutoUpdate() {
   const { colors } = useTheme();
   const owner = account?.id;
   const run = taskRun.useValue();
+  const [covered, setCovered] = useState(false);
+  const coverDrawn = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (!covered) return;
+    const timer = setTimeout(() => setCovered(false), COVER_MS);
+    return () => {
+      clearTimeout(timer);
+      // Nobody may go on waiting for a cover that is gone. It is too late to restart then.
+      coverDrawn.current?.();
+    };
+  }, [covered]);
 
   const now = {
     owner,
@@ -85,7 +99,7 @@ export function AutoUpdate() {
         routineRun: isRoutineRunActive(),
         meditation: occupied(),
         workout: !book || !!liveOf(book.workouts) || !!programDraft(book.programs),
-        assistantWaiting: answers.activeCount > 0 || answers.pendingDraftCount > 0 || aiChannelsWaiting(),
+        assistantWaiting: answers.activeCount > 0 || answers.pendingDraftCount > 0 || askRoomsKeepText() || aiChannelsWaiting(),
         unsent: writesWaiting() || recordsAtRisk(),
       };
     };
@@ -105,11 +119,18 @@ export function AutoUpdate() {
         void tryUpdate({
           look: () => look(left, backAt),
           save: async () => {
+            // A note that could not be stored is tried again from memory, whichever account it belongs to.
+            if (!await flushWriters()) return false;
             await settleRecords();
             return flushPersistedClient();
           },
           tried: () => AsyncStorage.getItem(TRIED_KEY),
           remember: (id) => id === null ? AsyncStorage.removeItem(TRIED_KEY) : AsyncStorage.setItem(TRIED_KEY, id),
+          cover: () => new Promise<void>((resolve) => {
+            coverDrawn.current = resolve;
+            setCovered(true);
+          }),
+          uncover: () => setCovered(false),
           apply: () => restartQuietly(latest.current.background),
         }).catch(() => {});
       }, SETTLE_MS);
@@ -121,5 +142,9 @@ export function AutoUpdate() {
       link.remove();
     };
   }, [otaPendingId]);
-  return null;
+  // Its layout is known a moment before it is drawn. A tap that lands on it is still noticed by the root view.
+  return covered ? (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]} onStartShouldSetResponder={() => true}
+      onLayout={() => requestAnimationFrame(() => requestAnimationFrame(() => coverDrawn.current?.()))} />
+  ) : null;
 }

@@ -141,11 +141,12 @@ function SignedInShell() {
       <PomodoroBreakPopup />
       <AppDrawer />
       <BackgroundSync />
-      <AutoUpdate />
       <SignedInToast />
       <GlobalShortcuts />
       <CommandPalette />
       <ShortcutHelpSheet />
+      {/* Last: just before a restart it covers everything above. */}
+      <AutoUpdate />
     </TopChromeInsetContext.Provider>
   );
 }
