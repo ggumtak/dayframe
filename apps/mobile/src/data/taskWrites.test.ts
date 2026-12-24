@@ -34,7 +34,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const runCopy = { loading: '' };
   export const EMPTY_SESSION_MOD = { id: '', pausedAt: null, pausedMs: 0, extraSeconds: 0 }, STOPWATCH_MAX_SECONDS = 28800;
   export const focusSessionModReady = async () => state.mod ?? EMPTY_SESSION_MOD;
-  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
+  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; state.savedCut = state.saves; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
 `);
 const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared', '@/features/settings/prefsStore',
   '@/features/focus/refused', '@/features/focus/prefs', '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
@@ -364,8 +364,10 @@ test('a session begun offline while another device runs one is kept', async () =
     onList = () => {};
     assert.deepEqual([saved.length, saved[0].ended_at, state.closed, state.told], [1, state.end, 'mine', 'mine']);
   };
+  state.saves = 0;
   await cut();
   assert.deepEqual([session('mine')!.status, state.atClose], ['completed', 'completed']);
+  assert.equal(state.savedCut, 1, 'the end is on disk before the pauses are forgotten');
   // A refresh in between leaves out what the server does not have yet.
   await cut(() => client.setQueryData(keys.focus, []));
 

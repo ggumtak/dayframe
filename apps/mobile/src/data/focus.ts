@@ -10,7 +10,7 @@ import { uuid } from '@/lib/ids';
 import type { FocusSession } from '@/lib/shared';
 
 import { type AccountWrite, accountWrite } from './accountWrite';
-import { hold, queryClient, settle } from './client';
+import { checkpointWrites, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 
 const scope = { id: 'dayframe-writes' };
@@ -135,6 +135,9 @@ async function startOrSave(vars: StartFocusVars): Promise<FocusSession> {
   // The timer stops first. Still shown as running without its pauses and +5분, it would take itself for finished.
   vars.cut_at = now;
   editSessions((list) => list.map((session) => (session.id === vars.id ? { ...session, status: 'completed', ended_at: now } : session)));
+  // Forgetting the pauses comes after the end is on disk: closed in between, the app would work out another one without them.
+  await checkpointWrites();
+  current();
   await closeRefused(vars, now);
   return saveEnded(write, vars, { status: 'completed', ended_at: now });
 }
