@@ -1,12 +1,12 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { BackHandler, type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { Divider, Header, IconButton, Loading, Row, safeBack, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { Divider, Header, IconButton, Loading, Row, safeBack, Screen, Segmented, Sheet } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { BucketListBody } from '@/features/bucket/BucketList';
-import { type DiarySection, isCollection, isDiarySection, SECTION_OPTIONS, type WritingSection, WRITING_SECTIONS } from '@/features/diary/sections';
+import { BOX, type DiaryView, isCollection, isDiaryView, SECTION_OPTIONS, STRIP, VIEW_ORDER } from '@/features/diary/sections';
 import { HandoffSheet } from '@/features/diary/HandoffSheet';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
@@ -30,7 +30,7 @@ import { NotesBody } from '@/features/notes/NotesBody';
 import { openNewNote } from '@/features/notes/open';
 import * as noteCopy from '@/features/notes/copy';
 import { BackToRecords } from '@/features/records/BackToRecords';
-import { title as recordsTitle } from '@/features/records/copy';
+import { NoteBox } from '@/features/records/NoteBox';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -52,12 +52,11 @@ export default function DiaryTab() {
   const prefs = usePersonalPrefs();
   const { account } = useSession();
 
-  const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
+  const [section, setSection] = usePersistentState<DiaryView>('dayframe-diary-section', 'thought', isDiaryView);
   const [visibleDateIso, setVisibleDateIso] = useState<string | null>(null);
   // One week of 실수노트, from a search result.
   const linkWeek = params.section === 'mistake' && params.week && parsePlainDate(params.week)?.dayOfWeek === 6 ? params.week : null;
   const [pinnedWeekSatIso, setPinnedWeekSatIso] = useState<string | null>(linkWeek);
-  const [collectionOpen, setCollectionOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -89,20 +88,19 @@ export default function DiaryTab() {
   );
   const [reviewDate, setReviewDate] = useState(reviewTarget);
   const paramToken = JSON.stringify([params.section, params.date, params.at, params.review, params.wish, params.handoff]);
-  const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
-    isDiarySection(params.section) ? params.section : linkDate ? 'thought' : null,
+  const [sectionOverride, setSectionOverride] = useState<DiaryView | null>(
+    isDiaryView(params.section) ? params.section : linkDate ? 'thought' : null,
   );
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
     setSeenParamToken(paramToken);
-    setCollectionOpen(false);
     setMenuOpen(false);
     setSearchOpen(false);
     setCalendarOpen(false);
     setHandoffOpen(params.handoff === '1');
     setReviewDate(reviewTarget);
     if (linkWeek) setPinnedWeekSatIso(linkWeek);
-    if (isDiarySection(params.section)) {
+    if (isDiaryView(params.section)) {
       setSectionOverride(params.section);
       if (params.section !== 'insight') setInsightSelecting(false);
     } else if (linkDate) {
@@ -118,14 +116,10 @@ export default function DiaryTab() {
       setDeepLinkJump((prev) => ({ iso: linkDate, nonce: (prev?.nonce ?? 0) + 1 }));
     }
   }
-  const activeSection: DiarySection = sectionOverride ?? section;
+  const activeSection: DiaryView = sectionOverride ?? section;
   const collection = isCollection(activeSection);
-  const lastWriting = useRef<WritingSection>(isCollection(section) ? 'thought' : section);
-  useEffect(() => {
-    if (!isCollection(activeSection)) lastWriting.current = activeSection;
-  }, [activeSection]);
 
-  const handleChangeSection = useCallback((next: DiarySection) => {
+  const handleChangeSection = useCallback((next: DiaryView) => {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
     rewriteActionsRef.current?.flush();
@@ -135,7 +129,6 @@ export default function DiaryTab() {
     }
     setInsightSelecting(false);
     setReviewDate(null);
-    setCollectionOpen(false);
     // Consume a deep link on manual navigation so the same link works again.
     if (params.section || params.date || params.wish || params.review || params.handoff) {
       router.setParams({ section: undefined, date: undefined, at: undefined, review: undefined, wish: undefined, handoff: undefined, week: undefined, item: undefined });
@@ -147,7 +140,7 @@ export default function DiaryTab() {
   const fromSearch = params.from === 'search';
   const leaveCollection = useCallback(() => {
     if (fromSearch) safeBack();
-    else handleChangeSection(lastWriting.current);
+    else handleChangeSection(BOX.value);
   }, [fromSearch, handleChangeSection]);
 
   const handleExitInsightSelecting = useCallback(() => {
@@ -187,7 +180,8 @@ export default function DiaryTab() {
   const insightScrollRef = useRef<ScrollViewInstance>(null);
   const bucketScrollRef = useRef<ScrollViewInstance>(null);
   const noteListRef = useRef<FlatList>(null);
-  const activeScrollRef = activeSection === 'bucket' ? bucketScrollRef : activeSection === 'note' ? noteListRef
+  const boxScrollRef = useRef<ScrollViewInstance>(null);
+  const activeScrollRef = activeSection === 'bucket' ? bucketScrollRef : activeSection === 'note' ? noteListRef : activeSection === 'box' ? boxScrollRef
     : activeSection === 'thought' ? thoughtTabScrollRef
     : activeSection === 'rewrite' ? rewriteActionsRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
   useTabScrollTop('diary', activeScrollRef);
@@ -281,7 +275,7 @@ export default function DiaryTab() {
 
   useKeyHandler(
     (event) => {
-      if (event.modal || collectionOpen || reviewDate || menuOpen || calendarOpen || searchOpen || handoffOpen || !!deleteTargetDateIso) return false;
+      if (event.modal || reviewDate || menuOpen || calendarOpen || searchOpen || handoffOpen || !!deleteTargetDateIso) return false;
       if (activeSection === 'thought' && (matchesCombo(event, 'ctrl+1') || matchesCombo(event, 'ctrl+2'))) {
         if (!event.repeat) thoughtActionsRef.current?.quickInsert(event.key === '1' ? 'arrow' : 'timestamp');
         return true;
@@ -294,8 +288,8 @@ export default function DiaryTab() {
       const step = viewStep(event);
       if (step) {
         if (!event.repeat) {
-          const order = SECTION_OPTIONS.map(option => option.value);
-          handleChangeSection(order[(order.indexOf(activeSection) + step + order.length) % order.length]);
+          const at = VIEW_ORDER.indexOf(activeSection);
+          handleChangeSection(VIEW_ORDER[(at + step + VIEW_ORDER.length) % VIEW_ORDER.length]);
         }
         return true;
       }
@@ -339,24 +333,15 @@ export default function DiaryTab() {
       <Header
         title={activeSection === 'insight' ? '깨달음' : activeSection === 'bucket' ? '버킷리스트'
           : activeSection === 'note' ? noteCopy.title : TAB_LABELS.diary}
-        left={fromSearch ? <BackToRecords /> : collection ? <IconButton name="arrow-left" label="기록으로 돌아가기" onPress={leaveCollection} /> : undefined}
+        left={fromSearch ? <BackToRecords /> : collection ? <IconButton name="arrow-left" label="노트함으로 돌아가기" onPress={leaveCollection} /> : undefined}
         right={(
           <View style={styles.headerActions}>
-            {!collection ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="모아보기" onPress={() => {
-                rewriteActionsRef.current?.prepareForSheet();
-                setCollectionOpen(true);
-              }}
-                style={({ pressed }) => [styles.collection, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                <Txt variant="smallStrong" tone="muted">모아보기</Txt>
-              </Pressable>
-            ) : null}
             <AssistantButton onOpen={() => {
               thoughtActionsRef.current?.flush();
               mistakeFlushRef.current?.();
               rewriteActionsRef.current?.flush();
             }} />
-            {activeSection === 'note' ? <IconButton name="plus" label={noteCopy.write} onPress={() => openNewNote()} /> : null}
+            {activeSection === 'note' || activeSection === 'box' ? <IconButton name="plus" label={noteCopy.write} onPress={() => openNewNote()} /> : null}
             {menuHasItems ? (
               <IconButton
                 name="more-horizontal"
@@ -365,7 +350,7 @@ export default function DiaryTab() {
                 onPress={handleOpenMenu}
               />
             ) : null}
-            {(collection && activeSection !== 'note') || activeSection === 'mistake' ? (
+            {(collection && activeSection !== 'note') || activeSection === 'mistake' || activeSection === 'box' ? (
               <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => router.push('/settings')} />
             ) : null}
           </View>
@@ -374,19 +359,9 @@ export default function DiaryTab() {
 
       {!collection ? (
         <View style={styles.segWrap}>
-          <Segmented value={activeSection} options={WRITING_SECTIONS} onChange={handleChangeSection} />
+          <Segmented fitLabels value={activeSection} options={STRIP} onChange={handleChangeSection} />
         </View>
       ) : null}
-
-      <Sheet visible={collectionOpen} onClose={() => setCollectionOpen(false)} title="모아보기">
-        <Row icon="sun" label="깨달음" onPress={() => handleChangeSection('insight')} />
-        <Row icon="star" label="버킷리스트" onPress={() => handleChangeSection('bucket')} />
-        <Row icon="edit-3" label={noteCopy.title} onPress={() => handleChangeSection('note')} />
-        <Row icon="search" label={recordsTitle} onPress={() => {
-          setCollectionOpen(false);
-          router.push('/records-search');
-        }} />
-      </Sheet>
 
       {activeSection === 'thought' ? (
         <ThoughtDiaryView
@@ -413,6 +388,8 @@ export default function DiaryTab() {
         <RewriteDiaryView key={rewriteDate + paramToken} today={today} date={rewriteDate}
           onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} jumpRef={rewriteJump}
           entryId={params.section === 'rewrite' && params.date === rewriteDate ? params.item : undefined} />
+      ) : activeSection === 'box' ? (
+        account ? <NoteBox key={account.id} owner={account.id} scrollRef={boxScrollRef} focused={isFocused} onOpen={handleChangeSection} /> : <Loading />
       ) : activeSection === 'bucket' ? (
         account ? <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused}
           wishId={params.wish} at={params.at ?? params.wish} /> : <Loading />
@@ -559,7 +536,6 @@ export default function DiaryTab() {
 }
 
 const styles = StyleSheet.create({
-  collection: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   segWrap: {
     paddingHorizontal: space.lg,

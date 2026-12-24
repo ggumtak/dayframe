@@ -1,5 +1,5 @@
 import { USER_ID } from './fixtures.mjs';
-import { releases, rpc } from './record-preview.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
 
 const text = '상대의 말을 끝까지 듣고 요지를 파악하자. 말할 때는 나에게 집중하자.';
 const createdAt = '2026-12-10T02:00:00.000Z';
@@ -19,7 +19,7 @@ const expect = expectText => ({ expectText });
 const seeResolution = expect('하루의 다짐');
 const shared = { storage, initScript: rpc + releases, deviceScaleFactor: 1 };
 const strip = { measure: async page => {
-  const labels = ['관찰일기', '실수노트', '우정잉 일기'];
+  const labels = ['관찰일기', '우정잉 일기', '실수노트', '노트함'];
   for (const label of labels) {
     const tab = page.getByRole('tab', { name: label, exact: true });
     await tab.waitFor({ timeout: 3000 });
@@ -200,17 +200,18 @@ export default [
       ({ ...shared, name: name + '-' + width, path, viewport, steps, storage: seed });
     return [
       ...['thought', 'mistake', 'rewrite'].map(section => shot(section, '/diary?section=' + section, [strip])),
-      shot('collection', '/diary', [tap('모아보기'), expect('깨달음')]),
+      shot('collection', '/diary', [tap('노트함'), expect('깨달음')]),
+      { ...shot('box-large', '/diary?section=box', [expect('깨달음'), expect('모든 기록 검색')]), initScript: rpc + releases + largeText },
       shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('할 일에 띄우기'), expect('할 일에서 내리기'), tap('취소'), seeResolution]),
       shot('today-empty', '/', [{ rejectText: '하루의 다짐' }]),
       shot('today', '/', [seeResolution], active),
     ];
   }),
   { ...shared, name: 'records-back', path: '/diary?section=rewrite', steps: [
-    tap('모아보기'), tap('버킷리스트'), tap('기록으로 돌아가기'), tap('우정잉 일기 검색'),
+    tap('노트함'), tap('버킷리스트'), tap('노트함으로 돌아가기'), tap('우정잉 일기'), tap('우정잉 일기 검색'),
   ] },
   { ...shared, name: 'records-saved', path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'insight' },
-    steps: [tap('기록으로 돌아가기'), strip, tap('더 보기'), expect('AI 주제 받기')] },
+    steps: [tap('노트함으로 돌아가기'), strip, tap('관찰일기'), tap('더 보기'), expect('AI 주제 받기')] },
   { ...shared, name: 'records-switch', path: '/', storage: active, steps: [
     ...['오전', '오후', '저녁', '전체'].flatMap(label => [
       { measure: page => page.locator('[role=tab][aria-label^="' + label + ',"]').first().click({ timeout: 3000 }) }, seeResolution,

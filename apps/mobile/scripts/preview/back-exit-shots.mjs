@@ -133,7 +133,7 @@ export default [
   at('back-draft-mistake', mistakes, [{ fill: { label: '실수 입력', value: '우산을 두고 나왔다' } }, killed, holds('실수 입력', '우산을 두고 나왔다'),
     click('기록하기'), holds('실수 입력', ''), killed, holds('실수 입력', '')]),
   at('back-draft-insight', insight, [{ measure: (page) => page.getByText('다짐', { exact: true }).first().click() },
-    { fill: { label: '다짐 입력', value: '하루에 한 번은 걷기' } }, press, expect('', 0), click('모아보기'), { click: { text: '깨달음' } },
+    { fill: { label: '다짐 입력', value: '하루에 한 번은 걷기' } }, press, expect('', 0), { click: { text: '깨달음' } },
     holds('다짐 입력', '하루에 한 번은 걷기'), killed, { snap: 'again' }, holds('다짐 입력', '하루에 한 번은 걷기')]),
   first('bucket', '/diary?section=bucket', []),
   at('back-first-pushed', '/', [tab('습관'), tab('성장'), gear, expect('', 0, '/settings'),

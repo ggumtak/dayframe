@@ -1,5 +1,5 @@
 import { SECTION_SHORTCUT, SKIN_LABEL } from '../skin/copy.ts';
-import { SECTION_LABELS } from '../diary/sections.ts';
+import { VIEW_LABELS } from '../diary/sections.ts';
 import type { ShortcutContextId, ShortcutSection } from './types.ts';
 
 export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
@@ -136,7 +136,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '기록 화면',
     context: 'diary',
     items: [
-      { keys: ['[', ']', 'Ctrl+[', 'Ctrl+]'], label: '보기 전환', detail: SECTION_LABELS },
+      { keys: ['[', ']', 'Ctrl+[', 'Ctrl+]'], label: '보기 전환', detail: VIEW_LABELS },
       { keys: ['D'], label: '날짜 선택' },
       { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
       { keys: ['Ctrl+1'], label: '관찰일기에 화살표 넣기' },
