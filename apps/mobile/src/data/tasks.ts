@@ -2,14 +2,14 @@ import { type ListLook, listChecks, patchProjectMeta, projectMetaReady, resolved
 import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
-import { ApiFailure, MutationAbortedError, shouldRetryWrite } from '@/lib/apiErrors';
+import { ApiFailure, shouldRetryWrite } from '@/lib/apiErrors';
 import { type Mutation, skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionDismissKey, repeatedOccurrence, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
-import { accountApi, api, rejectsField } from '@/lib/api';
+import { api, rejectsField } from '@/lib/api';
 import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { showToast } from '@/lib/toast';
