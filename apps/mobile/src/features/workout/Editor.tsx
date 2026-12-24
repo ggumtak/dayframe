@@ -667,7 +667,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
               style={({ pressed }) => [styles.fill, styles.action, { backgroundColor: colors.accent, minHeight: 60, paddingHorizontal: 10,
                 borderRadius: radius.lg, opacity: pressed ? 0.85 : 1 }]}>
               <View style={[styles.row, { gap: 6 }]}>
-                {spot && <Icon name="check" size={20} color={colors.onAccent} />}
+                {spot && !large && width >= 340 && <Icon name="check" size={20} color={colors.onAccent} />}
                 <Txt variant="bodyStrong" tabular numberOfLines={1} style={{ color: colors.onAccent, flexShrink: 1,
                   fontSize: Math.min(18, 21 / scale), lineHeight: Math.min(24, 28 / scale) }}>
                   {spot ? spot.index + 1 + '세트 완료하기' : '마치기'}

@@ -69,9 +69,9 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
       {!combined && <Icon name="clock" size={16} color={colors.accentText} />}
       <Txt variant="display" tone="accent" tabular numberOfLines={1}
         accessibilityLabel={'휴식 ' + remaining}
-        style={[limit(compact ? 22 : 30, compact ? (remaining.length > 5 ? 18 : 24) : remaining.length > 5 ? 24 : 32),
+        style={[limit(compact ? 22 : 30, compact ? (remaining.length > 5 ? 18 : 24) : remaining.length > 5 ? 24 : remaining.length > 4 ? 27 : 32),
           { flexShrink: 0 }]}>{remaining}</Txt>
-      {!compact && <Txt variant="small" tone="muted" tabular numberOfLines={2} style={[limit(12, 13), { flexShrink: 1 }]}>
+      {!compact && <Txt variant="small" tone="muted" tabular numberOfLines={2} style={[limit(12, remaining.length > 4 ? 11 : 13), { flexShrink: 1 }]}>
         {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초'}
       </Txt>}
     </View>
