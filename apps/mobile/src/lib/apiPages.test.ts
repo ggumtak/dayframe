@@ -15,18 +15,30 @@ registerHooks({
   },
 });
 
-test('finished tasks past the 5,000th are read too: the server lists them by position, not by date', async (t) => {
+test('finished tasks past the 5,000th are read too: straight from the table, or as before when that is refused', async (t) => {
   const { api } = await import('./api.ts');
   const total = 5_123;
+  let refuse = false, asked: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string) => {
-    const query = new URL(url).searchParams;
+    const { pathname, searchParams: query } = new URL(url, 'https://preview.invalid');
+    asked.push(pathname);
     const offset = Number(query.get('offset'));
     const end = Math.min(total, offset + Number(query.get('limit')));
+    const items = Array.from({ length: end - offset }, (_, i) => ({ id: String(offset + i) }));
+    if (pathname.startsWith('/rest/v1/')) {
+      assert.equal(query.get('completed_at'), 'not.is.null');
+      assert.equal(query.get('order'), 'position.asc,id.asc');
+      return refuse ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(items));
+    }
     assert.equal(query.get('state'), 'completed');
     assert.equal(query.get('include_kind'), 'true');
-    const items = Array.from({ length: end - offset }, (_, i) => ({ id: String(offset + i) }));
     return new Response(JSON.stringify({ items, nextOffset: end < total ? end : null }));
   });
-  const tasks = await api.completedTasks();
-  assert.equal(new Set(tasks.map(task => task.id)).size, total);
+  for (const requests of [6, 1 + 52, 52]) {
+    asked = [];
+    const tasks = await api.completedTasks();
+    assert.equal(new Set(tasks.map(task => task.id)).size, total);
+    assert.equal(asked.length, requests);
+    refuse = true; // from here on, and once refused the table is not asked again
+  }
 });
