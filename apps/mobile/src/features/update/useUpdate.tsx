@@ -7,6 +7,8 @@ import { keys } from '@/data/keys';
 import { ScreenTracker } from '@/features/diagnostics/ScreenTracker';
 import { haptic } from '@/lib/haptics';
 
+import { readyApk, useApkAuto } from './apkAuto';
+import { expectedBuild } from './apkAutoModel';
 import { fetchLatestRelease, installedApp } from './check';
 import {
   canSelfUpdate, cleanUpDownloadedApk, downloadApk, hasInstallPermission, installApk, openInstallPermissionSettings, UpdateError,
@@ -101,6 +103,8 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const available = !!release && isNewer(release, installed);
   const required = !!release && available && isRequired(release, installed);
   const action: UpdateValue['action'] = available && canSelfUpdate && release?.apkUrl ? 'install' : 'none';
+  // An update by hand takes over from the one fetched ahead.
+  useApkAuto(action === 'install' && (phase.name === 'idle' || phase.name === 'error') ? release : null);
   const latestRef = useRef({ phase, ota, release, action, refetch: query.refetch });
 
   useEffect(() => {
@@ -183,13 +187,13 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     const current = () => abort.current === controller;
     setPhase({ name: 'downloading', progress: 0 });
     try {
-      const file = await downloadApk(target, (progress) => {
+      const file = readyApk(target) ?? await downloadApk(target, (progress) => {
         if (current()) setPhase({ name: 'downloading', progress });
       }, controller.signal);
       if (!current()) return;
       setPhase({ name: 'installing' });
       haptic.success();
-      await installApk(file);
+      await installApk(file, expectedBuild(target));
       // The system installer takes over; if the user backs out, the button is ready again.
       if (current()) setPhase({ name: 'idle' });
     } catch (error) {

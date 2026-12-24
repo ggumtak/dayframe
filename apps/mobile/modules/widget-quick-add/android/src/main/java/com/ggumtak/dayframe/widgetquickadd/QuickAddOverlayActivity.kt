@@ -32,6 +32,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.ggumtak.dayframe.apkinstaller.OpenScreens
 import java.util.Calendar
 import java.util.Locale
 
@@ -88,9 +89,12 @@ class QuickAddOverlayActivity : Activity() {
   private var priority: Int = PRIORITY_NORMAL
   private var keepOpen: Boolean = false
   private var initialFocusRequested: Boolean = false
+  private var openedAt: Long = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // The text lives only here and in Android's saved state: no update installs by itself until this is finished.
+    openedAt = OpenScreens.opened(this, SCREEN)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
@@ -151,6 +155,11 @@ class QuickAddOverlayActivity : Activity() {
       initialFocusRequested = true
       focusInputAndShowKeyboard()
     }
+  }
+
+  override fun onDestroy() {
+    if (isFinishing) OpenScreens.closed(this, SCREEN, openedAt)
+    super.onDestroy()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
@@ -883,6 +892,7 @@ class QuickAddOverlayActivity : Activity() {
     private const val STATE_SELECTED_DATE = "selected_date"
     private const val STATE_PRIORITY = "priority"
     private const val STATE_KEEP_OPEN = "keep_open"
+    private const val SCREEN = "quick-add"
     private const val STATE_INPUT_TEXT = "input_text"
 
     private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")

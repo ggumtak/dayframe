@@ -6,6 +6,7 @@ import { registerWidgetTaskHandler } from 'react-native-android-widget';
 
 import { beforeFetch } from '@/features/reminders/fetched';
 import { handleReminderAction, scheduleSingleTaskAlert } from '@/features/reminders/notify';
+import { cancelIdleInstall } from '@/features/update/apkCancel';
 import { widgetAlerts } from '@/features/widget/events';
 import { widgetTaskHandler } from '@/features/widget/render';
 import { whileBusy } from '@/lib/inUse';
@@ -13,7 +14,9 @@ import { whileBusy } from '@/lib/inUse';
 const NOTIFICATION_TASK = 'dayframe-notification-actions';
 
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(NOTIFICATION_TASK, async ({ data }) => {
-  if (data && 'actionIdentifier' in data) await whileBusy(() => handleReminderAction(data));
+  if (!data || !('actionIdentifier' in data)) return;
+  cancelIdleInstall();
+  await whileBusy(() => handleReminderAction(data));
 });
 Notifications.registerTaskAsync(NOTIFICATION_TASK).catch(() => {});
 
@@ -23,4 +26,8 @@ Notifications.setNotificationHandler({
 });
 
 Object.assign(widgetAlerts, { beforeFetch, forTask: scheduleSingleTaskAlert });
-registerWidgetTaskHandler((props) => whileBusy(() => widgetTaskHandler(props)));
+registerWidgetTaskHandler((props) => {
+  // Only a tap: Android also redraws the widgets by itself, every half hour.
+  if (props.widgetAction === 'WIDGET_CLICK') cancelIdleInstall();
+  return whileBusy(() => widgetTaskHandler(props));
+});

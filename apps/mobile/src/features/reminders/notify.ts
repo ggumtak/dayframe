@@ -9,6 +9,7 @@ import { readPreference } from '@/features/settings/accountPreferences';
 import { accentPalette, DEFAULT_ACCENT } from '@/features/settings/palettes';
 import { parsePersonalPrefs, type TimeFormat } from '@/features/settings/prefs';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { cancelIdleInstall } from '@/features/update/apkCancel';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
@@ -319,6 +320,8 @@ async function syncRemindersNow(
   }
   for (const [id, { item, content, signature: sig, channel }] of wanted) {
     if (kept.has(id)) continue;
+    // An app update waiting for the phone to be quiet keeps clear of the alerts it was told of, and this is a new one.
+    if (AppState.currentState !== 'active') cancelIdleInstall();
     await Notifications.scheduleNotificationAsync({
       identifier: id,
       content: { ...content, data: { ...content.data, signature: sig, ...(fetched ? { fetchedAt: fetched.at } : {}) } },

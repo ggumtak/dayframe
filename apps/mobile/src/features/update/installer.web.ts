@@ -10,4 +10,4 @@ export const cleanUpDownloadedApk = () => {};
 export async function downloadApk(_release: ReleaseInfo, _onProgress: (fraction: number | null) => void, _signal: AbortSignal): Promise<never> {
   throw new UpdateError('download', 'Updates install on Android only');
 }
-export async function installApk(_file: unknown): Promise<void> {}
+export async function installApk(_file: unknown, _expected?: number | null): Promise<void> {}
