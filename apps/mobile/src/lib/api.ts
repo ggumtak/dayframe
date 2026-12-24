@@ -200,6 +200,7 @@ export function accountApi(owner: string) {
     createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
     task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
+    updateTask: (id: string, patch: TaskPatch) => request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: patch }),
     attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
     detachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'DELETE' }),
     focusSessions: () => pages<FocusSession>('/focus-sessions'),

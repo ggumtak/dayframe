@@ -282,6 +282,34 @@ test('a backup between finding the list and creating the task keeps the list', a
   }
 });
 
+test('a note written on two devices keeps both texts, one save after another', async () => {
+  let notes: string | null = '약속 강남';
+  reply = (request, body) => {
+    if (request === 'PATCH /tasks/t') notes = body.notes as string | null;
+    return Response.json({ id: 't', title: 't', kind: 'check', notes });
+  };
+  const save = (from: string, to: string | null) => run(writes.updateTask, { id: 't', patch: { notes: to }, notesFrom: from });
+  await save('약속', '약속 3');
+  await save('약속 3', '약속 3시');
+  assert.equal(notes, '약속 3시\n약속 강남');
+  // Nothing else was written: the text goes out as it is, also when it is cleared.
+  notes = '약속';
+  await save('약속', null);
+  assert.equal(notes, null);
+  // Other edits, and those queued by an earlier version, are sent without a look.
+  calls = [];
+  await run(writes.updateTask, { id: 't', patch: { title: 'x' }, notesFrom: '' });
+  await run(writes.updateTask, { id: 't', patch: { notes: 'y' } });
+  assert.deepEqual(calls.map(call => call.request), ['PATCH /tasks/t', 'PATCH /tasks/t']);
+  // Another account signed in after the look.
+  notes = '남의 글';
+  const before = calls.length, answer = reply;
+  reply = (request, body) => { state.claimed = state.session = 'B'; return answer(request, body); };
+  await assert.rejects(save('', '내 글'), MutationAbortedError);
+  assert.deepEqual([notes, calls.length], ['남의 글', before + 1]);
+  state.claimed = state.session = 'A';
+});
+
 test('one kind refresh asks again for the shared lists only', async () => {
   const fetched: string[] = [];
   const cache = async (key: readonly string[]) => {

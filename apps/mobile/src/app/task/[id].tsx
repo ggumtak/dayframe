@@ -9,8 +9,8 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
-  type TextInputInstance, useWindowDimensions, View,
+  AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle,
+  TextInput, type TextInputInstance, useWindowDimensions, View,
 } from 'react-native';
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,7 @@ import {
   useTaskTags,
   setTaskKind,
 } from '@/data/tasks';
+import { checkpointWrites } from '@/data/client';
 import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { orderProjects } from '@/features/drawer/model';
@@ -336,6 +337,8 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   // Sync external updates (e.g. another device or undo toast) without clobbering fields the user is editing.
   const [syncedTitle, setSyncedTitle] = useState(task.title);
   const [syncedNotes, setSyncedNotes] = useState(task.notes ?? '');
+  // What the text in the box was made from. While it is being typed another device's text may arrive; that is not it.
+  const [notesFrom, setNotesFrom] = useState(task.notes ?? '');
   const titleDirty = title !== syncedTitle;
   const notesDirty = notes !== syncedNotes;
   if (task.title !== syncedTitle) {
@@ -344,7 +347,10 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   }
   if ((task.notes ?? '') !== syncedNotes) {
     setSyncedNotes(task.notes ?? '');
-    if (!notesDirty) setNotes(task.notes ?? '');
+    if (!notesDirty) {
+      setNotes(task.notes ?? '');
+      setNotesFrom(task.notes ?? '');
+    }
   }
 
   const [subtaskText, setSubtaskText] = useState('');
@@ -451,6 +457,15 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     }
   };
 
+  const saveText = useCallback((patch: TaskPatch) => {
+    if (!('notes' in patch) || patch.notes === undefined) {
+      flow.update(task.id, patch);
+      return;
+    }
+    flow.update(task.id, patch, notesFrom);
+    setNotesFrom(patch.notes ?? '');
+  }, [flow, task.id, notesFrom]);
+
   /** Flushes any unsaved title/notes edits immediately and returns the task with those latest values. */
   const flushEdits = (): Task => {
     cancelDebounce();
@@ -461,9 +476,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     const patch: TaskPatch = {};
     if (trimmedTitle && trimmedTitle !== task.title) patch.title = trimmedTitle;
     if (notes !== (task.notes ?? '')) patch.notes = nextNotes;
-    if (Object.keys(patch).length > 0) {
-      flow.update(task.id, patch);
-    }
+    if (Object.keys(patch).length > 0) saveText(patch);
     return { ...task, title: nextTitle, notes: nextNotes };
   };
 
@@ -477,7 +490,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const saveNotes = () => {
     cancelDebounce();
     if (skipSave.current) return;
-    if (notes !== (task.notes ?? '')) flow.update(task.id, { notes: notes.trim() ? notes : null });
+    if (notes !== (task.notes ?? '')) saveText({ notes: notes.trim() ? notes : null });
   };
 
   // Debounced auto-save so edits while typing land promptly without waiting for blur.
@@ -489,7 +502,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       const patch: TaskPatch = {};
       if (title.trim() && title.trim() !== task.title) patch.title = title.trim();
       if (notes !== (task.notes ?? '')) patch.notes = notes.trim() ? notes : null;
-      if (Object.keys(patch).length > 0) flow.update(task.id, patch);
+      if (Object.keys(patch).length > 0) saveText(patch);
     }, 700);
     return () => {
       if (debounceTimer.current) {
@@ -497,29 +510,38 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         debounceTimer.current = null;
       }
     };
-  }, [title, notes, titleDirty, notesDirty, task.id, task.title, task.notes, flow]);
+  }, [title, notes, titleDirty, notesDirty, task.id, task.title, task.notes, saveText]);
 
   // Leaving the screen does not blur a focused field on a phone, so unsaved text (including an inline subtask rename)
-  // is also saved on the way out.
-  const unsaved = useRef({ title, notes, task, update: flow.update, byId });
+  // is also saved on the way out, and when the app goes to the background: its timers stop there and it may be closed.
+  const unsaved = useRef({ title, notes, task, save: saveText, update: flow.update, byId });
   useEffect(() => {
-    unsaved.current = { title, notes, task, update: flow.update, byId };
+    unsaved.current = { title, notes, task, save: saveText, update: flow.update, byId };
   });
-  useEffect(() => () => {
-    cancelDebounce();
-    if (skipSave.current) return;
-    const { title: lastTitle, notes: lastNotes, task: last, update, byId: latestById } = unsaved.current;
-    const patch: TaskPatch = {};
-    if (lastTitle.trim() && lastTitle.trim() !== last.title) patch.title = lastTitle.trim();
-    if (lastNotes !== (last.notes ?? '')) patch.notes = lastNotes.trim() ? lastNotes : null;
-    if (Object.keys(patch).length) update(last.id, patch);
-    const edit = editingSubRef.current;
-    if (edit) {
+  useEffect(() => {
+    const save = (): boolean => {
+      cancelDebounce();
+      if (skipSave.current) return false;
+      const { title: lastTitle, notes: lastNotes, task: last, save: saveLast, update, byId: latestById } = unsaved.current;
+      const patch: TaskPatch = {};
+      if (lastTitle.trim() && lastTitle.trim() !== last.title) patch.title = lastTitle.trim();
+      if (lastNotes !== (last.notes ?? '')) patch.notes = lastNotes.trim() ? lastNotes : null;
+      if (Object.keys(patch).length) saveLast(patch);
+      const edit = editingSubRef.current;
+      const trimmed = edit?.draft.trim();
+      const original = edit && latestById.get(edit.id);
+      const renamed = !!original && !!trimmed && trimmed !== original.title;
+      if (renamed) update(original.id, { title: trimmed });
+      return renamed || Object.keys(patch).length > 0;
+    };
+    const app = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' && save()) void checkpointWrites();
+    });
+    return () => {
+      app.remove();
+      save();
       editingSubRef.current = null;
-      const trimmed = edit.draft.trim();
-      const original = latestById.get(edit.id);
-      if (original && trimmed && trimmed !== original.title) update(edit.id, { title: trimmed });
-    }
+    };
   }, []);
 
   const submittedByNewlineRef = useRef(false);
