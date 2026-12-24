@@ -45,7 +45,7 @@ export default [
       const target = page.getByText(wishes[1].title, { exact: true }).first();
       await target.waitFor({ timeout: 3000 });
       if (!await target.evaluate(el => el.getBoundingClientRect().bottom < innerHeight)) throw Error('Wish out of view');
-    } }, { snap: 'target' }, { click: { label: '기록으로 돌아가기' } }, { expectText: '관찰일기' }] },
+    } }, { snap: 'target' }, { click: { label: '노트함으로 돌아가기' } }, { expectText: '관찰일기' }] },
   // A half-typed wish waits while another one is edited.
   { name: 'records-wish-draft', ...bucket, steps: [...bucket.steps, { measure: async page => {
     const box = page.getByLabel('버킷리스트 입력');

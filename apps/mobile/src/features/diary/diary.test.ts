@@ -73,10 +73,10 @@ import {
   weekReviewProgress,
   weekSaturdayFor,
 } from './model.ts';
-import { isDiarySection, SECTION_OPTIONS, WRITING_SECTIONS } from './sections.ts';
+import { isDiarySection, isDiaryView, SECTION_OPTIONS, STRIP, VIEW_ORDER } from './sections.ts';
 
 test('기록 links and remembered choices accept exactly the six section IDs in keyboard order', () => {
-  assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'mistake', 'insight', 'rewrite', 'bucket', 'note']);
+  assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'rewrite', 'mistake', 'insight', 'bucket', 'note']);
   for (const { value, label } of SECTION_OPTIONS) {
     assert.ok(isDiarySection(value));
     assert.equal(isDiarySection(label), false);
@@ -780,10 +780,13 @@ test('a comfort scroll that is still running is not started over', () => {
   assert.equal(comfortScrollInFlight(last, 1200, 9_000), false, 'clock moved back');
 });
 
-test('records strip fits three writing sections while collection links and persisted values remain valid', () => {
-  assert.deepEqual(WRITING_SECTIONS.map(row => row.label), ['관찰일기', '실수노트', '우정잉 일기']);
-  for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket', 'note']) assert.ok(isDiarySection(id));
-  assert.equal(isDiarySection('unknown'), false);
+test('the strip holds the three daily notebooks and 노트함, and every link and stored value stays valid', () => {
+  assert.deepEqual(STRIP.map(row => row.label), ['관찰일기', '우정잉 일기', '실수노트', '노트함']);
+  assert.deepEqual(VIEW_ORDER, ['thought', 'rewrite', 'mistake', 'box', 'insight', 'bucket', 'note']);
+  for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket', 'note', 'box']) assert.ok(isDiaryView(id));
+  // 노트함 is a place, not a kind of record.
+  assert.equal(isDiarySection('box'), false);
+  assert.equal(isDiaryView('unknown'), false);
 });
 
 test('an edited mistake keeps its text when the note was changed or deleted elsewhere meanwhile', () => {
