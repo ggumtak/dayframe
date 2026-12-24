@@ -24,7 +24,7 @@ function client(replies: Reply[]) {
 const message = (content: unknown[], stop_reason: string, searches = 1) => ({
   status: 200,
   json: {
-    id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content, stop_reason, stop_sequence: null,
+    id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', content, stop_reason, stop_sequence: null,
     usage: { input_tokens: 1000, output_tokens: 50, server_tool_use: { web_search_requests: searches, web_fetch_requests: 0 } },
   },
 });
@@ -50,7 +50,7 @@ test('POST body is the web search call, and pause_turn is continued with the ass
   assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages');
   assert.equal(calls[0].headers.get('anthropic-beta'), null);
   const body = calls[0].body;
-  assert.equal(body.model, 'claude-sonnet-5-5');
+  assert.equal(body.model, 'claude-sonnet-5-6');
   assert.equal(body.max_tokens, 6000);
   assert.equal(body.system, 'SYS');
   assert.deepEqual(body.tools, [WEB_SEARCH_TOOL]);
@@ -64,7 +64,7 @@ test('POST body is the web search call, and pause_turn is continued with the ass
   assert.deepEqual(calls[1].body.tools, [WEB_SEARCH_TOOL]);
   assert.deepEqual(reply.blocks, [use, result, answer]);
   assert.deepEqual(reply.usage, { input: 2000, output: 100, webSearches: 2 });
-  assert.equal(reply.servedBy, 'claude-sonnet-5-5');
+  assert.equal(reply.servedBy, 'claude-sonnet-5-6');
 });
 
 test('pause_turn is continued at most twice, then whatever arrived is returned', async () => {

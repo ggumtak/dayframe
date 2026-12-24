@@ -10,7 +10,7 @@ import {
   isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation,
 } from './commandMeta.ts';
 import { AiError, classifyStatus, describeHttpFailure, describeInvalid, isRetryable, scrubSecrets, shouldRetryWithoutFallback } from './errors.ts';
-import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback, isModelId, looksLikeKey, maskKey, usageLine } from './models.ts';
+import { AI_MODELS, cleanKey, currentModel, DEFAULT_MODEL, estimateCostUsd, hasServerFallback, isModelId, looksLikeKey, maskKey, usageLine } from './models.ts';
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
   BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandTaskNotes, commandUser,
@@ -69,24 +69,24 @@ test('legacy mistake writing stays out of general task prompts, including childr
 });
 
 test('cost estimate uses the per-million price of each model', () => {
-  assert.equal(estimateCostUsd('claude-opus-5-5', { input: 1_000_000, output: 1_000_000 }), 24);
-  assert.equal(estimateCostUsd('claude-sonnet-5-5', { input: 1_000_000, output: 0 }), 2);
+  assert.equal(estimateCostUsd('claude-opus-5-6', { input: 1_000_000, output: 1_000_000 }), 24);
+  assert.equal(estimateCostUsd('claude-sonnet-5-6', { input: 1_000_000, output: 0 }), 2);
   assert.ok(Math.abs(estimateCostUsd('claude-haiku-5-5', { input: 2_000, output: 1_000 }) - 0.0007) < 1e-12);
 });
 
 test('usage line reads the way the screens show it', () => {
-  assert.equal(usageLine('claude-opus-5-5', { input: 1234, output: 567 }), '입력 1,234 · 출력 567 토큰 · 약 $0.02');
-  assert.equal(usageLine('claude-sonnet-5-5', { input: 800, output: 200 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
+  assert.equal(usageLine('claude-opus-5-6', { input: 1234, output: 567 }), '입력 1,234 · 출력 567 토큰 · 약 $0.02');
+  assert.equal(usageLine('claude-sonnet-5-6', { input: 800, output: 200 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
   assert.equal(usageLine('claude-haiku-5-5', { input: 900, output: 300 }), '입력 900 · 출력 300 토큰 · $0.001 미만');
 });
 
 test('web searches add $0.01 each and show as a count in the usage line', () => {
-  const tokens = estimateCostUsd('claude-sonnet-5-5', { input: 20_000, output: 1_000 });
-  const searched = estimateCostUsd('claude-sonnet-5-5', { input: 20_000, output: 1_000, webSearches: 3 });
+  const tokens = estimateCostUsd('claude-sonnet-5-6', { input: 20_000, output: 1_000 });
+  const searched = estimateCostUsd('claude-sonnet-5-6', { input: 20_000, output: 1_000, webSearches: 3 });
   assert.ok(Math.abs(searched - tokens - 0.03) < 1e-12);
-  assert.equal(estimateCostUsd('claude-sonnet-5-5', { input: 0, output: 0, webSearches: -2 }), 0);
-  assert.equal(usageLine('claude-sonnet-5-5', { input: 20_000, output: 1_000, webSearches: 3 }), '입력 20,000 · 출력 1,000 토큰 · 약 $0.08 · 검색 3회');
-  assert.equal(usageLine('claude-sonnet-5-5', { input: 800, output: 200, webSearches: 0 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
+  assert.equal(estimateCostUsd('claude-sonnet-5-6', { input: 0, output: 0, webSearches: -2 }), 0);
+  assert.equal(usageLine('claude-sonnet-5-6', { input: 20_000, output: 1_000, webSearches: 3 }), '입력 20,000 · 출력 1,000 토큰 · 약 $0.08 · 검색 3회');
+  assert.equal(usageLine('claude-sonnet-5-6', { input: 800, output: 200, webSearches: 0 }), '입력 800 · 출력 200 토큰 · 약 $0.004');
 });
 
 test('keys are cleaned, checked and masked without revealing them', () => {
@@ -101,11 +101,18 @@ test('keys are cleaned, checked and masked without revealing them', () => {
   assert.ok(!maskKey(key).includes('api03'));
 });
 
+test('a model saved before 5.6 becomes the one that took its place', () => {
+  assert.equal(currentModel('claude-opus-5-5'), 'claude-opus-5-6');
+  assert.equal(currentModel('claude-sonnet-5-5'), 'claude-sonnet-5-6');
+  for (const { id } of AI_MODELS) assert.equal(currentModel(id), id);
+  for (const unknown of ['claude-opus-4-8', 'toString', '', null, undefined, 5]) assert.equal(currentModel(unknown), undefined);
+});
+
 test('only the three offered models are accepted, and Haiku has no server fallback', () => {
-  assert.ok(isModelId('claude-opus-5-5'));
-  assert.ok(!isModelId('claude-opus-5-5-20260401'));
-  assert.ok(hasServerFallback('claude-opus-5-5'));
-  assert.ok(hasServerFallback('claude-sonnet-5-5'));
+  assert.ok(isModelId('claude-opus-5-6'));
+  assert.ok(!isModelId('claude-opus-5-6-20260401'));
+  assert.ok(hasServerFallback('claude-opus-5-6'));
+  assert.ok(hasServerFallback('claude-sonnet-5-6'));
   assert.ok(!hasServerFallback('claude-haiku-5-5'));
 });
 
@@ -416,9 +423,9 @@ test('a repeat checked off, undone and checked off again is one finished task in
   assert.deepEqual(facts.completed.map(item => item.date), ['2026-11-23', '2026-11-24']);
 });
 
-test('default model is Sonnet 5.5 and listed first', () => {
-  assert.equal(DEFAULT_MODEL, 'claude-sonnet-5-5');
-  assert.equal(AI_MODELS[0].id, 'claude-sonnet-5-5');
+test('default model is Sonnet 5.6 and listed first', () => {
+  assert.equal(DEFAULT_MODEL, 'claude-sonnet-5-6');
+  assert.equal(AI_MODELS[0].id, 'claude-sonnet-5-6');
   assert.match(AI_MODELS[0].note, /기본/);
 });
 
@@ -2130,7 +2137,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
 test('estimateCostUsd prices cache read tokens at 0.1x and cache creation tokens at 1.25x input rate', () => {
   // Sonnet: $2 / 1M input, $10 / 1M output.
   // Total input = 1_000_000: 700_000 cache read ($0.14) + 200_000 cache write ($0.50) + 100_000 uncached ($0.20) = $0.84.
-  const cachedCost = estimateCostUsd('claude-sonnet-5-5', {
+  const cachedCost = estimateCostUsd('claude-sonnet-5-6', {
     input: 1_000_000,
     output: 0,
     cacheReadTokens: 700_000,
@@ -2139,7 +2146,7 @@ test('estimateCostUsd prices cache read tokens at 0.1x and cache creation tokens
   assert.ok(Math.abs(cachedCost - 0.84) < 1e-9, `expected $0.84, got ${cachedCost}`);
 
   // When cache tokens are omitted, pricing matches uncached behavior identically.
-  const uncachedCost = estimateCostUsd('claude-sonnet-5-5', { input: 1_000_000, output: 100_000 });
+  const uncachedCost = estimateCostUsd('claude-sonnet-5-6', { input: 1_000_000, output: 100_000 });
   assert.ok(Math.abs(uncachedCost - 3.0) < 1e-9);
 });
 

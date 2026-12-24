@@ -1,4 +1,4 @@
-// The 책 찾기 request: Sonnet 5.5 with Anthropic's web search tool, limited to three Korean bookstores. No
+// The 책 찾기 request: Sonnet 5.6 with Anthropic's web search tool, limited to three Korean bookstores. No
 // React Native imports and the client is a parameter, so node:test drives it through the real SDK with a
 // mocked fetch.
 //
@@ -17,7 +17,7 @@ import { AiError } from './errors.ts';
 import type { AiModelId, AiUsage } from './models.ts';
 import { type AnthropicClient, toAiError, usageOf } from './sdk.ts';
 
-export const BOOK_SEARCH_MODEL: AiModelId = 'claude-sonnet-5-5';
+export const BOOK_SEARCH_MODEL: AiModelId = 'claude-sonnet-5-6';
 /** Bare domains: subdomains (www., m., product., …) are included by the API. */
 export const BOOK_DOMAINS = ['kyobobook.co.kr', 'aladin.co.kr', 'yes24.com'] as const;
 export const SEARCH_MAX_TOKENS = 6_000;
