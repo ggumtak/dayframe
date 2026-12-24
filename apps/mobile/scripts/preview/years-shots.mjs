@@ -147,7 +147,7 @@ export default [{
     // Here a tab's code is loaded when it is first opened, which a phone does not do. Until its content is there, nothing is measured yet.
     const drawn = async label => {
       const before = await page.evaluate(() => document.querySelectorAll('*').length);
-      return () => page.waitForFunction(count => document.querySelectorAll('*').length > count + 40, before, { timeout: 60_000, polling: 'raf' }).catch(() => console.log('  not drawn: ' + label));
+      return () => page.waitForFunction(count => document.querySelectorAll('*').length > count + 10, before, { timeout: 15_000, polling: 'raf' }).catch(() => console.log('  not drawn: ' + label));
     };
     const tab = async (label, first = true) => { await step('tab ' + label, async name => timed(page, name, go(label), first ? await drawn(label) : undefined)); };
     for (const label of ['예정', '목록', '집중', '습관', '기록', '운동', '성장']) await tab(label);
