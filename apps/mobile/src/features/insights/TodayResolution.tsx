@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 
 import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { loadEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
-import { EDIT_RESUMED } from '@/features/diary/editDraftsModel';
+import { EDIT_RESUMED, NEW_RESOLUTION, NEW_RESUMED } from '@/features/diary/editDraftsModel';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { showToast } from '@/lib/toast';
@@ -104,12 +104,13 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   const draft = useRef(original?.text ?? '');
   const { inputProps, replaceText, typedText } = useWritingInput(original?.text ?? '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
-  // The same draft as in the 깨달음 list: leaving without 저장 keeps it.
+  // The same draft as in the 깨달음 list: leaving without 저장 keeps it. A new text waits here for the next time too.
   const { open: openEdit, typed: typedEdit, finish: finishEdit, from: editFrom, resumed } = useEditDraft((text) => {
     draft.current = text;
     replaceText(text);
-    setChange(text.trim() === opening.current?.text.trim() ? 'clean' : 'dirty');
+    setChange(text.trim() === (opening.current?.text ?? '').trim() ? 'clean' : 'dirty');
   });
+  useLayoutEffect(() => { if (!original) openEdit(NEW_RESOLUTION, ''); }, [original, openEdit]);
 
   // Let Android own IME composition. Only replace text while the editor is clean.
   const started = useRef(false);
@@ -124,8 +125,8 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
 
   const submit = () => {
     const opened = opening.current, from = editFrom();
-    if (opened && from === null) return;
-    const separate = opened ? saveInsightText({ ...opened, text: from ?? opened.text }, draft.current) : replaceTodayResolution(target, draft.current);
+    if (from === null) return;
+    const separate = opened ? saveInsightText({ ...opened, text: from }, draft.current) : replaceTodayResolution(target, draft.current);
     if (separate) {
       showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.', { why: 'unseen' });
     }
@@ -149,19 +150,16 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
           draft.current = text;
           typedEdit(text);
           typedText(text);
-          const unchanged = text.trim() === opening.current?.text.trim();
+          const unchanged = text.trim() === (opening.current?.text ?? '').trim();
           setChange(unchanged ? 'clean' : text.trim() ? 'dirty' : 'empty');
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
-      {resumed ? <Txt variant="small" tone="muted">{EDIT_RESUMED}</Txt> : null}
-      {editing ? (
-        <View style={styles.actions}>
-          <Button label="취소" kind="secondary" onPress={() => { finishEdit(); close(); }} />
-          <Button label="저장" kind="primary" disabled={change !== 'dirty'} onPress={submit} style={{ flex: 1 }} />
-        </View>
-      ) : (
-        <Button label={selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary" disabled={change !== 'dirty'} onPress={submit} />
-      )}
+      {resumed ? <Txt variant="small" tone="muted">{editing ? EDIT_RESUMED : NEW_RESUMED}</Txt> : null}
+      <View style={styles.actions}>
+        <Button label="취소" kind="secondary" onPress={() => { finishEdit(); close(); }} />
+        <Button label={editing ? '저장' : selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary"
+          disabled={change !== 'dirty'} onPress={submit} style={{ flexGrow: 1 }} />
+      </View>
     </View>
   );
 }
@@ -192,7 +190,7 @@ const styles = StyleSheet.create({
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   scroll: { flexGrow: 0, flexShrink: 1 },
   editor: { gap: space.sm, paddingHorizontal: space.md },
-  actions: { flexDirection: 'row', gap: space.sm },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   input: {
     ...(type.body as object), fontFamily, minHeight: 96, maxHeight: 180, padding: space.md, borderRadius: radius.md,
   },

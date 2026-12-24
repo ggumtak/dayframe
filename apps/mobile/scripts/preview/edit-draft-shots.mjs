@@ -77,6 +77,79 @@ const resumed = async (page, place, text) => {
   assert.equal(await box(page, place.label).inputValue(), text);
 };
 
+// A new 하루의 다짐, from the card's 다른 다짐으로 바꾸기 or from the ⋯ menu while none is shown.
+const NEW = '물을 자주 마시기', NEW_NOTE = '지난번에 쓰다가 저장 안 한 글이에요.', newKey = 'resolution:new';
+const label = places.today.label;
+const replace = async (page) => {
+  await page.getByLabel('하루의 다짐: ' + rows[1].text, { exact: true }).click();
+  await page.getByText('다른 다짐으로 바꾸기', { exact: true }).filter({ visible: true }).last().click();
+};
+const pick = async (page) => {
+  await page.getByLabel('더 보기', { exact: true }).filter({ visible: true }).last().click();
+  await page.getByText('하루의 다짐 정하기', { exact: true }).filter({ visible: true }).last().click();
+};
+const holds = async (page, text) => {
+  await page.getByText(NEW_NOTE).filter({ visible: true }).waitFor({ timeout: 4000 });
+  assert.equal(await box(page, label).inputValue(), text);
+};
+const begun = async (page, open) => {
+  await open(page);
+  assert.equal(await box(page, label).inputValue(), '');
+  await box(page, label).fill(NEW);
+  await leave(page, label);
+  assert.equal((await read(page, insights)).length, 2, 'nothing is saved yet');
+  assert.equal((await read(page, drafts))[newKey].text, NEW);
+  await open(page);
+  await holds(page, NEW);
+};
+const anew = [
+  run('new-keep', places.today, async (page) => {
+    await begun(page, replace);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1200);
+    await replace(page);
+    await holds(page, NEW);
+  }),
+  run('new-save', places.today, async (page) => {
+    await begun(page, replace);
+    await button(page, '새 다짐으로 표시').evaluate((el) => { el.click(); el.click(); });
+    await gone(page, label);
+    await page.getByLabel('하루의 다짐: ' + NEW, { exact: true }).waitFor({ timeout: 4000 });
+    assert.deepEqual((await places.today.texts(page)).sort(), [...rows.map((row) => row.text), NEW].sort());
+    assert.deepEqual(await read(page, drafts), {});
+  }),
+  run('new-cancel', places.today, async (page) => {
+    await begun(page, replace);
+    await button(page, '취소').click();
+    await gone(page, label);
+    assert.deepEqual(await read(page, drafts), {});
+    await replace(page);
+    assert.equal(await box(page, label).inputValue(), '');
+    assert.equal(await page.getByText(NEW_NOTE).count(), 0);
+  }),
+  // Clearing the box is no draft either, and the draft of a saved 다짐 is another one.
+  run('new-and-edit', places.today, async (page, place) => {
+    await type(page, place, half(place));
+    await leave(page, label);
+    await begun(page, replace);
+    await box(page, label).fill('');
+    await leave(page, label);
+    assert.deepEqual(Object.keys(await read(page, drafts)), [place.draftKey]);
+    await resumed(page, place, half(place));
+  }),
+  // Picking a saved 다짐 instead leaves the text waiting.
+  run('new-choice', places.today, async (page) => {
+    await begun(page, replace);
+    await page.getByRole('button', { name: '일찍 일어나기', exact: true }).filter({ visible: true }).last().click();
+    await gone(page, label);
+    await page.getByLabel('하루의 다짐: 일찍 일어나기', { exact: true }).waitFor({ timeout: 4000 });
+    assert.equal((await read(page, drafts))[newKey].text, NEW);
+  }, { storage: { ...storage, [marker]: JSON.stringify({ id: 'r1', at: createdAt }),
+    [insights]: JSON.stringify([rows[1], { id: 'r2', kind: 'resolve', text: '일찍 일어나기', createdAt }]) } }),
+  run('new-picker', places.today, (page) => begun(page, pick), { storage }),
+  run('new-320-large', places.today, (page) => begun(page, replace), { viewport: { width: 320, height: 700 }, initScript: rpc + releases + largeText }),
+];
+
 export default Object.entries(places).flatMap(([name, place]) => [
   // Back at once, before the second is over; then a fresh start; then saved.
   run(name + '-keep', place, async (page) => {
@@ -184,4 +257,4 @@ export default Object.entries(places).flatMap(([name, place]) => [
     await seen(page).waitFor({ timeout: 4000 });
     assert.equal(await box(page, '내용 고치기').inputValue(), half(place));
   }),
-]);
+], anew);

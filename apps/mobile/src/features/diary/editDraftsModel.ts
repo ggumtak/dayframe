@@ -2,15 +2,19 @@ import { MAX_INSIGHT_CHARS } from '../insights/model.ts';
 import { MAX_MISTAKE_RAW_CHARS } from './model.ts';
 
 /**
- * A change to a saved entry that was left without saving. `from` is the entry's text when the change began: with it a
+ * A change to a saved entry that was left without saving, or a new 하루의 다짐 begun from nothing.
+ * `from` is the entry's text when the change began: with it a
  * later save still sees that the entry was changed elsewhere meanwhile, and leaves that text alone.
  */
 export type EditDraft = { from: string; text: string };
-export type EditDraftKey = `insight:${string}` | `mistake:${string}`;
+/** A new 하루의 다짐 has no entry yet. There is one such text, wherever its sheet is opened. */
+export const NEW_RESOLUTION = 'resolution:new';
+export type EditDraftKey = `insight:${string}` | `mistake:${string}` | typeof NEW_RESOLUTION;
 export type EditDrafts = Record<string, EditDraft>;
 
 /** Under the text box when it opened with a draft. */
 export const EDIT_RESUMED = '지난번에 수정하다 저장 안 한 글이에요.\n취소하면 지워지고 저장된 글은 그대로예요.';
+export const NEW_RESUMED = '지난번에 쓰다가 저장 안 한 글이에요.\n취소하면 이 글은 지워져요.';
 
 const MAX_CHARS = Math.max(MAX_INSIGHT_CHARS, MAX_MISTAKE_RAW_CHARS);
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -19,7 +23,7 @@ export function parseEditDrafts(raw: string): EditDrafts {
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== 'object') return {};
   return Object.fromEntries(Object.entries(value).flatMap(([key, draft]) =>
-    /^(insight|mistake):./.test(key) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
+    (key === NEW_RESOLUTION || /^(insight|mistake):./.test(key)) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
       ? [[key, { from: draft.from, text: draft.text.slice(0, MAX_CHARS) }]] : []));
 }
 
