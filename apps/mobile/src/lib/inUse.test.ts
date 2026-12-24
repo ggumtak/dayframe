@@ -88,3 +88,49 @@ test('a picker or permission question is known while it is in front of the app',
   const calls = /\b(pickFileAsync|pickDirectoryAsync|requestPermissionsAsync|audio\.pick|startActivityAsync|launch\w+LibraryAsync|launchCameraAsync|getDocumentAsync)\(/;
   assert.deepEqual(using(calls).filter((name) => !known.has(name) && !/\bwhileBusy\(/.test(files.find((file) => file.name === name)!.text)), []);
 });
+
+/*
+ * A box counts as typed in only while it is on a screen. Text that a component keeps after its box is gone (a sheet that
+ * closed, a box that shows another row meanwhile), or hands to a component that stays, must be held with `useUnsaved`.
+ * Boxes of the screens in app/ are safe, as nothing restarts while one of those is open; only the tabs stay behind.
+ */
+test('every other text box was checked for text that outlives it', () => {
+  const checked: Record<string, number> = {
+    // Kept on disk while typing.
+    'features/diary/MistakeNoteView.tsx': 3, 'features/diary/RewriteEditor.tsx': 1, 'features/diary/RewriteHappiness.tsx': 1,
+    'features/diary/ThoughtDiaryView.tsx': 1, 'features/insights/InsightView.tsx': 3, 'features/insights/TodayResolution.tsx': 1,
+    'features/notes/NoteScreen.tsx': 2, 'features/planning/ScheduleFeedbackCard.tsx': 1,
+    // Goes away with its box, or with the sheet around both.
+    'features/dayType/DayKindEditor.tsx': 1, 'features/dayType/DayKindSettings.tsx': 1, 'features/focus/MinuteControl.tsx': 1,
+    'features/growth/PracticeEditor.tsx': 4, 'features/growth/SessionEditor.tsx': 6, 'features/growth/Week.tsx': 1,
+    'features/habits/HabitLookPicker.tsx': 1, 'features/habitSteps/HabitSteps.tsx': 1, 'features/reading/BookEditor.tsx': 7,
+    'features/reading/GoalEditor.tsx': 2, 'features/reading/ProgressEditor.tsx': 2, 'features/reminders/ReminderChips.tsx': 2,
+    'features/routineRun/RoutineRunSetup.tsx': 5, 'features/tasks/TaskList.tsx': 1, 'features/tasks/TaskPomoRow.tsx': 1,
+    'features/workout/program/Measures.tsx': 1,
+    // Starts over each time its sheet opens.
+    'app/(tabs)/inbox.tsx': 3, 'features/routineRun/RotationSheet.tsx': 1, 'features/tasks/BatchBar.tsx': 4,
+    'features/tasks/ScheduleSheet.tsx': 2, 'features/tasks/SubtaskMenu.tsx': 1, 'features/tasks/TagManageSheet.tsx': 1,
+    'features/tasks/TaskMenu.tsx': 1, 'features/tasks/TemplatesSheet.tsx': 1,
+    // Kept for ten minutes, less than the absence an update waits for.
+    'features/quick-add/QuickAdd.tsx': 3,
+    // Held by its result (`aiChannelsWaiting`).
+    'features/ai/Breakdown.tsx': 1,
+    // The whole workout editor holds, also behind another tab.
+    'features/workout/AlternativesPicker.tsx': 1, 'features/workout/Controls.tsx': 2, 'features/workout/ExerciseWriting.tsx': 2,
+    'features/workout/NumberPad.tsx': 1,
+    // Held in app/(tabs)/habits.tsx, which keeps the text.
+    'features/skin/Editor.tsx': 1,
+    // Only searches.
+    'app/(tabs)/focus.tsx': 1, 'features/ai/ScreenFinder.tsx': 1, 'features/diary/DiarySheets.tsx': 1, 'features/growth/controls.tsx': 1,
+    'features/keyboard/CommandPalette.tsx': 1, 'features/notes/NotesBody.tsx': 1, 'features/records/RecordsSearch.tsx': 1,
+    'features/routineRun/AppPicker.tsx': 1,
+  };
+  const boxes = files.filter(({ name, text }) => /\bonChangeText=/.test(text) && !/^app\/(?!\(tabs\))/.test(name) && !/\buseUnsaved\(/.test(text));
+  assert.deepEqual(Object.fromEntries(boxes.map(({ name, text }) => [name, text.match(/\bonChangeText=/g)!.length]).sort()),
+    Object.fromEntries(Object.entries(checked).sort()));
+});
+
+test('text that is known to outlive its box is held', () => {
+  assert.deepEqual(using(/\buseUnsaved\(/), ['app/(tabs)/habits.tsx', 'features/breakIdeas/BreakIdeas.tsx', 'features/bucket/BucketList.tsx',
+    'features/meditation/Meditation.tsx', 'lib/useUnsaved.ts']);
+});

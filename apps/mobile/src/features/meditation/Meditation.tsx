@@ -17,6 +17,7 @@ import { haptic } from '@/lib/haptics';
 import { whileBusy } from '@/lib/inUse';
 import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
+import { useUnsaved } from '@/lib/useUnsaved';
 import { useTheme } from '@/theme';
 
 import { bells, bellTimes, copy as c, credits, fadeAfter, importError, soundNames, targetReason } from './copy';
@@ -168,6 +169,8 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const { target } = resolveTarget(s, date);
   const [sheet, open] = useState('');
   const [text, input] = useState('');
+  // The sheet hides while another tab is in front and comes back with its text.
+  useUnsaved(!!sheet);
   const [track, choose] = useState('');
   const [busy, wait] = useState(false);
   const [fade, remember] = useState(defaults.fadeAfterMinutes); // What playing to the end replaced.

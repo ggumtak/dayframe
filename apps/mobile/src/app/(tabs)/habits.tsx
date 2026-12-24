@@ -75,6 +75,7 @@ import { say } from '@/lib/say';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
+import { useUnsaved } from '@/lib/useUnsaved';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 const NO_LOGS: HabitLog[] = [];
@@ -192,6 +193,7 @@ export default function Habits() {
   useFocusEffect(useCallback(() => () => select(false), []));
   // Drafts are session-only, scoped to the owner, and survive unmounting the reader.
   const [edit, onEdit] = useState<SkinEdit>();
+  useUnsaved(!!edit);
   const showHabits = useCallback(() => select(false), []);
   useScreenContext(skin ? 'skin' : 'habits', focused);
   useAssistantSource(focused && skin, { screen: 'skin' });
