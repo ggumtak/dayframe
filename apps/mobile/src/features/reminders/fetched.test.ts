@@ -26,7 +26,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const quiet = async () => {}, noop = () => null;
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
     quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
-    noop as moveFocusEnd, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
+    noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
     noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget };
   export const upcomingWidget = ({ rows }) => rows.flatMap(row => row.id ?? row.task?.id ?? []);
   export const registerWidgetTaskHandler = run => { state.widget = run; };

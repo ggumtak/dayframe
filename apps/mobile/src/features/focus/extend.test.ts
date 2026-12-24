@@ -9,12 +9,12 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   const native = name => value => { state.android[name] = value; };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
-    setFocusUntil: native('block'), setFocusQuietUntil: native('quiet'), setChimes: native('chimes'), setBreakBanners: native('banners'),
+    configure: (apps, scopes) => { state.android.choices = { apps, scopes }; }, setFocusUntil: native('block'), setFocusQuietUntil: native('quiet'), setChimes: native('chimes'), setBreakBanners: native('banners'),
     show: native('live'), dismiss: () => { state.android.live = null; } };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
   export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) }), accountApi = () => state.api;
   export { ApiFailure } from '${new URL('../../lib/apiErrors.ts', import.meta.url).href}';
-  export const uuid = () => 'new';
+  export const uuid = () => 'new', widgetStart = (_, begin) => begin();
   const quiet = async () => {}, noop = () => null;
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, noop as onRecordChange, noop as cancelOccurrence, noop as cancelHabitAlert,
     noop as completeOccurrence, noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget,
@@ -36,7 +36,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'expo-notifications', 'react-native', 'react',
   '../../../modules/widget-quick-add', '../../../modules/focus-app-guard', '../../../modules/focus-live-notification', '@/features/sync/storage',
-  '@/features/settings/accountPreferences', '@/features/reminders/cancel', '@/features/reminders/complete', '@/lib/api', '@/lib/ids', './widgets']);
+  '@/features/settings/accountPreferences', '../meditation/transport', '@/features/reminders/cancel', '@/features/reminders/complete', '@/lib/api', '@/lib/ids', './widgets']);
 const { state } = await import(mock);
 let tap: (clickAction: string, data?: object) => Promise<void>;
 before(async () => {
@@ -156,6 +156,53 @@ test('the notification keeps the name of what the session is for', async () => {
   await round({ habits: [{ id: 'h', name: '독서' }], target: { kind: 'habit', id: 'h' } });
   await tap('EXTEND_FOCUS');
   assert.equal(state.android.live.title, '독서');
+});
+
+/** One tap on ▶ of a widget: the start is on the server at `state.sent`. */
+async function start(minutes = 50, { mode = 'pomodoro', personal = {} } = {}) {
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], focus: { date: '', count: 0, seconds: 0, running: null } }));
+  state.disk.set('dayframe-focus-prefs', JSON.stringify({ mode }));
+  state.disk.set('dayframe-personal-prefs-v1', JSON.stringify({ focusQuiet: 'silent', focusSound: 'earphones', ...personal }));
+  state.disk.set('dayframe-focus-guard-v1', JSON.stringify({ apps: ['com.google.android.youtube'], scopes: ['pomodoro'] }));
+  state.disk.set('dayframe-focus-meta-v1', JSON.stringify({ active: null, modes: { old: 'timer' }, cut: { old: true } }));
+  await (await import('./meta.ts')).metaStore.reload();
+  await (await import('../focusGuard/settings.ts')).guardSettings.reload();
+  state.api = { ...state.api, startFocus: async (vars: { started_at: string }) => { state.sent = Date.parse(vars.started_at); } };
+  await tap('START_FOCUS', { minutes });
+  return (end: number) => state.sent + end * MIN;
+}
+
+test('a session started from a widget with the app closed blocks apps until its end', async () => {
+  const ends = await start();
+  assert.deepEqual([state.android.block, state.android.quiet, times(state.android.chimes)], [ends(50), ends(50), [ends(50)]]);
+  // No break is promised: nobody knows here whether a long one is due.
+  assert.equal(state.android.banners, '[]');
+  assert.deepEqual(state.android.choices, { apps: ['com.google.android.youtube'], scopes: ['pomodoro'] });
+  assert.equal(state.android.live.targetEpochMs, ends(50));
+  assert.equal(state.alerts.focus.at, ends(50));
+  const meta = saved('dayframe-focus-meta-v1');
+  assert.deepEqual([meta.active.id, meta.active.mode, meta.modes, meta.cut], ['new', 'pomodoro', { old: 'timer', new: 'pomodoro' }, { old: true }]);
+  await tap('EXTEND_FOCUS', { id: 'new' });
+  assert.deepEqual([state.android.block, state.alerts.focus.at], [ends(55), ends(55)]);
+});
+
+test('a widget start takes the mode the app would, and leaves an open app to do it', async () => {
+  await start(25, { mode: 'timer' });
+  assert.equal(state.android.block, 0);
+  assert.equal(saved('dayframe-focus-meta-v1').active.mode, 'timer');
+  beforeRound();
+  const { onExternalChange } = await import('../widget/events.ts');
+  const close = onExternalChange(() => {});
+  await start();
+  close();
+  assert.deepEqual(state.android, {});
+  assert.equal(saved('dayframe-focus-meta-v1').active, null);
+});
+
+test('a widget start whose settings cannot be read still runs with its alert', async () => {
+  state.unreadable = 'dayframe-personal-prefs-v1';
+  const ends = await start();
+  assert.deepEqual([state.android, state.alerts.focus.at], [{}, ends(50)]);
 });
 
 // Last: the app never uses an ended session's id again.
