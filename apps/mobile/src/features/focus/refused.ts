@@ -19,12 +19,17 @@ export async function endRefused(session: { id: string; started_at: string; plan
   return seconds < MIN_RECORD_SECONDS ? null : new Date(end).toISOString();
 }
 
-/** Once it is saved: nothing here announces or counts it as if it had run to its end. */
+/** It is over here: nothing announces or counts it as if it had run to its end. */
 export async function closeRefused(session: { id: string; started_at: string; planned_seconds: number }, ended_at: string): Promise<void> {
   const seconds = (Date.parse(ended_at) - Date.parse(session.started_at)) / 1000;
   if (seconds < session.planned_seconds && session.planned_seconds !== STOPWATCH_MAX_SECONDS) markCut(session.id);
   void cancelAlert('focus');
   void cancelAlert('rest');
   if ((await focusSessionModReady()).id === session.id) setFocusSessionMod(EMPTY_SESSION_MOD);
+}
+
+/** Once it is saved. */
+export function tellRefused(session: { started_at: string }, ended_at: string): void {
+  const seconds = (Date.parse(ended_at) - Date.parse(session.started_at)) / 1000;
   showToast(`다른 기기에서 이미 집중 중이라 타이머를 끝냈어요. ${Math.floor(seconds / 60)}분은 저장했어요.`, { why: 'background' });
 }

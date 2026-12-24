@@ -19,6 +19,7 @@ import {
 } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
 
+import { type AccountWrite, accountWrite } from './accountWrite';
 import { createOnce, finishTags, initialKind, resolveNamedList, type TagProgress } from './taskCreate';
 import { checkpointWrites, claimedAccountId, flushPersistedClient, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
@@ -51,23 +52,6 @@ function hasPendingTaskWrite(taskId: string): boolean {
   }));
   return hasOtherPendingTaskMutation(mutations, taskId);
 }
-
-/**
- * One write of the signed-in account. Its text goes out only with that account's token, and `current` stops the write
- * between requests: signed out, it waits in the queue like any 401; under another account it ends.
- */
-function accountWrite() {
-  const owner = claimedAccountId();
-  const current = () => {
-    const now = claimedAccountId();
-    if (!now) throw new ApiFailure(401, 'UNAUTHORIZED', 'No session');
-    if (now !== owner) throw new MutationAbortedError();
-    return true;
-  };
-  current();
-  return { api: accountApi(owner!), current };
-}
-type AccountWrite = ReturnType<typeof accountWrite>;
 
 async function ensureProject(name: string, { api, current }: AccountWrite): Promise<Project> {
   const find = (list: Project[] | undefined) => list?.find((project) => sameName(project.name, name));

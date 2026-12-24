@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import { closeRefused, endRefused } from '@/features/focus/refused';
+import { closeRefused, endRefused, tellRefused } from '@/features/focus/refused';
 import { EMPTY_SESSION_MOD, focusSessionModReady, STOPWATCH_MAX_SECONDS } from '@/features/focus/prefs';
 import { staleFocusFinish } from '@/features/widget/items';
 import { accountInsert, api, ApiFailure } from '@/lib/api';
@@ -9,7 +9,8 @@ import { isPermanentFailure } from '@/lib/apiErrors';
 import { uuid } from '@/lib/ids';
 import type { FocusSession } from '@/lib/shared';
 
-import { claimedAccountId, hold, queryClient, settle } from './client';
+import { type AccountWrite, accountWrite } from './accountWrite';
+import { hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 
 const scope = { id: 'dayframe-writes' };
@@ -50,32 +51,35 @@ async function withoutDeadLink<T>(vars: StartFocusVars, send: (vars: StartFocusV
 }
 
 /** Saves a session that is already over, whatever runs on another device meanwhile. Sent again, it changes nothing. */
-const saveEnded = (started: StartFocusVars, status: 'completed' | 'cancelled', ended_at: string) => {
-  const user_id = claimedAccountId();
-  if (!user_id) throw new ApiFailure(401, 'UNAUTHORIZED', 'No session');
-  return withoutDeadLink(started, async (vars) => {
+const saveEnded = ({ owner, current }: AccountWrite, started: StartFocusVars, { status, ended_at }: FocusEnd) =>
+  withoutDeadLink(started, async (vars) => {
+    current();
     const row: FocusSession = {
-      id: vars.id, user_id, created_at: vars.started_at, task_id: vars.task_id ?? null, habit_id: vars.habit_id ?? null,
+      id: vars.id, user_id: owner, created_at: vars.started_at, task_id: vars.task_id ?? null, habit_id: vars.habit_id ?? null,
       started_at: vars.started_at, ended_at, planned_seconds: vars.planned_seconds, status,
     };
     try {
-      await accountInsert(user_id, 'focus_sessions', row);
+      await accountInsert(owner, 'focus_sessions', row);
     } catch (error) {
       if (!(error instanceof ApiFailure && error.status === 409)) throw error;
     }
     return row;
   });
-};
 
-/** Ends a session left running past its time, which only a device that is on does by itself. False while it still has time. */
-async function closeOver(open: FocusSession): Promise<boolean> {
+/** Its device may have paused or extended a session without that being known here. Only one this long past its time is given up. */
+const LEFT_BEHIND_MS = 3 * 3_600_000;
+
+/** Ends a session left running past its time, which only a device that is on does by itself. False while it may still have time. */
+async function closeOver({ api: account, current }: AccountWrite, open: FocusSession): Promise<boolean> {
   if (open.planned_seconds === STOPWATCH_MAX_SECONDS) return false;
   const mod = await focusSessionModReady();
-  const own = mod.id === open.id ? mod : EMPTY_SESSION_MOD;
-  const over = staleFocusFinish({ id: open.id, startedAt: open.started_at, plannedSeconds: open.planned_seconds + own.extraSeconds }, own, Date.now());
-  if (!over) return false;
+  const known = mod.id === open.id;
+  const over = staleFocusFinish({ id: open.id, startedAt: open.started_at, plannedSeconds: open.planned_seconds + (known ? mod.extraSeconds : 0) },
+    known ? mod : EMPTY_SESSION_MOD, Date.now());
+  if (!over || (!known && Date.now() - over.endedAt < LEFT_BEHIND_MS)) return false;
+  current();
   try {
-    await api.finishFocus(open.id, { status: over.status, ended_at: new Date(over.endedAt).toISOString() });
+    await account.finishFocus(open.id, { status: over.status, ended_at: new Date(over.endedAt).toISOString() });
   } catch (error) {
     // Ended or deleted meanwhile.
     if (!isPermanentFailure(error) || (error as ApiFailure).status === 401) throw error;
@@ -83,38 +87,62 @@ async function closeOver(open: FocusSession): Promise<boolean> {
   return true;
 }
 
+type FocusEnd = Pick<FinishFocusVars, 'status' | 'ended_at'>;
+const pendingWrites = (mutationKey: readonly unknown[]) =>
+  queryClient.getMutationCache().findAll({ mutationKey, status: 'pending' }).map((mutation) => mutation.state.variables);
+
+/** How the session ended on this device. Its end waits in the queue behind the start, and will find the same end saved. */
+function endedHere(id: string): FocusEnd | undefined {
+  const queued = (pendingWrites(writes.finishFocus) as FinishFocusVars[]).find((item) => item.id === id);
+  if (queued) return queued;
+  const here = queryClient.getQueryData<FocusSession[]>(keys.focus)?.find((session) => session.id === id);
+  return here && here.status !== 'running' && here.ended_at ? { status: here.status, ended_at: here.ended_at } : undefined;
+}
+
+/** Sessions ended here because another device's runs, until the owner is told. */
+const cutHere = new Set<string>();
+
 /** The server holds one running session. Refused for another device's, one begun offline is saved whole instead. */
 async function startOrSave(vars: StartFocusVars): Promise<FocusSession> {
-  const send = () => withoutDeadLink(vars, api.startFocus);
+  const write = accountWrite();
+  const { api: account, current } = write;
+  const send = () => withoutDeadLink(vars, (input) => { current(); return account.startFocus(input); });
   const conflict = (error: unknown): ApiFailure => {
     if (error instanceof ApiFailure && error.status === 409) return error;
     throw error;
   };
   let refusal: ApiFailure;
   try { return await send(); } catch (error) { refusal = conflict(error); }
-  const sessions = await api.focusSessions();
+  current();
+  const sessions = await account.focusSessions();
+  current();
   // The ID already exists when an earlier attempt reached the server but its reply was lost.
   const existing = sessions.find((session) => session.id === vars.id);
   if (existing) return existing;
-  // Over already: its end waits in the queue behind this start, and will find the same end saved.
-  const ended = queryClient.getMutationCache().findAll({ mutationKey: writes.finishFocus, status: 'pending' })
-    .map((mutation) => mutation.state.variables as FinishFocusVars).find((item) => item.id === vars.id);
-  if (ended) return saveEnded(vars, ended.status, ended.ended_at);
   const open = sessions.find((session) => session.status === 'running');
-  if (!open || await closeOver(open)) {
+  if (!endedHere(vars.id) && (!open || await closeOver(write, open))) {
     try { return await send(); } catch (error) { refusal = conflict(error); }
   }
-  const here = queryClient.getQueryData<FocusSession[]>(keys.focus)?.find((session) => session.id === vars.id);
-  const ended_at = here?.status === 'running' ? await endRefused(vars) : null;
-  if (!ended_at) throw refusal;
-  const saved = await saveEnded(vars, 'completed', ended_at);
-  await closeRefused(vars, ended_at);
-  return saved;
+  const now = await endRefused(vars);
+  current();
+  const ended = endedHere(vars.id);
+  if (ended) return saveEnded(write, vars, ended);
+  // Gone from the list alone says nothing: any refresh leaves out what the server does not have yet.
+  if (!now || (pendingWrites(writes.deleteFocus) as string[]).includes(vars.id)) throw refusal;
+  // The timer stops first. Still shown as running without its pauses and +5분, it would take itself for finished.
+  cutHere.add(vars.id);
+  editSessions((list) => list.map((session) => (session.id === vars.id ? { ...session, status: 'completed', ended_at: now } : session)));
+  await closeRefused(vars, now);
+  return saveEnded(write, vars, { status: 'completed', ended_at: now });
 }
 
 queryClient.setMutationDefaults(writes.startFocus, {
   scope,
-  mutationFn: startOrSave,
+  mutationFn: async (vars: StartFocusVars) => {
+    const session = await startOrSave(vars);
+    if (cutHere.delete(vars.id) && session.ended_at) tellRefused(vars, session.ended_at);
+    return session;
+  },
   onMutate: async (vars: StartFocusVars) => {
     await hold(keys.focus);
     const draft: FocusSession = {

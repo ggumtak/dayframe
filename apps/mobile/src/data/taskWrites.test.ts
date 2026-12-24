@@ -34,7 +34,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const runCopy = { loading: '' };
   export const EMPTY_SESSION_MOD = { id: '', pausedAt: null, pausedMs: 0, extraSeconds: 0 }, STOPWATCH_MAX_SECONDS = 28800;
   export const focusSessionModReady = async () => state.mod ?? EMPTY_SESSION_MOD;
-  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; };
+  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
 `);
 const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared', '@/features/settings/prefsStore',
   '@/features/focus/refused', '@/features/focus/prefs', '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
@@ -324,8 +324,9 @@ test('a session begun offline while another device runs one is kept', async () =
   let other = { id: 'other', started_at: at(-5), planned_seconds: 1500, status: 'running', ended_at: null as string | null };
   let saved: Record<string, unknown>[] = [];
   let taskGone = false;
+  let onList = () => {};
   reply = (request, body) => {
-    if (request === 'GET /focus-sessions') return Response.json({ items: [other, ...saved], nextOffset: null });
+    if (request === 'GET /focus-sessions') { onList(); return Response.json({ items: [other, ...saved], nextOffset: null }); }
     if (request === 'POST /focus-sessions') return other.status === 'running' ? failure(409, 'CONFLICT') : Response.json({ ...body, status: 'running' });
     if (request === 'POST /focus-sessions/other/finish') { other = { ...other, ...body } as typeof other; return Response.json(other); }
     if (request.endsWith('/rest/v1/focus_sessions')) {
@@ -353,12 +354,29 @@ test('a session begun offline while another device runs one is kept', async () =
   }
   taskGone = false;
 
-  // Still going when it comes back: it ends there with its minutes.
+  // Still going when it comes back: it ends there with its minutes. The list shows it over before its pauses are forgotten.
+  const cut = async (during: () => void = () => {}) => {
+    saved = [];
+    client.setQueryData(keys.focus, []);
+    Object.assign(state, { end: at(-1), closed: null, told: null, look: () => client.getQueryData<{ status: string }[]>(keys.focus)?.[0]?.status });
+    onList = during;
+    await run(writes.startFocus, mine);
+    onList = () => {};
+    assert.deepEqual([saved.length, saved[0].ended_at, state.closed, state.told], [1, state.end, 'mine', 'mine']);
+  };
+  await cut();
+  assert.deepEqual([session('mine')!.status, state.atClose], ['completed', 'completed']);
+  // A refresh in between leaves out what the server does not have yet.
+  await cut(() => client.setQueryData(keys.focus, []));
+
+  // Ended by the owner while the answers were on their way: that end counts.
   saved = [];
   client.setQueryData(keys.focus, []);
   Object.assign(state, { end: at(-1), closed: null });
+  onList = () => client.setQueryData(keys.focus, [{ ...mine, status: 'cancelled', ended_at: at(-10) }]);
   await run(writes.startFocus, mine);
-  assert.deepEqual([saved.length, saved[0].ended_at, state.closed, session('mine')!.status], [1, state.end, 'mine', 'completed']);
+  onList = () => {};
+  assert.deepEqual([saved[0].status, state.closed], ['cancelled', null]);
 
   // Hardly begun, there is nothing to keep, and the tap is told that another one runs.
   saved = [];
@@ -366,12 +384,26 @@ test('a session begun offline while another device runs one is kept', async () =
   await assert.rejects(run(writes.startFocus, { ...mine, started_at: at(0) }), ApiFailure);
   assert.deepEqual([saved, state.closed], [[], null]);
 
-  // The other one ran out long ago without its device: it is closed at its own end, and this one goes on.
+  // The other one's time is up by what is known here, but its device may have paused it or added time.
   other = { ...other, started_at: at(-90) };
+  await cut();
+  assert.equal(other.status, 'running');
+
+  // Signed in to another account meanwhile: nothing of it is touched.
+  other = { ...other, started_at: at(-300) };
+  saved = [];
+  calls = [];
+  onList = () => { state.claimed = state.session = 'B'; };
+  await assert.rejects(run(writes.startFocus, mine), MutationAbortedError);
+  onList = () => {};
+  state.claimed = state.session = 'A';
+  assert.deepEqual([other.status, saved, calls.filter(call => call.who === 'B')], ['running', [], []]);
+
+  // It ran out hours ago without its device: it is closed at its own end, and this one goes on.
   await run(writes.startFocus, mine);
   assert.deepEqual([other.status, Date.parse(other.ended_at!) - Date.parse(other.started_at), saved], ['completed', 1_500_000, []]);
   assert.equal(session('mine')!.status, 'running');
-  Object.assign(state, { end: undefined, closed: undefined });
+  Object.assign(state, { end: undefined, closed: undefined, told: undefined, look: undefined });
 });
 
 test('a refused copy keeps the original it was to replace', async () => {
