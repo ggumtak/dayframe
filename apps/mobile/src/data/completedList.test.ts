@@ -93,6 +93,20 @@ test('a refused look for changes reads everything, a lost connection does not', 
   assert.deepEqual(asked, ['all', 'all']);
 });
 
+test('a kind written while a read is under way is not replaced by the older one', async () => {
+  const { put, finished } = setup();
+  put('a');
+  let during = () => {};
+  const list = createCompletedList({
+    all: async () => finished(), changed: async () => { during(); return []; }, from: async () => finished().slice(-1),
+  });
+  await list.read('A');
+  during = () => list.setKind('a', 'check');
+  await list.read('A');
+  during = () => {};
+  assert.equal((await list.read('A'))[0].kind, 'check');
+});
+
 test('any mix of changes gives the server\'s list', async () => {
   let seed = 3;
   const random = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };

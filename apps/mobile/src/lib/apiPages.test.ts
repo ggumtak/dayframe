@@ -34,7 +34,7 @@ test('finished tasks past the 5,000th are read too: straight from the table, or 
     assert.equal(query.get('include_kind'), 'true');
     return new Response(JSON.stringify({ items, nextOffset: end < total ? end : null }));
   });
-  for (const requests of [6, 1 + 52, 52]) {
+  for (const requests of [7, 1 + 52, 52]) {
     asked = [];
     const tasks = await api.completedTasks();
     assert.equal(new Set(tasks.map(task => task.id)).size, total);

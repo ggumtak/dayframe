@@ -5,7 +5,7 @@ import { ApiFailure } from './apiErrors.ts';
 import { refusedRead, tableRows } from './tableRows.ts';
 
 test('a whole table comes in however many rows the server gives at once', async () => {
-  for (const cap of [1000, 500, 100]) {
+  for (const cap of [1000, 750, 500, 250, 100]) {
     for (const count of [0, 1, 99, 100, 999, 1000, 1001, 2500, 3000]) {
       const all = Array.from({ length: count }, (_, n) => n);
       let requests = 0;

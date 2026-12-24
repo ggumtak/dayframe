@@ -10,8 +10,9 @@ export async function tableRows<T>(read: (offset: number, limit: number) => Prom
     const page = await read(rows.length, TABLE_PAGE);
     if (!Array.isArray(page) || page.length > TABLE_PAGE) throw new ApiFailure(502, 'SERVER', 'Invalid table page');
     for (const row of page) rows.push(row);
-    // A server set to give fewer rows at once cuts at a round number. Such a page is not taken for the last one.
-    if (!page.length || page.length % 100) return rows;
+    // A server may give fewer rows at once than asked for, so only a small page is taken for the last one.
+    // Habit history relies on this: a list cut short must never pass for all of it.
+    if (page.length < 100) return rows;
     if (rows.length >= max) throw new ApiFailure(413, 'TOO_LARGE', 'too-large');
   }
 }

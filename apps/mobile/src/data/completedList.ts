@@ -64,8 +64,9 @@ export function createCompletedList(reads: CompletedReads, now = Date.now) {
     },
     /** The next read takes everything. */
     forget() { turn++; base = undefined; },
-    /** A kind confirmed by its own write. */
+    /** A kind confirmed by its own write. A read under way may hold the old one, so it is not built on. */
     setKind(id: string, kind: TaskKind | undefined) {
+      turn++;
       if (base) base = { ...base, rows: base.rows.map(row => (row.id === id && row.kind !== kind ? { ...row, kind } : row)) };
     },
   };

@@ -215,6 +215,8 @@ export function accountApi(owner: string) {
 }
 
 let tablesRefused = false;
+/** Ten times the rows of an ordinary page may take a slow connection longer. */
+const TABLE_TIMEOUT_MS = 60_000;
 /**
  * A whole list straight from its table: a thousand rows for each request instead of a hundred, which is what years of
  * records need. The same session and the same rows. Should the server refuse, `old` asks the app's endpoint.
@@ -222,7 +224,7 @@ let tablesRefused = false;
 async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Query, old: () => Promise<T[]>): Promise<T[]> {
   if (tablesRefused) return old();
   try {
-    return await tableRows<T>((offset, limit) => request<T[]>('', { readTable: table, query: { ...query, limit, offset } }));
+    return await tableRows<T>((offset, limit) => request<T[]>('', { readTable: table, timeoutMs: TABLE_TIMEOUT_MS, query: { ...query, limit, offset } }));
   } catch (error) {
     if (!refusedRead(error)) throw error;
     // An expired session is not about the table. The other way asks for a new sign-in where that is due.
@@ -258,7 +260,8 @@ export const api = {
   async tasksChanged(since: string): Promise<Task[] | undefined> {
     if (tablesRefused) return;
     const rows = await request<Task[]>('', { readTable: 'tasks_with_kind', query: { updated_at: 'gte.' + since, order: 'updated_at.asc,id.asc', limit: 500 } });
-    return rows.length % 100 || !rows.length ? rows : undefined;
+    // As many as a server might cut at: there may be more.
+    return rows.length < 100 ? rows : undefined;
   },
   completedFrom: (offset: number) => request<Pick<Task, 'id'>[]>('', { readTable: 'tasks_with_kind',
     query: { select: 'id', completed_at: 'not.is.null', order: TASK_ORDER, limit: 2, offset } }),

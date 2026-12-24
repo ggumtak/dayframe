@@ -607,7 +607,7 @@ export default function Search() {
           searchInput.current?.focus();
           return true;
         }
-        if (active) {
+        if (active || typed) {
           clearAllFilters();
           return true;
         }

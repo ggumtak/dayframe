@@ -898,11 +898,21 @@ export function useTasks() {
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: api.projects });
 export const useSections = () => useQuery({ queryKey: keys.sections, queryFn: api.sections });
 export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags, select: visibleTags<Tag> });
-export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
+export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: readTaskTags });
 const completedList = createCompletedList({ all: api.completedTasks, changed: api.tasksChanged, from: api.completedFrom });
 const readCompleted = () => completedList.read(claimedAccountId() ?? '', !queryClient.getQueryData(keys.completedTasks));
 /** For a kind another device may have changed, which only a whole read shows. */
 export const forgetCompleted = completedList.forget;
+let kindLinks: string | undefined;
+/** The links of tasks and tags. A kind is one of them and leaves no trace on the task, so when those moved the finished list is read whole. */
+export async function readTaskTags(): Promise<TaskTag[]> {
+  const links = await api.taskTags();
+  const hidden = new Set(queryClient.getQueryData<Tag[]>(keys.tags)?.filter(tag => isHiddenTag(tag.name)).map(tag => tag.id));
+  const now = links.filter(link => hidden.has(link.tag_id)).map(link => link.task_id).sort().join();
+  if (kindLinks !== undefined && kindLinks !== now) forgetCompleted();
+  kindLinks = now;
+  return links;
+}
 
 /** Completed tasks, minus any hidden behind a pending "undo delete". */
 export function useCompletedTasks() {
