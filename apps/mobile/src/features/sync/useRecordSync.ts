@@ -7,7 +7,7 @@ import { auth } from '@/lib/auth';
 import { env } from '@/lib/env';
 
 import { syncFetchJson } from './http';
-import { exchangeRecords, onRecordChange, onRecordEdit, reloadWidgetRecord } from './storage';
+import { exchangeRecords, onRecordChange, onRecordEdit, reloadWidgetRecord, retryFailedSaves } from './storage';
 
 // Only widget redraws need an allow-list. All recordKeys, including both daily
 // diary stores, use onRecordEdit and exchangeRecords below.
@@ -48,7 +48,11 @@ export function useRecordSync(id?: string) {
       clearTimeout(delay);
       delay = undefined;
       if (controller.signal.aborted || AppState.currentState === 'background') return;
-      if (!onlineManager.isOnline()) { setStatus(SYNC_OFFLINE); return; }
+      if (!onlineManager.isOnline()) {
+        setStatus(SYNC_OFFLINE);
+        void retryFailedSaves(id);
+        return;
+      }
       if (running) { again = true; return; }
       running = true;
       widgetRefreshNeeded = false;
@@ -86,7 +90,10 @@ export function useRecordSync(id?: string) {
     // Edits, coming to the front and reconnecting sync at once. The idle poll only brings other devices'
     // changes and retries a failed sync while the app stays open. Each poll wakes the radio, so keep it slow.
     const timer = setInterval(run, IDLE_SYNC_MS);
-    const focus = AppState.addEventListener('change', value => { if (value === 'active') void reloadWidgetRecord(id).then(run).catch(() => {}); });
+    const focus = AppState.addEventListener('change', value => {
+      if (value === 'active') void reloadWidgetRecord(id).then(run).catch(() => {});
+      else void retryFailedSaves(id);
+    });
     const online = onlineManager.subscribe(value => { if (value) void run(); });
     void run();
     return () => {

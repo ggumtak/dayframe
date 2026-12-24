@@ -8,7 +8,7 @@ import { showToast } from '@/lib/toast';
 
 import { serializeDiaryMap } from './model';
 import {
-  deleteRewrite, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry,
+  deleteRewrite, liveId, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry,
   rewriteEntries, rewriteId, type RewriteMap, rewriteStatus, selectRewriteVersion, writeHappiness, writeRewrite,
 } from './rewrite';
 
@@ -36,7 +36,8 @@ export function saveRewrite(date: string, action: RewriteAction, text: string, b
   rewrites.set(map => writeRewrite(map, date, action, text, new Date().toISOString(), base, id));
   const after = rewrites.get()[date];
   // Clearing a draft is quiet: no toast (owner request).
-  return rewriteEntries(after).find(entry => rewriteId(entry) === id);
+  const kept = liveId(id, after?.deletedIds);
+  return rewriteEntries(after).find(entry => rewriteId(entry) === kept);
 }
 
 export function chooseRewrite(date: string, id: string, index: number) {
