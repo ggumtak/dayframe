@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { exerciseLabel } from '../../../../packages/shared/workout.ts';
 import { USER_ID } from './fixtures.mjs';
-import { largeText, offline, releases, rpc } from './record-preview.mjs';
+import { largeText, offline, record, releases, rpc } from './record-preview.mjs';
 import program from './workout-program-shots.mjs';
 
 const prefix = 'local/workout-v1/' + USER_ID + '/dayframe-workout-v1';
@@ -59,7 +59,7 @@ for (const [width, height] of [[320, 690], [360, 780], [412, 892]]) for (const l
     viewport: { width, height }, deviceScaleFactor: 2, storage: data, steps,
     initScript: offline + rpc + releases + (large ? largeText : '') });
   shot('home', [wait(), snap('top'), tap('하체 A 노을 메뉴'), wait(), snap('menu'), { scroll: 1600, noSettle: true }, wait()]);
-  shot('live', [...start, snap('start'), tap('다음 세트 기록'), wait(), snap('rest'),
+  shot('live', [...start, snap('start'), record, wait(), snap('rest'),
     tap(long + ' 2세트 횟수'), wait(), snap('pad'), tap('숫자판 닫기'), tap('건너뛰기'), wait(), snap('second'),
     { scroll: 420, noSettle: true }, wait(), snap('below'), { scroll: 5000, noSettle: true }, wait()]);
   shot('more', [...start, tap(long + ' 메뉴'), wait(), snap('menu'), { click: { label: '메뉴 닫기', position: { x: 4, y: 4 } } }, unfold, wait(), snap('note'),
@@ -68,13 +68,28 @@ for (const [width, height] of [[320, 690], [360, 780], [412, 892]]) for (const l
   shot('routine', [tap('상체 A 별빛 편집'), wait(), snap('folded'), tap(second + ' 펼치기'), wait()]);
   shot('history', [tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), snap('entry'), tap(long + ' 펼치기'), wait()]);
   const planned = program.find(s => s.name === 'program-live').storage;
-  shot('program', [wait(), snap('home'), tap('운동 시작'), wait(), snap('start'), tap('다음 세트 기록'), wait(), snap('rest'),
-    tap('RPE 8'), tap('다음 세트 기록'), wait()], planned);
+  shot('program', [wait(), snap('home'), tap('운동 시작'), wait(), snap('start'), record, wait(), snap('rest'),
+    tap('RPE 8'), record, wait()], planned);
 }
 
 // The free workout, and one that is over.
 shots.push({ ...shots[0], name: 'wui-free', viewport: { width: 360, height: 780 }, steps: [
   tap('자유 운동 시작'), wait(), snap('empty'), tap('운동 추가'), wait(), snap('add')] });
+
+// Weeks that share a plan, and two free workouts told apart by their exercises.
+const shared = '1·4주 4~7회@8 + 9~11회@8 / 2주 3×9~11회@7 / 3·5주 5회@9';
+const free = (id, day, names) => ({ id: 'log' + id, name: '자유 운동', start: Date.UTC(2026, 4, day, 8), end: Date.UTC(2026, 4, day, 9),
+  blocks: names.map(name => [[name, [['20', '10', 90, true], ['20', '9', 90, true]]]]) });
+const grouped = { ...storage, [prefix]: seed([routine('a', '상체 A 별빛', [
+  [[exerciseLabel(long, shared), sets(1, '20', '10')]],
+  [[exerciseLabel(second, '1,2주차 4x8 / 3,4주차 4x6\n무릎이 아프면 4주차부터\n' + weeks(4, 12)), sets(3, '42.5', '12')]],
+])]), [prefix + '-2026-05']: seed([done('1', 21, plans[0], 32.5, ''), free('8', 24, ['종이학 날리기', '물결 말기', '별자리 잇기', '달무리 걷기']), free('9', 25, ['구름 당기기'])]) };
+for (const [width, large] of [[320, false], [320, true], [360, false], [412, false]]) shots.push({ ...shots[0],
+  name: 'wui-weeks-' + width + (large ? 'L' : ''), viewport: { width, height: 780 }, storage: grouped,
+  initScript: offline + rpc + releases + (large ? largeText : ''), steps: [
+    tap('기록'), wait(), snap('free'), tap('운동'), wait(), ...start, { expectText: '1·4주', noSettle: true }, { expectText: '3·5주', noSettle: true },
+    snap('shared'), record, wait(), { measure: page => page.getByLabel(long + ' 한 줄 메모', { exact: true }).waitFor({ timeout: 3000 }), noSettle: true },
+    snap('folded'), { scroll: 200, noSettle: true }, unfold, wait()] });
 
 // 완료 lands on a target well over the 48dp minimum, a second press takes it back, and nothing else is written.
 const live = page => page.evaluate(key => JSON.parse(localStorage[key]).pending.live, 'local/workout-v1/' + USER_ID + '/.active');
@@ -91,5 +106,32 @@ for (const width of [320, 412]) shots.push({ ...shots[0], name: 'wui-check-' + w
     await box.click();
     await page.waitForTimeout(200);
     assert.deepEqual((await live(page)).blocks, before);
+  }, noSettle: true }, wait()] });
+
+// One press of the big key is one set, however fast it repeats, and 지난번 is one press to take back.
+const key = page => page.locator('[aria-label*="세트 완료하기"]:visible');
+const count = async page => (await live(page)).blocks.flat().flatMap(ex => ex.sets).filter(s => s.done).length;
+for (const [width, least] of [[320, 230], [360, 270], [412, 320]]) shots.push({ ...shots[0], name: 'wui-key-' + width,
+  viewport: { width, height: 780 }, steps: [...start, { measure: async page => {
+    const box = await key(page).boundingBox();
+    console.log('big key at ' + width + ': ' + Math.round(box.width) + 'x' + Math.round(box.height));
+    assert.ok(box.width >= least && box.height >= 72, box.width + 'x' + box.height);
+    await key(page).evaluate(node => { node.click(); setTimeout(() => node.click(), 120); });
+    await page.waitForTimeout(500);
+    assert.equal(await count(page), 1);
+    await key(page).click();
+    await page.waitForTimeout(250);
+    assert.equal(await count(page), 2);
+    const typed = page.getByLabel(long + ' 3세트 무게 kg', { exact: true });
+    await typed.fill('77');
+    await page.waitForTimeout(200);
+    const before = (await live(page)).blocks;
+    await page.locator('[aria-label^="' + long + ' 3세트 지난번"]').click();
+    await page.waitForTimeout(300);
+    assert.notDeepEqual((await live(page)).blocks, before);
+    await page.getByLabel('되돌리기, 지난번 적용 취소', { exact: true }).click();
+    await page.waitForTimeout(300);
+    assert.deepEqual((await live(page)).blocks, before);
+    assert.equal(await typed.inputValue(), '77');
   }, noSettle: true }, wait()] });
 export default shots;

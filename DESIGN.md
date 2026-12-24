@@ -110,17 +110,19 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   자세히 shows the original steps, notes, references and saved versions. Narrow tables repeat each column heading.
 - **운동** answers three things between sets: which set, what to lift, and where to press. Nothing on the live screen is
   said twice. The top bar holds the name, one count (`12/36세트`), the clock and 종료, with the rest timer under it.
-  The action bar has 되돌리기 (always there, dim until a set is done), 모두 완료 (asks first) and one filled 60 dp key that names
-  the set it finishes, with its target and exercise under it (`2세트 완료하기` · `32.5 kg × 9회`). Undo is one press or a second press on the row.
-  Home shows the next routine once, in its own card with all its exercises and 운동 시작. The list below skips it and keeps
+  The action bar is one filled 72 dp key that names the set it finishes, with its target and exercise under it (`2세트 완료하기` ·
+  `32.5 kg × 9회`), and a small 되돌리기 beside it (dim until there is something to take back). Nothing else goes in that bar: the key keeps
+  the width. A second press within 400 ms counts as the same press. 되돌리기 takes back a set, 모두 완료 or numbers filled in from 지난번.
+  Home shows the next routine once, in its own card with all its exercises and 시작. The list below skips it and keeps
   the saved numbers. 자유 운동 · 프로그램 · 최고 무게 are three equal outlined keys. Rows carry a name and one line of counts, not exercise names.
+  Only a past 자유 운동 also shows its first exercises, because they all have the same name.
   A folded exercise is one name (up to two lines) and one line: sets done and the next target, or the result when finished.
-  A written 한 줄 메모 still shows on it. The whole title folds and opens the card, so a stray press never swaps an exercise.
+  한 줄 메모 shows on it once a set is done or a line is written. The whole title folds and opens the card, so a stray press never swaps an exercise.
   ⋮ opens beside the button and includes 교체, 메모 기록 and 팁 편집.
-  An open exercise reads note → sets → `세트 추가 · 최근 기록 · 교체` → 한 줄 메모. The 비고 shows whole, each week on its own
-  line (`notes.ts`), because the app does not know which week it is and must not guess. Past six lines it folds behind a press.
-  팁 and 지난번 메모 follow in up to two lines. The routine editor puts 비고, 팁 and 대체 운동 below the sets.
-  Sets are a grid: 세트 · 지난번 · kg · 회 · 완료. 지난번 stays put while typing, and a press fills in its numbers when they differ.
+  An open exercise reads note → sets → `세트 추가 · 최근 기록 · 교체 · 모두 완료` → 한 줄 메모. 모두 완료 is on the current exercise only and asks first. The 비고 shows whole, each week on its own
+  line (`notes.ts`), because the app does not know which week it is and must not guess. Weeks that share a plan (`1·4주`) stay together, and a line that can
+  be read in two ways stays whole. Past six lines, or with a 팁 or 지난번 메모 over two, the text folds behind a press. Text is never cut without that press. The routine editor puts 비고, 팁 and 대체 운동 below the sets.
+  Sets are a grid: 세트 · 지난번 · kg · 회 · 완료. 지난번 stays put while typing, and has an accent outline when a press fills in different numbers.
   When large text leaves no room for that column it goes under the row, only when it differs.
   Open fields are boxes, finished ones are plain. The current row has the accent edge, the wash and a 완료 box; the 완료 target is 62 × 48 dp.
   Number sizes come from the width and text size (`grid` in `Editor.tsx`), never from shrinking to fit while typing.

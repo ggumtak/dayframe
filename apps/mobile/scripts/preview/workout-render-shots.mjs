@@ -1,5 +1,6 @@
 // Test-only React commit probe. No instrumentation or sample data in the app.
 import assert from 'node:assert/strict';
+import { record } from './record-preview.mjs';
 import shots from './workout-batch1-shots.mjs';
 
 export function instrument() {
@@ -83,7 +84,7 @@ export default [{ ...base, name: 'workout-render-probe',
   initScript: base.initScript + '\n;(' + instrument.toString() + ')();',
   steps: [
     check(async page => { baseline = await intervals(page); }),
-    tap('새벽빛 시작'), tap('다음 세트 기록'), tap('다음 세트 기록'), delay(600),
+    tap('새벽빛 시작'), record, record, delay(600),
     measure('recent', async page => {
       await toggle(page, open);
       await page.getByText('왼쪽부터 반짝였다.', { exact: true }).waitFor();

@@ -69,6 +69,7 @@ export function ExerciseInfo({ note, tip, last, scale, width }: {
   if (last) extra.push({ icon: 'rotate-ccw', text: '지난번: ' + last });
   if (!lines.length && !extra.length) return null;
   const rows = (list: NoteLine[]) => noteRows(list, width, size.fontSize * scale);
+  // Text is shortened only together with the press that opens it.
   const cut = rows(lines) > noteLimit || extra.some(line => rows([line]) > lineLimit);
   const title = lines.length ? '비고' : tip ? '팁' : '지난번 메모';
   const shown = lines.map((line, i) => ({ line, left: expanded || !cut ? undefined : noteLimit - rows(lines.slice(0, i)) }))
@@ -76,36 +77,36 @@ export function ExerciseInfo({ note, tip, last, scale, width }: {
   const content = <>
     <View style={[styles.fill, { gap: 2 }]}>
       {shown.map(({ line, left }, i) => <View key={i} style={[styles.row, { alignItems: 'flex-start', gap: 6 }]}>
-        {line.week && <Txt variant="smallStrong" tone="muted" tabular style={size}>{line.week}</Txt>}
+        {line.week && <Txt variant="smallStrong" tone="muted" tabular style={[size, { flexShrink: 0, maxWidth: '50%' }]}>{line.week}</Txt>}
         <Txt variant="small" tabular style={[styles.fill, size]} numberOfLines={left}>{line.text}</Txt>
       </View>)}
       {extra.map(line => <View key={line.icon} style={[styles.row, { alignItems: 'flex-start', gap: 6 }]}>
         <View style={{ paddingTop: 3 }}><Icon name={line.icon} size={14} color={colors.textMuted} /></View>
-        <Txt variant="small" tone="muted" style={[styles.fill, size]} numberOfLines={expanded ? undefined : lineLimit}>{line.text}</Txt>
+        <Txt variant="small" tone="muted" style={[styles.fill, size]} numberOfLines={cut && !expanded ? lineLimit : undefined}>{line.text}</Txt>
       </View>)}
     </View>
     {cut && <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />}
   </>;
   const style = [styles.row, { paddingHorizontal: 4, paddingBottom: 6 }];
   return cut ? <Pressable accessibilityRole="button" accessibilityLabel={title + (expanded ? ' 접기' : ' 펼치기')}
-    accessibilityHint={[note, ...extra.map(line => line.text)].filter(Boolean).join('\n')} accessibilityState={{ expanded }}
+    accessibilityValue={{ text: [note, ...extra.map(line => line.text)].filter(Boolean).join('\n') }} accessibilityState={{ expanded }}
     onPress={() => expand(!expanded)} style={[style, { alignItems: 'flex-end', minHeight: 48 }]}>{content}</Pressable>
     : <View style={style}>{content}</View>;
 }
 
 // The caret and composition belong to this field. Typing never sets state
 // on Editor, its FlatList or the siblings containing set inputs.
-export const MemoField = memo(function MemoField({ id, name, initial, writing: { buffer, begin, attach, reveal, flush }, folded, scale }: {
+export const MemoField = memo(function MemoField({ id, name, initial, writing: { buffer, begin, attach, reveal, flush }, folded, started, scale }: {
   id: string; name: string; initial?: string; writing: Writing; scale: number;
-  /** On a folded card only a written line shows. */
-  folded?: boolean;
+  /** A folded card has the line once a set is done, as that is when there is something to write. */
+  folded?: boolean; started?: boolean;
 }) {
   const { colors } = useTheme();
   const [editing, edit] = useState(false);
   const [text, setText] = useState(() => buffer.read(id) ?? initial ?? '');
   const label = name + ' 한 줄 메모';
-  if (!editing && folded && !text.trim()) return null;
-  if (!editing) return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={text}
+  if (!editing && folded && !started && !text.trim()) return null;
+  if (!editing) return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={text.trim() ? { text } : undefined}
     onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
     onPress={() => { begin(); edit(true); }}
     style={({ pressed }) => [styles.line, sheet.field, { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' }]}>

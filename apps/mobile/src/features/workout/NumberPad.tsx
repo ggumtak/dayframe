@@ -99,7 +99,7 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
 const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '00']];
 const wideRows = [['1', '2', '3', '4', '5', '.', 'backspace', 'hide'], ['6', '7', '8', '9', '0', '00', 'next']];
 const shortRows = [['1', '2', '3', '.', 'backspace'], ['4', '5', '6', '00', 'hide'], ['7', '8', '9', '0', 'next']];
-const labels: Record<string, string> = { '.': '소수점', backspace: '한 자리 지우기', hide: '숫자판 닫기', next: '다음 입력칸', record: '이 세트 기록' };
+const labels: Record<string, string> = { '.': '소수점', backspace: '한 자리 지우기', hide: '숫자판 닫기', next: '다음 입력칸', record: '세트 완료' };
 
 export const NumberPad = memo(function NumberPad({ field, scale, record, ready = true, next, hide }: {
   field: Field; scale: number; next: () => void; hide: () => void;

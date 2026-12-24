@@ -39,7 +39,7 @@ export function Parts({ parts, variant = 'small', tone = 'muted', style }: {
 
 /** A named action in a row of equals. It outlines itself, so it reads as a button and not as loose words. */
 export function Tile({ icon, text, label, run, selected, scale }: {
-  icon: IconName; text: string; label?: string; run: () => void; selected?: boolean; scale?: number;
+  icon?: IconName; text: string; label?: string; run: () => void; selected?: boolean; scale?: number;
 }) {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -48,7 +48,7 @@ export function Tile({ icon, text, label, run, selected, scale }: {
     accessibilityState={selected === undefined ? undefined : { expanded: selected }} onPress={run}
     style={({ pressed }) => [styles.row, sheet.tile, { gap: 6, borderColor: selected ? colors.accent : colors.border,
       backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
-    <Icon name={icon} size={16} color={selected ? colors.accentText : colors.textMuted} />
+    {icon && <Icon name={icon} size={16} color={selected ? colors.accentText : colors.textMuted} />}
     <Txt variant="smallStrong" tone={selected ? 'accent' : 'default'}
       style={{ fontSize: Math.min(13, 20 / by), lineHeight: Math.min(18, 27 / by) }}>{text}</Txt>
   </Pressable>;

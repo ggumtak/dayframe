@@ -249,12 +249,13 @@ const dayLabel = (day: string | PlainDate, today: string) => formatDate(Temporal
 const ProgramLog = memo(function ProgramLog({ log, today, open }: { log: SessionLog; today: string; open: (entry: Entry, record?: SessionLog) => void }) {
   const { colors } = useTheme();
   const sets = log.blocks.flat().flatMap(e => e.sets.filter(s => e.groups.find(g => g.id === s.groupId)?.kind !== 'warmup'));
+  const summary = [dayLabel(log.date, today), minutes(log), progress(sets)];
   return <Card style={{ paddingVertical: 6 }}>
     <Pressable accessibilityLabel={programCopy.recordsFor(log.name)} accessibilityRole="button"
-      onPress={() => open(historyEntry(log), log)} style={styles.line}>
+      accessibilityValue={{ text: summary.join(', ') }} onPress={() => open(historyEntry(log), log)} style={styles.line}>
       <View style={[styles.fill, { gap: 2 }]}>
         <Txt variant="bodyStrong">{log.name}</Txt>
-        <Parts parts={[dayLabel(log.date, today), minutes(log), progress(sets)]} />
+        <Parts parts={summary} />
       </View>
       <Icon name="chevron-right" color={colors.textMuted} />
     </Pressable>
@@ -288,8 +289,8 @@ function NextRoutine({ entry, place, expanded, start, ...row }: RoutineProps) {
   const { fontScale } = useWindowDimensions();
   return <Card style={{ paddingVertical: 12, gap: 6 }}>
     <View style={[styles.row, { alignItems: 'flex-start', marginRight: -8 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + ' 편집'} onPress={() => { row.expand(''); row.open(entry); }}
-        style={[styles.fill, { gap: 2, minHeight: 48 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + ' 편집'} accessibilityValue={{ text: ['다음 운동', ...size(entry)].join(', ') }}
+        onPress={() => { row.expand(''); row.open(entry); }} style={[styles.fill, { gap: 2, minHeight: 48 }]}>
         <View style={[styles.wrap, { rowGap: 0 }]}>
           <Txt variant="smallStrong" tone="accent">다음 운동</Txt>
           <Parts variant="smallStrong" parts={size(entry)} />
@@ -303,7 +304,7 @@ function NextRoutine({ entry, place, expanded, start, ...row }: RoutineProps) {
     </View>
     {expanded && <RoutineLinks entry={entry} {...row} />}
     <Txt variant="small" tone="muted" style={{ fontSize: Math.min(13, 19 / fontScale), lineHeight: Math.min(18, 26 / fontScale) }}>{names(entry)}</Txt>
-    <Button label="운동 시작" accessibilityLabel={entry.name + ' 시작'} icon="play" style={{ minHeight: 56, marginTop: 4 }} onPress={() => start(entry)} />
+    <Button label="시작" accessibilityLabel={entry.name + ' 시작'} icon="play" style={{ minHeight: 56, marginTop: 4 }} onPress={() => start(entry)} />
   </Card>;
 }
 
@@ -316,14 +317,18 @@ const RoutineRow = memo(function RoutineRow({ entry, place, past, today, dayStar
     const day = dayLabel(logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!, today);
     return [day, minutes(entry), progress(entry.blocks.flat().flatMap(e => e[1].map(s => ({ done: s[3] }))))];
   }, [entry, past, today, dayStart]);
+  // Every free workout has the same name, so its first exercises tell it apart.
+  const free = past && entry.name === programCopy.free ? names(entry) : '';
   return <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
     <View style={styles.row}>
       <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (past ? ' 기록 열기' : ' 편집')}
+        accessibilityValue={{ text: [...summary, free].filter(Boolean).join(', ') }}
         onPress={() => { row.expand(''); row.open(entry); }} style={[styles.fill, styles.line, { paddingLeft: 4, paddingVertical: 4 }]}>
         {place !== undefined && <Txt variant="section" tone="muted" tabular style={{ minWidth: 20 }}>{place}</Txt>}
         <View style={[styles.fill, { gap: 1 }]}>
           <Txt variant="bodyStrong">{entry.name}</Txt>
           <Parts parts={summary} />
+          {!!free && <Txt variant="small" tone="muted" numberOfLines={1}>{free}</Txt>}
         </View>
       </Pressable>
       <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => row.expand(expanded ? '' : entry.id)} />
