@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { nextOccurrence as seriesNext } from '../../../../supabase/functions/api/schedule.ts';
 import { countByDate, datePhrase, type NextOccurrence, occurrenceDates, repeatsOn } from './occurrences.ts';
 
 // A stand-in for the backend's recurrence engine (tested in the root suite), kept local so this app test
@@ -277,10 +278,10 @@ test('counted days are the ones the series gives step by step', () => {
       const date = at.toZonedDateTimeISO(timezone).toPlainDate();
       if (Temporal.PlainDate.compare(date, to) > 0) break;
       if (Temporal.PlainDate.compare(date, today) >= 0) expected.push(date.toString());
-      at = Temporal.Instant.from(nextOccurrence(recurrence_rule, timezone, task.recurrence_anchor_at, at, task.all_day, task.recurrence_local_time, mode));
+      at = Temporal.Instant.from(seriesNext(recurrence_rule, timezone, task.recurrence_anchor_at, at, task.all_day, task.recurrence_local_time, mode));
     }
-    assert.deepEqual(occurrenceDates(task, today, to, nextOccurrence).map(String), expected, JSON.stringify(task));
+    assert.deepEqual(occurrenceDates(task, today, to, seriesNext).map(String), expected, JSON.stringify(task));
     const counts = Object.fromEntries([...new Set(expected)].map(date => [date, expected.filter(other => other === date).length]));
-    assert.deepEqual(countByDate([task], today, to, nextOccurrence), counts);
+    assert.deepEqual(countByDate([task], today, to, seriesNext), counts);
   }
 });

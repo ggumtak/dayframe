@@ -2,7 +2,7 @@ import { useTaskKinds } from './useTaskKinds';
 import { useLayout } from '@/lib/layoutContext';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, startTransition } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
@@ -427,7 +427,9 @@ export function useTaskRowRenderers({
 }
 
 /** Rows a list mounts before 더 보기: hundreds at once stall the screen. Drag lists place every row, so they show all. */
-const ROWS_SHOWN = 50;
+export const ROWS_SHOWN = 50;
+/** About a screenful. A list draws these at once when it opens and the others right after, so a tab never waits for all. */
+const ROWS_FIRST = 14;
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
@@ -447,10 +449,17 @@ export const TaskRows = memo(function TaskRows({
   const rowBackground = onSurface ? colors.surface : restingBackground;
   const { reorder } = model;
   const [limit, setLimit] = useState(ROWS_SHOWN);
+  // 0: the first rows. 1: all of them, put there without an animation. 2: as usual.
+  const [stage, setStage] = useState(() => (tasks.length > ROWS_FIRST ? 0 : 2));
+  useEffect(() => {
+    if (stage < 2) startTransition(() => setStage(stage + 1));
+  }, [stage]);
+  const opening = stage === 0 && !selecting && !focusedTaskId && tasks.length > ROWS_FIRST;
   // Selecting shows every row (전체 선택 must never act on hidden ones), and the keyboard cursor pulls its row in.
   const cursorAt = focusedTaskId && tasks.length > limit ? tasks.findIndex((task) => task.id === focusedTaskId) : -1;
-  const shown = selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
-  const more = tasks.length > shown.length ? (
+  const shown = opening ? tasks.slice(0, ROWS_FIRST)
+    : selecting || tasks.length <= limit ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
+  const more = !opening && tasks.length > shown.length ? (
     <Pressable
       accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
       style={({ pressed }) => [styles.more, { opacity: pressed ? 0.6 : 1 }]}>
@@ -468,7 +477,7 @@ export const TaskRows = memo(function TaskRows({
   if (allowSort) {
     return (
       <SortableList
-        items={tasks} keyOf={keyOfTask}
+        items={opening ? shown : tasks} keyOf={keyOfTask} enabled={!opening}
         renderItem={(task, index) => renderRow(task, index === tasks.length - 1)}
         renderDetail={(task, index) => renderSubtasks(task, index === tasks.length - 1)}
         onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={hold} />
@@ -489,7 +498,7 @@ export const TaskRows = memo(function TaskRows({
           <Animated.View
             key={task.id}
             layout={reduced ? undefined : ROW_LAYOUT}
-            entering={reduced ? undefined : ROW_ENTERING}
+            entering={reduced || stage < 2 ? undefined : ROW_ENTERING}
             exiting={reduced ? undefined : ROW_EXITING}
             style={{ backgroundColor: rowBackground }}>
             {renderTask(task, index === shown.length - 1)}

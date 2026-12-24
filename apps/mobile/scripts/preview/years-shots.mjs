@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { newNote, noteKey } from '../../../../packages/shared/notes.ts';
+import { KEY } from './ai-shots.mjs';
 import { ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
@@ -118,6 +119,7 @@ export default [{
   steps: [{ wait: 6000 }, { measure: async page => {
     console.log('\n  ' + DAYS + ' days of records, CPU x6');
     const cdp = await slow(page);
+    const origin = new URL(page.url()).origin;
     const only = process.env.ONLY;
     page.on('request', request => { if (/\/(functions|rest)\/v1\//.test(request.url()) && request.method() !== 'OPTIONS') requests.push(request.method() + ' ' + request.url().split('/v1/').at(-1).replace(/[?&](offset|limit)=\d+/g, '').replace(/0{8}-[-0-9a-f]+/g, '…')); });
     const step = async (name, run) => {
@@ -125,7 +127,7 @@ export default [{
       requests = [];
       if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); }
       await run(name);
-      if (process.env.PROFILE) writeFileSync(process.env.PROFILE + '-' + name.replace(/\W+/g, '_') + '.cpuprofile', JSON.stringify((await cdp.send('Profiler.stop')).profile));
+      if (process.env.PROFILE) writeFileSync(process.env.PROFILE + '-' + name.replace(/[^\p{L}\d]+/gu, '_') + '.cpuprofile', JSON.stringify((await cdp.send('Profiler.stop')).profile));
     };
     const task = () => shown(page.getByText('저녁 운동 30분'));
     await step('start', async name => {
@@ -152,5 +154,23 @@ export default [{
     await page.goBack();
     await idle(page);
     await step('check a task', name => timed(page, name, () => shown(page.getByRole('checkbox', { name: /저녁 운동 30분/ })).click()));
+    await page.goto(origin + '/');
+    await idle(page, 2500);
+    await step('open quick add', name => timed(page, name, () => shown(page.locator('[aria-label="할 일 빠른 추가"]')).click()));
+    const entry = shown(page.locator('[aria-label="할 일 입력"]'));
+    await step('type in quick add', name => typed(page, name, entry, '내일 오전 10시 치과 예약 #개인'));
+    await page.keyboard.press('Escape');
+    await page.goto(origin + '/search');
+    await idle(page, 2500);
+    await step('type in search', name => typed(page, name, page.getByLabel('검색어').first(), '도서관 창가'));
+    await page.goto(origin + '/assistant/ask');
+    await idle(page, 2500);
+    await shown(page.getByText('AI 비서 설정')).click();
+    await shown(page.locator('[aria-label="Anthropic 키"]')).fill(KEY);
+    await shown(page.locator('[aria-label="저장"]')).click();
+    await page.waitForTimeout(500);
+    await shown(page.locator('[aria-label="뒤로"]')).click();
+    await idle(page);
+    await step('type to 에일리', name => typed(page, name, shown(page.locator('[aria-label="자유 부탁 메시지"]')), '내일 할 일 정리해 줘'));
   } }],
 }];

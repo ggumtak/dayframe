@@ -1,6 +1,6 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
@@ -28,7 +28,7 @@ import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
-import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
+import { ROWS_SHOWN, type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
@@ -91,7 +91,8 @@ const filterMeta: { key: QuickFilterKey; label: string; icon: IconName }[] = [
 ];
 
 /** Renders search results with a quiet 1-line match cue beneath rows matched by notes, tag, or project. */
-function SearchResultRows({
+/** Drawn apart from the field above, so a letter typed there shows before the rows for it do. */
+const SearchResultRows = memo(function SearchResultRows({
   model, tasks, focusedTaskId, matchCues,
 }: {
   model: TaskListModel;
@@ -104,13 +105,19 @@ function SearchResultRows({
     model, focusedTaskId, inSortable: false,
   });
 
+  const selecting = !!useContext(TaskSelectionContext)?.selecting;
+  const [limit, setLimit] = useState(ROWS_SHOWN);
+  const cursorAt = focusedTaskId ? tasks.findIndex((task) => task.id === focusedTaskId) : -1;
+
   if (matchCues.size === 0) {
     return <TaskRows model={model} tasks={tasks} focusedTaskId={focusedTaskId} />;
   }
 
+  // As in every other list: all of them only while selecting, or up to the keyboard cursor.
+  const shown = selecting ? tasks : tasks.slice(0, Math.max(limit, cursorAt + 1));
   return (
     <View>
-      {tasks.map((task, index) => {
+      {shown.map((task, index) => {
         const isLast = index === tasks.length - 1;
         const cue = matchCues.get(task.id);
         const subtasks = renderSubtasks(task, isLast);
@@ -137,9 +144,15 @@ function SearchResultRows({
           </View>
         );
       })}
+      {tasks.length > shown.length ? (
+        <Pressable accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
+          style={({ pressed }) => [styles.moreRows, { opacity: pressed ? 0.6 : 1 }]}>
+          <Txt variant="smallStrong" tone="accent">더 보기</Txt>
+        </Pressable>
+      ) : null}
     </View>
   );
-}
+});
 
 /**
  * Finds tasks with Korean 초성 (chosung) matching, structured `#project`, `@tag`, `p1`–`p4`, `due:*`, `has:subtasks`,
@@ -192,7 +205,9 @@ export default function Search() {
   const params = useLocalSearchParams<{ q?: string }>();
   const paramQuery = typeof params.q === 'string' ? params.q : undefined;
   const [appliedParamQuery, setAppliedParamQuery] = useState(paramQuery);
-  const [query, setQuery] = useState(() => paramQuery ?? '');
+  const [typed, setQuery] = useState(() => paramQuery ?? '');
+  // What the results are for. It follows the field as soon as there is time, so typing never waits for them.
+  const query = useDeferredValue(typed);
   const [inputCursor, setInputCursor] = useState<number | null>(null);
   if (paramQuery !== appliedParamQuery) {
     setAppliedParamQuery(paramQuery);
@@ -304,8 +319,8 @@ export default function Search() {
 
   // Inline `#project` and `@tag` suggestions while typing structured tokens in the search bar.
   const mention = useMemo(
-    () => activeSearchMention(query, inputCursor ?? query.length),
-    [query, inputCursor],
+    () => activeSearchMention(typed, inputCursor ?? typed.length),
+    [typed, inputCursor],
   );
   const mentionSuggestions = useMemo(() => {
     if (!mention) return [];
@@ -490,8 +505,8 @@ export default function Search() {
   }, [filterList]);
 
   const openSaveSmartView = () => {
-    const suggested = query.trim()
-      ? (filterList.length ? `${filterList.map((k) => filterLabels[k]).join(' · ')} (${query.trim()})` : query.trim())
+    const suggested = typed.trim()
+      ? (filterList.length ? `${filterList.map((k) => filterLabels[k]).join(' · ')} (${typed.trim()})` : typed.trim())
       : filterList.map((k) => filterLabels[k]).join(' · ');
     const defaultIcon: IconName = filterList.length === 1
       ? (filterMeta.find((item) => item.key === filterList[0])?.icon ?? 'flag')
@@ -509,7 +524,7 @@ export default function Search() {
     saveFilter({
       name: trimmed,
       icon: viewIcon,
-      query: query.trim(),
+      query: typed.trim(),
       quickFilters: filterList,
       includeCompleted,
       pinned: viewPinned,
@@ -615,11 +630,11 @@ export default function Search() {
           <Icon name="search" size={18} color={colors.textMuted} />
           <TextInput
             ref={searchInput}
-            value={query}
+            value={typed}
             onChangeText={setQuery}
             onSelectionChange={(event) => setInputCursor(event.nativeEvent.selection.end)}
             onSubmitEditing={() => {
-              recordRecent(query);
+              recordRecent(typed);
               if (cursor.focusedItem) {
                 router.push({ pathname: '/task/[id]', params: { id: cursor.focusedItem.id } });
               }
@@ -629,14 +644,14 @@ export default function Search() {
             accessibilityLabel="검색어"
             placeholderTextColor={colors.textFaint} returnKeyType="search" autoCorrect={false}
             style={[{ fontFamily, flex: 1, minWidth: 0, color: colors.text, fontSize: 15, paddingVertical: 10 }, Platform.select({ web: { outlineStyle: 'none' } as object, default: {} })]} />
-          {query.length > 0 || quickFilters.size > 0 ? (
+          {typed.length > 0 || quickFilters.size > 0 ? (
             <IconButton
               name="x"
-              label={query.length > 0 ? '검색어 지우기' : '필터 지우기'}
+              label={typed.length > 0 ? '검색어 지우기' : '필터 지우기'}
               size={18}
               color={colors.textMuted}
               onPress={() => {
-                if (query.length > 0) {
+                if (typed.length > 0) {
                   setQuery('');
                   setInputCursor(null);
                 } else {
@@ -659,7 +674,7 @@ export default function Search() {
               color={item.color}
               label={`${mention.prefix}${item.name}`}
               onPress={() => {
-                const next = applySearchMention(query, mention, item.name);
+                const next = applySearchMention(typed, mention, item.name);
                 setQuery(next);
                 setInputCursor(null);
                 requestAnimationFrame(() => searchInput.current?.focus());
@@ -699,7 +714,7 @@ export default function Search() {
         </View>
       ) : null}
 
-      {openSelection.selecting || doneSelecting ? null : <RecordsLink query={query} onOpen={() => recordRecent(query)} />}
+      {openSelection.selecting || doneSelecting ? null : <RecordsLink query={typed} onOpen={() => recordRecent(typed)} />}
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
@@ -1038,6 +1053,7 @@ const styles = StyleSheet.create({
   iconPick: {
     width: 38, height: 38, borderRadius: radius.md, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center',
   },
+  moreRows: { padding: space.lg, alignItems: 'center' },
   matchCue: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     marginLeft: space.lg + 22 + space.md, marginRight: space.lg,
