@@ -256,3 +256,31 @@ test('years-old monthly and yearly repeats fast-forward in O(1) while preserving
   assert.deepEqual(occurrenceDates({ ...base, due_at: 'invalid-iso', recurrence_rule: 'FREQ=DAILY' }, ...nov, realNextOccurrence), []);
   assert.deepEqual(repeatsOn([{ ...base, due_at: 'invalid-iso', recurrence_rule: 'FREQ=DAILY' }], nov[0], realNextOccurrence), []);
 });
+
+test('counted days are the ones the series gives step by step', () => {
+  let seed = 9;
+  const random = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  const today = Temporal.PlainDate.from('2026-12-24');
+  for (let run = 0; run < 400; run++) {
+    const timezone = ['Asia/Seoul', 'America/New_York', 'Pacific/Auckland'][random(3)];
+    const every = ';INTERVAL=' + (1 + random(4));
+    const recurrence_rule = ['FREQ=DAILY' + every, 'FREQ=WEEKLY' + every, 'FREQ=WEEKLY' + every + ';BYDAY=SU,TU,FR', 'FREQ=MONTHLY' + every][random(4)];
+    const due = today.add({ days: random(60) - 50 }).toZonedDateTime({ timeZone: timezone, plainTime: { hour: random(24) } }).toInstant();
+    const anchor = due.subtract({ hours: random(3) * 31 });
+    const mode = random(3) ? 'schedule' : 'completion';
+    const task = {
+      id: 'r', due_at: due.toString(), all_day: !random(3), timezone, recurrence_rule, recurrence_anchor_at: anchor.toString(),
+      recurrence_local_time: random(2) ? '02:30' : null, occurrence_at: null, recurrence_mode: mode,
+    } as const;
+    const to = today.add({ days: 70 }), expected: string[] = [];
+    for (let at = due; ;) {
+      const date = at.toZonedDateTimeISO(timezone).toPlainDate();
+      if (Temporal.PlainDate.compare(date, to) > 0) break;
+      if (Temporal.PlainDate.compare(date, today) >= 0) expected.push(date.toString());
+      at = Temporal.Instant.from(nextOccurrence(recurrence_rule, timezone, task.recurrence_anchor_at, at, task.all_day, task.recurrence_local_time, mode));
+    }
+    assert.deepEqual(occurrenceDates(task, today, to, nextOccurrence).map(String), expected, JSON.stringify(task));
+    const counts = Object.fromEntries([...new Set(expected)].map(date => [date, expected.filter(other => other === date).length]));
+    assert.deepEqual(countByDate([task], today, to, nextOccurrence), counts);
+  }
+});

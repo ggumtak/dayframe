@@ -63,55 +63,103 @@ function fastForwardAfter(
   return afterZoned.add({ years: cycles * interval }).toInstant();
 }
 
+const DAY_MS = 86_400_000;
+const epochDay = (date: Temporal.PlainDate) => Date.UTC(date.year, date.month - 1, date.day) / DAY_MS;
+
+// A date never changes, so every task that falls on it shares the one made first.
+const madeDays = new Map<number, { date: Temporal.PlainDate; key: string }>();
+function dayOf(day: number) {
+  let made = madeDays.get(day);
+  if (!made) {
+    const at = new Date(day * DAY_MS);
+    const date = new Temporal.PlainDate(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate());
+    if (madeDays.size >= 4096) madeDays.clear();
+    madeDays.set(day, made = { date, key: date.toString() });
+  }
+  return made;
+}
+
+const BY_DAYS = /^FREQ=(DAILY|WEEKLY)(?:;INTERVAL=(\d+))?(?:;BYDAY=([A-Z,]+))?$/;
+const WEEK = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+/** Monday is 0. The first of January 1970 was a Thursday. */
+const weekday = (day: number) => (((day + 3) % 7) + 7) % 7;
+
 /**
- * Every date in [from, to] a task falls on: its current due date, and for a repeating task the dates its
- * later occurrences will fall on. Only the first is a real, completable occurrence; the rest are previews.
+ * The day after `day` on which a daily or weekly series falls, for a `day` the series itself gave. Null for other rules.
+ * `anchor` is the day the series counts from. One that goes on from each completion counts from any of its days.
  */
-export function occurrenceDates(
-  task: OccurrenceTask,
-  from: Temporal.PlainDate,
-  to: Temporal.PlainDate,
-  next: NextOccurrence,
-  limit?: number,
-): Temporal.PlainDate[] {
+function dayStepper(rule: string, anchor: number): ((day: number) => number) | null {
+  const match = BY_DAYS.exec(rule);
+  if (!match) return null;
+  const interval = Number(match[2] ?? 1);
+  if (!interval || (match[1] === 'DAILY' && match[3])) return null;
+  if (match[1] === 'DAILY') return day => day + interval;
+  const days = match[3] ? match[3].split(',').map(name => WEEK.indexOf(name)) : [weekday(anchor)];
+  const monday = anchor - weekday(anchor);
+  return day => {
+    for (let next = day + 1; ; next++) {
+      if (Math.floor((next - monday) / 7) % interval === 0 && days.includes(weekday(next))) return next;
+    }
+  };
+}
+
+const zonedDay = (at: string, timezone: string) => epochDay(Temporal.Instant.from(at).toZonedDateTimeISO(timezone).toPlainDate());
+
+/** `occurrenceDates` as days since 1970. */
+function occurrenceDays(task: OccurrenceTask, from: Temporal.PlainDate, to: Temporal.PlainDate, next: NextOccurrence, limit?: number): number[] {
   if (!task.due_at) return [];
+  const first = epochDay(from), last = epochDay(to);
   // Week, month and future sections inspect the same one-off tasks. Reuse the zoned due
   // date rather than parsing the instant and calculating a recurrence budget for each pass.
   if (!task.recurrence_rule) {
     const date = dueDate(task);
-    return date && (limit === undefined || limit > 0)
-      && Temporal.PlainDate.compare(date, from) >= 0 && Temporal.PlainDate.compare(date, to) <= 0 ? [date] : [];
+    const day = date && (limit === undefined || limit > 0) ? epochDay(date) : NaN;
+    return day >= first && day <= last ? [day] : [];
   }
-  const spanDays = Math.max(0, from.until(to).days);
-  const maxSteps = limit ?? Math.max(120, Math.min(400, spanDays + 16));
-  const dates: Temporal.PlainDate[] = [];
+  const maxSteps = limit ?? Math.max(120, Math.min(400, Math.max(0, last - first) + 16));
+  const days: number[] = [];
   let at: string | null = task.due_at;
   for (let count = 0; at && count < maxSteps; count++) {
-    let date: Temporal.PlainDate;
+    let day: number;
     try {
-      date = Temporal.Instant.from(at).toZonedDateTimeISO(task.timezone).toPlainDate();
+      day = zonedDay(at, task.timezone);
     } catch {
       break;
     }
-    if (Temporal.PlainDate.compare(date, to) > 0) break;
-    if (Temporal.PlainDate.compare(date, from) >= 0) dates.push(date);
+    if (day > last) break;
+    if (day >= first) days.push(day);
+    if (count > 0 && day >= first) {
+      // A day the series gave. The rest of a daily or weekly one is counted: a time zone for each took most of the start.
+      const step = dayStepper(task.recurrence_rule,
+        task.recurrence_mode === 'completion' ? day : zonedDay(task.recurrence_anchor_at ?? task.due_at, task.timezone));
+      if (step) {
+        while (++count < maxSteps && (day = step(day)) <= last) days.push(day);
+        break;
+      }
+    }
     try {
       // The first step also passes the slot a moved occurrence came from, so that slot is not shown twice.
       let after = Temporal.Instant.from(at);
       if (count === 0 && task.occurrence_at && Temporal.Instant.compare(Temporal.Instant.from(task.occurrence_at), after) > 0) {
         after = Temporal.Instant.from(task.occurrence_at);
       }
-      if (Temporal.PlainDate.compare(date, from) < 0) {
-        after = fastForwardAfter(task.recurrence_rule, task.timezone, after, from, task.recurrence_mode);
-      }
+      if (day < first) after = fastForwardAfter(task.recurrence_rule, task.timezone, after, from, task.recurrence_mode);
       at = next(task.recurrence_rule, task.timezone, task.recurrence_anchor_at ?? task.due_at, after,
         task.all_day, task.recurrence_local_time, task.recurrence_mode);
     } catch {
       at = null;
     }
   }
-  return dates;
+  return days;
 }
+
+/**
+ * Every date in [from, to] a task falls on: its current due date, and for a repeating task the dates its
+ * later occurrences will fall on. Only the first is a real, completable occurrence; the rest are previews.
+ */
+export const occurrenceDates = (
+  task: OccurrenceTask, from: Temporal.PlainDate, to: Temporal.PlainDate, next: NextOccurrence, limit?: number,
+): Temporal.PlainDate[] => occurrenceDays(task, from, to, next, limit).map(day => dayOf(day).date);
 
 /**
  * The repeating tasks whose later occurrences fall on `date` (a day after today), not counting a task actually due that
@@ -135,7 +183,7 @@ export function repeatsOn<T extends OccurrenceTask>(tasks: readonly T[], date: T
 export function countByDate(tasks: OccurrenceTask[], from: Temporal.PlainDate, to: Temporal.PlainDate, next: NextOccurrence): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const task of tasks) {
-    for (const date of occurrenceDates(task, from, to, next)) counts[date.toString()] = (counts[date.toString()] ?? 0) + 1;
+    for (const day of occurrenceDays(task, from, to, next)) counts[dayOf(day).key] = (counts[dayOf(day).key] ?? 0) + 1;
   }
   return counts;
 }

@@ -119,7 +119,7 @@ export default [{
     console.log('\n  ' + DAYS + ' days of records, CPU x6');
     const cdp = await slow(page);
     const only = process.env.ONLY;
-    page.on('request', request => { if (request.url().includes('/functions/v1/') && request.method() !== 'OPTIONS') requests.push(request.method() + ' ' + request.url().split('/v1/').at(-1).replace(/[?&](offset|limit)=\d+/g, '').replace(/0{8}-[-0-9a-f]+/g, '…')); });
+    page.on('request', request => { if (/\/(functions|rest)\/v1\//.test(request.url()) && request.method() !== 'OPTIONS') requests.push(request.method() + ' ' + request.url().split('/v1/').at(-1).replace(/[?&](offset|limit)=\d+/g, '').replace(/0{8}-[-0-9a-f]+/g, '…')); });
     const step = async (name, run) => {
       if (only && !only.split(',').some(part => name.includes(part))) return;
       requests = [];
@@ -143,7 +143,9 @@ export default [{
       await shown(page.getByText(label, { exact: true })).click();
     };
     const tab = async label => { await step('tab ' + label, name => timed(page, name, go(label))); };
-    for (const label of ['예정', '목록', '집중', '습관', '기록', '운동', '성장', '오늘']) await tab(label);
+    for (const label of ['예정', '목록', '집중', '습관', '기록', '운동', '성장']) await tab(label);
+    await page.screenshot({ path: process.env.PREVIEW_BUILD_DIR + '/growth.png' });
+    await tab('할 일');
     await page.screenshot({ path: process.env.PREVIEW_BUILD_DIR + '/today.png' });
     await step('open a task', name => timed(page, name, () => task().click()));
     await page.screenshot({ path: process.env.PREVIEW_BUILD_DIR + '/task.png' });

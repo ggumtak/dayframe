@@ -495,9 +495,9 @@ test('모두 오늘로 sent a day late leaves what was due on the day of the tap
   const tapped = Date.now() - day;
   const due = (at: number) => ({ due_at: new Date(at).toISOString(), timezone: 'Asia/Seoul', all_day: true });
   const rows = [row('late', due(tapped - 2 * day)), row('that-day', due(tapped))];
-  reply = (request) => (request === 'GET /tasks' ? Response.json({ items: rows, nextOffset: null }) : Response.json(rows[0]));
+  reply = (request) => (request === 'GET /rest/v1/tasks_with_kind' ? Response.json(rows) : Response.json(rows[0]));
   await run(writes.rescheduleOverdue, { at: tapped });
-  assert.deepEqual(calls.map(call => call.request), ['GET /tasks', 'PATCH /tasks/late']);
+  assert.deepEqual(calls.map(call => call.request), ['GET /rest/v1/tasks_with_kind', 'PATCH /tasks/late']);
 });
 
 test('taking back 다시 열기 keeps the time a task was done', async () => {

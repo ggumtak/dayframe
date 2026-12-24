@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { isTaskHidden } from '@/data/tasks';
+import { forgetCompleted, isTaskHidden } from '@/data/tasks';
 import { runCopy } from '../taskRun/copy';
 import { showToast } from '@/lib/toast';
 import { api } from '@/lib/api';
@@ -44,6 +44,7 @@ export function liveKinds(includeCompleted = false) {
 
 export function refreshKinds() {
   showToast(runCopy.loading, { actionLabel: '새로고침', onAction: () => {
+    forgetCompleted();
     for (const key of [keys.tasks, keys.completedTasks, keys.tags, keys.taskTags]) {
       void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: 'all' });
     }
