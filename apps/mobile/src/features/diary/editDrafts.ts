@@ -7,7 +7,7 @@ import { warnLocalWrite } from '@/lib/toast';
 
 import { type EditDraftKey, type EditDrafts, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel';
 
-/** Changes to a saved 깨달음 or 실수노트 entry left without saving. On this phone only: never synced, never in a backup. */
+/** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. On this phone only: never synced, never in a backup. */
 const editDrafts = createLocalStore<EditDrafts>({
   key: 'dayframe-edit-drafts-v1', initial: {}, accountScoped: true, parse: parseEditDrafts, onError: warnLocalWrite,
 });

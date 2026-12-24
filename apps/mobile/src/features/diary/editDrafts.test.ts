@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { type Insight } from '../insights/model.ts';
 import { saveInsightDraft } from '../insights/resolutionDraft.ts';
 import { recordKeys } from '../sync/records.ts';
-import { parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
+import { NEW_RESOLUTION, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
 
 const key = 'insight:a';
 const saved = '걷기는 아침이 낫다';
@@ -40,6 +40,13 @@ test('continuing after the entry changed elsewhere saves apart and leaves that t
   // Unchanged meanwhile: the entry itself.
   const same = saveInsightDraft([{ ...now, text: saved }], { ...now, text: start.from }, start.text, () => 'new', '2026-12-24T00:00:00Z');
   assert.deepEqual(same.list.map((item) => [item.id, item.text]), [['a', half.text]]);
+});
+
+test('a new 하루의 다짐 begins empty, waits, and comes back from the phone', () => {
+  const drafts = putEditDraft({ [key]: half }, NEW_RESOLUTION, { from: '', text: '물 자주 마시기' });
+  assert.deepEqual(startEdit({}, NEW_RESOLUTION, ''), { from: '', text: '', resumed: false });
+  assert.deepEqual(startEdit(parseEditDrafts(JSON.stringify(drafts)), NEW_RESOLUTION, ''), { from: '', text: '물 자주 마시기', resumed: true });
+  assert.deepEqual(putEditDraft(drafts, NEW_RESOLUTION, { from: '', text: ' ' }), { [key]: half });
 });
 
 test('only whole drafts come back from the phone', () => {
