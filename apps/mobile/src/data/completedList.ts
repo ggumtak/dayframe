@@ -64,6 +64,10 @@ export function createCompletedList(reads: CompletedReads, now = Date.now) {
     },
     /** The next read takes everything. */
     forget() { turn++; base = undefined; },
+    /** `checks` are all tasks marked 체크만 now. A finished one known here as something else was changed on another device. */
+    matchKinds(checks: ReadonlySet<string>) {
+      if (base?.rows.some(row => (row.kind === 'check') !== checks.has(row.id))) this.forget();
+    },
     /** A kind confirmed by its own write. A read under way may hold the old one, so it is not built on. */
     setKind(id: string, kind: TaskKind | undefined) {
       turn++;

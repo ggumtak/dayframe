@@ -11,7 +11,7 @@ import type {
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
 import { fetchText } from './supabaseFetch';
-import { refusedRead, tableRows } from './tableRows';
+import { changedRows, refusedRead, tableRows } from './tableRows';
 import { tokenOwner } from './tokenOwner';
 
 export {
@@ -259,9 +259,8 @@ export const api = {
   /** Tasks written at or after `since`, or undefined when there are too many, or no way to ask. */
   async tasksChanged(since: string): Promise<Task[] | undefined> {
     if (tablesRefused) return;
-    const rows = await request<Task[]>('', { readTable: 'tasks_with_kind', query: { updated_at: 'gte.' + since, order: 'updated_at.asc,id.asc', limit: 500 } });
-    // As many as a server might cut at: there may be more.
-    return rows.length < 100 ? rows : undefined;
+    return changedRows((from, limit) => request<Task[]>('', { readTable: 'tasks_with_kind',
+      query: { updated_at: 'gte.' + from, order: 'updated_at.asc,id.asc', limit } }), since);
   },
   completedFrom: (offset: number) => request<Pick<Task, 'id'>[]>('', { readTable: 'tasks_with_kind',
     query: { select: 'id', completed_at: 'not.is.null', order: TASK_ORDER, limit: 2, offset } }),

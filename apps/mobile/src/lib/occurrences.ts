@@ -103,7 +103,12 @@ function dayStepper(rule: string, anchor: number): ((day: number) => number) | n
   };
 }
 
-const zonedDay = (at: string, timezone: string) => epochDay(Temporal.Instant.from(at).toZonedDateTimeISO(timezone).toPlainDate());
+/** The due dates of the open tasks are kept, so a second look at the same series costs no time zone work. */
+function zonedDay(at: string, timezone: string) {
+  const date = dueDate({ due_at: at, timezone });
+  if (!date) throw new RangeError('Unreadable time');
+  return epochDay(date);
+}
 
 /** `occurrenceDates` as days since 1970. */
 function occurrenceDays(task: OccurrenceTask, from: Temporal.PlainDate, to: Temporal.PlainDate, next: NextOccurrence, limit?: number): number[] {

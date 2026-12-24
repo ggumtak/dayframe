@@ -36,6 +36,16 @@ test('owner-local Sunday starts a new review week in Seoul and across both New Y
   }
 });
 
+test('a date is accepted exactly when Temporal accepts it', () => {
+  const two = (n: number) => String(n).padStart(2, '0');
+  for (const year of ['0000', '0001', '0099', '1900', '2000', '2024', '2026', '9999']) {
+    for (let month = 0; month <= 13; month++) for (let day = 0; day <= 32; day++) {
+      const key = year + '-' + two(month) + '-' + two(day);
+      assert.equal(parseRecordDate(key) !== null, parsePlainDate(key) !== null, key);
+    }
+  }
+});
+
 test('shared dates match Temporal for leap days, year boundaries, every weekday and invalid stored keys', () => {
   for (const key of ['0000-01-07', '0099-12-31', '2000-02-29', '2024-02-29', '2026-12-31', '9999-12-31']) {
     const day = parsePlainDate(key)!;

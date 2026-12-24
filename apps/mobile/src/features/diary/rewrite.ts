@@ -1,5 +1,6 @@
 import type { Temporal } from '@js-temporal/polyfill';
 
+import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import { MAX_DIARY_CHARS, parsePlainDate } from './model.ts';
 
 // Until cover, only the draft exists. Covering moves it into original, which
@@ -153,7 +154,8 @@ function parseEntry(date: string, item: unknown): RewriteEntry | null {
 }
 
 export function parseRewriteDay(date: string, item: unknown): RewriteDay | null {
-  if (!parsePlainDate(date) || !record(item)) return null;
+  // Every saved day passes here while the app opens. A Temporal date for each took most of the reading.
+  if (!parseRecordDate(date) || !record(item)) return null;
   const deleted = Array.isArray(item.deletedIds) ? item.deletedIds.filter(validId) : [];
   const entries = new Map<string, RewriteEntry>();
   for (const value of [item, ...(Array.isArray(item.more) ? item.more : [])]) {

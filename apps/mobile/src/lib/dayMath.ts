@@ -43,8 +43,9 @@ export function plainDateEpochDay(date: PlainDate): number {
 }
 
 function buildLogicalDayInfo(timeZone: string, shift: number, now: Temporal.Instant): LogicalDayInfo {
-  const zoned = now.toZonedDateTimeISO(timeZone);
-  const date = shift > 0 && zoned.hour < shift ? zoned.toPlainDate().subtract({ days: 1 }) : zoned.toPlainDate();
+  // Every field read from a zoned time looks its offset up again, which is slow. The local time needs it once.
+  const local = now.toZonedDateTimeISO(timeZone).toPlainDateTime();
+  const date = shift > 0 && local.hour < shift ? local.toPlainDate().subtract({ days: 1 }) : local.toPlainDate();
   return { date, isoDate: date.toString(), epochDay: plainDateEpochDay(date) };
 }
 
@@ -118,13 +119,13 @@ export function parsedDue(task: Pick<Task, 'due_at' | 'timezone'>): ParsedDue | 
   if (hit !== undefined) return hit;
   try {
     const instant = Temporal.Instant.from(iso);
-    const z = instant.toZonedDateTimeISO(zone);
-    const date = z.toPlainDate();
+    const local = instant.toZonedDateTimeISO(zone).toPlainDateTime();
+    const date = local.toPlainDate();
     const entry: ParsedDue = {
       date,
       isoDate: date.toString(),
       epochDay: plainDateEpochDay(date),
-      minutes: z.hour * 60 + z.minute,
+      minutes: local.hour * 60 + local.minute,
       epochMs: instant.epochMilliseconds,
       instant,
     };
