@@ -510,7 +510,7 @@ med_tap() { # <text>: a button of the notification, which may be folded.
 adb logcat -d > "$out/before-meditation-logcat.txt"
 adb logcat -c
 med_reopen
-med_step start
+med_step start 110 # It also plays every sound for a moment.
 med_playing || med_fail "start: no media playback service in the foreground"
 med_focus || med_fail "start: no audio focus"
 med_notified || med_fail "start: no notification"

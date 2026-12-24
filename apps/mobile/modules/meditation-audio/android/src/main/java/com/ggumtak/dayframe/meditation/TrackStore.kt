@@ -288,7 +288,7 @@ internal class Song(input: Input, val info: AudioInfo, startMs: Long, gain: Doub
         var frame = start
         var sound = 0.0
         var apart = 0.0
-        decode(input,info,start,{ closed || frame >= end }) { value ->
+        val pass = { decode(input,info,start,{ closed || frame >= end }) { value ->
           val j = (frame - (end-overlap)).toInt()
           if (traced && j >= 0) { sound += value.toDouble()*value; apart += (value-head[j]).toDouble()*(value-head[j]) }
           val mixed = if (j < 0) value else (value*(overlap-j)+head[j]*j)/overlap
@@ -299,10 +299,17 @@ internal class Song(input: Input, val info: AudioInfo, startMs: Long, gain: Doub
             at = 0
           }
           frame++
+        } }
+        // A long session opens the sound again and again. One failed start must not end it: two seconds are still queued.
+        try { pass() } catch (e: Exception) {
+          if (closed || again < 0 || frame != start) throw e
+          Thread.sleep(100)
+          pass()
         }
         if (closed) break
         // For the emulator test: how far the end is from the beginning it runs into, in percent of its loudness.
-        if (traced) Log.d("DayframeMeditation","join ${(100*sqrt(apart/max(1.0,sound))).roundToInt()}")
+        // No line when the sound stopped more than a millisecond early.
+        if (traced && frame >= end-rate/1000) Log.d("DayframeMeditation","join ${(100*sqrt(apart/max(1.0,sound))).roundToInt()}")
         val real = loopEnd(frame,start,end,rate)
         // A resume point can fall past the real end. Only the first pass may start anywhere but the beginning.
         if (real != null) end = real else check(start > overlap)

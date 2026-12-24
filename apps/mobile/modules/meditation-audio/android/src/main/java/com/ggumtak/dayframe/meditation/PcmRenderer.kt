@@ -59,7 +59,7 @@ internal class PcmRenderer(
     "bgm_dawn" -> builtIn(ctx,R.raw.bgm_dawn)
     else -> null
   }
-  private val level = if (file == null) 1.0 else Tuning.IMPORTED
+  private val imported = file != null
   private val info = input?.let { inspect(it) }
   private val rate = info?.rate ?: RATE
   private fun samples(id: Int): ShortArray {
@@ -103,7 +103,9 @@ internal class PcmRenderer(
     if (input != null && saved < silent) {
       synchronized(this) {
         check(playback.running())
-        song = Song(input,info!!,saved,level)
+        // After a pause the app's own sounds begin again: Android places an Ogg file a few milliseconds off after a jump
+        // into it, and then its end would no longer meet its beginning.
+        song = Song(input,info!!,if (imported) saved else 0,if (imported) Tuning.IMPORTED else 1.0)
       }
       song!!.prime()
     }
