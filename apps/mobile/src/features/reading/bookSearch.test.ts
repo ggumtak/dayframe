@@ -82,7 +82,7 @@ test('a good reply gives two cited editions, and only the title and author are s
 
 test('the request is the documented web search call: no structured output, no fallbacks, three stores', () => {
   const body = searchBody('sys', [{ role: 'user', content: 'u' }]);
-  assert.equal(body.model, 'claude-sonnet-5-5');
+  assert.equal(body.model, 'claude-sonnet-5-6');
   assert.deepEqual(body.output_config, { effort: 'low' });
   assert.ok(!('format' in body.output_config));
   assert.ok(!('fallbacks' in body) && !('betas' in body) && !('tool_choice' in body) && !('thinking' in body));

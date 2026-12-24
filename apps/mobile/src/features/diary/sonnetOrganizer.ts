@@ -1,5 +1,5 @@
 // Race-safe coordinator that automatically sends a review week's raw mistake notes to Claude Sonnet
-// (`claude-sonnet-5-5`), numbers and summarizes them for Saturday review, and detects recurring patterns.
+// (`claude-sonnet-5-6`), numbers and summarizes them for Saturday review, and detects recurring patterns.
 import { useCallback, useSyncExternalStore } from 'react';
 
 import { type AiResult, runAi } from '@/features/ai/client';
@@ -34,7 +34,7 @@ import {
 } from './store';
 
 /** Mistake Note organization is explicitly pinned to Claude Sonnet. */
-export const MISTAKE_ORGANIZER_MODEL: AiModelId = 'claude-sonnet-5-5';
+export const MISTAKE_ORGANIZER_MODEL: AiModelId = 'claude-sonnet-5-6';
 const FOLLOW_UP_ORGANIZE_DEBOUNCE_MS = 2500;
 
 export interface WeekOrganizerStatus {
