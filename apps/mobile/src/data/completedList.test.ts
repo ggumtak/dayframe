@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { ApiFailure } from '../lib/apiErrors.ts';
 import type { Task } from '../lib/shared.ts';
 import { createCompletedList } from './completedList.ts';
 
@@ -77,6 +78,19 @@ test('a confirmed kind stays, and a list read before the last one is not built o
   await slow;
   put('c');
   assert.deepEqual(await list.read('A'), finished());
+});
+
+test('a refused look for changes reads everything, a lost connection does not', async () => {
+  const { put, finished, asked } = setup();
+  put('a');
+  let error: Error = new ApiFailure(403, 'FORBIDDEN', '');
+  const list = createCompletedList({ all: async () => { asked.push('all'); return finished(); }, changed: async () => { throw error; }, from: async () => [] });
+  await list.read('A');
+  put('b');
+  assert.deepEqual(await list.read('A'), finished());
+  error = new TypeError('offline');
+  await assert.rejects(list.read('A'), TypeError);
+  assert.deepEqual(asked, ['all', 'all']);
 });
 
 test('any mix of changes gives the server\'s list', async () => {

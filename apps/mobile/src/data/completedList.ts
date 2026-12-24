@@ -1,5 +1,6 @@
 import type { TaskKind } from '../features/tasks/taskKind.ts';
 import type { Task } from '../lib/shared.ts';
+import { refusedRead } from '../lib/tableRows.ts';
 
 export interface CompletedReads {
   /** Every finished task, by position and id. */
@@ -51,7 +52,8 @@ export function createCompletedList(reads: CompletedReads, now = Date.now) {
     async read(owner: string, fresh = false): Promise<Task[]> {
       const mine = ++turn;
       const known = !fresh && base?.owner === owner && now() - base.at < WHOLE_AGAIN_MS ? base : undefined;
-      let next = known && await catchUp(known);
+      // Refused, not merely unreachable: the whole list may still come, by its other way.
+      let next = known && await catchUp(known).catch(error => { if (!refusedRead(error)) throw error; return undefined; });
       if (!next) {
         const at = now(), rows = await reads.all();
         next = { owner, rows, stamp: latest(rows, new Date(0).toISOString()), at };
