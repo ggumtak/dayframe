@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { type Insight } from '../insights/model.ts';
+import { saveInsightDraft } from '../insights/resolutionDraft.ts';
+import { recordKeys } from '../sync/records.ts';
+import { parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
+
+const key = 'insight:a';
+const saved = '걷기는 아침이 낫다';
+const half = { from: saved, text: '걷기는 아침이 낫다. 비 오는 날은' };
+
+test('an unsaved change is there the next time, and the saved text is what it began from', () => {
+  const drafts = putEditDraft({}, key, half);
+  assert.deepEqual(startEdit(drafts, key, saved), { ...half, resumed: true });
+  assert.deepEqual(startEdit(drafts, 'insight:b', '다른 글'), { from: '다른 글', text: '다른 글', resumed: false });
+  // The same id of the other kind of entry is another entry.
+  assert.equal(startEdit(drafts, 'mistake:a', saved).resumed, false);
+});
+
+test('blank, unchanged, saved or cancelled leaves no draft, and only its own goes', () => {
+  const both = putEditDraft(putEditDraft({}, key, half), 'mistake:m', { from: '우산', text: '우산을 두고 나왔다' });
+  for (const gone of [null, { from: saved, text: ' \n' }, { from: saved, text: `${saved} ` }]) {
+    assert.deepEqual(Object.keys(putEditDraft(both, key, gone)), ['mistake:m']);
+  }
+  assert.equal(putEditDraft(both, key, { ...half }), both);
+  assert.equal(putEditDraft(both, 'insight:none', null), both);
+});
+
+test('a draft that was saved elsewhere meanwhile is not offered again', () => {
+  assert.deepEqual(startEdit(putEditDraft({}, key, half), key, half.text), { from: half.text, text: half.text, resumed: false });
+});
+
+test('continuing after the entry changed elsewhere saves apart and leaves that text alone', () => {
+  const now: Insight = { id: 'a', kind: 'insight', text: '저녁에 걷는다', createdAt: '2026-12-01T00:00:00Z' };
+  const start = startEdit(putEditDraft({}, key, half), key, now.text);
+  const result = saveInsightDraft([now], { ...now, text: start.from }, start.text, () => 'new', '2026-12-24T00:00:00Z');
+  assert.equal(result.separate, true);
+  assert.deepEqual(result.list.map((item) => item.text), ['저녁에 걷는다', half.text]);
+  // Unchanged meanwhile: the entry itself.
+  const same = saveInsightDraft([{ ...now, text: saved }], { ...now, text: start.from }, start.text, () => 'new', '2026-12-24T00:00:00Z');
+  assert.deepEqual(same.list.map((item) => [item.id, item.text]), [['a', half.text]]);
+});
+
+test('only whole drafts come back from the phone', () => {
+  const good = { from: '', text: '새 글' };
+  assert.deepEqual(parseEditDrafts(JSON.stringify({ 'mistake:m': good, 'insight:a': { from: 'x' }, 'insight:b': null, other: good, 'insight:': good })), { 'mistake:m': good });
+  assert.deepEqual(parseEditDrafts('null'), {});
+  assert.deepEqual(parseEditDrafts('[1]'), {});
+  assert.ok(parseEditDrafts(JSON.stringify({ 'mistake:m': { from: '', text: 'ㄱ'.repeat(200_000) } }))['mistake:m'].text.length < 200_000);
+});
+
+test('an edit draft stays on this phone', () => {
+  assert.ok(!recordKeys.includes('dayframe-edit-drafts-v1'));
+});

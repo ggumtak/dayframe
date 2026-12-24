@@ -18,6 +18,8 @@ import {
 } from 'react-native';
 
 import { useBoxDraft } from './boxDrafts';
+import { dropEditDrafts, useEditDraft } from './editDrafts';
+import { EDIT_RESUMED } from './editDraftsModel';
 import { useWritingInput } from './useWritingInput';
 import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
@@ -541,6 +543,12 @@ export function MistakeNoteView({
   const editDraft = useRef('');
   const [canSaveEdit, setCanSaveEdit] = useState(false);
   const editField = useWritingInput('');
+  const showEdit = editField.replaceText;
+  const { open: openEdit, typed: typedEdit, close: closeEdit, finish: finishEdit, from: editFrom, resumed: editResumed } = useEditDraft((text) => {
+    editDraft.current = text;
+    showEdit(text);
+    setCanSaveEdit(Boolean(text.trim()));
+  });
   const [confirmDelete, setConfirmDelete] = useState<MistakeEntry | null>(null);
 
   // One shared flusher registry for all fix-plan inputs and the weekly commitment field.
@@ -707,20 +715,23 @@ export function MistakeNoteView({
   const handleSaveEdit = useCallback(() => {
     if (!editingEntry) return;
     const trimmed = editDraft.current.trim();
-    if (!trimmed) return;
+    const from = editFrom();
+    if (!trimmed || from === null) return;
     haptic.light();
-    saveOpenedMistake(editingEntry, trimmed);
+    if (saveOpenedMistake({ ...editingEntry, rawText: from }, trimmed)) showToast('작성한 글을 실수노트에 따로 저장했어요.', { why: 'unseen' });
+    finishEdit();
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
     if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(weekKey, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [editingEntry, isPastWeek]);
+  }, [editFrom, editingEntry, finishEdit, isPastWeek]);
 
   const handleConfirmDelete = useCallback(() => {
     if (!confirmDelete) return;
     haptic.medium();
     const targetWeek = confirmDelete.weekSaturday;
     removeMistake(confirmDelete.id);
+    dropEditDrafts([`mistake:${confirmDelete.id}`]);
     setConfirmDelete(null);
     sayDone('실수 기록을 삭제했습니다.');
     const remaining = mistakesForWeek(getMistakeStore(), targetWeek);
@@ -1316,9 +1327,7 @@ export function MistakeNoteView({
               onPress={() => {
                 const target = menuEntry;
                 setMenuEntry(null);
-                editDraft.current = target.rawText;
-                editField.replaceText(target.rawText);
-                setCanSaveEdit(Boolean(target.rawText.trim()));
+                openEdit(`mistake:${target.id}`, target.rawText);
                 setEditingEntry(target);
               }}
             />
@@ -1375,7 +1384,7 @@ export function MistakeNoteView({
       </Sheet>
 
       {/* Edit Mistake Sheet — ScrollView with adaptive maxHeight prevents keyboard/long-text overflow */}
-      <Sheet visible={!!editingEntry} onClose={() => setEditingEntry(null)} title="실수 내용 수정">
+      <Sheet visible={!!editingEntry} onClose={() => { closeEdit(); setEditingEntry(null); }} title="실수 내용 수정">
         {editingEntry ? (
           <>
             <ScrollView
@@ -1386,6 +1395,7 @@ export function MistakeNoteView({
                 maxLength={MAX_MISTAKE_RAW_CHARS}
                 onChangeText={(text) => {
                   editDraft.current = text;
+                  typedEdit(text);
                   editField.typedText(text);
                   setCanSaveEdit(Boolean(text.trim()));
                 }}
@@ -1402,8 +1412,9 @@ export function MistakeNoteView({
                 ]}
               />
             </ScrollView>
+            {editResumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
             <View style={styles.editActions}>
-              <Button label="취소" kind="secondary" onPress={() => setEditingEntry(null)} style={{ flex: 1 }} />
+              <Button label="취소" kind="secondary" onPress={() => { finishEdit(); setEditingEntry(null); }} style={{ flex: 1 }} />
               <Button label="저장" kind="primary" disabled={!canSaveEdit} onPress={handleSaveEdit} style={{ flex: 2 }} />
             </View>
           </>
