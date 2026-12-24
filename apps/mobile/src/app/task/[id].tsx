@@ -337,15 +337,17 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   // Sync external updates (e.g. another device or undo toast) without clobbering fields the user is editing.
   const [syncedTitle, setSyncedTitle] = useState(task.title);
   const [syncedNotes, setSyncedNotes] = useState(task.notes ?? '');
-  // What the text in the box was made from. While it is being typed another device's text may arrive; that is not it.
+  // What the text in the box was made from, or last saved as. Another device's text may arrive meanwhile; that is not it.
   const [notesFrom, setNotesFrom] = useState(task.notes ?? '');
   const titleDirty = title !== syncedTitle;
-  const notesDirty = notes !== syncedNotes;
+  const [notesFocused, setNotesFocused] = useState(false);
+  const notesDirty = notes !== notesFrom;
   if (task.title !== syncedTitle) {
     setSyncedTitle(task.title);
     if (!titleDirty) setTitle(task.title);
   }
-  if ((task.notes ?? '') !== syncedNotes) {
+  // Not under the cursor: a letter on its way from the old text would be taken for a change to the new one.
+  if ((task.notes ?? '') !== syncedNotes && !notesFocused) {
     setSyncedNotes(task.notes ?? '');
     if (!notesDirty) {
       setNotes(task.notes ?? '');
@@ -464,7 +466,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     }
     flow.update(task.id, patch, notesFrom);
     setNotesFrom(patch.notes ?? '');
-  }, [flow, task.id, notesFrom]);
+    // The list still has the text of before for a moment. Only what arrives from here on may refill the box.
+    setSyncedNotes(task.notes ?? '');
+  }, [flow, task.id, task.notes, notesFrom]);
 
   /** Flushes any unsaved title/notes edits immediately and returns the task with those latest values. */
   const flushEdits = (): Task => {
@@ -475,9 +479,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     const nextNotes = notes.trim() ? notes : null;
     const patch: TaskPatch = {};
     if (trimmedTitle && trimmedTitle !== task.title) patch.title = trimmedTitle;
-    if (notes !== (task.notes ?? '')) patch.notes = nextNotes;
+    if (notesDirty && notes !== (task.notes ?? '')) patch.notes = nextNotes;
     if (Object.keys(patch).length > 0) saveText(patch);
-    return { ...task, title: nextTitle, notes: nextNotes };
+    return { ...task, title: nextTitle, notes: notesDirty ? nextNotes : task.notes };
   };
 
   const saveTitle = () => {
@@ -489,8 +493,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   };
   const saveNotes = () => {
     cancelDebounce();
+    setNotesFocused(false);
     if (skipSave.current) return;
-    if (notes !== (task.notes ?? '')) saveText({ notes: notes.trim() ? notes : null });
+    if (notesDirty && notes !== (task.notes ?? '')) saveText({ notes: notes.trim() ? notes : null });
   };
 
   // Debounced auto-save so edits while typing land promptly without waiting for blur.
@@ -501,7 +506,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       if (skipSave.current) return;
       const patch: TaskPatch = {};
       if (title.trim() && title.trim() !== task.title) patch.title = title.trim();
-      if (notes !== (task.notes ?? '')) patch.notes = notes.trim() ? notes : null;
+      if (notesDirty && notes !== (task.notes ?? '')) patch.notes = notes.trim() ? notes : null;
       if (Object.keys(patch).length > 0) saveText(patch);
     }, 700);
     return () => {
@@ -514,18 +519,18 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
 
   // Leaving the screen does not blur a focused field on a phone, so unsaved text (including an inline subtask rename)
   // is also saved on the way out, and when the app goes to the background: its timers stop there and it may be closed.
-  const unsaved = useRef({ title, notes, task, save: saveText, update: flow.update, byId });
+  const unsaved = useRef({ title, notes, notesDirty, task, save: saveText, update: flow.update, byId });
   useEffect(() => {
-    unsaved.current = { title, notes, task, save: saveText, update: flow.update, byId };
+    unsaved.current = { title, notes, notesDirty, task, save: saveText, update: flow.update, byId };
   });
   useEffect(() => {
     const save = (): boolean => {
       cancelDebounce();
       if (skipSave.current) return false;
-      const { title: lastTitle, notes: lastNotes, task: last, save: saveLast, update, byId: latestById } = unsaved.current;
+      const { title: lastTitle, notes: lastNotes, notesDirty: unsavedNotes, task: last, save: saveLast, update, byId: latestById } = unsaved.current;
       const patch: TaskPatch = {};
       if (lastTitle.trim() && lastTitle.trim() !== last.title) patch.title = lastTitle.trim();
-      if (lastNotes !== (last.notes ?? '')) patch.notes = lastNotes.trim() ? lastNotes : null;
+      if (unsavedNotes && lastNotes !== (last.notes ?? '')) patch.notes = lastNotes.trim() ? lastNotes : null;
       if (Object.keys(patch).length) saveLast(patch);
       const edit = editingSubRef.current;
       const trimmed = edit?.draft.trim();
@@ -1094,7 +1099,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
               style={[type.heading, styles.title, { color: colors.text }, NO_WEB_OUTLINE]} />
             <TextInput
               ref={notesInput}
-              value={notes} onChangeText={setNotes} onBlur={saveNotes} multiline maxLength={10000}
+              value={notes} onChangeText={setNotes} onFocus={() => setNotesFocused(true)} onBlur={saveNotes} multiline maxLength={10000}
               placeholder="메모" placeholderTextColor={colors.textFaint} accessibilityLabel="메모"
               style={[type.body, styles.notes, { color: colors.textMuted }, NO_WEB_OUTLINE]} />
             {noteLinks.length > 0 ? (

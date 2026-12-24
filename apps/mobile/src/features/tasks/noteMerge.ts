@@ -25,32 +25,34 @@ function matched(a: readonly string[], b: readonly string[]): number[] {
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((line, i) => line === b[i]);
 
+/** What was written before each line that stayed, by its place in the text before. The last one is what follows them all. */
+function added(now: readonly string[], kept: readonly number[]): string[][] {
+  const before: string[][] = [];
+  let next = 0;
+  for (const at of [...kept, now.length]) {
+    before.push(at < 0 ? [] : now.slice(next, at));
+    if (at >= 0) next = at + 1;
+  }
+  return before;
+}
+
 /**
- * A note changed here from `base` to `mine`, while another device made `theirs` of the same `base`. Each line changed on one
- * side only is taken from there. Where both wrote, both stay, this device's first, so nothing written is lost.
+ * A note changed here from `base` to `mine`, while another device made `theirs` of the same `base`. What either wrote is
+ * in the result, this device's first where both wrote in one place, and a line of before stays only where both left it.
  */
 export function mergeNotes(base: string, mine: string, theirs: string): string {
   if (theirs === base || theirs === mine) return mine;
   if (mine === base) return theirs;
-  const [from, here, there] = [base, mine, theirs].map(text => (text ? text.split('\n') : []));
+  const [from, here, there] = [base, mine, theirs].map(text => (text ? text.split(/\r?\n/) : []));
   const inHere = matched(from, here), inThere = matched(from, there);
+  const newHere = added(here, inHere), newThere = added(there, inThere);
   const merged: string[] = [];
-  let f = 0, h = 0, t = 0;
   for (let i = 0; i <= from.length; i++) {
-    const last = i === from.length;
-    if (!last && (inHere[i] < 0 || inThere[i] < 0)) continue;
-    const toH = last ? here.length : inHere[i], toT = last ? there.length : inThere[i];
-    const old = from.slice(f, i), a = here.slice(h, toH), b = there.slice(t, toT);
-    if (same(b, old) || same(a, b)) merged.push(...a);
-    else if (same(a, old)) merged.push(...b);
-    else {
-      // What stood there before is as it is here now. Of the other side only its new lines are added.
-      const kept = new Set(matched(old, b));
-      merged.push(...a, ...b.filter((line, at) => !kept.has(at) && line.trim() && !a.includes(line)));
-    }
-    if (last) break;
-    merged.push(from[i]);
-    [f, h, t] = [i + 1, toH + 1, toT + 1];
+    const a = newHere[i], b = newThere[i];
+    merged.push(...a);
+    if (!a.length) merged.push(...b);
+    else if (!same(a, b)) merged.push(...b.filter(line => line.trim() && !a.includes(line)));
+    if (i < from.length && inHere[i] >= 0 && inThere[i] >= 0) merged.push(from[i]);
   }
   return merged.join('\n');
 }
