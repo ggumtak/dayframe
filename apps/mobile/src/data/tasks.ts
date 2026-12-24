@@ -903,14 +903,15 @@ const completedList = createCompletedList({ all: api.completedTasks, changed: ap
 const readCompleted = () => completedList.read(claimedAccountId() ?? '', !queryClient.getQueryData(keys.completedTasks));
 /** For a kind another device may have changed, which only a whole read shows. */
 export const forgetCompleted = completedList.forget;
-let kindLinks: string | undefined;
-/** The links of tasks and tags. A kind is one of them and leaves no trace on the task, so when those moved the finished list is read whole. */
+/** The links of tasks and tags. A kind is one of them and leaves no trace on the task, so a finished task whose kind they contradict has the list read whole. */
 export async function readTaskTags(): Promise<TaskTag[]> {
   const links = await api.taskTags();
-  const hidden = new Set(queryClient.getQueryData<Tag[]>(keys.tags)?.filter(tag => isHiddenTag(tag.name)).map(tag => tag.id));
-  const now = links.filter(link => hidden.has(link.tag_id)).map(link => link.task_id).sort().join();
-  if (kindLinks !== undefined && kindLinks !== now) forgetCompleted();
-  kindLinks = now;
+  // Without the tags no link can be told for a kind. The next read of the links compares again.
+  const tags = queryClient.getQueryData<Tag[]>(keys.tags);
+  if (tags) {
+    const hidden = new Set(tags.filter(tag => isHiddenTag(tag.name)).map(tag => tag.id));
+    completedList.matchKinds(new Set(links.filter(link => hidden.has(link.tag_id)).map(link => link.task_id)));
+  }
   return links;
 }
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import { dueBucket, isPastDue, logicalDateForInstant, logicalToday } from './dayMath.ts';
+import { dueBucket, isPastDue, logicalDateForInstant, logicalToday, parsedDue } from './dayMath.ts';
 
 test('logicalToday shifts day boundary by local wall-clock hour, staying accurate across DST transitions', () => {
   // Normal day in Seoul (no DST): dayStartHour = 2 keeps 00:00–01:59 on yesterday.
@@ -23,6 +23,21 @@ test('logicalToday shifts day boundary by local wall-clock hour, staying accurat
   assert.equal(logicalToday('America/New_York', 2, Temporal.Instant.from('2026-11-01T06:30:00Z')).toString(), '2026-10-31');
   // At 02:00 EST (07:00Z), wall hour is 2 (>= 2) -> 2026-11-01.
   assert.equal(logicalToday('America/New_York', 2, Temporal.Instant.from('2026-11-01T07:00:00Z')).toString(), '2026-11-01');
+});
+
+test('a due time and the logical today read the same as each field of the zoned time, around every clock change', () => {
+  for (const zone of ['Asia/Seoul', 'America/New_York', 'Australia/Lord_Howe', 'Asia/Kathmandu', 'Pacific/Apia', 'UTC']) {
+    for (const start of ['2026-03-07T20:00:00Z', '2026-04-04T10:00:00Z', '2026-10-03T10:00:00Z', '2026-10-31T20:00:00Z', '2011-12-30T00:00:00Z', '1969-12-31T12:00:00Z']) {
+      for (let n = 0; n < 60; n++) {
+        const at = Temporal.Instant.from(start).add({ minutes: n * 25 });
+        const zoned = at.toZonedDateTimeISO(zone), due = parsedDue({ due_at: at.toString(), timezone: zone })!;
+        assert.deepEqual([due.isoDate, due.date.toString(), due.minutes, due.epochMs],
+          [zoned.toPlainDate().toString(), zoned.toPlainDate().toString(), zoned.hour * 60 + zoned.minute, at.epochMilliseconds]);
+        const day = zoned.hour < 4 ? zoned.toPlainDate().subtract({ days: 1 }) : zoned.toPlainDate();
+        assert.equal(logicalToday(zone, 4, at).toString(), day.toString());
+      }
+    }
+  }
 });
 
 test('logicalDateForInstant parses valid instants with dayStartHour and returns null on malformed input', () => {

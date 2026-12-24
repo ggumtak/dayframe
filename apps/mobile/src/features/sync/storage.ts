@@ -725,7 +725,8 @@ export async function eraseWorkouts(owner: string) {
     if (keys.length) await recordDisk.multiRemove(keys);
   });
 }
-const privateKey = (key: string) => books.some(b => b.matches(key));
+// Years of days are the most keys by far, and no page store keeps those.
+const privateKey = (key: string) => !isDailyRecord(domainOf(key)) && books.some(b => b.matches(key));
 export const { snapshot: growthSnapshot, access: accessGrowth, retry: retryGrowth, erase: eraseGrowth } = growth;
 export const { snapshot: skinSnapshot, access: accessSkin, retry: retrySkin, erase: eraseSkin } = skin;
 
@@ -941,7 +942,9 @@ function refreshRecords(r: Replica) {
     const entries = readRecords(key, raw);
     r.fromDisk.delete(key);
     if (!entries) markUnreadable(r, key, raw);
-    for (const k of Object.keys(r.records)) if (domainOf(k) === key) delete r.records[k];
+    // Only a daily domain holds more than one record. Looking through years of days for each of the others is slow.
+    if (!isDailyRecord(key)) delete r.records[key];
+    else for (const k of Object.keys(r.records)) if (domainOf(k) === key) delete r.records[k];
     Object.assign(r.records, entries);
     if (key === diaryKey && entries) noteBroken(r, entries);
     r.changed.delete(key);
