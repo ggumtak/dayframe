@@ -512,7 +512,8 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     actions.current = {
       draft: () => d, back: () => go(),
       toggle, reveal, check, addSet, nextInput, correct,
-      all: () => askAll(true),
+      // The pad may be open on a set that is about to be done: its next digit would change that set.
+      all: () => { hidePad(); askAll(true); },
       details: id => { hidePad(); showDetail(id); },
       rate: (id, rpe) => edit(d, following, true, undefined, updateResult(meta, id, rpe)),
       skip: (ex, groupId) => {
