@@ -133,7 +133,7 @@ test('keep portable preferences only, preserving existing choices and ignoring n
   const incoming = {
     'dayframe-theme': 'dark',
     'dayframe-focus-prefs': json({ autoNextFocus: false, endsAt: 1, dndGranted: true }),
-    'dayframe-ai-prefs-v1': json({ model: 'claude-sonnet-5-6', apiKey: 'private', dayStart: 540, dayEnd: 1200 }),
+    'dayframe-ai-prefs-v1': json({ model: 'claude-opus-5-5', apiKey: 'private', dayStart: 540, dayEnd: 1200 }),
     'dayframe-reminder-settings': json({ enabled: true, soundUri: 'content://private', permission: true }),
     'dayframe-tab-bar-v1': json({ hidden: ['diary'], grant: true }),
     [personal]: json({
@@ -146,7 +146,7 @@ test('keep portable preferences only, preserving existing choices and ignoring n
   assert.deepEqual(JSON.parse(clean['dayframe-tab-bar-v1']), { hidden: ['diary'] });
   assert.deepEqual(JSON.parse(clean['dayframe-reminder-settings']), { enabled: true });
   assert.deepEqual(JSON.parse(clean['dayframe-focus-prefs']), { autoNextFocus: false });
-  assert.deepEqual(JSON.parse(clean['dayframe-ai-prefs-v1']), { model: 'claude-sonnet-5-6', dayStart: 540, dayEnd: 1200 });
+  assert.deepEqual(JSON.parse(clean['dayframe-ai-prefs-v1']), { model: 'claude-opus-5-5', dayStart: 540, dayEnd: 1200 });
   assert.deepEqual(sanitizeDevice(clean), clean);
   const local = { 'dayframe-theme': 'light', [personal]: json({ completionEffect: 'off', quickAddPresets: [] }) };
   const writes = mergeDevice(local, incoming);

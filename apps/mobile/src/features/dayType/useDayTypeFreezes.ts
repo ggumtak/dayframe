@@ -19,8 +19,9 @@ type HabitLogEntry = { logs: readonly HabitLog[]; logsReady?: boolean };
 /**
  * Keeps streaks whole across the days a habit sits out: a work-day habit on a day off (and the other way
  * round), or a day that is not one of its weekdays, gets a frozen mark for that day, for today and the week before;
- * any auto-frozen mark (today or a past day) is released cleanly if the owner changes that date's day kind or the
- * habit's schedule back so it is scheduled again. A day off that was checked and cleared again sits out once more.
+ * any auto-frozen mark (today or a past day) is released cleanly if the owner changes that date's day kind back so it
+ * is scheduled again. A new schedule of the habit counts from today: the days it sat out before stay excused
+ * (`pastSchedules`). A day off that was checked and cleared again sits out once more.
  * Manual freezes are never touched.
  */
 export function useDayTypeFreezes(
@@ -84,6 +85,7 @@ export function useDayTypeFreezes(
 
     const freezeHabits = dailyHabits.map((habit) => ({
       id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id]?.days, weekdays: meta[habit.id]?.weekdays,
+      pastSchedules: meta[habit.id]?.pastSchedules,
     }));
 
     const kindCache = new Map<string, DayKind>();

@@ -308,6 +308,29 @@ test('import preserves destination focus even after lost insert reply, and still
   assert.deepEqual(calls, [['task_tags', rows.task_tags]]);
 });
 
+test('a link to something deleted everywhere goes, and never keeps the rest from being sent', async () => {
+  const current: BackupServerData = { ...emptyData(), profile: rows.profile, projects: [{ ...base, id: 'q', name: '다른 목록', position: 0 }],
+    sections: [{ ...base, id: 'elsewhere', name: '옮긴 섹션', project_id: 'q', position: 0 }] };
+  const incoming: BackupServerData = { ...rows, task_tags: [], habit_logs: [], tasks: [
+    task('kept'), task('child', { parent_task_id: 'kept', project_id: null, section_id: null }),
+    task('noList', { project_id: 'gone' }), task('noSection', { section_id: 'gone' }), task('moved', { section_id: 'elsewhere' }),
+    task('noParent', { parent_task_id: 'gone', project_id: null, section_id: null }),
+  ], focus_sessions: [
+    { ...rows.focus_sessions[0], id: 'linked' }, { ...rows.focus_sessions[0], id: 'noHabit', habit_id: 'gone' },
+    { ...rows.focus_sessions[0], id: 'noTask', habit_id: null, task_id: 'gone' },
+  ] };
+  const sent: Record<string, Record<string, unknown>[]> = {};
+  const result = await insertMissing(owner, incoming, current, { insert: async (table, batch) => {
+    sent[table] = [...sent[table] ?? [], ...batch as never[]];
+  } }, () => {});
+  assert.equal(result.failed, 0);
+  assert.deepEqual(sent.tasks.map(row => [row.id, row.project_id, row.section_id, row.parent_task_id]), [
+    ['kept', 'p', 's', null], ['child', null, null, 'kept'], ['noList', null, null, null], ['noSection', 'p', null, null],
+    ['moved', 'p', null, null], ['noParent', null, null, null],
+  ]);
+  assert.deepEqual(sent.focus_sessions.map(row => [row.id, row.habit_id, row.task_id]), [['linked', 'h', null], ['noHabit', null, null], ['noTask', null, null]]);
+});
+
 test('first offline check survives streamed backup, staging and restart without a fabricated tag', async () => {
   const { client } = device();
   client.setQueryData(keys.tasks, [task('t')]);

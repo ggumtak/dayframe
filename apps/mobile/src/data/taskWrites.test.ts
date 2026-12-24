@@ -21,7 +21,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const claimedAccountId = () => state.claimed;
   export const checkpointWrites = async () => { state.saves++; }, flushPersistedClient = async () => true;
   export const hold = async () => {}, settle = () => {};
-  export const apiBase = 'https://example.invalid', env = { supabaseKey: 'anon' };
+  export const apiBase = 'https://example.invalid', env = { supabaseKey: 'anon', supabaseUrl: 'https://example.invalid' };
   export const showToast = (text, options) => { state.toast = options; };
   export const getPersonalPrefs = () => ({ dayStartHour: 0 }), usePersonalPrefs = getPersonalPrefs;
   export const completionDismissKey = () => '', repeatedOccurrence = () => false, useDismissedCompletions = () => new Set();
@@ -29,11 +29,15 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const logicalToday = () => '2026-12-23', Temporal = { Instant: { from: at => at }, Now: { instant: () => 0 } };
   export const uuid = () => 'id';
   export const resolvedListChecks = async () => true, listChecks = () => true;
+  export const projectMetaReady = async () => state.looksReadable ?? true, patchProjectMeta = (id, look) => { state.looks = { ...state.looks, [id]: look }; };
   export const nextOccurrence = () => {}, occurrenceFloor = () => {}, movedOccurrenceSlot = () => null;
   export const runCopy = { loading: '' };
+  export const EMPTY_SESSION_MOD = { id: '', pausedAt: null, pausedMs: 0, extraSeconds: 0 }, STOPWATCH_MAX_SECONDS = 28800;
+  export const focusSessionModReady = async () => state.mod ?? EMPTY_SESSION_MOD;
+  export const endRefused = async vars => state.end ?? null, closeRefused = async vars => { state.closed = vars.id; state.savedCut = state.saves; state.atClose = state.look?.(); }, tellRefused = vars => { state.told = vars.id; };
 `);
 const mocked = new Set(['@/lib/dates', '@/lib/ids', '@/lib/toast', '@/lib/shared', '@/features/settings/prefsStore',
-  '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
+  '@/features/focus/refused', '@/features/focus/prefs', '@/features/tasks/projectMeta', '@/features/tasks/dismissedCompletions', '@/data/client', './client', './auth', './env', '../taskRun/copy']);
 const { state, reset } = await import(mock);
 let api: typeof import('../lib/api.ts').api;
 let refreshKinds: () => void;
@@ -122,6 +126,29 @@ test('a late 401 after sign-out and another sign-in never sends the text with th
     await assert.rejects(write);
     assert.deepEqual(calls.map(call => call.who), ['A'], request);
   }
+});
+
+test('a list keeps the colour and icon chosen with it, although the screen is gone when it is sent', async () => {
+  state.looks = {};
+  const look = { color: '#123456', icon: 'book' };
+  reply = () => Response.json({ id: 'p', name: '여행' });
+  await run(writes.createProject, { name: '여행', look });
+  assert.deepEqual([calls[0].body, state.looks], [{ name: '여행' }, { p: look }]);
+  assert.deepEqual(client.getQueryData(keys.projects), [{ id: 'p', name: '여행' }]);
+  // Sent once already, with the answer lost: the list is there under its name.
+  reply = request => (request === 'POST /projects' ? failure(409, 'CONFLICT') : Response.json({ items: [{ id: 'q', name: '여행' }], nextOffset: null }));
+  await run(writes.createProject, { name: '여행', look });
+  assert.deepEqual(state.looks.q, look);
+  // A name alone, as an earlier version queued it.
+  state.looks = {};
+  reply = () => Response.json({ id: 'r', name: '옛 목록' });
+  await run(writes.createProject, '옛 목록');
+  assert.deepEqual([calls.at(-1)!.body, state.looks], [{ name: '옛 목록' }, {}]);
+  // Looks that cannot be read are never replaced by this one alone.
+  state.looksReadable = false;
+  await run(writes.createProject, { name: '옛 목록', look });
+  assert.deepEqual(state.looks, {});
+  delete state.looksReadable;
 });
 
 test('an account change between two requests of one write stops it, and a mere sign-out keeps it queued', async () => {
@@ -289,6 +316,122 @@ test('a session started on a task or habit deleted elsewhere is kept without its
   calls = [];
   await assert.rejects(run(writes.startFocus, session));
   assert.equal(calls.length, 1);
+});
+
+test('a session begun offline while another device runs one is kept', async () => {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const mine = { id: 'mine', started_at: at(-30), planned_seconds: 1500, task_id: 't' };
+  let other = { id: 'other', started_at: at(-5), planned_seconds: 1500, status: 'running', ended_at: null as string | null };
+  let saved: Record<string, unknown>[] = [];
+  let taskGone = false;
+  let onList = () => {};
+  reply = (request, body) => {
+    if (request === 'GET /focus-sessions') { onList(); return Response.json({ items: [other, ...saved], nextOffset: null }); }
+    if (request === 'POST /focus-sessions') return other.status === 'running' ? failure(409, 'CONFLICT') : Response.json({ ...body, status: 'running' });
+    if (request === 'POST /focus-sessions/other/finish') { other = { ...other, ...body } as typeof other; return Response.json(other); }
+    if (request.endsWith('/rest/v1/focus_sessions')) {
+      const [item] = body as unknown as Record<string, unknown>[];
+      if (taskGone && item.task_id) return Response.json({ code: '23503' }, { status: 409 });
+      if (saved.some(old => old.id === item.id)) return Response.json({ code: '23505' }, { status: 409 });
+      saved.push(item);
+      return new Response(null, { status: 201 });
+    }
+    const found = saved.find(item => request === `POST /focus-sessions/${item.id}/finish`);
+    return found ? Response.json(found) : failure(404, 'NOT_FOUND');
+  };
+  const session = (id: string) => client.getQueryData<{ id: string; status: string }[]>(keys.focus)!.find(item => item.id === id);
+
+  // Over before the connection came back: the end waits in the queue behind the start.
+  for (taskGone of [false, true]) {
+    saved = [];
+    client.setQueryData(keys.focus, []);
+    const starting = run(writes.startFocus, { ...mine });
+    const finishing = run(writes.finishFocus, { id: 'mine', status: 'completed', ended_at: at(-5) });
+    await Promise.all([starting, finishing]);
+    assert.deepEqual(saved.map(item => [item.id, item.user_id, item.status, item.started_at, item.task_id]), [['mine', 'A', 'completed', mine.started_at, taskGone ? null : 't']]);
+    assert.equal(session('mine')!.status, 'completed');
+    assert.equal(other.status, 'running');
+  }
+  taskGone = false;
+
+  // Still going when it comes back: it ends there with its minutes. The list shows it over before its pauses are forgotten.
+  const cut = async (during: () => void = () => {}) => {
+    saved = [];
+    client.setQueryData(keys.focus, []);
+    Object.assign(state, { end: at(-1), closed: null, told: null, look: () => client.getQueryData<{ status: string }[]>(keys.focus)?.[0]?.status });
+    onList = during;
+    await run(writes.startFocus, { ...mine });
+    onList = () => {};
+    assert.deepEqual([saved.length, saved[0].ended_at, state.closed, state.told], [1, state.end, 'mine', 'mine']);
+  };
+  state.saves = 0;
+  await cut();
+  assert.deepEqual([session('mine')!.status, state.atClose], ['completed', 'completed']);
+  assert.equal(state.savedCut, 1, 'the end is on disk before the pauses are forgotten');
+  // A refresh in between leaves out what the server does not have yet.
+  await cut(() => client.setQueryData(keys.focus, []));
+
+  // The save fails on the network and the other one ends before the next try: the same end is saved, and nothing starts again.
+  for (const between of [() => {}, () => client.setQueryData(keys.focus, [])]) {
+    saved = [];
+    client.setQueryData(keys.focus, []);
+    const first = at(-1), vars = { ...mine }, answer = reply;
+    Object.assign(state, { end: first, closed: null, told: null });
+    reply = (request, body) => (request.endsWith('/rest/v1/focus_sessions') ? Promise.reject(new TypeError('Network request failed')) : answer(request, body));
+    await assert.rejects(run(writes.startFocus, vars));
+    assert.equal(state.told, null);
+    between();
+    reply = answer;
+    Object.assign(state, { end: at(0), closed: null });
+    other = { ...other, status: 'completed' };
+    // The queue is read back from storage after a restart.
+    await run(writes.startFocus, JSON.parse(JSON.stringify(vars)));
+    assert.deepEqual([saved.map(item => [item.status, item.ended_at]), state.closed, state.told], [[['completed', first]], null, 'mine']);
+    other = { ...other, status: 'running' };
+  }
+
+  // Ended by the owner while the answers were on their way: that end counts.
+  saved = [];
+  client.setQueryData(keys.focus, []);
+  Object.assign(state, { end: at(-1), closed: null });
+  onList = () => client.setQueryData(keys.focus, [{ ...mine, status: 'cancelled', ended_at: at(-10) }]);
+  await run(writes.startFocus, { ...mine });
+  onList = () => {};
+  assert.deepEqual([saved[0].status, state.closed], ['cancelled', null]);
+
+  // Hardly begun, there is nothing to keep, and the tap is told that another one runs.
+  saved = [];
+  Object.assign(state, { end: null, closed: null });
+  await assert.rejects(run(writes.startFocus, { ...mine, started_at: at(0) }), ApiFailure);
+  assert.deepEqual([saved, state.closed], [[], null]);
+
+  // The other one's time is up by what is known here, but its device may have paused it or added time.
+  other = { ...other, started_at: at(-90) };
+  await cut();
+  assert.equal(other.status, 'running');
+  // What is known of it may be old: paused there since, or given more time.
+  for (const mod of [{ pausedAt: Date.now() - 85 * 60_000 }, { extraSeconds: 0 }, { pausedMs: 60_000 }]) {
+    state.mod = { id: 'other', pausedAt: null, pausedMs: 0, extraSeconds: 0, ...mod };
+    await cut();
+    assert.equal(other.status, 'running');
+  }
+  state.mod = undefined;
+
+  // Signed in to another account meanwhile: nothing of it is touched.
+  other = { ...other, started_at: at(-300) };
+  saved = [];
+  calls = [];
+  onList = () => { state.claimed = state.session = 'B'; };
+  await assert.rejects(run(writes.startFocus, { ...mine }), MutationAbortedError);
+  onList = () => {};
+  state.claimed = state.session = 'A';
+  assert.deepEqual([other.status, saved, calls.filter(call => call.who === 'B')], ['running', [], []]);
+
+  // It ran out hours ago without its device: it is closed at its own end, and this one goes on.
+  await run(writes.startFocus, { ...mine });
+  assert.deepEqual([other.status, Date.parse(other.ended_at!) - Date.parse(other.started_at), saved], ['completed', 1_500_000, []]);
+  assert.equal(session('mine')!.status, 'running');
+  Object.assign(state, { end: undefined, closed: undefined, told: undefined, look: undefined });
 });
 
 test('a refused copy keeps the original it was to replace', async () => {

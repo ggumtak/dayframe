@@ -41,7 +41,7 @@ import { showToast, toastOverSheet } from '@/lib/toast';
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
-import { type FocusTarget, markCut, metaStore, noLongBreak } from './meta';
+import { type FocusTarget, markCut, metaStore, noLongBreak, withMode } from './meta';
 import { chainStart, eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, nextRoundId, REST_EXPIRED_GRACE_MS, startableSessions } from './model';
 import { useGuardChoices, useOpenAppOnStart } from '@/features/appLink/useFocusApps';
 import { chimeTimes } from '@/features/focus/chimes';
@@ -102,7 +102,6 @@ type RestOutcome = 'resting' | 'restarted' | 'skipped' | 'none';
 
 /** A break between two sets of a task's own plan, whose lengths no other setting changes. */
 const holdsPlan = (rest: FocusRestState) => rest.remainingRounds !== undefined && !!rest.taskId && followsPlan(taskPomos.get()[rest.taskId], rest);
-const MAX_RECORDED_MODES = 200;
 /** The Do Not Disturb permission hint is shown once per app launch. */
 let dndAccessAsked = false;
 
@@ -114,12 +113,6 @@ function tellBreakEnd(message: string): void {
 registerAccountStoreReset(() => {
   setFocusSessionMod(EMPTY_SESSION_MOD);
 });
-
-function pruneModes(modes: Record<string, FocusMode>): Record<string, FocusMode> {
-  const entries = Object.entries(modes);
-  if (entries.length <= MAX_RECORDED_MODES) return modes;
-  return Object.fromEntries(entries.slice(entries.length - MAX_RECORDED_MODES));
-}
 
 function recordSessionMeta(
   id: string,
@@ -137,7 +130,7 @@ function recordSessionMeta(
       ...(roundsMeta?.totalRounds !== undefined ? { totalRounds: roundsMeta.totalRounds } : {}),
       ...(prev.active?.id === id && prev.active.targetOverride ? { targetOverride: prev.active.targetOverride } : {}),
     },
-    modes: pruneModes({ ...prev.modes, [id]: mode }),
+    modes: withMode(prev.modes, id, mode),
   }));
 }
 

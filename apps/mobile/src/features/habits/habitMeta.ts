@@ -3,8 +3,10 @@ import { useSyncExternalStore } from 'react';
 
 import type { Priority } from '@/lib/shared';
 import type { IconName } from '@/components/ui';
-import { type HabitDays } from '@/features/dayType/model';
+import { type HabitDays, type PastSchedule, pastSchedulesAfter } from '@/features/dayType/model';
 import { setHabitReminder } from '@/features/reminders/overrides';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import type { PomodoroStep } from '@/features/routineRun/durations';
 import { taskLinks } from '@/features/tasks/taskLinks';
 import { habitKey, repositionInTodayOrder } from '@/features/tasks/todayOrder';
@@ -34,6 +36,8 @@ export interface HabitMeta {
   days?: HabitDays;
   /** 요일 지정: ISO weekdays 1 (월) to 7 (일) it belongs to; absent means every weekday (dayType/model normalizeWeekdays). */
   weekdays?: number[];
+  /** The days it had before, so a change of `days` or `weekdays` never undoes the excused days of the past. */
+  pastSchedules?: PastSchedule[];
   /** Routine runs: the app to open (package and the name it was picked under) and its length in minutes. */
   app?: string;
   appLabel?: string;
@@ -97,9 +101,17 @@ function save() {
   recordStorage.setItem(KEY, JSON.stringify(cache)).catch(() => {});
 }
 
+/** A change of the days it belongs to keeps the earlier ones, unless the patch brings its own (a habit made anew). */
+function withPastSchedules(before: HabitMeta | undefined, patch: Partial<HabitMeta>): Partial<HabitMeta> {
+  if ((!('days' in patch) && !('weekdays' in patch)) || 'pastSchedules' in patch) return patch;
+  const today = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();
+  const { days, weekdays } = { ...before, ...patch };
+  return { ...patch, pastSchedules: pastSchedulesAfter(before?.pastSchedules, { days: before?.days, weekdays: before?.weekdays }, { days, weekdays }, today) };
+}
+
 function applyPatchToCache(habitId: string, patch: Partial<HabitMeta>) {
   const prevMeta: HabitMeta | undefined = cache[habitId];
-  const { map, ...result } = patchHabitMeta(cache, habitId, patch);
+  const { map, ...result } = patchHabitMeta(cache, habitId, withPastSchedules(prevMeta, patch));
   cache = map;
   return { prevMeta, ...result };
 }

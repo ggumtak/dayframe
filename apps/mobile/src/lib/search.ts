@@ -41,7 +41,7 @@ export function isChosungQuery(word: string): boolean {
 /** Lower-cased and with spaces removed, so "보고 서" still finds "보고서". */
 export const foldText = (text: string): string => text.toLowerCase().replace(/\s+/g, '');
 
-const normalizeExactName = (text: string): string => text.trim().toLowerCase().replace(/\s+/g, ' ');
+export const normalizeExactName = (text: string): string => text.trim().toLowerCase().replace(/\s+/g, ' ');
 
 /** Matches `needle` against `target` by folded substring OR Korean chosung sequence. */
 export function matchScore(target: string, needle: string): number {
@@ -95,10 +95,10 @@ export interface ParsedSearchQuery {
   words: string[];
 }
 
-const SEARCH_TOKEN_RE = /(?:-?[#@])?"[^"]*"|\S+/g;
+export const SEARCH_TOKEN_RE = /(?:-?[#@])?"[^"]*"|\S+/g;
 
 /** Strips surrounding quotes from a structured `#`/`@` term (and a leading stray quote when unclosed). */
-function unquoteStructuredTerm(rawTerm: string): string {
+export function unquoteStructuredTerm(rawTerm: string): string {
   if (rawTerm.length >= 2 && rawTerm.startsWith('"') && rawTerm.endsWith('"')) {
     return rawTerm.slice(1, -1).trim();
   }

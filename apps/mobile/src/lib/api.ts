@@ -202,6 +202,10 @@ export function accountApi(owner: string) {
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
     attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
     detachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'DELETE' }),
+    focusSessions: () => pages<FocusSession>('/focus-sessions'),
+    startFocus: (input: FocusInput) => request<FocusSession>('/focus-sessions', { owner, method: 'POST', body: input }),
+    finishFocus: (id: string, input: FinishFocusInput) =>
+      request<FocusSession>('/focus-sessions/' + id + '/finish', { owner, method: 'POST', body: input }),
   };
 }
 

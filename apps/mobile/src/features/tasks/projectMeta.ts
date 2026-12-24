@@ -39,6 +39,11 @@ export const listChecks = (id?: string | null) => !!id && store.get()[id]?.check
 
 export const getProjectMeta = (id: string): ProjectMeta | undefined => store.get()[id];
 
+export type ListLook = Pick<ProjectMeta, 'color' | 'icon'>;
+
+/** Resolves once the stored looks are read. Written before that, one list's look would replace all of them. */
+export const projectMetaReady = () => store.getWhenReady().then(() => true, () => false);
+
 export function setProjectMeta(projectId: string, meta: ProjectMeta): void {
   store.set((prev) => ({ ...prev, [projectId]: meta }));
 }

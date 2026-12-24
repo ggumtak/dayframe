@@ -6,8 +6,8 @@ import {
 } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
-import { isModelId } from '../ai/models.ts';
-import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
+import { currentModel } from '../ai/models.ts';
+import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState, parsePastSchedules } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
 import { isDiaryView } from '../diary/sections.ts';
@@ -79,7 +79,7 @@ const preferences: Record<string, (row: Row) => object> = {
   }),
   'dayframe-focus-prefs': normalizeFocusPrefs,
   'dayframe-ai-prefs-v1': v => ({
-    model: isModelId(v.model) ? v.model : undefined,
+    model: currentModel(v.model) && v.model, // as saved: an older one is read as its successor
     dayStart: typeof v.dayStart === 'number' ? v.dayStart : undefined,
     dayEnd: typeof v.dayEnd === 'number' ? v.dayEnd : undefined,
   }),
@@ -113,12 +113,12 @@ const subject = (item: { name: string; minutes?: number; habitId?: string }) =>
 
 function habit(v: Json) {
   if (!object(v)) return;
-  const step = normalizePomodoro(v.pomodoro);
+  const step = normalizePomodoro(v.pomodoro), past = parsePastSchedules(v.pastSchedules);
   const fields = {
     ...pick(v, ['after', 'emoji', 'color', 'quote']),
     timeOfDay: text(v.timeOfDay) && ['morning', 'afternoon', 'evening', 'anytime'].includes(v.timeOfDay) ? v.timeOfDay : undefined,
     priority: v.priority === 1 || v.priority === 2 || v.priority === 3 || v.priority === 4 ? v.priority : undefined,
-    days: normalizeHabitDays(v.days), weekdays: normalizeWeekdays(v.weekdays),
+    days: normalizeHabitDays(v.days), weekdays: normalizeWeekdays(v.weekdays), pastSchedules: past.length ? past : undefined,
     minutes: typeof v.minutes === 'number' && v.minutes > 0 && v.minutes <= 480 ? v.minutes : undefined,
     pomodoro: step ? { ...step, subjects: step.subjects?.map(subject) } : undefined,
   };
@@ -127,7 +127,7 @@ function habit(v: Json) {
 
 function review(v: Row) {
   const r = v.review;
-  if (!object(r) || !text(r.headline) || !object(v.range) || !object(v.usage) || !isModelId(v.model)) return;
+  if (!object(r) || !text(r.headline) || !object(v.range) || !object(v.usage) || !currentModel(v.model)) return;
   return {
     ...pick(v, ['createdAt', 'model']), range: pick(v.range, ['from', 'to']),
     usage: { input: Number(v.usage.input) || 0, output: Number(v.usage.output) || 0 },
@@ -376,7 +376,7 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       if (key === 'dayframe-habit-meta-v1') {
         // Adding a competing mode would change what the local habit actually does,
         // even though neither side wrote to the same field.
-        for (const group of [['minutes', 'pomodoro'], ['after', 'timeOfDay'], ['days', 'weekdays']]) {
+        for (const group of [['minutes', 'pomodoro'], ['after', 'timeOfDay'], ['days', 'weekdays', 'pastSchedules']]) {
           if (group.some(k => Object.hasOwn(prior, k))) {
             for (const k of group) if (!Object.hasOwn(prior, k)) delete fields[k];
           }

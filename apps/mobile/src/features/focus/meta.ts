@@ -85,6 +85,10 @@ export const metaStore = createLocalStore<FocusMetaStoreState>({
   },
 });
 
+const MAX_RECORDED_MODES = 200;
+export const withMode = (modes: Record<string, FocusMode>, id: string, mode: FocusMode): Record<string, FocusMode> =>
+  Object.fromEntries(Object.entries({ ...modes, [id]: mode }).slice(-MAX_RECORDED_MODES));
+
 export function markCut(id: string) {
   metaStore.set(prev => ({ ...prev, cut: Object.fromEntries([...Object.entries(prev.cut), [id, true] as const].slice(-MAX_CUT)) }));
 }

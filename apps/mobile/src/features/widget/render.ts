@@ -13,7 +13,7 @@ import {
   completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
-import { type ExtendedFocus, moveFocusEnd } from '@/features/focus/extend';
+import { type ExtendedFocus, moveFocusEnd, startClosedFocus } from '@/features/focus/extend';
 import { releaseFocus } from '@/features/focus/release';
 import { endLinkedRest } from '@/features/focus/rest';
 import { allDayKinds, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
@@ -571,6 +571,7 @@ async function startFocus(minutes: number): Promise<void> {
   }));
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
+  await startClosedFocus({ id, startedAt, plannedSeconds: minutes * 60, going: () => endedFocus !== id }).catch(() => {});
   // A break alert the app scheduled for an earlier round has nothing to announce now.
   await cancelAlert('rest');
   await scheduleAlert('focus', Date.parse(startedAt) + minutes * 60_000, `집중 ${minutes}분 완료`, `${minutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
