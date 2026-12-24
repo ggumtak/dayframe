@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Pressable, FlatList, View } from 'react-native';
+import { BackHandler, Pressable, FlatList, useWindowDimensions, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
@@ -11,11 +11,11 @@ import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSour
 import { useAddShortcut, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { accessWorkouts, onRecordChange, retryWorkouts, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
 import { BackToRecords } from '@/features/records/BackToRecords';
-import { Action, Link, Option, SortPanel, styles } from '@/features/workout/Controls';
+import { Action, Link, Option, SortPanel, styles, Tile } from '@/features/workout/Controls';
 import type { PlanItem, SessionLog } from '../../../../../packages/shared/workoutProgram';
 import { copy as programCopy } from '@/features/workout/program/copy';
 import { historyEntry } from '@/features/workout/program/live';
-import { PlanRow, ProgramHome, RoutineToggle, Switcher } from '@/features/workout/program/ProgramHome';
+import { PlanRow, ProgramHome, RoutineToggle } from '@/features/workout/program/ProgramHome';
 import { usePrograms } from '@/features/workout/program/usePrograms';
 import { WorkoutEditor } from '@/features/workout/program/WorkoutEditor';
 import { type Draft, type Entry, exerciseInfo, nextRoutine, openDraft, uid } from '@/features/workout/model';
@@ -29,7 +29,7 @@ import { deviceTimeZone, formatDate, logicalDateForInstant, type PlainDate, Temp
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
-import { useTheme } from '@/theme';
+import { space, useTheme } from '@/theme';
 
 export default function WorkoutTab() {
   const { account } = useSession();
@@ -133,11 +133,14 @@ function Workout({ owner }: { owner: string }) {
   const current = view.active;
   const hero = !past && !programs.legacy && current;
   const showRoutines = !past && (!hero || all);
+  const next = useMemo(() => nextRoutine(plans, logs), [plans, logs]);
   const rows = useMemo<WorkoutItem[]>(() => {
     if (past) return [...logs, ...view.logs].sort((a, b) => b.start - a.start);
     if (hero && !all) return hero.day?.items ?? [];
-    return plans;
-  }, [past, logs, view.logs, plans, hero, all]);
+    // The next routine has its own card above, so the list does not say it again.
+    return hero ? plans : plans.filter(plan => plan !== next);
+  }, [past, logs, view.logs, plans, hero, all, next]);
+  const place = useMemo(() => new Map(plans.map((plan, i) => [plan.id, i + 1])), [plans]);
   // 루틴 순서 fills the screen and saves each move, so Back closes it like 완료. A workout open over it takes Back itself.
   const ordering = focused && sort && !active && !edit;
   useEffect(() => {
@@ -180,14 +183,12 @@ function Workout({ owner }: { owner: string }) {
   if (sort) return <Screen><SortPanel title="루틴 순서" items={plans} keyOf={e => e.id} describe={e => e.name}
     change={next => { void change(b => orderRoutines(b, next)).catch(error); }} close={() => sorting(false)} /></Screen>;
 
-  const next = nextRoutine(plans, logs);
-  const exercises = next?.blocks.flat() ?? [];
   return <Screen>
     <Header title="운동" left={from === 'search' ? <BackToRecords /> : undefined} right={<View style={styles.row}>
       <AssistantButton />
       <Action icon="settings" label="설정" run={() => router.push('/settings')} />
     </View>} />
-    <FlatList ref={scroll} data={rows} keyExtractor={entryKey} contentContainerStyle={styles.pad}
+    <FlatList ref={scroll} data={rows} keyExtractor={entryKey} contentContainerStyle={[styles.pad, { gap: space.sm }]}
       ListHeaderComponent={<View style={styles.stack}>
       <Segmented value={past ? 'history' : 'plans'} options={[{ value: 'plans', label: programCopy.workout }, { value: 'history', label: programCopy.history }]}
         onChange={v => { showPast(v === 'history'); expand(''); }} />
@@ -199,25 +200,22 @@ function Workout({ owner }: { owner: string }) {
       {view.conflicts && <Txt tone="muted">{programCopy.conflicts}</Txt>}
       {hero && <ProgramHome current={hero} choose={() => programs.show({ days: hero })} skip={programs.skip}
         begin={() => programs.begin(hero)} />}
-      {!past && !hero && next && <Card style={styles.stack}>
-        <View style={styles.wrap}>
-          <Txt variant="section" tone="accent">다음 운동</Txt>
-          <View style={styles.fill} />
-          <Txt variant="smallStrong" tone="muted">{exercises.length}종목 · {exercises.flatMap(e => e[1]).length}세트</Txt>
-        </View>
-        <Txt variant="title">{next.name}</Txt>
-        <Txt tone="muted" numberOfLines={2}>{names(next)}</Txt>
-        <Button label="운동 시작" accessibilityLabel={next.name + ' 시작'} icon="play" style={{ marginTop: 6 }} onPress={() => start(next)} />
-      </Card>}
-      {!past && !programs.failure && <Switcher name={current?.template.name}
-        choose={() => { showAll(false); programs.show('library'); }} max={() => programs.show('max')} />}
+      {!past && !hero && next && <NextRoutine entry={next} place={plans.length > 1 ? place.get(next.id) : undefined}
+        expanded={menu === next.id} open={editEntry} {...{ start, remove, change, expand }} />}
+      {!past && <View style={styles.wrap}>
+        <Tile icon="play" text="자유 운동" label="자유 운동 시작" run={() => start(null)} />
+        {!programs.failure && <>
+          <Tile icon="calendar" text={programCopy.program} label={programCopy.switcher} run={() => { showAll(false); programs.show('library'); }} />
+          <Tile icon="award" text={programCopy.best} label={programCopy.maximum} run={() => programs.show('max')} />
+        </>}
+      </View>}
       {hero && <RoutineToggle open={all} toggle={() => showAll(!all)} />}
       {hero && !all && hero.day && <View style={[styles.line, { paddingHorizontal: 12 }]}>
         <Txt variant="section" accessibilityRole="header" style={styles.fill}>{hero.done ? programCopy.nextDay : programCopy.today}</Txt>
         {hero.day.items.some(item => item.type === 'exercise') &&
           <Txt variant="smallStrong" tone="muted">{programCopy.four}</Txt>}
       </View>}
-      {(past || showRoutines) && !rows.length ? <Card style={styles.stack}>
+      {(past ? !rows.length : showRoutines && !plans.length) ? <Card style={styles.stack}>
         <Txt tone="muted">{past ? '아직 운동 기록이 없어요.' : '아직 저장한 루틴이 없어요.'}</Txt>
         {!past && <Button icon="plus" label="새 루틴" onPress={create} />}
       </Card> : showRoutines && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'space-between' }]}>
@@ -228,10 +226,10 @@ function Workout({ owner }: { owner: string }) {
         </View>
       </View>}
       </View>}
-      renderItem={({ item, index }) => {
+      renderItem={({ item }) => {
         if ('type' in item) return <PlanRow item={item} open={programs.openWeeks} />;
         if ('date' in item) return <ProgramLog log={item} today={today} open={editEntry} />;
-        return <RoutineRow entry={item} i={index} here={!past && !hero && item === next}
+        return <RoutineRow entry={item} place={place.get(item.id)}
           expanded={menu === item.id} open={editEntry} {...{ past, today, dayStart, start, remove, change, expand }} />;
       }}
       ListFooterComponent={<View style={styles.stack}>
@@ -239,7 +237,6 @@ function Workout({ owner }: { owner: string }) {
       {showRoutines && otherOrders(book).map((order, i) =>
         <Option key={i} label={'보관한 순서 · ' + order.map(e => e.name).join(' → ')}
           run={() => { void change(b => orderRoutines(b, order, true)).catch(error); }} />)}
-      {showRoutines && <Option label="자유 운동 시작" icon="play" run={() => start(null)} />}
       </View>} />
     {programs.sheets()}
   </Screen>;
@@ -251,61 +248,90 @@ const entryKey = (entry: WorkoutItem) => ('date' in entry ? 'program/' : 'type' 
 const dayLabel = (day: string | PlainDate, today: string) => formatDate(Temporal.PlainDate.from(day), Temporal.PlainDate.from(today));
 const ProgramLog = memo(function ProgramLog({ log, today, open }: { log: SessionLog; today: string; open: (entry: Entry, record?: SessionLog) => void }) {
   const { colors } = useTheme();
-  return <Card>
+  const sets = log.blocks.flat().flatMap(e => e.sets.filter(s => e.groups.find(g => g.id === s.groupId)?.kind !== 'warmup'));
+  return <Card style={{ paddingVertical: 6 }}>
     <Pressable accessibilityLabel={programCopy.recordsFor(log.name)} accessibilityRole="button"
       onPress={() => open(historyEntry(log), log)} style={styles.line}>
-      <View style={[styles.fill, styles.stack]}>
-        <Txt variant="small" tone="muted">{dayLabel(log.date, today)} · {programCopy.program}</Txt>
+      <View style={[styles.fill, { gap: 2 }]}>
         <Txt variant="bodyStrong">{log.name}</Txt>
-        <Txt variant="small" numberOfLines={2} tone="muted">{log.blocks.flat().map(e => e.name).join(' · ')}</Txt>
+        <Txt variant="small" tone="muted" tabular>{[dayLabel(log.date, today), minutes(log), progress(sets)].join(' · ')}</Txt>
       </View>
       <Icon name="chevron-right" color={colors.textMuted} />
     </Pressable>
   </Card>;
 });
 const names = (entry: Entry) => entry.blocks.flat().slice(0, 20).map(([label]) => exerciseInfo(label).name).join(' · ');
+const size = (entry: Entry) => entry.blocks.flat().length + '종목 · ' + entry.blocks.flat().flatMap(e => e[1]).length + '세트';
+const minutes = ({ start, end }: { start: number; end: number }) => Math.floor((end - start) / 60000) + '분';
+const progress = (sets: { done: boolean }[]) => sets.filter(s => s.done).length + '/' + sets.length + '세트';
 
-const RoutineRow = memo(function RoutineRow({ entry, i, past, today, dayStart, here, expanded, start, remove, change, expand, open }: {
-  entry: Entry; i: number; past: boolean; today: string; dayStart: number; here: boolean; expanded: boolean;
+type RoutineProps = {
+  entry: Entry; place?: number; expanded: boolean;
   start: (entry: Entry) => void; remove: (entry: Entry) => void;
   change: (fn: (book: WorkoutBook) => WorkoutBook) => Promise<void>;
   expand: (id: string) => void; open: (entry: Entry) => void;
+};
+
+function RoutineLinks({ entry, past, remove, change, expand, open }: Pick<RoutineProps, 'entry' | 'remove' | 'change' | 'expand' | 'open'> & { past?: boolean }) {
+  return <View style={[styles.wrap, { justifyContent: 'flex-end' }]}>
+    <Link text="편집" run={() => { expand(''); open(entry); }} />
+    {!past && <Link text="복제" run={() => {
+      expand('');
+      void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' })).catch(error);
+    }} />}
+    <Link text="삭제" danger run={() => remove(entry)} />
+  </View>;
+}
+
+/** The workout to start now, with everything in it. */
+function NextRoutine({ entry, place, expanded, start, ...row }: RoutineProps) {
+  const { fontScale } = useWindowDimensions();
+  return <Card style={{ paddingVertical: 12, gap: 6 }}>
+    <View style={[styles.row, { alignItems: 'flex-start', marginRight: -8 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + ' 편집'} onPress={() => { row.expand(''); row.open(entry); }}
+        style={[styles.fill, { gap: 2, minHeight: 48 }]}>
+        <View style={[styles.wrap, { rowGap: 0 }]}>
+          <Txt variant="smallStrong" tone="accent">다음 운동</Txt>
+          <Txt variant="smallStrong" tone="muted" tabular>{size(entry)}</Txt>
+        </View>
+        <View style={[styles.row, { gap: 8 }]}>
+          {place !== undefined && <Txt variant="heading" tone="accent" tabular>{place}</Txt>}
+          <Txt variant="heading" style={styles.fill}>{entry.name}</Txt>
+        </View>
+      </Pressable>
+      <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => row.expand(expanded ? '' : entry.id)} />
+    </View>
+    {expanded && <RoutineLinks entry={entry} {...row} />}
+    <Txt variant="small" tone="muted" style={{ fontSize: Math.min(13, 19 / fontScale), lineHeight: Math.min(18, 26 / fontScale) }}>{names(entry)}</Txt>
+    <Button label="운동 시작" accessibilityLabel={entry.name + ' 시작'} icon="play" style={{ minHeight: 56, marginTop: 4 }} onPress={() => start(entry)} />
+  </Card>;
+}
+
+const RoutineRow = memo(function RoutineRow({ entry, place, past, today, dayStart, expanded, start, ...row }: RoutineProps & {
+  past: boolean; today: string; dayStart: number;
 }) {
   const { colors } = useTheme();
   const summary = useMemo(() => {
-    if (!past) return names(entry);
-    const sets = entry.blocks.flat().flatMap(e => e[1]);
-    return sets.filter(s => s[3]).length + '/' + sets.length + '세트 · ' + names(entry);
-  }, [entry, past]);
-  const editEntry = () => { expand(''); open(entry); };
-  return <Card style={{ padding: 0, overflow: 'hidden' }}>
-    <View style={[styles.row, { paddingHorizontal: 10, paddingVertical: 6 }, here && { backgroundColor: colors.accentSoft }]}>
+    if (!past) return size(entry);
+    const day = dayLabel(logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!, today);
+    return [day, minutes(entry), progress(entry.blocks.flat().flatMap(e => e[1].map(s => ({ done: s[3] }))))].join(' · ');
+  }, [entry, past, today, dayStart]);
+  return <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+    <View style={styles.row}>
       <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (past ? ' 기록 열기' : ' 편집')}
-        onPress={editEntry} style={[styles.fill, styles.line, { paddingLeft: 4 }]}>
-        {!past && <Txt variant="section" tone={here ? 'accent' : 'muted'} tabular style={{ minWidth: 20 }}>{i + 1}</Txt>}
-        <View style={[styles.fill, { gap: 3 }]}>
-          {past && <Txt variant="small" tone="muted">{dayLabel(logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!, today)} · {Math.floor((entry.end - entry.start) / 60000)}분</Txt>}
-          <View style={styles.wrap}>
-            <Txt variant="bodyStrong" style={{ flexShrink: 1 }}>{entry.name}</Txt>
-            {here && <Txt variant="smallStrong" tone="accent">다음</Txt>}
-          </View>
-          <Txt variant="small" tone="muted" numberOfLines={past ? 2 : 1}>{summary}</Txt>
+        onPress={() => { row.expand(''); row.open(entry); }} style={[styles.fill, styles.line, { paddingLeft: 4, paddingVertical: 4 }]}>
+        {place !== undefined && <Txt variant="section" tone="muted" tabular style={{ minWidth: 20 }}>{place}</Txt>}
+        <View style={[styles.fill, { gap: 1 }]}>
+          <Txt variant="bodyStrong">{entry.name}</Txt>
+          <Txt variant="small" tone="muted" tabular>{summary}</Txt>
         </View>
       </Pressable>
-      <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => expand(expanded ? '' : entry.id)} />
-      {past ? <Action icon="chevron-right" label="열기" run={editEntry} /> :
-        <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (here ? ' 바로 시작' : ' 시작')} onPress={() => start(entry)}
-          style={[styles.action, { borderRadius: 24, backgroundColor: here ? colors.surface : colors.surfaceMuted }]}>
-          <Icon name="play" color={here ? colors.accentText : colors.text} />
-        </Pressable>}
+      <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => row.expand(expanded ? '' : entry.id)} />
+      {!past && <Pressable accessibilityRole="button" accessibilityLabel={entry.name + ' 시작'} onPress={() => start(entry)}
+        style={({ pressed }) => [styles.action, { borderRadius: 24, backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
+        <Icon name="play" />
+      </Pressable>}
     </View>
-    {expanded && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'flex-end' }]}>
-      <Link text="편집" run={editEntry} />
-      {!past && <Link text="복제" run={() => {
-        expand('');
-        void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' })).catch(error);
-      }} />}
-      <Link text="삭제" danger run={() => remove(entry)} />
-    </View>}
+    {expanded && <RoutineLinks {...{ entry, past }} {...row} />}
   </Card>;
 });
