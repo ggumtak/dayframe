@@ -80,6 +80,25 @@ test('a confirmed kind stays, and a list read before the last one is not built o
   assert.deepEqual(await list.read('A'), finished());
 });
 
+test('a kind changed elsewhere has everything read again, the kinds of other tasks do not', async () => {
+  const { rows, asked, put, list, finished } = setup();
+  put('a');
+  put('b', { kind: 'check' });
+  put('open', { completed_at: null });
+  list.matchKinds(new Set(['b'])); // nothing is known yet
+  await list.read('A');
+  for (const checks of [['b'], ['b', 'open'], ['b', 'open', 'unknown']]) list.matchKinds(new Set(checks));
+  await list.read('A');
+  assert.deepEqual(asked, ['all', 'changed', 'from']);
+  for (const [id, kind, checks] of [['a', 'check', ['a', 'b']], ['b', 'focus', ['a']]] as const) {
+    rows.set(id, { ...rows.get(id)!, kind }); // which leaves no stamp
+    asked.length = 0;
+    list.matchKinds(new Set(checks));
+    assert.deepEqual(await list.read('A'), finished());
+    assert.deepEqual(asked, ['all']);
+  }
+});
+
 test('a refused look for changes reads everything, a lost connection does not', async () => {
   const { put, finished, asked } = setup();
   put('a');
