@@ -12,6 +12,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   TextInput,
   type TextInputInstance,
   useWindowDimensions,
@@ -54,7 +55,7 @@ import {
   diaryEndRoom,
   type DiaryQuickInsertKind,
   formatCurrentHHMM,
-  formatDiaryDateStamp,
+  formatDiaryDay,
   formatDiaryDividerDate,
   insertPromptIntoContent,
   joinDiaryText,
@@ -223,6 +224,8 @@ interface DiaryDayBlockProps {
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
   /** The text or caret of an editor changed (see `caretComfortScrollTarget`). */
   onCaretMove: () => void;
+  /** Offers an AI topic while the page is empty. */
+  onPrompt?: () => void;
 }
 
 function DiaryVersionsSection({
@@ -361,7 +364,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
 });
 
 function DiaryEditor({
-  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, registerHandle, onCaretMove, inputRef, appendRef,
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
   blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
@@ -370,10 +373,16 @@ function DiaryEditor({
   endRoom: number;
 }) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const { inputProps, typedText, replaceText } = useWritingInput(storedContent);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftRef = useRef(storedContent);
   const initialText = useRef(storedContent);
+  // Changes only with the first letter and the last one, so typing draws nothing extra.
+  const [blank, setBlank] = useState(!storedContent);
+  // An empty past page makes room for the topic button when it is opened, and keeps it until it is left.
+  const [roomy, setRoomy] = useState(false);
+  if (roomy ? !isActive : isActive && !storedContent) setRoomy(!roomy);
   const dirtyRef = useRef(false);
   const pendingPromptRef = useRef<string | null | undefined>(undefined);
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
@@ -389,7 +398,7 @@ function DiaryEditor({
   const minHeight = diaryEditorMinHeight(
     blockMinHeight
       ? Math.max(140, blockMinHeight - 60)
-      : (isToday ? 180 : (isActive || storedContent.length > 0 ? 44 : 36)),
+      : (isToday ? 180 : roomy ? 96 * Math.max(1, fontScale) : (isActive || storedContent.length > 0 ? 44 : 36)),
     textHeight,
     growRoom,
   );
@@ -416,6 +425,7 @@ function DiaryEditor({
     dirtyRef.current = false;
     pendingPromptRef.current = undefined;
     draftRef.current = '';
+    setBlank(true);
     selectionRef.current = { start: 0, end: 0 };
     replaceText('');
     onDraftLengthChange(dateIso, 0);
@@ -423,6 +433,7 @@ function DiaryEditor({
 
   const handleChangeText = useCallback((text: string) => {
     draftRef.current = text;
+    setBlank(!text);
     dirtyRef.current = true;
     typedText(text);
     onDraftLengthChange(dateIso, text.length);
@@ -501,6 +512,7 @@ function DiaryEditor({
     initialText.current = storedContent;
     if (storedContent !== draftRef.current) {
       draftRef.current = storedContent;
+      setBlank(!storedContent);
       replaceText(storedContent);
     }
   }, [storedContent, replaceText]);
@@ -558,7 +570,7 @@ function DiaryEditor({
     ? '지금 하고 있는 일과 기분'
     : (isActive ? '이날 했던 일과 기분' : '기록 남기기');
 
-  return (
+  const input = (
     <TextInput
       ref={inputRef}
       nativeID={`thought-diary-body-${dateIso}`}
@@ -600,6 +612,18 @@ function DiaryEditor({
         { minHeight, paddingBottom: bottomPadding, color: colors.text },
       ]}
     />
+  );
+  return (
+    <View>
+      {input}
+      {/* Lies over the empty page below the grey words, so nothing moves when the first letter takes it away. */}
+      {blank && onPrompt ? (
+        <View pointerEvents="box-none" style={styles.blankPrompt}>
+          <Text aria-hidden accessible={false} importantForAccessibility="no" style={[styles.editor, styles.blankRoom]}>{placeholder}</Text>
+          <Chip icon="feather" label="AI 주제 받기" onPress={onPrompt} style={styles.blankChip} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -1280,6 +1304,7 @@ export function ThoughtDiaryView({
     jumpToDate(iso, isBlankDay);
   }, [diaryMap, jumpToDate, onCalendarOpenChange]);
 
+  const openPromptForPage = useCallback(() => actionsRef.current?.openPrompt(), [actionsRef]);
   const renderDayItem = useCallback(({ item: dateIso }: { item: string }) => {
     const dateObj = parsePlainDate(dateIso);
     const dividerLabel = dateObj ? formatDiaryDividerDate(dateObj, today) : dateIso;
@@ -1297,15 +1322,16 @@ export function ThoughtDiaryView({
         onDraftLengthChange={handleDraftLengthChange}
         registerHandle={registerHandle}
         onCaretMove={ensureCaretComfort}
+        onPrompt={dateIso === activeDateIso && !promptVisible ? openPromptForPage : undefined}
       />
     );
-  }, [activeDateIso, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
+  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
-  const dateStamp = formatDiaryDateStamp(headerDate);
+  const dateStamp = formatDiaryDay(headerDate, today);
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
   const compactTools = width / fontScale < (isAtToday ? 390 : 428);
-  const shortDate = compactTools && headerDate.year === today.year ? dateStamp.slice(5) : dateStamp;
+  const shortDate = formatDiaryDay(headerDate, today, !compactTools);
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
 
   const listHeader = loadedDays < MAX_STREAM_DAYS ? (
@@ -1530,8 +1556,7 @@ export function ThoughtDiaryView({
               styles.quickKey,
               { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
             ]}>
-            <Icon name="corner-down-right" size={13} color={colors.textMuted} />
-            <Txt variant="smallStrong" tone="muted" tabular>{'->'}</Txt>
+            <Txt variant="smallStrong" tone="muted" tabular>{'새줄 ->'}</Txt>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -1542,7 +1567,7 @@ export function ThoughtDiaryView({
               styles.quickKey,
               { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
             ]}>
-            <Txt variant="smallStrong" tone="muted" tabular>{'- '}</Txt>
+            <Txt variant="smallStrong" tone="muted">목록</Txt>
           </Pressable>
         </View>
         <View style={styles.quickBarRight}>
@@ -1560,7 +1585,7 @@ export function ThoughtDiaryView({
               styles.dismissKey,
               { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
             ]}>
-            <Icon name="chevron-down" size={16} color={colors.textFaint} />
+            <Txt variant="smallStrong" tone="muted">내리기</Txt>
           </Pressable>
         </View>
       </View>
@@ -1728,10 +1753,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
     ...Platform.select({ web: { outlineStyle: 'none', overflow: 'hidden', resize: 'none', fieldSizing: 'content' } as object, default: {} }),
   },
+  blankPrompt: { position: 'absolute', top: 0, left: 0, right: 0 },
+  blankRoom: { opacity: 0, pointerEvents: 'none' },
+  blankChip: { alignSelf: 'flex-start', marginTop: space.sm },
   quickBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: space.xs,
     paddingHorizontal: space.sm,
     paddingVertical: 7,
@@ -1739,6 +1768,8 @@ const styles = StyleSheet.create({
   },
   quickBarLeft: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    flexShrink: 1,
     alignItems: 'center',
     gap: 6,
   },
@@ -1746,6 +1777,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs,
+    marginLeft: 'auto',
     flexShrink: 0,
   },
   quickKey: {
@@ -1758,8 +1790,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   dismissKey: {
-    width: 30,
-    height: 30,
+    paddingHorizontal: 8,
+    minHeight: 34,
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',

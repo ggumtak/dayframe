@@ -18,11 +18,11 @@ import {
   backoffHint, dayRef, historyEntry, historyIds, initialGroups, materialiseDay, prescribedSwap, reconcile, relevantMax,
   sameGroup, skipWarmup, supportsGroups, updateResult, warmupIds,
 } from './live.ts';
-import { finishRegular, recoverRegular, regularDraft, saveRegularDraft, saveRegularEntry } from './regular.ts';
+import { finishRegular, rateProgram, rateRegular, recoverRegular, regularDraft, saveRegularDraft, saveRegularEntry } from './regular.ts';
 import { type ProgramBook, programLiveKey, programPages } from './replica.ts';
 import {
   addProgram, createProgramHistorySelector, extraFor, finishProgram, groupsFor, logFromDraft,
-  programDraft, programIndex, programRestEnd, saveIndex, saveProgramDraft, saveSession,
+  programDraft, programIndex, programRestEnd, readinessOf, saveIndex, saveProgramDraft, saveSession,
 } from './state.ts';
 import { createProgramSelector, createProgramView, programToday, recentValues } from './view.ts';
 import { blockWeeks, calendarWeeks } from './weeks.ts';
@@ -325,6 +325,27 @@ test('draft-only edits do not refresh the list, interrupted text recovers withou
   assert.equal(programDraft(restored)?.draft.blocks[0][0].memo, '구름 한 조각');
   assert.equal(programDraft(restored)?.draft.rest?.end, now + 90000);
   assert.throws(() => saveProgramDraft(restored, null, 'another'));
+});
+
+test('오늘 컨디션 joins a running workout: the set done meanwhile stays, and nothing but the reading changes', () => {
+  const draft = openDraft(null, true, [], now);
+  draft.blocks = [[{ id: 'new', name: '별빛', sets: [{ ...lift(), kg: '40', reps: '8' }, lift()] }]];
+  const begun = saveRegularDraft({ workouts: new Map(), programs: initial() }, { version: 1, date, draft, exercises: initialGroups(draft) });
+  const later = mark(draft, draft.blocks[0][0].sets[0].id, now);
+  const pair = saveRegularDraft(begun, { version: 1, date, draft: later, exercises: initialGroups(draft) }, draft.id);
+  const value = { id: 'r', date, sleep: 4 as const };
+  const with4 = rateRegular(pair, draft.id, value);
+  assert.deepEqual(regularDraft(with4), { ...regularDraft(pair), readinessId: 'r' });
+  assert.deepEqual(liveOf(with4.workouts), later);
+  assert.deepEqual(readinessOf(with4.programs, date).find(row => row.id === 'r'), value);
+  const with5 = rateRegular(with4, draft.id, { ...value, sleep: 5 }, value);
+  assert.equal(readinessOf(with5.programs, date).filter(row => row.id === 'r')[0].sleep, 5);
+  assert.throws(() => rateRegular(pair, 'another', value));
+  assert.throws(() => rateRegular({ workouts: new Map(), programs: initial() }, draft.id, value));
+  assert.throws(() => rateProgram(pair.programs, draft.id, value));
+  const done = finishRegular(with5, draft.id, false, now + 60000);
+  const [entry] = history(done.workouts);
+  assert.equal(extraFor(done.programs, entry)?.readinessId, 'r');
 });
 
 test('the v1 memo journal can be newer than a matched regular draft, a different set cannot be rebound', () => {

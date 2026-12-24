@@ -62,7 +62,7 @@ export function calendarWeeks(name: string, date: string, start: WeekStartDay, l
   const firstKey = first.toString();
   const rows: WeekRow[] = Array.from({ length: 4 }, (_, i) => {
     const from = first.add({ days: 7 * i });
-    const short = (d: Temporal.PlainDate) => d.month + '.' + d.day;
+    const short = (d: Temporal.PlainDate) => d.month + '월 ' + d.day + '일';
     return { label: short(from) + ' – ' + short(from.add({ days: 6 })), plan: [], actual: [] };
   });
   for (const log of logs) {
@@ -77,7 +77,7 @@ export function calendarWeeks(name: string, date: string, start: WeekStartDay, l
       if (clean(exerciseInfo(label).name) !== key) return;
       const info = extra?.blocks[i][j];
       const text = info ? performed(info) : sets.map(([kg, reps, , done]) => result(kg, reps, done)).join('  ·  ');
-      if (text) rows[index].actual.push(day.slice(5).replace('-', '.') + '  ' + text);
+      if (text) rows[index].actual.push(+day.slice(5, 7) + '월 ' + +day.slice(8) + '일  ' + text);
     }));
   }
   return rows;

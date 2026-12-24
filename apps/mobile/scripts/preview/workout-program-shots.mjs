@@ -18,6 +18,7 @@ const { template } = data;
 const lift = '성운 접기', timer = '빛고리 펴기';
 const target = { block: 1, week: 3, day: 1 };
 const today = '프로그램 1 · 3주차 · 1일차';
+const maxDay = (new Date().getFullYear() === 2026 ? '' : '2026년 ') + '1월 2일 (금)';
 for (const day of template.days) {
   if (day.optional) continue;
   const [first, second] = day.items;
@@ -68,7 +69,7 @@ const closeSheet = check(page => page.mouse.click(10, 24));
 const shot = (name, steps, data = storage) => ({ name: 'program-' + name, path: '/workout', storage: data,
   viewport: { width: 360, height: 780 }, deviceScaleFactor: 1, initScript: offline + rpc + releases, steps });
 const next = tap('다음 세트 기록');
-const begin = [tap('운동 시작'), tap('건너뛰기'), wait()];
+const begin = [tap('운동 시작'), wait()];
 const finish = [tap('마치기'), tap('기록만 저장'), wait()];
 const clocks = page => page.evaluate(() => window.workoutClocks.size);
 const renders = page => page.evaluate(() => window.workoutCounts);
@@ -115,13 +116,13 @@ export default [
   shot('library', [tap('루틴 · 프로그램 전환'), wait(), snap('switch'), tap('구름 지도'),
     expect('프로그램 1 · 1주차 · 1일차'), tap('최고 무게 기록'), wait(), snap('max'),
     fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('최고 무게 기록'), wait(), snap('new-max'),
-    tap('2026-01-02 1RM 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
+    tap(maxDay + ' 1RM 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
     wait(), tap('최고 무게 기록'), wait(), check(async page => {
-      assert.equal(await page.getByText('2026-01-02', { exact: true }).count(), 1);
+      assert.equal(await page.getByText(maxDay, { exact: true }).count(), 1);
       assert.ok((await page.locator('body').innerText()).includes('스쿼트 15 kg'));
     })]),
-  shot('live', [tap('운동 시작'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
-    tap('저장'), wait(), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
+  shot('live', [tap('운동 시작'), wait(), tap('오늘 컨디션 기록하기'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
+    tap('저장'), wait(), expect('수정하기'), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
     tap('RPE 8.5'), tap('탑세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
     tap(lift + ' 2세트 상세'), wait(), snap('detail'), inSheet('RPE 7.5'), inSheet('저장'), wait(),
     tap(lift + ' 한 줄 메모'), fill(lift + ' 한 줄 메모', '별이 두 개'), reload, wait(), expect('@7.5'), snap('resumed'),
@@ -148,7 +149,7 @@ export default [
     }), tap('운동'), expect('오늘 완료'), expect('프로그램 1 · 3주차 · 2일차')]),
   shot('routine', [tap('전체 루틴'), tap('새벽 안개 편집'), tap('달무리 펴기 1세트 상세'), tap('탑세트'), inSheet('저장'),
     tap('달무리 펴기 2세트 상세'), tap('백오프'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
-    tap('새벽 안개 시작'), tap('건너뛰기'), wait(), next, tap('RPE 8'), wait(), snap('rest'), reload, expect('@8'), next, ...finish,
+    tap('새벽 안개 시작'), wait(), next, tap('RPE 8'), wait(), snap('rest'), reload, expect('@8'), next, ...finish,
     expect(today), absent('오늘 완료'), tap('기록'), tap('새벽 안개 기록 열기'), tap('달무리 펴기 메뉴'),
     tap('4주 흐름'), wait(), snap('weeks'), check(async page => {
       const raw = await page.evaluate(k => localStorage.getItem(k), prefix + indexKey);
@@ -165,6 +166,6 @@ export default [
   shot('warmup', [...begin, tap('워밍업 1×8'), tap(lift + ' 1세트 완료'), wait(),
     absent('휴식 15초 늘리기'), expect('전체 0/4 완료'), snap('checked')]),
   shot('protected', [expect('일부 운동 정보를 불러오지 못했어요. 원본은 그대로 두고 있어요.'), snap('notice'),
-    tap('새벽 안개 시작'), tap('건너뛰기'), wait(), expect('전체 0/2 완료')],
+    tap('새벽 안개 시작'), wait(), expect('전체 0/2 완료')],
     { ...storage, [prefix + templateKey(template.id)]: seed('{"version":2}') }),
 ];

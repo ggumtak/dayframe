@@ -112,7 +112,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   title appears once. Tap it or the repeat icon to switch. The chevron folds the card. 비고, 팁 and 지난번
   share one muted area, one line each. Tap a line to expand it by up to 164 dp, then scroll to read more. 한 줄 메모 opens the
   system keyboard and stays available on folded live cards. ⋮ opens beside the button and includes 메모 기록
-  and 팁 편집. The routine editor also offers 팁 below 비고. Edit a session line in 운동 기록.
+  and 팁 편집. The routine editor also offers 팁 below 비고. Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
   최근 기록 shares the memo row on open cards. Expand it for up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
   and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.
@@ -131,13 +131,15 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
-  관찰일기 puts the current time first on its writing toolbar. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
+  관찰일기 puts the current time first on its writing toolbar; the other keys say what they write or do (`->` · `새줄 ->` · `목록` · `내리기`). Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
   고마웠던 건은 짧은 질문을 곁들이고, 오늘의 행복 기준은 글 수와 별개로 날짜마다 한 줄을 자동 저장한다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
   이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and AI summaries expand beyond two lines independently of 원문.
+- **모든 기록 검색** (`features/records`): one link row at the top of 검색 (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
+  a result opens the exact entry with a back arrow to the same words. 우정잉 일기 shows saved rewrites only, never originals. Nothing is written or fetched.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
   flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what

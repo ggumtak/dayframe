@@ -13,7 +13,7 @@ import type { MemoLine, RecentSession } from './previous';
 
 function recentDate(start: number) {
   const d = new Date(start);
-  return [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('.');
+  return (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '년 ') + (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
 }
 
 function RecentRecords({ rows, scale }: { rows: RecentSession[]; scale: number }) {
@@ -27,7 +27,7 @@ function RecentRecords({ rows, scale }: { rows: RecentSession[]; scale: number }
       <View style={{ paddingVertical: 5 }}>
         <View style={[styles.row, { alignItems: 'flex-start', gap: space.sm }]}>
           <Txt variant="smallStrong" tone="muted" tabular style={size}
-            accessibilityLabel={new Date(start).toLocaleDateString('ko-KR') + ', ' + routine}>{recentDate(start)}</Txt>
+            accessibilityLabel={recentDate(start) + ', ' + routine}>{recentDate(start)}</Txt>
           <View style={styles.fill}>
             {parts.map(({ sets }, k) => <Txt key={k} variant="smallStrong" tabular style={size}>
               {sets.map(([kg, reps, , done]) => done ? (kg || '맨몸') + '×' + (reps || '–') : '–').join(' · ')}
@@ -160,7 +160,7 @@ export function MemoHistory({ name, lines, close }: { name: string; lines?: Memo
       </View>}
       ListEmptyComponent={<Card><Txt tone="muted">아직 남긴 메모가 없어요.</Txt></Card>}
       renderItem={({ item }) => <Card style={styles.stack}>
-        <Txt variant="smallStrong" tone="muted" tabular>{new Date(item.start).toLocaleDateString('ko-KR')}</Txt>
+        <Txt variant="smallStrong" tone="muted" tabular>{recentDate(item.start)}</Txt>
         <Txt>{item.text}</Txt>
       </Card>} />
   </View>;

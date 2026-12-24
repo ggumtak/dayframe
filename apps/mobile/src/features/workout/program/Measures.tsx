@@ -2,6 +2,7 @@ import { memo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
+import { formatDate, Temporal } from '@/lib/dates';
 import { radius, space, useTheme } from '@/theme';
 import { maxFields, type OneRM, type Readiness, readinessFields, validMeasurement } from '../../../../../../packages/shared/workoutProgram';
 import { Action, styles } from '../Controls';
@@ -41,10 +42,11 @@ const Stepper = memo(function Stepper({ field, value, hint, set }: {
   </View>;
 });
 
-export function ReadinessSheet({ hints, date, busy, close, start }: {
-  hints: Partial<Readiness>; date: string; busy: boolean; close: () => void; start: (value?: Readiness) => void;
+export function ReadinessSheet({ hints, date, before, busy, close, save }: {
+  hints: Partial<Readiness>; date: string; before?: Readiness; busy: boolean; close: () => void; save: (value: Readiness) => void;
 }) {
-  const [values, set] = useState<Partial<Readiness>>({});
+  const { id, date: day, ...known } = before ?? { id: uid(), date };
+  const [values, set] = useState<Partial<Readiness>>(known);
   const row = (key: ScoreField) => <Stepper key={key} field={key} hint={hints[key]} value={values[key]}
     set={n => set(old => {
       const next = { ...old, [key]: n };
@@ -60,9 +62,9 @@ export function ReadinessSheet({ hints, date, busy, close, start }: {
       {readinessFields.map(row)}
     </ScrollView>
     <View style={[styles.row, { gap: space.sm, marginTop: space.md }]}>
-      <Button style={styles.fill} kind="secondary" label={copy.skip} disabled={busy} onPress={() => start()} />
+      <Button style={styles.fill} kind="secondary" label={copy.cancel} disabled={busy} onPress={close} />
       <Button style={styles.fill} kind="secondary" label={copy.save} disabled={busy || !Object.keys(values).length}
-        onPress={() => start({ id: uid(), date, ...values })} />
+        onPress={() => save({ id, date: day, ...values })} />
     </View>
   </Sheet>;
 }
@@ -74,6 +76,7 @@ export function MaxSheet({ entries, date, close, save, busy }: {
   const [values, set] = useState<Partial<Record<typeof maxFields[number], string>>>({});
   const [editing, choose] = useState<OneRM>();
   const list = useRef<FlatList<OneRM>>(null);
+  const said = (day: string) => formatDate(Temporal.PlainDate.from(day), Temporal.PlainDate.from(date));
   const record: OneRM = { id: editing?.id ?? '', date: editing?.date ?? date };
   const edit = (entry?: OneRM) => {
     choose(entry);
@@ -90,7 +93,7 @@ export function MaxSheet({ entries, date, close, save, busy }: {
   return <Sheet visible onClose={close} title={copy.maxTitle}>
     <FlatList ref={list} data={entries} keyExtractor={item => item.id} keyboardShouldPersistTaps="handled"
       ListHeaderComponent={<View style={styles.stack}>
-        <Txt variant="small" tone="muted">{record.date} · {editing ? copy.editMax : copy.maxHint}</Txt>
+        <Txt variant="small" tone="muted">{said(record.date)} · {editing ? copy.editMax : copy.maxHint}</Txt>
         {maxFields.map(field => <View key={field} style={styles.row}>
           <Txt variant="bodyStrong" style={styles.fill}>{liftNames[field]}</Txt>
           <TextInput accessibilityLabel={liftNames[field]} inputMode="decimal" value={values[field] ?? ''}
@@ -111,14 +114,14 @@ export function MaxSheet({ entries, date, close, save, busy }: {
       renderItem={({ item }) => <View style={{ paddingVertical: space.sm }}>
         <View style={styles.row}>
           <View style={[styles.fill, styles.stack]}>
-            <Txt variant="smallStrong" tone="muted">{item.date}</Txt>
+            <Txt variant="smallStrong" tone="muted">{said(item.date)}</Txt>
             <View style={styles.wrap}>
               {maxFields.filter(f => item[f]).map(f => <Txt key={f} variant="smallStrong" tabular>
                 {liftNames[f]} {item[f]} {copy.kilogram}
               </Txt>)}
             </View>
           </View>
-          <Action icon="edit-3" label={item.date + ' ' + copy.editMax} run={() => edit(item)} />
+          <Action icon="edit-3" label={said(item.date) + ' ' + copy.editMax} run={() => edit(item)} />
         </View>
         <Divider />
       </View>} />

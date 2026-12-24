@@ -83,7 +83,7 @@ export default [{ ...base, name: 'workout-render-probe',
   initScript: base.initScript + '\n;(' + instrument.toString() + ')();',
   steps: [
     check(async page => { baseline = await intervals(page); }),
-    tap('새벽빛 시작'), tap('건너뛰기'), tap('다음 세트 기록'), tap('다음 세트 기록'), delay(600),
+    tap('새벽빛 시작'), tap('다음 세트 기록'), tap('다음 세트 기록'), delay(600),
     measure('recent', async page => {
       await toggle(page, open);
       await page.getByText('왼쪽부터 반짝였다.', { exact: true }).waitFor();

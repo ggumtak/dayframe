@@ -103,6 +103,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="assistant/review" />
         <Stack.Screen name="add" options={{ animation: 'none' }} />
         <Stack.Screen name="search" options={{ animation: 'fade' }} />
+        <Stack.Screen name="records-search" />
         <Stack.Screen name="completed" />
         <Stack.Screen name="routines" />
         <Stack.Screen name="habit-order" />

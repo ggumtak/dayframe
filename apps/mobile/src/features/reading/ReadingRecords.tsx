@@ -132,9 +132,10 @@ function describe(view: ReadingView, field: string, value: unknown): string {
   if (field === 'order') return (value as string[]).map(id => view.books.get(id)?.edition.head.value.title ?? c.none).join(' → ') || c.none;
   if (field === 'start') {
     const start = value as ReadingStart;
-    return [start.startedOn, c.marks(start.initialPage)].filter(Boolean).join(' · ');
+    return [start.startedOn && formatDate(Temporal.PlainDate.from(start.startedOn), Temporal.PlainDate.from(view.day)), c.marks(start.initialPage)].filter(Boolean).join(' · ');
   }
   if (field === 'target') return c.bookCount(value as number);
+  if (field === 'finishedOn') return formatDate(Temporal.PlainDate.from(value as string), Temporal.PlainDate.from(view.day));
   return typeof value === 'number' ? c.marks(value) : String(value);
 }
 

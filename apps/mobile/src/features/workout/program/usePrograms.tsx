@@ -9,7 +9,7 @@ import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone } from '@/lib/dates';
 import { logicalTodayInfoAtMs } from '@/lib/dayMath';
 import { showToast } from '@/lib/toast';
-import { dayKey, type DayRef, ProgramError, type Readiness, templateKey } from '../../../../../../packages/shared/workoutProgram';
+import { dayKey, type DayRef, ProgramError, templateKey } from '../../../../../../packages/shared/workoutProgram';
 import { activateProgram, jumpTo, nextDay } from '../../../../../../packages/shared/workoutProgress';
 import { type Entry, openDraft, uid } from '../model';
 import { recentSessions } from '../previous';
@@ -21,19 +21,19 @@ import { WorkbookError } from './import/limits';
 import { pickWorkbook } from './import/picker';
 import type { ProgramPreview } from './import/workbook';
 import { dayRef, initialGroups, materialiseDay, supportsGroups } from './live';
-import { MaxSheet, ReadinessSheet } from './Measures';
+import { MaxSheet } from './Measures';
 import { Days, Library } from './ProgramHome';
 import { recoverRegular, regularDraft, saveRegularDraft } from './regular';
 import { programDiskPrefix, programLiveKey } from './replica';
 import {
   addProgram, groupsFor, type ProgramBook, programDraft, programIndex, programTemplate,
-  saveIndex, saveMax, saveProgramDraft, saveReadiness,
+  saveIndex, saveMax, saveProgramDraft,
 } from './state';
 import { createProgramSelector, createProgramView, type Today } from './view';
 import type { WeekRequest } from './weeks';
 
 type Start = { plan: Entry | null } | { program: Today };
-type Modal = 'library' | 'max' | { days: Today } | { preview: ProgramPreview } | { start: Start } | { weeks: WeekRequest };
+type Modal = 'library' | 'max' | { days: Today } | { preview: ProgramPreview } | { weeks: WeekRequest };
 
 function report(error: unknown) {
   const message = error instanceof WorkbookError ? error.message :
@@ -111,20 +111,20 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
   function jump(current: Today, next: DayRef | null) {
     change(book => saveIndex(book, index, jumpTo(index, current.template, next, current.progress.cursorId, uid())));
   }
-  function start(intent: Start, value?: Readiness) {
+  // 오늘 컨디션 changes neither the plan nor a weight, so nothing is asked first: the running workout offers it.
+  function start(intent: Start) {
     void run(async () => {
       const now = Date.now();
       if ('program' in intent) {
         const { day, template, progress, conflict, missing, done } = intent.program;
         if (!day || done || conflict || missing || legacy) throw new ProgramError('changed');
         const live = materialiseDay(day, { id: template.id, day: dayRef(day), expectedCursorId: progress.cursorId }, date, view.logs, now);
-        if (value) live.readinessId = value.id;
         await accessPrograms(owner, book => {
           const index = programIndex(book);
           const row = index.progress.find(p => p.id === template.id);
           if (index.activeId !== template.id || !row?.next || row.cursorId !== progress.cursorId ||
               index.otherProgress?.some(p => p.id === template.id) || dayKey(row.next) !== dayKey(day)) throw new ProgramError('changed');
-          return saveProgramDraft(value ? saveReadiness(book, value) : book, live);
+          return saveProgramDraft(book, live);
         });
       } else {
         const { plan } = intent;
@@ -134,12 +134,9 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
         } else {
           await accessWorkoutPair(owner, pair => {
             if (liveOf(pair.workouts) || programDraft(pair.programs)) throw new ProgramError('changed');
-            const programs = value ? saveReadiness(pair.programs, value) : pair.programs;
-            if (!supportsGroups(draft)) return { workouts: saveLive(pair.workouts, draft, undefined), programs };
+            if (!supportsGroups(draft)) return { workouts: saveLive(pair.workouts, draft, undefined), programs: pair.programs };
             const exercises = initialGroups(draft, plan ? groupsFor(view.readable, plan) : undefined);
-            return saveRegularDraft({ ...pair, programs }, {
-              version: 1, draft, date, exercises, ...(value ? { readinessId: value.id } : {}),
-            });
+            return saveRegularDraft(pair, { version: 1, draft, date, exercises });
           });
         }
       }
@@ -164,9 +161,8 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
     if ('preview' in modal) return <ImportPreview preview={modal.preview} {...{ close, busy }}
       save={name => change(b => addProgram(b, { ...modal.preview, template: { ...modal.preview.template, name } }, uid()))} />;
     if ('days' in modal) return <Days current={modal.days} close={close} set={day => jump(modal.days, day)} />;
-    if ('weeks' in modal) return <FourWeeks request={modal.weeks} {...{ date, close, logs }} hour={dayStartHour}
+    return <FourWeeks request={modal.weeks} {...{ date, close, logs }} hour={dayStartHour}
       start={startOfWeek} sessions={view.logs} book={view.readable} />;
-    return <ReadinessSheet hints={view.hints} {...{ date, busy, close }} start={value => start(modal.start, value)} />;
   }
 
   const openWeeks = useCallback((name: string) => {
@@ -185,6 +181,7 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
     retryRead, sheets, show, weeks, openWeeks,
     recover: () => { if (current && detached) void run(() => accessWorkoutPair(owner, pair => recoverRegular(pair, current))); },
     skip: () => { if (active?.day?.optional) jump(active, nextDay(active.template, active.day)); },
-    regular: (plan: Entry | null) => legacy ? start({ plan }) : show({ start: { plan } }),
+    begin: (program: Today) => start({ program }),
+    regular: (plan: Entry | null) => start({ plan }),
   };
 }

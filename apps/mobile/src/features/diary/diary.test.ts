@@ -33,9 +33,8 @@ import {
   extractDiarySearchSnippet,
   FALLBACK_DIARY_PROMPTS,
   formatCurrentHHMM,
-  formatDiaryDateStamp,
+  formatDiaryDay,
   formatDiaryDividerDate,
-  formatDiaryStreamDate,
   formatReviewWeekRange,
   formatSaturdayTitle,
   diaryWritesFit,
@@ -201,11 +200,9 @@ test('parseDiaryMap drops malformed and blank entries cleanly', () => {
 
 test('diary date stamps, prompt insertion and fallback prompt picker', () => {
   const today = Temporal.PlainDate.from('2026-11-29'); // Sunday
-  assert.equal(formatDiaryDateStamp(today), '2026.11.29 일');
-  assert.equal(formatDiaryStreamDate(today, today), '오늘 · 11.29 일');
-  assert.equal(formatDiaryStreamDate(Temporal.PlainDate.from('2026-11-28'), today), '어제 · 11.28 토');
-  assert.equal(formatDiaryStreamDate(Temporal.PlainDate.from('2026-11-25'), today), '11.25 수');
-  assert.equal(formatDiaryStreamDate(Temporal.PlainDate.from('2025-12-31'), today), '2025.12.31 수');
+  assert.equal(formatDiaryDay(today, today), '11월 29일 (일)');
+  assert.equal(formatDiaryDay(today, today, false), '11월 29일');
+  assert.equal(formatDiaryDay(Temporal.PlainDate.from('2025-12-31'), today), '2025년 12월 31일 (수)');
 
   assert.equal(insertPromptIntoContent('', '오늘 어떤 순간이 남았나요?'), 'Q. 오늘 어떤 순간이 남았나요?\n');
   assert.equal(insertPromptIntoContent('첫 줄', '두 번째 질문?'), '첫 줄\n\nQ. 두 번째 질문?\n');
@@ -238,7 +235,7 @@ test('weekSaturdayFor maps every Sun–Sat day to the cycle Saturday review date
   const range = weekRangeFor(Temporal.PlainDate.from('2026-12-05'));
   assert.equal(range.start.toString(), '2026-11-29');
   assert.equal(range.end.toString(), '2026-12-05');
-  assert.equal(formatReviewWeekRange(range.end), '11.29 일 ~ 12.05 토');
+  assert.equal(formatReviewWeekRange(range.end), '11월 29일 ~ 12월 5일');
   assert.equal(formatSaturdayTitle(range.end, Temporal.PlainDate.from('2026-11-29')), '12월 5일 (토)');
   assert.equal(shiftReviewWeek(range.end, -1).toString(), '2026-11-28');
 });

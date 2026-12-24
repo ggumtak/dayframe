@@ -6,7 +6,7 @@ import { Button, Divider, EmptyState, Icon, IconButton, Sheet, Txt } from '@/com
 import type { PlainDate } from '@/lib/dates';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
-import { extractDiarySearchSnippet, formatDiaryStreamDate, parsePlainDate } from './model';
+import { extractDiarySearchSnippet, formatDiaryDividerDate, parsePlainDate } from './model';
 
 export function DiaryCalendarSheet({ visible, onClose, selected, today, dots, dotLabel, marks, onSelect, onToday }: {
   visible: boolean;
@@ -75,7 +75,7 @@ function DiarySearch({ today, kind, autoFocus = true, archiveLine, search, onSel
         ListEmptyComponent={<EmptyState icon="book-open" title={query.trim() ? noMatch : empty} />}
         renderItem={({ item, index }) => {
           const date = parsePlainDate(item.date);
-          const label = date ? formatDiaryStreamDate(date, today) : item.date;
+          const label = date ? formatDiaryDividerDate(date, today) : item.date;
           const line = !query.trim() && item.date !== results[index - 1]?.date ? archiveLine?.(item.date) : undefined;
           const snippet = extractDiarySearchSnippet(item.content, query);
           return (
