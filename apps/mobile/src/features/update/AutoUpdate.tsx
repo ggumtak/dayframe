@@ -1,0 +1,125 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSegments } from 'expo-router';
+import * as Updates from 'expo-updates';
+import { useEffect, useRef } from 'react';
+import { AppState, Linking, TextInput } from 'react-native';
+
+import { flushPersistedClient, queryClient } from '@/data/client';
+import { useSession } from '@/data/session';
+import { getAskGlobalSummary } from '@/features/ai/askRuntime';
+import { aiChannelsWaiting } from '@/features/ai/useAiRequest';
+import { useFocusStatus } from '@/features/focus/runtime';
+import { occupied } from '@/features/meditation/transport';
+import { isRoutineRunActive } from '@/features/routineRun/run';
+import { accessWorkoutPair, recordsAtRisk, settleRecords } from '@/features/sync/storage';
+import { habitModalOpen, taskRun } from '@/features/taskRun/store';
+import { programDraft } from '@/features/workout/program/state';
+import { liveOf } from '@/features/workout/state';
+import { noteUse, somethingOpen, unsavedText, usedSince, workGoingOn } from '@/lib/inUse';
+import { getToastSnapshot, toastOverSheet } from '@/lib/toast';
+import { useTheme } from '@/theme';
+
+import { AWAY_MS, type Moment, SETTLE_MS, tryUpdate } from './autoApply';
+import { restartQuietly } from './ota';
+import { useUpdate } from './useUpdate';
+
+const TRIED_KEY = 'dayframe-auto-update-tried-v1';
+/** A widget may open the app at its root: no more than a normal start. */
+const ROOT_LINK = /^dayframe:\/*$/;
+
+const writesWaiting = () => queryClient.getMutationCache().getAll().some((write) => write.state.status === 'pending');
+
+/**
+ * Restarts into a downloaded update when the user comes back after a long while and nothing is open, typed, running or
+ * unsent, so it looks like any other opening of the app. Never while the app is away: Android has paused it then, and
+ * a restart would mark it as in front. Nothing runs until an update waits.
+ */
+export function AutoUpdate() {
+  const { otaPendingId, phase } = useUpdate();
+  const { account } = useSession();
+  const segments = useSegments() as readonly string[];
+  const focus = useFocusStatus();
+  const { colors } = useTheme();
+  const owner = account?.id;
+  const run = taskRun.useValue();
+
+  const now = {
+    owner,
+    background: colors.background,
+    seen: {
+      updateId: otaPendingId,
+      runningId: Updates.updateId,
+      onTab: segments[0] === '(tabs)' && segments.length <= 2,
+      focusRunning: !!focus.running,
+      onBreak: focus.onBreak || !!focus.rest,
+      focusChosen: !!focus.target || focus.durationOverride !== null,
+      taskRun: !!run && run.index < run.steps.length,
+      apkUpdate: phase.name !== 'idle',
+    },
+  };
+  const latest = useRef(now);
+  useEffect(() => { latest.current = now; });
+
+  useEffect(() => {
+    if (!otaPendingId) return;
+    let leftAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const look = async (left: number, backAt: number): Promise<Omit<Moment, 'triedId'>> => {
+      const { owner } = latest.current;
+      const [link, book] = await Promise.all([Linking.getInitialURL(), owner ? accessWorkoutPair(owner) : null]);
+      const answers = getAskGlobalSummary();
+      return {
+        ...latest.current.seen,
+        awayMs: backAt - left,
+        sinceReturnMs: Date.now() - backAt,
+        inFront: AppState.currentState === 'active',
+        used: usedSince(left),
+        openedByLink: !!link && !ROOT_LINK.test(link),
+        somethingOpen: somethingOpen() || habitModalOpen(),
+        sheetOpen: toastOverSheet(),
+        fieldFocused: !!TextInput.State.currentlyFocusedInput(),
+        unsavedText: unsavedText(),
+        messageShown: !!getToastSnapshot().toast,
+        workGoingOn: workGoingOn(),
+        routineRun: isRoutineRunActive(),
+        meditation: occupied(),
+        workout: !book || !!liveOf(book.workouts) || !!programDraft(book.programs),
+        assistantWaiting: answers.activeCount > 0 || answers.pendingDraftCount > 0 || aiChannelsWaiting(),
+        unsent: writesWaiting() || recordsAtRisk(),
+      };
+    };
+
+    const app = AppState.addEventListener('change', (state) => {
+      clearTimeout(timer);
+      if (state !== 'active') {
+        leftAt ||= Date.now();
+        return;
+      }
+      const backAt = Date.now();
+      const left = leftAt;
+      leftAt = 0;
+      if (!left || backAt - left < AWAY_MS) return;
+      timer = setTimeout(() => {
+        // Whatever cannot be read or saved counts as a reason to wait: the banner and the next cold start remain.
+        void tryUpdate({
+          look: () => look(left, backAt),
+          save: async () => {
+            await settleRecords();
+            return flushPersistedClient();
+          },
+          tried: () => AsyncStorage.getItem(TRIED_KEY),
+          remember: (id) => id === null ? AsyncStorage.removeItem(TRIED_KEY) : AsyncStorage.setItem(TRIED_KEY, id),
+          apply: () => restartQuietly(latest.current.background),
+        }).catch(() => {});
+      }, SETTLE_MS);
+    });
+    const link = Linking.addEventListener('url', () => noteUse());
+    return () => {
+      clearTimeout(timer);
+      app.remove();
+      link.remove();
+    };
+  }, [otaPendingId]);
+  return null;
+}

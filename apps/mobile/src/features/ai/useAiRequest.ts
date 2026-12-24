@@ -86,6 +86,11 @@ export function getAiChannelStatus(channelKey: string): AiRequestStatus {
   return best;
 }
 
+/** True while any channel is waiting for its answer, or keeps one that would have to be asked for again. */
+export function aiChannelsWaiting(): boolean {
+  return [...channels.values()].some(({ state }) => state.status === 'loading' || state.status === 'done');
+}
+
 /** Reads the current typed state snapshot of a named AI channel. */
 export function getAiChannelState<T>(channelKey: string): AiRequestState<T> {
   return (channels.get(channelKey)?.state as AiRequestState<T> | undefined) ?? IDLE_STATE;

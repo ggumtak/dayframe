@@ -1041,6 +1041,23 @@ export async function saveRecordEdits(owner: string): Promise<[string, string | 
   return [...r.pendingDisk].map(key => [key, r.raw.get(key) ?? null]);
 }
 
+/** Lets a restart come: saves what the editors still hold back and waits for the disk. */
+export async function settleRecords(): Promise<void> {
+  flushRecordEditors();
+  await queued;
+}
+
+// An exchange that carries changes, from the request until its answer is on disk.
+let sending = false;
+
+/**
+ * Whether a restart now could lose an edit, or meet an answer whose request it no longer knows. What waits on disk to
+ * be sent is safe: it is compared with its base again at the next start.
+ */
+export function recordsAtRisk(): boolean {
+  return !replica || sending || replica.pendingDisk.size > 0 || replica.unanswered.size > 0;
+}
+
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;
 
 let exchangeQueue: Promise<unknown> = Promise.resolve();
@@ -1048,7 +1065,7 @@ let exchangeQueue: Promise<unknown> = Promise.resolve();
 // Serialize exchanges across background sync and manual sync so concurrent calls never race on dirty sets or base rows.
 export function exchangeRecords(id: string, exchange: Exchange): Promise<boolean> {
   const run = exchangeQueue.then(() => exchangeRecordsOnce(id, exchange));
-  exchangeQueue = run.catch(() => {});
+  exchangeQueue = run.catch(() => {}).finally(() => { sending = false; });
   return run;
 }
 
@@ -1163,6 +1180,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   try {
     const known = { ...r.known, ...pageRevisions };
     if (bucket?.revision) known[bucketRecord] = bucket.revision;
+    sending = changes.length > 0;
     rows = await exchange(known, changes);
   } catch (error) {
     restoreDirty();
