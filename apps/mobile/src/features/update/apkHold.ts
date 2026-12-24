@@ -20,6 +20,19 @@ export function heldInMoment({ onTab, ...now }: GoingOn, kind: ApkUpdateKind): s
   return held?.[0] ?? null;
 }
 
+/** Looking and saving take a moment. What takes longer may never end, and the user is waiting. */
+const ANSWER_MS = 5000;
+
+/** `work`, or `otherwise` once it has taken `ms`. */
+export async function within<T>(ms: number, work: Promise<T>, otherwise: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<T>((resolve) => { timer = setTimeout(() => resolve(otherwise), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let inUse: ApkInUse | null = null;
 
 /** Connects the app's answer. Until then every update counts as held. Undo with the result. */
@@ -32,7 +45,8 @@ export function setApkInUse(answer: ApkInUse): () => void {
 export async function apkHeld(kind: ApkUpdateKind): Promise<string | null> {
   if (!inUse) return 'unknown';
   try {
-    return heldInMoment(await inUse.look(), kind);
+    const now = await within(ANSWER_MS, inUse.look(), null);
+    return now ? heldInMoment(now, kind) : 'unknown';
   } catch {
     return 'unknown';
   }
@@ -40,7 +54,7 @@ export async function apkHeld(kind: ApkUpdateKind): Promise<string | null> {
 
 export async function saveForApk(): Promise<boolean> {
   try {
-    return !!inUse && await inUse.save();
+    return !!inUse && await within(ANSWER_MS, inUse.save(), false);
   } catch {
     return false;
   }

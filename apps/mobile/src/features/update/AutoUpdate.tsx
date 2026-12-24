@@ -4,6 +4,7 @@ import * as Updates from 'expo-updates';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, TextInput, View } from 'react-native';
 
+import { Txt } from '@/components/ui';
 import { flushPersistedClient, queryClient } from '@/data/client';
 import { useSession } from '@/data/session';
 import { askRoomsKeepText, getAskGlobalSummary } from '@/features/ai/askRuntime';
@@ -18,9 +19,10 @@ import { programDraft } from '@/features/workout/program/state';
 import { liveOf } from '@/features/workout/state';
 import { noteUse, somethingOpen, unsavedText, usedSince, workGoingOn } from '@/lib/inUse';
 import { getToastSnapshot, toastOverSheet } from '@/lib/toast';
-import { useTheme } from '@/theme';
+import { space, useTheme } from '@/theme';
 
 import { fetchingApk } from './apkAuto';
+import { apkCoverDrawn, useApkClosing } from './apkClosing';
 import { setApkInUse } from './apkHold';
 import { AWAY_MS, type GoingOn, type Moment, SETTLE_MS, tryUpdate } from './autoApply';
 import { restartQuietly } from './ota';
@@ -71,7 +73,7 @@ async function saveAll(): Promise<boolean> {
  * Restarts into a downloaded update when the user comes back after a long while and nothing is open, typed, running or
  * unsent, so it looks like any other opening of the app. Never while the app is away: Android has paused it then, and
  * a restart would mark it as in front. Nothing runs until an update waits. An APK update, which does install while the
- * app is away, asks the same questions (apkHold.ts).
+ * app is away, asks the same questions (apkHold.ts); a tapped one uses the same cover while Android takes it over.
  */
 export function AutoUpdate() {
   const { otaPendingId, phase } = useUpdate();
@@ -82,6 +84,7 @@ export function AutoUpdate() {
   const owner = account?.id;
   const run = taskRun.useValue();
   const [covered, setCovered] = useState(false);
+  const closing = useApkClosing();
   const coverDrawn = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!covered) return;
@@ -163,8 +166,21 @@ export function AutoUpdate() {
     };
   }, [otaPendingId]);
   // Its layout is known a moment before it is drawn. A tap that lands on it is still noticed by the root view.
-  return covered ? (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]} onStartShouldSetResponder={() => true}
-      onLayout={() => requestAnimationFrame(() => requestAnimationFrame(() => coverDrawn.current?.()))} />
+  const drawn = () => {
+    coverDrawn.current?.();
+    apkCoverDrawn();
+  };
+  return covered || closing ? (
+    <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: colors.background }]} onStartShouldSetResponder={() => true}
+      onLayout={() => requestAnimationFrame(() => requestAnimationFrame(drawn))}>
+      {closing ? (
+        <Txt tone="muted" style={styles.line} accessibilityLiveRegion="polite">앱이 곧 닫히고 설치가 진행됩니다. 잠시 후 다시 열어 주세요.</Txt>
+      ) : null}
+    </View>
   ) : null;
 }
+
+const styles = StyleSheet.create({
+  cover: { justifyContent: 'center', padding: space.xl },
+  line: { textAlign: 'center' },
+});

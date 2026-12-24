@@ -56,7 +56,7 @@ const fakes = 'data:text/javascript,' + encodeURIComponent(`
   const nothing = () => {};
   export default {
     inspect: () => state.apk, silentInstall: () => state.silent, holdsInstall: () => state.playing,
-    installSession: async (uri, build) => { state.log.push('session ' + build); return state.answer; },
+    installSession: async (uri, build) => { state.log.push('session ' + build); return typeof state.answer === 'function' ? state.answer() : state.answer; },
     install: () => { state.log.push('ask'); }, disarmIdleInstall: () => { state.log.push('disarm'); },
   };
   export const nativeBuildVersion = '30800', applicationId = 'app', Platform = { OS: 'android' }, Paths = {}, env = {};
@@ -64,13 +64,14 @@ const fakes = 'data:text/javascript,' + encodeURIComponent(`
   export const defineTask = (name, run) => { state.tasks[name] = run; }, registerTaskAsync = async () => {}, setNotificationHandler = nothing;
   export const registerWidgetTaskHandler = (run) => { state.widget = run; }, widgetTaskHandler = async () => { state.log.push('widget'); };
   export const handleReminderAction = async () => { state.log.push('reminder'); }, widgetAlerts = {}, beforeFetch = nothing, scheduleSingleTaskAlert = nothing;
-  export const useSyncExternalStore = nothing;
+  export const useSyncExternalStore = (listen, now) => { state.cover ??= { listen, now }; };
 `);
 const faked = new Set(['../../../modules/apk-installer', 'expo-application', 'expo-file-system', 'expo-intent-launcher', 'react-native', 'react', '@/lib/env',
   'expo-notifications', 'expo-task-manager', 'react-native-android-widget', '@/features/reminders/fetched', '@/features/reminders/notify',
   '@/features/widget/events', '@/features/widget/render']);
 const { state } = await import(fakes);
 let installApk: (file: never, expected?: number | null) => Promise<void>;
+let closing: typeof import('./apkClosing.ts');
 before(async () => {
   const src = new URL('../../', import.meta.url).href;
   registerHooks({ resolve(name, context, next) {
@@ -80,10 +81,17 @@ before(async () => {
     return next(name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, context);
   } });
   ({ installApk } = await import('./installer.ts'));
+  closing = await import('./apkClosing.ts');
+  closing.useApkClosing();
+  // Stands in for the cover in AutoUpdate.tsx.
+  state.cover.listen(() => {
+    state.log.push(state.cover.now() ? 'cover' : 'uncover');
+    if (state.cover.now() && state.draws) closing.apkCoverDrawn();
+  });
   await import('../../background.ts');
 });
 beforeEach(() => {
-  Object.assign(state, { log: [], silent: 'yes', playing: false, answer: 'prompted', apk: { packageName: 'app', versionCode: 30900, signerMatches: true } });
+  Object.assign(state, { log: [], silent: 'yes', playing: false, draws: true, answer: 'prompted', apk: { packageName: 'app', versionCode: 30900, signerMatches: true } });
 });
 
 const file = { uri: 'file:///update.apk', contentUri: 'content://update.apk' } as never;
@@ -104,14 +112,14 @@ async function tapped(expected: number | null = 30900) {
 
 test('a tapped update closes the app only after a pause, and only when nothing goes on', async () => {
   undo = setApkInUse({ look: async () => quiet, save: async () => { state.log.push('save'); return true; } });
-  assert.deepEqual(await tapped(), ['save']);
-  assert.deepEqual(state.log, ['save', 'save', 'session 30900']);
+  assert.deepEqual(await tapped(), ['save', 'cover']);
+  assert.deepEqual(state.log, ['save', 'cover', 'save', 'session 30900', 'uncover']);
 });
 
 test('with a timer, a player or an open popup Android asks first', async () => {
   undo = setApkInUse({ look: async () => ({ ...quiet, focusRunning: true }), save: async () => { state.log.push('save'); return true; } });
   await tapped();
-  assert.deepEqual(state.log, ['save', 'save', 'ask']);
+  assert.deepEqual(state.log, ['save', 'ask']);
   undo();
   undo = setApkInUse({ look: async () => quiet, save: async () => true });
   Object.assign(state, { log: [], playing: true });
@@ -132,6 +140,56 @@ test('something begun during the pause stops the silent install', async () => {
   } finally {
     mock.timers.reset();
   }
+  assert.deepEqual(state.log, ['cover', 'uncover', 'ask']);
+});
+
+/** Runs a tapped install to its end, with time going on for as long as it waits. Resolves to how long that took. */
+async function finished(): Promise<number> {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let done = false, waited = 0;
+    void installApk(file, 30900).catch((error: { reason?: string }) => { state.log.push('error ' + error.reason); }).then(() => { done = true; });
+    for (; !done && waited < 120_000; waited += 500) {
+      for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+      if (!done) mock.timers.tick(500);
+    }
+    assert.ok(done);
+    return waited;
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+test('the cover goes away again when the install is refused, fails or never answers', async () => {
+  undo = setApkInUse({ look: async () => quiet, save: async () => true });
+  state.answer = 'refused:wrong-signer';
+  await finished();
+  assert.deepEqual(state.log, ['cover', 'session 30900', 'uncover', 'error wrong-signer']);
+  state.log = [];
+  state.answer = async () => { throw new Error('disk'); };
+  await finished();
+  assert.deepEqual(state.log, ['cover', 'session 30900', 'uncover', 'ask']);
+  state.log = [];
+  state.answer = () => new Promise(() => {});
+  assert.ok(await finished() <= 65_000);
+  assert.deepEqual(state.log, ['cover', 'session 30900', 'uncover']);
+});
+
+test('without a cover on screen Android asks', async () => {
+  undo = setApkInUse({ look: async () => quiet, save: async () => true });
+  state.draws = false;
+  await finished();
+  assert.deepEqual(state.log, ['cover', 'uncover', 'ask']);
+});
+
+test('a save or a look that never ends holds the update up for seconds, not for ever', async () => {
+  undo = setApkInUse({ look: async () => quiet, save: () => new Promise(() => {}) });
+  assert.ok(await finished() <= 6000);
+  assert.deepEqual(state.log, ['ask']);
+  undo();
+  state.log = [];
+  undo = setApkInUse({ look: () => new Promise(() => {}), save: async () => true });
+  assert.ok(await finished() <= 6000);
   assert.deepEqual(state.log, ['ask']);
 });
 

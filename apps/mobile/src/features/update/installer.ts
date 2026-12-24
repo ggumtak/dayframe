@@ -7,8 +7,8 @@ import { env } from '@/lib/env';
 
 import ApkInstaller from '../../../modules/apk-installer';
 import { afterSession } from './apkAutoModel';
-import { setApkClosing } from './apkClosing';
-import { readyToClose, saveForApk } from './apkHold';
+import { coverForApk, uncoverForApk } from './apkClosing';
+import { apkHeld, readyToClose, saveForApk, within } from './apkHold';
 import { isStaleApk, isTrustedApkUrl, type ReleaseInfo, UpdateError } from './version';
 
 export { UpdateError };
@@ -63,6 +63,7 @@ export async function downloadApk(
   }
 }
 
+/** Copying takes seconds, and Android may take its time (Play Protect scans). It goes on by itself after this. */
 const SESSION_ANSWER_MS = 60_000;
 /** Long enough to read that the app closes. */
 const CLOSING_MS = 2500;
@@ -73,30 +74,24 @@ const CLOSING_MS = 2500;
  */
 async function installInSession(file: File, build: number): Promise<boolean> {
   if (!ApkInstaller?.installSession || ApkInstaller.silentInstall?.() !== 'yes') return false;
-  const free = async () => !ApkInstaller?.holdsInstall?.() && await readyToClose('tapped');
-  if (!await free()) return false;
-  setApkClosing(true);
+  if (ApkInstaller.holdsInstall?.() || await apkHeld('tapped') !== null) return false;
   try {
+    // Under the cover nothing can be typed or started any more, so this last answer holds until the app closes.
+    if (!await coverForApk()) return false;
     await new Promise((resolve) => setTimeout(resolve, CLOSING_MS));
-    // Something may have begun meanwhile, from a notification or the widget.
-    return await free() && await commitSession(file, build);
+    return !ApkInstaller.holdsInstall?.() && await readyToClose('tapped') && await commitSession(file, build);
   } finally {
-    setApkClosing(false);
+    uncoverForApk();
   }
 }
 
 async function commitSession(file: File, build: number): Promise<boolean> {
   if (!ApkInstaller?.installSession) return false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let answer: string;
   try {
-    // Android may take its time (Play Protect scans); it goes on by itself then.
-    const late = new Promise<string>((resolve) => { timer = setTimeout(() => resolve('timeout'), SESSION_ANSWER_MS); });
-    answer = await Promise.race([ApkInstaller.installSession(file.uri, build), late]);
+    answer = await within(SESSION_ANSWER_MS, ApkInstaller.installSession(file.uri, build), 'timeout');
   } catch {
     return false;
-  } finally {
-    clearTimeout(timer);
   }
   const next = afterSession(answer);
   if (typeof next === 'object') throw new UpdateError(next.failure, 'Install refused: ' + answer);
@@ -118,8 +113,8 @@ export async function installApk(file: File, expected?: number | null): Promise<
     if (info.signerMatches === false) throw new UpdateError('wrong-signer', 'APK is signed with a different key');
     if (Number.isInteger(installed) && info.versionCode <= installed) throw new UpdateError('not-newer', 'APK is not newer');
     if (expected && info.versionCode !== expected) throw new UpdateError('untrusted', 'APK is not the offered build');
-    if (await installInSession(file, info.versionCode)) return;
-    await saveForApk();
+    // Unsaved, the app must not close by itself. Android's installer asks first, as it always has.
+    if (await saveForApk() && await installInSession(file, info.versionCode)) return;
     ApkInstaller.install(file.contentUri);
     return;
   }

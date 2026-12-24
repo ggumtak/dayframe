@@ -3,7 +3,6 @@ import { Platform, View } from 'react-native';
 import { Button, Card, ProgressBar, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 
-import { useApkClosing } from './apkClosing';
 import { useOtaPending } from './ota';
 import { useUpdate } from './useUpdate';
 import { resolveUpdateMode, updateDateLabel } from './version';
@@ -12,7 +11,6 @@ export function UpdateCard() {
   const { colors } = useTheme();
   const update = useUpdate();
   const { release, phase, installed } = update;
-  const closing = useApkClosing();
   // Downloaded by this check, or in the background when the app started.
   const otaReady = useOtaPending() || update.ota === 'ready';
   const mode = resolveUpdateMode({ available: update.available, required: update.required, otaReady });
@@ -86,11 +84,7 @@ export function UpdateCard() {
         </View>
       ) : null}
 
-      {phase.name === 'installing' ? (
-        <Txt variant="small" tone="muted" accessibilityLiveRegion="polite">
-          {closing ? '앱이 곧 닫히고 설치가 진행됩니다. 잠시 후 다시 열어 주세요.' : '설치 화면을 여는 중…'}
-        </Txt>
-      ) : null}
+      {phase.name === 'installing' ? <Txt variant="small" tone="muted">설치 화면을 여는 중…</Txt> : null}
       {phase.name === 'error' ? <Txt variant="small" tone="danger" accessibilityLiveRegion="polite">{phase.message}</Txt> : null}
 
       {!showOta && update.available && update.action === 'none' ? (

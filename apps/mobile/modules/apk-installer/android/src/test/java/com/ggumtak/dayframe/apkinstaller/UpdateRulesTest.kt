@@ -79,6 +79,9 @@ class UpdateRulesTest {
     // A clock set back leaves the time in the future.
     assertTrue(UpdateRules.stillOpen(now + day, now))
     assertFalse(UpdateRules.stillOpen(now - 4 * day, now))
+    // Noted while the clock was far ahead.
+    assertFalse(UpdateRules.stillOpen(now + day + 1, now))
+    assertFalse(UpdateRules.stillOpen(now + 400 * day, now))
   }
 
   @Test fun keepsClearOfAlarms() {

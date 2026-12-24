@@ -46,6 +46,7 @@ internal object UpdateRules {
   private const val QUIET_AFTER_MS = 60_000L
   /** A screen Android removed without telling the app must not hold updates back for ever. */
   private const val SCREEN_MS = 3 * 24 * 60 * 60_000L
+  private const val AHEAD_MS = 24 * 60 * 60_000L
 
   /** Whether [archive] may replace [installed]; null when either's certificates could not be read. */
   fun sameKey(installed: ApkFacts, archive: ApkFacts): Boolean? = when {
@@ -74,7 +75,8 @@ internal object UpdateRules {
     else -> "yes"
   }
 
-  fun stillOpen(since: Long, now: Long): Boolean = now - since < SCREEN_MS
+  /** A time far ahead was noted while the clock was wrong and would hold for ever. */
+  fun stillOpen(since: Long, now: Long): Boolean = now - since < SCREEN_MS && since - now <= AHEAD_MS
 
   fun idle(plan: IdlePlan, facts: IdleFacts): IdleVerdict = when {
     plan.versionCode <= facts.installedVersion -> stop("installed")
