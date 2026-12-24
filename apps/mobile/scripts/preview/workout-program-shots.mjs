@@ -69,7 +69,7 @@ const closeSheet = check(page => page.mouse.click(10, 24));
 const shot = (name, steps, data = storage) => ({ name: 'program-' + name, path: '/workout', storage: data,
   viewport: { width: 360, height: 780 }, deviceScaleFactor: 1, initScript: offline + rpc + releases, steps });
 const begin = [tap('운동 시작'), wait()];
-const finish = [tap('마치기'), tap('기록만 저장'), wait()];
+const finish = [wait(420), tap('마치기'), tap('기록만 저장'), wait()];
 const clocks = page => page.evaluate(() => window.workoutClocks.size);
 const renders = page => page.evaluate(() => window.workoutCounts);
 let baseline;

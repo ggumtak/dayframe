@@ -139,7 +139,7 @@ shots.push({
 shots.push({
   name: 'workout-swap', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
-    tap('새벽별 B 시작'), record, record, tap('마치기'), tap('기록만 저장'),
+    tap('새벽별 B 시작'), record, record, { wait: 420 }, tap('마치기'), tap('기록만 저장'),
     snap('next'), tap('저녁별 B 시작'), { expectText: '파란 별부터' },
   ],
 });
