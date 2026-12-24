@@ -18,7 +18,7 @@ import { formatReviewCopyText, gatherWeek, reviewRange } from '@/features/ai/rev
 import { AI_ROUTES } from '@/features/ai/routes';
 import { parseReview, reviewSchema, type WeeklyReview } from '@/features/ai/schemas';
 import { formatKoreanDate, nowContext, parseIsoDate } from '@/features/ai/time';
-import { useAiRequest } from '@/features/ai/useAiRequest';
+import { REVIEW_CHANNEL, useAiRequest } from '@/features/ai/useAiRequest';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
@@ -82,7 +82,6 @@ function formatGeneratedAt(
   }
 }
 
-const REVIEW_CHANNEL = 'review';
 const EMPTY_ADDED_SET: ReadonlySet<string> = new Set();
 
 let latestGeneratedReview: { result: AiResult<WeeklyReview>; entry: CachedReview } | null = null;

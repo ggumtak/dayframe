@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Pressable, FlatList, View } from 'react-native';
+import { Pressable, FlatList, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
@@ -24,6 +24,7 @@ import {
   saveEntry, tipsOf, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, logicalDateForInstant, type PlainDate, Temporal } from '@/lib/dates';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -142,8 +143,7 @@ function Workout({ owner }: { owner: string }) {
   const ordering = focused && sort && !active && !edit;
   useEffect(() => {
     if (!ordering) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { sorting(false); return true; });
-    return () => back.remove();
+    return onBack(() => { sorting(false); return true; });
   }, [ordering]);
   const change = useCallback((fn: (before: WorkoutBook) => WorkoutBook) => {
     return accessWorkouts(owner, fn).then(() => {});

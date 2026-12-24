@@ -1,13 +1,14 @@
 import { router, useFocusEffect } from 'expo-router';
 import { type RefObject, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
-  AppState, BackHandler, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View,
+  AppState, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View,
 } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt } from '@/components/ui';
 import { useAddShortcut } from '@/features/keyboard';
+import { onBack } from '@/lib/back';
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
@@ -140,12 +141,11 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   }, [flush, hide]);
   useFocusEffect(useCallback(() => {
     if (!revealed && !editing && !adding) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       if (revealed) hide();
       else closeEdit();
       return true;
     });
-    return () => back.remove();
   }, [revealed, editing, adding, hide, closeEdit]));
 
   const search = useCallback((query: string) => savedRewrites(map, query), [map]);

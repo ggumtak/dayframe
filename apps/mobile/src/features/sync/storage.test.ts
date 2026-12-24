@@ -1881,6 +1881,28 @@ test('a refused read after the account was bound answers with the bound row, so 
   } finally { hooks.deregister(); }
 });
 
+test('a save the disk refused is tried again without an exchange, so a restart offline keeps it', async () => {
+  const hooks = memoryDevices();
+  try {
+    const days = JSON.stringify({ '2026-12-01': { lines: ['a'] } });
+    const first = await loadStorage('device=refused');
+    await first.bindRecords('owner', 'owner');
+    await first.recordStorage.setItem('simulate-disk-fault', 'set');
+    await assert.rejects(first.recordStorage.setItem(diaryKey, days), /disk refused/);
+    await first.retryFailedSaves('owner');
+    await first.recordStorage.setItem('simulate-disk-fault', '');
+    await first.retryFailedSaves('other');
+    const restart = async (name: string) => {
+      const again = await loadStorage('device=refused&restart=' + name);
+      await again.bindRecords('owner', 'owner');
+      return again.recordStorage.getItem(diaryKey);
+    };
+    assert.notEqual(await restart('before'), days);
+    await first.retryFailedSaves('owner');
+    assert.equal(await restart('after'), days);
+  } finally { hooks.deregister(); }
+});
+
 test('a reply that never came · what was written, undone or deleted since stands, and the text sent before is no other version', async () => {
   const hooks = memoryDevices();
   try {

@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View
 import { Button, Card, Chip, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
+import { useUnsaved } from '@/lib/useUnsaved';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
 import { addBreakIdea, BREAK_IDEA_SAMPLES, breakIdeas, removeBreakIdea, restoreBreakIdea } from './store';
@@ -63,6 +64,7 @@ export function BreakIdeasSheet({ visible, onClose }: { visible: boolean; onClos
   const { height: windowHeight } = useWindowDimensions();
   const list = breakIdeas.useValue();
   const [draft, setDraft] = useState('');
+  useUnsaved(!!draft.trim());
   const maxBodyHeight = Math.max(220, Math.round(windowHeight * 0.62));
   const add = (text: string) => {
     if (!text.trim()) return;

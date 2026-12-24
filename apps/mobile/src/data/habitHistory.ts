@@ -4,20 +4,25 @@ import type { HabitLog, Page } from '../lib/shared.ts';
 
 // A missing date is meaningful only after the server has returned the last page, in log_date.desc order.
 // Do not apply the generic 5,000-row cap to a read that can cause writes or a destructive goal change.
+export function addHistory(id: string, all: HabitLog[], rows: readonly HabitLog[]) {
+  for (const row of rows) {
+    if (row.habit_id !== id || !['completed', 'frozen', 'skipped'].includes(row.status)
+      || !Number.isSafeInteger(row.count) || row.count < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(row.log_date)
+      || (all.length && all[all.length - 1].log_date <= row.log_date)) {
+      throw new Error('Invalid habit log order');
+    }
+    all.push(row);
+  }
+  return all;
+}
+
 export async function readHabitHistory(id: string, read: (offset: number, limit: number) => Promise<Page<HabitLog>>) {
   const all: HabitLog[] = [];
   const limit = 100;
   for (;;) {
     const { items, nextOffset } = await read(all.length, limit);
     if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid habit log page');
-    for (const row of items) {
-      if (row.habit_id !== id || !['completed', 'frozen', 'skipped'].includes(row.status)
-        || !Number.isSafeInteger(row.count) || row.count < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(row.log_date)
-        || (all.length && all[all.length - 1].log_date <= row.log_date)) {
-        throw new Error('Invalid habit log order');
-      }
-      all.push(row);
-    }
+    addHistory(id, all, items);
     if (nextOffset === null) return all;
     if (items.length !== limit || nextOffset !== all.length) throw new Error('Incomplete habit log page');
   }

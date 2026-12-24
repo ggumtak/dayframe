@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { MAX_DIARY_CHARS, parsePlainDate, serializeDiaryMap } from './model.ts';
 import {
-  addRewriteStarter, countRewrites, deleteRewrite, mergeRewriteMaps, parseRewriteMap, REWRITE_STARTERS, rewriteEntries, rewriteId, rewriteStatus,
+  addRewriteStarter, countRewrites, deleteRewrite, mergeRewriteDays, mergeRewriteMaps, parseRewriteMap, REWRITE_STARTERS, rewriteEntries, rewriteId, rewriteStatus,
   rewriteWeek, savedRewrites, selectRewriteVersion, writeHappiness, writeRewrite, type RewriteMap,
 } from './rewrite.ts';
 
@@ -202,7 +202,10 @@ test('a legacy first entry survives independent drafts, covers, edits, version s
   assert.equal(week.filter(d => d.done).length, 1);
   const removed = deleteRewrite(swapped, day, 'second');
   assert.deepEqual(entries(removed).map(rewriteId), ['legacy', 'third']);
-  assert.equal(writeRewrite(removed, day, 'draft', '늦은 수정', later, middle), removed);
+  // Text typed on after another device deleted the entry is kept as an entry of its own; the deleted id stays deleted.
+  const late = writeRewrite(removed, day, 'draft', '늦은 수정', later, middle);
+  assert.deepEqual(entries(late).map(rewriteId).sort(), ['legacy', 'restore-second', 'third']);
+  assert.deepEqual(late[day].deletedIds, removed[day].deletedIds);
   assert.deepEqual(entries(deleteRewrite(removed, day, 'legacy')), [entries(three)[2]]);
   const empty = deleteRewrite(removed, day);
   assert.equal(rewriteStatus(empty[day]), 'empty');
@@ -212,4 +215,32 @@ test('a legacy first entry survives independent drafts, covers, edits, version s
   const fresh = writeRewrite(empty, day, 'draft', '새 초안', later, null, 'new');
   assert.equal(rewriteStatus(fresh[day]), 'draft');
   assert.deepEqual(entries(mergeRewriteMaps(swapped, fresh)), entries(fresh));
+});
+
+test('what was written on one phone stays when the entry was deleted on another meanwhile', () => {
+  for (const id of ['legacy', 'second']) {
+    const base = writeRewrite({}, day, 'cover', original, now, null, id), entry = rewriteEntries(base[day])[0];
+    const deleted = deleteRewrite(base, day);
+    const written = writeRewrite(base, day, 'save', positive, later, entry);
+    const both = [mergeRewriteDays(written[day], deleted[day], base[day]), mergeRewriteDays(deleted[day], written[day], base[day])];
+    for (const merged of both) {
+      assert.deepEqual(rewriteEntries(merged).map(item => [rewriteId(item), item.original, item.rewrite]), [['restore-' + id, original, positive]]);
+      // The phone that deleted it, an untouched phone and a second try of the same exchange all end there.
+      assert.deepEqual(mergeRewriteDays(deleted[day], merged, deleted[day]), merged);
+      assert.deepEqual(mergeRewriteDays(base[day], merged, base[day]), merged);
+      assert.deepEqual(mergeRewriteDays(merged, merged, base[day]), merged);
+    }
+    // Not written on since: the deletion stands, also where nothing says what was there before.
+    assert.deepEqual(rewriteEntries(mergeRewriteDays(base[day], deleted[day], base[day])), []);
+    assert.deepEqual(rewriteEntries(mergeRewriteDays(base[day], deleted[day])), []);
+
+    // The deletion arrived while the text was being typed.
+    const typed = writeRewrite(deleted, day, 'draft', positive, later, entry);
+    assert.deepEqual(rewriteEntries(typed[day]).map(item => [rewriteId(item), item.original, item.draft]), [['restore-' + id, original, positive]]);
+    const more = writeRewrite(typed, day, 'save', positive + '!', later, rewriteEntries(typed[day])[0]);
+    assert.deepEqual(rewriteEntries(more[day]).map(item => [item.rewrite, item.otherVersions]), [[positive + '!', undefined]]);
+    // Nothing typed, or all of it cleared again: it stays deleted.
+    assert.equal(writeRewrite(deleted, day, 'draft', '', later, entry), deleted);
+    assert.deepEqual(rewriteEntries(deleteRewrite(more, day)[day]), []);
+  }
 });

@@ -58,3 +58,36 @@ test('leaving the assistant aborts each running room and ignores a late result',
     assert.equal(applied, 0);
     assert.equal(runtime.getAskGlobalSummary().activeCount, 0);
 }));
+
+test('a private answer and a failed request are known to be only in memory', () => withRuntime(async runtime => {
+  runtime.resetAllAskRuntimes();
+  assert.equal(runtime.askRoomsKeepText(), false);
+  const turn = { text: 'synthetic request', previewOnly: false, onFinish: () => false as const };
+  const answer = async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never);
+  await runtime.runAskInBackground({ ...turn, roomId: 'stored', execute: answer });
+  assert.equal(runtime.askRoomsKeepText(), false);
+  await runtime.runAskInBackground({ ...turn, roomId: 'private', privateTurn: true, execute: answer });
+  assert.equal(runtime.askRoomsKeepText(), true);
+  runtime.clearAskRoomRuntime('private');
+  assert.equal(runtime.askRoomsKeepText(), false);
+  const stay = runtime.registerAskScreenMount();
+  await runtime.runAskInBackground({ ...turn, roomId: 'failed', execute: async () => { throw new Error('offline'); } });
+  stay();
+  assert.equal(runtime.askRoomsKeepText(), true);
+  runtime.clearAskRoomError('failed');
+  assert.equal(runtime.askRoomsKeepText(), false);
+}));
+
+test('a request in another assistant screen waits until its result is dealt with, a weekly review only while it is made', async () => {
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    const stub = specifier === '@/lib/localStore' ? 'export function registerAccountStoreReset() {}'
+      : specifier === './errors' ? 'export class AiError extends Error {}' : undefined;
+    return stub ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) } : next(specifier, context);
+  } });
+  try {
+    const { channelWaits, REVIEW_CHANNEL } = await import('./useAiRequest.ts');
+    const statuses = ['idle', 'loading', 'done', 'error'] as const;
+    assert.deepEqual(statuses.map((status) => channelWaits('organize', status)), [false, true, true, true]);
+    assert.deepEqual(statuses.map((status) => channelWaits(REVIEW_CHANNEL, status)), [false, true, false, false]);
+  } finally { hooks.deregister(); }
+});

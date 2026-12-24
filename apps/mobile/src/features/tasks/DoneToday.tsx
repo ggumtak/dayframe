@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { Icon, SectionCard, Txt } from '@/components/ui';
@@ -9,6 +9,7 @@ import { keys } from '@/data/keys';
 import { type DoneToday as Done, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { writePreference } from '@/features/settings/accountPreferences';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { onBack } from '@/lib/back';
 import { deviceTimeZone, formatTime, sameInstant, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -75,11 +76,10 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
   // Selection belongs to this list: Android back ends it first, and leaving the tab ends it.
   useFocusEffect(useCallback(() => {
     if (!selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setSelectedKeys(null);
       return true;
     });
-    return () => back.remove();
   }, [selecting]));
   useFocusEffect(useCallback(() => () => setSelectedKeys(null), []));
 

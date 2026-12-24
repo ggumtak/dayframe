@@ -19,12 +19,16 @@ export async function endRefused(session: { id: string; started_at: string; plan
   return seconds < MIN_RECORD_SECONDS ? null : new Date(end).toISOString();
 }
 
-/** It is over here: nothing announces or counts it as if it had run to its end. */
-export async function closeRefused(session: { id: string; started_at: string; planned_seconds: number }, ended_at: string): Promise<void> {
+/** It is over here: nothing announces or counts it as if it had run to its end. `another`: the alerts are already that session's. */
+export async function closeRefused(
+  session: { id: string; started_at: string; planned_seconds: number }, ended_at: string, another = false,
+): Promise<void> {
   const seconds = (Date.parse(ended_at) - Date.parse(session.started_at)) / 1000;
   if (seconds < session.planned_seconds && session.planned_seconds !== STOPWATCH_MAX_SECONDS) markCut(session.id);
-  void cancelAlert('focus');
-  void cancelAlert('rest');
+  if (!another) {
+    void cancelAlert('focus');
+    void cancelAlert('rest');
+  }
   if ((await focusSessionModReady()).id === session.id) setFocusSessionMod(EMPTY_SESSION_MOD);
 }
 

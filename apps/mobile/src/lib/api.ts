@@ -1,5 +1,5 @@
 import type { Resolution, Settlement } from '../../../../packages/shared/meditation';
-import { readHabitHistory } from '../data/habitHistory';
+import { addHistory, readHabitHistory } from '../data/habitHistory';
 
 import { ApiFailure } from './apiErrors';
 import { accessToken, refreshedToken } from './auth';
@@ -11,6 +11,7 @@ import type {
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
 import { fetchText } from './supabaseFetch';
+import { changedRows, refusedRead, tableRows } from './tableRows';
 import { tokenOwner } from './tokenOwner';
 
 export {
@@ -43,6 +44,8 @@ export function errorMessage(error: unknown): string {
 type Query = Record<string, string | number | undefined>;
 interface Options {
   method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number;
+  /** A table read, by the account's own rules there, instead of a request to the app's endpoint. */
+  readTable?: 'tasks_with_kind' | 'task_tags' | 'habit_logs';
   owner?: string; insertTable?: BackupTable | 'rpc/create_tasks_with_kind'; retryUnauthorized?: boolean;
 }
 
@@ -76,7 +79,8 @@ async function send(path: string, options: Options, token: string | null) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
-    const url = options.insertTable ? env.supabaseUrl + '/rest/v1/' + options.insertTable : apiBase + path;
+    const table = options.readTable ?? options.insertTable;
+    const url = table ? env.supabaseUrl + '/rest/v1/' + table : apiBase + path;
     return await fetchText(url + (search ? '?' + search : ''), {
       method: options.method ?? 'GET',
       headers: {
@@ -200,6 +204,7 @@ export function accountApi(owner: string) {
     createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
     task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
+    updateTask: (id: string, patch: TaskPatch) => request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: patch }),
     attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
     detachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'DELETE' }),
     focusSessions: () => pages<FocusSession>('/focus-sessions'),
@@ -208,6 +213,26 @@ export function accountApi(owner: string) {
       request<FocusSession>('/focus-sessions/' + id + '/finish', { owner, method: 'POST', body: input }),
   };
 }
+
+let tablesRefused = false;
+/** Ten times the rows of an ordinary page may take a slow connection longer. */
+const TABLE_TIMEOUT_MS = 60_000;
+/**
+ * A whole list straight from its table: a thousand rows for each request instead of a hundred, which is what years of
+ * records need. The same session and the same rows. Should the server refuse, `old` asks the app's endpoint.
+ */
+async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Query, old: () => Promise<T[]>): Promise<T[]> {
+  if (tablesRefused) return old();
+  try {
+    return await tableRows<T>((offset, limit) => request<T[]>('', { readTable: table, timeoutMs: TABLE_TIMEOUT_MS, query: { ...query, limit, offset } }));
+  } catch (error) {
+    if (!refusedRead(error)) throw error;
+    // An expired session is not about the table. The other way asks for a new sign-in where that is due.
+    if ((error as ApiFailure).status !== 401) tablesRefused = true;
+    return old();
+  }
+}
+const TASK_ORDER = 'position.asc,id.asc';
 
 export const api = {
   me: () => request<User>('/me'),
@@ -226,11 +251,19 @@ export const api = {
   updateTag: (id: string, name: string) => json<Tag>('/tags/' + id, 'PATCH', { name }),
   deleteTag: (id: string) => request<void>('/tags/' + id, { method: 'DELETE' }),
 
-  openTasks: () => backupPages<Task>((offset, limit) =>
-    request('/tasks', { query: { include_kind: 'true', state: 'open', offset, limit } })),
+  openTasks: () => wholeTable<Task>('tasks_with_kind', { completed_at: 'is.null', order: TASK_ORDER }, () => backupPages((offset, limit) =>
+    request('/tasks', { query: { include_kind: 'true', state: 'open', offset, limit } }))),
   // Listed by position, not by date: stopping early would leave out any finished task, even today's.
-  completedTasks: () => backupPages<Task>((offset, limit) =>
-    request('/tasks', { query: { include_kind: 'true', state: 'completed', offset, limit } })),
+  completedTasks: () => wholeTable<Task>('tasks_with_kind', { completed_at: 'not.is.null', order: TASK_ORDER }, () => backupPages((offset, limit) =>
+    request('/tasks', { query: { include_kind: 'true', state: 'completed', offset, limit } }))),
+  /** Tasks written at or after `since`, or undefined when there are too many, or no way to ask. */
+  async tasksChanged(since: string): Promise<Task[] | undefined> {
+    if (tablesRefused) return;
+    return changedRows((from, limit) => request<Task[]>('', { readTable: 'tasks_with_kind',
+      query: { updated_at: 'gte.' + from, order: 'updated_at.asc,id.asc', limit } }), since);
+  },
+  completedFrom: (offset: number) => request<Pick<Task, 'id'>[]>('', { readTable: 'tasks_with_kind',
+    query: { select: 'id', completed_at: 'not.is.null', order: TASK_ORDER, limit: 2, offset } }),
   completedSubtasks: (parentId: string) => all<Task>('/tasks', { include_kind: 'true', state: 'completed', parent_task_id: parentId }),
   completionsSince: (from: string) => all<TaskCompletion>('/task-completions', { from }),
   task: (id: string) => request<Task>('/tasks/' + id, { query: { include_kind: 'true' } }),
@@ -240,7 +273,8 @@ export const api = {
   completeTask: (id: string, input: CompleteTaskInput) => json<TaskCompletion>('/tasks/' + id + '/complete', 'POST', input),
   reopenTask: (id: string) => request<Task>('/tasks/' + id + '/reopen', { method: 'POST' }),
   rescheduleOverdue: () => request<RescheduleResult>('/tasks/reschedule-overdue', { method: 'POST' }),
-  taskTags: () => backupPages<TaskTag>((offset, limit) => request('/task-tags', { query: { offset, limit } })),
+  taskTags: () => wholeTable<TaskTag>('task_tags', { order: 'task_id.asc,tag_id.asc' }, () =>
+    backupPages((offset, limit) => request('/task-tags', { query: { offset, limit } }))),
   attachTag: (taskId: string, tagId: string) => request<void>('/tasks/' + taskId + '/tags/' + tagId, { method: 'PUT' }),
   detachTag: (taskId: string, tagId: string) => request<void>('/tasks/' + taskId + '/tags/' + tagId, { method: 'DELETE' }),
 
@@ -248,8 +282,8 @@ export const api = {
   createHabit: (input: HabitInput) => json<Habit>('/habits', 'POST', input),
   updateHabit: (id: string, patch: HabitPatch) => json<Habit>('/habits/' + id, 'PATCH', patch),
   deleteHabit: (id: string) => request<void>('/habits/' + id, { method: 'DELETE' }),
-  habitLogs: (id: string) => readHabitHistory(id, (offset, limit) =>
-    request<Page<HabitLog>>('/habits/' + id + '/logs', { query: { offset, limit } })),
+  habitLogs: async (id: string) => addHistory(id, [], await wholeTable<HabitLog>('habit_logs', { habit_id: 'eq.' + id, order: 'log_date.desc' }, () =>
+    readHabitHistory(id, (offset, limit) => request<Page<HabitLog>>('/habits/' + id + '/logs', { query: { offset, limit } })))),
   recentHabitLogs: (id: string, limit = 90) => firstPages<HabitLog>('/habits/' + id + '/logs', {}, limit),
   insertStepLog: (owner: string, id: string, date: string) =>
     request<unknown>('/habits/' + id + '/step-logs/' + date, { owner, retryUnauthorized: false, method: 'PUT' }),
