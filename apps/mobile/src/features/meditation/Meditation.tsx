@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppState, Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
@@ -18,7 +18,7 @@ import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { useTheme } from '@/theme';
 
-import { bells, bellTimes, copy as c, fadeAfter, importError, soundNames, targetReason } from './copy';
+import { bells, bellTimes, copy as c, credits, fadeAfter, importError, soundNames, targetReason } from './copy';
 import { changeSettings, defaults, meditationPrefix, type Meditation, settings, sounds } from './state';
 import type { Receipt } from './settlement';
 import { prepare, resolveTarget, startMeditation } from './targets';
@@ -68,6 +68,11 @@ function Action({ label, onPress, selected = false, primary = false, disabled = 
     })}>
     <Txt variant="bodyStrong" style={{ textAlign: 'center', color: primary ? colors.onAccent : selected ? colors.accentText : colors.text }}>{label}</Txt>
   </Pressable>;
+}
+
+function Link({ url, children }: { url: string; children: string }) {
+  return <Txt variant="caption" tone="muted" accessibilityRole="link" style={{ textDecorationLine: 'underline' }}
+    onPress={() => void Linking.openURL(url).catch(() => showToast('링크를 열지 못했습니다.', { tone: 'error' }))}>{children}</Txt>;
 }
 
 export function ModePicker({ value, pick, onBreak }: { value: Choice; pick(mode: Choice): void; onBreak: boolean }) {
@@ -299,17 +304,14 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
           </>}
         </>}
         {sheet === c.sound && <>
-          {sounds.map(id => <View key={id} style={{ gap: 6 }}>
-            {id === 'amb_rain' ? <Txt tone="muted">자연·배경음</Txt> : id === 'bgm_dawn' ? <Txt tone="muted">명상 음악</Txt> : null}
-            <View style={row}>
-              <Action grow selected={!local && s.soundId === id} label={soundNames[id]} onPress={() => {
-                report(accessMeditation(owner, b => changeSettings(b, { soundId: id })).then(async () => {
-                  if (local) await invoke(owner, 'select', { id: '' });
-                  close();
-                }));
-              }} />
-              <Action disabled={!native || !s.soundVolume} label={c.listen} onPress={() => preview(id)} />
-            </View>
+          {sounds.map(id => <View key={id} style={row}>
+            <Action grow selected={!local && s.soundId === id} label={soundNames[id]} onPress={() => {
+              report(accessMeditation(owner, b => changeSettings(b, { soundId: id })).then(async () => {
+                if (local) await invoke(owner, 'select', { id: '' });
+                close();
+              }));
+            }} />
+            <Action disabled={!native || !s.soundVolume} label={c.listen} onPress={() => preview(id)} />
           </View>)}
           {volume('soundVolume')}<Txt tone="muted">{c.mine}</Txt>
           {Object.entries(tracks).map(([id, title]) => <View key={id} style={row}>
@@ -324,6 +326,14 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
               <Action label={c.cancel} onPress={() => report(invoke(owner, 'cancelImport'))} />
             </View>}
           <Txt>{c.privacy}</Txt><Txt tone="muted">{c.limits}</Txt><Txt tone="muted">{c.dnd}</Txt>
+          <View style={{ gap: 4 }}>
+            <Txt variant="caption" tone="muted">{c.credit}</Txt>
+            <Txt variant="caption" tone="muted">{c.creditNote}</Txt>
+            {credits.map(item => <Txt key={item.sound} variant="caption" tone="muted">
+              {soundNames[item.sound]}: <Link url={item.url}>{item.by}</Link>
+              {'terms' in item && <> · <Link url={item.terms}>{item.licence}</Link></>}
+            </Txt>)}
+          </View>
         </>}
         {sheet === c.rename && <>
           <TextInput value={text} maxLength={80} accessibilityLabel={c.rename} onChangeText={input} style={{ minHeight: 48, color: colors.text, fontSize: 18 }} />

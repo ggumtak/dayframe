@@ -85,11 +85,11 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
       RandomAccessFile(part,"rw").use { cutter.finish(it); it.fd.sync() }
       trimmed = true
     }
-    var info = inspect(part)
+    var info = inspect(added(part))
     if (tooLong(cutter,info.frames*1000/info.rate)) {
       if (!cutter.mp4) throw Refused(TOO_LONG)
       shorten()
-      info = inspect(part)
+      info = inspect(added(part))
       trimmed = true
     }
     probe(info,0)
@@ -100,7 +100,7 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   }
   // An MP4 file keeps its index in one place, so its first packets are written into a new file, unchanged.
   private fun shorten() {
-    val ex = open(part)
+    val ex = open(added(part))
     var out: MediaMuxer? = null
     try {
       ex.selectTrack(0)
@@ -126,12 +126,12 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   }
   private fun probe(info: AudioInfo, start: Long) {
     var frames = 0
-    decode(part,info,start,{ cancelled || frames >= info.rate/2 }) { frames++ }
+    decode(added(part),info,start,{ cancelled || frames >= info.rate/2 }) { frames++ }
     check(frames >= info.rate/3 && !cancelled)
   }
   // Reads the packets without decoding them.
   private fun realFrames(rate: Int): Long {
-    val ex = open(part)
+    val ex = open(added(part))
     try {
       ex.selectTrack(0)
       var last = 0L
@@ -151,16 +151,23 @@ internal class ImportJob(val journal: Journal, private val progress: () -> Unit)
   fun cleanup() { part.delete(); short.delete() }
 }
 
-private fun open(file: File): MediaExtractor {
+/** Where a song is read from: a file the owner added, or a sound that comes with the app. */
+internal fun interface Input { fun into(ex: MediaExtractor) }
+internal fun added(file: File) = Input { it.setDataSource(file.path) }
+// Read in place, so the sounds must stay uncompressed in the APK. Android's tools leave .ogg files alone.
+internal fun builtIn(ctx: Context, raw: Int) = Input { ex ->
+  ctx.resources.openRawResourceFd(raw).use { ex.setDataSource(it.fileDescriptor,it.startOffset,it.length) }
+}
+private fun open(input: Input): MediaExtractor {
   val ex = MediaExtractor()
-  try { ex.setDataSource(file.path) } catch (e: Throwable) { ex.release(); throw e }
+  try { input.into(ex) } catch (e: Throwable) { ex.release(); throw e }
   return ex
 }
 
 internal val RATES = listOf(22050,24000,32000,44100,48000) // Speech is often recorded at the first two.
 internal data class AudioInfo(val rate: Int, val frames: Long)
-internal fun inspect(file: File): AudioInfo {
-  val ex = open(file)
+internal fun inspect(input: Input): AudioInfo {
+  val ex = open(input)
   try {
     require(ex.trackCount == 1 && ex.drmInitData == null)
     val f = ex.getTrackFormat(0)
@@ -199,8 +206,8 @@ private fun interface SampleSink { fun emit(sample: Int) }
 
 // Decode on a producer only. Seek before the resume cursor, then trim by output PTS.
 // MediaCodec handles gapless delay/padding from the extractor format.
-private fun decode(file: File, info: AudioInfo, start: Long, done: () -> Boolean, sink: SampleSink) {
-  val ex = open(file)
+private fun decode(input: Input, info: AudioInfo, start: Long, done: () -> Boolean, sink: SampleSink) {
+  val ex = open(input)
   var codec: MediaCodec? = null
   try {
     ex.selectTrack(0)
@@ -255,13 +262,14 @@ private fun decode(file: File, info: AudioInfo, start: Long, done: () -> Boolean
   } finally { try { codec?.release() } finally { ex.release() } }
 }
 
-internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable {
+internal class Song(input: Input, val info: AudioInfo, startMs: Long, gain: Double) : Closeable {
   private val ready = ArrayBlockingQueue<ShortArray>(40)
   private val free = ArrayBlockingQueue<ShortArray>(42)
   private var block = ShortArray(0)
   private var index = 0
   @Volatile private var closed = false
   @Volatile private var failed = false
+  private val traced = Log.isLoggable("DayframeMeditation",Log.DEBUG)
   private val worker = kotlin.concurrent.thread(name="meditation-decode") {
     try {
       val rate = info.rate
@@ -269,7 +277,7 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
       val overlap = rate*Tuning.SEAM_MS/1000
       val head = ShortArray(overlap)
       var pos = 0
-      decode(file,info,0,{ closed || pos == overlap }) { head[pos++] = it.toShort() }
+      decode(input,info,0,{ closed || pos == overlap }) { head[pos++] = it.toShort() }
       var start = startMs*rate/1000
       var end = info.frames
       if (start >= end) start = overlap + (start-overlap)%(end-overlap)
@@ -278,10 +286,13 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
       var again = -1L // Where this pass began, once the song repeats.
       while (!closed) {
         var frame = start
-        decode(file,info,start,{ closed || frame >= end }) { value ->
+        var sound = 0.0
+        var apart = 0.0
+        decode(input,info,start,{ closed || frame >= end }) { value ->
           val j = (frame - (end-overlap)).toInt()
+          if (traced && j >= 0) { sound += value.toDouble()*value; apart += (value-head[j]).toDouble()*(value-head[j]) }
           val mixed = if (j < 0) value else (value*(overlap-j)+head[j]*j)/overlap
-          buf[at++] = (mixed * Tuning.IMPORTED * seam(frame,end,rate,again)).toInt().toShort()
+          buf[at++] = (mixed * gain * seam(frame,end,rate,again)).toInt().toShort()
           if (at == buf.size) {
             ready.put(buf)
             buf = free.take()
@@ -290,6 +301,8 @@ internal class Song(file: File, val info: AudioInfo, startMs: Long) : Closeable 
           frame++
         }
         if (closed) break
+        // For the emulator test: how far the end is from the beginning it runs into, in percent of its loudness.
+        if (traced) Log.d("DayframeMeditation","join ${(100*sqrt(apart/max(1.0,sound))).roundToInt()}")
         val real = loopEnd(frame,start,end,rate)
         // A resume point can fall past the real end. Only the first pass may start anywhere but the beginning.
         if (real != null) end = real else check(start > overlap)

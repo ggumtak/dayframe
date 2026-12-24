@@ -52,7 +52,7 @@ const imported = { measure: page => page.evaluate(() => window.fixture({
   tracks: { demo: '새벽 바다 위로 번지는 햇살과 느린 피아노 연주곡' }, local: 'demo',
 })) };
 const importing = percent => ({ measure: page => page.evaluate(n => window.fixture({ importing: n }), percent) });
-const sheets = [click('명상'), snap('idle'), click('4분 뒤 소리가 작아져요'), snap('fade'), close, click('끝까지 소리가 이어져요'), click('3분'), snap('full'), click('배경 소리'), snap('sound'), close,
+const sheets = [click('명상'), snap('idle'), click('4분 뒤 소리가 작아져요'), snap('fade'), close, click('끝까지 소리가 이어져요'), click('3분'), snap('full'), click('배경 소리'), snap('sound'), { measure: page => page.getByText('CC BY 4.0').scrollIntoViewIfNeeded({ timeout: 6000 }) }, snap('credits'), close,
   click('종소리'), snap('bells'), close, click('할 일·습관'), snap('binding'), close, click('직접 입력'), { measure: page => page.getByPlaceholder('1~180분').focus({ timeout: 6000 }) }];
 const session = [click('명상'), click('명상 시작'), { expectText: '명상 중' }, snap('playing'), { measure: page => page.evaluate(() => window.silence()) }, snap('silent'), click('중간 종소리'), snap('interval'), close, click('일시정지'),
   snap('paused'), click('명상 마치기'), snap('finish'), close, click('취소')];

@@ -8,9 +8,8 @@ class TimelineTest {
   private val minute = 60L*r
   private fun timeline(interval: Int = 5, end: Boolean = true, gain: Double = 1.0) =
     Timeline(r, interval, end, ShortArray(5*r/2) { 12000 }, ShortArray(9*r/2) { 16000 }, 1.0, gain)
-  @Test fun assetLengthsAtEveryPlaybackRate() {
+  @Test fun bellLengthsAtEveryPlaybackRate() {
     for (rate in listOf(RATE,32000,44100,48000)) {
-      assertEquals(rate * 48, outputFrames(1152000, rate))
       assertEquals(rate * 9 / 2, outputFrames(108000, rate))
       assertEquals(rate * 5 / 2, outputFrames(60000, rate))
     }

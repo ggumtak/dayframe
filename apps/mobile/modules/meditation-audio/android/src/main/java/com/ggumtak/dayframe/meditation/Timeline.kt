@@ -12,8 +12,8 @@ internal object Tuning {
   const val END_MS = 6000 // The background's own fade-out before the end of the session.
   const val QUIET_BELL = .6 // How loud a bell is in silence, against the same bell over the background.
   const val QUIET_BELL_RISE_MS = 80 // Softens its strike in silence.
-  const val IMPORTED = .42 // Imported music against the built-in sounds.
-  const val SEAM_MS = 150 // Imported music overlaps itself this long where it repeats.
+  const val IMPORTED = .42 // Imported music against the built-in sounds, whose files already have their level.
+  const val SEAM_MS = 150 // Every background overlaps itself this long where it repeats. The built-in files repeat this much of their beginning at the end.
   const val CUT_FADE_MS = 4000 // A song cut at 40 minutes dies away over this long
   const val CUT_RETURN_MS = 1500 // and comes back over this long.
 }

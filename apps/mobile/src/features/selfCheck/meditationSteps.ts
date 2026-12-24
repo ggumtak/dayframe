@@ -1,5 +1,5 @@
 import { reconcile } from '../meditation/settlement';
-import { defaults } from '../meditation/state';
+import { defaults, sounds } from '../meditation/state';
 import { attach, audio, command, detachMeditation, invoke, reserve, snapshot } from '../meditation/transport';
 
 // The meditation part of the emulator smoke test, one step per link, in the order the app itself uses the module.
@@ -27,7 +27,7 @@ async function refused(job: Promise<unknown>, what: string) {
 }
 
 async function start(id: string, durationMinutes: number, extra: Partial<typeof defaults> = {}) {
-  const source = snapshot()?.local || defaults.soundId; // Whichever sound is the default. Its length does not matter here.
+  const source = snapshot()?.local || extra.soundId || defaults.soundId;
   const settings = { ...defaults, durationMinutes, intervalBellMinutes: 0, fadeAfterMinutes: 0, ...extra };
   const spec = { settings, revision: 0, zone: 'UTC', hour: 0, date: new Date().toISOString().slice(0, 10), target: null };
   const { live } = await reserve(OWNER, token => invoke(OWNER, 'start', { token, id, command: id, spec, source }));
@@ -74,8 +74,11 @@ const steps = {
   async start() {
     const opened = await attach(OWNER);
     expect(!opened.live && !opened.pending && !opened.interrupted, 'the journal is not empty', opened);
-    await invoke(OWNER, 'preview', { source: defaults.soundId, spec: { settings: defaults } });
-    await audio.stopPreview();
+    for (const source of sounds) { // Every sound of the app opens and plays.
+      await invoke(OWNER, 'preview', { source, spec: { settings: defaults } });
+      await sleep(1000);
+      await audio.stopPreview();
+    }
     await start(LONG, 3);
     await refused(reserve(OWNER, async () => {}), 'a second timer'); // As the other focus timers ask.
     return advances();
@@ -134,10 +137,11 @@ const steps = {
     expect(events > 0, 'the app was not told');
     return { active, elapsed, events };
   },
-  /** Fades from minute 1 to 3, then only a bell each minute. The script turns the screen off and reads the player's log. */
+  /** Fades from minute 1 to 3, then only a bell each minute. The script turns the screen off and reads the player's log.
+   * The singing bowl repeats after 134 seconds, before the silence. A steady tone would show a bad join best. */
   async timeline() {
     await attach(OWNER);
-    await start(TIMELINE, 5, { fadeAfterMinutes: 1, intervalBellMinutes: 1 });
+    await start(TIMELINE, 5, { fadeAfterMinutes: 1, intervalBellMinutes: 1, soundId: 'amb_drone' });
     return {};
   },
   /** It ended by itself with the screen off, and in the meantime told nobody that something was wrong. */

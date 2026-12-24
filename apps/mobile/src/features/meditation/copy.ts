@@ -1,6 +1,14 @@
 import { fadeMinutes, type Meditation } from '../../../../../packages/shared/meditation.ts';
 
-export const soundNames = { amb_rain: '빗소리', amb_waves: '파도 소리', amb_drone: '깊은 울림', bgm_dawn: '새벽 안개' };
+export const soundNames = { amb_rain: '빗소리', amb_waves: '파도 소리', amb_drone: '싱잉볼 울림', bgm_dawn: '시냇물 소리' };
+/** Where each recording comes from. The bowl's licence (CC BY 4.0) asks for the author, both links and a word on what was changed. */
+export const credits = [
+  { sound: 'amb_rain', by: 'Rain_Loop · Snoopy20111 · CC0', url: 'https://freesound.org/people/Snoopy20111/sounds/399072/' },
+  { sound: 'amb_waves', by: 'Calm ocean waves · SamsterBirdies · CC0', url: 'https://freesound.org/people/SamsterBirdies/sounds/578524/' },
+  { sound: 'amb_drone', by: 'Quartz crystal singing bowl · juskiddink', url: 'https://freesound.org/people/juskiddink/sounds/129219/',
+    licence: 'CC BY 4.0', terms: 'https://creativecommons.org/licenses/by/4.0/' },
+  { sound: 'bgm_dawn', by: 'Brook, Stream, flowing water · TRP · CC0', url: 'https://freesound.org/people/TRP/sounds/567730/' },
+] as const;
 export const copy = {
   title: '명상', start: '명상 시작', playing: '명상 중', pause: '일시정지', resume: '이어하기', time: '시간 설정',
   sound: '배경 소리', bell: '종소리', target: '할 일·습관', none: '설정 안 함', unbind: '연결 안 함',
@@ -35,6 +43,7 @@ export const copy = {
     habit: '끊긴 명상은 저장했고, 습관은 체크 안 했어요', task: '끊긴 명상은 저장했고, 할 일은 완료 안 했어요',
     none: '하던 명상이 끊겨 그때까지 시간은 저장했어요',
   },
+  credit: '음원 출처', creditNote: 'Freesound.org 음원을 잘라 처음과 끝을 이어 붙이고 소리 크기를 조절했어요.',
   fade: '소리 작아지는 때', fadeOff: '끝까지 소리가 이어져요', silent: '이제 소리 없이 명상 중이에요', inputFade: '1~180분',
   fadeLate: '작아지는 때보다 명상이 짧아서 이번에는 끝까지 소리가 이어져요.',
   fadeNote: '배경 소리가 ' + fadeMinutes + '분 동안 천천히 작아지고, 그 뒤에는 종소리만 울려요.',

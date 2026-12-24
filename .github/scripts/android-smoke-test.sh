@@ -558,6 +558,10 @@ adb shell dumpsys battery reset
 adb shell setprop log.tag.DayframeMeditation INFO
 grep -q "mWakefulness=Awake" "$out/meditation-power.txt" && med_fail "silence: the screen was not off"
 python3 .github/scripts/android-meditation-seconds.py < "$out/meditation-seconds.txt" || med_fail "silence: wrong sound or bells"
+# The background ends with a copy of its beginning. What Android decodes there must match it, or the repeat would be heard.
+join="$(grep -oE "join [0-9]+" "$out/meditation-seconds.txt" | head -1 | grep -oE "[0-9]+" || true)"
+echo "The sound's end is ${join:-?}% away from its beginning."
+[[ -n "$join" ]] && (( join <= 20 )) || med_fail "silence: the background does not repeat smoothly, ${join:-no join}"
 med_gone silence
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
