@@ -11,7 +11,7 @@ class PendingActionTest {
   @Test fun aTapIsAnsweredOnceByItsOwnSession() {
     open().save("pause", "s1", 1_000)
     // The app was stopped in between and has just started again.
-    assertEquals("pause", open().take("s1", 5_000))
+    assertEquals(Tap("pause", 1_000), open().take("s1", 5_000))
     assertNull(open().take("s1", 5_001))
   }
 
@@ -19,7 +19,7 @@ class PendingActionTest {
     open().save("stop", "s1", 1_000)
     assertNull(open().take("s2", 2_000))
     assertNull(open().take("", 2_000))
-    assertEquals("stop", open().take("s1", 3_000))
+    assertEquals(Tap("stop", 1_000), open().take("s1", 3_000))
   }
 
   @Test fun anOldTapIsDropped() {

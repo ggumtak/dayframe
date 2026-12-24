@@ -5,7 +5,7 @@ import { breakBannerSchedule } from './breakPopupModel.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { defaultFocusPrefs, eligibleTaskTarget, nextBreak, startableSessions } from './model.ts';
+import { defaultFocusPrefs, eligibleTaskTarget, nextBreak, startableSessions, tapTime } from './model.ts';
 
 test('a start waits only while a first read or cache restore could still reveal a running session', () => {
   const list = [{ id: 'a' }];
@@ -41,4 +41,14 @@ test('a pending switch must recheck the destination before stopping the old focu
   focus.add('b');
   tasks.pop();
   assert.equal(eligible(), false);
+});
+
+test('a button answered late counts at its tap, never before the session nor in the future', () => {
+  assert.equal(tapTime(5_000, 1_000, 9_000), 5_000);
+  assert.equal(tapTime(500, 1_000, 9_000), 1_000);
+  assert.equal(tapTime(9_500, 1_000, 9_000), 9_000);
+  // A button on the screen passes nothing, or its press event.
+  assert.equal(tapTime(undefined, 1_000, 9_000), 9_000);
+  assert.equal(tapTime({ nativeEvent: {} }, 1_000, 9_000), 9_000);
+  assert.equal(tapTime(NaN, 1_000, 9_000), 9_000);
 });

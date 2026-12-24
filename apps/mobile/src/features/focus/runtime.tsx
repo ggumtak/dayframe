@@ -42,7 +42,7 @@ import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
 import { type FocusTarget, markCut, metaStore, noLongBreak, withMode } from './meta';
-import { chainStart, eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, nextRoundId, REST_EXPIRED_GRACE_MS, startableSessions } from './model';
+import { chainStart, eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, nextRoundId, REST_EXPIRED_GRACE_MS, startableSessions, tapTime } from './model';
 import { useGuardChoices, useOpenAppOnStart } from '@/features/appLink/useFocusApps';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
@@ -213,14 +213,15 @@ export interface FocusStatusValue {
     totalRounds?: number | null;
   }) => boolean;
   startFor: (options: StartForOptions) => void;
-  togglePause: () => void;
+  /** `at`: when it was tapped, for a button answered later. */
+  togglePause: (at?: number) => void;
   extendFiveMin: () => void;
   shortenFiveMin: () => void;
   extendBreak: (minutes: number) => void;
   /** `left`: for another task, so a set cut short is not a finished one. */
-  stop: (status: 'completed' | 'cancelled', options?: { skipRest?: boolean; left?: boolean }) => void;
+  stop: (status: 'completed' | 'cancelled', options?: { skipRest?: boolean; left?: boolean; at?: number }) => void;
   /** Finishes the active focus session and completes/checks in the linked task or habit from the floating pill. */
-  completeFromPill: () => void;
+  completeFromPill: (at?: number) => void;
   endRest: () => void;
 }
 
@@ -1311,9 +1312,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      if (session && !state.isRunningStopwatch && state.activeMod.pausedAt === null) {
-        const planned = session.planned_seconds + state.activeMod.extraSeconds;
-        const endsAt = Date.parse(session.started_at) + state.activeMod.pausedMs + planned * 1000;
+      // A kept button (FocusLiveTopBar) is answered just before this runs, when neither change has been drawn yet.
+      const stored = getSessionModSnapshot();
+      const mod = stored.id === session?.id ? stored : state.activeMod;
+      if (session && !state.isRunningStopwatch && mod.pausedAt === null) {
+        const planned = session.planned_seconds + mod.extraSeconds;
+        const endsAt = Date.parse(session.started_at) + mod.pausedMs + planned * 1000;
         if (time >= endsAt && !finishedRef.current.has(session.id)) {
           finishedRef.current.add(session.id);
           void cancelAlert('focus');
@@ -1322,7 +1326,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             task_id: effectiveTarget?.kind === 'task' ? effectiveTarget.id : null,
             habit_id: effectiveTarget?.kind === 'habit' ? effectiveTarget.id : null,
           };
-          const netEnd = Math.max(Date.parse(session.started_at) + 1000, endsAt - state.activeMod.pausedMs);
+          const netEnd = Math.max(Date.parse(session.started_at) + 1000, endsAt - mod.pausedMs);
           const runPrefs = state.activeSessionPrefs;
           const roundsMeta = state.activeRoundsMeta;
           state.actions.finish({ id: session.id, status: 'completed', ended_at: new Date(netEnd).toISOString() });
@@ -1368,7 +1372,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-      } else if (state.sessionsLoaded && !session && state.breakEndsAt !== null) {
+      } else if (state.sessionsLoaded && !session && state.breakEndsAt !== null && restStore.get()) {
         if (time >= state.breakEndsAt) {
           if (finishedRestEndsAtRef.current === state.breakEndsAt) return;
           finishedRestEndsAtRef.current = state.breakEndsAt;
@@ -1517,17 +1521,18 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const togglePause = useCallback(() => {
+  const togglePause = useCallback((at?: number) => {
     if (!running) return;
     haptic.tap();
-    const t = Date.now();
+    const now = Date.now();
+    const t = tapTime(at, activeMod.pausedAt ?? Date.parse(running.started_at), now);
     if (isPaused) {
       const run = taskRun.get();
       if (run?.appointment && run.session === running.id) taskRun.set({ ...run, appointment: undefined });
       const nextPausedMs = activeMod.pausedMs + (t - activeMod.pausedAt!);
       setFocusSessionMod({ id: running.id, pausedAt: null, pausedMs: nextPausedMs, extraSeconds: activeMod.extraSeconds });
-      emitFocusClock(t);
-      const currentElapsed = Math.max(0, (t - new Date(running.started_at).getTime() - nextPausedMs) / 1000);
+      emitFocusClock(now);
+      const currentElapsed = Math.max(0, (now - new Date(running.started_at).getTime() - nextPausedMs) / 1000);
       const currentPlanned = running.planned_seconds + activeMod.extraSeconds;
       const currentRemaining = Math.max(0, currentPlanned - currentElapsed);
       if (!isRunningStopwatch) scheduleRunningAlert(currentRemaining, currentPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
@@ -1587,7 +1592,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     say(`휴식 시간을 ${minutes}분 연장했습니다.`);
   }, [running, rest]);
 
-  const stop = useCallback((status: 'completed' | 'cancelled', options?: { skipRest?: boolean; left?: boolean; taskCompletedAt?: number; silent?: boolean }) => {
+  const stop = useCallback((status: 'completed' | 'cancelled', options?: { skipRest?: boolean; left?: boolean; taskCompletedAt?: number; silent?: boolean; at?: number }) => {
     if (!running || finishedRef.current.has(running.id)) return;
     finishedRef.current.add(running.id);
     void cancelAlert('focus');
@@ -1599,7 +1604,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const nowMs = Date.now();
     const end = completedFocusEnd({
       startedAt: running.started_at, plannedSeconds: running.planned_seconds + (isRunningStopwatch ? 0 : activeMod.extraSeconds),
-    }, activeMod, Math.min(options?.taskCompletedAt ?? nowMs, nowMs), isRunningStopwatch);
+    }, activeMod, Math.min(options?.taskCompletedAt ?? tapTime(options?.at, startedMs, nowMs), nowMs), isRunningStopwatch);
     const sessionNetSeconds = (end - startedMs) / 1000;
     // A run of under a minute is a false start, not focus: it earns no record, round or break.
     const counts = status === 'completed' && sessionNetSeconds >= MIN_RECORD_SECONDS;
@@ -1652,14 +1657,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, recordHabitPomodoroRound, running,
   ]);
 
-  const completeFromPill = useCallback(() => {
+  const completeFromPill = useCallback((at?: number) => {
     if (!running || finishedRef.current.has(running.id)) return;
     const targetNow = activeTarget;
     if (targetNow?.kind === 'task') {
       const task = byId.get(targetNow.id);
       if (task) {
         haptic.success();
-        stop('completed', { skipRest: true, silent: true });
+        stop('completed', { skipRest: true, silent: true, at });
         if (target?.kind === 'task' && target.id === task.id) setTargetState(null);
         complete(task);
         return;
@@ -1668,12 +1673,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (targetNow?.kind === 'habit') {
       const habit = habits?.find((item) => item.id === targetNow.id);
       if (habit) {
-        stop('completed', { skipRest: true, silent: true });
+        stop('completed', { skipRest: true, silent: true, at });
         void logHabitFromFocus(habit);
         return;
       }
     }
-    stop('completed');
+    stop('completed', { at });
   }, [activeTarget, byId, complete, habits, logHabitFromFocus, running, stop, target]);
 
   const finishLinkedTaskImplRef = useRef((at: number) => {

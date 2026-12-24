@@ -89,6 +89,7 @@ class FocusLiveNotificationModule : Module() {
     // The button tapped for this session or break while no screen was there to answer it (null: none). Once only.
     Function("takeAction") { session: String ->
       runCatching { FocusLiveRenderer.takeAction(context, session) }.getOrNull()
+        ?.let { mapOf("action" to it.action, "at" to it.at.toDouble()) }
     }
 
     // The app's accent as it is now, so a routine run's notification (drawn without JavaScript) matches it.

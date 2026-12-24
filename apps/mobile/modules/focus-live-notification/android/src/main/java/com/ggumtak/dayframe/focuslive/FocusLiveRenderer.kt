@@ -189,7 +189,7 @@ internal object FocusLiveRenderer {
 
   /** The tap kept for `session`, once. */
   @Synchronized
-  fun takeAction(context: Context, session: String): String? = pending(context).take(session, System.currentTimeMillis())
+  fun takeAction(context: Context, session: String): Tap? = pending(context).take(session, System.currentTimeMillis())
 
   /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized
