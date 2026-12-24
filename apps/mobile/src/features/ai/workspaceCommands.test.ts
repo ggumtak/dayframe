@@ -191,7 +191,7 @@ test('기록 guide destinations and source labels stay available with a hidden t
   for (const { value, label } of SECTION_OPTIONS) {
     const entry = guideMatches(guide, label)[0];
     assert.equal(entry.id, value);
-    assert.equal(entry.location, (isCollection(value) ? '기록 → 모아보기 → ' : '기록 → ') + label);
+    assert.equal(entry.location, (isCollection(value) ? '기록 → 노트함 → ' : '기록 → ') + label);
     assert.equal(entry.route, '/diary?section=' + value);
     assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
   }

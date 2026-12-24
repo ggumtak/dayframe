@@ -1,4 +1,4 @@
-// 자유노트: entry in 모아보기, list, search, editor, two versions, 최근 지운 글, book link. Invented text only.
+// 자유노트: entry in 노트함, list, search, editor, two versions, 최근 지운 글, book link. Invented text only.
 //   node scripts/preview/run.mjs --shots scripts/preview/notes-shots.mjs --out <dir> [--dark]
 import assert from 'node:assert/strict';
 
@@ -52,7 +52,7 @@ const fits = { measure: async page => {
 } };
 
 export default [
-  { ...base, name: 'notes-entry', path: '/diary?section=thought', steps: [tap('모아보기'), see('자유노트')] },
+  { ...base, name: 'notes-entry', path: '/diary?section=thought', steps: [tap('노트함'), see('자유노트')] },
   { ...base, name: 'notes-list', steps: [see('오늘 떠오른 문장'), fits] },
   { ...base, ...size(320), name: 'notes-list-320', steps: [see('오늘 떠오른 문장'), fits] },
   { ...base, ...size(320), ...large, name: 'notes-list-320-large', steps: [see('오늘 떠오른 문장'), fits] },

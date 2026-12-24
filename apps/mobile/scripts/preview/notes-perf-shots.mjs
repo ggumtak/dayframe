@@ -40,7 +40,7 @@ const type = async (page, name, field, value) => {
 
 export default [{
   name: 'notes-500', path: '/diary?section=thought', storage, initScript: rpc + releases + watch, viewport: { width: 360, height: 760 },
-  steps: [{ click: { label: '모아보기' } }, { expectText: '자유노트' }, { wait: 600 }, { measure: async page => {
+  steps: [{ click: { label: '노트함' } }, { expectText: '자유노트' }, { wait: 600 }, { measure: async page => {
     console.log('\n  500 notes, ' + letters + ' letters, CPU x6');
     await slow(page);
     await timed(page, 'open the list', () => page.getByText('자유노트', { exact: true }).click(), () => page.getByText('예시 글 1', { exact: true }).waitFor());

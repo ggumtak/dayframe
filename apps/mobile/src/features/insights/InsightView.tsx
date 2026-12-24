@@ -103,7 +103,7 @@ const InsightRow = memo(function InsightRow({
 });
 
 /**
- * 기록 > 모아보기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
+ * 기록 > 노트함 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
  * pinned ones grouped at the top. Tap an entry to view full text, edit, pin, copy or delete it.
  */
 export function InsightView({
