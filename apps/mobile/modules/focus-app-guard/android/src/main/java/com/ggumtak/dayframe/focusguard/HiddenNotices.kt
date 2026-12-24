@@ -13,6 +13,7 @@ import android.os.Parcelable
 import android.service.notification.StatusBarNotification
 import android.util.AtomicFile
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
@@ -77,6 +78,14 @@ internal object HiddenNotices {
     check(file.readFully().contentEquals(bytes))
   }
 
+  /** Whether Android would show what is put back: with Dayframe's notifications or 숨겼던 알림 off it drops them. */
+  fun canReturn(context: Context): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+    return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+  }
+
   fun count(context: Context): Int = runCatching { store(context).pending().size }.getOrDefault(0)
 
   /** Drops a kept entry (its notification could not be removed after all). */
@@ -117,9 +126,13 @@ internal object HiddenNotices {
       ?.toString().orEmpty()
   }
 
-  /** Puts everything kept back into the notification list, silently, under one summary. Empties the store. */
+  /**
+   * Puts everything kept back into the notification list, silently, under one summary. Empties the store, unless
+   * Android would not show them now: then they wait.
+   */
   fun restore(context: Context): Int {
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return 0
+    if (!canReturn(context)) return 0
     return store(context).giveBack { post(context, manager, it) }
   }
 
@@ -151,9 +164,11 @@ internal object HiddenNotices {
       val label = entry.optString("l").ifEmpty { pkg }
       val title = entry.optString("t").ifEmpty { label }
       val text = entry.optString("x")
-      val tap = taps.remove(id) ?: pm.getLaunchIntentForPackage(pkg)?.let {
-        PendingIntent.getActivity(context, ID + 1 + index, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-      }
+      val tap = taps[id] ?: runCatching {
+        pm.getLaunchIntentForPackage(pkg)?.let {
+          PendingIntent.getActivity(context, ID + 1 + index, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+      }.getOrNull()
       val builder = NotificationCompat.Builder(context, CHANNEL)
         .setSmallIcon(icon)
         .setLargeIcon(icons.getOrPut(pkg) { appIcon(context, pkg) })
@@ -188,9 +203,11 @@ internal object HiddenNotices {
     val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
     shown.take(5).forEach { style.addLine(it.optString("l") + " · " + it.optString("t").ifEmpty { it.optString("x") }) }
     if (folded.isNotEmpty()) style.setSummaryText("이전 ${folded.size}개: " + counts(folded))
-    val open = pm.getLaunchIntentForPackage(context.packageName)?.let {
-      PendingIntent.getActivity(context, ID, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    }
+    val open = runCatching {
+      pm.getLaunchIntentForPackage(context.packageName)?.let {
+        PendingIntent.getActivity(context, ID, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      }
+    }.getOrNull()
     val summary = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(icon)
       .setContentTitle(title)

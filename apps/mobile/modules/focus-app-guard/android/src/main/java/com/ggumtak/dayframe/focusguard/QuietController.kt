@@ -454,10 +454,11 @@ internal object QuietController {
     val extras = notification.extras
     val media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
       extras?.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true
+    val earlier = prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty()
     val verdict = GuardRules.notice(
       NoticeInput(
         pkg = pkg, now = now, mode = mode(listener), quietUntil = until,
-        preexisting = sbn.key in prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty(),
+        preexisting = sbn.key in earlier,
         alertOnce = notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0,
         allowed = allowed(listener, now, routine), own = listener.packageName,
         ongoing = sbn.isOngoing, clearable = sbn.isClearable,
@@ -468,9 +469,14 @@ internal object QuietController {
     var removed = false
     var failed = false
     var unsaved = false
-    if (verdict.action == NoticeAction.REMOVE) {
-      // Kept first, so nothing is lost if removing it fails halfway. One that could not be saved is not removed.
-      val kept = runCatching { HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now) }.getOrNull()
+    val heads = verdict.action == NoticeAction.REMOVE && headsEarlier(listener, sbn, earlier)
+    if (verdict.action == NoticeAction.REMOVE && !heads) {
+      // Kept first, so nothing is lost if removing it fails halfway. One that could not be saved, or that Android
+      // would not show again, is not removed.
+      val kept = runCatching {
+        if (!HiddenNotices.canReturn(listener)) null
+        else HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now)
+      }.getOrNull()
       if (kept == null) unsaved = true
       else {
         removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
@@ -487,7 +493,15 @@ internal object QuietController {
       verdict.reason == "dnd" -> "dnd"
       else -> "kept"
     }
-    runCatching { GuardLog.notification(listener, now, pkg, action, verdict.reason) }
+    runCatching { GuardLog.notification(listener, now, pkg, action, if (heads) "group" else verdict.reason) }
+  }
+
+  /** The heading of a group with notifications from before the stretch: removing it would take those away too. */
+  private fun headsEarlier(listener: NotificationListenerService, sbn: StatusBarNotification, earlier: Set<String>): Boolean {
+    if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 || earlier.isEmpty()) return false
+    return runCatching {
+      listener.activeNotifications.orEmpty().any { it.key != sbn.key && it.groupKey == sbn.groupKey && it.key in earlier }
+    }.getOrDefault(false)
   }
 
   private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

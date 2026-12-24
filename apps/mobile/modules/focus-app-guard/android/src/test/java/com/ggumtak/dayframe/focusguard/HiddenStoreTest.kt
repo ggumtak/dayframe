@@ -43,6 +43,27 @@ class HiddenStoreTest {
     assertEquals(listOf("b"), ids(open()))
   }
 
+  @Test fun aKillAfterOneArrivedWhilePuttingBackLosesNothing() {
+    val store = open()
+    store.keep(entry("a"))
+    store.giveBack {
+      // What is kept now also tells which tap actions to hold on to.
+      assertEquals(listOf("a", "b"), store.keep(entry("b")).map { it.getString("id") })
+      assertEquals(listOf("a", "b"), ids(open()))
+      assertEquals(listOf("b"), ids(store))
+    }
+    assertEquals(listOf("b"), ids(open()))
+  }
+
+  @Test fun onesThatCouldNotBePutBackWaitForTheNextTime() {
+    val store = open()
+    store.keep(entry("a"))
+    assertThrows(IllegalStateException::class.java) { store.giveBack { error("refused") } }
+    store.keep(entry("b"))
+    assertEquals(2, store.giveBack { assertEquals(listOf("a", "b"), it.map { e -> e.getString("id") }) })
+    assertNull(disk)
+  }
+
   @Test fun aFileThatCannotBeClearedIsNotPutBackAgainAndAgain() {
     val store = open()
     store.keep(entry("a"))
