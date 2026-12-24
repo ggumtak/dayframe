@@ -340,9 +340,12 @@ export async function releaseWriter(owner: string, writer: NoteWriter): Promise<
   else writer.onSaved = forget;
   return saved;
 }
-/** Before the account is backed up or changes. Resolves to whether everything typed is on disk. */
-export async function flushWriters(owner: string): Promise<boolean> {
-  const mine = [...open].filter(([key]) => key.startsWith(owner + '/'));
+/**
+ * Before the account is backed up or changes, or without `owner` before the app restarts. Resolves to whether everything
+ * typed is on disk.
+ */
+export async function flushWriters(owner?: string): Promise<boolean> {
+  const mine = [...open].filter(([key]) => owner === undefined || key.startsWith(owner + '/'));
   return (await Promise.all(mine.map(([, writer]) => writer.flush()))).every(Boolean);
 }
 export const unsavedNotes = (owner: string) =>

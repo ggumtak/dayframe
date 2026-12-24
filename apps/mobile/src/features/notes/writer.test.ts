@@ -339,6 +339,21 @@ test('letters the database refuses never reach it, and do not leave the note uns
   assert.equal(writer.unsaved, false);
 });
 
+test('before a restart the notes of every account must be on disk', async () => {
+  const here = memoryStore(), there = memoryStore();
+  const mine = noteWriter(owner, here, id(8)), other = noteWriter('other', there, id(9));
+  there.broken = true;
+  mine.change({ text: '여기 글' });
+  other.change({ text: '저기 글' });
+  assert.equal(await flushWriters(owner), true);
+  assert.equal(await flushWriters(), false);
+  there.broken = false;
+  assert.equal(await flushWriters(), true);
+  assert.equal(text(there, id(9)), '저기 글');
+  await releaseWriter(owner, mine);
+  await releaseWriter('other', other);
+});
+
 test('an account change keeps the unsaved text in memory for the account that wrote it', async () => {
   const d = await device('writer-switch');
   const writer = noteWriter(owner, { access: change => d.accessNotes(owner, change), uuid }, id(5));

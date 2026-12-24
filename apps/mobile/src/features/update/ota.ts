@@ -4,8 +4,9 @@ import { Platform } from 'react-native';
 /**
  * Over-the-air updates: new JavaScript and assets from the project's Supabase (scripts/updates/README.md).
  * expo-updates itself checks on every cold start and downloads in the background; a downloaded update applies on
- * the next cold start, or at once through `restartIntoUpdate`. Off in development, on the web and in builds
- * without expo-updates, where only the APK path below remains.
+ * the next cold start, when the user comes back after a long while (`AutoUpdate`), or at once through
+ * `restartIntoUpdate`. Off in development, on the web and in builds without expo-updates, where only the APK path below
+ * remains.
  */
 export const otaEnabled = Platform.OS === 'android' && !__DEV__ && Updates.isEnabled;
 
@@ -48,4 +49,9 @@ export function useOtaStartupRunning(): boolean {
 
 export function restartIntoUpdate(): Promise<void> {
   return Updates.reloadAsync();
+}
+
+/** The same restart without being asked: the plain colour the app itself starts on instead of a white screen with a spinner. */
+export function restartQuietly(backgroundColor: string): Promise<void> {
+  return Updates.reloadAsync({ reloadScreenOptions: { backgroundColor, spinner: { enabled: false } } });
 }

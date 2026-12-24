@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, Platform, Pressable, type ScrollViewInstance, type TextInputInstance, type ViewInstance, StyleSheet, TextInput, View,
+  Keyboard, Platform, Pressable, type ScrollViewInstance, type TextInputInstance, type ViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,7 +15,9 @@ import { useKeyHandler } from '@/features/keyboard/manager';
 import { useAddShortcut } from '@/features/keyboard/useAddShortcut';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { SYNC_OFFLINE, SYNC_RETRY, useRecordSyncStatus } from '@/features/sync/useRecordSync';
+import { onBack } from '@/lib/back';
 import { uuid } from '@/lib/ids';
+import { useUnsaved } from '@/lib/useUnsaved';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { bucketFor, type BucketWish, StaleWishError } from './bucket';
@@ -42,6 +44,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   const [rows, setRows] = useState<BucketWish[]>();
   // The new wish keeps its text while another one is edited.
   const [draft, setDraft] = useState('');
+  useUnsaved(!!draft.trim());
   const [edited, setEdited] = useState('');
   const [editing, setEditing] = useState<BucketWish>();
   const [deleting, setDeleting] = useState<BucketWish>();
@@ -94,11 +97,10 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   }, { enabled: canCancel });
   useEffect(() => {
     if (!canCancel) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       cancelEdit();
       return true;
     });
-    return () => back.remove();
   }, [canCancel, cancelEdit]);
 
   const failed = useCallback((reason: unknown) => {

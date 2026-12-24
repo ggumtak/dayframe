@@ -2,7 +2,7 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -30,6 +30,7 @@ import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { ROWS_SHOWN, type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -405,11 +406,10 @@ export default function Search() {
 
   useFocusEffect(useCallback(() => {
     if (!doneSelecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       setDoneSelectedKeys(null);
       return true;
     });
-    return () => back.remove();
   }, [doneSelecting]));
   useFocusEffect(useCallback(() => () => setDoneSelectedKeys(null), []));
 

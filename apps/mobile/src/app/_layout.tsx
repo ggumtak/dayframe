@@ -35,9 +35,11 @@ import { PlanningBridge } from '@/features/planning/PlanningBridge';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
+import { AutoUpdate } from '@/features/update/AutoUpdate';
 import { UpdateProvider } from '@/features/update/useUpdate';
 import { cancelBackExit, cancelBackExitOnTouch } from '@/lib/backExit';
 import { isConfigured } from '@/lib/env';
+import { noteTyped, noteUse } from '@/lib/inUse';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
@@ -143,6 +145,8 @@ function SignedInShell() {
       <GlobalShortcuts />
       <CommandPalette />
       <ShortcutHelpSheet />
+      {/* Last: just before a restart it covers everything above. */}
+      <AutoUpdate />
     </TopChromeInsetContext.Provider>
   );
 }
@@ -247,12 +251,16 @@ function App() {
 export const ErrorBoundary = CrashScreen;
 
 const handleTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
+  noteUse();
   cancelBackExitOnTouch(nativeEvent.pageX, Dimensions.get('window').width);
 };
 
+// A text box's change event bubbles up to here, though the types know `onChange` only on the box itself.
+const typing = { onChange: noteTyped } as object;
+
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }} onTouchStart={handleTouchStart} onTouchEnd={cancelBackExit}>
+    <GestureHandlerRootView style={{ flex: 1 }} onTouchStart={handleTouchStart} onTouchEnd={cancelBackExit} {...typing}>
       {/* Ctrl+Backspace / Ctrl+Delete delete a word in every field (modules/hardware-keys). */}
       <HardwareKeyScope style={{ flex: 1 }}>
         <SafeAreaProvider>

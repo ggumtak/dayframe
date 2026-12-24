@@ -8,11 +8,12 @@ import { beforeFetch } from '@/features/reminders/fetched';
 import { handleReminderAction, scheduleSingleTaskAlert } from '@/features/reminders/notify';
 import { widgetAlerts } from '@/features/widget/events';
 import { widgetTaskHandler } from '@/features/widget/render';
+import { whileBusy } from '@/lib/inUse';
 
 const NOTIFICATION_TASK = 'dayframe-notification-actions';
 
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(NOTIFICATION_TASK, async ({ data }) => {
-  if (data && 'actionIdentifier' in data) await handleReminderAction(data);
+  if (data && 'actionIdentifier' in data) await whileBusy(() => handleReminderAction(data));
 });
 Notifications.registerTaskAsync(NOTIFICATION_TASK).catch(() => {});
 
@@ -22,4 +23,4 @@ Notifications.setNotificationHandler({
 });
 
 Object.assign(widgetAlerts, { beforeFetch, forTask: scheduleSingleTaskAlert });
-registerWidgetTaskHandler(widgetTaskHandler);
+registerWidgetTaskHandler((props) => whileBusy(() => widgetTaskHandler(props)));

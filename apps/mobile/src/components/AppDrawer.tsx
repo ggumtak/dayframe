@@ -1,6 +1,6 @@
 import { type Href, router, useSegments } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { useSavedFilters } from '@/features/tasks/savedFilters';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
+import { onBack } from '@/lib/back';
 import { useMinute } from '@/lib/clock';
 import { haptic } from '@/lib/haptics';
 import { elevation, radius, space, useMotion, useTheme } from '@/theme';
@@ -109,11 +110,10 @@ function DrawerOverlay({ open, onHidden }: { open: boolean; onHidden: () => void
   // Android back closes the drawer before anything else (handlers added last run first).
   useEffect(() => {
     if (!open) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       closeDrawer();
       return true;
     });
-    return () => sub.remove();
   }, [open]);
 
   useKeyHandler((event) => {

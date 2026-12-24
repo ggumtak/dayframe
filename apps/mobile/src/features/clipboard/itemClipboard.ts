@@ -8,6 +8,7 @@ import type { useTaskActions } from '@/data/tasks';
 import { type HabitMeta, setHabitMeta } from '@/features/habits/habitMeta';
 import { saveHabitReminder } from '@/features/reminders/ReminderChips';
 import { haptic } from '@/lib/haptics';
+import { noteOpen } from '@/lib/inUse';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import type { Habit, Task } from '@/lib/shared';
 import { say } from '@/lib/say';
@@ -45,6 +46,7 @@ export {
 
 // In-app clipboard for copying & pasting tasks and habits across dates, time slots, lists, and day kinds.
 let payload: ClipboardPayload | null = null;
+let letGo: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -54,6 +56,8 @@ function notify(): void {
 function setPayload(next: ClipboardPayload | null): void {
   if (Object.is(payload, next)) return;
   payload = next;
+  letGo?.();
+  letGo = next ? noteOpen() : undefined;
   notify();
 }
 

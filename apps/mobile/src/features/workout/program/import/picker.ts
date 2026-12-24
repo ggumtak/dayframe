@@ -1,5 +1,6 @@
 import { File, FileMode } from 'expo-file-system';
 import { Platform } from 'react-native';
+import { whileBusy } from '../../../../lib/inUse.ts';
 import { checkCurrent, ensure, type ImportGuard, WorkbookError, xlsxLimits } from './limits.ts';
 import type { ImportOptions, ProgramPreview } from './workbook.ts';
 
@@ -38,7 +39,7 @@ export async function pickWorkbook(options: ImportOptions): Promise<ProgramPrevi
   try {
     ensure(canPickWorkbook(), 'unavailable');
     checkCurrent(options);
-    const picked = await File.pickFileAsync({});
+    const picked = await whileBusy(() => File.pickFileAsync({}));
     if (picked.canceled) return null;
     checkCurrent(options);
     const bytes = await readPickedFile(picked.result, options);

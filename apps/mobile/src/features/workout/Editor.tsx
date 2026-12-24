@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
 import { Fragment, memo, type ReactElement, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { AppState, Keyboard, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Divider, Header, Icon, type IconName, Row, Txt } from '@/components/ui';
+import { onBack } from '@/lib/back';
 import { haptic } from '@/lib/haptics';
+import { noteOpen } from '@/lib/inUse';
 import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
@@ -410,9 +412,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const hide = Keyboard.addListener('keyboardDidHide', () => { showKeyboard(false); memoInput.current?.blur(); });
     return () => { show.remove(); hide.remove(); };
   }, [focused]);
+  // Back is taken only while this tab is in front, but an edit is unsaved behind another tab too.
+  useEffect(() => noteOpen(), []);
   useEffect(() => {
     if (!focused) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       if (overlay.current?.dismissMenu()) return true;
       if (memoInput.current?.isFocused()) memoInput.current.blur();
       else if (pad) hidePad();
@@ -423,7 +427,6 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       else return false;
       return true;
     });
-    return () => back.remove();
   }, [focused, mode, live, close, pad, hidePad, keyboard]);
 
   function addSet(ex: Exercise) {

@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider, Header, IconButton, Loading, Row, safeBack, Screen, Segmented, Sheet } from '@/components/ui';
@@ -33,6 +33,7 @@ import { BackToRecords } from '@/features/records/BackToRecords';
 import { NoteBox } from '@/features/records/NoteBox';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { showCopied } from '@/lib/copiedToast';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
@@ -149,12 +150,11 @@ export default function DiaryTab() {
 
   useFocusEffect(useCallback(() => {
     if (!collection) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+    return onBack(() => {
       if (insightSelecting) setInsightSelecting(false);
       else leaveCollection();
       return true;
     });
-    return () => back.remove();
   }, [collection, insightSelecting, leaveCollection]));
   useFocusEffect(useCallback(() => () => setInsightSelecting(false), []));
 

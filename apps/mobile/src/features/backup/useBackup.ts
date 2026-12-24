@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { claimedAccountId } from '@/data/client';
 import { useSession } from '@/data/session';
 import { ApiFailure, errorMessage } from '@/lib/api';
+import { whileBusy } from '@/lib/inUse';
 import { dismissToast, getToastSnapshot, showToast } from '@/lib/toast';
 
 import { stepCopy } from '../habitSteps/copy';
@@ -99,10 +100,10 @@ export function useBackup() {
   return {
     busy, hasPending, lastBackup,
     pending: pending?.file.owner === owner ? pending?.summary : undefined,
-    exportNow: () => void run('export'),
-    pick: () => void run('pick'),
-    confirm: () => void run('import'),
-    send: () => void run('send'),
+    exportNow: () => void whileBusy(() => run('export')),
+    pick: () => void whileBusy(() => run('pick')),
+    confirm: () => void whileBusy(() => run('import')),
+    send: () => void whileBusy(() => run('send')),
     cancel: () => setPending(null),
   };
 }

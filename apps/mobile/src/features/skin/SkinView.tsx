@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, ScrollView, type ScrollViewInstance, View } from 'react-native';
+import { ScrollView, type ScrollViewInstance, View } from 'react-native';
 
 import { Button, Card, Header, IconButton, Loading, Screen, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
@@ -14,6 +14,7 @@ import { blank, Editor } from '@/features/skin/Editor';
 import { DayPicker, days, Fold, Reader, styles, Week } from '@/features/skin/Reader';
 import { checksOf, fileOf, type Routine, saveTicked, type SkinBook, skinDay, skinPrefix, toggle, toggleAll } from '@/features/skin/state';
 import { accessSkin, onRecordChange, retrySkin, skinSnapshot } from '@/features/sync/storage';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey, useMinute } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
 import { CARD_GAP, CARD_INSET, space, useTheme } from '@/theme';
@@ -62,8 +63,7 @@ function Skin({ owner, switcher, edit: draft, onEdit }: Props & { owner: string 
   };
   useEffect(() => {
     if (!focused || edit || (!week && day === now.index)) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { showDetails(false); set(undefined); return true; });
-    return () => sub.remove();
+    return onBack(() => { showDetails(false); set(undefined); return true; });
   }, [focused, edit, week, day, now.index]);
 
   // With the steps the 모두 완료 box ticked, so the same box can take back those and no others.

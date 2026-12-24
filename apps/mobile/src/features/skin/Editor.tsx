@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { BackHandler, ScrollView, TextInput, View } from 'react-native';
+import { ScrollView, TextInput, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
@@ -7,6 +7,7 @@ import { Button, Card, Divider, Header, IconButton, Row, Sheet, Txt } from '@/co
 import { useScreenFocused } from '@/features/keyboard';
 import { same } from '@/features/sync/records';
 import { accessSkin } from '@/features/sync/storage';
+import { onBack } from '@/lib/back';
 import { uuid } from '@/lib/ids';
 import { CARD_GAP, CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
@@ -155,8 +156,7 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
   const focused = useScreenFocused();
   useEffect(() => {
     if (!focused) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (!busy) confirm(true); return true; });
-    return () => sub.remove();
+    return onBack(() => { if (!busy) confirm(true); return true; });
   }, [focused, busy]);
   const patch: Patch = part => { report(''); onDraft({ ...doc, ...part }); };
   const exercise = doc.exercise;
