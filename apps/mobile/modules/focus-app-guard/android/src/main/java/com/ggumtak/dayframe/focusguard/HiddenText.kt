@@ -48,7 +48,7 @@ internal object HiddenText {
         when {
           about -> shown.removePrefix("${item.sender}: ")
           item.type.startsWith("image/") -> "사진"
-          else -> "첨부"
+          else -> "첨부파일"
         }
       }
       HiddenMessage(item.at, item.sender, text)

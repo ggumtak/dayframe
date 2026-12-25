@@ -235,7 +235,7 @@ class HiddenStoreTest {
     fun lines(shown: String, vararg items: ChatItem) =
       HiddenText.chat(items.toList(), shown).map { HiddenText.line(it, "Room") }
     assertEquals(listOf("A: hi", "B: 사진"), lines("", hi, picture))
-    assertEquals(listOf("A: hi", "B: 첨부"), lines("", hi, ChatItem(2, "B", true, "", "audio/ogg")))
+    assertEquals(listOf("A: hi", "B: 첨부파일"), lines("", hi, ChatItem(2, "B", true, "", "audio/ogg")))
     // The notification says it itself.
     assertEquals(listOf("A: hi", "B: sent a photo"), lines("B: sent a photo", hi, picture))
     // It speaks of another message.
