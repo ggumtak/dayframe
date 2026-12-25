@@ -57,11 +57,10 @@ internal object HiddenNotices {
 
   @Volatile private var opened: HiddenStore? = null
 
-  /** Some wait only because the list had no room for them. */
-  @Volatile var waitingForRoom = false
-    private set
+  private val tries = ReturnTries()
 
-  private var lastStamp = 0L
+  /** What waits does so until one of Dayframe's is cleared or the next sync. */
+  val resting: Boolean get() = tries.resting
 
   @Synchronized
   private fun store(context: Context): HiddenStore = opened ?: run {
@@ -108,30 +107,41 @@ internal object HiddenNotices {
   /** Forgets a kept entry (its notification could not be removed after all). */
   fun undo(context: Context, kept: HiddenStore.Kept) {
     store(context).undo(kept)
-    taps.remove(kept.id)
+    kept.ids.forEach { taps.remove(it) }
   }
 
   /**
-   * Keeps what is needed to bring `sbn` back (called just before it is removed). Null when the store is full, and it
-   * throws when it could not be saved (a full phone): the notification must then stay where it is.
+   * Keeps what is needed to bring `sbn` back (called just before it is removed). Null when the store is full (unless
+   * `always`), and it throws when it could not be saved (a full phone): the notification must then stay where it is.
    */
-  fun keep(context: Context, sbn: StatusBarNotification, label: String, source: String, now: Long): HiddenStore.Kept? {
+  fun keep(
+    context: Context, sbn: StatusBarNotification, label: String, source: String, now: Long, always: Boolean,
+  ): HiddenStore.Kept? {
     val notification = sbn.notification ?: return null
     val extras = notification.extras ?: Bundle()
-    // Two in the same millisecond still get ids of their own.
-    lastStamp = maxOf(now, lastStamp + 1)
-    val id = sbn.key + "|" + lastStamp
     val entry = JSONObject()
-      .put("id", id).put("p", sbn.packageName).put("l", label)
+      .put("p", sbn.packageName).put("l", label)
       .put("t", (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: extras.getCharSequence(Notification.EXTRA_TITLE))
         ?.toString().orEmpty().take(120))
-      .put("x", text(extras).take(500))
       .put("w", notification.`when`.takeIf { it > 0L } ?: sbn.postTime)
       .put("s", source)
-    val kept = store(context).keep(entry) ?: return null
-    notification.contentIntent?.let { taps[id] = it }
+    val kept = store(context).keep(sbn.key, now, entry, messages(extras), always) ?: return null
+    notification.contentIntent?.let { tap -> kept.ids.forEach { taps[it] = tap } }
     kept.replaced?.let { taps.remove(it.optString("id")) }
     return kept
+  }
+
+  /** Every unread message of a conversation, else the text. */
+  @Suppress("DEPRECATION")
+  private fun messages(extras: Bundle): List<HiddenMessage> {
+    val saved: Array<Parcelable>? = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }.getOrNull()
+    val chat = saved.orEmpty().mapNotNull { item ->
+      val message = item as? Bundle
+      val text = message?.getCharSequence("text")?.toString().orEmpty()
+      if (message == null || text.isEmpty()) null
+      else HiddenMessage(message.getLong("time"), message.getCharSequence("sender")?.toString().orEmpty(), text)
+    }
+    return HiddenText.unread(chat).ifEmpty { listOf(HiddenMessage(0, "", text(extras))) }
   }
 
   /** The newest message of a conversation, else the expanded text, else the text. */
@@ -150,17 +160,24 @@ internal object HiddenNotices {
   fun restore(context: Context): Int {
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return 0
     val store = store(context)
-    waitingForRoom = false
     if (!canReturn(context)) {
       // Counted all the same, so the next notification tries again.
       store.pending()
       return 0
     }
-    return store.giveBack { entries ->
-      val room = ReturnRoom.of(entries.size, manager.activeNotifications.size, Build.VERSION.SDK_INT)
-      val shown = if (room > 0) post(context, manager, entries, room) else emptySet()
-      waitingForRoom = shown.size < entries.size
-      shown
+    var waiting = 0
+    var room = 0
+    var shown = 0
+    try {
+      return store.giveBack { entries ->
+        waiting = entries.size
+        // Until it is known: a count that fails is a try that failed.
+        room = 1
+        room = ReturnRoom.of(waiting, manager.activeNotifications.size, Build.VERSION.SDK_INT)
+        (if (room > 0) post(context, manager, entries, room) else emptySet()).also { shown = it.size }
+      }
+    } finally {
+      tries.tried(waiting, room, shown)
     }
   }
 
@@ -206,7 +223,9 @@ internal object HiddenNotices {
       val id = entry.optString("id")
       val label = entry.optString("l").ifEmpty { pkg }
       val title = entry.optString("t").ifEmpty { label }
-      val text = entry.optString("x")
+      val lines = HiddenText.of(entry).map { HiddenText.line(it, title) }
+      // Closed, the newest message; opened, all of them in the order they came.
+      val text = lines.last()
       val tap = taps[id] ?: runCatching {
         pm.getLaunchIntentForPackage(pkg)?.let {
           PendingIntent.getActivity(context, ID + 1 + index, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -227,11 +246,14 @@ internal object HiddenNotices {
         .setAutoCancel(true)
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .setContentIntent(tap)
-      val earlier = entry.optString("e")
-      if (earlier.isNotEmpty()) builder.setStyle(NotificationCompat.BigTextStyle().bigText(earlier + "\n" + text))
-      else if (text.length > 40) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      if (lines.size > 1 || text.length > 40) {
+        builder.setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
+      }
       runCatching { manager.notify("$TAG_ITEM:$id", ID, builder.build()) }
     }
+    val back = inList(manager, shown.mapTo(HashSet()) { it.optString("id") }).onEach { taps.remove(it) }
+    // No heading with nothing under it.
+    if (back.isEmpty()) return back
 
     val sources = entries.map { it.optString("s") }.toSet()
     val who = when (sources) {
@@ -245,7 +267,7 @@ internal object HiddenNotices {
         .sortedByDescending { it.value }.joinToString(" · ") { "${it.key} ${it.value}" }
     }
     val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
-    shown.take(5).forEach { style.addLine(it.optString("l") + " · " + it.optString("t").ifEmpty { it.optString("x") }) }
+    shown.take(5).forEach { style.addLine(it.optString("l") + " · " + it.optString("t").ifEmpty { HiddenText.of(it).last().text }) }
     if (later.isNotEmpty()) style.setSummaryText("이전 ${later.size}개: " + counts(later))
     val open = runCatching {
       pm.getLaunchIntentForPackage(context.packageName)?.let {
@@ -267,7 +289,7 @@ internal object HiddenNotices {
       .setContentIntent(open)
       .build()
     runCatching { manager.notify("$TAG_SUMMARY:$group", ID, summary) }
-    return inList(manager, shown.mapTo(HashSet()) { it.optString("id") }).onEach { taps.remove(it) }
+    return back
   }
 
   internal fun appIcon(context: Context, pkg: String): Bitmap? = runCatching {

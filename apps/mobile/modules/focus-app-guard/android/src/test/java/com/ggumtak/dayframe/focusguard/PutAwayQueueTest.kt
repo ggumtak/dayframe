@@ -4,11 +4,15 @@ import com.ggumtak.dayframe.focusguard.PutAwayQueue.Outcome
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 class PutAwayQueueTest {
   private val tasks = ArrayDeque<Runnable>()
-  private val queue = PutAwayQueue(Executor { tasks.addLast(it) })
+  private var threads = true
+  private var now = 100_000L
+  private val queue = PutAwayQueue(Executor { if (threads) tasks.addLast(it) else throw RejectedExecutionException() }) { now }
   private var quiet = true
+  private var full = false
   /** What the phone shows, what is on disk, and what happened, in order. */
   private val list = LinkedHashMap<String, String>()
   private val disk = ArrayList<String>()
@@ -22,34 +26,47 @@ class PutAwayQueueTest {
     }
   }
 
+  /** Android has the notification; `told` is this app hearing of it. */
   private fun post(
     key: String, text: String, group: String = key, heading: Boolean = false, saves: Boolean = true, removes: Boolean = true,
-    whileSaving: () -> Unit = {},
+    stays: Boolean = false, whileSaving: () -> Unit = {},
   ) {
     list[key] = text
+    told(key, text, group, heading, saves, removes, stays, now, whileSaving)
+  }
+
+  private fun told(
+    key: String, text: String, group: String = key, heading: Boolean = false, saves: Boolean = true, removes: Boolean = true,
+    stays: Boolean = false, at: Long = now, whileSaving: () -> Unit = {},
+  ) {
     queue.posted(key)
+    if (stays && !queue.mayBeGone(key, group, at)) return
     queue.add(object : PutAwayQueue.Job {
+      private var before = emptyList<String>()
       override val key = key
       override val group = group
       override val heading = heading
-      override fun wanted() = quiet
+      override val postedAt = at
+      override fun wanted() = quiet && !stays
       override fun holdsOthers() = list.keys.any { it != key && it.startsWith(group) && queue.isLeft(it) }
-      override fun save(): Boolean {
+      override fun save(always: Boolean): Boolean {
         whileSaving()
         if (!saves) error("no space left")
+        if (full && !always) return false
+        before = disk.toList()
         return disk.add(text)
       }
       override fun remove() {
         if (!removes) throw SecurityException("not connected")
-        assertTrue("removed unsaved: $key", key !in list || list[key] in disk)
         list.remove(key)
         // Android takes a group's messages out with its heading.
-        if (heading) list.keys.filter { it.startsWith(group) }.forEach {
-          assertTrue("removed unsaved: $it", list[it] in disk)
-          list.remove(it)
-        }
+        if (heading) list.keys.removeAll { it.startsWith(group) }
       }
-      override fun undo() { disk.remove(text) }
+      override fun undo() {
+        disk.clear()
+        disk.addAll(before)
+      }
+      override fun inList() = key in list
       override fun done(outcome: Outcome) { this@PutAwayQueueTest.done += "$text $outcome" }
     })
   }
@@ -65,6 +82,8 @@ class PutAwayQueueTest {
 
   @Test fun anUpdateIsSavedBeforeItIsRemoved() {
     post("a", "one", whileSaving = { post("a", "two") })
+    tasks.removeFirst().run()
+    assertEquals("two", list["a"])
     runAll()
     assertEquals(listOf("one", "two"), disk)
     assertEquals(listOf("one UPDATED", "two REMOVED"), done)
@@ -73,10 +92,55 @@ class PutAwayQueueTest {
 
   @Test fun anUpdateThatMayStayIsNotRemoved() {
     post("a", "one")
-    list["a"] = "a call"
-    queue.posted("a")
+    post("a", "a call", stays = true)
     runAll()
     assertEquals(mapOf("a" to "a call"), list.toMap())
+  }
+
+  @Test fun anUpdateRemovedBeforeItWasHeardOfIsSaved() {
+    // The stretch ended before its turn, before it was heard of, or the store is full by then.
+    for (case in 1..3) {
+      quiet = true
+      full = false
+      disk.clear()
+      now += 100_000
+      post("a", "one")
+      list["a"] = "two"
+      val at = now
+      now += 5
+      runAll()
+      assertTrue(list.isEmpty())
+      if (case == 1) quiet = false
+      if (case == 3) full = true
+      told("a", "two", stays = case == 2, at = at)
+      quiet = case == 3
+      runAll()
+      assertEquals("case $case", listOf("one", "two"), disk)
+    }
+  }
+
+  @Test fun aMessageRemovedWithItsHeadingBeforeItWasHeardOfIsSaved() {
+    post("g:h", "2 messages", group = "g", heading = true)
+    list["g:1"] = "one"
+    runAll()
+    assertTrue(list.isEmpty())
+    quiet = false
+    told("g:1", "one", group = "g", stays = true)
+    runAll()
+    assertEquals(listOf("2 messages", "one"), disk)
+    assertEquals("one RESCUED", done.last())
+  }
+
+  @Test fun oneStillInTheListOrPostedLaterIsNotSaved() {
+    post("a", "one")
+    runAll()
+    quiet = false
+    post("a", "two", stays = true)
+    now += 30_000
+    post("a", "three", stays = true)
+    runAll()
+    assertEquals(listOf("one"), disk)
+    assertEquals("three", list["a"])
   }
 
   @Test fun whatStillWaitsWhenTheStretchEndsStaysInTheList() {
@@ -113,8 +177,21 @@ class PutAwayQueueTest {
     // Two headings of one group do not wait for each other.
     post("g:h2", "2 messages", group = "g", heading = true)
     runAll()
-    assertEquals(listOf("one", "two", "2 messages", "2 messages"), disk.sortedBy { it.startsWith("2") })
+    assertEquals(listOf("one", "two", "2 messages", "2 messages"), disk)
     assertTrue(list.isEmpty())
+  }
+
+  @Test fun aHeadingWaitsForAMessageThatComesWhileItIsSaved() {
+    var first = true
+    post("g:h", "2 messages", group = "g", heading = true, whileSaving = {
+      if (first) post("g:1", "one", group = "g", saves = false)
+      first = false
+    })
+    runAll()
+    // It could not be saved, so it and its heading are still there.
+    assertEquals(setOf("g:h", "g:1"), list.keys)
+    assertEquals(emptyList<String>(), disk)
+    assertEquals(listOf("one NOT_SAVED", "2 messages HEADING"), done)
   }
 
   @Test fun aHeadingOfAMessageThatWasNotSavedStays() {
@@ -126,5 +203,46 @@ class PutAwayQueueTest {
     post("g:h", "1 message", group = "g", heading = true)
     runAll()
     assertTrue(list.isEmpty())
+  }
+
+  @Test fun oneThatGotNoThreadStaysAndHoldsNothingUp() {
+    threads = false
+    post("g:1", "one", group = "g")
+    assertEquals(listOf("one NOT_SAVED"), done)
+    threads = true
+    post("g:h", "1 message", group = "g", heading = true)
+    runAll()
+    assertEquals(setOf("g:1", "g:h"), list.keys)
+    // Neither does a heading that got none when it was to wait.
+    post("g:h", "2 messages", group = "g", heading = true)
+    post("g:1", "one", group = "g")
+    threads = false
+    tasks.removeFirst().run()
+    threads = true
+    runAll()
+    assertEquals(setOf("g:h"), list.keys)
+  }
+
+  @Test fun aBroadcastIsFinishedOnceInEveryCase() {
+    var finished = 0
+    var late: Runnable? = null
+    val worker = Executor { if (threads) tasks.addLast(it) else throw RejectedExecutionException() }
+    // After what waits already.
+    tasks.addLast { assertEquals(0, finished) }
+    PutAwayQueue.finishAfter(worker, { late = it }) { finished++ }
+    assertEquals(0, finished)
+    runAll()
+    late!!.run()
+    assertEquals(1, finished)
+    // Too slow.
+    PutAwayQueue.finishAfter(worker, { late = it }) { finished++ }
+    late!!.run()
+    assertEquals(2, finished)
+    runAll()
+    assertEquals(2, finished)
+    threads = false
+    PutAwayQueue.finishAfter(worker, { late = it }) { finished++ }
+    late!!.run()
+    assertEquals(3, finished)
   }
 }
