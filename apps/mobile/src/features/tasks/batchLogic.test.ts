@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import type { Task } from '../../lib/shared.ts';
@@ -160,4 +161,18 @@ test('a selected task below a finished one counts as part of the selected task a
   const sub = makeTask('sub', { parent_task_id: 'top' }), low = makeTask('low', { parent_task_id: 'done' });
   const { roots, skippedSubtasks } = batchGroupTargets([sub, low], [makeTask('top'), sub, low], [makeTask('done', { parent_task_id: 'sub' })]);
   assert.deepEqual([roots, skippedSubtasks], [[sub], [low]]);
+});
+
+test('every copy that replaces its original names it, and takes the note of its own', async () => {
+  const read = async (file: string) => (await readFile(new URL(file, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const ask = await read('../../app/assistant/ask.tsx');
+  const start = ask.indexOf("action.kind === 'promote_subtask' && action.taskId) {");
+  const promote = ask.slice(start, ask.indexOf("action.kind === 'reschedule_overdue'", start));
+  for (const [text, copies] of [[promote, 2], [await read('SubtaskMenu.tsx'), 2], [await read('BatchBar.tsx'), 4]] as const) {
+    const named = [...text.matchAll(/\bcopyOf(?:: [\w.]+)?, notesOf: ([\w.]+)[, ]/g)];
+    assert.equal(named.length, copies);
+    // The kind read for a copy is that of its original too.
+    assert.deepEqual(named.map(match => match[1]), [...text.matchAll(/taskKind: kindOf\(([\w.]+)\), tagNames[^\n]*copyOf/g)].map(match => match[1]));
+  }
+  assert.match(promote, /dropOriginals\(hidden, pendingDelete\.commit\(\), idMap\)/);
 });

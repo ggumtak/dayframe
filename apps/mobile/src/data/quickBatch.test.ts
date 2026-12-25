@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ApiFailure, MutationAbortedError } from '../lib/apiErrors.ts';
-import { rejectedLine, rejectedNote, splitQuickBatch } from './quickBatch.ts';
+import { rejectedLine, rejectedNote, splitQuickBatch, withRejectedNote } from './quickBatch.ts';
 
 test('a batch keeps only rejected lines for editing, measured by parsed title, preserving order and duplicates', () => {
   const long = { title: 'ㄱ'.repeat(501) };
@@ -42,7 +42,22 @@ test('a note is set aside only when no retry can save it', () => {
     assert.equal(rejectedNote(reason, note), undefined);
   }
   assert.deepEqual(rejectedNote(new ApiFailure(404, 'NOT_FOUND', ''), note), {
-    id: 'note:one', text: '여행', plainText: true, notes: '표', projectId: null,
+    id: 'one', text: '여행', plainText: true, notes: '표', projectId: null,
   });
   assert.equal(rejectedNote(new ApiFailure(404, 'NOT_FOUND', ''), { id: 'one', notes: '\n표\n숙소' })?.text, '표');
+});
+
+test('a refused note takes the place of the one it was typed on from, and of no other', () => {
+  const row = (id: string, notes: string) => ({ id, text: '여행', plainText: true, notes });
+  const first = withRejectedNote([row('t', '다른 줄')], 't', '', row('1', '표'));
+  assert.deepEqual(first, [row('t', '다른 줄'), row('note:t:1', '표')]);
+  // Typed on. A draft opened from the old row must not show in place of the new text, hence the new id.
+  const typed = withRejectedNote(first, 't', '표', row('2', '표 예매'));
+  assert.deepEqual(typed.map(item => item.id), ['t', 'note:t:2']);
+  // Written anew after the box was filled with the server's text: both stay.
+  const again = withRejectedNote(typed, 't', '서버 글', row('3', '서버 글\n숙소'));
+  assert.deepEqual(again.map(item => item.notes), ['다른 줄', '표 예매', '서버 글\n숙소']);
+  assert.deepEqual(withRejectedNote(again, 't', '', row('4', '표 예매')), again);
+  // Another to-do with the same text.
+  assert.equal(withRejectedNote(again, 'u', '표 예매', row('5', '표 예매!')).length, 4);
 });

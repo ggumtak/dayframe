@@ -29,11 +29,23 @@ export function rejectedLine(
   };
 }
 
-/** A note that could not be saved to its to-do, to be added as a new one. The to-do's own rejected line keeps its place. */
+/** A note that could not be saved to its to-do, to be added as a new one. */
 export function rejectedNote(
   error: unknown, { id, title, notes, projectId }: { id: string; title?: string; notes: string; projectId?: string | null },
 ): RejectedLine | undefined {
   if (!(error instanceof ApiFailure) || shouldRetryWrite(error)) return;
   const text = title?.trim() || notes.trim().split('\n')[0].slice(0, 500);
-  return { id: 'note:' + id, text, plainText: true, notes, projectId };
+  return { id, text, plainText: true, notes, projectId };
+}
+
+/**
+ * Adds a refused note `row` of the to-do `task`. Only the one it was typed on from makes way for it: any other holds
+ * writing of its own. The row that comes in its place has an id of its own, so a draft opened from the old one stays that.
+ */
+export function withRejectedNote(rows: readonly RejectedLine[], task: string, from: string, row: RejectedLine): RejectedLine[] {
+  const id = 'note:' + task + ':';
+  const same = (text: string) => rows.findLastIndex(item => item.id.startsWith(id) && item.notes === text);
+  if (same(row.notes ?? '') >= 0) return [...rows];
+  const before = same(from);
+  return [...rows.filter((_, at) => at !== before), { ...row, id: id + row.id }];
 }

@@ -221,7 +221,8 @@ export function accountApi(owner: string) {
       } catch (error) {
         // Some servers say 404 when no row fits. That must never lead to a save without the condition.
         if (error instanceof ApiFailure && error.status === 404) return undefined;
-        if (!refusedRead(error)) throw error;
+        // An expired session is not about the table: the save waits for a new one and looks again then.
+        if (!refusedRead(error) || (error as ApiFailure).status === 401) throw error;
         return request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: { notes } });
       }
     },

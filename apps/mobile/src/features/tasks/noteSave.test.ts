@@ -6,7 +6,7 @@ import { mergeNotes } from './noteMerge.ts';
 import { MAX_NOTES, saveNote, wroteLines } from './noteSave.ts';
 
 type Row = { notes: string | null; updated_at: string };
-type Port = Parameters<typeof saveNote<Row>>[0] & { force(notes: string | null): Promise<Row> };
+type Port = Parameters<typeof saveNote<Row>>[0];
 type Save = (port: Port, from: string, mine: string) => Promise<unknown>;
 /** An app from before: it looks, merges and writes, whatever happened in between. */
 const older: Save = async ({ read, force }, from, mine) => {
@@ -142,10 +142,12 @@ test('random typing on three devices with lost answers keeps every last line onc
   }
 });
 
+const force = () => assert.fail('saved without the condition');
+
 test('other changes to the to-do only make the save look again, and it gives up for a while instead of forever', async () => {
   let row: Row = { notes: '약속', updated_at: '0' }, looks = 0, busy = 3;
   const port = {
-    current() {},
+    current() {}, force,
     read: async () => { looks++; return row; },
     write: async (notes: string | null, at: string) => {
       // Completed, moved or reordered elsewhere in the meantime.
@@ -161,15 +163,31 @@ test('other changes to the to-do only make the save look again, and it gives up 
   assert.deepEqual([row.notes, looks], ['약속 3시', 8]);
 });
 
+test('a server that never takes the condition gets the save without it, but only when nobody wrote', async () => {
+  let row: Row = { notes: '약속', updated_at: '0' }, asked = 0, others = 1;
+  const port: Port = {
+    current() {},
+    read: async () => { asked++; return row; },
+    write: async () => {
+      asked++;
+      if (others-- > 0) row = { notes: '약속\n우산', updated_at: '1' };
+      return undefined;
+    },
+    force: async notes => { asked++; return (row = { notes, updated_at: '2' }); },
+  };
+  await saveNote(port, '약속', '약속 3시');
+  assert.deepEqual([row.notes, asked], ['약속 3시\n우산', 6]);
+});
+
 test('a save already there is not written again', async () => {
   const row: Row = { notes: lines('여기', '저기'), updated_at: '4' };
-  const port = { current() {}, read: async () => row, write: () => assert.fail('written') };
+  const port = { current() {}, force, read: async () => row, write: () => assert.fail('written') };
   assert.equal(await saveNote(port, '', '여기'), row);
 });
 
 test('texts too long together leave the stored one alone', async () => {
   const row: Row = { notes: '가'.repeat(6000), updated_at: '1' };
-  const port = { current() {}, read: async () => row, write: () => assert.fail('written') };
+  const port = { current() {}, force, read: async () => row, write: () => assert.fail('written') };
   await assert.rejects(saveNote(port, '', '나'.repeat(6000)), (error: unknown) =>
     error instanceof ApiFailure && error.status === 400 && !shouldRetryWrite(error));
   let saved = '';

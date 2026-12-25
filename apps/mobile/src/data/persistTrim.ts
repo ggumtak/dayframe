@@ -15,6 +15,9 @@ export const MAX_CACHE_BYTES = 1_400_000;
 
 type Query = PersistedClient['clientState']['queries'][number];
 
+/** Kept in the cache but known to this device alone, so it can't be fetched again and is never dropped. */
+export const localOnly = (queryKey: readonly unknown[]) => queryKey[0] === 'rejected-quick-adds' || queryKey[0] === 'copied-notes';
+
 const NON_ASCII = /[^\x00-\x7f]/;
 
 /** UTF-8 length without TextEncoder (not every Hermes build has it). */
@@ -125,7 +128,7 @@ export function serializePersistedClient(client: PersistedClient, today: string,
   let total = utf8Bytes(text);
   if (total <= maxBytes) return text;
   // Unsent input is not a refetchable query.
-  const order = queries.filter(query => query.queryKey[0] !== 'rejected-quick-adds').sort((a, b) => Number(isHabitLogs(b)) - Number(isHabitLogs(a)) || a.state.dataUpdatedAt - b.state.dataUpdatedAt);
+  const order = queries.filter(query => !localOnly(query.queryKey)).sort((a, b) => Number(isHabitLogs(b)) - Number(isHabitLogs(a)) || a.state.dataUpdatedAt - b.state.dataUpdatedAt);
   const dropped = new Set<Query>();
   for (const victim of order) {
     if (total <= maxBytes) break;

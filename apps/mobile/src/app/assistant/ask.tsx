@@ -264,7 +264,7 @@ import { getPersonalPrefs, setPersonalPrefs, usePersonalPrefs } from '@/features
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColorEntry } from '@/features/tasks/listColors';
 import { getDailyFocus, toggleEveningTask, toggleMitTask } from '@/features/tasks/mitStore';
-import { deferDelete } from '@/features/tasks/pendingDeletes';
+import { deferDelete, dropOriginals } from '@/features/tasks/pendingDeletes';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import {
@@ -2987,7 +2987,9 @@ export default function AskAssistant() {
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
           const kindOf = kindReader([existing], 'open');
           if (!kindOf) continue;
-          const copyId = taskActions.create({ input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id) });
+          const copyId = taskActions.create({
+            input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id), copyOf: existing.id, notesOf: existing.id,
+          });
 
           const idMap = new Map<string, string>([[existing.id, copyId]]);
           const cloneDescendants = (oldParentId: string, newParentId: string) => {
@@ -3008,7 +3010,7 @@ export default function AskAssistant() {
                   ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
                   ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
                 },
-                taskKind: kindOf(child.id), tagNames: liveTagNamesByTaskId.get(child.id),
+                taskKind: kindOf(child.id), tagNames: liveTagNamesByTaskId.get(child.id), copyOf: existing.id, notesOf: child.id,
               });
               idMap.set(child.id, clonedChildId);
               cloneDescendants(child.id, clonedChildId);
@@ -3076,19 +3078,7 @@ export default function AskAssistant() {
             }
           });
           dismissSteps.push(() => {
-            pendingDelete.commit();
-            for (const oldId of hidden) setTaskReminder(oldId, null);
-            taskLinks.set((current) => {
-              let changed = false;
-              const cleaned = { ...current };
-              for (const oldId of hidden) {
-                if (oldId in cleaned) {
-                  delete cleaned[oldId];
-                  changed = true;
-                }
-              }
-              return changed ? cleaned : current;
-            });
+            dropOriginals(hidden, pendingDelete.commit(), idMap);
           });
           appliedCount += 1;
         } else if (action.kind === 'reschedule_overdue') {
