@@ -41,6 +41,8 @@ internal data class LiveState(
   val routine: Boolean = false,
   /** The focus session or break shown (JavaScript's own name for it); empty for a routine run. */
   val session: String = "",
+  /** When this was asked for: `progress` was true then. */
+  val savedAt: Long = 0L,
 ) {
   val isPaused get() = phase == "paused"
   val isBreak get() = phase == "break"
@@ -52,7 +54,7 @@ internal data class LiveState(
       .putString("pausedText", pausedText).putString("title", title).putString("badgeText", badgeText)
       .putString("subtitle", subtitle).putInt("progress", progress).putInt("progressMax", progressMax)
       .putBoolean("canExtend", canExtend).putString("accentColor", accentColor).putBoolean("routine", routine)
-      .putString("session", session)
+      .putString("session", session).putLong("savedAt", savedAt)
       .apply()
   }
 
@@ -75,6 +77,7 @@ internal data class LiveState(
         accentColor = prefs.getString("accentColor", null).orEmpty(),
         routine = prefs.getBoolean("routine", false),
         session = prefs.getString("session", null).orEmpty(),
+        savedAt = prefs.getLong("savedAt", 0L),
       )
     }
   }
@@ -159,8 +162,10 @@ internal object FocusLiveRenderer {
     LiveState.load(slotPrefs(app, routine))?.takeIf { it.routine == routine }
 
   @Synchronized
-  fun show(context: Context, state: LiveState) {
+  fun show(context: Context, next: LiveState) {
     val app = context.applicationContext
+    val state = next.copy(savedAt = System.currentTimeMillis())
+    shownHere += state.routine
     state.save(slotPrefs(app, state.routine))
     post(app, state)
     FocusOverlay.show(app, state)
@@ -191,6 +196,38 @@ internal object FocusLiveRenderer {
   @Synchronized
   fun takeAction(context: Context, session: String): Tap? = pending(context).take(session, System.currentTimeMillis())
 
+  /** The timers shown by this process, by `routine`. Another saved one is only what an earlier process left. */
+  private val shownHere = mutableSetOf<Boolean>()
+
+  /** Whether the app's screens draw the focus timer in this process: what an earlier one saved no longer counts. */
+  private var appDraws = false
+
+  /**
+   * Gives the pill the timer an earlier process left running, unless something was shown in this one already. Holding
+   * the lock of `show` and `dismiss`, so it never replaces what they say.
+   */
+  @Synchronized
+  fun returnPill(app: Context) {
+    val saved = listOfNotNull(if (appDraws) null else loadSlot(app, routine = false), loadSlot(app, routine = true))
+    if (saved.isEmpty()) return
+    val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    val state = pillToReturn(saved, System.currentTimeMillis()) { slot ->
+      manager.activeNotifications.any { it.id == notificationId(slot.routine) }
+    } ?: return
+    FocusOverlay.returned(if (state.routine) state.copy(accentColor = lastAccent(app)) else state)
+  }
+
+  /**
+   * The app's screens are there and show the focus timer themselves from now on. One brought back from before them goes
+   * first: the session may have ended on another device meanwhile, which they do not report as an end.
+   */
+  @Synchronized
+  fun appTakesOver(context: Context) {
+    if (appDraws) return
+    appDraws = true
+    FocusOverlay.forgetReturnedFocus(context.applicationContext)
+  }
+
   /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized
   fun redraw(context: Context) {
@@ -214,13 +251,16 @@ internal object FocusLiveRenderer {
       prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
       NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
     }
+    shownHere -= routine
     val other = loadSlot(app, !routine)
-    if (other != null) {
+    if (other != null && other.routine in shownHere) {
       FocusOverlay.show(app, if (other.routine) other.copy(accentColor = lastAccent(app)) else other)
     } else {
+      // One left by an earlier process comes back through `returnPill`, if it really still runs.
       FocusOverlay.hide(app)
-      cancelTick(app)
+      if (other == null) cancelTick(app)
     }
+    FocusOverlay.forgetDismissal(app, routine)
   }
 
   private fun ensureChannel(ctx: Context) {
