@@ -27,6 +27,7 @@ import { observeConnectivity } from './connectivity';
 import { provenHistoryQuery, trackHabitHistory } from './habitHistory';
 import { keys } from './keys';
 import { createCacheStorage } from './persistCache';
+import { localOnly } from './persistTrim';
 import { createPersistQueue } from './persistQueue';
 import { SessionClaimGate, SettleQueue, untilNone } from './settleQueue';
 
@@ -38,7 +39,7 @@ function handleFailure(error: unknown) {
 }
 
 /** Reads that reach the Dayframe server (the app-update check may answer from GitHub instead). */
-const fromServer = (queryKey: readonly unknown[]) => queryKey[0] !== keys.update[0] && queryKey[0] !== keys.rejectedQuickAdds[0];
+const fromServer = (queryKey: readonly unknown[]) => queryKey[0] !== keys.update[0] && !localOnly(queryKey);
 
 /** Mutations explicitly cancelled by `clearLocalData()` so their in-flight or retrying promises never leak across accounts. */
 const cancelledMutations = new WeakSet<object>();
