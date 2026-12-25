@@ -206,6 +206,17 @@ export function accountApi(owner: string) {
     tags: () => pages<Tag>('/tags'),
     createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
     task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
+    /** The tasks right beneath these, finished ones too. */
+    async subtasks(parents: readonly string[]): Promise<Task[]> {
+      const found: Task[] = [];
+      for (let i = 0; i < parents.length; i += PARENTS_AT_ONCE) {
+        const some = parents.slice(i, i + PARENTS_AT_ONCE);
+        found.push(...await wholeTable<Task>('tasks_with_kind', { parent_task_id: 'in.(' + some.join(',') + ')', order: TASK_ORDER },
+          async () => (await Promise.all(some.map(id => backupPages<Task>((offset, limit) =>
+            accountRead(owner, '/tasks', { include_kind: 'true', parent_task_id: id, offset, limit }))))).flat(), owner));
+      }
+      return found;
+    },
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
     updateTask: (id: string, patch: TaskPatch) => request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: patch }),
     /**
@@ -242,10 +253,10 @@ const TABLE_TIMEOUT_MS = 60_000;
  * A whole list straight from its table: a thousand rows for each request instead of a hundred, which is what years of
  * records need. The same session and the same rows. Should the server refuse, `old` asks the app's endpoint.
  */
-async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Query, old: () => Promise<T[]>): Promise<T[]> {
+async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Query, old: () => Promise<T[]>, owner?: string): Promise<T[]> {
   if (tablesRefused) return old();
   try {
-    return await tableRows<T>((offset, limit) => request<T[]>('', { readTable: table, timeoutMs: TABLE_TIMEOUT_MS, query: { ...query, limit, offset } }));
+    return await tableRows<T>((offset, limit) => request<T[]>('', { owner, readTable: table, timeoutMs: TABLE_TIMEOUT_MS, query: { ...query, limit, offset } }));
   } catch (error) {
     if (!refusedRead(error)) throw error;
     // An expired session is not about the table. The other way asks for a new sign-in where that is due.
@@ -254,6 +265,8 @@ async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Qu
   }
 }
 const TASK_ORDER = 'position.asc,id.asc';
+/** As many ids as an address takes safely. */
+const PARENTS_AT_ONCE = 50;
 
 export const api = {
   me: () => request<User>('/me'),

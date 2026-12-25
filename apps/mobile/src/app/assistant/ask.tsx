@@ -264,7 +264,7 @@ import { getPersonalPrefs, setPersonalPrefs, usePersonalPrefs } from '@/features
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColorEntry } from '@/features/tasks/listColors';
 import { getDailyFocus, toggleEveningTask, toggleMitTask } from '@/features/tasks/mitStore';
-import { deferDelete, dropOriginals } from '@/features/tasks/pendingDeletes';
+import { deferDelete } from '@/features/tasks/pendingDeletes';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import {
@@ -2978,17 +2978,23 @@ export default function AskAssistant() {
           });
           appliedCount += 1;
         } else if (action.kind === 'promote_subtask' && action.taskId) {
-          const existing = liveTaskById.get(action.taskId);
+          // What this answer changed before reaches the lists a tick later, and the copies carry it on.
+          await new Promise((done) => setTimeout(done, 0));
+          const existing = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === action.taskId && !item.completed_at);
           if (!existing || !existing.parent_task_id || deletedInBatch.has(existing.id)) continue;
           const openSnapshot = copySources() ?? [];
           const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
-          const owner = liveTaskById.get(existing.parent_task_id)
+          const tagNow = new Map(visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? []).map((tag) => [tag.id, tag.name]));
+          const tagLinks = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? [];
+          const tagsOf = (id: string) => tagLinks.flatMap((link) => (link.task_id === id ? tagNow.get(link.tag_id) ?? [] : []));
+          const { tasks: remindersNow } = await loadReminderOverrides();
+          const owner = openSnapshot.find((item) => item.id === existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
           const kindOf = kindReader([existing], 'open');
           if (!kindOf) continue;
           const copyId = taskActions.create({
-            input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id), copyOf: existing.id, notesOf: existing.id,
+            input, taskKind: kindOf(existing.id), tagNames: tagsOf(existing.id), copyOf: existing.id, notesOf: existing.id,
           });
 
           const idMap = new Map<string, string>([[existing.id, copyId]]);
@@ -3010,7 +3016,7 @@ export default function AskAssistant() {
                   ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
                   ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
                 },
-                taskKind: kindOf(child.id), tagNames: liveTagNamesByTaskId.get(child.id), copyOf: existing.id, notesOf: child.id,
+                taskKind: kindOf(child.id), tagNames: tagsOf(child.id), copyOf: existing.id, notesOf: child.id,
               });
               idMap.set(child.id, clonedChildId);
               cloneDescendants(child.id, clonedChildId);
@@ -3021,7 +3027,7 @@ export default function AskAssistant() {
 
           const copiedReminders: string[] = [];
           for (const [oldId, newId] of idMap.entries()) {
-            const ownReminder = overridesRef.current.tasks[oldId];
+            const ownReminder = remindersNow[oldId];
             if (ownReminder !== undefined) {
               setTaskReminder(newId, ownReminder);
               copiedReminders.push(newId);
@@ -3078,7 +3084,7 @@ export default function AskAssistant() {
             }
           });
           dismissSteps.push(() => {
-            dropOriginals(hidden, pendingDelete.commit(), idMap);
+            pendingDelete.commit();
           });
           appliedCount += 1;
         } else if (action.kind === 'reschedule_overdue') {

@@ -1,5 +1,7 @@
 // The ids of deletes still waiting behind an undo toast, kept free of React Native so node:test can check them.
 
+import type { Task } from '../../lib/shared.ts';
+import { cleanReminder, type TaskReminder } from '../reminders/lead.ts';
 import type { TaskLink } from './taskChain.ts';
 
 /** `pending` with `ids` added once each, in order. */
@@ -19,6 +21,33 @@ export function withoutPending(pending: readonly string[], ids: readonly string[
 export function parsePending(raw: string): string[] {
   const value: unknown = JSON.parse(raw);
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/** By copy: the original that rings in its place, and the copy's own alert setting for when that ends. */
+export type QuietCopies = Record<string, { original: string; reminder: TaskReminder | null }>;
+
+export function parseQuiet(raw: string): QuietCopies {
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([copy, row]) => (typeof row?.original === 'string'
+    ? [[copy, { original: row.original, reminder: cleanReminder(row.reminder) ?? null }]] : [])));
+}
+
+/**
+ * Which quiet copies ring again, now that the server gave `open`: those whose original is finished, deleted, without a
+ * date or silent. One whose alert was set by hand since is left as it is.
+ */
+export function copiesToWake(
+  quiet: QuietCopies, open: readonly Pick<Task, 'id' | 'due_at'>[], alerts: Readonly<Record<string, TaskReminder>>,
+) {
+  const due = new Map(open.map((task) => [task.id, task.due_at]));
+  const wake: [copy: string, reminder: TaskReminder | null][] = [], left: QuietCopies = {};
+  for (const [copy, row] of Object.entries(quiet)) {
+    if (alerts[copy] !== 'off') continue;
+    if (due.get(row.original) && alerts[row.original] !== 'off') left[copy] = row;
+    else wake.push([copy, row.reminder]);
+  }
+  return { wake, left };
 }
 
 /**
