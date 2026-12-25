@@ -18,6 +18,10 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * The notifications 허용하지 않은 앱만 숨기기 took away, and their return when the quiet stretch ends.
@@ -31,12 +35,13 @@ import java.util.concurrent.ConcurrentHashMap
  * The text is kept on the phone only: in the app's no-backup folder (never in a backup or the copied error log),
  * bounded, and deleted as soon as it is posted back (`HiddenStore`). The tap actions live in memory only, so a restart
  * of the process keeps the list but falls back to opening the app.
+ *
+ * What does not fit in the list (`ReturnRoom`) waits in the store and follows when Dayframe's own have been cleared.
+ * Everything that touches the file runs on `worker`.
  */
 internal object HiddenNotices {
   private const val FILE = "quiet-hidden.json"
-  private const val MAX_KEPT = 100
-  /** Posted one by one, newest first; the rest are counted per app in the summary. */
-  const val MAX_SHOWN = 20
+  private const val MAX_KEPT = 200
   private const val CHANNEL = "dayframe-quiet-restored"
   private const val TAG_ITEM = "dayframe-restored"
   private const val TAG_SUMMARY = "dayframe-restored-summary"
@@ -45,7 +50,18 @@ internal object HiddenNotices {
 
   private val taps = ConcurrentHashMap<String, PendingIntent>()
 
-  private var opened: HiddenStore? = null
+  /** One thread, gone again after a few idle seconds. */
+  val worker: Executor = ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+    Thread(task, "dayframe-hidden")
+  }.apply { allowCoreThreadTimeOut(true) }
+
+  @Volatile private var opened: HiddenStore? = null
+
+  /** Some wait only because the list had no room for them. */
+  @Volatile var waitingForRoom = false
+    private set
+
+  private var lastStamp = 0L
 
   @Synchronized
   private fun store(context: Context): HiddenStore = opened ?: run {
@@ -86,22 +102,25 @@ internal object HiddenNotices {
     return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
   }
 
-  fun count(context: Context): Int = runCatching { store(context).pending().size }.getOrDefault(0)
+  /** How many wait, as last seen on `worker`; never reads the file. */
+  fun count(): Int = opened?.count ?: 0
 
-  /** Drops a kept entry (its notification could not be removed after all). */
-  fun forget(context: Context, id: String) {
-    store(context).forget(id)
-    taps.remove(id)
+  /** Forgets a kept entry (its notification could not be removed after all). */
+  fun undo(context: Context, kept: HiddenStore.Kept) {
+    store(context).undo(kept)
+    taps.remove(kept.id)
   }
 
   /**
-   * Keeps what is needed to bring `sbn` back (called just before it is removed); returns the entry's id. Throws when it
-   * could not be saved (a full phone): the notification must then stay where it is.
+   * Keeps what is needed to bring `sbn` back (called just before it is removed). Null when the store is full, and it
+   * throws when it could not be saved (a full phone): the notification must then stay where it is.
    */
-  fun keep(context: Context, sbn: StatusBarNotification, label: String, source: String, now: Long): String? {
+  fun keep(context: Context, sbn: StatusBarNotification, label: String, source: String, now: Long): HiddenStore.Kept? {
     val notification = sbn.notification ?: return null
     val extras = notification.extras ?: Bundle()
-    val id = sbn.key + "|" + now
+    // Two in the same millisecond still get ids of their own.
+    lastStamp = maxOf(now, lastStamp + 1)
+    val id = sbn.key + "|" + lastStamp
     val entry = JSONObject()
       .put("id", id).put("p", sbn.packageName).put("l", label)
       .put("t", (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: extras.getCharSequence(Notification.EXTRA_TITLE))
@@ -109,12 +128,10 @@ internal object HiddenNotices {
       .put("x", text(extras).take(500))
       .put("w", notification.`when`.takeIf { it > 0L } ?: sbn.postTime)
       .put("s", source)
-    val entries = store(context).keep(entry)
+    val kept = store(context).keep(entry) ?: return null
     notification.contentIntent?.let { taps[id] = it }
-    // Tap actions of entries no longer kept are let go.
-    val ids = entries.mapTo(HashSet()) { it.optString("id") }
-    taps.keys.retainAll(ids)
-    return id
+    kept.replaced?.let { taps.remove(it.optString("id")) }
+    return kept
   }
 
   /** The newest message of a conversation, else the expanded text, else the text. */
@@ -127,16 +144,42 @@ internal object HiddenNotices {
   }
 
   /**
-   * Puts everything kept back into the notification list, silently, under one summary. Empties the store, unless
-   * Android would not show them now: then they wait.
+   * Puts what is kept back into the notification list, silently, under one summary: the newest first, as many as there
+   * is room for. The rest wait, and so does everything when Android would not show them now. On `worker` only.
    */
   fun restore(context: Context): Int {
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return 0
-    if (!canReturn(context)) return 0
-    return store(context).giveBack { post(context, manager, it) }
+    val store = store(context)
+    waitingForRoom = false
+    if (!canReturn(context)) {
+      // Counted all the same, so the next notification tries again.
+      store.pending()
+      return 0
+    }
+    return store.giveBack { entries ->
+      val room = ReturnRoom.of(entries.size, manager.activeNotifications.size, Build.VERSION.SDK_INT)
+      val shown = if (room > 0) post(context, manager, entries, room) else emptySet()
+      waitingForRoom = shown.size < entries.size
+      shown
+    }
   }
 
-  private fun post(context: Context, manager: NotificationManager, entries: List<JSONObject>) {
+  /** Those of `ids` that are in the list. Android takes a moment to add them, and drops one without a word. */
+  private fun inList(manager: NotificationManager, ids: Set<String>): Set<String> {
+    var found = emptySet<String>()
+    for (wait in longArrayOf(100, 200, 400, 800)) {
+      Thread.sleep(wait)
+      runCatching { manager.activeNotifications }.getOrNull()?.let { active ->
+        val tags = active.mapNotNullTo(HashSet()) { it.tag }
+        found = found + ids.filter { "$TAG_ITEM:$it" in tags }
+      }
+      if (found.size == ids.size) break
+    }
+    return found
+  }
+
+  /** Posts the newest `room` of `entries` and returns the ids of those that are in the list. */
+  private fun post(context: Context, manager: NotificationManager, entries: List<JSONObject>, room: Int): Set<String> {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       runCatching {
         manager.createNotificationChannel(
@@ -151,11 +194,11 @@ internal object HiddenNotices {
     val pm = context.packageManager
     val icon = context.resources.getIdentifier("notification_icon", "drawable", context.packageName).takeIf { it != 0 }
       ?: context.applicationInfo.icon
-    // The same for the same entries: put back a second time, they replace themselves and their summary.
-    val group = "dayframe-quiet-" + entries.first().optString("id")
     val newest = entries.sortedByDescending { it.optLong("w") }
-    val shown = newest.take(MAX_SHOWN)
-    val folded = newest.drop(MAX_SHOWN)
+    val shown = newest.take(room)
+    val later = newest.drop(room)
+    // The same for the same entries: put back a second time, they replace themselves and their summary.
+    val group = "dayframe-quiet-" + shown.first().optString("id")
     val icons = HashMap<String, Bitmap?>()
 
     shown.forEachIndexed { index, entry ->
@@ -184,10 +227,11 @@ internal object HiddenNotices {
         .setAutoCancel(true)
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .setContentIntent(tap)
-      if (text.length > 40) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      val earlier = entry.optString("e")
+      if (earlier.isNotEmpty()) builder.setStyle(NotificationCompat.BigTextStyle().bigText(earlier + "\n" + text))
+      else if (text.length > 40) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
       runCatching { manager.notify("$TAG_ITEM:$id", ID, builder.build()) }
     }
-    entries.forEach { taps.remove(it.optString("id")) }
 
     val sources = entries.map { it.optString("s") }.toSet()
     val who = when (sources) {
@@ -202,7 +246,7 @@ internal object HiddenNotices {
     }
     val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
     shown.take(5).forEach { style.addLine(it.optString("l") + " · " + it.optString("t").ifEmpty { it.optString("x") }) }
-    if (folded.isNotEmpty()) style.setSummaryText("이전 ${folded.size}개: " + counts(folded))
+    if (later.isNotEmpty()) style.setSummaryText("이전 ${later.size}개: " + counts(later))
     val open = runCatching {
       pm.getLaunchIntentForPackage(context.packageName)?.let {
         PendingIntent.getActivity(context, ID, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -223,6 +267,7 @@ internal object HiddenNotices {
       .setContentIntent(open)
       .build()
     runCatching { manager.notify("$TAG_SUMMARY:$group", ID, summary) }
+    return inList(manager, shown.mapTo(HashSet()) { it.optString("id") }).onEach { taps.remove(it) }
   }
 
   internal fun appIcon(context: Context, pkg: String): Bitmap? = runCatching {
