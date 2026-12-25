@@ -140,17 +140,21 @@ export function useTaskFlow() {
     patchCachedOccurrenceAt(task.id, task.occurrence_at ?? null, occurrenceDueAt);
   }, [actions]);
 
-  /** `onUndo` runs after the toast's 실행 취소 has reopened the task, for a screen that showed it as done. */
-  const complete = useCallback((task: Task, options?: { onUndo?: () => void }) => {
+  /**
+   * `onUndo` runs after the toast's 실행 취소 has reopened the task, for a screen that showed it as done. `doneAt` is when
+   * it was done, if that was before now, and `requestId` makes a repeated try of the same completion count once.
+   */
+  const complete = useCallback((task: Task, options?: { onUndo?: () => void; doneAt?: string; requestId?: string }) => {
     // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; a recurring checklist (weekly
     // packing, a review) resets its completed subtasks for the next round. One undo puts all of it back.
     const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const plan = completionPlan([task], openTasks, queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []);
     const openDescendants = plan.complete.slice(1);
     const completedChildren = plan.reopen;
-    const next = nextDueAfterComplete(task);
-    const childNextById = new Map(openDescendants.map((child) => [child.id, nextDueAfterComplete(child)]));
-    for (const item of plan.complete) actions.complete(item);
+    const doneAt = options?.doneAt;
+    const next = nextDueAfterComplete(task, doneAt);
+    const childNextById = new Map(openDescendants.map((child) => [child.id, nextDueAfterComplete(child, doneAt)]));
+    for (const item of plan.complete) actions.complete(item, doneAt, item.id === task.id ? options?.requestId : undefined);
     for (const child of completedChildren) actions.reopen(child);
     const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour) : null;

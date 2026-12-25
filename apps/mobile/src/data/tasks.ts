@@ -1082,8 +1082,8 @@ export function nextPosition(siblings: Task[]): number {
 }
 
 /** `doneAt`, or a task still holding its `completed_at`, checks off again what was just reopened: it keeps its own time. */
-export const completionVars = (task: Task, doneAt = task.completed_at): CompleteTaskVars => ({
-  id: task.id, request_id: uuid(), expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
+export const completionVars = (task: Task, doneAt = task.completed_at, requestId = uuid()): CompleteTaskVars => ({
+  id: task.id, request_id: requestId, expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
   completed_at: doneAt ?? new Date().toISOString(),
 });
 
@@ -1110,7 +1110,7 @@ export function useTaskActions() {
       return id;
     },
     update: (id: string, patch: TaskPatch, notesFrom?: string) => update({ id, patch, ...(notesFrom === undefined ? {} : { notesFrom }) }),
-    complete: (task: Task, doneAt?: string | null) => complete(completionVars(task, doneAt)),
+    complete: (task: Task, doneAt?: string | null, requestId?: string) => complete(completionVars(task, doneAt, requestId)),
     reopen: (task: Task) => reopen(task),
     remove: (id: string) => remove(id),
     reorder: (vars: ReorderVars) => reorder(vars),

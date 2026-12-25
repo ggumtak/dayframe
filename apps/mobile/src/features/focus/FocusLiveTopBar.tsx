@@ -4,7 +4,7 @@ import { meditating, useLiveId, useMeditation } from '@/features/meditation/tran
 import { taskRun } from '@/features/taskRun/store';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation, FadeIn, FadeInUp, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat,
@@ -122,7 +122,8 @@ export function useFocusTopBarVisible(): boolean {
  * with the active focus timer or break, and handles quick-action button taps directly from the shade or overlay.
  */
 export function FocusLiveNotificationBridge() {
-  if (Platform.OS !== 'android' || !FocusLiveNotification) return null;
+  // The module is Android's alone. The web preview stands in for it to test a button answered late.
+  if (!FocusLiveNotification) return null;
   return <FocusLiveNotificationBridgeInner />;
 }
 

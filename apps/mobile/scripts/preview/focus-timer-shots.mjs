@@ -1,7 +1,8 @@
 // The focus timer itself on a clock moved by hand: pause and resume, the break after a set, ending early, and a restart
-// while a set is paused or after it has run out.
+// while a set is paused or after it has run out. Then the buttons of Android's notification and pill, tapped while the app
+// was closed and answered once it is open again.
 import assert from 'node:assert/strict';
-import { MORNING, USER_ID } from './fixtures.mjs';
+import { createFixtures, MORNING, USER_ID } from './fixtures.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
 const min = 60_000;
@@ -36,6 +37,66 @@ const closed = async (page, minutes) => {
   await page.clock.fastForward(Math.round(minutes * min));
   await page.goto(home);
   await page.waitForFunction(() => document.body.innerText.trim().length > 0);
+  await rest(2500);
+};
+/** Android's side of the timer: it hands out a kept tap once, to the session it was meant for (PendingAction.kt). */
+const phone = `(() => {
+  const module = { show() {}, dismiss() {}, addListener: () => ({ remove() {} }), takeAction: session => {
+    const kept = JSON.parse(localStorage.getItem('test-tap'));
+    if (kept?.session !== session) return null;
+    localStorage.removeItem('test-tap');
+    return { action: kept.action, at: kept.at };
+  } };
+  const modules = window.ExpoDomWebView?.expoModulesProxy ?? {};
+  window.ExpoDomWebView = { expoModulesProxy: { ...modules, DayframeFocusLiveNotification: module } };
+})();`;
+/** Closed for `away` minutes, a button is tapped, and the app opens `late` seconds after. Returns when it was tapped. */
+const tapped = async (page, action, away, late, disk = {}) => {
+  const home = page.url();
+  await page.goto(new URL('/metadata.json', home).href);
+  await page.clock.fastForward(Math.round(away * min));
+  const at = await page.evaluate(([action, session, disk]) => {
+    // `{ cache: null }`: the saved lists were lost.
+    if (disk.cache === null) for (const key of Object.keys(localStorage)) if (key.startsWith('dayframe-query-cache')) localStorage.removeItem(key);
+    delete disk.cache;
+    for (const [key, value] of Object.entries(disk)) localStorage.setItem(key, JSON.stringify(value));
+    const at = Date.now();
+    localStorage.setItem('test-tap', JSON.stringify({ action, session, at }));
+    return at;
+  }, [action, db.focusSessions[0].id, disk]);
+  await page.clock.fastForward(late * 1000);
+  await page.goto(home);
+  await page.waitForFunction(() => document.body.innerText.trim().length > 0);
+  await rest(2500);
+  return at;
+};
+const openList = url => (url.includes('/tasks_with_kind') && url.includes('completed_at=is.null')) || (url.includes('/v1/tasks?') && url.includes('state=open'));
+/** The list of open tasks cannot be read until this is undone. */
+const noList = async page => {
+  const refuse = route => (openList(route.request().url()) ? route.abort() : route.fallback());
+  await page.route('**/*', refuse);
+  return () => page.unroute('**/*', refuse);
+};
+/** What the app asks the server to complete. */
+const completions = page => {
+  const sent = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/complete')) sent.push({ id: r.url().split('/').at(-2), ...r.postDataJSON() }); });
+  return sent;
+};
+const fixtures = createFixtures();
+const [one, two] = fixtures.tasks.filter(t => !t.completed_at && !t.parent_task_id && !t.recurrence_rule && t.due_at && Date.parse(t.due_at) < MORNING + 14 * 60 * min);
+const daily = fixtures.tasks.find(t => t.recurrence_rule === 'FREQ=DAILY' && Date.parse(t.due_at) < MORNING + 14 * 60 * min);
+const task = t => db.tasks.find(item => item.id === t.id);
+const session = '00000000-0000-4000-8006-000000000901';
+/** A set begun ten minutes ago for `linked`, on the first screen, and the pill over it. */
+const onTask = linked => ({ ...base, path: '/', initScript: base.initScript + phone, prepare(next) {
+  base.prepare(next);
+  const at = new Date(MORNING - 10 * min).toISOString();
+  db.focusSessions = [{ id: session, user_id: USER_ID, task_id: linked.id, habit_id: null, status: 'running',
+    started_at: at, created_at: at, ended_at: null, planned_seconds: 1500 }];
+} });
+const reopened = async page => {
+  await page.reload();
   await rest(2500);
 };
 const sets = () => db.focusSessions.map(s => s.status).reverse();
@@ -199,4 +260,73 @@ export default [
       assert.deepEqual(sets(), after);
     })],
   })),
+  // 종료 on the notification, answered 40 seconds later: the break counts from the tap, like the set.
+  { ...base, name: 'timer-late-stop-break', initScript: base.initScript + phone, steps: [check(async page => {
+    await start(page);
+    const at = await tapped(page, 'stop', 12, 40);
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 12);
+    assert.equal((await breakNow(page)).endsAt, at + 5 * min);
+    await visible(page, '휴식 건너뛰기').first().waitFor({ timeout: 4000 });
+    await pass(page, 4.5);
+    assert.deepEqual(sets(), ['completed', 'running']);
+  })] },
+  // A break of one minute is over by then: as when it ends while the app is closed, the next set starts, or none does.
+  ...[[true, ['completed', 'running']], [false, ['completed']]].map(([auto, after]) => ({
+    ...base, name: 'timer-late-stop-over' + (auto ? '' : '-manual'), initScript: base.initScript + phone,
+    storage: { ...base.storage, 'dayframe-focus-prefs': JSON.stringify({ shortBreakMinutes: 1, autoNextFocus: auto }) },
+    steps: [check(async page => {
+      await start(page);
+      await tapped(page, 'stop', 12, 90);
+      assert.deepEqual(sets(), after);
+      assert.equal(await breakNow(page), null);
+      await pass(page, 3);
+      assert.deepEqual(sets(), after);
+    })],
+  })),
+  // 완료 on the pill with no list of tasks to be had: the set is saved, and the task is checked off once the list is there,
+  // also when the app was closed again before that.
+  ...[['one-off', one], ['repeating', daily]].map(([kind, linked]) => ({ ...onTask(linked), name: 'timer-late-done-' + kind, steps: [check(async page => {
+    const due = task(linked).due_at, sent = completions(page), back = await noList(page);
+    const at = await tapped(page, 'complete', 3, 20, { cache: null });
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 13);
+    assert.equal(await breakNow(page), null);
+    await closed(page, 30);
+    assert.deepEqual([sent.length, task(linked).completed_at, task(linked).due_at], [0, null, due]);
+    await back();
+    await reopened(page);
+    assert.deepEqual(sent.map(c => [c.id, Date.parse(c.completed_at)]), [[linked.id, at]]);
+    const after = { ...task(linked) };
+    assert.ok(linked === daily ? Date.parse(after.due_at) === Date.parse(due) + 24 * 60 * min : after.completed_at);
+    await reopened(page);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(task(linked), after);
+    assert.deepEqual(sets(), ['completed']);
+  })] })),
+  // Finished or changed elsewhere meanwhile: a repeating task already stands at its next day, which must stay open.
+  { ...onTask(daily), name: 'timer-late-done-elsewhere', steps: [check(async page => {
+    const sent = completions(page), back = await noList(page);
+    await tapped(page, 'complete', 3, 20, { cache: null });
+    const next = new Date(Date.parse(task(daily).due_at) + 24 * 60 * min).toISOString();
+    Object.assign(task(daily), { due_at: next, updated_at: new Date(MORNING + 4 * min).toISOString() });
+    await back();
+    await reopened(page);
+    await reopened(page);
+    assert.deepEqual([sent.length, task(daily).due_at], [0, next]);
+  })] },
+  // The task belongs to a run of one after another: it goes on to the next one, which waits for its own start.
+  { ...onTask(one), name: 'timer-late-done-run', steps: [check(async page => {
+    const sent = completions(page), back = await noList(page);
+    const steps = [one, two].map(t => ({ id: t.id, due: t.due_at }));
+    await tapped(page, 'complete', 3, 20, { cache: null,
+      'dayframe-task-run-v1': { owner: USER_ID, date: new Date(MORNING + 9 * 60 * min).toISOString().slice(0, 10), steps, index: 0, session } });
+    await back();
+    await reopened(page);
+    assert.deepEqual(sent.map(c => c.id), [one.id]);
+    assert.ok(task(one).completed_at && !task(two).completed_at);
+    const run = await stored(page, 'dayframe-task-run-v1');
+    assert.deepEqual([run.index, run.session], [1, null]);
+    assert.deepEqual(sets(), ['completed']);
+  })] },
 ];
