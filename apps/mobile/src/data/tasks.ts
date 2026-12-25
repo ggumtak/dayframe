@@ -161,12 +161,10 @@ export interface CreateTaskVars extends TagProgress {
 /** What becomes of an original's own alerts and links (tasks/pendingDeletes). `copies` names the copy of each original. */
 interface CopyListener {
   /** A copy was refused, so `id` stays, also when its delete still waits behind the undo toast. */
-  refused(id: string, copies: ReadonlyMap<string, string>, refusedCopy: string): void;
-  /** Changed on another device meanwhile: the originals stay beside their copies. */
-  kept(copies: ReadonlyMap<string, string>): void;
+  refused(id: string, copies: ReadonlyMap<string, string>): void;
   replaced(gone: readonly string[], copies: ReadonlyMap<string, string>): void;
 }
-let copyListener: CopyListener = { refused() {}, kept() {}, replaced() {} };
+let copyListener: CopyListener = { refused() {}, replaced() {} };
 export const whenCopied = (listener: CopyListener) => { copyListener = listener; };
 
 /**
@@ -182,7 +180,7 @@ function dropDelete(mutation: Mutation) {
   void mutation.continue().catch(() => {});
 }
 
-function keepOriginal(id: string, refused: string) {
+function keepOriginal(id: string) {
   const copies = copiesOf(id);
   forgetCopies(row => row.root === id);
   const cache = queryClient.getMutationCache();
@@ -197,7 +195,7 @@ function keepOriginal(id: string, refused: string) {
     if (mutation.state.variables === id) dropDelete(mutation);
   }
   unhideTasks(openFamily(id));
-  copyListener.refused(id, copies, refused);
+  copyListener.refused(id, copies);
 }
 
 queryClient.setQueryDefaults(keys.rejectedQuickAdds, { gcTime: Infinity, queryFn: skipToken });
@@ -393,7 +391,7 @@ queryClient.setMutationDefaults(writes.createTask, {
     const write = accountWrite();
     const { api, current } = write;
     const { task, repair } = await postTask(vars, write).catch(error => {
-      if (vars.copyOf && !vars.created && !shouldRetryWrite(error)) keepOriginal(vars.copyOf, vars.id);
+      if (vars.copyOf && !vars.created && !shouldRetryWrite(error)) keepOriginal(vars.copyOf);
       const row = !vars.created && rejectedLine(error, vars);
       if (row && owner === claimedAccountId()) {
         queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
@@ -682,14 +680,13 @@ queryClient.setMutationDefaults(writes.deleteTask, {
     return [...removed];
   },
   onSuccess: (result, id: string, removed?: string[]) => {
-    const copies = copiesOf(id);
     if (result === KEPT) {
-      copyListener.kept(copies);
       showToast('원래 항목이 다른 기기에서 바뀌어 함께 남겨 뒀어요.', { why: 'background' });
       return;
     }
     const gone = removed ?? [id];
     forgetTaskApps(gone);
+    const copies = copiesOf(id);
     if (copies.size) copyListener.replaced([...new Set([...gone, ...copies.keys()])], copies);
   },
   onSettled: (_result, _error, id: string, removed?: string[]) => {
