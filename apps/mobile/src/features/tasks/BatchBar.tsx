@@ -47,7 +47,7 @@ import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColor } from './listColors';
 import { MAX_MIT_COUNT } from './mit';
 import { useDailyFocus } from './mitStore';
-import { deferDelete, dropOriginals } from './pendingDeletes';
+import { deferDelete } from './pendingDeletes';
 import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
 import { useProjectMetaMap } from './projectMeta';
@@ -716,7 +716,7 @@ export function BatchBar({
         }
       },
       onDismiss: () => {
-        dropOriginals(hiddenIds, pending.commit(), idMap);
+        pending.commit();
       },
     });
     onCancel();
@@ -1117,7 +1117,7 @@ export function BatchBar({
         }
       },
       onDismiss: () => {
-        dropOriginals(hiddenIds, pending.commit(), idMap);
+        pending.commit();
       },
     });
     onCancel();

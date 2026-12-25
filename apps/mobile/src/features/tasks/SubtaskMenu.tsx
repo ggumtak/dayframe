@@ -17,7 +17,7 @@ import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
-import { deferDelete, dropOriginals } from './pendingDeletes';
+import { deferDelete } from './pendingDeletes';
 import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -145,7 +145,7 @@ export function usePromoteSubtask() {
         }
       },
       onDismiss: () => {
-        dropOriginals(hidden, pending.commit(), idMap);
+        pending.commit();
       },
     });
     return true;

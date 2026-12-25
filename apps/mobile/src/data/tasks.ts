@@ -154,11 +154,18 @@ export interface CreateTaskVars extends TagProgress {
   copyOf?: string;
   /** The task whose note this copy carries on. It is looked up when the copy is made: another device may have written there. */
   notesOf?: string;
+  /** How that task looked here when it was copied (`copiedLook`). */
+  look?: string;
 }
 
-/** Told the id of an original whose copy was refused, for a delete that still waits behind its undo toast. */
-let onOriginalKept: (id: string) => void = () => {};
-export const whenOriginalKept = (listener: (id: string) => void) => { onOriginalKept = listener; };
+/** What becomes of an original's own alerts and links (tasks/pendingDeletes). `copies` names the copy of each original. */
+interface CopyListener {
+  /** A copy was refused, so `id` stays, also when its delete still waits behind the undo toast. */
+  refused(id: string, copies: ReadonlyMap<string, string>): void;
+  replaced(gone: readonly string[], copies: ReadonlyMap<string, string>): void;
+}
+let copyListener: CopyListener = { refused() {}, replaced() {} };
+export const whenCopied = (listener: CopyListener) => { copyListener = listener; };
 
 /**
  * Takes a queued delete out of the queue, and off the disk, without sending it. It ends as done, since whoever waits
@@ -174,25 +181,52 @@ function dropDelete(mutation: Mutation) {
 }
 
 function keepOriginal(id: string) {
-  onOriginalKept(id);
+  const copies = copiesOf(id);
   forgetCopies(row => row.root === id);
   const cache = queryClient.getMutationCache();
+  // The copies still to be made have nothing to bring later: from here on the original's note is its own.
+  for (const mutation of cache.findAll({ mutationKey: writes.createTask, status: 'pending' })) {
+    const vars = mutation.state.variables as CreateTaskVars;
+    if (vars.copyOf !== id) continue;
+    delete vars.copyOf;
+    if (vars.notesOf) copies.set(vars.notesOf, vars.id);
+  }
   for (const mutation of cache.findAll({ mutationKey: writes.deleteTask, status: 'pending' })) {
     if (mutation.state.variables === id) dropDelete(mutation);
   }
   unhideTasks(openFamily(id));
+  copyListener.refused(id, copies);
 }
 
 queryClient.setQueryDefaults(keys.rejectedQuickAdds, { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(keys.copiedNotes, { gcTime: Infinity, queryFn: skipToken });
 
 /** The note `copy` was made with, of a task that is deleted with `root`. Kept until that delete, or the copy's. */
-interface CopiedNote { copy: string; of: string; root: string; notes: string }
+interface CopiedNote {
+  copy: string; of: string; root: string; notes: string;
+  /** What the copy stands under. */
+  parent?: string | null;
+  look?: string;
+  /** The finished subtasks the original had: they are not copied, and go with it. */
+  finished?: string[];
+}
 const copiedNotes = () => queryClient.getQueryData<CopiedNote[]>(keys.copiedNotes) ?? [];
+const copiesOf = (root: string) => new Map(copiedNotes().filter(row => row.root === root).map(row => [row.of, row.copy]));
+/** The copies deleted with this task: itself, or beneath it. */
+function copiesUnder(id: string) {
+  const rows = copiedNotes(), family = withDescendants(rows.map(row => ({ id: row.copy, parent_task_id: row.parent ?? null })), id);
+  return rows.filter(row => family.has(row.copy));
+}
 function forgetCopies(gone: (row: CopiedNote) => boolean) {
   const rows = copiedNotes(), kept = rows.filter(row => !gone(row));
   if (kept.length !== rows.length) queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, kept);
 }
+
+/** What a copy takes over from its original, and whether that is done, in a form that differs only when they do. */
+const copiedLook = (task: Task) => JSON.stringify([
+  task.title.trim(), task.priority, task.due_at && Date.parse(task.due_at), !!task.due_at && task.all_day,
+  task.recurrence_rule || null, task.recurrence_rule ? task.recurrence_mode : null, task.duration_minutes ?? null, !!task.completed_at,
+]);
 
 /** The task as the server has it, or undefined when it is deleted. */
 async function taskThere(id: string, { api, current }: AccountWrite): Promise<Task | undefined> {
@@ -206,6 +240,18 @@ async function taskThere(id: string, { api, current }: AccountWrite): Promise<Ta
   }
 }
 
+/** Every task beneath this one as the server has it, or only those reached through finished ones. */
+async function tasksBeneath(id: string, { api, current }: AccountWrite, finishedOnly = false): Promise<Map<string, Task>> {
+  const found = new Map<string, Task>();
+  for (let level = [id]; level.length;) {
+    const next = (await api.subtasks(level)).filter(task => !found.has(task.id));
+    current();
+    for (const task of next) found.set(task.id, task);
+    level = next.filter(task => !finishedOnly || task.completed_at).map(task => task.id);
+  }
+  return found;
+}
+
 /**
  * Gives a copy its original's note of now. What was written here went out before the copy, so it is in there. Looked up
  * once and kept with the write: sent again, the copy has the same text, and what came later follows at the delete.
@@ -213,34 +259,77 @@ async function taskThere(id: string, { api, current }: AccountWrite): Promise<Ta
 async function takeNote(vars: CreateTaskVars, write: AccountWrite) {
   const of = vars.notesOf;
   if (!of) return;
-  const original = await taskThere(of, write);
-  if (original) {
-    vars.input = { ...vars.input, notes: original.notes };
-    queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, rows => [...(rows ?? []).filter(row => row.copy !== vars.id),
-      { copy: vars.id, of, root: vars.copyOf ?? of, notes: original.notes ?? '' }]);
+  const root = vars.copyOf;
+  const [original, beneath] = await Promise.all([taskThere(of, write), root ? tasksBeneath(of, write, true) : undefined]);
+  if (original) vars.input = { ...vars.input, notes: original.notes };
+  if (original && root && beneath) {
+    queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, rows => [...(rows ?? []).filter(row => row.copy !== vars.id), {
+      copy: vars.id, of, root, notes: original.notes ?? '', parent: vars.input.parent_task_id, look: vars.look ?? copiedLook(original),
+      finished: [...beneath.values()].filter(task => task.completed_at).map(task => task.id),
+    }]);
   }
   delete vars.notesOf;
   await checkpointWrites();
   write.current();
 }
 
-/** Before an original goes for good: what another device wrote in its note, or a subtask's, since the copy was made. */
-async function carryNotes(root: string) {
-  const rows = copiedNotes().filter(row => row.root === root);
-  if (!rows.length) return;
-  const write = accountWrite();
-  const originals = await Promise.all(rows.map(row => taskThere(row.of, write)));
-  for (const [i, { copy, notes: from }] of rows.entries()) {
-    const original = originals[i], notes = original?.notes ?? '';
-    if (!original || notes === from) continue;
-    await mergeNote(copy, from, notes, write).catch(error => {
-      // The copy is gone or full. The writing is set aside, so the delete need not wait for ever.
+/**
+ * A copy that was there already may hold another text than the one just looked up: made in an earlier run that ended
+ * before it could save what it took. Nothing is known then of what the two notes have in common, so both are kept.
+ */
+async function checkCopy(copy: Task) {
+  const row = copiedNotes().find(item => item.copy === copy.id);
+  if (!row?.notes || row.notes === (copy.notes ?? '')) return;
+  queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, rows => rows?.map(item => (item === row ? { ...row, notes: '' } : item)));
+  await checkpointWrites();
+}
+
+/** Brings what was written since the copy was made from one of the two tasks to the other, before the first is deleted. */
+async function carryNotes(rows: CopiedNote[], from: 'of' | 'copy', to: 'of' | 'copy', there: Map<string, Task>, write: AccountWrite) {
+  for (const { copy, notes: before, ...row } of rows) {
+    const ids = { ...row, copy }, task = there.get(ids[from]), notes = task?.notes ?? '';
+    if (!task || notes === before) continue;
+    let refused = false;
+    await mergeNote(ids[to], before, notes, write).catch(error => {
+      // The other one is gone or full. The writing is set aside, so the delete need not wait for ever.
       if (!(error instanceof ApiFailure) || shouldRetryWrite(error)) throw error;
       write.current();
-      keepNote(error, copy, from, notes, original.title);
+      keepNote(error, ids[to], before, notes, task.title);
+      refused = true;
     });
-    queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, now => now?.map(row => (row.copy === copy ? { ...row, notes } : row)));
+    queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, now => now?.map(item => (item.copy === copy ? { ...item, notes } : item)));
+    if (!refused) continue;
+    // After the delete this is the only place that has it.
+    await checkpointWrites();
+    write.current();
   }
+}
+
+async function familyThere(id: string, write: AccountWrite): Promise<Map<string, Task>> {
+  const [task, family] = await Promise.all([taskThere(id, write), tasksBeneath(id, write)]);
+  return task ? family.set(id, task) : family;
+}
+
+/** Whether all of an original is in its copies: no subtask was added, and nothing changed or finished, elsewhere. */
+function allCopied(rows: CopiedNote[], there: Map<string, Task>) {
+  // Copied by a version that did not note it down.
+  if (rows.some(row => !row.finished)) return true;
+  const copied = new Map(rows.map(row => [row.of, row.look])), finished = new Set(rows.flatMap(row => row.finished ?? []));
+  return [...there.values()].every(task =>
+    (copied.has(task.id) ? copied.get(task.id) === copiedLook(task) : !!task.completed_at && finished.has(task.id)));
+}
+
+/** Before a task goes for good: its new writing is made safe where it was split or taken back. False when it has to stay. */
+async function readyToDelete(id: string): Promise<boolean> {
+  const originals = copiedNotes().filter(row => row.root === id), copies = copiesUnder(id);
+  if (!originals.length && !copies.length) return true;
+  const write = accountWrite();
+  const there = await familyThere(id, write);
+  if (originals.length && !allCopied(originals, there)) return false;
+  await carryNotes(originals, 'of', 'copy', there, write);
+  // 실행 취소 deletes the copies, perhaps with something written on them while its toast stood.
+  await carryNotes(copies, 'copy', 'of', there, write);
+  return true;
 }
 
 export function useRejectedQuickAdds() {
@@ -289,7 +378,10 @@ async function postTask(vars: CreateTaskVars, write: AccountWrite) {
   });
   current();
   const kind = vars.taskKind ?? (vars.tagNames?.some(isHiddenTag) ? 'check' : undefined);
-  return createOnce(api, { ...vars.input, id: vars.id, kind });
+  const made = await createOnce(api, { ...vars.input, id: vars.id, kind });
+  current();
+  if (vars.copyOf) await checkCopy(made.task);
+  return made;
 }
 
 queryClient.setMutationDefaults(writes.createTask, {
@@ -334,6 +426,8 @@ queryClient.setMutationDefaults(writes.createTask, {
   },
   onMutate: async (vars: CreateTaskVars) => {
     await hold(keys.tasks);
+    const original = vars.notesOf && queryClient.getQueryData<Task[]>(keys.tasks)?.find(task => task.id === vars.notesOf);
+    if (original) vars.look = copiedLook(original);
     const now = new Date().toISOString();
     const { input } = vars;
     const project = vars.projectName
@@ -558,10 +652,13 @@ const subscribeHidden = (listener: () => void) => {
 export const openFamily = (id: string) =>
   withOpenDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks), id);
 
+/** A delete that ended without deleting: the task shows again with the next look at the server. */
+const KEPT = 'kept';
+
 queryClient.setMutationDefaults(writes.deleteTask, {
   scope,
   mutationFn: async (id: string) => {
-    await carryNotes(id);
+    if (!await readyToDelete(id)) return KEPT;
     return api.deleteTask(id);
   },
   onMutate: async (id: string) => {
@@ -582,10 +679,20 @@ queryClient.setMutationDefaults(writes.deleteTask, {
     unhideTasks(removed);
     return [...removed];
   },
-  onSuccess: (_result, id: string, removed?: string[]) => forgetTaskApps(removed ?? [id]),
+  onSuccess: (result, id: string, removed?: string[]) => {
+    if (result === KEPT) {
+      showToast('원래 항목이 다른 기기에서 바뀌어 함께 남겨 뒀어요.', { why: 'background' });
+      return;
+    }
+    const gone = removed ?? [id];
+    forgetTaskApps(gone);
+    const copies = copiesOf(id);
+    if (copies.size) copyListener.replaced([...new Set([...gone, ...copies.keys()])], copies);
+  },
   onSettled: (_result, _error, id: string, removed?: string[]) => {
-    // A copy taken back leaves its original as it was.
-    forgetCopies(row => [id, ...(removed ?? [])].some(gone => gone === row.root || gone === row.copy));
+    // A copy taken back leaves its original as it was. A list read since may have dropped those beneath it from `removed`.
+    const gone = new Set([id, ...(removed ?? []), ...copiesUnder(id).map(row => row.copy)]);
+    forgetCopies(row => gone.has(row.root) || gone.has(row.copy));
     return settle(keys.tasks, keys.completedTasks, keys.done, keys.taskTags);
   },
 });

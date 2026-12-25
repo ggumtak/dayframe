@@ -243,7 +243,7 @@ test('the navigator has nothing to go back to after moving between tabs', () => 
 
 test('the question is installed before Expo Router loads, so before any other Back listener can exist', () => {
   const entry = [...read('../index.ts').matchAll(/^import '([^']+)';$/gm)].map(([, name]) => name);
-  assert.deepEqual(entry, ['./src/background', './src/backExit', 'expo-router/entry']);
+  assert.deepEqual(entry, ['./src/lib/temporalStart', './src/background', './src/backExit', 'expo-router/entry']);
   assert.match(read('backExit.ts'), /^if \(Platform\.OS === 'android'\) installBackExit\(BackHandler, AppState, AccessibilityInfo\);$/m);
   // One that subscribes while its module loads could come from the background handlers: none may.
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {

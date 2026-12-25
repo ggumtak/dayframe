@@ -44,6 +44,7 @@ let api: typeof import('../lib/api.ts').api;
 let refreshKinds: () => void;
 let liveKinds: typeof import('../features/tasks/useTaskKinds.ts').liveKinds;
 let setTaskKind: typeof import('./tasks.ts').setTaskKind;
+let whenCopied: typeof import('./tasks.ts').whenCopied;
 before(async () => {
   const src = new URL('../', import.meta.url).href;
   const hooks = registerHooks({ resolve(name, context, next) {
@@ -56,7 +57,7 @@ before(async () => {
     // The handlers register on the client that exists at import time.
     reset(new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity, networkMode: 'always' } } }));
     client = (await import(mock)).queryClient;
-    ({ setTaskKind } = await import('./tasks.ts'));
+    ({ setTaskKind, whenCopied } = await import('./tasks.ts'));
     ({ api } = await import('../lib/api.ts'));
     await import('./focus.ts');
     ({ liveKinds, refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
@@ -83,8 +84,8 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = originalFetch; client.clear(); });
 
 const kindChange = (kind: TaskKind) => ({ taskId: 't', attach: [], detach: [], kind });
-const run = (key: readonly string[], vars: unknown) =>
-  client.getMutationCache().build<unknown, Error, unknown, unknown>(client, { mutationKey: key }).execute(vars);
+const run = (key: readonly string[], vars: unknown, more: { retry?: boolean; retryDelay?: number } = {}) =>
+  client.getMutationCache().build<unknown, Error, unknown, unknown>(client, { mutationKey: key, ...more }).execute(vars);
 const row = (id: string, extra: Partial<Task> = {}) => ({
   id, user_id: 'A', title: id, kind: 'focus', project_id: null, completed_at: null, due_at: null, recurrence_rule: null, ...extra,
 }) as Task;
@@ -636,9 +637,14 @@ function storedTasks(...rows: Task[]) {
       const found = all.get(query.get('id')!.slice(3));
       return Response.json(found && query.get('updated_at') === 'eq.' + found.updated_at ? [put(found.id, body)] : []);
     }
+    if (path === '/rest/v1/tasks_with_kind') {
+      const parents = query.get('parent_task_id')!.slice(4, -1).split(',');
+      return Response.json([...all.values()].filter(item => parents.includes(item.parent_task_id!)));
+    }
     if (method === 'POST') return all.has(String(body.id)) ? failure(409, 'CONFLICT') : Response.json(put(String(body.id), body));
     if (method === 'DELETE') {
-      for (const item of [...all.values()]) if (item.id === id || item.parent_task_id === id) all.delete(item.id);
+      // Parents stand before what is beneath them.
+      for (const item of [...all.values()]) if (item.id === id || item.parent_task_id && !all.has(item.parent_task_id)) all.delete(item.id);
       return new Response(null, { status: 204 });
     }
     if (!all.has(id)) return failure(404, 'NOT_FOUND');
@@ -649,7 +655,8 @@ function storedTasks(...rows: Task[]) {
 }
 const copy = (id: string, of: string, notes: string | null, more: object = {}) =>
   run(writes.createTask, { id, input: { title: of, notes }, copyOf: 'old', notesOf: of, ...more });
-const family = () => [row('old', { notes: '우유' }), row('old-child', { parent_task_id: 'old', notes: '빵' })];
+const alone = () => row('old', { notes: '우유' });
+const family = () => [alone(), row('old-child', { parent_task_id: 'old', notes: '빵' })];
 
 test('분리 and 묶기 take the note another device wrote, before the copy and until the delete', async () => {
   const { all, put } = storedTasks(...family());
@@ -672,12 +679,12 @@ test('분리 and 묶기 take the note another device wrote, before the copy and 
 const saveOther = (id: string, notesFrom: string, notes: string) => run(writes.updateTask, { id, patch: { notes }, notesFrom });
 
 test('a copy waits for its original\'s note, and only a deleted original leaves it the text from here', async () => {
-  const { all, put } = storedTasks(...family());
+  const { all, put } = storedTasks(alone());
   const answer = reply, vars = { id: 'new', input: { title: 'old', notes: '우유' }, copyOf: 'old', notesOf: 'old' };
   put('old', { notes: '우유\n달걀' });
   reply = () => { throw new TypeError('Network request failed'); };
   await assert.rejects(run(writes.createTask, vars), shouldRetryWrite);
-  assert.deepEqual([[...all.keys()], calls.map(call => call.request)], [['old', 'old-child'], ['GET /tasks/old']]);
+  assert.deepEqual([[...all.keys()], calls.map(call => call.request)], [['old'], ['GET /tasks/old', 'GET /rest/v1/tasks_with_kind']]);
   // Made, but its answer was lost. What came later is not in the copy, so the delete still has to bring it.
   reply = async (request, body, query) => {
     const response = await answer(request, body, query);
@@ -703,7 +710,7 @@ test('a copy waits for its original\'s note, and only a deleted original leaves 
 });
 
 test('an original goes only after its new writing is safe, and a copy taken back leaves nothing behind', async () => {
-  const { all, put } = storedTasks(...family());
+  const { all, put } = storedTasks(alone());
   await copy('new', 'old', '우유');
   put('old', { notes: '우유\n달걀' });
   const answer = reply;
@@ -713,7 +720,7 @@ test('an original goes only after its new writing is safe, and a copy taken back
   assert.ok(!calls.some(call => call.request.startsWith('DELETE')));
   // The copy was deleted elsewhere: the writing is set aside, and the delete goes on.
   reply = answer;
-  storedTasks(...family());
+  storedTasks(alone());
   client.removeQueries({ queryKey: keys.copiedNotes });
   await copy('new', 'old', '우유');
   const gone = reply;
@@ -725,7 +732,7 @@ test('an original goes only after its new writing is safe, and a copy taken back
   // 실행 취소 deletes the copy, or the parent made for it. The original, edited and deleted much later, is an ordinary one.
   for (const taken of ['new', 'group']) {
     client.clear();
-    const { put: edit } = storedTasks(...family(), row('group'));
+    const { put: edit } = storedTasks(alone(), row('group'));
     await copy('new', 'old', '우유', { input: { title: 'old', notes: '우유', parent_task_id: 'group' } });
     assert.equal(client.getQueryData<unknown[]>(keys.copiedNotes)?.length, 1);
     await run(writes.deleteTask, taken);
@@ -734,6 +741,165 @@ test('an original goes only after its new writing is safe, and a copy taken back
     await run(writes.deleteTask, 'old');
     assert.deepEqual([calls.map(call => call.request), rejected()], [['DELETE /tasks/old'], undefined], taken);
   }
+});
+
+test('text set aside for a copy that is gone is on the disk before the original is deleted', async () => {
+  const { all, put } = storedTasks(alone());
+  await copy('new', 'old', '우유');
+  put('old', { notes: '우유\n달걀' });
+  all.delete('new');
+  const answer = reply, saves = state.saves;
+  let savedAtDelete: unknown;
+  reply = (request, body, query) => {
+    if (request.startsWith('DELETE')) savedAtDelete = [state.saves - saves, rejected()?.map(line => line.notes)];
+    return answer(request, body, query);
+  };
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual(savedAtDelete, [1, ['우유\n달걀']]);
+});
+
+test('a copy made after another of the same 분리 was refused has nothing more to do with the kept original', async () => {
+  const { all, put } = storedTasks(...family());
+  const answer = reply;
+  reply = (request, body, query) => (body.id === 'new' ? failure(400, 'INVALID_REFERENCE') : answer(request, body, query));
+  const first = copy('new', 'old', '우유').catch(() => 'refused'), second = copy('new-child', 'old-child', '빵\n잼');
+  put('old-child', { notes: '빵\n잼' });
+  assert.equal(await first, 'refused');
+  await second;
+  assert.equal(all.get('new-child')!.notes, '빵\n잼');
+  // A line taken out of the original, which is deleted much later.
+  put('old-child', { notes: '빵' });
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([[...all.keys()], all.get('new-child')!.notes], [['new-child'], '빵\n잼']);
+});
+
+test('a copy made in a run that could not save its look still gets what was written before the next one', async () => {
+  const { all, put } = storedTasks(alone());
+  const vars = { id: 'new', input: { title: 'old', notes: '우유' }, copyOf: 'old', notesOf: 'old' };
+  await run(writes.createTask, structuredClone(vars));
+  // Killed with nothing on the disk but the queued copy. Meanwhile the other device wrote in the original.
+  client.clear();
+  put('old', { notes: '우유\n달걀' });
+  client.setQueryData(keys.tasks, [row('old', { notes: '우유' })]);
+  await run(writes.createTask, structuredClone(vars));
+  assert.equal(all.get('new')!.notes, '우유');
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([all.has('old'), all.get('new')!.notes], [false, '우유\n달걀']);
+});
+
+test('an original changed on another device after 분리 stays, with all beneath it', async () => {
+  const done = { completed_at: '2026-12-20T00:00:00Z' };
+  const changes: [string, (all: Map<string, Task>, put: (id: string, change: object) => void) => void, boolean][] = [
+    ['title', (_, put) => put('old', { title: '새 이름' }), true],
+    ['due', (_, put) => put('old-child', { due_at: '2026-12-26T00:00:00Z' }), true],
+    ['finished', (_, put) => put('old-child', done), true],
+    ['reopened', (_, put) => put('old-done', { completed_at: null }), true],
+    ['subtask', all => all.set('added', row('added', { parent_task_id: 'old-child' })), true],
+    ['finished subtask', all => all.set('added', row('added', { parent_task_id: 'old-done', ...done })), true],
+    ['only the place and the note', (_, put) => put('old', { position: 9, notes: '우유\n달걀' }), false],
+    ['nothing', () => {}, false],
+  ];
+  // Before the copy went out, and until the original is deleted.
+  for (const early of [true, false]) {
+    for (const [name, change, stays] of changes) {
+      // What was finished before the copy is known to stay out of it.
+      if (early && name === 'finished subtask') continue;
+      client.clear();
+      const { all, put } = storedTasks(...family(), row('old-done', { parent_task_id: 'old', ...done }));
+      client.setQueryData(keys.tasks, family());
+      if (early) change(all, put);
+      await copy('new', 'old', '우유');
+      await copy('new-child', 'old-child', '빵', { input: { title: 'c', notes: '빵', parent_task_id: 'new' } });
+      if (!early) change(all, put);
+      const before = new Set(all.keys());
+      calls = [];
+      await run(writes.deleteTask, 'old');
+      assert.deepEqual([all.has('old'), all.has('old-child'), all.has('new')], [stays, stays, true], name);
+      if (stays) assert.deepEqual(new Set(all.keys()), before, name);
+      assert.equal(client.getQueryData<unknown[]>(keys.copiedNotes)?.length, 0);
+      // Deleting it after that is meant.
+      await run(writes.deleteTask, 'old');
+      assert.ok(!all.has('old'), name);
+    }
+  }
+});
+
+test('실행 취소 brings what was written on the copies back to their originals first', async () => {
+  for (const taken of ['new', 'group']) {
+    client.clear();
+    const { all, put } = storedTasks(...family(), row('group'));
+    await copy('new', 'old', '우유', { input: { title: 'old', notes: '우유', parent_task_id: 'group' } });
+    await copy('new-child', 'old-child', '빵', { input: { title: 'c', notes: '빵', parent_task_id: 'new' } });
+    put('old', { notes: '우유\n달걀' });
+    await saveOther('new', '우유', '우유\n소금');
+    await saveOther('new-child', '빵', '빵\n잼');
+    // The server fails once in between: nothing is deleted before it is all safe.
+    const answer = reply;
+    let failing = 1;
+    reply = (request, body, query) => {
+      if (request.startsWith('DELETE')) assert.ok(failing <= 0 && all.get('old')!.notes!.includes('소금') && all.get('old-child')!.notes!.includes('잼'));
+      return request.startsWith('PATCH') && failing-- > 0 ? failure(503, 'SERVER') : answer(request, body, query);
+    };
+    await run(writes.deleteTask, taken, { retry: true, retryDelay: 0 });
+    assert.deepEqual([...all.keys()].filter(id => id.startsWith('new')), [], taken);
+    assert.deepEqual(all.get('old')!.notes!.split('\n').sort(), ['우유', '달걀', '소금'].sort());
+    assert.equal(all.get('old-child')!.notes, '빵\n잼');
+  }
+});
+
+test('실행 취소 leaves no copy behind that would keep the original when it is deleted later', async () => {
+  const { all } = storedTasks(...family());
+  await copy('new', 'old', '우유');
+  // This list was asked for before the second copy was sent.
+  client.setQueryData(keys.tasks, [...family(), row('new')]);
+  await copy('new-child', 'old-child', '빵', { input: { title: 'c', notes: '빵', parent_task_id: 'new' } });
+  client.setQueryData(keys.tasks, [...family(), row('new')]);
+  await run(writes.deleteTask, 'new');
+  assert.deepEqual(client.getQueryData(keys.copiedNotes), []);
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([...all.keys()], []);
+});
+
+test('an original gives up its alerts and links only once it is deleted, and says so when it stays', async t => {
+  const told: unknown[] = [];
+  t.after(() => whenCopied({ refused() {}, replaced() {} }));
+  whenCopied({
+    refused: (id, copies) => told.push(['refused', id, [...copies]]),
+    replaced: (gone, copies) => told.push(['replaced', [...gone], [...copies]]),
+  });
+  const pairs = [['old', 'new'], ['old-child', 'new-child']];
+  const both = async () => { await copy('new', 'old', '우유'); await copy('new-child', 'old-child', '빵'); };
+  storedTasks(...family());
+  await both();
+  assert.deepEqual(told, []);
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([told.splice(0), state.toast], [[['replaced', ['old', 'old-child'], pairs]], null]);
+  // After a restart its delete is all there is: the list here no longer has the original.
+  client.clear();
+  storedTasks(...family());
+  await both();
+  client.setQueryData(keys.tasks, []);
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual(told.splice(0), [['replaced', ['old', 'old-child'], pairs]]);
+
+  client.clear();
+  const { put } = storedTasks(...family());
+  await both();
+  put('old', { title: '새 이름' });
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([told.splice(0), state.toast?.why], [[], 'background']);
+
+  // Refused with one copy made and one still in the queue.
+  client.clear();
+  storedTasks(...family(), row('late', { parent_task_id: 'old' }));
+  await copy('new', 'old', '우유');
+  const answer = reply;
+  reply = (request, body, query) => (body.id === 'new-child' ? failure(400, 'INVALID_REFERENCE') : answer(request, body, query));
+  await Promise.allSettled([copy('new-child', 'old-child', '빵'), copy('new-late', 'late', null)]);
+  assert.deepEqual(told, [['refused', 'old', [...pairs, ['late', 'new-late']]]]);
+  // An ordinary task has no copies to tell about.
+  await run(writes.deleteTask, 'late');
+  assert.equal(told.length, 1);
 });
 
 test('모두 오늘로 sent a day late leaves what was due on the day of the tap', async () => {

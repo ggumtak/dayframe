@@ -25,6 +25,7 @@ import type { SubtaskProgress } from '@/lib/smart';
 import { fontFamily, priorityMarkStyle, priorityTone, space, type, useMotion, useTheme } from '@/theme';
 
 import { Checkbox, CheckMark } from './Checkbox';
+import { Later } from './Later';
 import { SubtaskCheck } from './SubtaskCheck';
 import { closeOtherOpenSwipe, registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from './SortableList';
 import { SelectBox, useOnCard } from './ui';
@@ -802,15 +803,15 @@ export const TaskRow = memo(function TaskRow({
         unregisterOpenSwipe(swipeToken);
       }}
       renderLeftActions={leftAction ? (_progress, translation) => (
-        <SwipeSide translation={translation} side="left" threshold={LEFT_THRESHOLD} style={[styles.complete, { backgroundColor: leftAction.color }]}>
+        <Later><SwipeSide translation={translation} side="left" threshold={LEFT_THRESHOLD} style={[styles.complete, { backgroundColor: leftAction.color }]}>
           <SwipeIconMotion translation={translation} side="left" threshold={LEFT_THRESHOLD}>
             <Feather name={leftAction.icon} size={22} color={leftAction.foreground} />
           </SwipeIconMotion>
           <Text style={[styles.actionLabel, { color: leftAction.foreground }]}>{leftAction.label}</Text>
-        </SwipeSide>
+        </SwipeSide></Later>
       ) : undefined}
       renderRightActions={rightActions.length > 0 ? (_progress, translation) => (
-        <SwipeSide translation={translation} side="right" threshold={RIGHT_THRESHOLD} style={styles.actions}>
+        <Later><SwipeSide translation={translation} side="right" threshold={RIGHT_THRESHOLD} style={styles.actions}>
           {rightActions.map((item) => (
             <SwipeActionButton
               key={item.key} icon={item.icon} label={item.label} color={item.color} foreground={item.foreground}
@@ -821,7 +822,7 @@ export const TaskRow = memo(function TaskRow({
                 executeSwipeAction(item.key);
               }} />
           ))}
-        </SwipeSide>
+        </SwipeSide></Later>
       ) : undefined}
       onSwipeableWillOpen={(direction) => {
         registerOpenSwipe(swipeToken);

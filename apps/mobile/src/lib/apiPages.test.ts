@@ -42,3 +42,27 @@ test('finished tasks past the 5,000th are read too: straight from the table, or 
     refuse = true; // from here on, and once refused the table is not asked again
   }
 });
+
+test('subtasks of many tasks are asked for some at a time, or one by one where the table is refused', async (t) => {
+  // A module of its own: the test above leaves the other one with its tables refused.
+  const { accountApi } = await import('./api.ts?own') as typeof import('./api.ts');
+  const parents = Array.from({ length: 60 }, (_, i) => 'p' + i);
+  let refuse = false, asked = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const { pathname, searchParams: query } = new URL(url, 'https://preview.invalid');
+    const of = query.get('parent_task_id')!;
+    asked++;
+    if (pathname.startsWith('/rest/v1/')) {
+      if (refuse) return new Response('{}', { status: 400 });
+      return new Response(JSON.stringify(of.slice(4, -1).split(',').map(id => ({ id: 'under ' + id }))));
+    }
+    assert.equal(query.get('state'), null);
+    return new Response(JSON.stringify({ items: [{ id: 'under ' + of }], nextOffset: null }));
+  });
+  for (const requests of [2, 1 + 60]) {
+    asked = 0;
+    const found = await accountApi('u').subtasks(parents);
+    assert.deepEqual([found.map(task => task.id), asked], [parents.map(id => 'under ' + id), requests]);
+    refuse = true;
+  }
+});
