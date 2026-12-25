@@ -16,6 +16,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppDrawer } from '@/components/AppDrawer';
+import { Later } from '@/components/Later';
 import { useTabBarHeight } from '@/components/tabBarHeight';
 import { ToastHost } from '@/components/ToastHost';
 import { EmptyState } from '@/components/ui';
@@ -140,7 +141,7 @@ function SignedInShell() {
       <FocusPillDismissZone />
       <PomodoroBreakPopup />
       <AppDrawer />
-      <BackgroundSync />
+      <Later><BackgroundSync /></Later>
       <SignedInToast />
       <GlobalShortcuts />
       <CommandPalette />
