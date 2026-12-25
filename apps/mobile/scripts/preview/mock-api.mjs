@@ -436,6 +436,7 @@ export function createMockApi() {
       if (value === 'is.null') rows = rows.filter((row) => row[key] === null);
       else if (value === 'not.is.null') rows = rows.filter((row) => row[key] !== null);
       else if (value.startsWith('eq.')) rows = rows.filter((row) => row[key] === value.slice(3));
+      else if (value.startsWith('in.(')) rows = rows.filter((row) => value.slice(4, -1).split(',').includes(row[key]));
       else if (value.startsWith('gte.')) rows = rows.filter((row) => Date.parse(row[key]) >= Date.parse(value.slice(4)));
     }
     if (method === 'PATCH') {

@@ -1,4 +1,5 @@
 // 상위 할 일로 분리 and 그룹으로 묶기 while the other device writes in the note: before the copy, and before the original is deleted.
+// One that got a subtask there meanwhile stays beside its copy.
 //   node scripts/preview/run.mjs --shots scripts/preview/copy-note-shots.mjs --out <dir>
 import assert from 'node:assert/strict';
 
@@ -32,6 +33,26 @@ export default [{
     await page.waitForTimeout(1500);
     assert.ok(!db.tasks.some(task => task.id === old), 'the original is gone');
     assert.equal(db.tasks.find(task => task.notes?.includes('소금'))?.notes, '우유 두 개\n달걀\n소금');
+  } }],
+}, {
+  name: 'copy-kept', path: '/task/' + ids.detailTask, initScript: rpc + releases,
+  prepare: store => {
+    db = store;
+    Object.assign(db.tasks.find(task => task.parent_task_id === ids.detailTask && !task.completed_at), { id: old, title: '장보기' });
+  },
+  steps: [{ click: { label: '장보기 하위 작업 메뉴' } }, { wait: 500 }, { measure: async page => {
+    const known = new Set(db.tasks.map(task => task.id));
+    await page.getByText('상위 할 일로 분리', { exact: true }).filter({ visible: true }).first().click();
+    await page.waitForTimeout(1500);
+    const copy = db.tasks.find(task => !known.has(task.id));
+    assert.equal(copy?.title, '장보기');
+    assert.equal(await page.getByText('장보기', { exact: true }).filter({ visible: true }).count(), 0, 'hidden while the toast stands');
+    db.tasks.push({ ...copy, id: old.replace('aa', 'ab'), title: '우유', parent_task_id: old });
+    await page.waitForFunction(() => !document.body.innerText.includes('실행 취소'), undefined, { timeout: 20_000 });
+    await page.waitForTimeout(2000);
+    assert.ok(db.tasks.some(task => task.id === old), 'the original stays');
+    assert.ok(db.tasks.includes(copy));
+    await page.getByText('장보기', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
   } }],
 }, {
   name: 'group-note', path: '/', initScript: rpc + releases,
