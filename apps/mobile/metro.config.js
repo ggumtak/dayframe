@@ -17,4 +17,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(context, moduleName, platform);
 };
 
+// Libraries load their inner modules on first use, as in every plain React Native app (Expo turns it off): about a
+// quarter fewer modules run before the first list. The app's own files keep running in import order, because some
+// register handlers and defaults just by being imported.
+const inLibrary = /[\\/]node_modules[\\/]/;
+const appFiles = new Proxy({}, { has: (_, file) => !inLibrary.test(String(file)) });
+config.transformer.getTransformOptions = async () => ({
+  transform: { experimentalImportSupport: true, inlineRequires: { blockList: appFiles } },
+});
+
 module.exports = config;
