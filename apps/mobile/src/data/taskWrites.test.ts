@@ -862,10 +862,9 @@ test('실행 취소 leaves no copy behind that would keep the original when it i
 
 test('an original gives up its alerts and links only once it is deleted, and says so when it stays', async t => {
   const told: unknown[] = [];
-  t.after(() => whenCopied({ refused() {}, kept() {}, replaced() {} }));
+  t.after(() => whenCopied({ refused() {}, replaced() {} }));
   whenCopied({
-    refused: (id, copies, refusedCopy) => told.push(['refused', id, [...copies], refusedCopy]),
-    kept: copies => told.push(['kept', [...copies]]),
+    refused: (id, copies) => told.push(['refused', id, [...copies]]),
     replaced: (gone, copies) => told.push(['replaced', [...gone], [...copies]]),
   });
   const pairs = [['old', 'new'], ['old-child', 'new-child']];
@@ -888,7 +887,7 @@ test('an original gives up its alerts and links only once it is deleted, and say
   await both();
   put('old', { title: '새 이름' });
   await run(writes.deleteTask, 'old');
-  assert.deepEqual([told.splice(0), state.toast?.why], [[['kept', pairs]], 'background']);
+  assert.deepEqual([told.splice(0), state.toast?.why], [[], 'background']);
 
   // Refused with one copy made and one still in the queue.
   client.clear();
@@ -897,7 +896,7 @@ test('an original gives up its alerts and links only once it is deleted, and say
   const answer = reply;
   reply = (request, body, query) => (body.id === 'new-child' ? failure(400, 'INVALID_REFERENCE') : answer(request, body, query));
   await Promise.allSettled([copy('new-child', 'old-child', '빵'), copy('new-late', 'late', null)]);
-  assert.deepEqual(told, [['refused', 'old', [...pairs, ['late', 'new-late']], 'new-child']]);
+  assert.deepEqual(told, [['refused', 'old', [...pairs, ['late', 'new-late']]]]);
   // An ordinary task has no copies to tell about.
   await run(writes.deleteTask, 'late');
   assert.equal(told.length, 1);

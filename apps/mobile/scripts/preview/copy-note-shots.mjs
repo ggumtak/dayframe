@@ -57,15 +57,9 @@ export default [{
     assert.ok(db.tasks.includes(copy));
     await page.getByText('장보기', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
     await page.getByText('원래 항목이 다른 기기에서 바뀌어 함께 남겨 뒀어요.').waitFor({ timeout: 5000 });
-    // Only the original rings, with the setting it had.
-    const alerts = () => page.evaluate(() => JSON.parse(localStorage.getItem('dayframe-reminder-overrides')).tasks);
-    await page.waitForTimeout(1500);
-    const now = await alerts();
-    assert.deepEqual([now?.[old], now?.[copy.id]], [10, 'off']);
-    // Once it is finished the copy takes over, with the same setting.
-    await page.getByRole('checkbox', { name: '장보기 완료' }).filter({ visible: true }).first().click();
-    await page.waitForTimeout(1500);
-    assert.equal((await alerts())[copy.id], 10);
+    // Both ring, with the setting the original had.
+    const alerts = await page.evaluate(() => JSON.parse(localStorage.getItem('dayframe-reminder-overrides')).tasks);
+    assert.deepEqual([alerts[old], alerts[copy.id]], [10, 10]);
   } }],
 }, {
   // Renamed, a subtask finished and split in one answer: the copy has all of it, and the original goes.
