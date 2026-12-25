@@ -49,9 +49,16 @@ internal object QuietController {
   private const val MIRROR_CLEAR_DELAY_MS = 2_000L
   /** A message and its group's heading arrive within this of each other. */
   private const val GROUP_SETTLE_MS = 2_000L
+  /** Clearing the whole list arrives one by one: what waits for room follows once, after the last. */
+  private const val ROOM_SETTLE_MS = 3_000L
+  /** A broadcast may take 10 seconds. */
+  private const val BROADCAST_MS = 8_000L
+  private val roomToken = Any()
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
+
+  private val putAway = PutAwayQueue(HiddenNotices.worker)
 
   @Volatile private var systemAllowed: Set<String> = emptySet()
   @Volatile private var systemAllowedAt = 0L
@@ -119,7 +126,7 @@ internal object QuietController {
   fun dndEngaged(context: Context): Boolean = prefs(context).getBoolean(KEY_DND, false)
 
   /** How many notifications are waiting to be put back (for the diagnostic log; no content). */
-  fun hiddenCount(context: Context): Int = HiddenNotices.count(context)
+  fun hiddenCount(context: Context): Int = HiddenNotices.count()
 
   /** Brings Do Not Disturb, the end alarm and the return of hidden notifications in line with now. Any time. */
   fun sync(context: Context) {
@@ -141,6 +148,7 @@ internal object QuietController {
     val wasActive = prefs.getLong(KEY_SINCE, 0L) != 0L
     if (active && !wasActive) {
       // What is in the list as the stretch begins is left alone unless it alerts again.
+      putAway.forgetLeft()
       val keys = RoutineNotificationListener.activeKeys()
       prefs.edit().putLong(KEY_SINCE, now).putStringSet(KEY_PREEXISTING, keys.orEmpty()).apply()
       val source = when {
@@ -163,10 +171,7 @@ internal object QuietController {
       // everything back), so what the other way had done is undone now rather than at the end.
       val switched = GuardRules.midSession(mode, mirror)
       if (switched.clearAlerts) MirrorNotices.clearAll(app)
-      if (switched.restoreHidden) {
-        val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
-        if (restored > 0) log(app, now, "RESTORED $restored (mode dnd)")
-      }
+      if (switched.restoreHidden) putBack(app)
       RoutineNotificationListener.rebindIfNeeded(app, now)
       scheduleDisarm(app, until)
       return
@@ -179,9 +184,32 @@ internal object QuietController {
     // The originals come back into the list as Android re-ranks them once Do Not Disturb is off; Dayframe's alerts
     // stay a moment longer so there is never a gap with neither, and stay if a new stretch has begun meanwhile.
     main.postDelayed({ if (!isQuiet(app, System.currentTimeMillis())) MirrorNotices.clearAll(app) }, MIRROR_CLEAR_DELAY_MS)
-    val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
-    if (restored > 0) log(app, now, "RESTORED $restored")
+    putBack(app)
   }
+
+  /**
+   * Puts hidden notifications back once those still being saved are dealt with, unless a stretch that hides them has
+   * begun by then.
+   */
+  private fun putBack(app: Context) {
+    // Without a thread to be had they wait for the next sync.
+    runCatching {
+      HiddenNotices.worker.execute {
+        runCatching {
+          if (hiding(app, System.currentTimeMillis())) return@execute
+          val restored = HiddenNotices.restore(app)
+          if (restored > 0) log(app, System.currentTimeMillis(), "RESTORED $restored waiting ${HiddenNotices.count()}")
+        }
+      }
+    }
+  }
+
+  /** Calls `finish` once what is being saved or put back now is done, or when a broadcast can wait no longer. */
+  fun whenPutBack(finish: () -> Unit) =
+    PutAwayQueue.finishAfter(HiddenNotices.worker, { main.postDelayed(it, BROADCAST_MS) }, finish)
+
+  /** Whether other apps' notifications are being put away now. */
+  private fun hiding(context: Context, now: Long): Boolean = isQuiet(context, now) && mode(context) == QuietMode.HIDE
 
   /** Whether a quiet stretch is on now: a focus stretch or a run, and the setting is not 끄기. */
   private fun isQuiet(context: Context, now: Long): Boolean = quietUntil(context, now) > now && mode(context) != QuietMode.OFF
@@ -366,6 +394,11 @@ internal object QuietController {
 
   /** A notification went away: Dayframe's alert for it goes too. */
   fun onRemoved(listener: NotificationListenerService, sbn: StatusBarNotification) {
+    if (sbn.packageName == listener.packageName && HiddenNotices.count() > 0) {
+      val app = listener.applicationContext
+      main.removeCallbacksAndMessages(roomToken)
+      main.postAtTime({ putBack(app) }, roomToken, android.os.SystemClock.uptimeMillis() + ROOM_SETTLE_MS)
+    }
     if (sbn.packageName == listener.packageName && MirrorNotices.isMirrorChannel(sbn.notification?.channelId)) return
     MirrorNotices.remove(listener, sbn.key)
   }
@@ -375,25 +408,38 @@ internal object QuietController {
    * for it: whether Do Not Disturb held it back, and how loud its channel is).
    */
   fun onPosted(listener: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?) {
+    putAway.posted(sbn.key)
     val now = System.currentTimeMillis()
     val quietUntil = quietUntil(listener, now)
     val manager = listener.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     val dndOn = manager != null && manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
     val ours = prefs(listener).getBoolean(KEY_DND, false)
-    when (GuardRules.posted(quietUntil > now, mode(listener), dndOn, ours, mirrorReady)) {
+    val leaving = when (GuardRules.posted(quietUntil > now, mode(listener), dndOn, ours, mirrorReady)) {
       PostedRoute.MIRROR -> mirror(listener, sbn, ranking, now)
       // The owner's own Do Not Disturb is on: it is theirs, and it decides alone what comes through.
-      PostedRoute.OWNER_DND -> if (sbn.packageName != listener.packageName) {
-        runCatching { GuardLog.notification(listener, now, sbn.packageName, "kept", "owner-dnd") }
+      PostedRoute.OWNER_DND -> {
+        if (sbn.packageName != listener.packageName) {
+          runCatching { GuardLog.notification(listener, now, sbn.packageName, "kept", "owner-dnd") }
+        }
+        false
       }
       PostedRoute.HIDE_RULES -> hide(listener, sbn, now)
     }
+    // It may stay, but removing the post before it may have taken it along.
+    if (!leaving && putAway.mayBeGone(sbn.key, sbn.groupKey, sbn.postTime)) {
+      putAway.add(PutAwayJob(listener, sbn, now, "late", routineUntil(listener, now) > now, emptySet(), stays = true))
+    }
   }
 
-  /** 허용 앱 알림만 받기 through Do Not Disturb: alerts in place of allowed apps; everything else stays silent. */
-  private fun mirror(listener: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?, now: Long) {
-    val pkg = sbn.packageName ?: return
-    val notification = sbn.notification ?: return
+  /**
+   * 허용 앱 알림만 받기 through Do Not Disturb: alerts in place of allowed apps; everything else stays silent. Returns
+   * whether it is being put away.
+   */
+  private fun mirror(
+    listener: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?, now: Long,
+  ): Boolean {
+    val pkg = sbn.packageName ?: return false
+    val notification = sbn.notification ?: return false
     val prefs = prefs(listener)
     val extras = notification.extras
     val media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
@@ -432,25 +478,29 @@ internal object QuietController {
     // list (the phone did not accept the hiding, or something let it through), it is put away and brought back later.
     val hiddenFromList = intercepted == true && effects != null &&
       effects and NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST != 0
-    if (verdict.reason == "silenced" && !hiddenFromList) hide(listener, sbn, now)
+    return verdict.reason == "silenced" && !hiddenFromList && hide(listener, sbn, now)
   }
 
-  /** 허용 앱 알림만 받기 without Do Not Disturb (the fallback): other apps' notifications are put away as they arrive. */
-  private fun hide(listener: NotificationListenerService, sbn: StatusBarNotification, now: Long) {
+  /**
+   * 허용 앱 알림만 받기 without Do Not Disturb (the fallback): other apps' notifications are put away as they arrive.
+   * Returns whether this one is.
+   */
+  private fun hide(listener: NotificationListenerService, sbn: StatusBarNotification, now: Long): Boolean {
     val until = quietUntil(listener, now)
     val prefs = prefs(listener)
-    val pkg = sbn.packageName ?: return
-    val notification = sbn.notification ?: return
+    val pkg = sbn.packageName ?: return false
+    val notification = sbn.notification ?: return false
     if (until <= now) {
       // The end alarm may be late: Do Not Disturb and the hidden notifications are put right on the next one.
-      if (prefs.getLong(KEY_SINCE, 0L) != 0L || prefs.getBoolean(KEY_DND, false) || HiddenNotices.count(listener) > 0) {
+      val waiting = pkg != listener.packageName && HiddenNotices.count() > 0 && !HiddenNotices.resting
+      if (prefs.getLong(KEY_SINCE, 0L) != 0L || prefs.getBoolean(KEY_DND, false) || waiting) {
         sync(listener)
       }
       // Logged too, so a notification that came through shows whether anything was quiet at that moment.
       if (pkg != listener.packageName) {
         runCatching { GuardLog.notification(listener, now, pkg, "kept", if (mode(listener) == QuietMode.OFF) "off" else "not-quiet") }
       }
-      return
+      return false
     }
     val routine = routineUntil(listener, now) > now
     val extras = notification.extras
@@ -468,45 +518,88 @@ internal object QuietController {
         category = notification.category, media = media,
       ),
     )
-    var removed = false
-    var failed = false
-    var unsaved = false
-    val heads = verdict.action == NoticeAction.REMOVE && headsEarlier(listener, sbn, earlier)
-    if (verdict.action == NoticeAction.REMOVE && !heads) {
-      // Kept first, so nothing is lost if removing it fails halfway. One that could not be saved, or that Android
-      // would not show again, is not removed.
-      val kept = runCatching {
-        if (!HiddenNotices.canReturn(listener)) null
-        else HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now)
-      }.getOrNull()
-      if (kept == null) unsaved = true
-      else {
-        removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
-        failed = !removed
-        // Still in the list: nothing to put back later.
-        if (!removed) runCatching { HiddenNotices.forget(listener, kept) }
-      }
-    }
     // Package, action and rule only: never a title or text.
-    val action = when {
-      removed -> "removed"
-      failed -> "cancel-failed"
-      unsaved -> "keep-failed"
-      verdict.reason == "dnd" -> "dnd"
-      else -> "kept"
+    if (verdict.action != NoticeAction.REMOVE) {
+      runCatching { GuardLog.notification(listener, now, pkg, if (verdict.reason == "dnd") "dnd" else "kept", verdict.reason) }
+      return false
     }
-    runCatching { GuardLog.notification(listener, now, pkg, action, if (heads) "group" else verdict.reason) }
+    putAway.add(PutAwayJob(listener, sbn, now, verdict.reason, routine, earlier, stays = false))
+    return true
+  }
+
+  /** `earlier`: in the list since before the stretch. `stays`: not to be put away, only saved should it be gone. */
+  private class PutAwayJob(
+    private val listener: NotificationListenerService, private val sbn: StatusBarNotification, private val now: Long,
+    private val reason: String, private val routine: Boolean, private val earlier: Set<String>, private val stays: Boolean,
+  ) : PutAwayQueue.Job {
+    private var kept: HiddenStore.Kept? = null
+    private var full = false
+    override val key: String = sbn.key
+    override val group: String = sbn.groupKey
+    override val heading = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+    override val postedAt = sbn.postTime
+
+    override fun wanted() = !stays && hiding(listener, System.currentTimeMillis())
+
+    override fun holdsOthers() = headsEarlier(listener, sbn, earlier)
+
+    // One that Android would not show again is not removed either.
+    override fun save(always: Boolean): Boolean {
+      if (!always && !HiddenNotices.canReturn(listener)) return false
+      val source = if (routine) "routine" else "focus"
+      kept = HiddenNotices.keep(listener, sbn, label(listener, sbn.packageName), source, now, always)
+      full = kept == null
+      return !full
+    }
+
+    override fun remove() = listener.cancelNotification(key)
+
+    override fun undo() {
+      kept?.let { HiddenNotices.undo(listener, it) }
+    }
+
+    override fun inList(): Boolean {
+      for (wait in longArrayOf(0, 100, 200, 400)) {
+        Thread.sleep(wait)
+        // Not known: taken for gone, which at worst shows it twice.
+        if (runCatching { listener.activeNotifications.none { it.key == key } }.getOrDefault(true)) return false
+      }
+      return true
+    }
+
+    override fun done(outcome: PutAwayQueue.Outcome) {
+      if (outcome == PutAwayQueue.Outcome.RESCUED) putBack(listener.applicationContext)
+      // Logged as it came.
+      if (stays && outcome == PutAwayQueue.Outcome.NOT_WANTED) return
+      val action = when (outcome) {
+        PutAwayQueue.Outcome.REMOVED, PutAwayQueue.Outcome.RESCUED -> "removed"
+        PutAwayQueue.Outcome.NOT_REMOVED -> "cancel-failed"
+        PutAwayQueue.Outcome.NOT_SAVED -> "keep-failed"
+        PutAwayQueue.Outcome.NOT_WANTED, PutAwayQueue.Outcome.HEADING -> "kept"
+        PutAwayQueue.Outcome.UPDATED -> return
+      }
+      val why = when {
+        outcome == PutAwayQueue.Outcome.RESCUED -> "late"
+        outcome == PutAwayQueue.Outcome.HEADING -> "group"
+        outcome == PutAwayQueue.Outcome.NOT_WANTED -> "not-quiet"
+        full -> "full"
+        else -> reason
+      }
+      // Package, action and rule only: never a title or text.
+      GuardLog.notification(listener, now, sbn.packageName, action, why)
+    }
   }
 
   /**
-   * The heading of a group that still holds notifications not put away: from before the stretch, or come while this
-   * service was away. Removing it would take those with it, unsaved. One that came just now is being put away itself.
+   * The heading of a group that still holds notifications not put away: from before the stretch, come while this
+   * service was away, or not saved. Removing it would take those with it. One that came just now is being put away
+   * itself.
    */
   private fun headsEarlier(listener: NotificationListenerService, sbn: StatusBarNotification, earlier: Set<String>): Boolean {
-    if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) return false
     return runCatching {
       listener.activeNotifications.orEmpty().any {
-        it.key != sbn.key && it.groupKey == sbn.groupKey && (it.key in earlier || it.postTime < sbn.postTime - GROUP_SETTLE_MS)
+        it.key != sbn.key && it.groupKey == sbn.groupKey &&
+          (it.key in earlier || putAway.isLeft(it.key) || it.postTime < sbn.postTime - GROUP_SETTLE_MS)
       }
     }.getOrDefault(true)
   }

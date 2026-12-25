@@ -19,7 +19,17 @@ class RoutineReceiver : BroadcastReceiver() {
         RoutineEngine.ACTION_PAUSE -> RoutineEngine.pause(context)
         RoutineEngine.ACTION_RESUME -> RoutineEngine.resume(context)
         RoutineEngine.ACTION_PAUSE_EXPIRED -> RoutineEngine.onPauseExpired(context, intent.getLongExtra("pausedAt", -1L))
-        RoutineEngine.ACTION_DISARM, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+        // The phone stays awake until the hidden notifications are back in the list.
+        RoutineEngine.ACTION_DISARM -> {
+          val pending = goAsync()
+          try {
+            RoutineEngine.syncQuiet(context)
+            FocusGuardService.dismissBlock()
+          } finally {
+            QuietController.whenPutBack { pending?.finish() }
+          }
+        }
+        Intent.ACTION_MY_PACKAGE_REPLACED -> {
           RoutineEngine.syncQuiet(context)
           FocusGuardService.dismissBlock()
         }
