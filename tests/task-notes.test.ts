@@ -92,6 +92,34 @@ test("a refused note leaves the date, list, tags, kind and details as they were"
   assert.equal(row().recurrence_rule, "FREQ=DAILY");
 });
 
+test("input that is refused anyway is refused before the note is saved", async () => {
+  const { b, refused, update } = await setup("약속", { due_at: "2030-01-01T00:00:00Z", recurrence_rule: "FREQ=DAILY" });
+  const list = { id: id(90), name: "업무", position: 1 }, sub = task({ id: id(2), parent_task_id: task_id, notes: "처음" });
+  b.tables.projects.push(list);
+  b.tables.tasks.push(sub, task({ id: id(3), project_id: list.id, position: 2_147_483_647 }));
+  for (const [more, reason] of [
+    [{ project: "가".repeat(121) }, /120 characters/], [{ project: "가\0" }, /project holds/], [{ project: "가\ud83d" }, /project holds/],
+    [{ title: "가\0" }, /title holds/], [{ title: "가\ud83d" }, /title holds/], [{ add_tags: ["가", "나\0"] }, /add_tags holds/],
+    [{ task_id: sub.id, project: "업무" }, /subtask/], [{ task_id: sub.id, project: "새 목록" }, /subtask/],
+    [{ project: "업무", position: "bottom" }, /position/],
+  ] as const) {
+    for (const note of [{ append_notes: "우산" }, {}]) {
+      const answer = await refused({ ...note, ...more });
+      assert.match(answer, reason);
+      assert.match(answer, /Nothing was saved\.$/);
+    }
+  }
+  for (const more of [
+    { title: " " }, { title: "x".repeat(501) }, { priority: 5 }, { kind: "x" }, { add_tags: ["x".repeat(121)] }, { add_tags: "x" }, { remove_tags: ["없음"] },
+    { schedule: "언젠가" }, { schedule: "내일 30시간" }, { schedule: "내일 3000분" }, { schedule: "내일 0분" }, { skip_occurrence: "2030-01-02" },
+    { recurrence_mode: "x" }, { clear_schedule: true, recurrence_mode: "completion" }, { section: "없음" }, { duration_minutes: 1441 }, { reminder: -1 },
+    { start_after: { task_id } }, { start_after: "x" }, { app: "x" }, { position: "x" }, { position: { after: id(9) } },
+  ]) await refused({ append_notes: "우산", ...more });
+  // Moving a subtask to no list was never an error.
+  await update({ task_id: sub.id, append_notes: "우산", project: "" });
+  assert.equal(b.tables.tasks[1].notes, "처음\n우산");
+});
+
 test("text is added below what is stored, whole or not at all", async () => {
   const { row, update, refused } = await setup(null);
   await update({ append_notes: "하나" });

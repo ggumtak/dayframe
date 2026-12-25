@@ -26,7 +26,8 @@ import { deleteRecord, isRecordArea, recordAreas } from "./recordDeletes.ts";
 import { addTemplate, deletableAreas, deleteItem, editFilter, editListLook, itemHelp, itemProperties, listLook, moveItem, readItems } from "./items.ts";
 import { deleteWriting, editWriting, isWritingArea, isWritingDelete, writingActions, writingAreas, writingDeleteHelp, writingDeletes, writingHelp, writingProperties } from "./writing.ts";
 import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
-import { noteProperties, planNote, saveNote, shownNotes, taskNotes, withRevision } from "./taskNotes.ts";
+import { noteProperties, planNote, requireStorable, saveNote, shownNotes, taskNotes, withRevision } from "./taskNotes.ts";
+import { taskPatch } from "./validation.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
 import { readDiaryRange } from "./diaryRange.ts";
@@ -1055,7 +1056,10 @@ export const tools: Tool[] = [
       const current = await api.call<Task>("GET", "tasks/" + id + "?include_kind=true");
       if (!taskKind(current.kind)) throw new ToolFailure("Task kind unavailable");
       const patch: Json = {};
-      if (args.title !== undefined) patch.title = text(args.title, "title", 500);
+      if (args.title !== undefined) {
+        patch.title = text(args.title, "title", 500);
+        requireStorable("title", patch.title as string);
+      }
       const note = planNote(args);
       if (args.priority !== undefined) {
         if (![1, 2, 3, 4].includes(args.priority as number)) throw new ToolFailure("priority must be 1, 2, 3 or 4");
@@ -1093,6 +1097,7 @@ export const tools: Tool[] = [
       };
       const kind = taskKind(args.kind);
       const adding = tagNames("add_tags").map(publicTag), removing = tagNames("remove_tags").map(publicTag);
+      for (const name of adding) requireStorable("add_tags", name);
       if (adding.some(name => removing.some(other => sameName(name, other)))) throw new ToolFailure("A tag cannot be added and removed at once");
       // Every removal is checked before anything is written, so a wrong name never leaves a half-applied change.
       const allTags = adding.length || removing.length ? await api.all<Tag>("tags") : [];
@@ -1102,6 +1107,11 @@ export const tools: Tool[] = [
         return tag;
       });
       const listName = typeof args.project === "string" ? args.project.trim() : undefined;
+      if (listName) {
+        if (current.parent_task_id) throw new ToolFailure("A subtask is always in the list of its parent, so it takes no project. Nothing was saved.");
+        if (listName.length > 120) throw new ToolFailure("project must be a name of up to 120 characters. Nothing was saved.");
+        requireStorable("project", listName);
+      }
       const listed = listName ? (await api.all<Project>("projects")).find(item => sameName(item.name, listName))?.id ?? "new" : null;
       const details = await planDetails(api, record, { id, project: listName === undefined ? current.project_id : listed, parent: current.parent_task_id },
         listName === undefined ? current.section_id : null, args);
@@ -1110,6 +1120,11 @@ export const tools: Tool[] = [
       if (!note && !kind && !move && !extra && listName === undefined && !Object.keys(patch).length && !adding.length && !dropping.length) {
         throw new ToolFailure("Nothing to change: pass at least one field besides task_id");
       }
+      // The rules of the REST route, asked here because the note is saved before it.
+      const [fields, occurrence] = taskPatch.options;
+      const wrong = [fields.safeParse(patch), ...(move ? [occurrence.safeParse(move)] : [])]
+        .flatMap(result => result.error?.issues.map(issue => issue.path.join(".") + ": " + issue.message) ?? []);
+      if (wrong.length) throw new ToolFailure("These values cannot be saved (" + wrong.join("; ") + "). Nothing was saved.");
       // First of all writes: a refused note leaves the whole call undone.
       const noted = note && await saveNote(api, current, note);
       const rest = async () => {

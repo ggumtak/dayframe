@@ -18,14 +18,14 @@ export const noteProperties = {
 
 /** What the database cannot hold: NUL, and half of a character pair. */
 const unstorable = /[\0\uD800-\uDFFF]/u;
-function check(value: string) {
-  if (unstorable.test(value)) throw new RecordError("The text holds a character that cannot be saved. Nothing was saved.");
+export function requireStorable(name: string, value: string) {
+  if (unstorable.test(value)) throw new RecordError(name + " holds a character that cannot be saved. Nothing was saved.");
 }
 
 /** What a task holds. A longer text is refused: cut, it would pass for saved whole. */
 export function taskNotes(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
-  check(value);
+  requireStorable("notes", value);
   if (value.length > MAX_NOTES) throw new RecordError("notes holds up to " + MAX_NOTES + " characters. Nothing was saved.");
   return value;
 }
@@ -65,7 +65,7 @@ export function planNote({ notes, append_notes: added, notes_revision: given }: 
 
   if (typeof added === "string") {
     if (!added.trim()) throw new RecordError("append_notes is empty. Nothing was saved.");
-    check(added);
+    requireStorable("append_notes", added);
     return async stored => {
       const seen = !!given && !!stored && given === await revisionOf(stored);
       // Asked again after its answer was lost. Whoever has seen the text there and sends that revision wants it twice.
