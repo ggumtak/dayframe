@@ -103,8 +103,34 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     });
   };
 
+  /** The account's record as it was opened or changed, kept as text until this store is first used. */
+  let waiting: { raw: string | null } | undefined;
+
+  const receive = (raw: string | null) => {
+    waiting = undefined;
+    resetGeneration += 1;
+    reloadGeneration += 1;
+    const wasHydrated = hydrated;
+    loaded = hydrated = true;
+    readFailed = false;
+    changedBeforeLoad = false;
+    if (lastRaw !== undefined && raw === lastRaw) {
+      if (!wasHydrated) notify();
+      return;
+    }
+    lastRaw = raw;
+    const next = safeParse(raw);
+    if (!equals(value, next)) {
+      value = next;
+      notify();
+    } else if (!wasHydrated) {
+      notify();
+    }
+  };
+
   const ensureLoaded = () => {
     if (loaded) return;
+    if (waiting) return receive(waiting.raw);
     loaded = true;
     const gen = resetGeneration;
     recordStorage.getItem(key)
@@ -247,6 +273,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const reset = async (): Promise<void> => {
+    waiting = undefined;
     resetGeneration += 1;
     reloadGeneration += 1;
     loaded = true;
@@ -271,6 +298,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const reload = async (): Promise<void> => {
+    waiting = undefined;
     resetGeneration += 1;
     reloadGeneration += 1;
     const gen = reloadGeneration;
@@ -306,25 +334,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
   const store: LocalStore<T> = { get, getWhenReady, set, commit, subscribe, useValue, useHydrated, reset, reload };
   if (accountScoped) {
+    // Opening the account hands every store its record, and years of writing take long to read.
     onRecordChange(key, (raw) => {
-      resetGeneration += 1;
-      reloadGeneration += 1;
-      const wasHydrated = hydrated;
-      loaded = hydrated = true;
-      readFailed = false;
-      changedBeforeLoad = false;
-      if (lastRaw !== undefined && raw === lastRaw) {
-        if (!wasHydrated) notify();
-        return;
-      }
-      lastRaw = raw;
-      const next = safeParse(raw);
-      if (!equals(value, next)) {
-        value = next;
-        notify();
-      } else if (!wasHydrated) {
-        notify();
-      }
+      if (loaded) receive(raw);
+      else waiting = { raw };
     });
     registerAccountStoreReset(() => store.reset());
     registerAccountStoreReload(() => store.reload());

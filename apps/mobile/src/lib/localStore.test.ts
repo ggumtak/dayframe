@@ -73,3 +73,58 @@ test('commit resolves only on disk and puts the stored value back when the write
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(storage.disk.get('k'), '8');
 });
+
+test('a record handed over before anyone asked for it is read on first use, and only the latest', async t => {
+  const mock = `
+    export const heard = new Map();
+    export const onRecordChange = (key, fn) => { heard.set(key, fn); };
+    export const writes = [];
+    export const recordStorage = {
+      getItem: async () => { throw new Error('the record was already handed over'); },
+      setItem: async (key, value) => { writes.push([key, value]); },
+      removeItem: async () => {},
+    };
+  `;
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '@/features/sync/storage') return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
+    return next(specifier, context);
+  } });
+  t.after(() => hooks.deregister());
+  const { createLocalStore } = await import('./localStore.ts?handed-over' as './localStore.ts');
+  const storage = await import('@/features/sync/storage') as unknown as { heard: Map<string, (raw: string | null) => void>; writes: string[][] };
+  const parsed: string[] = [];
+  const make = (key: string) => createLocalStore<string[]>({
+    key, initial: [], accountScoped: true, parse: raw => { parsed.push(raw); return JSON.parse(raw) as string[]; },
+  });
+  const store = make('a');
+  const hand = storage.heard.get('a')!;
+  hand('["old"]');
+  hand('["one"]');
+  assert.deepEqual(parsed, []);
+  assert.deepEqual([store.get(), parsed], [['one'], ['["one"]']]);
+
+  // From then on each change is read at once.
+  let told = 0;
+  store.subscribe(() => { told += 1; });
+  hand('["two"]');
+  assert.deepEqual([store.get(), told], [['two'], 1]);
+  hand(null);
+  assert.deepEqual([store.get(), told], [[], 2]);
+
+  // The first use may be a write: it builds on the record, never on an empty list.
+  for (const write of ['set', 'commit'] as const) {
+    const first = make(write);
+    storage.heard.get(write)!('["kept"]');
+    await first[write](list => [...list, 'new']);
+    assert.deepEqual(storage.writes.at(-1), [write, '["kept","new"]']);
+  }
+  const ready = make('ready');
+  storage.heard.get('ready')!('["kept"]');
+  assert.deepEqual(await ready.getWhenReady(), ['kept']);
+
+  // A record of the account that was left is not picked up afterwards.
+  const left = make('left');
+  storage.heard.get('left')!('["theirs"]');
+  await left.reset();
+  assert.deepEqual(left.get(), []);
+});
