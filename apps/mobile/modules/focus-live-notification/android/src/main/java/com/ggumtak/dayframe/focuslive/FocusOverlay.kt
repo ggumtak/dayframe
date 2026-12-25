@@ -51,12 +51,13 @@ internal object FocusOverlay {
   private const val ROUTINE_PAUSE = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE"
   private const val ROUTINE_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
   private const val AUTO_COLLAPSE_MS = 5000L
+  private const val BRING_BACK_MS = 3000L
 
   private val main = Handler(Looper.getMainLooper())
 
   @Volatile private var state: LiveState? = null
   @Volatile private var appVisible = false
-  @Volatile private var lifecycleWatched = false
+  private var lifecycleWatched = false
 
   internal val isAppVisible: Boolean get() = appVisible
 
@@ -88,28 +89,33 @@ internal object FocusOverlay {
     prefs(context).edit().putBoolean("enabled", value).apply()
     val app = context.applicationContext
     main.post {
-      if (value) dismissedSessionKey = null
+      if (value) {
+        dismissedSessionKey = null
+        prefs(app).edit().remove("dismissed").apply()
+      }
       refreshOnMain(app)
     }
   }
 
   fun allowed(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
-  /** Follows Dayframe's own screens, so the pill steps aside while the app (and its own pill) is in front. */
-  fun watch(context: Context) {
+  /**
+   * Follows Dayframe's own screens, so the pill steps aside while the app (and its own pill) is in front. Called as the
+   * process starts, before any screen, so none is missed and none is assumed.
+   */
+  fun watch(app: Application) {
     if (lifecycleWatched) return
-    val app = context.applicationContext as? Application ?: return
     lifecycleWatched = true
     app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-      private var started = 0
+      private val screens = ScreenCount()
       override fun onActivityStarted(activity: Activity) {
-        started += 1
-        appVisible = true
+        screens.started()
+        appVisible = screens.visible
         refresh(activity.applicationContext)
       }
       override fun onActivityStopped(activity: Activity) {
-        started = (started - 1).coerceAtLeast(0)
-        appVisible = started > 0
+        screens.stopped()
+        appVisible = screens.visible
         refresh(activity.applicationContext)
       }
       override fun onActivityCreated(activity: Activity, saved: Bundle?) {}
@@ -118,7 +124,15 @@ internal object FocusOverlay {
       override fun onActivitySaveInstanceState(activity: Activity, out: Bundle) {}
       override fun onActivityDestroyed(activity: Activity) {}
     })
-    appVisible = true
+    // Later, out of the way of the app's own start, which draws the timer itself.
+    main.postDelayed({ runCatching { bringBack(app) } }, BRING_BACK_MS)
+  }
+
+  /** A new process has lost the pill of a session that goes on; its notification has stayed. */
+  private fun bringBack(app: Context) {
+    if (state != null || appVisible || !enabled(app) || !allowed(app)) return
+    val saved = FocusLiveRenderer.stillShown(app) ?: return
+    if (pillReturns(saved.session, prefs(app).getString("dismissed", null).orEmpty())) show(app, saved)
   }
 
   fun show(context: Context, next: LiveState) {
@@ -706,6 +720,7 @@ internal object FocusOverlay {
               }
               performHapticFeedback(feedback)
               dismissedSessionKey = state?.let { sessionKey(it) }
+              prefs(context).edit().putString("dismissed", state?.session).apply()
               remove(context)
             } else {
               clampToScreen(context, wm, this, layout, save = true)

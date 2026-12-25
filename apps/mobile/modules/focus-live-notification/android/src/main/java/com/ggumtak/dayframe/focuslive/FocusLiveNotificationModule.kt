@@ -55,7 +55,6 @@ class FocusLiveNotificationModule : Module() {
 
     OnCreate {
       activeInstance = WeakReference(this@FocusLiveNotificationModule)
-      runCatching { appContext.reactContext?.let { FocusOverlay.watch(it) } }
     }
 
     OnStartObserving(EVENT_ACTION) {

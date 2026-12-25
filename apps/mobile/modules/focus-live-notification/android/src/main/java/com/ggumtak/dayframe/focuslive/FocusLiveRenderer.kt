@@ -191,6 +191,13 @@ internal object FocusLiveRenderer {
   @Synchronized
   fun takeAction(context: Context, session: String): Tap? = pending(context).take(session, System.currentTimeMillis())
 
+  /** The focus timer whose notification is in the list now, also when an earlier process posted it. */
+  fun stillShown(app: Context): LiveState? {
+    val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return null
+    if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return null
+    return loadSlot(app, routine = false)
+  }
+
   /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized
   fun redraw(context: Context) {
