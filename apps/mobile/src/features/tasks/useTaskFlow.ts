@@ -4,7 +4,7 @@ import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { hideTasks, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
+import { completedTasksOnce, hideTasks, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
@@ -148,7 +148,8 @@ export function useTaskFlow() {
     // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; a recurring checklist (weekly
     // packing, a review) resets its completed subtasks for the next round. One undo puts all of it back.
     const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const plan = completionPlan([task], openTasks, queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []);
+    const completedTasks = queryClient.getQueryData<Task[]>(keys.completedTasks);
+    const plan = completionPlan([task], openTasks, completedTasks ?? []);
     const openDescendants = plan.complete.slice(1);
     const completedChildren = plan.reopen;
     const doneAt = options?.doneAt;
@@ -156,6 +157,20 @@ export function useTaskFlow() {
     const childNextById = new Map(openDescendants.map((child) => [child.id, nextDueAfterComplete(child, doneAt)]));
     for (const item of plan.complete) actions.complete(item, doneAt, item.id === task.id ? options?.requestId : undefined);
     for (const child of completedChildren) actions.reopen(child);
+    let undone = false;
+    // Right after a start the checked subtasks may not be known yet. They are reset once they are, without the ones
+    // checked since, which belong to the next round.
+    if (task.recurrence_rule && !completedTasks) {
+      const at = Date.parse(doneAt ?? new Date().toISOString());
+      void completedTasksOnce().then((list) => {
+        if (undone || !list) return;
+        for (const child of completionPlan([task], [], list).reopen) {
+          if (Date.parse(child.completed_at ?? '') > at) continue;
+          completedChildren.push(child);
+          actions.reopen(child);
+        }
+      });
+    }
     const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour) : null;
     const message = !task.recurrence_rule
@@ -168,6 +183,7 @@ export function useTaskFlow() {
     const followerId = followersOf(task.id, openTasks.filter((item) => !gone.has(item.id)).map((item) => item.id), taskLinks.get())[0];
     const follower = followerId ? openTasks.find(item => item.id === followerId && taskWindow(item, Date.now()) !== 'elapsed') : undefined;
     const undo = () => {
+      undone = true;
       uncomplete(task, task.due_at, next);
       for (const child of openDescendants) uncomplete(child, child.due_at, childNextById.get(child.id));
       for (const child of completedChildren) actions.complete(child);

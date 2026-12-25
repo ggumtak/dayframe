@@ -6,7 +6,7 @@ import { lateDoneTask, parseLateDone, withLateDone, withoutLateDone } from './la
 const at = Date.parse('2026-12-25T01:20:00Z'), since = at - 20 * 60_000;
 const done = { taskId: 'a', at, since };
 const iso = (ms: number) => new Date(ms).toISOString();
-const row = (more = {}) => ({ id: 'a', updated_at: iso(since - 60_000), completed_at: null, recurrence_rule: null as string | null, ...more });
+const row = (more = {}) => ({ id: 'a', parent_task_id: null as string | null, updated_at: iso(since - 60_000), completed_at: null, recurrence_rule: null as string | null, ...more });
 
 test('a task finished before the list was there is checked off only while it is surely the same one', () => {
   const task = row();
@@ -17,6 +17,15 @@ test('a task finished before the list was there is checked off only while it is 
   assert.ok(lateDoneTask(done, [row({ updated_at: iso(at - 1000) })]));
   assert.equal(lateDoneTask(done, [row({ updated_at: iso(at + 1000) })]), undefined);
   assert.equal(lateDoneTask(done, [row({ updated_at: '' })]), undefined);
+});
+
+test('a task with a subtask added or changed after the tap stays open, unless its subtasks stay open anyway', () => {
+  const late = row({ id: 'c', parent_task_id: 'b', updated_at: iso(at + 1000) });
+  const early = row({ id: 'b', parent_task_id: 'a' });
+  assert.ok(lateDoneTask(done, [row(), early]));
+  assert.equal(lateDoneTask(done, [row(), early, late]), undefined);
+  assert.ok(lateDoneTask(done, [row(), { ...late, parent_task_id: 'x' }]));
+  assert.ok(lateDoneTask(done, [row({ recurrence_rule: 'FREQ=DAILY' }), early, late]));
 });
 
 test('a repeating task changed since the set began may stand at its next day, and stays open', () => {

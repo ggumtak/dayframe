@@ -39,12 +39,14 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<{
  * Sends what is waiting for at most `ms`, then says what is left, or null when signing out loses nothing. A delete
  * still behind its undo is not a write yet, so the undo ends first: it is then sent, and counted, like the others.
  */
-export async function leftAtSignOut(ms: number, { online, sendWrites, sendAdds, adds, rejected }: {
+export async function leftAtSignOut(ms: number, { online, sendWrites, sendAdds, adds, lateDone, rejected }: {
   online: boolean;
   sendWrites: (ms: number) => Promise<string[]>;
   sendAdds: () => Promise<void>;
   /** Rejects when it cannot tell. */
   adds: () => Promise<string[]>;
+  /** Tasks finished from the focus timer that wait for the list of tasks. Rejects when it cannot tell. */
+  lateDone: () => Promise<string[]>;
   rejected: () => string[];
 }): Promise<Left | null> {
   endUndo();
@@ -53,7 +55,7 @@ export async function leftAtSignOut(ms: number, { online, sendWrites, sendAdds, 
     // A send already under way may have read the queue before the newest add, so the second call is the one that has it.
     online ? withTimeout(sendAdds().catch(() => {}).then(sendAdds).catch(() => {}), ms) : undefined,
   ]);
-  const own = await adds().catch(() => null);
+  const own = await Promise.all([adds(), lateDone()]).then((lists) => lists.flat(), () => null);
   // Read last: a write answered during the wait can have become a rejected line.
   const left = { waiting: [...writes, ...(own ?? [])], rejected: rejected(), unreadable: own === null };
   return left.waiting.length || left.rejected.length || left.unreadable ? left : null;

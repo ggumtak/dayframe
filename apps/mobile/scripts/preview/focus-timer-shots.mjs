@@ -88,7 +88,7 @@ const fixtures = createFixtures();
 const [one, two] = fixtures.tasks.filter(t => !t.completed_at && !t.parent_task_id && !t.recurrence_rule && t.due_at && Date.parse(t.due_at) < MORNING + 14 * 60 * min);
 const daily = fixtures.tasks.find(t => t.recurrence_rule === 'FREQ=DAILY' && Date.parse(t.due_at) < MORNING + 14 * 60 * min);
 const task = t => db.tasks.find(item => item.id === t.id);
-const session = '00000000-0000-4000-8006-000000000901';
+const session = '00000000-0000-4000-8006-000000000901', ticked = '00000000-0000-4000-8004-000000000902';
 /** A set begun ten minutes ago for `linked`, on the first screen, and the pill over it. */
 const onTask = linked => ({ ...base, path: '/', initScript: base.initScript + phone, prepare(next) {
   base.prepare(next);
@@ -311,6 +311,44 @@ export default [
     assert.deepEqual(task(linked), after);
     assert.deepEqual(sets(), ['completed']);
   })] })),
+  // A repeating checklist whose checked subtasks are read only after its tap: they are open again for the next round, both
+  // with no saved list and with one, where the task itself is checked off at once.
+  ...[['checklist', { cache: null }], ['checklist-listed', {}]].map(([kind, disk]) => ({
+    ...onTask(daily), name: 'timer-late-done-' + kind,
+    prepare(next) {
+      onTask(daily).prepare(next);
+      const at = new Date(MORNING - 60 * min).toISOString();
+      const step = { ...fixtures.tasks.find(t => t.parent_task_id && !t.completed_at), parent_task_id: daily.id, updated_at: at };
+      db.tasks.push({ ...step, id: ticked, title: '물 챙기기', completed_at: at }, { ...step, id: ticked.replace(/2$/, '3'), title: '수건 챙기기' });
+    },
+    steps: [check(async page => {
+      const due = task(daily).due_at, sent = completions(page);
+      let release = () => {};
+      const slow = new Promise(done => { release = done; });
+      await page.route('**/*', async route => {
+        const url = route.request().url();
+        if ((url.includes('/tasks_with_kind') && url.includes('completed_at=not.is.null')) || (url.includes('/v1/tasks?') && url.includes('state=completed'))) await slow;
+        await route.fallback();
+      });
+      const back = disk.cache === null && await noList(page);
+      await tapped(page, 'complete', 3, 20, disk);
+      if (back) {
+        await back();
+        await reopened(page);
+      }
+      const first = sent.length;
+      release();
+      await rest(1500);
+      assert.equal(first, disk.cache === null ? 0 : 1, 'sent before the checked ones are known: ' + first);
+      assert.deepEqual(sent.map(c => c.id), [daily.id]);
+      assert.equal(Date.parse(task(daily).due_at), Date.parse(due) + 24 * 60 * min, 'not at its next day');
+      assert.equal(task({ id: ticked }).completed_at, null, 'still checked');
+      await visible(page, '실행 취소').first().click({ timeout: 4000 });
+      await rest(2500);
+      assert.equal(Date.parse(task(daily).due_at), Date.parse(due), 'not undone');
+      assert.ok(task({ id: ticked }).completed_at);
+    })],
+  })),
   // Finished or changed elsewhere meanwhile: a repeating task already stands at its next day, which must stay open.
   { ...onTask(daily), name: 'timer-late-done-elsewhere', steps: [check(async page => {
     const sent = completions(page), back = await noList(page);
