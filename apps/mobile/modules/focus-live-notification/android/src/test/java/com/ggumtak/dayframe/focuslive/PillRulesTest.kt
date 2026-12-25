@@ -27,11 +27,69 @@ class PillRulesTest {
     assertTrue(screens.visible)
   }
 
-  @Test fun thePillComesBackUnlessItWasDraggedAwayInThisSession() {
-    assertTrue(pillReturns("s1", dismissed = ""))
-    assertTrue(pillReturns("s2", dismissed = "s1"))
-    assertFalse(pillReturns("s1", dismissed = "s1"))
-    // Shown by app code that did not name its session yet.
-    assertFalse(pillReturns("", dismissed = ""))
+  private fun state(
+    phase: String = "focus", countdown: Boolean = true, target: Long = 100_000L, title: String = "Read",
+    progress: Int = 0, routine: Boolean = false, session: String = "s1", savedAt: Long = 1_000L,
+  ) = LiveState(
+    phase = phase, isCountdown = countdown, targetEpochMs = target, pausedText = "", title = title, badgeText = "",
+    subtitle = "", progress = progress, progressMax = 1000, canExtend = false, accentColor = "", routine = routine,
+    session = session, savedAt = savedAt,
+  )
+
+  @Test fun aPillDraggedAwayBelongsToOneSession() {
+    val key = pillKey(state())
+    assertEquals(key, pillKey(state(phase = "paused")))
+    assertEquals(key, pillKey(state(title = "Renamed")))
+    assertNotEquals(key, pillKey(state(session = "s2")))
+    assertNotEquals(key, pillKey(state(phase = "break", session = "rest:100000")))
+  }
+
+  @Test fun aRoutineRunHasNoSessionAndIsToldApartByItsStep() {
+    val key = pillKey(state(routine = true, session = ""))
+    assertEquals(key, pillKey(state(phase = "paused", routine = true, session = "")))
+    assertNotEquals(key, pillKey(state(title = "Next", routine = true, session = "")))
+    assertNotEquals(key, pillKey(state(phase = "break", routine = true, session = "")))
+    assertNotEquals(key, pillKey(state(session = "")))
+  }
+
+  @Test fun aCountdownPastItsEndIsNotShown() {
+    assertFalse(pillEnded(state(), 99_999L))
+    assertTrue(pillEnded(state(), 100_000L))
+    assertTrue(pillEnded(state(phase = "break"), 100_000L))
+    assertFalse(pillEnded(state(phase = "paused"), 200_000L))
+    assertFalse(pillEnded(state(countdown = false), 200_000L))
+  }
+
+  @Test fun theTimerDrawnLastComesBack() {
+    val focus = state(savedAt = 1_000L)
+    val routine = state(routine = true, session = "", savedAt = 2_000L)
+    assertEquals(routine, pillToReturn(listOf(focus, routine), 5_000L) { true })
+    assertEquals(focus, pillToReturn(listOf(focus.copy(savedAt = 3_000L), routine), 5_000L) { true }?.copy(savedAt = 1_000L))
+    assertNull(pillToReturn(emptyList(), 5_000L) { true })
+  }
+
+  @Test fun nothingComesBackAfterItsEndOrWithoutItsNotification() {
+    val focus = state()
+    val routine = state(routine = true, session = "", target = 300_000L, savedAt = 500L)
+    assertNull(pillToReturn(listOf(focus), 5_000L) { false })
+    assertNull(pillToReturn(listOf(focus), 100_000L) { true })
+    // The other one still runs.
+    assertEquals(routine, pillToReturn(listOf(focus, routine), 100_000L) { true })
+    assertEquals(routine, pillToReturn(listOf(focus, routine), 5_000L) { it.routine })
+  }
+
+  @Test fun theRingCountsFromWhenItsProgressWasSaved() {
+    // A 100 s countdown saved 20 s in and drawn again 70 s in: the ring must read 70 %, not 20 %.
+    val saved = state(target = 101_000L, progress = 200, savedAt = 21_000L)
+    assertEquals(100_000L, countdownTotal(saved, 21_000L))
+    assertEquals(100_000L, countdownTotal(saved, 71_000L))
+  }
+
+  @Test fun theRingStaysInRangeWhateverTheClockSays() {
+    // Clock set back since, saved by an older build, and already at its end.
+    assertEquals(100_000L, countdownTotal(state(target = 101_000L, savedAt = 50_000L), 1_000L))
+    assertEquals(100_000L, countdownTotal(state(target = 101_000L, savedAt = 0L), 1_000L))
+    assertEquals(0L, countdownTotal(state(target = 1_000L, savedAt = 0L), 5_000L))
+    assertEquals(80_000L, countdownTotal(state(target = 101_000L, progress = 1000, savedAt = 21_000L), 51_000L))
   }
 }

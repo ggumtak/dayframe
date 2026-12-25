@@ -1,5 +1,6 @@
 package com.ggumtak.dayframe.focuslive
 
+import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -55,11 +56,16 @@ class FocusLiveNotificationModule : Module() {
 
     OnCreate {
       activeInstance = WeakReference(this@FocusLiveNotificationModule)
+      // Normally done by FocusLivePackage as the process started. Else a screen is taken to be in front already.
+      runCatching {
+        (appContext.reactContext?.applicationContext as? Application)?.let { FocusOverlay.watch(it, inFront = true) }
+      }
     }
 
     OnStartObserving(EVENT_ACTION) {
       observing = true
       activeInstance = WeakReference(this@FocusLiveNotificationModule)
+      runCatching { FocusLiveRenderer.appTakesOver(context) }
     }
 
     OnStopObserving(EVENT_ACTION) {

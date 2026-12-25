@@ -5,7 +5,10 @@ import android.content.Context
 import expo.modules.core.interfaces.ApplicationLifecycleListener
 import expo.modules.core.interfaces.Package
 
-/** Watches Dayframe's screens from the first moment of the process, before any of them and with or without JavaScript. */
+/**
+ * Follows Dayframe's screens from the first moment of the process, before any of them and with or without JavaScript.
+ * Expo finds this class by its file name (...Package.kt) and the Package import.
+ */
 class FocusLivePackage : Package {
   override fun createApplicationLifecycleListeners(context: Context) =
     listOf<ApplicationLifecycleListener>(object : ApplicationLifecycleListener {
