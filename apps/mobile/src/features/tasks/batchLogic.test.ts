@@ -174,5 +174,6 @@ test('every copy that replaces its original names it, and takes the note of its 
     // The kind read for a copy is that of its original too.
     assert.deepEqual(named.map(match => match[1]), [...text.matchAll(/taskKind: kindOf\(([\w.]+)\), tagNames[^\n]*copyOf/g)].map(match => match[1]));
   }
-  assert.match(promote, /dropOriginals\(hidden, pendingDelete\.commit\(\), idMap\)/);
+  // Changed earlier in the same answer: the copies are made from the lists of now, not from those the answer began with.
+  assert.doesNotMatch(promote, /liveTaskById|liveTagNamesByTaskId|overridesRef/);
 });

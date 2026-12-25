@@ -44,6 +44,7 @@ let api: typeof import('../lib/api.ts').api;
 let refreshKinds: () => void;
 let liveKinds: typeof import('../features/tasks/useTaskKinds.ts').liveKinds;
 let setTaskKind: typeof import('./tasks.ts').setTaskKind;
+let whenCopied: typeof import('./tasks.ts').whenCopied;
 before(async () => {
   const src = new URL('../', import.meta.url).href;
   const hooks = registerHooks({ resolve(name, context, next) {
@@ -56,7 +57,7 @@ before(async () => {
     // The handlers register on the client that exists at import time.
     reset(new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity, networkMode: 'always' } } }));
     client = (await import(mock)).queryClient;
-    ({ setTaskKind } = await import('./tasks.ts'));
+    ({ setTaskKind, whenCopied } = await import('./tasks.ts'));
     ({ api } = await import('../lib/api.ts'));
     await import('./focus.ts');
     ({ liveKinds, refreshKinds } = await import('../features/tasks/useTaskKinds.ts'));
@@ -844,6 +845,62 @@ test('실행 취소 brings what was written on the copies back to their original
     assert.deepEqual(all.get('old')!.notes!.split('\n').sort(), ['우유', '달걀', '소금'].sort());
     assert.equal(all.get('old-child')!.notes, '빵\n잼');
   }
+});
+
+test('실행 취소 leaves no copy behind that would keep the original when it is deleted later', async () => {
+  const { all } = storedTasks(...family());
+  await copy('new', 'old', '우유');
+  // This list was asked for before the second copy was sent.
+  client.setQueryData(keys.tasks, [...family(), row('new')]);
+  await copy('new-child', 'old-child', '빵', { input: { title: 'c', notes: '빵', parent_task_id: 'new' } });
+  client.setQueryData(keys.tasks, [...family(), row('new')]);
+  await run(writes.deleteTask, 'new');
+  assert.deepEqual(client.getQueryData(keys.copiedNotes), []);
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([...all.keys()], []);
+});
+
+test('an original gives up its alerts and links only once it is deleted, and says so when it stays', async t => {
+  const told: unknown[] = [];
+  t.after(() => whenCopied({ refused() {}, kept() {}, replaced() {} }));
+  whenCopied({
+    refused: (id, copies, refusedCopy) => told.push(['refused', id, [...copies], refusedCopy]),
+    kept: copies => told.push(['kept', [...copies]]),
+    replaced: (gone, copies) => told.push(['replaced', [...gone], [...copies]]),
+  });
+  const pairs = [['old', 'new'], ['old-child', 'new-child']];
+  const both = async () => { await copy('new', 'old', '우유'); await copy('new-child', 'old-child', '빵'); };
+  storedTasks(...family());
+  await both();
+  assert.deepEqual(told, []);
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([told.splice(0), state.toast], [[['replaced', ['old', 'old-child'], pairs]], null]);
+  // After a restart its delete is all there is: the list here no longer has the original.
+  client.clear();
+  storedTasks(...family());
+  await both();
+  client.setQueryData(keys.tasks, []);
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual(told.splice(0), [['replaced', ['old', 'old-child'], pairs]]);
+
+  client.clear();
+  const { put } = storedTasks(...family());
+  await both();
+  put('old', { title: '새 이름' });
+  await run(writes.deleteTask, 'old');
+  assert.deepEqual([told.splice(0), state.toast?.why], [[['kept', pairs]], 'background']);
+
+  // Refused with one copy made and one still in the queue.
+  client.clear();
+  storedTasks(...family(), row('late', { parent_task_id: 'old' }));
+  await copy('new', 'old', '우유');
+  const answer = reply;
+  reply = (request, body, query) => (body.id === 'new-child' ? failure(400, 'INVALID_REFERENCE') : answer(request, body, query));
+  await Promise.allSettled([copy('new-child', 'old-child', '빵'), copy('new-late', 'late', null)]);
+  assert.deepEqual(told, [['refused', 'old', [...pairs, ['late', 'new-late']], 'new-child']]);
+  // An ordinary task has no copies to tell about.
+  await run(writes.deleteTask, 'late');
+  assert.equal(told.length, 1);
 });
 
 test('모두 오늘로 sent a day late leaves what was due on the day of the tap', async () => {

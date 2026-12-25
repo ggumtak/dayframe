@@ -158,9 +158,16 @@ export interface CreateTaskVars extends TagProgress {
   look?: string;
 }
 
-/** Told the id of an original whose copy was refused, for a delete that still waits behind its undo toast. */
-let onOriginalKept: (id: string) => void = () => {};
-export const whenOriginalKept = (listener: (id: string) => void) => { onOriginalKept = listener; };
+/** What becomes of an original's own alerts and links (tasks/pendingDeletes). `copies` names the copy of each original. */
+interface CopyListener {
+  /** A copy was refused, so `id` stays, also when its delete still waits behind the undo toast. */
+  refused(id: string, copies: ReadonlyMap<string, string>, refusedCopy: string): void;
+  /** Changed on another device meanwhile: the originals stay beside their copies. */
+  kept(copies: ReadonlyMap<string, string>): void;
+  replaced(gone: readonly string[], copies: ReadonlyMap<string, string>): void;
+}
+let copyListener: CopyListener = { refused() {}, kept() {}, replaced() {} };
+export const whenCopied = (listener: CopyListener) => { copyListener = listener; };
 
 /**
  * Takes a queued delete out of the queue, and off the disk, without sending it. It ends as done, since whoever waits
@@ -175,19 +182,22 @@ function dropDelete(mutation: Mutation) {
   void mutation.continue().catch(() => {});
 }
 
-function keepOriginal(id: string) {
-  onOriginalKept(id);
+function keepOriginal(id: string, refused: string) {
+  const copies = copiesOf(id);
   forgetCopies(row => row.root === id);
   const cache = queryClient.getMutationCache();
   // The copies still to be made have nothing to bring later: from here on the original's note is its own.
   for (const mutation of cache.findAll({ mutationKey: writes.createTask, status: 'pending' })) {
     const vars = mutation.state.variables as CreateTaskVars;
-    if (vars.copyOf === id) delete vars.copyOf;
+    if (vars.copyOf !== id) continue;
+    delete vars.copyOf;
+    if (vars.notesOf) copies.set(vars.notesOf, vars.id);
   }
   for (const mutation of cache.findAll({ mutationKey: writes.deleteTask, status: 'pending' })) {
     if (mutation.state.variables === id) dropDelete(mutation);
   }
   unhideTasks(openFamily(id));
+  copyListener.refused(id, copies, refused);
 }
 
 queryClient.setQueryDefaults(keys.rejectedQuickAdds, { gcTime: Infinity, queryFn: skipToken });
@@ -203,6 +213,12 @@ interface CopiedNote {
   finished?: string[];
 }
 const copiedNotes = () => queryClient.getQueryData<CopiedNote[]>(keys.copiedNotes) ?? [];
+const copiesOf = (root: string) => new Map(copiedNotes().filter(row => row.root === root).map(row => [row.of, row.copy]));
+/** The copies deleted with this task: itself, or beneath it. */
+function copiesUnder(id: string) {
+  const rows = copiedNotes(), family = withDescendants(rows.map(row => ({ id: row.copy, parent_task_id: row.parent ?? null })), id);
+  return rows.filter(row => family.has(row.copy));
+}
 function forgetCopies(gone: (row: CopiedNote) => boolean) {
   const rows = copiedNotes(), kept = rows.filter(row => !gone(row));
   if (kept.length !== rows.length) queryClient.setQueryData<CopiedNote[]>(keys.copiedNotes, kept);
@@ -307,9 +323,7 @@ function allCopied(rows: CopiedNote[], there: Map<string, Task>) {
 
 /** Before a task goes for good: its new writing is made safe where it was split or taken back. False when it has to stay. */
 async function readyToDelete(id: string): Promise<boolean> {
-  const all = copiedNotes(), originals = all.filter(row => row.root === id);
-  const family = withDescendants(all.map(row => ({ id: row.copy, parent_task_id: row.parent ?? null })), id);
-  const copies = all.filter(row => family.has(row.copy));
+  const originals = copiedNotes().filter(row => row.root === id), copies = copiesUnder(id);
   if (!originals.length && !copies.length) return true;
   const write = accountWrite();
   const there = await familyThere(id, write);
@@ -379,7 +393,7 @@ queryClient.setMutationDefaults(writes.createTask, {
     const write = accountWrite();
     const { api, current } = write;
     const { task, repair } = await postTask(vars, write).catch(error => {
-      if (vars.copyOf && !vars.created && !shouldRetryWrite(error)) keepOriginal(vars.copyOf);
+      if (vars.copyOf && !vars.created && !shouldRetryWrite(error)) keepOriginal(vars.copyOf, vars.id);
       const row = !vars.created && rejectedLine(error, vars);
       if (row && owner === claimedAccountId()) {
         queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
@@ -668,11 +682,20 @@ queryClient.setMutationDefaults(writes.deleteTask, {
     return [...removed];
   },
   onSuccess: (result, id: string, removed?: string[]) => {
-    if (result !== KEPT) forgetTaskApps(removed ?? [id]);
+    const copies = copiesOf(id);
+    if (result === KEPT) {
+      copyListener.kept(copies);
+      showToast('원래 항목이 다른 기기에서 바뀌어 함께 남겨 뒀어요.', { why: 'background' });
+      return;
+    }
+    const gone = removed ?? [id];
+    forgetTaskApps(gone);
+    if (copies.size) copyListener.replaced([...new Set([...gone, ...copies.keys()])], copies);
   },
   onSettled: (_result, _error, id: string, removed?: string[]) => {
-    // A copy taken back leaves its original as it was.
-    forgetCopies(row => [id, ...(removed ?? [])].some(gone => gone === row.root || gone === row.copy));
+    // A copy taken back leaves its original as it was. A list read since may have dropped those beneath it from `removed`.
+    const gone = new Set([id, ...(removed ?? []), ...copiesUnder(id).map(row => row.copy)]);
+    forgetCopies(row => gone.has(row.root) || gone.has(row.copy));
     return settle(keys.tasks, keys.completedTasks, keys.done, keys.taskTags);
   },
 });
