@@ -74,7 +74,8 @@ internal class HiddenStore(
     val same = entries.filter { id(it) !in posting && key(it) == key }
     val kept = same.flatMap { old -> HiddenText.of(old).filter { it.at != 0L || old.optString("t") == title } }
     val new = HiddenText.split(messages)
-    var fresh = HiddenText.fresh(shownBefore[key].orEmpty() + kept, new)
+    // One both put back and kept since counts once: it may be the same message.
+    var fresh = HiddenText.fresh(HiddenText.fresh(kept, shownBefore[key].orEmpty()) + kept, new)
     val last = same.lastOrNull { it.optString("t") == title }
     if (fresh.isEmpty() && last == null) {
       // All kept already, under another title.
@@ -138,7 +139,8 @@ internal class HiddenStore(
 
   private fun remember(entry: JSONObject) {
     val chat = HiddenText.of(entry).filter { it.at != 0L }
-    if (chat.isNotEmpty()) shownBefore[key(entry)] = (shownBefore[key(entry)].orEmpty() + chat).takeLast(MAX_HISTORY)
+    val before = shownBefore[key(entry)].orEmpty()
+    if (chat.isNotEmpty()) shownBefore[key(entry)] = (before + HiddenText.fresh(before, chat)).takeLast(MAX_HISTORY)
   }
 
   private companion object {

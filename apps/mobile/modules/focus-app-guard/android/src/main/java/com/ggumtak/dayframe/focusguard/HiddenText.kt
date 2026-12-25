@@ -6,6 +6,9 @@ import org.json.JSONObject
 /** One message of a chat, or the whole text of any other notification (`at` 0, no sender). */
 internal data class HiddenMessage(val at: Long, val sender: String, val text: String)
 
+/** A message as the app put it in its notification: `person` whether it says who sent it, `type` of what it carries. */
+internal class ChatItem(val at: Long, val sender: String, val person: Boolean, val text: String, val type: String = "")
+
 /** How the texts of a hidden notification are divided, added to and shown. */
 internal object HiddenText {
   /** Android 12 and later cut the text of a notification at 1,024 characters. */
@@ -32,12 +35,25 @@ internal object HiddenText {
     if (message.sender.isEmpty() || message.sender == title) message.text else "${message.sender}: ${message.text}"
 
   /**
-   * The messages of a chat nobody has read yet. One without a sender is the owner's own reply, so what came before it
-   * was read. Some apps never name a sender: then the last has none either, and all are kept.
+   * The messages of a chat nobody has read yet. One with no person at all is the owner's own reply (Android leaves both
+   * the name and the person out), so what came before it was read. Some apps never say who: then the last says nothing
+   * either, and all are kept. `shown` is the text of the notification itself, for a last message that has none.
    */
-  fun unread(messages: List<HiddenMessage>): List<HiddenMessage> =
-    if (messages.isEmpty() || messages.last().sender.isEmpty()) messages
-    else messages.drop(messages.indexOfLast { it.sender.isEmpty() } + 1)
+  fun chat(items: List<ChatItem>, shown: String): List<HiddenMessage> {
+    fun own(item: ChatItem) = !item.person && item.sender.isEmpty()
+    val read = if (items.isEmpty() || own(items.last())) 0 else items.indexOfLast { own(it) } + 1
+    return items.drop(read).map { item ->
+      val about = item === items.last() && !own(item) && shown.isNotBlank() && items.none { it.text == shown }
+      val text = item.text.ifEmpty {
+        when {
+          about -> shown.removePrefix("${item.sender}: ")
+          item.type.startsWith("image/") -> "사진"
+          else -> "첨부"
+        }
+      }
+      HiddenMessage(item.at, item.sender, text)
+    }
+  }
 
   /** Too long for one notification: in parts, at a line or word break where there is one. */
   fun split(messages: List<HiddenMessage>): List<HiddenMessage> = messages.flatMap { long ->
@@ -56,16 +72,20 @@ internal object HiddenText {
 
   /**
    * Those of `new` that `old` does not hold: apps send a chat's history again with each message. The same message has
-   * the same time; when no time matches, the longest end of `old` that starts `new` is taken for the history.
+   * the same time; the same words at another time are another message. Only where nothing has a time, the longest end of
+   * `old` that starts `new` is taken for the history. In doubt a message is shown twice.
    */
   fun fresh(old: List<HiddenMessage>, new: List<HiddenMessage>): List<HiddenMessage> {
-    val known = old.filterTo(HashSet()) { it.at != 0L }
-    val unknown = new.filter { it !in known }
-    // The same words again, alone and at another time, are another message.
-    if (unknown.size < new.size || (new.size == 1 && new[0].at != 0L)) return unknown
-    val again = (minOf(old.size, new.size) downTo 1).firstOrNull { count ->
-      old.takeLast(count).zip(new.take(count)).all { (a, b) -> a.sender == b.sender && a.text == b.text }
+    if (new.any { it.at != 0L }) {
+      val known = old.filter { it.at != 0L }.groupingBy { it }.eachCount().toMutableMap()
+      return new.filter { message ->
+        val left = known[message] ?: 0
+        if (left > 0) known[message] = left - 1
+        left == 0
+      }
     }
+    val untimed = old.filter { it.at == 0L }
+    val again = (minOf(untimed.size, new.size) downTo 1).firstOrNull { untimed.takeLast(it) == new.take(it) }
     return new.drop(again ?: 0)
   }
 

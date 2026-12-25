@@ -11,9 +11,15 @@ internal class ScreenCount {
   fun stopped() { started = (started - 1).coerceAtLeast(0) }
 }
 
-/** What a pill dragged away stays away for: the session or break as the app names it, or this step of a routine run. */
-internal fun pillKey(state: LiveState): String =
-  if (!state.routine && state.session.isNotEmpty()) state.session else "${state.routine}:${state.title}:${state.isBreak}"
+/**
+ * What a pill dragged away stays away for: the session or break as the app names it, or this step of a routine run with
+ * its breaks (paused, a break can no longer be told from its step).
+ */
+internal fun pillKey(state: LiveState): String = when {
+  state.routine -> "true:${state.title}"
+  state.session.isNotEmpty() -> state.session
+  else -> "false:${state.title}:${state.isBreak}"
+}
 
 /**
  * The pills dragged away, one for each timer: drawing a routine run must not bring back the focus pill put away before

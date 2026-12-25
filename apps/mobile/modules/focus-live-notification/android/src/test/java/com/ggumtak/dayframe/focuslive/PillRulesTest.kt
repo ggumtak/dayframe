@@ -48,7 +48,7 @@ class PillRulesTest {
     val key = pillKey(state(routine = true, session = ""))
     assertEquals(key, pillKey(state(phase = "paused", routine = true, session = "")))
     assertNotEquals(key, pillKey(state(title = "Next", routine = true, session = "")))
-    assertNotEquals(key, pillKey(state(phase = "break", routine = true, session = "")))
+    assertEquals(key, pillKey(state(phase = "break", routine = true, session = "")))
     assertNotEquals(key, pillKey(state(session = "")))
   }
 
@@ -67,6 +67,15 @@ class PillRulesTest {
     dismissals().forget(routine = true)
     assertFalse(dismissals().hides(routine))
     assertTrue(dismissals().hides(focus))
+  }
+
+  @Test fun aPillDraggedAwayInARoutineBreakStaysAwayWhenPaused() {
+    var disk: String? = null
+    val dismissals = PillDismissals({ disk }) { _, key -> disk = key }
+    dismissals.dismiss(state(phase = "break", routine = true, session = ""))
+    assertTrue(dismissals.hides(state(phase = "paused", routine = true, session = "")))
+    assertTrue(dismissals.hides(state(phase = "break", routine = true, session = "")))
+    assertFalse(dismissals.hides(state(title = "Next", routine = true, session = "")))
   }
 
   @Test fun theNextSessionEndsWhatWasDraggedAwayBeforeIt() {

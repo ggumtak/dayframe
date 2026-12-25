@@ -135,13 +135,14 @@ internal object HiddenNotices {
   @Suppress("DEPRECATION")
   private fun messages(extras: Bundle): List<HiddenMessage> {
     val saved: Array<Parcelable>? = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }.getOrNull()
-    val chat = saved.orEmpty().mapNotNull { item ->
-      val message = item as? Bundle
-      val text = message?.getCharSequence("text")?.toString().orEmpty()
-      if (message == null || text.isEmpty()) null
-      else HiddenMessage(message.getLong("time"), message.getCharSequence("sender")?.toString().orEmpty(), text)
+    val items = saved.orEmpty().mapNotNull { it as? Bundle }.map { message ->
+      ChatItem(
+        at = message.getLong("time"), sender = message.getCharSequence("sender")?.toString().orEmpty(),
+        person = message.containsKey("sender_person"), text = message.getCharSequence("text")?.toString().orEmpty(),
+        type = message.getString("type").orEmpty(),
+      )
     }
-    return HiddenText.unread(chat).ifEmpty { listOf(HiddenMessage(0, "", text(extras))) }
+    return HiddenText.chat(items, text(extras)).ifEmpty { listOf(HiddenMessage(0, "", text(extras))) }
   }
 
   /** The newest message of a conversation, else the expanded text, else the text. */

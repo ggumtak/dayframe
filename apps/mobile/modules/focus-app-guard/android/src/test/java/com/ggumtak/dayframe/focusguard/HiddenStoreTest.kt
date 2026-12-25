@@ -158,10 +158,50 @@ class HiddenStoreTest {
     assertEquals("two", HiddenText.line(said(2, "two", "B"), "B"))
   }
 
-  @Test fun historyWhoseTimesChangeIsRecognisedByItsWords() {
-    val old = listOf(said(1, "a"), said(2, "b"), said(3, "c"))
-    assertEquals(listOf("d"), HiddenText.fresh(old, listOf(said(9, "b"), said(9, "c"), said(9, "d"))).map { it.text })
-    assertEquals(listOf("x", "c"), HiddenText.fresh(old, listOf(said(9, "x"), said(9, "c"))).map { it.text })
+  @Test fun historyIsRecognisedByItsWordsOnlyWithoutTimes() {
+    val old = listOf(said(0, "a"), said(0, "b"), said(0, "c"))
+    assertEquals(listOf("d"), HiddenText.fresh(old, listOf(said(0, "b"), said(0, "c"), said(0, "d"))).map { it.text })
+    assertEquals(listOf("x", "c"), HiddenText.fresh(old, listOf(said(0, "x"), said(0, "c"))).map { it.text })
+    // At another time, or with none to compare, they are other messages.
+    val timed = listOf(said(1, "a"), said(2, "b"))
+    for (new in listOf(listOf(said(500, "a"), said(501, "b")), listOf(said(0, "b"), said(501, "c")), listOf(said(0, "b")))) {
+      assertEquals(new, HiddenText.fresh(timed, new))
+    }
+  }
+
+  @Test fun theSameWordsLaterAreAnotherMessage() {
+    val store = open()
+    store.chat("chat", said(1, "yes"))
+    store.giveBack(everything)
+    store.chat("chat", said(500, "yes"), said(501, "where"))
+    assertEquals(listOf(listOf("yes", "where")), texts(store))
+  }
+
+  @Test fun theSameMessageTwiceIsTwoMessages() {
+    val store = open()
+    store.chat("chat", said(1, "yes"))
+    store.chat("chat", said(1, "yes"), said(1, "yes"))
+    assertEquals(listOf(listOf("yes", "yes")), texts(store))
+    store.chat("chat", said(1, "yes"), said(1, "yes"))
+    assertEquals(listOf(listOf("yes", "yes")), texts(store))
+  }
+
+  @Test fun aMessageHiddenAgainIsNotCountedAsTwo() {
+    val store = open()
+    store.chat("chat", said(1, "yes"))
+    store.giveBack(everything)
+    // Posted again as it was, then with a second one just like it: also when the first is put back in between.
+    store.chat("chat", said(1, "yes"))
+    store.chat("chat", said(1, "yes"), said(1, "yes"))
+    assertEquals(listOf(listOf("yes", "yes")), texts(store))
+    disk = null
+    val other = open()
+    other.chat("chat", said(1, "yes"))
+    other.giveBack(everything)
+    other.chat("chat", said(1, "yes"))
+    other.giveBack(everything)
+    other.chat("chat", said(1, "yes"), said(1, "yes"), said(2, "no"))
+    assertEquals(listOf(listOf("yes", "no")), texts(other))
   }
 
   @Test fun messagesAlreadyPutBackAreNotHiddenAgain() {
@@ -178,11 +218,29 @@ class HiddenStoreTest {
   }
 
   @Test fun whatTheOwnerAnsweredWasRead() {
-    val chat = listOf(said(1, "one"), said(2, "my answer", ""), said(3, "two"), said(4, "three"))
-    assertEquals(listOf("two", "three"), HiddenText.unread(chat).map { it.text })
-    // An app that names nobody: nothing says these are the owner's.
-    val nameless = chat.map { it.copy(sender = "") }
-    assertEquals(nameless, HiddenText.unread(nameless))
+    fun chat(vararg items: ChatItem) = HiddenText.chat(items.toList(), "").map { it.text }
+    val one = ChatItem(1, "A", true, "one")
+    val three = ChatItem(3, "A", true, "three")
+    assertEquals(listOf("three"), chat(one, ChatItem(2, "", false, "my answer"), three))
+    // Somebody without a name, and a name without a person, are not the owner.
+    assertEquals(listOf("one", "two", "three"), chat(one, ChatItem(2, "", true, "two"), three))
+    assertEquals(listOf("one", "two", "three"), chat(one, ChatItem(2, "B", false, "two"), three))
+    // An app that says nothing about anybody.
+    assertEquals(listOf("one", "two"), chat(ChatItem(1, "", false, "one"), ChatItem(2, "", false, "two")))
+  }
+
+  @Test fun aPictureInAChatLeavesAWord() {
+    val hi = ChatItem(1, "A", true, "hi")
+    val picture = ChatItem(2, "B", true, "", "image/jpeg")
+    fun lines(shown: String, vararg items: ChatItem) =
+      HiddenText.chat(items.toList(), shown).map { HiddenText.line(it, "Room") }
+    assertEquals(listOf("A: hi", "B: 사진"), lines("", hi, picture))
+    assertEquals(listOf("A: hi", "B: 첨부"), lines("", hi, ChatItem(2, "B", true, "", "audio/ogg")))
+    // The notification says it itself.
+    assertEquals(listOf("A: hi", "B: sent a photo"), lines("B: sent a photo", hi, picture))
+    // It speaks of another message.
+    assertEquals(listOf("A: hi", "B: 사진"), lines("hi", hi, picture))
+    assertEquals(listOf("B: 사진", "A: bye"), lines("2 messages", picture, ChatItem(3, "A", true, "bye")))
   }
 
   @Test fun undoingAnUpdateBringsTheEarlierEntryBack() {
