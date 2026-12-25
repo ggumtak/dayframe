@@ -41,7 +41,8 @@ const closed = async (page, minutes) => {
 };
 /** Android's side of the timer: it hands out a kept tap once, to the session it was meant for (PendingAction.kt). */
 const phone = `(() => {
-  const module = { show() {}, dismiss() {}, addListener: () => ({ remove() {} }), takeAction: session => {
+  window.told = [];
+  const module = { show: ({ session }) => window.told.push(session), dismiss: () => window.told.push('dismiss'), addListener: () => ({ remove() {} }), takeAction: session => {
     const kept = JSON.parse(localStorage.getItem('test-tap'));
     if (kept?.session !== session) return null;
     localStorage.removeItem('test-tap');
@@ -95,6 +96,12 @@ const onTask = linked => ({ ...base, path: '/', initScript: base.initScript + ph
   db.focusSessions = [{ id: session, user_id: USER_ID, task_id: linked.id, habit_id: null, status: 'running',
     started_at: at, created_at: at, ended_at: null, planned_seconds: 1500 }];
 } });
+/** What the app told Android to show since it was opened: a session, or to take it down. */
+const told = page => page.evaluate(() => window.told);
+const reconnect = async page => {
+  await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+  await rest(2500);
+};
 const reopened = async page => {
   await page.reload();
   await rest(2500);
@@ -328,5 +335,57 @@ export default [
     const run = await stored(page, 'dayframe-task-run-v1');
     assert.deepEqual([run.index, run.session], [1, null]);
     assert.deepEqual(sets(), ['completed']);
+  })] },
+  // The notification an earlier run left up goes once the server says that nothing runs, and not a moment before.
+  { ...onTask(one), name: 'timer-left-over', steps: [check(async page => {
+    Object.assign(db.focusSessions[0], { status: 'completed', ended_at: new Date(MORNING).toISOString() });
+    await reopened(page);
+    const refuse = route => (route.request().url().includes('focus') ? route.abort() : route.fallback());
+    await page.route('**/*', refuse);
+    await reopened(page);
+    assert.deepEqual(await told(page), []);
+    await page.unroute('**/*', refuse);
+    await pass(page, 2);
+    await reconnect(page);
+    assert.deepEqual(await told(page), ['dismiss']);
+    await pass(page, 2);
+    await reconnect(page);
+    assert.deepEqual(await told(page), ['dismiss']);
+  })] },
+  // Begun by a widget with the app closed: the saved list does not know it, the server does.
+  { ...onTask(one), name: 'timer-left-widget', prepare(next) { base.prepare(next); }, steps: [check(async page => {
+    const at = new Date(MORNING).toISOString();
+    db.focusSessions = [{ id: session, user_id: USER_ID, task_id: null, habit_id: null, status: 'running', started_at: at, created_at: at,
+      ended_at: null, planned_seconds: 1500 }];
+    await pass(page, 2);
+    await reopened(page);
+    const seen = await told(page);
+    assert.ok(seen.length && seen.every(item => item === session), seen.join());
+  })] },
+  // Begun without the server, and its place in the saved list lost: what waits to be sent keeps it up.
+  { ...onTask(one), name: 'timer-left-unsent', path: '/focus', prepare(next) { base.prepare(next); }, steps: [check(async page => {
+    const refuse = route => (route.request().method() === 'POST' && route.request().url().includes('/focus') ? route.abort() : route.fallback());
+    await page.route('**/*', refuse);
+    await visible(page, '집중 시작').last().click({ timeout: 5000 });
+    await rest(2500);
+    assert.deepEqual(sets(), []);
+    const home = page.url();
+    await page.goto(new URL('/metadata.json', home).href);
+    const waiting = await page.evaluate(() => {
+      const row = JSON.parse(localStorage.getItem('dayframe-query-cache'));
+      row.clientState.queries = row.clientState.queries.filter(query => query.queryKey[0] !== 'focus-sessions');
+      localStorage.setItem('dayframe-query-cache', JSON.stringify(row));
+      return row.clientState.mutations.length;
+    });
+    assert.equal(waiting, 1);
+    await page.goto(home);
+    await rest(4000);
+    assert.deepEqual(await told(page), []);
+    await page.unroute('**/*', refuse);
+    await pass(page, 2);
+    await reopened(page);
+    assert.deepEqual(sets(), ['running']);
+    const seen = await told(page);
+    assert.ok(seen.length && seen.every(item => item === db.focusSessions[0].id), seen.join());
   })] },
 ];

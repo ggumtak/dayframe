@@ -1,4 +1,6 @@
-import { claimedAccountId } from '@/data/client';
+import { claimedAccountId, queryClient } from '@/data/client';
+import { hasUnpublishedStart } from '@/data/focus';
+import { keys } from '@/data/keys';
 import { MeditationPill } from '@/features/meditation/Meditation';
 import { meditating, useLiveId, useMeditation } from '@/features/meditation/transport';
 import { taskRun } from '@/features/taskRun/store';
@@ -18,6 +20,7 @@ import { formatDuration } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
 import { registerAccountStoreReset } from '@/lib/localStore';
+import type { FocusSession } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, SPRING_GENTLE, SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
 
@@ -29,6 +32,7 @@ import {
   isPillDismissedForSession, PILL_AUTO_COLLAPSE_MS, shouldResetDismissedPill, togglePillExpanded,
 } from './pillModel';
 import { useFocusSessionModReady } from './prefs';
+import { restStore } from './rest';
 import { useFocusRuntime, useFocusStatus } from './runtime';
 
 const RING_SIZE = 20;
@@ -225,6 +229,31 @@ function FocusLiveNotificationBridgeInner() {
       FocusLiveNotification.show(payload);
     }
   }, [running, activeMod, isRunningStopwatch, activeMode, rest, targetName, colors.accent, progressTick]);
+
+  // What an earlier run of the app left up, for a session that ended elsewhere since. Only the server's own answer tells:
+  // the saved list does not know a session a widget started. The widget shows one only once the server has it.
+  useEffect(() => {
+    let answered = false;
+    let restReady = false;
+    let off = () => {};
+    const check = () => {
+      if (!answered || !restReady) return;
+      const sessions = queryClient.getQueryData<FocusSession[]>(keys.focus) ?? [];
+      const shown = lastKeyRef.current !== 'none' || sessions.some((item) => item.status === 'running');
+      // A break, or a start still to be sent, is not in the answer. A later one decides.
+      if (!shown && (restStore.get() || hasUnpublishedStart(sessions))) return;
+      off();
+      if (!shown) FocusLiveNotification?.dismiss();
+    };
+    off = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+      if (event.query.queryKey.length !== keys.focus.length || event.query.queryKey[0] !== keys.focus[0]) return;
+      answered = true;
+      check();
+    });
+    restStore.getWhenReady().then(() => { restReady = true; check(); }, () => {});
+    return () => off();
+  }, []);
 
   // Only for a sign-out: the session goes on when the app is swiped away, and so does its notification.
   useEffect(() => () => {
