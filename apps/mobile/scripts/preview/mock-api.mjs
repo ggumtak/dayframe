@@ -306,12 +306,14 @@ export function createMockApi() {
     return null;
   }
 
+  /** The kind is a hidden tag on the task. */
+  const withKind = task => {
+    const check = db.taskTags.some(l => l.task_id === task.id && db.tags.some(t => t.id === l.tag_id && isHiddenTag(t.name)));
+    return { ...task, kind: check ? 'check' : 'focus' };
+  };
+
   function handleTasks(method, parts, params, body) {
-    const classified = task => {
-      if (params.get('include_kind') !== 'true') return task;
-      const check = db.taskTags.some(l => l.task_id === task.id && db.tags.some(t => t.id === l.tag_id && isHiddenTag(t.name)));
-      return { ...task, kind: check ? 'check' : 'focus' };
-    };
+    const classified = task => (params.get('include_kind') === 'true' ? withKind(task) : task);
     const [, key, suffix, extra] = parts;
     if (key === 'reschedule-overdue' && method === 'POST') {
       const start = today().toZonedDateTime({ timeZone: TIME_ZONE }).toInstant();
@@ -429,7 +431,7 @@ export function createMockApi() {
 
   /** The few table reads the app makes on its own: equality, null and time filters, in the order the app's endpoint gives. */
   function handleTable(table, params) {
-    const kinds = () => db.tasks.map((task) => ({ ...task, kind: 'focus' }));
+    const kinds = () => db.tasks.map(withKind);
     let rows = table === 'habit_logs' ? [...db.habitLogs].sort((a, b) => (a.log_date < b.log_date ? 1 : -1))
       : table === 'task_tags' ? db.taskTags : kinds().sort(byPosition);
     for (const [key, value] of params) {
