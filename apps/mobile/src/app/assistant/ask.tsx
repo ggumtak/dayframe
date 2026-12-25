@@ -2810,8 +2810,8 @@ export default function AskAssistant() {
           const localUndo: (() => void)[] = [];
           if (Object.keys(patch).length > 0) {
             const { patches, back } = reschedules ? scheduleEdit(existing, patch, revert) : { patches: [patch], back: [revert] };
-            for (const step of patches) taskActions.update(existing.id, step);
-            localUndo.push(() => { for (const step of back) taskActions.update(existing.id, step); });
+            for (const step of patches) taskActions.update(existing.id, step, existing.notes ?? '');
+            localUndo.push(() => { for (const step of back) taskActions.update(existing.id, step, patch.notes ?? ''); });
           }
           if (action.taskKind && kindOf) {
             const previous = kindOf(existing.id);

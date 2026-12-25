@@ -28,3 +28,12 @@ export function rejectedLine(
     projectId: input.project_id, sectionId: input.section_id,
   };
 }
+
+/** A note that could not be saved to its to-do, to be added as a new one. The to-do's own rejected line keeps its place. */
+export function rejectedNote(
+  error: unknown, { id, title, notes, projectId }: { id: string; title?: string; notes: string; projectId?: string | null },
+): RejectedLine | undefined {
+  if (!(error instanceof ApiFailure) || shouldRetryWrite(error)) return;
+  const text = title?.trim() || notes.trim().split('\n')[0].slice(0, 500);
+  return { id: 'note:' + id, text, plainText: true, notes, projectId };
+}

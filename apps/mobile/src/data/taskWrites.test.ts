@@ -9,6 +9,7 @@ import { CHECK_ONLY_TAG, completedRows, type TaskKind } from '../features/tasks/
 import { ApiFailure, MutationAbortedError, shouldRetryWrite } from '../lib/apiErrors.ts';
 import type { Task } from '../lib/shared.ts';
 import { keys, writes } from './keys.ts';
+import type { RejectedLine } from './quickBatch.ts';
 
 // The registered write handlers and the real request code, with the account, the device and the network replaced.
 const mock = 'data:text/javascript,' + encodeURIComponent(`
@@ -64,7 +65,7 @@ before(async () => {
 
 let client: QueryClient;
 let calls: { who: string; request: string; body: Record<string, unknown> }[];
-let reply: (request: string, body: Record<string, unknown>) => Response | Promise<Response>;
+let reply: (request: string, body: Record<string, unknown>, query: URLSearchParams) => Response | Promise<Response>;
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
   client.clear();
@@ -72,10 +73,11 @@ beforeEach(() => {
   calls = [];
   globalThis.fetch = async (input, init) => {
     const who = JSON.parse(atob(new Headers(init?.headers).get('Authorization')!.split('.')[1])).sub;
-    const request = init?.method + ' ' + new URL(String(input)).pathname;
+    const { pathname, searchParams } = new URL(String(input));
+    const request = init?.method + ' ' + pathname;
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     calls.push({ who, request, body });
-    return reply(request, body);
+    return reply(request, body, searchParams);
   };
 });
 afterEach(() => { globalThis.fetch = originalFetch; client.clear(); });
@@ -96,8 +98,8 @@ function delayed(request: string, answer: Response) {
   const gate = new Promise<void>(resolve => { release = resolve; });
   const next = reply;
   let held = false;
-  reply = async (path, body) => {
-    if (path !== request || held) return next(path, body);
+  reply = async (path, body, query) => {
+    if (path !== request || held) return next(path, body, query);
     held = true;
     sent();
     await gate;
@@ -285,8 +287,9 @@ test('a backup between finding the list and creating the task keeps the list', a
 test('a note written on two devices keeps both texts, one save after another', async () => {
   let notes: string | null = '약속 강남';
   reply = (request, body) => {
-    if (request === 'PATCH /tasks/t') notes = body.notes as string | null;
-    return Response.json({ id: 't', title: 't', kind: 'check', notes });
+    if (request !== 'PATCH /rest/v1/tasks') return Response.json({ id: 't', title: 't', kind: 'check', notes });
+    notes = body.notes as string | null;
+    return Response.json([{ id: 't', title: 't', notes }]);
   };
   const save = (from: string, to: string | null) => run(writes.updateTask, { id: 't', patch: { notes: to }, notesFrom: from });
   await save('약속', '약속 3');
@@ -304,10 +307,93 @@ test('a note written on two devices keeps both texts, one save after another', a
   // Another account signed in after the look.
   notes = '남의 글';
   const before = calls.length, answer = reply;
-  reply = (request, body) => { state.claimed = state.session = 'B'; return answer(request, body); };
+  reply = (request, body, query) => { state.claimed = state.session = 'B'; return answer(request, body, query); };
   await assert.rejects(save('', '내 글'), MutationAbortedError);
   assert.deepEqual([notes, calls.length], ['남의 글', before + 1]);
   state.claimed = state.session = 'A';
+});
+
+/** The stored to-do `t`: the app's endpoint writes it whatever happened, the table only where the row still fits. */
+function storedNote(notes: string | null) {
+  const server = { notes, title: 't', at: 1, gone: false, refuse: 0, before: (_request: string) => {} };
+  const row = () => ({ id: 't', title: server.title, notes: server.notes, updated_at: '2026-12-25T00:00:00.' + String(server.at).padStart(6, '0') + '+00:00' });
+  const write = (change: Partial<Task>) => { Object.assign(server, change); server.at++; };
+  reply = (request, body, query) => {
+    server.before(request);
+    if (request === 'PATCH /rest/v1/tasks') {
+      if (server.refuse) return Response.json({ code: '42501', message: '' }, { status: server.refuse });
+      if (server.gone || query.get('id') !== 'eq.t' || query.get('updated_at') !== 'eq.' + row().updated_at) return Response.json([]);
+      write(body);
+      return Response.json([row()]);
+    }
+    if (server.gone) return failure(404, 'NOT_FOUND');
+    if (request === 'PATCH /tasks/t') write(body);
+    return Response.json(row());
+  };
+  return { server, write };
+}
+const saveNotes = (notesFrom: string, notes: string, more: object = {}) =>
+  run(writes.updateTask, { id: 't', patch: { ...more, notes }, notesFrom });
+const rejected = () => client.getQueryData<RejectedLine[]>(keys.rejectedQuickAdds);
+
+test('a note another device writes between the look and the save is kept too', async () => {
+  const { server, write } = storedNote('약속');
+  const others = ['약속\n우산', '약속\n우산\n지갑'];
+  server.before = request => { if (request.startsWith('PATCH') && others.length) write({ notes: others.shift()! }); };
+  client.setQueryData(keys.tasks, [row('t', { notes: '약속' })]);
+  const saved = await saveNotes('약속', '약속 3시', { title: '새 이름' }) as Task;
+  assert.deepEqual([server.notes, server.title], ['약속 3시\n우산\n지갑', '새 이름']);
+  assert.deepEqual([saved.notes, open()[0].notes, open()[0].kind], [server.notes, server.notes, 'focus']);
+  assert.equal(rejected(), undefined);
+  // Its answer lost, the same save is sent again and finds itself there.
+  const at = server.at;
+  await saveNotes('약속', '약속 3시');
+  assert.equal(server.at, at);
+});
+
+test('a server that refuses the table still gets the merged note its old way, but never after a changed row', async () => {
+  for (const status of [400, 401, 403]) {
+    const { server } = storedNote('약속 강남');
+    server.refuse = status;
+    await saveNotes('약속', '약속 3시');
+    assert.equal(server.notes, '약속 3시\n약속 강남');
+  }
+  const { server, write } = storedNote('약속');
+  const answer = reply;
+  // Some servers answer 404 where no row fits.
+  reply = async (request, body, query) => {
+    const response = await answer(request, body, query);
+    return request.includes('/rest/') && !(await response.clone().json()).length ? Response.json([], { status: 404 }) : response;
+  };
+  let once = true;
+  server.before = request => { if (once && request.includes('/rest/')) { once = false; write({ notes: '약속\n우산' }); } };
+  await saveNotes('약속', '약속 3시');
+  assert.equal(server.notes, '약속 3시\n우산');
+  assert.ok(!calls.some(call => call.request === 'PATCH /tasks/t' && call.body.notes === '약속 3시'));
+});
+
+test('a note that no save can keep waits with the lines that could not be added', async () => {
+  const { server } = storedNote('가'.repeat(6000));
+  client.setQueryData(keys.tasks, [row('t', { title: '여행', notes: '가'.repeat(6000), project_id: 'p' })]);
+  const mine = '나'.repeat(6000);
+  await assert.rejects(saveNotes('', mine), { status: 400 });
+  assert.equal(server.notes, '가'.repeat(6000));
+  assert.deepEqual(rejected(), [{ id: 'note:t', text: '여행', plainText: true, notes: mine, projectId: 'p' }]);
+  // Typed on: the newest text takes the place of the one before. Taking lines out leaves nothing to keep.
+  server.gone = true;
+  await assert.rejects(saveNotes(mine, mine + '\n끝'), { status: 404 });
+  await assert.rejects(saveNotes('a\nb', 'a'), { status: 404 });
+  assert.deepEqual(rejected()?.map(line => line.notes), [mine + '\n끝']);
+  // Deleted between the look and the save, with no copy of the to-do here.
+  client.clear();
+  Object.assign(server, { gone: false, notes: null, before: (request: string) => { if (request.startsWith('PATCH')) server.gone = true; } });
+  await assert.rejects(saveNotes('', '표 예매\n숙소'), { status: 404 });
+  assert.deepEqual(rejected()?.map(line => [line.text, line.notes]), [['표 예매', '표 예매\n숙소']]);
+  // Nothing is set aside while the save still waits in the queue.
+  client.clear();
+  reply = () => failure(503, 'SERVER');
+  await assert.rejects(saveNotes('', 'x'), { status: 503 });
+  assert.equal(rejected(), undefined);
 });
 
 test('one kind refresh asks again for the shared lists only', async () => {

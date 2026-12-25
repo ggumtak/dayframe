@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ApiFailure, MutationAbortedError } from '../lib/apiErrors.ts';
-import { rejectedLine, splitQuickBatch } from './quickBatch.ts';
+import { rejectedLine, rejectedNote, splitQuickBatch } from './quickBatch.ts';
 
 test('a batch keeps only rejected lines for editing, measured by parsed title, preserving order and duplicates', () => {
   const long = { title: 'ㄱ'.repeat(501) };
@@ -34,4 +34,15 @@ test('only a terminal create rejection needs an editable copy after reconnect', 
   assert.deepEqual(rejectedLine(error(400), JSON.parse(JSON.stringify(vars))), {
     id: 'one', text: '금요일 모임', plainText: true, notes: '공통', parentTaskId: 'parent', projectId: null, sectionId: null,
   });
+});
+
+test('a note is set aside only when no retry can save it', () => {
+  const note = { id: 'one', title: ' 여행 ', notes: '표', projectId: null };
+  for (const reason of [new ApiFailure(503, 'BUSY', ''), new ApiFailure(401, 'TEST', ''), new Error('offline'), new MutationAbortedError()]) {
+    assert.equal(rejectedNote(reason, note), undefined);
+  }
+  assert.deepEqual(rejectedNote(new ApiFailure(404, 'NOT_FOUND', ''), note), {
+    id: 'note:one', text: '여행', plainText: true, notes: '표', projectId: null,
+  });
+  assert.equal(rejectedNote(new ApiFailure(404, 'NOT_FOUND', ''), { id: 'one', notes: '\n표\n숙소' })?.text, '표');
 });

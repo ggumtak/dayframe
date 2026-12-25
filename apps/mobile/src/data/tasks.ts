@@ -1,4 +1,4 @@
-import { mergeNotes } from '@/features/tasks/noteMerge';
+import { saveNote, wroteLines } from '@/features/tasks/noteSave';
 import { type ListLook, listChecks, patchProjectMeta, projectMetaReady, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
@@ -29,7 +29,7 @@ import {
   applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterCompleteWith,
 } from './optimistic';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from './overdue';
-import { type BatchLine, rejectedLine, type RejectedLine } from './quickBatch';
+import { type BatchLine, rejectedLine, type RejectedLine, rejectedNote } from './quickBatch';
 import { withDescendants, withOpenDescendants } from './taskTree';
 
 const scheduleEngine = { occurrenceFloor, nextOccurrence };
@@ -307,15 +307,26 @@ export interface UpdateTaskVars {
   notesFrom?: string;
 }
 
-const MAX_NOTES = 10_000;
-
 async function sendTaskUpdate({ id, patch, notesFrom }: UpdateTaskVars): Promise<Task> {
   if (notesFrom === undefined || !('notes' in patch) || patch.notes === undefined) return api.updateTask(id, patch);
-  const { api: account, current } = accountWrite();
-  const there = (await account.task(id)).notes ?? '';
-  current();
-  const notes = mergeNotes(notesFrom, patch.notes ?? '', there);
-  return account.updateTask(id, notes.length > MAX_NOTES ? patch : { ...patch, notes: notes.trim() ? notes : null });
+  const { owner, api: account, current } = accountWrite();
+  const { notes, ...rest } = patch;
+  const saved = await saveNote({
+    read: () => account.task(id), write: (text, at) => account.updateNoteAt(id, text, at), current,
+  }, notesFrom, notes ?? '').catch(error => {
+    if (owner === claimedAccountId()) keepNote(error, id, notesFrom, notes ?? '', patch.title);
+    throw error;
+  });
+  return Object.keys(rest).length ? account.updateTask(id, rest) : saved;
+}
+
+/** A text no retry can save (the to-do is gone, or both devices' texts don't fit in one) waits with the lines that could not be added. */
+function keepNote(error: unknown, id: string, from: string, notes: string, title?: string) {
+  if (!wroteLines(from, notes)) return;
+  const task = [...completedRows(queryClient), ...queryClient.getQueryData<Task[]>(keys.tasks) ?? []].findLast(item => item.id === id);
+  const row = rejectedNote(error, { id, notes, title: title ?? task?.title, projectId: task?.project_id });
+  if (!row) return;
+  queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [...(rows ?? []).filter(item => item.id !== row.id), row]);
 }
 
 queryClient.setMutationDefaults(writes.updateTask, {
