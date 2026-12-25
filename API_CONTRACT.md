@@ -99,7 +99,7 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 | --- | --- |
 | `list_tasks`, `list_projects`, `list_habits` | Task views (today, overdue, upcoming, inbox, all), project, section and tag IDs and names, and habits with today's progress and streak |
 | `add_task` | Quick-entry text, optional notes and parent. Missing projects and tags are created |
-| `update_task` | Title, notes, priority, project, and a natural-language `schedule` or `clear_schedule` |
+| `update_task` | Title, notes, priority, project, and a natural-language `schedule` or `clear_schedule`. See [task notes](#task-notes-over-mcp) |
 | `complete_task`, `reopen_task` | Same behavior as the REST routes |
 | `delete_task` | `{task_id}` permanently removes a task, its subtasks and completion history. No undo |
 | `move_overdue_to_today` | `{}` moves all overdue open tasks to today in each task's timezone, preserving local times. Returns `{moved}` |
@@ -115,6 +115,17 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 Tools run as the connection owner. Task and habit tools use REST. For rows with no revision column, `edit_item` compares the field being edited in the same owner-scoped PostgREST update. A changed field requires another read. Account records use revision checks. REST routes are unchanged.
 
 Habit moves return `{id, changed, revision}`. They update the ID array in `dayframe-habit-order-v1` only when the active order changes. Unlisted habits follow saved IDs in REST order. The app still applies time groups and start-after links.
+
+### Task notes over MCP
+
+The owner writes in the same notes on the phone. Every tool answer that carries a task's `notes` gives them whole, with `notes_revision`, a digest of that text alone.
+
+- `append_notes` adds text on a new line below what is stored now. It needs no revision. A note that already ends with the text is left as it is and the answer says so, because a call may be sent again after its answer was lost. With the current `notes_revision` the text is added a second time.
+- `notes` replaces the whole note, and an empty string clears it. If the stored note is not empty, `notes_revision` must be that of the stored text.
+- With a missing or old revision nothing in the call is saved. The error text is JSON with `error`, the current `notes` and their `notes_revision`.
+- A note holds 10,000 characters. A longer result is refused whole. `notes` and `append_notes` together are refused.
+
+The note is saved before the other fields of the call, with an update that also compares `updated_at`, so a write from the phone in between is read and judged again and never replaced. The REST `PATCH /tasks/{id}` is unchanged and has no such condition.
 
 ### Recovering an MCP move or cleared log
 

@@ -26,6 +26,7 @@ import { deleteRecord, isRecordArea, recordAreas } from "./recordDeletes.ts";
 import { addTemplate, deletableAreas, deleteItem, editFilter, editListLook, itemHelp, itemProperties, listLook, moveItem, readItems } from "./items.ts";
 import { deleteWriting, editWriting, isWritingArea, isWritingDelete, writingActions, writingAreas, writingDeleteHelp, writingDeletes, writingHelp, writingProperties } from "./writing.ts";
 import { detailProperties, detailReader, placeProperty, planDetails } from "./taskDetails.ts";
+import { noteProperties, planNote, saveNote, shownNotes, taskNotes, withRevision } from "./taskNotes.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
 import { readDiaryRange } from "./diaryRange.ts";
@@ -247,12 +248,6 @@ const text = (value: unknown, field: string, max = 1000): string => {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new ToolFailure(field + " must be text of 1–" + max + " characters");
   return value.trim();
 };
-/** What a task holds. A longer text is refused: cut, it would pass for saved whole. */
-const taskNotes = (value: unknown): string | null => {
-  if (typeof value !== "string" || !value.trim()) return null;
-  if (value.length > 10000) throw new ToolFailure("notes holds up to 10000 characters. Nothing was saved.");
-  return value;
-};
 /** A habit's cadence cannot be changed later, so anything other than daily or weekly is refused rather than guessed. */
 const cadence = (value: unknown): "daily" | "weekly" => {
   if (value === undefined) return "daily";
@@ -323,13 +318,13 @@ async function names(api: Context) {
   return { projects, tags, project: (id: string | null) => projects.find((item) => item.id === id)?.name ?? null, tagsOf: (id: string) => byTask.get(id) ?? [] };
 }
 
-function describe(task: Task, project: string | null, tags: string[], dayStartHour: number) {
+async function describe(task: Task, project: string | null, tags: string[], dayStartHour: number) {
   return {
     id: task.id, title: task.title, due: localDue(task), status: dueStatus(task, dayStartHour), repeats: task.recurrence_rule, priority: "p" + task.priority,
     project, kind: task.kind ?? (tags.some(isHiddenTag) ? "check" : "focus"), tags: tags.filter(name => name && !isHiddenTag(name)),
     ...(task.recurrence_mode === "completion" ? { recurrence_mode: "completion" } : {}),
     ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
-    ...(task.notes ? { notes: task.notes } : {}), ...(task.parent_task_id ? { parent_task_id: task.parent_task_id } : {}),
+    ...await shownNotes(task.notes), ...(task.parent_task_id ? { parent_task_id: task.parent_task_id } : {}),
   };
 }
 
@@ -848,7 +843,8 @@ export const tools: Tool[] = [
       const path = args.area === "focus" ? "focus-sessions" : args.area === "completions" ? "task-completions"
         : args.area === "completed" ? "tasks?state=completed" : args.area === "habit" ? "habits/" + identifier(args.habit_id, "habit_id") + "/logs" : null;
       if (!path) throw new ToolFailure("Choose a history area");
-      return api.call("GET", path + (path.includes("?") ? "&" : "?") + "limit=50&offset=" + offset);
+      const page = await api.call<Page<unknown>>("GET", path + (path.includes("?") ? "&" : "?") + "limit=50&offset=" + offset);
+      return args.area === "completed" || args.area === "completions" ? { ...page, items: await Promise.all(page.items.map(withRevision)) } : page;
     },
   },
   {
@@ -926,7 +922,7 @@ export const tools: Tool[] = [
   {
     name: "list_tasks", title: "List tasks", annotations: read,
     description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all. "
-      + "Each task shows its section, own reminder, linked app and start_after when it has them.",
+      + "Each task shows its section, own reminder, linked app and start_after when it has them. notes is the whole note, and notes_revision stands for exactly that text.",
     inputSchema: object({
       kind: kindField, view: { type: "string", enum: ["today", "overdue", "upcoming", "inbox", "all"] },
       project: { type: "string", description: "Only tasks in the project with this name" },
@@ -955,7 +951,8 @@ export const tools: Tool[] = [
       const timezone = await api.timezone();
       return {
         today: logicalDay(timezone, hour), timezone, total: selected.length,
-        tasks: selected.slice(0, limit).map((task) => ({ ...describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...details(task) })),
+        tasks: await Promise.all(selected.slice(0, limit).map(async (task) =>
+          ({ ...await describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...details(task) }))),
       };
     },
   },
@@ -1028,21 +1025,23 @@ export const tools: Tool[] = [
           attached.push(name);
         }
       } catch {
-        return { added: describe(created, project?.name ?? null, attached, hour),
+        return { added: await describe(created, project?.name ?? null, attached, hour),
           warning: "Task saved. Verify kind and tags with list_tasks and repair with update_task. Do not add again." + (unsaved ? " " + unsaved : "") };
       }
-      return { added: describe(created, project?.name ?? null, attached, hour), ...(unsaved ? { warning: unsaved } : {}) };
+      return { added: await describe(created, project?.name ?? null, attached, hour), ...(unsaved ? { warning: unsaved } : {}) };
     },
   },
   {
-    name: "update_task", title: "Change a task", annotations: write,
+    name: "update_task", title: "Change a task", annotations: { ...write, idempotentHint: false },
     description: "Changes a task: rename it, move it to another day (\"미뤄 줘\", \"내일로\"), set priority, notes or list. schedule takes natural language such as \"내일 오후 3시\" or \"매주 월수금 저녁 7시\" and replaces the date, time and repeat; "
       + "on a repeating task a schedule without a repeat moves only the current occurrence and keeps the repeat (and its time of day when none is given). "
       + "clear_schedule removes them. project takes a project name, or an empty string to move the task to the inbox. "
+      + "The owner writes in notes too. To add to a note send append_notes, which keeps what is there. Only to rewrite or clear it send notes: the whole text, made from the current note, with that note's notes_revision. "
+      + "If the note changed meanwhile, nothing in the call is saved and the answer holds the current note to work from. "
       + "add_tags and remove_tags take tag names; a missing tag is created on add. A tag-only change is allowed. "
       + "skip_occurrence (\"이번만 건너뛰어\") moves a repeating task on to its next date without completing it.",
     inputSchema: object({
-      kind: kindField, task_id: taskId, title: { type: "string" }, notes: { type: "string", description: "Empty string clears the notes" },
+      kind: kindField, task_id: taskId, title: { type: "string" }, ...noteProperties,
       priority: { type: "integer", minimum: 1, maximum: 4, description: "1 is highest, 4 is the default" },
       schedule: { type: "string" }, clear_schedule: { type: "boolean" }, project: { type: "string" },
       add_tags: { type: "array", items: { type: "string" }, maxItems: 20 }, remove_tags: { type: "array", items: { type: "string" }, maxItems: 20 },
@@ -1057,7 +1056,7 @@ export const tools: Tool[] = [
       if (!taskKind(current.kind)) throw new ToolFailure("Task kind unavailable");
       const patch: Json = {};
       if (args.title !== undefined) patch.title = text(args.title, "title", 500);
-      if (typeof args.notes === "string") patch.notes = taskNotes(args.notes);
+      const note = planNote(args);
       if (args.priority !== undefined) {
         if (![1, 2, 3, 4].includes(args.priority as number)) throw new ToolFailure("priority must be 1, 2, 3 or 4");
         patch.priority = args.priority;
@@ -1107,24 +1106,33 @@ export const tools: Tool[] = [
       const details = await planDetails(api, record, { id, project: listName === undefined ? current.project_id : listed, parent: current.parent_task_id },
         listName === undefined ? current.section_id : null, args);
       const extra = args.reminder !== undefined || args.start_after !== undefined || args.app !== undefined;
-      if (listName !== undefined) Object.assign(patch, { project_id: listName ? (await ensureProject(api, listName)).id : null, section_id: null });
       Object.assign(patch, details.patch);
-      if (!kind && !move && !extra && !Object.keys(patch).length && !adding.length && !dropping.length) {
+      if (!note && !kind && !move && !extra && listName === undefined && !Object.keys(patch).length && !adding.length && !dropping.length) {
         throw new ToolFailure("Nothing to change: pass at least one field besides task_id");
       }
-      let task = move ? await api.call<Task>("PATCH", "tasks/" + id, move) : current;
-      if (Object.keys(patch).length) task = await api.call<Task>("PATCH", "tasks/" + id, patch);
-      if (kind) await writeTaskKind(api, id, kind);
-      for (const name of adding) {
-        const tag = allTags.find(item => sameName(item.name, name)) ?? await api.call<Tag>("POST", "tags", { name });
-        if (!allTags.includes(tag)) allTags.push(tag);
-        await api.call("PUT", "tasks/" + id + "/tags/" + tag.id);
-      }
-      for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
-      const missing = await details.finish(id);
-      const [lookup, extras, hour] = await Promise.all([names(api), detailReader(api, record), api.dayStart()]);
-      return { updated: { ...describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...extras(task) },
-        ...(missing.length ? { warning: "Saved, except " + missing.join(" and ") + ". Try that part again." } : {}) };
+      // First of all writes: a refused note leaves the whole call undone.
+      const noted = note && await saveNote(api, current, note);
+      const rest = async () => {
+        if (listName !== undefined) Object.assign(patch, { project_id: listName ? (await ensureProject(api, listName)).id : null, section_id: null }, details.patch);
+        let task = move ? await api.call<Task>("PATCH", "tasks/" + id, move) : noted?.task ?? current;
+        if (Object.keys(patch).length) task = await api.call<Task>("PATCH", "tasks/" + id, patch);
+        if (kind) await writeTaskKind(api, id, kind);
+        for (const name of adding) {
+          const tag = allTags.find(item => sameName(item.name, name)) ?? await api.call<Tag>("POST", "tags", { name });
+          if (!allTags.includes(tag)) allTags.push(tag);
+          await api.call("PUT", "tasks/" + id + "/tags/" + tag.id);
+        }
+        for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
+        const missing = await details.finish(id);
+        const [lookup, extras, hour] = await Promise.all([names(api), detailReader(api, record), api.dayStart()]);
+        return { updated: { ...await describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id), hour), ...extras(task) },
+          ...(args.append_notes !== undefined && !noted?.changed ? { note: "The note already ended with this text, so it was not added again. To add it once more, send append_notes with the current notes_revision." } : {}),
+          ...(missing.length ? { warning: "Saved, except " + missing.join(" and ") + ". Try that part again." } : {}) };
+      };
+      return noted ? rest().catch(error => {
+        throw new ToolFailure("The note is saved, but the rest of this call may not be (" + reasonFor(error)
+          + "). Check the task with list_tasks and send only what is missing, without notes or append_notes.");
+      }) : rest();
     },
   },
   {
@@ -1481,6 +1489,12 @@ export const tools: Tool[] = [
 
 interface Message { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: Json }
 
+/** Bad input is reported to the assistant so it can correct itself; anything else stays generic. */
+function reasonFor(error: unknown): string {
+  return error instanceof ToolFailure || error instanceof ConfirmFailure || error instanceof CompletionFailure || error instanceof RecordError || error instanceof DayError || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof ProgramFailure || error instanceof InvalidSchedule ? error.message
+    : error instanceof RangeError ? "That date or time does not exist" : "Dayframe could not complete this right now";
+}
+
 async function dispatch(message: Message, api: () => Context): Promise<Json> {
   const fail = (code: number, reason: string) => ({ jsonrpc: "2.0", id: message.id ?? null, error: { code, message: reason } });
   if (message.jsonrpc !== "2.0" || typeof message.method !== "string") return fail(-32600, "Invalid request");
@@ -1510,10 +1524,7 @@ async function dispatch(message: Message, api: () => Context): Promise<Json> {
         const result = await tool.run(api(), Object.fromEntries(given));
         return done({ content: [{ type: "text", text: JSON.stringify(result) }] });
       } catch (error) {
-        // Bad input is reported to the assistant so it can correct itself; anything else stays generic.
-        const reason = error instanceof ToolFailure || error instanceof ConfirmFailure || error instanceof CompletionFailure || error instanceof RecordError || error instanceof DayError || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof ProgramFailure || error instanceof InvalidSchedule ? error.message
-          : error instanceof RangeError ? "That date or time does not exist" : "Dayframe could not complete this right now";
-        return done({ content: [{ type: "text", text: reason }], isError: true });
+        return done({ content: [{ type: "text", text: reasonFor(error) }], isError: true });
       }
     }
     default: return fail(-32601, "Method not found");

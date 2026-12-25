@@ -159,9 +159,10 @@ test("notes that do not fit are refused, not saved cut", async () => {
   assert.match(await b.refused("add_task", { text: "독후감 쓰기", notes: long }), /10000/);
   assert.match(await b.refused("update_task", { task_id, notes: long, title: "새 이름" }), /10000/);
   assert.deepEqual(b.tables.tasks.map(row => [row.title, row.notes]), [["보고서", "처음 글"]]);
-  await b.ok("update_task", { task_id, notes: long.slice(1) });
+  const { tasks: [{ notes_revision }] } = await b.ok("list_tasks", { view: "all" });
+  const { updated } = await b.ok("update_task", { task_id, notes: long.slice(1), notes_revision });
   assert.equal(b.tables.tasks[0].notes, long.slice(1));
-  await b.ok("update_task", { task_id, notes: "" });
+  await b.ok("update_task", { task_id, notes: "", notes_revision: updated.notes_revision });
   assert.equal(b.tables.tasks[0].notes, null);
 });
 

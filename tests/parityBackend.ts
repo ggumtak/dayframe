@@ -101,10 +101,15 @@ export async function parityBackend(options: { personal?: boolean; tables?: Tabl
     const found = table.filter(matches);
     if (method === "DELETE") tables[name] = table.filter(row => !found.includes(row));
     if (method === "POST") {
-      table.push(structuredClone(body) as Row);
-      return Response.json([body]);
+      const row = { id: crypto.randomUUID(), ...structuredClone(body) };
+      table.push(row);
+      return Response.json([row]);
     }
-    if (method === "PATCH") for (const row of found) Object.assign(row, body);
+    if (method === "PATCH") for (const row of found) {
+      Object.assign(row, body);
+      // As the trigger on tasks does, whatever the write changed.
+      if (name === "tasks" && row.updated_at) row.updated_at = new Date(Date.parse(String(row.updated_at)) + 1).toISOString();
+    }
     const offset = Number(query.get("offset")), limit = Number(query.get("limit")) || Infinity;
     return Response.json(structuredClone(method === "GET" ? found.slice(offset, offset + limit) : found));
   };
