@@ -165,6 +165,7 @@ internal object FocusLiveRenderer {
   fun show(context: Context, next: LiveState) {
     val app = context.applicationContext
     val state = next.copy(savedAt = System.currentTimeMillis())
+    shownHere += state.routine
     state.save(slotPrefs(app, state.routine))
     post(app, state)
     FocusOverlay.show(app, state)
@@ -194,6 +195,9 @@ internal object FocusLiveRenderer {
   /** The tap kept for `session`, once. */
   @Synchronized
   fun takeAction(context: Context, session: String): Tap? = pending(context).take(session, System.currentTimeMillis())
+
+  /** The timers shown by this process, by `routine`. Another saved one is only what an earlier process left. */
+  private val shownHere = mutableSetOf<Boolean>()
 
   /** Whether the app's screens draw the focus timer in this process: what an earlier one saved no longer counts. */
   private var appDraws = false
@@ -247,13 +251,16 @@ internal object FocusLiveRenderer {
       prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
       NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
     }
+    shownHere -= routine
     val other = loadSlot(app, !routine)
-    if (other != null) {
+    if (other != null && other.routine in shownHere) {
       FocusOverlay.show(app, if (other.routine) other.copy(accentColor = lastAccent(app)) else other)
     } else {
+      // One left by an earlier process comes back through `returnPill`, if it really still runs.
       FocusOverlay.hide(app)
-      cancelTick(app)
+      if (other == null) cancelTick(app)
     }
+    FocusOverlay.forgetDismissal(app, routine)
   }
 
   private fun ensureChannel(ctx: Context) {

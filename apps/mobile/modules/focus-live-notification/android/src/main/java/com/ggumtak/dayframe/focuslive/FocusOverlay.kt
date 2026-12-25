@@ -92,16 +92,15 @@ internal object FocusOverlay {
     val switchedOn = value && !enabled(app)
     prefs(app).edit().putBoolean("enabled", value).apply()
     main.post {
-      if (switchedOn) setDismissed(app, null)
+      if (switchedOn) listOf(false, true).forEach { dismissals(app).forget(it) }
       refreshOnMain(app)
     }
   }
 
-  /** The pill dragged away (`pillKey`). On disk, so it stays away for its session in the next process too. */
-  private fun dismissed(context: Context): String? = prefs(context).getString("dismissed", null)
-
-  private fun setDismissed(context: Context, key: String?) {
-    if (dismissed(context) != key) prefs(context).edit().putString("dismissed", key).apply()
+  /** On disk, so a pill dragged away stays away for its session in the next process too. */
+  private fun dismissals(context: Context): PillDismissals {
+    val prefs = prefs(context)
+    return PillDismissals({ prefs.getString(it, null) }) { slot, key -> prefs.edit().putString(slot, key).apply() }
   }
 
   fun allowed(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
@@ -170,11 +169,13 @@ internal object FocusOverlay {
 
   fun hide(context: Context) {
     state = null
+    refresh(context)
+  }
+
+  /** The focus timer or the routine run ended: its pill may show again the next time. */
+  fun forgetDismissal(context: Context, routine: Boolean) {
     val app = context.applicationContext
-    main.post {
-      setDismissed(app, null)
-      refreshOnMain(app)
-    }
+    main.post { dismissals(app).forget(routine) }
   }
 
   private fun refresh(context: Context) {
@@ -191,8 +192,7 @@ internal object FocusOverlay {
       return
     }
     val key = pillKey(current)
-    val dismissed = dismissed(app) == key
-    if (!dismissed) setDismissed(app, null)
+    val dismissed = dismissals(app).hides(current)
     if (activeSessionKey != null && activeSessionKey != key && expanded) {
       setExpanded(app, false, animate = false)
     }
@@ -421,27 +421,28 @@ internal object FocusOverlay {
     ring?.trackColor = tone.track
 
     pauseBtn?.apply {
-      glyph = when {
-        state.isBreak -> Glyph.CLOSE
-        state.isPaused -> Glyph.PLAY
-        else -> Glyph.PAUSE
+      glyph = when (pillButton(state)) {
+        PillButton.END_REST -> Glyph.CLOSE
+        PillButton.RESUME -> Glyph.PLAY
+        PillButton.PAUSE -> Glyph.PAUSE
       }
       circleColor = tone.buttonBg
       iconColor = tone.accent
-      contentDescription = when {
-        state.isBreak -> "휴식 종료"
-        state.isPaused -> "집중 이어하기"
-        else -> "집중 일시정지"
+      contentDescription = when (pillButton(state)) {
+        PillButton.END_REST -> "휴식 종료"
+        PillButton.RESUME -> if (state.routine) "다시 시작" else "집중 이어하기"
+        PillButton.PAUSE -> if (state.routine) "일시정지" else "집중 일시정지"
       }
     }
+    val finishes = if (pillButton(state) == PillButton.END_REST) View.GONE else View.VISIBLE
     checkBtn?.apply {
-      visibility = if (state.isBreak) View.GONE else View.VISIBLE
+      visibility = finishes
       circleColor = tone.accentSoft
       iconColor = tone.accent
       contentDescription = if (state.routine) "루틴 단계 완료" else "집중 마치고 완료"
     }
     stopBtn?.apply {
-      visibility = if (state.isBreak) View.GONE else View.VISIBLE
+      visibility = finishes
       circleColor = tone.buttonBg
       iconColor = tone.danger
       contentDescription = if (state.routine) "루틴 종료" else "집중 정지"
@@ -568,19 +569,13 @@ internal object FocusOverlay {
       layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = dp(app, 8f) }
       setOnClickListener {
         val current = state ?: return@setOnClickListener
-        when {
-          current.isBreak -> {
-            setExpanded(app, false, animate = false)
-            dispatchOrOpen(app, "endRest")
-          }
-          current.routine -> {
-            if (expanded) scheduleAutoCollapse(app)
-            sendRoutineAction(app, if (current.isPaused) ROUTINE_RESUME else ROUTINE_PAUSE)
-          }
-          else -> {
-            if (expanded) scheduleAutoCollapse(app)
-            dispatchOrOpen(app, if (current.isPaused) "resume" else "pause")
-          }
+        val button = pillButton(current)
+        if (button == PillButton.END_REST) setExpanded(app, false, animate = false)
+        else if (expanded) scheduleAutoCollapse(app)
+        when (button) {
+          PillButton.END_REST -> dispatchOrOpen(app, "endRest")
+          PillButton.RESUME -> if (current.routine) sendRoutineAction(app, ROUTINE_RESUME) else dispatchOrOpen(app, "resume")
+          PillButton.PAUSE -> if (current.routine) sendRoutineAction(app, ROUTINE_PAUSE) else dispatchOrOpen(app, "pause")
         }
       }
     }
@@ -739,7 +734,7 @@ internal object FocusOverlay {
                 HapticFeedbackConstants.VIRTUAL_KEY
               }
               performHapticFeedback(feedback)
-              setDismissed(context, state?.let { pillKey(it) })
+              state?.let { dismissals(context).dismiss(it) }
               remove(context)
             } else {
               clampToScreen(context, wm, this, layout, save = true)

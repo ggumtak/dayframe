@@ -15,6 +15,39 @@ internal class ScreenCount {
 internal fun pillKey(state: LiveState): String =
   if (!state.routine && state.session.isNotEmpty()) state.session else "${state.routine}:${state.title}:${state.isBreak}"
 
+/**
+ * The pills dragged away, one for each timer: drawing a routine run must not bring back the focus pill put away before
+ * it, nor the other way round.
+ */
+internal class PillDismissals(private val read: (String) -> String?, private val write: (String, String?) -> Unit) {
+  private fun slot(routine: Boolean) = if (routine) "dismissedRoutine" else "dismissed"
+
+  fun dismiss(state: LiveState) = write(slot(state.routine), pillKey(state))
+
+  /** Whether `state` stays away. Another session or step of the same timer ends what was put away before it. */
+  fun hides(state: LiveState): Boolean {
+    val kept = read(slot(state.routine)) ?: return false
+    if (kept == pillKey(state)) return true
+    forget(state.routine)
+    return false
+  }
+
+  /** This timer ended. */
+  fun forget(routine: Boolean) {
+    if (read(slot(routine)) != null) write(slot(routine), null)
+  }
+}
+
+/** What the pill's always visible button does. */
+internal enum class PillButton { PAUSE, RESUME, END_REST }
+
+/** Only a break of the focus timer is ended here; a routine run is paused in its breaks too, as in its notification. */
+internal fun pillButton(state: LiveState): PillButton = when {
+  state.isBreak && !state.routine -> PillButton.END_REST
+  state.isPaused -> PillButton.RESUME
+  else -> PillButton.PAUSE
+}
+
 /** A countdown past its end: the app (asleep) has not said yet what comes next. */
 internal fun pillEnded(state: LiveState, now: Long): Boolean =
   state.isCountdown && !state.isPaused && state.targetEpochMs <= now

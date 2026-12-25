@@ -52,6 +52,40 @@ class PillRulesTest {
     assertNotEquals(key, pillKey(state(session = "")))
   }
 
+  @Test fun eachTimerRemembersThatItsPillWasDraggedAway() {
+    val disk = mutableMapOf<String, String?>()
+    fun dismissals() = PillDismissals({ disk[it] }) { slot, key -> disk[slot] = key }
+    val focus = state()
+    val routine = state(routine = true, session = "")
+    dismissals().dismiss(focus)
+    assertFalse(dismissals().hides(routine))
+    assertTrue(dismissals().hides(focus))
+    dismissals().dismiss(routine)
+    assertTrue(dismissals().hides(focus))
+    assertTrue(dismissals().hides(routine))
+    // The run ended; the next one starts with the same step.
+    dismissals().forget(routine = true)
+    assertFalse(dismissals().hides(routine))
+    assertTrue(dismissals().hides(focus))
+  }
+
+  @Test fun theNextSessionEndsWhatWasDraggedAwayBeforeIt() {
+    val disk = mutableMapOf<String, String?>()
+    val dismissals = PillDismissals({ disk[it] }) { slot, key -> disk[slot] = key }
+    dismissals.dismiss(state())
+    assertFalse(dismissals.hides(state(session = "s2")))
+    assertFalse(dismissals.hides(state()))
+  }
+
+  @Test fun aRoutineIsPausedInItsBreakAndOnlyAFocusBreakIsEnded() {
+    assertEquals(PillButton.END_REST, pillButton(state(phase = "break")))
+    assertEquals(PillButton.PAUSE, pillButton(state(phase = "break", routine = true, session = "")))
+    for (routine in listOf(false, true)) {
+      assertEquals(PillButton.PAUSE, pillButton(state(routine = routine)))
+      assertEquals(PillButton.RESUME, pillButton(state(phase = "paused", routine = routine)))
+    }
+  }
+
   @Test fun aCountdownPastItsEndIsNotShown() {
     assertFalse(pillEnded(state(), 99_999L))
     assertTrue(pillEnded(state(), 100_000L))
