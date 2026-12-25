@@ -122,6 +122,14 @@ test('a record handed over before anyone asked for it is read on first use, and 
   storage.heard.get('ready')!('["kept"]');
   assert.deepEqual(await ready.getWhenReady(), ['kept']);
 
+  // Nor is it lost when the store is asked to read again before its first use: a write may come before the answer.
+  const again = make('again');
+  storage.heard.get('again')!('["kept"]');
+  const reading = again.reload();
+  again.set(list => [...list, 'new']);
+  await reading;
+  assert.deepEqual([again.get(), storage.writes.at(-1)], [['kept', 'new'], ['again', '["kept","new"]']]);
+
   // A record of the account that was left is not picked up afterwards.
   const left = make('left');
   storage.heard.get('left')!('["theirs"]');

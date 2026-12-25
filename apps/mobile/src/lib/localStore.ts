@@ -298,7 +298,8 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const reload = async (): Promise<void> => {
-    waiting = undefined;
+    // Shown until the new read is back, so that a write meanwhile builds on it.
+    if (waiting) receive(waiting.raw);
     resetGeneration += 1;
     reloadGeneration += 1;
     const gen = reloadGeneration;
