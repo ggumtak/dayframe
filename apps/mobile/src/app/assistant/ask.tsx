@@ -2810,8 +2810,8 @@ export default function AskAssistant() {
           const localUndo: (() => void)[] = [];
           if (Object.keys(patch).length > 0) {
             const { patches, back } = reschedules ? scheduleEdit(existing, patch, revert) : { patches: [patch], back: [revert] };
-            for (const step of patches) taskActions.update(existing.id, step);
-            localUndo.push(() => { for (const step of back) taskActions.update(existing.id, step); });
+            for (const step of patches) taskActions.update(existing.id, step, existing.notes ?? '');
+            localUndo.push(() => { for (const step of back) taskActions.update(existing.id, step, patch.notes ?? ''); });
           }
           if (action.taskKind && kindOf) {
             const previous = kindOf(existing.id);
@@ -2978,16 +2978,24 @@ export default function AskAssistant() {
           });
           appliedCount += 1;
         } else if (action.kind === 'promote_subtask' && action.taskId) {
-          const existing = liveTaskById.get(action.taskId);
+          // What this answer changed before reaches the lists a tick later, and the copies carry it on.
+          await new Promise((done) => setTimeout(done, 0));
+          const existing = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === action.taskId && !item.completed_at);
           if (!existing || !existing.parent_task_id || deletedInBatch.has(existing.id)) continue;
           const openSnapshot = copySources() ?? [];
           const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
-          const owner = liveTaskById.get(existing.parent_task_id)
+          const tagNow = new Map(visibleTags(queryClient.getQueryData<Tag[]>(keys.tags) ?? []).map((tag) => [tag.id, tag.name]));
+          const tagLinks = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? [];
+          const tagsOf = (id: string) => tagLinks.flatMap((link) => (link.task_id === id ? tagNow.get(link.tag_id) ?? [] : []));
+          const { tasks: remindersNow } = await loadReminderOverrides();
+          const owner = openSnapshot.find((item) => item.id === existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
           const kindOf = kindReader([existing], 'open');
           if (!kindOf) continue;
-          const copyId = taskActions.create({ input, taskKind: kindOf(existing.id), tagNames: liveTagNamesByTaskId.get(existing.id) });
+          const copyId = taskActions.create({
+            input, taskKind: kindOf(existing.id), tagNames: tagsOf(existing.id), copyOf: existing.id, notesOf: existing.id,
+          });
 
           const idMap = new Map<string, string>([[existing.id, copyId]]);
           const cloneDescendants = (oldParentId: string, newParentId: string) => {
@@ -3008,7 +3016,7 @@ export default function AskAssistant() {
                   ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
                   ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
                 },
-                taskKind: kindOf(child.id), tagNames: liveTagNamesByTaskId.get(child.id),
+                taskKind: kindOf(child.id), tagNames: tagsOf(child.id), copyOf: existing.id, notesOf: child.id,
               });
               idMap.set(child.id, clonedChildId);
               cloneDescendants(child.id, clonedChildId);
@@ -3019,7 +3027,7 @@ export default function AskAssistant() {
 
           const copiedReminders: string[] = [];
           for (const [oldId, newId] of idMap.entries()) {
-            const ownReminder = overridesRef.current.tasks[oldId];
+            const ownReminder = remindersNow[oldId];
             if (ownReminder !== undefined) {
               setTaskReminder(newId, ownReminder);
               copiedReminders.push(newId);
@@ -3077,18 +3085,6 @@ export default function AskAssistant() {
           });
           dismissSteps.push(() => {
             pendingDelete.commit();
-            for (const oldId of hidden) setTaskReminder(oldId, null);
-            taskLinks.set((current) => {
-              let changed = false;
-              const cleaned = { ...current };
-              for (const oldId of hidden) {
-                if (oldId in cleaned) {
-                  delete cleaned[oldId];
-                  changed = true;
-                }
-              }
-              return changed ? cleaned : current;
-            });
           });
           appliedCount += 1;
         } else if (action.kind === 'reschedule_overdue') {

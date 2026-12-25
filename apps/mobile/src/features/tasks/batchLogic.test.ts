@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import type { Task } from '../../lib/shared.ts';
@@ -160,4 +161,33 @@ test('a selected task below a finished one counts as part of the selected task a
   const sub = makeTask('sub', { parent_task_id: 'top' }), low = makeTask('low', { parent_task_id: 'done' });
   const { roots, skippedSubtasks } = batchGroupTargets([sub, low], [makeTask('top'), sub, low], [makeTask('done', { parent_task_id: 'sub' })]);
   assert.deepEqual([roots, skippedSubtasks], [[sub], [low]]);
+});
+
+test('every copy that replaces its original names it, and takes the note of its own', async () => {
+  const read = async (file: string) => (await readFile(new URL(file, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const ask = await read('../../app/assistant/ask.tsx');
+  const start = ask.indexOf("action.kind === 'promote_subtask' && action.taskId) {");
+  const promote = ask.slice(start, ask.indexOf("action.kind === 'reschedule_overdue'", start));
+  for (const [text, copies] of [[promote, 2], [await read('SubtaskMenu.tsx'), 2], [await read('BatchBar.tsx'), 4]] as const) {
+    const named = [...text.matchAll(/\bcopyOf(?:: [\w.]+)?, notesOf: ([\w.]+)[, ]/g)];
+    assert.equal(named.length, copies);
+    // The kind read for a copy is that of its original too.
+    assert.deepEqual(named.map(match => match[1]), [...text.matchAll(/taskKind: kindOf\(([\w.]+)\), tagNames[^\n]*copyOf/g)].map(match => match[1]));
+  }
+  // Changed earlier in the same answer: the copies are made from the lists of now, not from those the answer began with.
+  assert.doesNotMatch(promote, /liveTaskById|liveTagNamesByTaskId|overridesRef/);
+});
+
+test('a copy is silent only when its original was', async () => {
+  const read = (file: string) => readFile(new URL(file, import.meta.url), 'utf8');
+  const [ask, menu, bar, deletes, tasks] = await Promise.all(
+    ['../../app/assistant/ask.tsx', 'SubtaskMenu.tsx', 'BatchBar.tsx', 'pendingDeletes.ts', '../../data/tasks.ts'].map(read));
+  for (const [text, places] of [[ask, 1], [menu, 1], [bar, 2]] as const) {
+    // Each copy gets exactly what its original has, or nothing.
+    assert.equal([...text.matchAll(/const ownReminder = \w+(?:\.tasks)?\[oldId\];\s+if \(ownReminder !== undefined\) \{\s+setTaskReminder\(newId, ownReminder\);/g)].length, places);
+    assert.deepEqual([...text.matchAll(/setTaskReminder\(newId, (\w+)\)/g)].map(match => match[1]).filter(value => value !== 'ownReminder' && value !== 'null'), []);
+  }
+  // Two alerts for one to-do are better than none, so nothing later turns one off either.
+  assert.deepEqual([...deletes.matchAll(/setTaskReminder\(([^)]*)\)/g)].map(match => match[1]), ['id, null']);
+  assert.doesNotMatch(tasks, /setTaskReminder/);
 });

@@ -1,7 +1,7 @@
 import type { PersistedClient } from '@tanstack/react-query-persist-client';
 
 import { historyFrom } from './habitHistory.ts';
-import { MAX_CACHE_BYTES, restoreHistory, serializePersistedClient, utf8Bytes } from './persistTrim.ts';
+import { localOnly, MAX_CACHE_BYTES, restoreHistory, serializePersistedClient, utf8Bytes } from './persistTrim.ts';
 
 type Disk = {
   setItem(key: string, value: string): Promise<unknown>;
@@ -24,7 +24,7 @@ function taskEdits(previous: Query, current: Query): Query | undefined {
   return { ...current, state: { ...current.state, data } };
 }
 
-// The v1 row always stands alone for writes and rejected input. During a burst
+// The v1 row always stands alone for writes and what only this device knows. During a burst
 // of writes to a large cache, store unchanged, refetchable queries just once. Never overwrite a
 // referenced base: first commit the full row, then stage a new base, then commit a reference.
 // A crash, missing base or rollback to a v1-only reader can at worst lose refetchable reads.
@@ -105,7 +105,7 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
     if (hasReads) await disk.removeItem(readsKey).then(() => { hasReads = false; }).catch(() => {});
     base = full.length >= threshold ? {
       day,
-      queries: new Map(queries.filter(q => q.queryKey[0] !== 'rejected-quick-adds'
+      queries: new Map(queries.filter(q => !localOnly(q.queryKey)
         && (q.queryKey[0] !== 'habit-logs' || historyFrom(q.state.data))).map(q => [q.queryHash, q])),
     } : undefined;
   }

@@ -26,6 +26,14 @@ export function tapTime(at: unknown, notBefore: number, now: number): number {
   return typeof at === 'number' && Number.isFinite(at) ? Math.min(now, Math.max(at, notBefore)) : now;
 }
 
+/**
+ * When the break after a set ended by hand begins: now, or for a button answered later at its tap, unless the set had run
+ * out by then. `notBefore` is the set's start or pause, `endsAt` when it runs out.
+ */
+export function breakStart(at: unknown, notBefore: number, endsAt: number, now: number): number {
+  return typeof at === 'number' ? Math.min(tapTime(at, notBefore, now), endsAt) : now;
+}
+
 /** The round after `id`. Every device that finishes the same round or break derives the same one. */
 export function nextRoundId(id: string): string {
   const tail = (parseInt(id.slice(-8), 16) + 1) >>> 0;

@@ -12,7 +12,7 @@ const API_PREFIX = '/functions/v1/api/v1';
 const AUTH_PREFIX = '/auth/v1';
 
 export const isApiPath = (pathname) => pathname.includes(API_PREFIX + '/') || pathname.endsWith(API_PREFIX);
-export const isTablePath = (pathname) => /^\/rest\/v1\/(tasks_with_kind|task_tags|habit_logs)$/.test(pathname);
+export const isTablePath = (pathname) => /^\/rest\/v1\/(tasks_with_kind|tasks|task_tags|habit_logs)$/.test(pathname);
 export const isAuthPath = (pathname) => pathname.includes(AUTH_PREFIX + '/');
 
 const ok = (json, status = 200) => ({ status, json });
@@ -306,12 +306,14 @@ export function createMockApi() {
     return null;
   }
 
+  /** The kind is a hidden tag on the task. */
+  const withKind = task => {
+    const check = db.taskTags.some(l => l.task_id === task.id && db.tags.some(t => t.id === l.tag_id && isHiddenTag(t.name)));
+    return { ...task, kind: check ? 'check' : 'focus' };
+  };
+
   function handleTasks(method, parts, params, body) {
-    const classified = task => {
-      if (params.get('include_kind') !== 'true') return task;
-      const check = db.taskTags.some(l => l.task_id === task.id && db.tags.some(t => t.id === l.tag_id && isHiddenTag(t.name)));
-      return { ...task, kind: check ? 'check' : 'focus' };
-    };
+    const classified = task => (params.get('include_kind') === 'true' ? withKind(task) : task);
     const [, key, suffix, extra] = parts;
     if (key === 'reschedule-overdue' && method === 'POST') {
       const start = today().toZonedDateTime({ timeZone: TIME_ZONE }).toInstant();
@@ -427,16 +429,20 @@ export function createMockApi() {
     return null;
   }
 
-  /** The few table reads the app makes on its own: equality, null and time filters, in the order the app's endpoint gives. */
-  function handleTable(table, params) {
-    const kinds = () => db.tasks.map((task) => ({ ...task, kind: 'focus' }));
+  /** The few table requests the app makes on its own: equality, null and time filters, in the order the app's endpoint gives. */
+  function handleTable(method, table, params, body) {
+    const kinds = () => db.tasks.map(withKind);
     let rows = table === 'habit_logs' ? [...db.habitLogs].sort((a, b) => (a.log_date < b.log_date ? 1 : -1))
       : table === 'task_tags' ? db.taskTags : kinds().sort(byPosition);
     for (const [key, value] of params) {
       if (value === 'is.null') rows = rows.filter((row) => row[key] === null);
       else if (value === 'not.is.null') rows = rows.filter((row) => row[key] !== null);
       else if (value.startsWith('eq.')) rows = rows.filter((row) => row[key] === value.slice(3));
+      else if (value.startsWith('in.(')) rows = rows.filter((row) => value.slice(4, -1).split(',').includes(row[key]));
       else if (value.startsWith('gte.')) rows = rows.filter((row) => Date.parse(row[key]) >= Date.parse(value.slice(4)));
+    }
+    if (method === 'PATCH') {
+      return ok(rows.map(({ id }) => Object.assign(db.tasks.find((task) => task.id === id), body, { updated_at: nowIso() })));
     }
     const offset = Number(params.get('offset') ?? 0);
     return ok(rows.slice(offset, offset + Math.min(1000, Number(params.get('limit') ?? 1000))));
@@ -445,7 +451,7 @@ export function createMockApi() {
   /** Returns { status, json } for a known route, or null for an unknown one. */
   function handle(method, rawUrl, body) {
     const url = new URL(rawUrl);
-    if (isTablePath(url.pathname)) return handleTable(url.pathname.split('/').at(-1), url.searchParams);
+    if (isTablePath(url.pathname)) return handleTable(method, url.pathname.split('/').at(-1), url.searchParams, body);
     if (isAuthPath(url.pathname)) return handleAuth(method, url.pathname.slice(url.pathname.indexOf(AUTH_PREFIX) + AUTH_PREFIX.length), body);
     const rest = url.pathname.slice(url.pathname.indexOf(API_PREFIX) + API_PREFIX.length);
     const parts = rest.split('/').filter(Boolean).map(decodeURIComponent);

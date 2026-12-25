@@ -12,6 +12,7 @@ import Animated, {
 import Svg, { Circle } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { Later } from '@/components/Later';
 import { closeOtherOpenSwipe, registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from '@/components/SortableList';
 import { Icon, type IconName, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, requireHabitDay, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
@@ -619,7 +620,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
         unregisterOpenSwipe(swipeToken);
       }}
       renderLeftActions={leftAction ? (_progress, translation) => (
-        <SwipeSide
+        <Later><SwipeSide
           translation={translation}
           side="left"
           threshold={SWIPE_LEFT_THRESHOLD}
@@ -628,10 +629,10 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
             <Icon name={leftAction.icon} size={22} color={leftAction.foreground} />
           </SwipeIconMotion>
           <Text style={[styles.swipeActionLabel, { color: leftAction.foreground }]}>{leftAction.label}</Text>
-        </SwipeSide>
+        </SwipeSide></Later>
       ) : undefined}
       renderRightActions={rightActions.length > 0 ? (_progress, translation) => (
-        <SwipeSide
+        <Later><SwipeSide
           translation={translation}
           side="right"
           threshold={SWIPE_RIGHT_THRESHOLD}
@@ -652,7 +653,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
               }}
             />
           ))}
-        </SwipeSide>
+        </SwipeSide></Later>
       ) : undefined}
       onSwipeableWillOpen={(direction) => {
         registerOpenSwipe(swipeToken);

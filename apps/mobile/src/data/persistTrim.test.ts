@@ -128,9 +128,12 @@ test('an oversized cache drops habit logs, then the oldest queries, but never qu
     query(['habit-logs', 'h'], [{ log_date: '2026-11-27', note: big }], 50),
     query(['projects'], big, 10),
     query(['tags'], big, 20),
+    // Only this device has these.
+    query(['copied-notes'], 'x', 1),
+    query(['rejected-quick-adds'], 'x', 2),
   ];
-  const out = read(serializePersistedClient(client(queries, [mutation]), '2026-11-28', 1700));
-  assert.deepEqual(out.clientState.queries.map((item) => item.queryKey[0]), ['tasks', 'tags']);
+  const out = read(serializePersistedClient(client(queries, [mutation]), '2026-11-28', 1950));
+  assert.deepEqual(out.clientState.queries.map((item) => item.queryKey[0]), ['tasks', 'tags', 'copied-notes', 'rejected-quick-adds']);
   assert.equal(out.clientState.mutations.length, 1);
 });
 

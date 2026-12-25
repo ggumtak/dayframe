@@ -46,6 +46,8 @@ interface Options {
   method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number;
   /** A table read, by the account's own rules there, instead of a request to the app's endpoint. */
   readTable?: 'tasks_with_kind' | 'task_tags' | 'habit_logs';
+  /** A table row changed by the account's own rules there. `prefer` asks for the rows it changed. */
+  writeTable?: 'tasks'; prefer?: string;
   owner?: string; insertTable?: BackupTable | 'rpc/create_tasks_with_kind'; retryUnauthorized?: boolean;
 }
 
@@ -79,7 +81,7 @@ async function send(path: string, options: Options, token: string | null) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
-    const table = options.readTable ?? options.insertTable;
+    const table = options.readTable ?? options.writeTable ?? options.insertTable;
     const url = table ? env.supabaseUrl + '/rest/v1/' + table : apiBase + path;
     return await fetchText(url + (search ? '?' + search : ''), {
       method: options.method ?? 'GET',
@@ -87,6 +89,7 @@ async function send(path: string, options: Options, token: string | null) {
         apikey: env.supabaseKey,
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.prefer ? { Prefer: options.prefer } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,
@@ -203,8 +206,37 @@ export function accountApi(owner: string) {
     tags: () => pages<Tag>('/tags'),
     createTag: (name: string) => request<Tag>('/tags', { owner, method: 'POST', body: { name } }),
     task: (id: string) => accountRead<Task>(owner, '/tasks/' + id, { include_kind: 'true' }),
+    /** The tasks right beneath these, finished ones too. */
+    async subtasks(parents: readonly string[]): Promise<Task[]> {
+      const found: Task[] = [];
+      for (let i = 0; i < parents.length; i += PARENTS_AT_ONCE) {
+        const some = parents.slice(i, i + PARENTS_AT_ONCE);
+        found.push(...await wholeTable<Task>('tasks_with_kind', { parent_task_id: 'in.(' + some.join(',') + ')', order: TASK_ORDER },
+          async () => (await Promise.all(some.map(id => backupPages<Task>((offset, limit) =>
+            accountRead(owner, '/tasks', { include_kind: 'true', parent_task_id: id, offset, limit }))))).flat(), owner));
+      }
+      return found;
+    },
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
     updateTask: (id: string, patch: TaskPatch) => request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: patch }),
+    /**
+     * Saves a note only while the task is still the one written at `at`, or undefined when it changed since. The app's
+     * endpoint has no such condition; the table itself has, and every write there moves `updated_at` on.
+     */
+    async updateNoteAt(id: string, notes: string | null, at: string): Promise<Task | undefined> {
+      try {
+        const rows = await request<Task[]>('', { owner, writeTable: 'tasks', method: 'PATCH', body: { notes },
+          query: { id: 'eq.' + id, updated_at: 'eq.' + at }, prefer: 'return=representation' });
+        if (!Array.isArray(rows)) throw new ApiFailure(502, 'SERVER', 'Invalid table answer');
+        return rows[0];
+      } catch (error) {
+        // Some servers say 404 when no row fits. That must never lead to a save without the condition.
+        if (error instanceof ApiFailure && error.status === 404) return undefined;
+        // An expired session is not about the table: the save waits for a new one and looks again then.
+        if (!refusedRead(error) || (error as ApiFailure).status === 401) throw error;
+        return request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: { notes } });
+      }
+    },
     attachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'PUT' }),
     detachTag: (id: string, tag: string) => request<void>('/tasks/' + id + '/tags/' + tag, { owner, method: 'DELETE' }),
     focusSessions: () => pages<FocusSession>('/focus-sessions'),
@@ -221,10 +253,10 @@ const TABLE_TIMEOUT_MS = 60_000;
  * A whole list straight from its table: a thousand rows for each request instead of a hundred, which is what years of
  * records need. The same session and the same rows. Should the server refuse, `old` asks the app's endpoint.
  */
-async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Query, old: () => Promise<T[]>): Promise<T[]> {
+async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Query, old: () => Promise<T[]>, owner?: string): Promise<T[]> {
   if (tablesRefused) return old();
   try {
-    return await tableRows<T>((offset, limit) => request<T[]>('', { readTable: table, timeoutMs: TABLE_TIMEOUT_MS, query: { ...query, limit, offset } }));
+    return await tableRows<T>((offset, limit) => request<T[]>('', { owner, readTable: table, timeoutMs: TABLE_TIMEOUT_MS, query: { ...query, limit, offset } }));
   } catch (error) {
     if (!refusedRead(error)) throw error;
     // An expired session is not about the table. The other way asks for a new sign-in where that is due.
@@ -233,6 +265,8 @@ async function wholeTable<T>(table: NonNullable<Options['readTable']>, query: Qu
   }
 }
 const TASK_ORDER = 'position.asc,id.asc';
+/** As many ids as an address takes safely. */
+const PARENTS_AT_ONCE = 50;
 
 export const api = {
   me: () => request<User>('/me'),

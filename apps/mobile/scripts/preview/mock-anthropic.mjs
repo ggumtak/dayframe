@@ -189,6 +189,13 @@ function command(user) {
     return { intent: 'answer', reply: user.includes('fixture-feedback') ? 'fixture-private-reply' : '확인했어요.', actions: [] };
   }
 
+  const split = /^하위 (\S+) 이름 바꾸고 (\S+) 끝내고 떼어 내 줘$/.exec(requestText);
+  if (split) {
+    const id = (title) => new RegExp('\\bid=(\\S+)[^\\n]*title=' + title).exec(user)?.[1] ?? '';
+    return { intent: 'apply', reply: '이렇게 바꿀게요.', actions: [commandAction('update_task', id(split[1]), [['title', '주말 ' + split[1]]]),
+      commandAction('complete_task', id(split[2])), commandAction('promote_subtask', id(split[1]))] };
+  }
+
   if (requestText === '화면 보기 설정을 정리해 줘') {
     const settings = { today_view: 'matrix', today_sort: 'manual', upcoming_view: 'month', new_task_date: 'none',
       quick_add_presets: '오늘 | 내일 | 저녁 7시', focus_mode: 'stopwatch', plan_day_window: '08:30-24:00' };
