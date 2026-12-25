@@ -10,6 +10,7 @@ import type { RejectedLine } from '@/data/quickBatch';
 import { useProfile, useSession } from '@/data/session';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
+import { lateDoneIds } from '@/features/focus/lateDone';
 import { exceeds, type Left, leftAtSignOut, NOTHING_LEFT, unsentCopy } from '@/features/settings/signOutCheck';
 import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { SyncGroup } from '@/features/sync/SyncGroup';
@@ -69,7 +70,7 @@ export default function Account() {
     try {
       const left = await leftAtSignOut(agreed ? 0 : stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS, {
         online: !agreed && onlineManager.isOnline(), sendWrites: sendPendingWrites, sendAdds: retryPendingQuickAdds,
-        adds: async () => (owner ? unsentAdds(owner) : []),
+        adds: async () => (owner ? unsentAdds(owner) : []), lateDone: lateDoneIds,
         rejected: () => queryClient.getQueryData<RejectedLine[]>(keys.rejectedQuickAdds)?.map((row) => row.id) ?? [],
       });
       const ask = left && !(agreed && !exceeds(left, agreed));

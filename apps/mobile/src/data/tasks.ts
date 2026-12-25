@@ -4,7 +4,7 @@ import { forgetTaskApps } from '@/features/appLink/taskApps';
 import { attachCheck, CHECK_ONLY_TAG, completedRows, isHiddenTag, type KindChange, reopenedTask, resolveTag, tagKey, type TaskKind, visibleTags } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { ApiFailure, shouldRetryWrite } from '@/lib/apiErrors';
-import { type Mutation, skipToken, useMutation, useQuery } from '@tanstack/react-query';
+import { CancelledError, type Mutation, skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
@@ -993,6 +993,24 @@ export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags, 
 export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: readTaskTags });
 const completedList = createCompletedList({ all: api.completedTasks, changed: api.tasksChanged, from: api.completedFrom });
 const readCompleted = () => completedList.read(claimedAccountId() ?? '', !queryClient.getQueryData(keys.completedTasks));
+const completedQuery = { queryKey: keys.completedTasks, queryFn: readCompleted, staleTime: 60_000, meta: { persist: false } };
+/**
+ * The completed tasks, read first when no screen has yet: they are not saved, so a start begins without them. Waits for a
+ * connection. Undefined when they could not be read, or the account changed.
+ */
+export async function completedTasksOnce(): Promise<Task[] | undefined> {
+  const owner = claimedAccountId();
+  while (claimedAccountId() === owner) {
+    try {
+      const list = await queryClient.ensureQueryData<Task[]>(completedQuery);
+      return claimedAccountId() === owner ? list : undefined;
+    } catch (error) {
+      // Any write to a task stops this read (`hold`). It is simply begun again.
+      if (!(error instanceof CancelledError)) return undefined;
+    }
+  }
+  return undefined;
+}
 /** For a kind another device may have changed, which only a whole read shows. */
 export const forgetCompleted = completedList.forget;
 /** The links of tasks and tags. A kind is one of them and leaves no trace on the task, so a finished task whose kind they contradict has the list read whole. */
@@ -1010,9 +1028,7 @@ export async function readTaskTags(): Promise<TaskTag[]> {
 /** Completed tasks, minus any hidden behind a pending "undo delete". */
 export function useCompletedTasks() {
   const version = useSyncExternalStore(subscribeHidden, getHiddenVersion, getHiddenVersion);
-  const query = useQuery({
-    queryKey: keys.completedTasks, queryFn: readCompleted, staleTime: 60_000, meta: { persist: false },
-  });
+  const query = useQuery(completedQuery);
   const all = query.data;
   const data = useMemo(() => (version >= 0 ? all?.filter((task) => !hiddenIds.has(task.id)) : all), [all, version]);
   return { ...query, data };
@@ -1174,8 +1190,8 @@ export function nextPosition(siblings: Task[]): number {
 }
 
 /** `doneAt`, or a task still holding its `completed_at`, checks off again what was just reopened: it keeps its own time. */
-export const completionVars = (task: Task, doneAt = task.completed_at): CompleteTaskVars => ({
-  id: task.id, request_id: uuid(), expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
+export const completionVars = (task: Task, doneAt = task.completed_at, requestId = uuid()): CompleteTaskVars => ({
+  id: task.id, request_id: requestId, expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
   completed_at: doneAt ?? new Date().toISOString(),
 });
 
@@ -1202,7 +1218,7 @@ export function useTaskActions() {
       return id;
     },
     update: (id: string, patch: TaskPatch, notesFrom?: string) => update({ id, patch, ...(notesFrom === undefined ? {} : { notesFrom }) }),
-    complete: (task: Task, doneAt?: string | null) => complete(completionVars(task, doneAt)),
+    complete: (task: Task, doneAt?: string | null, requestId?: string) => complete(completionVars(task, doneAt, requestId)),
     reopen: (task: Task) => reopen(task),
     remove: (id: string) => remove(id),
     reorder: (vars: ReorderVars) => reorder(vars),

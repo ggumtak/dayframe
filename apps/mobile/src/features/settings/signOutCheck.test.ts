@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { newToastHostId, registerToastHost, showToast } from '../../lib/toast.ts';
 import { exceeds, leftAtSignOut, unsentCopy } from './signOutCheck.ts';
 
-const none = { online: true, sendWrites: async () => [], sendAdds: async () => {}, adds: async () => [], rejected: () => [] };
+const none = { online: true, sendWrites: async () => [], sendAdds: async () => {}, adds: async () => [], lateDone: async () => [], rejected: () => [] };
 
 test('a sign-out sends the widget adds within the wait and counts them only when they are still there', async () => {
   let queue = ['old', 'new'];
@@ -22,6 +22,11 @@ test('a sign-out sends the widget adds within the wait and counts them only when
   assert.equal((await leftAtSignOut(20, stuck))?.waiting.length, 1);
   const offline = { ...none, online: false, sendAdds: async () => assert.fail(), adds: async () => ['add'] };
   assert.equal((await leftAtSignOut(1000, offline))?.waiting.length, 1);
+});
+
+test('a task finished from the timer that still waits for its list is asked about before a sign-out', async () => {
+  assert.deepEqual((await leftAtSignOut(1000, { ...none, lateDone: async () => ['task'] }))?.waiting, ['task']);
+  assert.equal((await leftAtSignOut(1000, { ...none, lateDone: async () => { throw new Error('unreadable'); } }))?.unreadable, true);
 });
 
 test('a delete still behind its undo is sent and counted before a sign-out', async () => {

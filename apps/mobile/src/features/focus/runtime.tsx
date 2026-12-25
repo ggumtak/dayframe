@@ -42,7 +42,8 @@ import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
 import { type FocusTarget, markCut, metaStore, noLongBreak, withMode } from './meta';
-import { chainStart, eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, nextRoundId, REST_EXPIRED_GRACE_MS, startableSessions, tapTime } from './model';
+import { finishWhenListed, useFinishLateDone } from './lateDone';
+import { breakStart, chainStart, eligibleTaskTarget, completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, nextRoundId, REST_EXPIRED_GRACE_MS, startableSessions, tapTime } from './model';
 import { useGuardChoices, useOpenAppOnStart } from '@/features/appLink/useFocusApps';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
@@ -477,6 +478,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const { byId } = useTaskIndex();
   const actions = useFocusActions();
   const { complete } = useTaskFlow();
+  useFinishLateDone(tasksData, complete);
   const savedPrefs = useFocusPrefs();
   const sessionMod = useFocusSessionMod();
   const personalPrefs = usePersonalPrefs();
@@ -771,8 +773,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     setPickTargetPending(false);
   }, []);
 
-  const logHabitFromFocus = useCallback(async (habit: Habit) => {
-    const date = logicalToday(habit.timezone, personalPrefs.dayStartHour).toString();
+  const logHabitFromFocus = useCallback(async (habit: Habit, at = Date.now()) => {
+    const date = logicalToday(habit.timezone, personalPrefs.dayStartHour, Temporal.Instant.fromEpochMilliseconds(at)).toString();
     const resolvedLogs = await loadHabitHistory(habit.id, date) ?? requireHabitHistory(habit.id, date);
     if (!resolvedLogs) return;
     const todayCount = logsByDate(resolvedLogs).get(date)?.count ?? 0;
@@ -1635,10 +1637,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const nextRoundsMeta = nextRemaining !== undefined && nextRemaining > 0
       ? { remainingRounds: nextRemaining, totalRounds: roundsMeta?.totalRounds }
       : undefined;
+    const rests = !taskCompleted && counts && !isRunningStopwatch && !options?.skipRest && !finishedFiniteTarget;
+    const runsOut = isPaused ? Infinity : startedMs + activeMod.pausedMs + (running.planned_seconds + activeMod.extraSeconds) * 1000;
+    const breakFrom = breakStart(options?.at, activeMod.pausedAt ?? startedMs, runsOut, nowMs);
     if (silent) {
-      if (!taskCompleted && counts && !isRunningStopwatch && !options?.skipRest && !finishedFiniteTarget) {
-        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget, nextRoundsMeta);
-      }
+      if (rests) beginRest(activeSessionPrefs, pomodoroRoundsToday, breakFrom, running, effectiveTarget, nextRoundsMeta);
       return; // Keep the linked task's undo toast or habit check-in toast without a duplicate focus toast.
     }
     if (counts) {
@@ -1649,27 +1652,35 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.${setDetail}`,
         { ...finishToastOptions(effectiveSession), why: 'background' },
       );
-      if (!isRunningStopwatch && !options?.skipRest && !finishedFiniteTarget) {
-        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget, nextRoundsMeta);
+      if (rests && beginRest(activeSessionPrefs, pomodoroRoundsToday, breakFrom, running, effectiveTarget, nextRoundsMeta) === 'restarted') {
+        showToast(`${formatMinutes(sessionNetSeconds)} 집중과 휴식을 마쳐 다음 집중을 시작했습니다.`,
+          { ...finishToastOptions(effectiveSession), why: 'background' });
       }
     } else if (status === 'completed') {
       showToast('1분 미만 집중은 기록되지 않습니다.', { why: 'blocked' });
     }
   }, [
     actions, activeMod, activeRoundsMeta, activeSessionPrefs, activeTarget, beginRest,
-    finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, recordHabitPomodoroRound, running,
+    finishToastOptions, isPaused, isRunningStopwatch, pomodoroRoundsToday, recordHabitPomodoroRound, running,
   ]);
 
   const completeFromPill = useCallback((at?: number) => {
     if (!running || finishedRef.current.has(running.id)) return;
     const targetNow = activeTarget;
+    const doneAt = tapTime(at, Date.parse(running.started_at), Date.now());
     if (targetNow?.kind === 'task') {
       const task = byId.get(targetNow.id);
       if (task) {
         haptic.success();
         stop('completed', { skipRest: true, silent: true, at });
         if (target?.kind === 'task' && target.id === task.id) setTargetState(null);
-        complete(task);
+        complete(task, { doneAt: new Date(doneAt).toISOString() });
+        return;
+      }
+      // Right after a start the list can still be on its way, or out of reach without a connection.
+      if (!tasksLoaded) {
+        finishWhenListed({ taskId: targetNow.id, at: doneAt, since: Date.parse(linkedSince ?? running.started_at) });
+        stop('completed', { skipRest: true, at });
         return;
       }
     }
@@ -1677,12 +1688,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const habit = habits?.find((item) => item.id === targetNow.id);
       if (habit) {
         stop('completed', { skipRest: true, silent: true, at });
-        void logHabitFromFocus(habit);
+        void logHabitFromFocus(habit, doneAt);
         return;
       }
     }
     stop('completed', { at });
-  }, [activeTarget, byId, complete, habits, logHabitFromFocus, running, stop, target]);
+  }, [activeTarget, byId, complete, habits, linkedSince, logHabitFromFocus, running, stop, target, tasksLoaded]);
 
   const finishLinkedTaskImplRef = useRef((at: number) => {
     void at;

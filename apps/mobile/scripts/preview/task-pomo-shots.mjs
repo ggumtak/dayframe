@@ -60,7 +60,7 @@ const erase = async page => {
 const shown = (page, text) => page.getByText(text, { exact: true }).filter({ visible: true }).count();
 // The system announces breaks by itself while the phone sleeps: what it was last told, in minutes from the set's start.
 const banners = `(() => {
-  const module = { setBreakBanners: json => { window.banners = JSON.parse(json); }, addListener: () => ({ remove() {} }) };
+  const module = { show() {}, dismiss() {}, setBreakBanners: json => { window.banners = JSON.parse(json); }, addListener: () => ({ remove() {} }) };
   const modules = window.ExpoDomWebView?.expoModulesProxy ?? {};
   window.ExpoDomWebView = { expoModulesProxy: { ...modules, DayframeFocusLiveNotification: module } };
 })();`;

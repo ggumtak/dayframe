@@ -5,7 +5,7 @@ import { breakBannerSchedule } from './breakPopupModel.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { defaultFocusPrefs, eligibleTaskTarget, nextBreak, startableSessions, tapTime } from './model.ts';
+import { breakStart, defaultFocusPrefs, eligibleTaskTarget, nextBreak, startableSessions, tapTime } from './model.ts';
 
 test('a start waits only while a first read or cache restore could still reveal a running session', () => {
   const list = [{ id: 'a' }];
@@ -51,4 +51,13 @@ test('a button answered late counts at its tap, never before the session nor in 
   assert.equal(tapTime(undefined, 1_000, 9_000), 9_000);
   assert.equal(tapTime({ nativeEvent: {} }, 1_000, 9_000), 9_000);
   assert.equal(tapTime(NaN, 1_000, 9_000), 9_000);
+});
+
+test('the break after a late 종료 counts from the tap, or from the end of a set that was over by then', () => {
+  assert.equal(breakStart(5_000, 1_000, 60_000, 9_000), 5_000);
+  assert.equal(breakStart(500, 1_000, 60_000, 9_000), 1_000);
+  assert.equal(breakStart(20_000, 1_000, 60_000, 9_000), 9_000);
+  assert.equal(breakStart(5_000, 1_000, 4_000, 9_000), 4_000);
+  // On the screen it begins now, whatever the set had left.
+  assert.equal(breakStart(undefined, 1_000, 4_000, 9_000), 9_000);
 });
