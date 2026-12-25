@@ -23,6 +23,7 @@ const aux = 'cache/reads';
 const tasks = (data: unknown[]) => query(['tasks', 'open'], data);
 const row = (id: number) => ({ id, title: '예시 '.repeat(100) });
 const all = Array.from({ length: 1200 }, (_, i) => row(i));
+const copied = query(['copied-notes'], [{ copy: 'n', of: 'o', root: 'o', notes: '옮긴 글' }]);
 const rejected = query(['rejected-quick-adds'], [{ id: 'rejected', text: '다시 쓸 줄' }]);
 
 function setup() {
@@ -50,32 +51,33 @@ test('large queue saves reuse unchanged data and preserve moves, additions, remo
   markHistory(known);
   const habit = query(['habit-logs', 'h'], known);
   const extra = query(['other'], [1]);
-  await cache.write(snapshot([tasks(all), habit, extra, rejected], 1), day);
+  await cache.write(snapshot([tasks(all), habit, extra, rejected, copied], 1), day);
   const size = mem.get(key)!.length;
   const changed = [{ ...all[0], title: '바뀐 제목' }, ...all.slice(2).reverse(), row(1234)];
-  await cache.write(snapshot([tasks(changed), habit, extra, rejected], 2), day);
+  await cache.write(snapshot([tasks(changed), habit, extra, rejected, copied], 2), day);
   const edited = [changed[2], ...changed.slice(4)];
-  await cache.write(snapshot([tasks(edited), habit, rejected], 3), day);
+  await cache.write(snapshot([tasks(edited), habit, rejected, copied], 3), day);
   assert.deepEqual(writes, [key, aux, key, key]);
   assert.ok(mem.get(key)!.length < size / 10);
   assert.equal(JSON.parse(mem.get(aux)!).clientState.mutations.length, 0);
-  assert.ok(!mem.get(aux)!.includes('다시 쓸 줄'));
+  assert.ok(!mem.get(aux)!.includes('다시 쓸 줄') && !mem.get(aux)!.includes('옮긴 글'));
   const state = await restore();
   assert.deepEqual(state.mutations, snapshot([], 3).clientState.mutations);
   assert.deepEqual(state.queries.find(q => q.queryKey[0] === 'tasks')?.state.data, edited);
   assert.deepEqual(state.queries.find(q => q.queryKey[0] === 'rejected-quick-adds'), rejected);
+  assert.deepEqual(state.queries.find(q => q.queryKey[0] === 'copied-notes'), copied);
   assert.equal(state.queries.some(q => q.queryKey[0] === 'other'), false);
   const logs = state.queries.find(q => q.queryKey[0] === 'habit-logs')!.state;
   const restored = { ...logs, data: logs.data as HabitLog[] };
   assert.deepEqual(availableHistory(restored, day), known);
   assert.equal(availableHistory(restored, day, true), undefined);
-  await cache.write(snapshot([tasks(edited), rejected], 0), day);
+  await cache.write(snapshot([tasks(edited), rejected, copied], 0), day);
   assert.ok(mem.has(aux));
   assert.equal((await restore()).mutations.length, 0);
   assert.ok(mem.get(key)!.length < size / 10);
-  await cache.write({ ...snapshot([tasks(edited), rejected], 0), timestamp: 5000 }, day);
+  await cache.write({ ...snapshot([tasks(edited), rejected, copied], 0), timestamp: 5000 }, day);
   assert.ok(!mem.has(aux));
-  assert.deepEqual((await restore()).queries, [tasks(edited), rejected]);
+  assert.deepEqual((await restore()).queries, [tasks(edited), rejected, copied]);
 });
 
 test('interrupted writes and missing, corrupt or foreign read caches cannot discard or replay another queue', async () => {

@@ -836,3 +836,41 @@ test("step log insert preserves other writers and xmin blocks undo even after sa
     assert.deepEqual((await db.query("select status,count from habit_logs where habit_id=$1", [id])).rows, [{ status, count }]);
   }
 });
+
+test("a note saved only where updated_at still fits is refused after any other write, by its owner alone", async () => {
+  await as("authenticated", alice);
+  const id = "ab111111-1111-4111-8111-111111111111";
+  // As the table API gives and takes it: JSON text with microseconds, compared as a timestamp.
+  type Row = { id: string; notes: string | null; updated_at: string };
+  const read = async () => (await db.query<{ row: Row }>("select to_jsonb(t) as row from tasks t where id=$1", [id])).rows[0].row;
+  const save = async (notes: string, at: string) => (await db.query<{ row: Row }>(
+    "update tasks t set notes=$1 where id=$2 and updated_at=$3::timestamptz returning to_jsonb(t) as row", [notes, id, at])).rows.map(r => r.row);
+  await db.query("insert into tasks(id,title,notes,due_at,recurrence_rule) values ($1,'Note','a','2001-01-01T10:00Z','FREQ=DAILY')", [id]);
+  const first = await read();
+  assert.match(first.updated_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?\+00:00$/);
+  const [saved] = await save("b", first.updated_at);
+  assert.deepEqual([saved.notes, saved.updated_at], ["b", (await read()).updated_at]);
+  assert.deepEqual(await save("c", first.updated_at), []);
+  // The app's endpoint, the assistant and an order change write the same row, and each moves it on.
+  for (const other of ["notes='d'", "title='Renamed'", "position=5", "due_at='2001-01-02T10:00Z'", "notes=notes"]) {
+    const { updated_at } = await read();
+    await db.query("update tasks set " + other + " where id=$1", [id]);
+    assert.deepEqual(await save("lost", updated_at), [], other);
+    assert.notEqual((await read()).updated_at, updated_at, other);
+  }
+  // A completed occurrence of a repeating task as well.
+  const { updated_at } = await read();
+  await db.query("select complete_task($1,$2,$3,$4)", [id, "ab222222-2222-4222-8222-222222222222", updated_at, "2099-01-01T10:00Z"]);
+  assert.deepEqual(await save("lost", updated_at), []);
+  // Nothing about the repeat changes with the note.
+  const before = await read();
+  const [after] = await save("e", before.updated_at);
+  assert.deepEqual({ ...after, notes: before.notes, updated_at: before.updated_at }, before);
+  await assert.rejects(save("x".repeat(10_001), after.updated_at), { code: "23514" });
+  await as("authenticated", bob);
+  assert.deepEqual(await save("spoof", after.updated_at), []);
+  await as("anon");
+  await assert.rejects(save("spoof", after.updated_at), { code: "42501" });
+  await as("authenticated", alice);
+  assert.equal((await read()).notes, "e");
+});
