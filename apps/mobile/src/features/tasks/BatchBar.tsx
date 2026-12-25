@@ -618,7 +618,7 @@ export function BatchBar({
       for (const child of directChildren) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, child.position),
-          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id), copyOf,
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id), copyOf, notesOf: child.id,
         });
         idMap.set(child.id, clonedChildId);
         cloneDescendants(child.id, clonedChildId, copyOf);
@@ -628,7 +628,7 @@ export function BatchBar({
     roots.forEach((root, index) => {
       const clonedId = actions.create({
         input: groupedChildInput(root, targetParentId, startPosition + index * 1024),
-        taskKind: kindOf(root.id), tagNames: tagNames.get(root.id), copyOf: root.id,
+        taskKind: kindOf(root.id), tagNames: tagNames.get(root.id), copyOf: root.id, notesOf: root.id,
       });
       clonedTopIds.push(clonedId);
       idMap.set(root.id, clonedId);
@@ -1026,7 +1026,7 @@ export function BatchBar({
       for (const child of directChildren) {
         const clonedChildId = actions.create({
           input: groupedChildInput(child, newParentId, child.position),
-          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id), copyOf,
+          taskKind: kindOf(child.id), tagNames: tagNames.get(child.id), copyOf, notesOf: child.id,
         });
         idMap.set(child.id, clonedChildId);
         cloneDescendants(child.id, clonedChildId, copyOf);
@@ -1045,7 +1045,7 @@ export function BatchBar({
         ...promotedSubtaskInput(sub, owner, []),
         position: basePos,
       };
-      const copyId = actions.create({ input, taskKind: kindOf(sub.id), tagNames: tagNames.get(sub.id), copyOf: sub.id });
+      const copyId = actions.create({ input, taskKind: kindOf(sub.id), tagNames: tagNames.get(sub.id), copyOf: sub.id, notesOf: sub.id });
       createdRootIds.push(copyId);
       idMap.set(sub.id, copyId);
       cloneDescendants(sub.id, copyId, sub.id);
