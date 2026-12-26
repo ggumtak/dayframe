@@ -43,7 +43,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     theme: 'dark', accent: 'amber', 'haptics-enabled': '1', 'today-view': 'matrix', 'today-sort': 'manual',
     'today-group': 'time', 'today-done': 'closed', 'upcoming-view': 'month', 'list-scope': 'view:s1', 'list-sort': 'title',
     'list-done-window': 'all', 'matrix-scope': 'all', 'matrix-collapsed': 'q3,q4', 'diary-section': 'insight',
-    'diary-observed-from': '2026-11-02',
+    'diary-observed-from': '2026-11-02', 'workout-rest': '120',
     'personal-prefs-v1': DEFAULT_PERSONAL_PREFS, 'tab-bar-v1': DEFAULT_TAB_BAR, 'focus-prefs': defaultFocusPrefs,
     'ai-prefs-v1': { dayStart: 60, dayEnd: 1200 }, 'reminder-settings': { enabled: true, briefingHour: null },
     'diary-entries-v1': { [day]: { content: '기록' } }, 'mistake-notes-v1': { entries: [{ id: 'e', rawText: '회고', date: day }] },

@@ -1,5 +1,5 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
 import { radius, space, useTheme } from '@/theme';
@@ -12,7 +12,6 @@ import { copy, groupLabel, kindNames } from './copy';
 import { backoffHint } from './live';
 
 const ratings = Array.from({ length: 19 }, (_, i) => (1 + i * 0.5) as Rpe);
-const quick = ratings.slice(-8);
 const cellWidth = 50;
 const kinds = ['warmup', 'work', 'top', 'backoff'] as const;
 
@@ -30,31 +29,6 @@ function Rating({ value, selected, target, set, width = cellWidth }: {
     </View>
   </Pressable>;
 }
-
-// The elapsed-time tick belongs to Live. This rail has no timer, and a tick
-// must never recenter it under a finger or resubmit the last rating.
-export const QuickRpe = memo(function QuickRpe({ result, target, change }: {
-  result: SetResult; target: Rpe | null; change: (id: string, value: Rpe | null) => void;
-}) {
-  const rail = useRef<ScrollViewInstance>(null);
-  const [width, measure] = useState(0);
-  const fit = Math.floor(width / 48);
-  const count = fit >= quick.length ? quick.length : Math.max(1, fit % 2 ? fit : fit - 1);
-  const cell = Math.max(48, width / count);
-  const center = Math.max(0, Math.min(7, ((target ?? 8) - 6.5) * 2));
-  const first = Math.min(quick.length - count, Math.max(0, center - Math.floor(count / 2)));
-  useLayoutEffect(() => {
-    if (width) rail.current?.scrollTo({ x: cell * first, animated: false });
-  }, [cell, first, width]);
-  return <View style={[styles.row, { gap: space.sm }]}>
-    <Txt variant="smallStrong" tone="muted">{copy.restRpe}</Txt>
-    <ScrollView ref={rail} horizontal showsHorizontalScrollIndicator={false} style={styles.fill}
-      snapToInterval={cell} onLayout={e => measure(e.nativeEvent.layout.width)}>
-      {quick.map(value => <Rating key={value} value={value} width={cell} selected={value === result.actualRpe} target={target === value}
-        set={() => change(result.id, value === result.actualRpe ? null : value)} />)}
-    </ScrollView>
-  </View>;
-});
 
 export function SetDetails({ result, group, canRate, close, save }: {
   result: SetResult; group: SetGroup; canRate: boolean; close: () => void; save: (rpe: Rpe | null, kind: SetKind) => void;
@@ -74,7 +48,7 @@ export function SetDetails({ result, group, canRate, close, save }: {
           <Link text={copy.noRpe} run={() => rate(null)} />
         </View>
         <View style={[styles.wrap, { gap: 0 }]}>
-          {ratings.map(value => <Rating key={value} value={value} selected={rpe === value}
+          {ratings.map(value => <Rating key={value} value={value} selected={rpe === value} target={group.targetRpe === value}
             set={() => rate(rpe === value ? null : value)} />)}
         </View>
       </>}

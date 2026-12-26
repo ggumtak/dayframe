@@ -125,8 +125,13 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **운동** answers three things between sets: which set, what to lift, and where to press. Nothing on the live screen is
   said twice. The top bar holds the name, one count (`12/36세트`), the clock and 종료, with the rest timer under it.
   The action bar is one filled 72 dp key that names the set it finishes, with its target and exercise under it (`2세트 완료하기` ·
-  `32.5 kg × 9회`), and a small 되돌리기 beside it (dim until there is something to take back). Nothing else goes in that bar: the key keeps
+  `32.5 kg × 9회`, on two lines when the name is long), and a small 되돌리기 beside it (dim until there is something to take back). Nothing else goes in that bar: the key keeps
   the width. A second press within 400 ms counts as the same press. 되돌리기 takes back a set, 모두 완료 or numbers filled in from 지난번.
+  A running workout has the screen to itself: no tab bar. ← and Android's Back both leave to the tab it was opened from, and a dot on
+  운동 (on 더 when it is in there) says it is still running.
+  A rest is the time left at 52 dp over three equal keys, −5 · +5 · 건너뛰기, then the sets. RPE, 오늘 컨디션 and long text are not on it, and each has
+  a place with a name: press a finished set for its kind and RPE, 오늘 컨디션 is in 운동 마치기, and a long text is one line named after what
+  it holds (`비고 · 지난번 메모`) that opens with a press and folds again with the next rest.
   Home shows the next routine once, in its own card with all its exercises and 시작. The list below skips it and keeps
   the saved numbers. 자유 운동 · 프로그램 · 최고 무게 are three equal outlined keys. Rows carry a name and one line of counts, not exercise names.
   Only a past 자유 운동 also shows its first exercises, because they all have the same name.
@@ -142,12 +147,18 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Number sizes come from the width and text size (`grid` in `Editor.tsx`), never from shrinking to fit while typing.
   Empty fields use small regular `textMuted`, suggestions use medium `textMuted`, and entries use bold `text`.
   All meet 4.5:1 on both row backgrounds. Controls have 48 dp targets.
-  Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
+  운동 추가 is one place for name, sets and rest, in a routine and in a running workout. It stays open for the next exercise, names the last one
+  added with 되돌리기, and closes only on ✕ or Back. A new exercise has 3 sets and the 기본 휴식, a known one the sets and rest of last time (shown at
+  the right of its row). The 기본 휴식 stands under the label of the rest, and changes only on `n초를 기본으로 저장`, which shows when the rest differs. It never touches exercises already there.
+  A half-typed exercise stays, and the 운동 추가 key shows its name. A folded exercise in the routine editor shows its sets and rest.
+  Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`) and in 운동 마치기. Edit a session line in 운동 기록.
   최근 기록 opens up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
-  and offers 지난 값 사용. The rest bar keeps its ±5 and skip controls while typing.
+  and offers 지난 값 사용. While typing, the rest is one row with the same three controls.
   종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
-  이대로 저장 to keep the log as entered.
+  이대로 저장 to keep the log as entered. An empty weight is saved as 맨몸, so the same sheet asks once about finished sets that have none, by exercise:
+  one key answers for all, one goes to the first of them. It never asks about warm-ups, sets in seconds, or an exercise that was 맨몸 last time
+  (`bodyweight.ts`), and saving works without an answer.
   The number pad takes the action bar's place
   while editing. 다음 changes fields. On the last field of an open set the same key says 세트 완료 and does what its box does;
   it stays dim until a count is typed. Rest keeps counting after the alert.
