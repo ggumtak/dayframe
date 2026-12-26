@@ -46,6 +46,7 @@ import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsSto
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { groupDoneToday } from '@/features/tasks/doneGrouping';
 import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
+import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { planningUntimed } from '@/features/planning/copy';
@@ -100,7 +101,7 @@ import { say } from '@/lib/say';
 import { type Habit, nextOccurrence, type Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { CARD_GAP, space, useMotion, useTheme } from '@/theme';
 
 // Keep the alternative views out of the initial list render. Metro bundles them locally in native release builds.
@@ -183,10 +184,6 @@ export default function Today() {
   const [editingDay, setEditingDay] = useState<string>();
   const todayIso = editingDay ?? clockDay;
   const date = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
-  const dayRefMs = useMemo(
-    () => logicalDayStart(date, timeZone, prefs.dayStartHour).epochMilliseconds + 12 * 3_600_000,
-    [date, timeZone, prefs.dayStartHour],
-  );
   // The day shown (할 일 is one day at a time): today unless another was picked. A picked day is kept only for the day
   // it was picked on, so the screen is back on today after midnight (or the day-start hour) and on every cold start.
   const [picked, setPicked] = useState<{ day: string; on: string } | null>(null);
@@ -242,6 +239,8 @@ export default function Today() {
     : taskSteps?.date === todayIso ? taskSteps.steps[taskSteps.index]?.id : undefined;
   const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
   const now = useMinute() * 60_000;
+  // Keep the day stable while editing, otherwise use the actual instant in every task's own zone.
+  const dayRefMs = todayIso === clockDay ? now : logicalDayStart(date, timeZone, prefs.dayStartHour).epochMilliseconds;
   const clockHour = new Date(now).getHours();
   const inEvening = clockHour >= 18 || clockHour < prefs.dayStartHour;
 
@@ -338,14 +337,17 @@ export default function Today() {
   const projectIds = useMemo(() => [...projectNames.keys()], [projectNames]);
 
   const [reuseToday] = useState(createTodayReuser);
-  const { overdue, due } = useMemo(
-    () => reuseToday({ ...splitToday(tasks, compare, dayRefMs, prefs.dayStartHour, dayOffset), groups: [] }),
-    [reuseToday, tasks, compare, dayRefMs, prefs.dayStartHour, dayOffset],
-  );
+  const { overdue: listed, due } = useMemo(() => {
+    const day = splitToday(tasks, compare, dayRefMs, prefs.dayStartHour, dayOffset);
+    return reuseToday({ overdue: day.allOverdue, due: day.due, groups: [] });
+  }, [reuseToday, tasks, compare, dayRefMs, prefs.dayStartHour, dayOffset]);
+  const { checks } = useTaskKinds();
+  const overdueDelete = useOverdueDelete(taskActions, listed, tasks, checks);
+  const overdue = overdueDelete.tasks;
   // Full overdue list for 오늘 정리 even when opened while viewing another day.
   const allOverdue = useMemo(
-    () => (isToday ? overdue : splitToday(tasks, compare, dayRefMs, prefs.dayStartHour, 0).overdue),
-    [isToday, overdue, tasks, compare, dayRefMs, prefs.dayStartHour],
+    () => (isToday ? listed : splitToday(tasks, compare, dayRefMs, prefs.dayStartHour).allOverdue),
+    [isToday, listed, tasks, compare, dayRefMs, prefs.dayStartHour],
   );
   const allVisibleToday = useMemo(() => [...overdue, ...due], [overdue, due]);
   const estimatedMinutes = useMemo(
@@ -415,7 +417,6 @@ export default function Today() {
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
     [due, timeTab, eveningSet, resolveLinkedBucket],
   );
-  const { checks } = useTaskKinds();
   const focusDue = useMemo(() => partitionKinds(due, checks).focus, [due, checks]);
   const slotOverdue = useMemo(() => timeTab === 'all' ? overdue.filter(t => !checks.has(t.id)) : EMPTY_TASKS,
     [timeTab, overdue, checks]);
@@ -478,7 +479,7 @@ export default function Today() {
   const hasListWork = nextTask || (condensed && slotListHabits.length && pendingHabits.length);
   const overdueOpen = !foldedPast && (!isToday || timeTab !== 'all' || !hasListWork || expandedPast === todayIso);
   // Overdue tasks that are all 체크만 show in their own card, but moving them to today still starts here.
-  const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
+  const pastCount = timeTab === 'all' ? overdueDelete.count : 0;
   // Selecting opens nothing by itself: the held row must stay under the finger. An open 지난 일 stays open then, so a
   // selected row can't fold out of sight.
   const compactPast = mainView === 'list' ? !overdueOpen && pastCount > 0 : overdue.length > 0;
@@ -601,11 +602,11 @@ export default function Today() {
     setRefreshing(false);
   }, [refetch]);
 
-  const moveCount = useMemo(() => overdue.length ? overdueMoveCount(tasks, checks, dayRefMs, prefs.dayStartHour)
-    : { total: 0, appointments: 0 }, [tasks, checks, dayRefMs, prefs.dayStartHour, overdue.length]);
+  const moveCount = useMemo(() => overdueMoveCount(listed, checks), [listed, checks]);
   const moveOverdue = useCallback(() => {
     if (!overdue.length) return;
     haptic.success();
+    endUndo();
     const undo = flow.moveOverdueToday(overdue);
     showToast(kindCopy.moved(moveCount.total), { actionLabel: '실행 취소', onAction: undo });
   }, [flow, overdue, moveCount.total]);
@@ -744,7 +745,7 @@ export default function Today() {
     return false;
   }, [views, mainView, switchView, openPlanning, openMenu, overdue.length, moveOverdue, refresh, stepDay, cursor.focusedId, isToday, showDay, date]);
 
-  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
+  const todayShortcutsEnabled = isFocused && !overview && !planning && !overdueDelete.picking && !menuOpen && !listSheets.scheduling && !listSheets.menu;
 
   useTaskShortcuts(cursor, {
     enabled: todayShortcutsEnabled && mainView === 'list',
@@ -835,7 +836,8 @@ export default function Today() {
           <OverdueBar plain count={pastCount} moveText={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
             open={overdueOpen}
             onToggle={selecting && overdueOpen ? undefined : togglePast}
-            onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
+            onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue}
+            onDeleteAll={overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
         )}>
         {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={workId ? preferred : null}
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
@@ -892,7 +894,7 @@ export default function Today() {
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
-      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen} />
+      keyboardActive={isFocused && mainView === 'timeline' && !planning && !overdueDelete.picking && !menuOpen} />
   );
 
   const unavailable = isError && !tasks.length;
@@ -1119,6 +1121,7 @@ export default function Today() {
       <PlanDaySheet
         visible={planning} onClose={() => setPlanning(false)} initialTab={planInitialTab}
         overdue={allOverdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
+      {overdueDelete.layer}
 
       <TaskListSheets sheets={listSheets} onStartSelect={startSelect} />
 

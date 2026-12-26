@@ -176,6 +176,21 @@ export function programRestEnd(book: ProgramBook) {
   const row = book.get(programLiveKey);
   return !row || row.pending === 'null' ? 0 : timers.get(row);
 }
+const peeked = new WeakMap<object, ProgramDraft | null>();
+/**
+ * The program running, for a reader that is not its screen: it does not settle `programRestEnd`, so an alarm already set
+ * is left as it is. An unreadable page runs nothing.
+ */
+export function peekProgram(book: ProgramBook): ProgramDraft | null {
+  const row = book.get(programLiveKey);
+  if (!row?.pending || row.revision || row.base || row.pending === 'null') return null;
+  let value = liveCache.get(row) ?? peeked.get(row);
+  if (value === undefined) {
+    try { value = readProgramDraft(row.pending); } catch { value = null; }
+    peeked.set(row, value);
+  }
+  return value?.program ? value : null;
+}
 export function programDraft(book: ProgramBook): ProgramDraft | null {
   const row = book.get(programLiveKey);
   if (!row) return null;

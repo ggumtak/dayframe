@@ -51,6 +51,7 @@ const NOTE_DELETE = none('deleting and restoring a note stay in the app, beside 
 const PHONE = none('phone-only: acts on the device in the owner’s hand');
 const SCREEN = none('phone-only: opens a screen of the app');
 const pomo = todo('a task’s own 뽀모도로 (focus, break, sets), kept in dayframe-task-pomodoro-v1 by task id; refused for a check-only task');
+const defaultRest = todo('the default workout rest in seconds, kept in dayframe-workout-rest; MCP needs a server change');
 const settings = at('edit_item', 'settings', undefined, 'settings', 'expected');
 
 export const OPERATIONS: readonly Operation[] = [
@@ -232,6 +233,7 @@ export const OPERATIONS: readonly Operation[] = [
   read('workout.read_programs', INCLUDED, at('get_workout_routines', undefined, 'programs')),
   read('workout.read_program_day', INCLUDED, at('get_workout_routines', undefined, 'day')),
   write('workout.edit', ai('edit_workout_routine', 'add_workout_routine', 'delete_workout_routine', 'reorder_workout_routines'), by('set_workout_routines', 'routines')),
+  write('workout.default_rest', defaultRest, defaultRest),
   write('workout.restore_previous', ai('restore_workout_routines'), by('set_workout_routines', 'restore_previous')),
   read('workout.read_month', INCLUDED, at('get_personal_record', 'workout_month'), personal),
   read('workout.read_memos', INCLUDED, at('get_personal_record', 'workout_memos'), personal),

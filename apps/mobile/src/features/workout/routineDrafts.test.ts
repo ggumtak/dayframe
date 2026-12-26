@@ -5,17 +5,17 @@ import { test } from 'node:test';
 import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect } from 'react';
 import ts from 'typescript';
 
-import { groupsKey, programLimits } from '../../../../../packages/shared/workoutProgram.ts';
+import { groupsKey, programLimits, type SessionLog } from '../../../../../packages/shared/workoutProgram.ts';
 import { transferableDeviceKey } from '../backup/device.ts';
 import { recordKeys } from '../sync/records.ts';
 import { archive, type Entry, openDraft } from './model.ts';
 import { initialGroups, reconcile, updateResult } from './program/live.ts';
-import type { WorkoutPair } from './program/regular.ts';
+import { saveRegularDraft, type WorkoutPair } from './program/regular.ts';
 import { programDiskPrefix } from './program/replica.ts';
-import { groupsFor, saveGroups } from './program/state.ts';
+import { groupsFor, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
 import { createProgramView } from './program/view.ts';
 import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, saveRoutineEdit, snapshotRoutine } from './routineDraftsModel.ts';
-import { routines, routinesKey, saveEntry, workoutPrefix } from './state.ts';
+import { history, liveOf, routines, routinesKey, saveEntry, workoutPrefix } from './state.ts';
 
 const key = 'dayframe-routine-drafts-v1';
 const original: Entry = {
@@ -150,13 +150,13 @@ function event(name: string, fn: (...args: any[]) => unknown) {
 }
 function Control({ ref, children, ...props }: any) {
   useImperativeHandle(ref, () => ({
-    isFocused: () => true, measureInWindow: (read: (...args: number[]) => void) => read(0, 0, 360, 780),
+    isFocused: () => true, focus() {}, measureInWindow: (read: (...args: number[]) => void) => read(0, 0, 360, 780),
   }));
   useLayoutEffect(() => {
     controls.add(props);
     return () => { controls.delete(props); };
   });
-  return children;
+  return typeof children === 'function' ? children({ pressed: false }) : children;
 }
 const native = {
   Control, Header: (p: any) => createElement(Fragment, null, p.left, p.right),
@@ -173,19 +173,23 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     Control as ScrollView, Control as TextInput, Control as Card, Control as Screen, Control as ScreenKeyboardAvoid };
   export const Txt = p => native.Control({ ...p, text: p.children, children: null });
   export const BackHandler = { addEventListener: native.event }, AppState = BackHandler;
-  export const Keyboard = { addListener: native.event, dismiss: noop }, AccessibilityInfo = { sendAccessibilityEvent: noop };
+  export const Keyboard = { addListener: native.event, dismiss: noop, isVisible: () => phone.keyboard }, AccessibilityInfo = { sendAccessibilityEvent: noop };
+  export const router = { canGoBack: () => true, back: () => phone.exits++ }, haptic = { tap: noop };
+  export const activateKeepAwakeAsync = async () => {}, deactivateKeepAwake = activateKeepAwakeAsync;
   export const Platform = { OS: 'android', select: choices => choices.android }, StyleSheet = { create: Object }, useWindowDimensions = () => ({ width: 360, height: 780, fontScale: 1 });
   export const useTheme = () => ({ colors: {} }), space = {}, radius = {}, type = {}, CARD_GAP = 8, CARD_INSET = 12;
-  export const useSafeAreaInsets = () => ({ left: 0, right: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
+  const navigation = { setOptions: noop };
+  export const useNavigation = () => navigation;
+  export const useSafeAreaInsets = () => ({ left: 0, right: 0, bottom: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
   export const useSession = () => ({ account: phone.owner && { id: phone.owner } }), claimedAccountId = () => phone.owner;
   export const usePrograms = () => ({ view: phone.view(), date: '2026-12-20', sheets: noop, legacy: phone.legacy });
-  export const useScreenFocused = () => phone.focused, useLocalSearchParams = () => ({}), KEY_PRIORITY = {};
+  export const useScreenFocused = () => phone.focused, useLocalSearchParams = () => ({ session: phone.session }), KEY_PRIORITY = {};
   export { noop as useScreenContext, noop as useKeyHandler, noop as useAddShortcut, noop as useTabScrollTop,
     noop as useAssistantSource, noop as AssistantButton, noop as safeBack, noop as BackToRecords, noop as elevation,
-    noop as router, noop as Icon, noop as Row, noop as Loading, noop as Segmented, noop as Divider, noop as useSubmitShortcut,
+    noop as ProgressBar, noop as Icon, noop as Row, noop as Loading, noop as Segmented, noop as Divider, noop as useSubmitShortcut,
     noop as ProgramHome, noop as PlanRow, noop as RoutineToggle, noop as matchesCombo, noop as ToastHost,
-    noop as useSortScroll, noop as SortableList, noop as SortScrollContext, noop as haptic, noop as tabBeforeWorkout,
-    noop as ReadinessSheet, noop as Live, noop as FinishSheet, noop as useRecovery, noop as accountRpc, noop as refreshAccount,
+    noop as useSortScroll, noop as SortableList, noop as SortScrollContext, noop as tabBeforeWorkout,
+    noop as ReadinessSheet, noop as useRecovery, noop as accountRpc, noop as refreshAccount,
     noop as useLogicalTodayKey, noop as sayDone, noop as Temporal, noop as deviceTimeZone, noop as formatDate, noop as logicalDateForInstant };
   export default {
     getAllKeys: async () => [...phone.disk.keys()],
@@ -210,6 +214,7 @@ test('routine drafts on the phone', async t => {
   const phone = {
     owner: 'first' as string | null, disk: new Map<string, string>(), writes: [] as string[], fail: '', focused: true, legacy: false,
     failRead: '', loseReply: '', hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
+    keyboard: false, exits: 0, session: '',
     view: () => createProgramView()(storage.programSnapshot(phone.owner!), undefined, '2026-12-20'),
   };
   const win = { HTMLIFrameElement: class {} };
@@ -222,8 +227,8 @@ test('routine drafts on the phone', async t => {
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (name === 'react-native' || name === 'expo-router' || name === 'react-native-safe-area-context' ||
-        name === '@react-native-async-storage/async-storage' || /\/(Live|FinishSheet|Measures|ProgramHome|usePrograms)$/.test(name) ||
-        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage))/.test(name))) {
+        name === 'expo-keep-awake' || name === '@react-native-async-storage/async-storage' || /\/(Measures|ProgramHome|usePrograms)$/.test(name) ||
+        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage|settings\/accountPreferences))/.test(name))) {
         return { shortCircuit: true, url: mock };
       }
       if (name.startsWith('@/') || (name.startsWith('.') && context.parentURL?.startsWith(src.href))) {
@@ -281,6 +286,7 @@ test('routine drafts on the phone', async t => {
   });
   const type = (label: string, text: string) => act(async () => get(label).onChangeText(text));
   const emit = (name: string, value?: string) => act(async () => {
+    if (name === 'keyboardDidShow' || name === 'keyboardDidHide') phone.keyboard = name === 'keyboardDidShow';
     const entries = [...listeners.get(name) ?? []];
     assert.ok(entries.length, name);
     for (const fn of entries.reverse()) if (fn(value)) break;
@@ -294,7 +300,7 @@ test('routine drafts on the phone', async t => {
   });
   t.beforeEach(async () => {
     Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
-      legacy: false, writes: [], disk: new Map() });
+      legacy: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '' });
     await launch();
     await act(async () => {
       await storage.accessWorkouts('first', book => saveEntry(saveEntry(book, original), other));
@@ -395,6 +401,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Row');
     await tap('추가');
+    await tap('닫기');
     await tap('Row 세트 추가');
     await type('Row 1세트 무게 kg', '2');
     await type('Row 2세트 횟수', '7');
@@ -412,6 +419,7 @@ test('routine drafts on the phone', async t => {
     await tap('새 루틴');
     await tap('운동 추가');
     await type('운동 이름', 'unsubmitted');
+    await type('운동 이름', '');
     await tap('닫기');
     await tap('취소');
     await tap('A 편집');
@@ -453,6 +461,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Row');
     await tap('추가');
+    await tap('닫기');
     await tap('Row 세트 추가');
     await type('Row 1세트 무게 kg', '21.5');
     await type('Row 2세트 횟수', '9');
@@ -462,6 +471,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Pull');
     await tap('추가');
+    await tap('닫기');
     await tap('Pull 메뉴');
     await tap('슈퍼세트로 묶기');
     await tap('Row');
@@ -611,6 +621,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Pull');
     await tap('추가');
+    await tap('닫기');
     const write = Promise.withResolvers<void>();
     const page = workoutPrefix('first') + routinesKey;
     if (lost) phone.loseReply = page;
@@ -707,6 +718,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Pull');
     await tap('추가');
+    await tap('닫기');
     await emit('change', 'inactive');
     const oldDraft = phone.disk.get(key)!;
     await tap('저장');
@@ -856,6 +868,433 @@ test('routine drafts on the phone', async t => {
     await tap('저장');
     assert.deepEqual(plans()[0], { ...original, name: 'legacy' });
     assert.deepEqual(drafts(), {});
+  });
+
+  const blocksOf = (routine: string) => plans().find(p => p.name === routine)!.blocks.map(([[label, sets]]) => [label, sets.length, sets[0][2]]);
+  const exercise = '운동 이름', restField = '새 운동 휴식 초';
+
+  await t.test('a double tap on undo removes only the last addition, and a later tap still works', async t => {
+    let now = 5000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('새 루틴');
+    await type(name, 'Three');
+    await tap('운동 추가');
+    for (const text of ['Row', 'Chest', 'Lift']) {
+      await type(exercise, text);
+      await tap('추가');
+    }
+    await tap('Lift 추가 되돌리기');
+    now += 100;
+    await tap('Chest 추가 되돌리기');
+    await tick(1000);
+    assert.deepEqual(drafts().new.edited.blocks.flat().map(([name]) => name), ['Row', 'Chest']);
+    now += 400;
+    await tap('Chest 추가 되돌리기');
+    now += 400;
+    await tap('Row 추가 되돌리기');
+    now += 100;
+    // The last undo disappeared and a choice moved under the finger.
+    await tap('벤치프레스');
+    assert.equal(find('벤치프레스 추가 되돌리기'), undefined);
+    await type(exercise, 'Row');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('Three'), [['Row', 3, 90]]);
+  });
+
+  for (const key of ['Done', '추가']) await t.test(key + ' uses the last Korean syllable before the next render', async () => {
+    await update({ ...original, blocks: [[['바벨', Array.from({ length: 4 }, () => ['', '', 125, false])]]] });
+    await tap('새 루틴');
+    await type(name, 'Bar');
+    await tap('운동 추가');
+    await type(exercise, '바베');
+    await act(async () => {
+      if (key === 'Done') get(exercise).onSubmitEditing({ nativeEvent: { text: '바벨' } });
+      else { get(exercise).onChangeText('바벨'); get('추가').onPress(); }
+    });
+    assert.equal(input(exercise), '');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('Bar'), [['바벨', 4, 125]]);
+  });
+
+  await t.test('sets and rest entered before the name survive a cold launch', async () => {
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await tap('세트 수 늘리기');
+    await type(restField, '120');
+    await emit('change', 'background');
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(exercise), '');
+    get('4세트');
+    assert.equal(input(restField), '120');
+  });
+
+  for (const leave of [true, false]) await t.test('a slow save keeps the next half-typed exercise ' + (leave ? 'after leaving' : 'before leaving'), async () => {
+    await tap('새 루틴');
+    await type(name, 'First');
+    await tap('운동 추가');
+    await tap('Lift');
+    await back();
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: workoutPrefix('first') + routinesKey, write };
+    await tap('저장');
+    await back();
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await type(exercise, 'Half');
+    if (leave) { await back(); await back(); }
+    await act(async () => { write.resolve(); });
+    if (!leave) { await back(); await back(); }
+    assert.deepEqual(blocksOf('First'), [['Lift', 2, 45]]);
+    assert.equal(drafts().new?.adding?.name, 'Half');
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(exercise), 'Half');
+    await back();
+    assert.equal(input(), '');
+  });
+
+  const date = '2026-12-20';
+  const live = () => liveOf(book())!;
+  async function start(blocks = original.blocks) {
+    const draft = openDraft({ ...original, blocks }, true, [], 5000);
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises: initialGroups(draft) }));
+    });
+  }
+
+  const rowLog = (start: number, count: number, kg: string, rest: number): Entry => ({
+    id: 'row' + start, name: 'Rows', start, end: start + 1,
+    blocks: [[['Row', Array.from({ length: count }, (_, i) => [kg, String(5 + i), rest, true])]]],
+  });
+  const log = (entry: Entry) => act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, entry)); });
+  await t.test('a workout that arrives while training supplies the rest and all the numbers together', async () => {
+    await log(rowLog(1000, 2, '15', 60));
+    await start();
+    const recent = rowLog(6000, 5, '40', 150);
+    await log(recent);
+    await tap('운동 추가');
+    await tap('Row');
+    const added = live().blocks.at(-1)![0].sets;
+    assert.deepEqual(added.map(s => [s.kg, s.reps, s.seconds, s.done]), recent.blocks[0][0][1].map(([kg, reps, rest]) => [kg, reps, rest, false]));
+    await back();
+    await type('Row 1세트 무게 kg', '45');
+    get('Row 1세트 지난번 40 kg × 5회 적용');
+  });
+
+  await t.test('adding to an older log never checks the new sets', async () => {
+    const old = { ...original, id: 'older', start: 1000, end: 2000 };
+    await log(old);
+    await log(rowLog(6000, 6, '40', 150));
+    phone.session = old.id;
+    await restart();
+    await tap('운동 추가');
+    await tap('Row');
+    await back();
+    await tap('저장');
+    const [label, sets] = history(book()).find(log => log.id === old.id)!.blocks[1][0];
+    assert.equal(label, 'Row');
+    assert.equal(sets.length, 6);
+    assert.ok(sets.every(s => !s[3]));
+  });
+
+  const program = { id: 'p', day: { block: 1, week: 1, day: 1 }, expectedCursorId: 'go' } as const;
+  const prior: SessionLog = { id: 'prior', name: 'Prior', date, start: 1000, end: 2000, program, blocks: [[{
+    id: 'hold', name: 'Hold', groups: [{ id: 'time', sets: 3, kind: 'work', reps: { seconds: 30 }, targetRpe: null }],
+    sets: [30, 31, 32].map(actualSeconds => ({ id: 'h' + actualSeconds, groupId: 'time', kg: '', reps: '', done: true, restSeconds: 90, actualSeconds, actualRpe: 8 })),
+  }], [{
+    id: 'lift', name: 'Lift', groups: [{ id: 'warm', sets: 2, kind: 'warmup', reps: 8, targetRpe: null },
+      { id: 'work', sets: 2, kind: 'work', reps: 5, targetRpe: null }],
+    sets: [30, 45, 165, 120].map((restSeconds, i) => ({ id: 's' + i, groupId: i < 2 ? 'warm' : 'work',
+      kg: '20', reps: '5', restSeconds, done: i !== 0, actualRpe: null, ...(i === 0 && { skipped: true as const }) })),
+  }]] };
+  async function startProgram() {
+    await storage.accessPrograms('first', book => saveProgramDraft(saveSession(book, prior), {
+      version: 1, draft: openDraft(null, true, [], 5000), date, program, exercises: [],
+    }));
+    await render();
+    await tap('운동 추가');
+  }
+
+  await t.test('the first completed work set supplies the rest, past skipped and completed warm-ups', async () => {
+    await startProgram();
+    await tap('Lift');
+    assert.deepEqual(phone.view().current!.draft.blocks[0][0].sets.map(s => s.seconds), [165, 165, 165, 165]);
+  });
+
+  await t.test('every set of a timed exercise added again is saved in seconds', async () => {
+    await startProgram();
+    await tap('Hold');
+    await back();
+    await tap('Hold 모두 완료');
+    await tap('모두 완료');
+    await tap('종료');
+    await tap('기록만 저장');
+    const saved = phone.view().logs.find(log => log.id !== prior.id)!;
+    assert.deepEqual(saved.blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.actualRpe]), [[30, '', null], [31, '', null], [32, '', null]]);
+  });
+
+  await t.test('a checked blank duration stays editable even with a rest', async () => {
+    const draft = openDraft({ ...original, blocks: [[['Hold', [['', '30', 90, false]]]]] }, true, [], 5000);
+    const exercises = initialGroups(draft);
+    exercises[0].groups[0].reps = { seconds: 30 };
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises }));
+    });
+    await type('Hold 1세트 초', '');
+    await tap('Hold 1세트 완료');
+    const overlay = () => [...controls].some(p => p['aria-hidden'] && p.tabIndex === -1 && p.onPress);
+    assert.equal(overlay(), false);
+    await act(async () => get('Hold 1세트 초').onFocus());
+    await type('Hold 1세트 초', '45');
+    await back();
+    assert.equal(overlay(), true);
+  });
+
+  for (const paired of [false, true]) await t.test('rating a completed set keeps the chosen set' + (paired ? ' in a superset' : ''), async () => {
+    const [a] = original.blocks[0], b: typeof a = ['Row', a[1]];
+    await start(paired ? [[a, b]] : [[a], [b]]);
+    await tap('Lift 1세트 완료');
+    if (find('Row 펼치기')) await tap('Row 펼치기');
+    const row = paired ? 2 : 1;
+    await tap('Row ' + row + '세트 선택');
+    if (find('Lift 펼치기')) await tap('Lift 펼치기');
+    await tap('Lift 1세트 상세');
+    await tap('RPE 8');
+    await tap('저장');
+    assert.equal(phone.view().current?.exercises[0].sets[0].actualRpe, 8);
+    assert.equal(live().selected, live().blocks.flat()[1].sets[row - 1].id);
+    assert.ok(get('Row ' + row + '세트 선택').accessibilityState.selected);
+  });
+
+  for (const exit of [back, () => tap('뒤로')]) await t.test((exit === back ? 'Back' : 'the arrow') + ' works after leaving with a keyboard open', async () => {
+    await start();
+    for (const visible of [false, true]) {
+      const before = phone.exits;
+      await emit('keyboardDidShow');
+      phone.focused = false;
+      await render();
+      phone.keyboard = visible;
+      phone.focused = true;
+      await render();
+      if (visible) {
+        await exit();
+        assert.equal(phone.exits, before);
+        // No keyboardDidHide callback after dismissal.
+      }
+      await exit();
+      assert.equal(phone.exits, before + 1);
+    }
+    assert.ok(live());
+  });
+
+  await t.test('undoing an addition still allows undoing all remaining sets and restoring rest', async () => {
+    await start();
+    await tap('Lift 1세트 완료');
+    const before = live();
+    await tap('Lift 모두 완료');
+    await tap('모두 완료');
+    await tap('운동 추가');
+    await tap('풀업');
+    await tap('풀업 추가 되돌리기');
+    await back();
+    await tap('되돌리기, 모두 완료 취소');
+    assert.deepEqual(live(), before);
+  });
+
+  await t.test('the empty weight question comes back after replacing the exercise', async () => {
+    await start([[['Pushup', [['', '8', 90, false]]]]]);
+    await tap('Pushup 1세트 완료');
+    await tap('종료');
+    await tap('다 맨몸 맞아요');
+    assert.equal(find('다 맨몸 맞아요'), undefined);
+    await back();
+    await tap('Pushup 1세트 완료');
+    await tap('Pushup 운동 교체');
+    await tap('다른 운동 찾기');
+    await type(exercise, 'Bench');
+    await tap('교체');
+    await type('Bench 1세트 횟수', '5');
+    await tap('Bench 1세트 완료');
+    await tap('종료');
+    get('Bench, 1세트');
+  });
+
+  await t.test('five exercises go in one after another, and an empty or repeated press adds nothing', async () => {
+    t.mock.method(Date, 'now', () => 5000);
+    await tap('새 루틴');
+    await type(name, 'Five');
+    await tap('운동 추가');
+    assert.equal(get('추가').disabled, true);
+    await act(async () => get(exercise).onSubmitEditing());
+    for (const next of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      await type(exercise, next);
+      // A press and the keyboard's own key answer the same screen, before it can change.
+      await act(async () => { const { onPress } = get('추가'); onPress(); onPress(); get(exercise).onSubmitEditing(); });
+      assert.equal(input(exercise), '');
+      // The keyboard can hand the finished word over once more.
+      await type(exercise, next);
+      await tap('추가');
+      await type(exercise, '');
+    }
+    await tap('닫기');
+    await tap('저장');
+    assert.deepEqual(blocksOf('Five'), ['One', 'Two', 'Three', 'Four', 'Five'].map(n => [n, 3, 90]));
+    t.mock.restoreAll();
+  });
+
+  await t.test('a second press on a choice does not add the one that moved under it', async () => {
+    let now = 9000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('B 편집');
+    await tap('운동 추가');
+    await type(exercise, '풀');
+    await tap('풀업');
+    now += 200;
+    await tap('벤치프레스');
+    now += 200;
+    await tap('스쿼트');
+    await tap('스쿼트 추가 되돌리기');
+    get('풀업 추가 되돌리기');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('B'), [['Lift', 2, 45], ['풀업', 3, 90]]);
+    t.mock.restoreAll();
+  });
+
+  await t.test('a new exercise left half-typed comes back after a kill, also over an untouched routine', async () => {
+    for (const open of ['새 루틴', 'A 편집']) {
+      await tap(open);
+      await tap('운동 추가');
+      await type(exercise, 'Half ro');
+      await tap('세트 수 늘리기');
+      await tap('새 운동 휴식 5초 줄이기');
+      await tick(1000);
+      await restart();
+      await tap(open);
+      assert.equal(input(exercise), 'Half ro');
+      assert.equal(input(restField), '85');
+      get('4세트');
+      await tap('닫기');
+      get(resumed);
+      get('운동 추가 · Half ro');
+      await back();
+    }
+    await tap('A 편집');
+    await type(exercise, 'Half row');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('A'), [['Lift', 2, 45], ['Half row', 4, 85]]);
+    assert.deepEqual(Object.keys(drafts()), ['new']);
+    const all = JSON.parse(phone.disk.get(key)!);
+    all.drafts.new.adding = { name: 5 };
+    phone.disk.set(key, JSON.stringify(all));
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(), '');
+    assert.equal(find(resumed), undefined);
+  });
+
+  await t.test('a half-typed exercise is retried after a failed write, and goes with the routine it was saved with', async () => {
+    await tap('A 편집');
+    await tap('운동 추가');
+    phone.fail = key;
+    await type(exercise, 'Half ro');
+    await tick(1000);
+    assert.equal(phone.disk.has(key), false);
+    phone.fail = '';
+    await emit('change', 'background');
+    assert.deepEqual(drafts()['routine:one'].adding, { name: 'Half ro' });
+    await restart();
+    // The list has looked through the drafts by now. The routine itself is as it was saved.
+    assert.ok(drafts()['routine:one']);
+    await tap('A 편집');
+    assert.equal(input(exercise), 'Half ro');
+    await tap('닫기');
+    await type(name, 'A+');
+    await tick(1000);
+    await update({ ...original, name: 'theirs' });
+    const left = phone.disk.get(key)!;
+    await tap('저장');
+    assert.ok(plans().some(p => p.name === 'A+ · 보관본'));
+    // Stopped between the save and the removal of the draft.
+    phone.disk.set(key, left);
+    await restart();
+    assert.deepEqual(drafts(), {});
+    await tap('새 루틴');
+    await type(name, 'New');
+    await tap('운동 추가');
+    await type(exercise, 'Row');
+    await tap('추가');
+    await type(exercise, 'Half');
+    await tick(1000);
+    const fresh = phone.disk.get(key)!;
+    await back();
+    await tap('저장');
+    phone.disk.set(key, fresh);
+    await restart();
+    await tap('새 루틴');
+    assert.equal(find(exercise), undefined);
+    assert.equal(input(), '');
+  });
+
+  await t.test('the default rest is set where exercises are added, for new ones only and for one account only', async () => {
+    const { bindPreferences, getPreference, unbindPreferences, writePreference } = await import('../settings/accountPreferences.ts');
+    await bindPreferences('first', 'first');
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, {
+      ...original, id: 'log', start: 1000, end: 2000, blocks: [[['Known', Array.from({ length: 5 }, () => ['20', '8', 150, true])]]],
+    })); });
+    await tap('A 편집');
+    await tap('운동 추가');
+    get('기본 휴식 90초');
+    await type(exercise, 'Before');
+    await tap('추가');
+    await type(exercise, 'Plain');
+    assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
+    await type(restField, '');
+    assert.equal(find('기본 휴식, 90초를 기본으로 저장'), undefined);
+    await type(restField, '120');
+    let now = 9000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('기본 휴식, 120초를 기본으로 저장');
+    get('기본 휴식 120초');
+    assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
+    // 추가 has moved into its place: the second press of a double tap adds nothing.
+    await tap('추가');
+    assert.equal(input(exercise), 'Plain');
+    now += 500;
+    await tap('추가');
+    t.mock.restoreAll();
+    await type(exercise, 'known');
+    assert.equal(input(restField), '150');
+    get('5세트');
+    await tap('추가');
+    await type(exercise, 'Next');
+    assert.equal(input(restField), '120');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('A'), [['Lift', 2, 45], ['Before', 3, 90], ['Plain', 3, 120], ['known', 5, 150], ['Next', 3, 120]]);
+    assert.deepEqual(blocksOf('B'), [['Lift', 2, 45]]);
+
+    await act(unbindPreferences);
+    assert.equal(phone.disk.has('dayframe-workout-rest'), false);
+    await act(() => bindPreferences('second', 'first'));
+    await tap('B 편집');
+    await tap('운동 추가');
+    get('기본 휴식 90초');
+    await act(() => writePreference('dayframe-workout-rest', 'damaged'));
+    get('기본 휴식 90초');
+    await back();
+    await back();
+    await act(unbindPreferences);
+    await act(() => bindPreferences('first', 'second'));
+    assert.equal(getPreference('dayframe-workout-rest'), '120');
+    await act(unbindPreferences);
   });
 
   await t.test('invalid JSON and an old format never obstruct the editor', async () => {

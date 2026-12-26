@@ -53,7 +53,8 @@ function ToastCard({ toast, carried, narrow, stacked }: {
   const hasAction = !!(toast.actionLabel && toast.onAction);
   // A plain message has nothing to tap, so touches go through to whatever is under it.
   const passThrough = !isError && !hasAction;
-  const lines = toastLinesFor(toast, fontScale > 1.3);
+  // An undo given more time has more to say (지난 할 일 삭제 with what it left).
+  const lines = toastLinesFor(toast, fontScale > 1.3) + (hasAction && toast.duration ? 3 : 0);
   const { completionEffect } = usePersonalPrefs();
   const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
 
@@ -194,6 +195,7 @@ export function ToastHost({
   // The same 8 dp gap for both: a tappable toast has 4 dp of touch area below the drawn pill.
   const gap = hasAction || isError ? space.xs : space.sm;
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + gap;
+  const room = width - left - right;
 
   return (
     <View
@@ -207,8 +209,8 @@ export function ToastHost({
         <>
           {!inline ? <ToastKeyboardTracker onHeight={setKeyboardHeight} /> : null}
           <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried}
-            narrow={width - left - right < 226}
-            stacked={!!toast.extra && width - left - right < 300 * Math.min(1.35, fontScale)} />
+            narrow={room < 226}
+            stacked={(!!toast.extra && room < 300 * Math.min(1.35, fontScale)) || (hasAction && !!toast.duration && room < 226 * Math.min(1.35, fontScale))} />
         </>
       ) : null}
     </View>
@@ -231,7 +233,7 @@ const styles = StyleSheet.create({
     minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center',
     paddingHorizontal: PILL_INSET, marginLeft: -space.xs, marginRight: -PILL_INSET,
   },
-  // Two choices on a narrow screen go below the message, which keeps the full width.
+  // On a narrow screen two choices, or the undo of a longer message, go below the message, which keeps the full width.
   stacked: { flexWrap: 'wrap', justifyContent: 'flex-end' },
   stackedMessage: { flexBasis: '100%', marginBottom: 0 },
   // Two choices: the first gives its outer inset back to the second.

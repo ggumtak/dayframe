@@ -6,12 +6,13 @@ import { flushWriters } from '@/features/notes/writer';
 import { clearReminders } from '@/features/reminders/notify';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
 import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
+import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
@@ -45,6 +46,7 @@ async function storedAccount(): Promise<Account | null> {
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
 async function detachAccount(previous: string | null) {
+  dropWorkoutPill();
   // A note being typed is saved while its account is still the open one.
   if (previous) await flushWriters(previous);
   if (previous) await import('../features/meditation/transport').then(m => m.detachMeditation(previous, false));
@@ -53,6 +55,9 @@ async function detachAccount(previous: string | null) {
 }
 
 function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
+  const open = recordOwner();
+  // Before anything is awaited: what is still being saved must not bring its title back.
+  if (open && open !== account.id) dropWorkoutPill();
   const claim = ownership.then(async () => {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
     if (previous !== account.id) {
@@ -94,14 +99,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (end == null) return;
       if (end === last) return;
       last = end;
-      if (end > Date.now()) void scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.');
-      else void cancelAlert('workout');
+      void (end > Date.now() ? scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.') : cancelAlert('workout'));
     }
     refresh(owner);
     const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
     const programs = onRecordChange(programDiskPrefix(owner), () => refresh(owner));
     return () => { regular(); programs(); };
   }, [owner]);
+  // After the effect above: drawing holds everything up for a moment, and the alert must not wait for it.
+  useWorkoutPill(owner, isLoading);
 
   useEffect(() => {
     if (!isConfigured) {
@@ -119,6 +125,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void claimLocalData(next, metadata).then(() => {
           if (!active || version !== request) return;
           setClaimedAccount(next.id);
+          resumeWorkoutPill();
           setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
           setLoading(false);
           resumePendingWritesIfReady();
@@ -146,6 +153,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
+        // Both at once, Android told of the alert first: at the very end of a rest it would still sound.
+        const silenced = cancelAlert('workout');
+        dropWorkoutPill();
         setClaimedAccount(null);
         const cleanup = ownership.then(async () => {
           const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
@@ -154,7 +164,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
-        void Promise.all([cancelAlert('workout'), clearReminders(), saveWidget(null)]).catch(() => {});
+        void Promise.all([silenced, clearReminders(), saveWidget(null)]).catch(() => {});
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;
@@ -174,6 +184,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(() => ({
     account, isLoading,
     signOut: async () => {
+      dropWorkoutPill();
       setClaimedAccount(null);
       const cleanup = ownership.then(async () => {
         const previous = await AsyncStorage.getItem(ACCOUNT_KEY);

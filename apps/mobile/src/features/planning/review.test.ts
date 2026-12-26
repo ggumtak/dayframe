@@ -22,6 +22,7 @@ test('planning counts yesterday once, respects visible parents and uses logical 
   ], () => 0, ref, 4, ['moved', 'scheduled']);
   assert.equal(result.yesterday, 1);
   assert.deepEqual(result.overdue.map(t => t.id), ['older', 'yesterday']);
+  assert.deepEqual(result.allOverdue.map(t => t.id), ['older', 'yesterday', 'nested']);
   assert.deepEqual(result.timed.map(t => t.id), ['scheduled']);
   assert.equal(result.untimed, 1);
   assert.deepEqual(result.choices.map(t => t.id), ['moved', 'scheduled', 'untimed']);
