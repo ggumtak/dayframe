@@ -5,13 +5,13 @@ import {
   type DayRef, groupsKey, indexKey, logKey, maxKey, type ProgramDraft, programLimits, type ProgramTemplate,
   readinessKey, type SetGroup, templateKey,
 } from '../../../../../../packages/shared/workoutProgram.ts';
-import { firstDay, jumpTo } from '../../../../../../packages/shared/workoutProgress.ts';
+import { firstDay, jumpTo, registerProgram } from '../../../../../../packages/shared/workoutProgress.ts';
 import { mergeDevice, sanitizeDevice } from '../../backup/device.ts';
 import { buildBackup, isDeviceStoreKey } from '../../backup/format.ts';
 import { decodeBackup, encodeBackup } from '../../backup/streamFormat.ts';
 import { recordKeys } from '../../sync/records.ts';
 import { exportPrograms, importPrograms } from './backup.ts';
-import { canSendProgramPage, checkQuota, pageOf, type ProgramBook, programLiveKey, programPages } from './replica.ts';
+import { canSendProgramPage, checkQuota, pageOf, type ProgramBook, programLiveKey, programPages, writePage } from './replica.ts';
 import {
   addProgram, createProgramHistorySelector, extraFor, finishProgram, groupsFor, logFromDraft, maximaOf, programDraft,
   programIndex, programTemplate, readinessOf, saveGroups, saveIndex, saveMax, saveProgramDraft, saveReadiness, saveSession,
@@ -53,10 +53,31 @@ test('account import is atomic and bounded, with independent active program and 
   bad.maxima[0].benchKg = -10;
   assert.throws(() => addProgram(book, bad, 'b'));
   assert.equal(book.has(templateKey('bad')), false);
-  for (let i = 1; i < programLimits.templates; i++) book = addProgram(book, data('alt' + i), 'cursor' + i, false);
+  for (let i = 1; i < programLimits.added; i++) book = addProgram(book, data('alt' + i), 'cursor' + i, false);
   assert.throws(() => addProgram(book, data('full'), 'f'), /limit/);
+  // An extra argument from an untyped caller cannot raise the registration limit.
+  assert.throws(() => Reflect.apply(registerProgram, undefined, [programIndex(book), data('more').template, 'm', false, 40]), /limit/);
   assert.equal(programIndex(book).activeId, 'orb');
   assert.throws(() => saveIndex(book, index, index), /changed/);
+});
+
+test('an imported library of 40 stays readable, usable and syncable while the phone adds up to 8', () => {
+  let book = addProgram(new Map(), data(), 'p');
+  const index = structuredClone(programIndex(book));
+  for (let i = 1; i < 40; i++) {
+    const { template } = data('alt' + i);
+    const { id, name, importedAt } = template;
+    index.programs.push({ id, name, importedAt });
+    index.progress.push({ id, next: firstDay(), cursorId: 'cursor' + i });
+    book = writePage(book, templateKey(template.id), template);
+  }
+  book = writePage(book, indexKey, index);
+  checkQuota(book);
+  assert.equal(programIndex(book).programs.length, 40);
+  assert.equal(programLimits.added, 8);
+  assert.equal(programIndex(book).activeId, 'orb');
+  assert.equal(programTemplate(book, 'alt39').id, 'alt39');
+  assert.throws(() => addProgram(book, data('more'), 'm'), /limit/);
 });
 
 test('recover the exact draft, then save results and clear only the expected draft', () => {
