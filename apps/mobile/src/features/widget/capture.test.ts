@@ -176,9 +176,8 @@ test('all widget HTTP operations bind initial and refreshed tokens to the captur
   const bound = accountApi('A');
   for (const send of [bound.projects, bound.tags, () => bound.createTask(item), () => bound.task('t'),
     () => bound.updateTask('t', { all_day: true }), bound.rescheduleOverdue,
-    () => bound.createHabit({ name: 'read', cadence: 'daily', timezone: 'UTC' }),
     () => bound.createTag('office'), () => bound.attachTag('t', 'tag')]) {
     await assert.rejects(async () => send(), { status: 401 });
   }
-  assert.deepEqual(tokens, Array(9).fill('Bearer first'));
+  assert.deepEqual(tokens, Array(8).fill('Bearer first'));
 });

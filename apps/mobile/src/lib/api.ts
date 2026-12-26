@@ -218,7 +218,6 @@ export function accountApi(owner: string) {
       return found;
     },
     createTask: (input: TaskInput) => request<Task>('/tasks', { owner, method: 'POST', body: input }),
-    createHabit: (input: HabitInput) => request<Habit>('/habits', { owner, method: 'POST', body: input }),
     updateTask: (id: string, patch: TaskPatch) => request<Task>('/tasks/' + id, { owner, method: 'PATCH', body: patch }),
     rescheduleOverdue: () => request<RescheduleResult>('/tasks/reschedule-overdue', { owner, method: 'POST' }),
     /**

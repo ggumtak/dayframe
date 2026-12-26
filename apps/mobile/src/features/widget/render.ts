@@ -334,7 +334,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     const [tasks, projects, completions] = await timeout(Promise.all([
       api.openTasks(),
       api.projects().catch(() => null),
-      api.completionsSince(logicalDayStart(todayDate, zone, prefs.dayStartHour).toString()).catch(() => null),
+      api.completionsSince(logicalDayStart(todayDate, zone, prefs.dayStartHour).toString()).catch(() => []),
     ]));
     const projectMap = new Map(projects?.map((p) => [p.id, p.name]));
     const childCounts = new Map<string, number>();
@@ -398,7 +398,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     const seen = new Set<string>();
     const met = new Set<string>();
     let doneCount = 0;
-    for (const completion of completions ?? []) {
+    for (const completion of completions) {
       const open = openById.get(completion.task.id);
       const repeats = !!completion.task.recurrence_rule;
       if (repeats && repeatedOccurrence(met, completion)) continue;
@@ -423,7 +423,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
           return openCount > 0 ? `하위 ${openCount}` : undefined;
         },
       }),
-      doneToday: completions ? doneToday : current.doneToday,
+      doneToday,
       calendar,
       ...(freshHabits ? { habits: freshHabits } : {}),
     }), false);
@@ -521,16 +521,13 @@ async function checkInHabit(id: string): Promise<void> {
 }
 
 /** The pause and +5분 bookkeeping the app keeps for session `id` (shared through FOCUS_MOD_KEY). */
-async function readFocusMod(id: string): Promise<FocusSessionMod | null> {
+async function readFocusMod(id: string): Promise<FocusSessionMod> {
   const empty: FocusSessionMod = { id, pausedAt: null, pausedMs: 0, extraSeconds: 0 };
   try {
     const raw = await AsyncStorage.getItem(FOCUS_MOD_KEY);
-    if (raw === null) return empty;
+    if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<FocusSessionMod>;
-    if (!parsed || typeof parsed.id !== 'string') return null;
     if (parsed.id !== id) return empty;
-    if ((parsed.pausedAt != null && !Number.isFinite(parsed.pausedAt))
-      || (parsed.pausedMs !== undefined && (!Number.isFinite(parsed.pausedMs) || parsed.pausedMs < 0))) return null;
     return {
       id,
       pausedAt: typeof parsed.pausedAt === 'number' ? parsed.pausedAt : null,
@@ -538,8 +535,8 @@ async function readFocusMod(id: string): Promise<FocusSessionMod | null> {
       extraSeconds: typeof parsed.extraSeconds === 'number' ? parsed.extraSeconds : 0,
     };
   } catch {
-    // Without the saved pause we cannot safely change the deadline or record elapsed time.
-    return null;
+    // A malformed payload says nothing about this session.
+    return empty;
   }
 }
 
@@ -550,9 +547,7 @@ async function readFocusMod(id: string): Promise<FocusSessionMod | null> {
  */
 async function closeStale(running: { id: string; startedAt: string; plannedSeconds: number } | null | undefined): Promise<void> {
   if (!running) return;
-  const mod = await readFocusMod(running.id);
-  if (!mod) throw new Error('Could not read timer state');
-  const finish = staleFocusFinish(running, mod, Date.now());
+  const finish = staleFocusFinish(running, await readFocusMod(running.id), Date.now());
   if (!finish) return;
   await api.finishFocus(running.id, { status: finish.status, ended_at: new Date(finish.endedAt).toISOString() }).catch(() => {});
 }
@@ -577,7 +572,6 @@ async function startFocus(minutes: number): Promise<void> {
       if (!open) throw error;
       const openMod = await readFocusMod(open.id);
       if (!going()) return;
-      if (!openMod) throw error;
       const openRunning = {
         id: open.id, startedAt: open.started_at, taskId: open.task_id, habitId: open.habit_id,
         plannedSeconds: open.planned_seconds + (open.planned_seconds === STOPWATCH_MAX_SECONDS ? 0 : openMod.extraSeconds),
@@ -621,9 +615,9 @@ let endedFocus = '';
 async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   const session = signOuts;
   const matched = (await readSnapshot()).focus?.running;
-  if (!id || matched?.id !== id) return;
-  const pause = await readFocusMod(id);
-  if (!pause || session !== signOuts) return;
+  if (!id || (matched && matched.id !== id)) return;
+  const pause = matched ? await readFocusMod(id) : { pausedAt: null, pausedMs: 0 };
+  if (session !== signOuts) return;
   const finish = stopFocusFinish(matched, pause, Date.now());
   try {
     await api.finishFocus(id, { status: finish.status, ended_at: new Date(finish.endedAt).toISOString() });
@@ -631,12 +625,20 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
     await update((current) => ({ ...current, notice: '연결되지 않아 중단하지 못했습니다' }));
     return;
   }
+  if (session !== signOuts) return;
+  endedFocus = id;
+  await cancelAlert('focus');
+  if (session === signOuts) await cancelAlert('rest');
+  if (session !== signOuts) return;
+  releaseFocus();
+  setFocusSessionMod(EMPTY_SESSION_MOD);
+  await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   const zone = deviceTimeZone();
   const today = logicalToday(zone, prefs.dayStartHour).toString();
-  const counted = finish.status === 'completed'
+  const counted = finish.status === 'completed' && matched
     && logicalToday(zone, prefs.dayStartHour, Temporal.Instant.from(matched.startedAt)).toString() === today;
-  const addedSeconds = counted ? Math.max(0, (finish.endedAt - Date.parse(matched.startedAt)) / 1000) : 0;
-  const saved = await update((current) => {
+  const addedSeconds = counted && matched ? Math.max(0, (finish.endedAt - Date.parse(matched.startedAt)) / 1000) : 0;
+  await update((current) => {
     const prev = current.focus;
     if (session !== signOuts || prev?.running?.id !== id) return current;
     const sameDay = prev.date === today;
@@ -653,15 +655,6 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
         : { ...prev, running: null },
     };
   });
-  if (session === signOuts && !saved.focus?.running) {
-    endedFocus = id;
-    await cancelAlert('focus');
-    if (session === signOuts) await cancelAlert('rest');
-    if (session !== signOuts) return;
-    releaseFocus();
-    setFocusSessionMod(EMPTY_SESSION_MOD);
-    await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
-  }
   externalChange();
 }
 
@@ -674,7 +667,6 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
     const running = current.focus?.running;
     if (!id || running?.id !== id || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return current;
     const existingMod = await readFocusMod(running.id);
-    if (!existingMod) return current;
     const end = Date.parse(running.startedAt) + existingMod.pausedMs + running.plannedSeconds * 1000;
     if (!Number.isFinite(new Date(end + delta * 1000).getTime())) return current;
     if (session !== signOuts || (existingMod.pausedAt === null && end <= Date.now())) return current;
@@ -703,7 +695,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
   if (!id || running?.id !== id) return;
   const now = Date.now();
   const mod = await readFocusMod(running.id);
-  if (!mod || session !== signOuts) return;
+  if (session !== signOuts) return;
   const end = completedFocusEnd(running, mod, Math.min(taskCompletedAt ?? now, now));
   const seconds = (end - Date.parse(running.startedAt)) / 1000;
   const counts = taskCompletedAt === undefined || seconds >= MIN_RECORD_SECONDS;
@@ -921,14 +913,9 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   return 'done';
 }
 
-async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderPrefs, owner: string | null): Promise<void> {
+async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderPrefs): Promise<void> {
   const name = String(data.name ?? '').trim();
   if (!name) return;
-  const failure = '연결되지 않아 추가하지 못했습니다';
-  if (!owner || owner !== await account()) {
-    await update(current => ({ ...current, notice: failure }));
-    return;
-  }
   const id = uuid();
   const zone = deviceTimeZone();
   const todayIso = logicalToday(zone, prefs.dayStartHour).toString();
@@ -942,18 +929,18 @@ async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderP
     todayCount: 0,
     progress: 0,
   };
-  await update(async current => owner !== await account() ? current : ({
+  await update((current) => ({
     ...current,
     notice: null,
     habits: [...(current.habits ?? []), optimistic],
   }));
   try {
-    await accountApi(owner).createHabit({ id, name, cadence: 'daily', target_count: 1, timezone: zone, start_date: todayIso });
+    await api.createHabit({ id, name, cadence: 'daily', target_count: 1, timezone: zone, start_date: todayIso });
     externalChange();
   } catch {
-    await update(async current => owner !== await account() ? current : ({
+    await update((current) => ({
       ...current,
-      notice: failure,
+      notice: '연결되지 않아 추가하지 못했습니다',
       habits: current.habits?.filter((habit) => habit.id !== id),
     }));
   }
@@ -989,10 +976,8 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
   try {
     const task = await api.task(id);
     if (session !== signOuts) return;
-    if (task.completed_at || !sameInstant(task.due_at, occurrence)) {
-      await cancelOccurrence(id, occurrence);
-      if (session !== signOuts) return;
-      await update((current) => withTask(current, id, task));
+    if (task.completed_at) {
+      await update((current) => withTask(current, id, null));
       externalChange();
       return;
     }
@@ -1019,7 +1004,6 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
   } catch (error) {
     if (session !== signOuts) return;
     if (error instanceof ApiFailure && error.status === 404) {
-      await cancelOccurrence(id, occurrence);
       await update((current) => withTask(current, id, null));
       externalChange();
       return;
@@ -1203,10 +1187,10 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
 }
 
 export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetAction, clickAction, clickActionData, renderWidget }) => {
-  if (widgetAction === 'WIDGET_DELETED' || !widgetInfo?.widgetName) return;
+  if (widgetAction === 'WIDGET_DELETED') return;
   const name = widgetInfo.widgetName as WidgetName;
   const data = clickActionData ?? {};
-  const captureOwner = clickAction === ACTIONS.quickAdd || clickAction === ACTIONS.quickAddHabit
+  const captureOwner = clickAction === ACTIONS.quickAdd
     || clickAction === ACTIONS.rescheduleOverdue || clickAction === ACTIONS.repairKind
     ? await account() : null;
   const prefs = await readWidgetPrefs();
@@ -1249,7 +1233,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
     } else if (clickAction === ACTIONS.quickAdd) {
       await save(quickAddTask(data, prefs, captureOwner));
     } else if (clickAction === ACTIONS.quickAddHabit) {
-      await save(quickAddHabit(data, prefs, captureOwner));
+      await save(quickAddHabit(data, prefs));
     } else if (clickAction === ACTIONS.postpone) {
       await save(postponeTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs));
     } else if (clickAction === ACTIONS.rescheduleOverdue) {

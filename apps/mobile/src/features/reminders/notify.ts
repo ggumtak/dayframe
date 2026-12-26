@@ -19,7 +19,7 @@ import { nextOccurrence, occurrenceFloor, type Task } from '@/lib/shared';
 import { cancelOccurrence } from './cancel';
 import { completeOccurrence, postponeOccurrenceToTomorrow } from './complete';
 import { leadAhead } from './lead';
-import { storedReminderOverrides, type ReminderOverrides } from './overrides';
+import { loadReminderOverrides, type ReminderOverrides } from './overrides';
 import {
   alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, type HabitReminderInput, parseBriefingReminderId, parseHabitReminderId,
   parseReminderId, planBriefingReminders, planHabitReminders, planReminders, type PlannedReminder,
@@ -191,9 +191,7 @@ async function syncRemindersNow(
   const personalPrefs = getPersonalPrefs();
   const timeFormat = extra.timeFormat ?? personalPrefs.timeFormat;
   const dayStartHour = extra.dayStartHour ?? personalPrefs.dayStartHour;
-  // A failed permission read must not be treated as a decision to withdraw all alerts.
-  const granted = (await Notifications.getPermissionsAsync())?.granted;
-  if (typeof granted !== 'boolean') throw new Error('Notification permission unavailable');
+  const granted = (await reminderPermission()) === 'granted';
   if (fetched && !granted) return; // Nothing would show, and this is not the place to ask.
   if (!fetched) plannedWithoutPermission = !granted;
   await prepareReminders();
@@ -215,18 +213,13 @@ async function syncRemindersNow(
     ? planReminders(fetched ? tasks.filter((task) => !fetched.unsent(task.id)) : tasks, settings, now, stepRepeat, { leadFor: (task) => own[task.id] })
     : [];
   const wanted = new Map<string, { item: { at: number }; content: Notifications.NotificationContentInput; signature: string; channel: string }>(
-    planned.flatMap((item) => {
+    planned.map((item) => {
       const lead = own[item.taskId];
-      try {
-        const content = reminderContent(
-          byId.get(item.taskId)!, item.occurrence, settings, context,
-          typeof lead === 'number' ? lead : settings.leadMinutes, item.at, timeFormat,
-        );
-        return [[item.id, { item, content, signature: signature(item, content), channel: CHANNEL }] as const];
-      } catch (error) {
-        if (error instanceof RangeError) return []; // A date or zone this device cannot display.
-        throw error;
-      }
+      const content = reminderContent(
+        byId.get(item.taskId)!, item.occurrence, settings, context,
+        typeof lead === 'number' ? lead : settings.leadMinutes, item.at, timeFormat,
+      );
+      return [item.id, { item, content, signature: signature(item, content), channel: CHANNEL }] as const;
     }));
 
   // Daily Today briefing digest (only on logical days with actual tasks).
@@ -393,13 +386,11 @@ export function clearReminders(): Promise<void> {
 export async function scheduleSingleTaskAlert(task: Task): Promise<void> {
   if (task.completed_at || !task.due_at) return;
   const session = signOuts;
-  const values = await Promise.all([
+  const [settings, overrides, rawPrefs] = await Promise.all([
     loadReminderSettings(),
-    storedReminderOverrides(),
+    loadReminderOverrides(),
     readPreference(PERSONAL_PREFS_KEY).catch(() => null),
-  ]).catch(() => null);
-  if (!values) return;
-  const [settings, overrides, rawPrefs] = values;
+  ]);
   const own = overrides.tasks[task.id];
   if (!settings.enabled || own === 'off') return;
   const at = alertTime(task, task.due_at, settings, own);
@@ -566,7 +557,7 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const habit = habits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
     const todayLog = logs.find((log) => log.log_date === date);
-    if (todayLog?.status === 'skipped' || todayLog?.status === 'frozen' || dayMet(habit, todayLog)) return;
+    if (todayLog?.status === 'frozen' || dayMet(habit, todayLog)) return;
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
     const progress = periodProgress(habit, logs, date);
     const next = nextCheckIn(habit, todayCount, progress);

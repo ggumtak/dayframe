@@ -31,7 +31,7 @@ export const ROUTINE_PENDING_KEY = 'dayframe-routine-pending-v1';
 registerAccountStoreReset(() => recordStorage.removeItem(ROUTINE_PENDING_KEY));
 
 const readQueue = async (): Promise<PendingDone[]> =>
-  parsePending(await recordStorage.getItem(ROUTINE_PENDING_KEY));
+  parsePending(await recordStorage.getItem(ROUTINE_PENDING_KEY).catch(() => null));
 const writeQueue = (queue: PendingDone[]): Promise<void> =>
   queue.length ? recordStorage.setItem(ROUTINE_PENDING_KEY, JSON.stringify(queue)) : recordStorage.removeItem(ROUTINE_PENDING_KEY);
 
@@ -40,17 +40,13 @@ const writeQueue = (queue: PendingDone[]): Promise<void> =>
  * process killed in between reads it again (and the queue does not add it twice). Builds before that hand it over
  * once.
  */
-async function takeFromEngine(queue: PendingDone[], cancelled: () => boolean): Promise<PendingDone[]> {
+async function takeFromEngine(queue: PendingDone[]): Promise<PendingDone[]> {
   if (guard?.routinePending && guard.routineAck) {
-    const raw = guard.routinePending();
-    const done = parseDone(raw);
+    const done = parseDone(guard.routinePending());
     if (!done.length) return queue;
-    // A missing planned duration falls back to elapsed time in plannedSeconds.
-    for (const step of done) if (!Number.isFinite(step.seconds)) step.seconds = 0;
     const next = addDone(queue, done, uuid);
     await writeQueue(next);
-    // The native prefix includes skipped slots. A shorter ack would replay a saved finish.
-    if (!cancelled()) guard.routineAck(JSON.parse(raw).length);
+    guard.routineAck(done.length);
     return next;
   }
   const done = parseDone(guard?.routineDrain?.());
@@ -67,7 +63,7 @@ const statusOf = (error: unknown): number => (error instanceof ApiFailure ? erro
  * either this same session (created before, the answer lost) or the focus timer's own running session: the first
  * goes on to finish it, the second waits for a later try. Network trouble also waits.
  */
-async function sendFocus(entry: PendingDone, cancelled: () => boolean): Promise<PendingDone> {
+async function sendFocus(entry: PendingDone): Promise<PendingDone> {
   let next = entry;
   if (!next.focusStarted) {
     try {
@@ -80,7 +76,7 @@ async function sendFocus(entry: PendingDone, cancelled: () => boolean): Promise<
       });
       next = { ...next, focusStarted: true };
     } catch (error) {
-      if (cancelled() || statusOf(error) !== 409) return next;
+      if (statusOf(error) !== 409) return next;
       try {
         const existing = await api.focusSession(next.focusId);
         next = { ...next, focusStarted: true, focusDone: existing.status !== 'running' };
@@ -89,7 +85,7 @@ async function sendFocus(entry: PendingDone, cancelled: () => boolean): Promise<
       }
     }
   }
-  if (cancelled() || next.focusDone) return next;
+  if (next.focusDone) return next;
   try {
     await api.finishFocus(next.focusId, { status: 'completed', ended_at: new Date(next.endedAt).toISOString() });
     return { ...next, focusDone: true };
@@ -118,7 +114,6 @@ export function useRoutineReconcile(): void {
     // From app start: a run that is already going (or starts before the list has loaded) gets the 허용 앱 list.
     followAllowedApps();
     let cancelled = false;
-    const isCancelled = () => cancelled;
     let busy = false;
     let again = false;
     const reconcile = async () => {
@@ -130,11 +125,7 @@ export function useRoutineReconcile(): void {
       busy = true;
       try {
         refreshRun();
-        // Retry a transient read while this account still owns the native results.
-        const queue = await readQueue().catch(readQueue).catch(() => null);
-        if (cancelled || !queue) return;
-        const initialQueue = await takeFromEngine(queue, isCancelled).catch(() => null);
-        if (cancelled || !initialQueue) return;
+        const initialQueue = await takeFromEngine(await readQueue());
         let activeMeta = await loadActiveRunMeta();
         if (cancelled) return;
         if (!initialQueue.length) {
@@ -151,7 +142,6 @@ export function useRoutineReconcile(): void {
         const dayStartHour = getPersonalPrefs().dayStartHour;
         const metaMap = getHabitMetaMap();
         for (let i = 0; i < initialQueue.length; i += 1) {
-          if (cancelled) return;
           let entry = initialQueue[i];
           if (isBreakStepId(entry.id)) {
             await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
@@ -165,17 +155,6 @@ export function useRoutineReconcile(): void {
             continue;
           }
           if (!entry.checked) {
-            let date: string;
-            let setDate: string;
-            try {
-              const ended = Temporal.Instant.fromEpochMilliseconds(entry.endedAt);
-              date = logicalToday(habit?.timezone ?? deviceTimeZone(), dayStartHour, ended).toString();
-              // Set counts use the day on this device, even for habits kept in another zone.
-              setDate = logicalToday(deviceTimeZone(), dayStartHour, ended).toString();
-            } catch (error) {
-              if (!(error instanceof RangeError)) throw error;
-              return; // Retry in order, before consuming run metadata or pruning this finish.
-            }
             let matchedStep: ActiveRunStepMeta | undefined;
             if (activeMeta && !entry.counted) {
               const matchIdx = activeMeta.focusSteps.findIndex(
@@ -187,6 +166,14 @@ export function useRoutineReconcile(): void {
                 saveActiveRunMeta(activeMeta);
               }
             }
+            const date = logicalToday(
+              habit?.timezone ?? deviceTimeZone(),
+              dayStartHour,
+              Temporal.Instant.fromEpochMilliseconds(entry.endedAt),
+            ).toString();
+            // Set counts belong to the day this device shows (see run.ts), which a habit kept elsewhere may not share.
+            const setDate = logicalToday(deviceTimeZone(), dayStartHour,
+              Temporal.Instant.fromEpochMilliseconds(entry.endedAt)).toString();
             if (activeMeta?.kind === 'rotation' && activeMeta.groupId && matchedStep?.itemKey) {
               recordGroupSlotDone({
                 date: setDate,
@@ -222,10 +209,8 @@ export function useRoutineReconcile(): void {
                 if (!entry.counted) {
                   entry = { ...entry, counted: true };
                   await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
-                  if (cancelled) return;
                 }
                 const logs = await loadHabitHistory(habit.id, date);
-                if (cancelled) return;
                 if (logs) {
                   const log = logs.find((item) => item.log_date === date);
                   if (!dayMet(habit, log)) {
@@ -234,7 +219,6 @@ export function useRoutineReconcile(): void {
                     tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
                     // On the disk before the entry says so: a process killed in between would lose the check-in.
                     await checkpointWrites().catch(() => {});
-                    if (cancelled) return;
                     names.push(habit.name);
                   }
                   entry = { ...entry, checked: true };
@@ -249,9 +233,7 @@ export function useRoutineReconcile(): void {
             if (entry.checked && !initialQueue[i].checked) {
               await writeQueue(reconcileCheckpoint([...processed, entry], initialQueue, i, Date.now())).catch(() => {});
             }
-            if (cancelled) return;
-            const sent = await sendFocus(entry, isCancelled);
-            if (cancelled) return;
+            const sent = await sendFocus(entry);
             if (sent.focusDone && !entry.focusDone) focusWritten = true;
             entry = sent;
           }
@@ -259,10 +241,8 @@ export function useRoutineReconcile(): void {
           // Persist progress against the immutable `initialQueue` snapshot so a killed process never sends a part twice.
           await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
         }
-        if (cancelled) return;
         const remainingQueue = prunePending(processed, Date.now());
         await writeQueue(remainingQueue).catch(() => {});
-        if (cancelled) return;
         if (!isRoutineRunActive() && remainingQueue.length === 0 && activeMeta) {
           saveActiveRunMeta(null);
         }

@@ -64,7 +64,7 @@ export function planReminders(
     const maxSteps = repeatsAhead ? MAX_REPEAT_STEPS : 1;
     let scheduled = 0;
     for (let step = 0; occurrence && scheduled < maxPerTask && step < maxSteps; step++) {
-      const at = safely(() => alertTime(task, occurrence!, settings, own));
+      const at = alertTime(task, occurrence, settings, own);
       if (at === null || at > horizon) break;
       if (at > now) {
         planned.push({ id: reminderId(task.id, occurrence), taskId: task.id, occurrence, at });
@@ -123,8 +123,7 @@ export function planHabitReminders(habits: HabitReminderInput[], now: number, da
     if (!match) continue;
     const hour = Number(match[1]);
     const dayStart = clampDayStart(habit.dayStartHour ?? 0);
-    const today = safely(() => logicalToday(habit.timezone, dayStart, Temporal.Instant.fromEpochMilliseconds(now)));
-    if (!today) continue;
+    const today = logicalToday(habit.timezone, dayStart, Temporal.Instant.fromEpochMilliseconds(now));
     for (let offset = 0; offset < days; offset++) {
       const date = today.add({ days: offset });
       if (habit.doneThrough && Temporal.PlainDate.compare(date, Temporal.PlainDate.from(habit.doneThrough)) <= 0) continue;

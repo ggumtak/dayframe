@@ -187,9 +187,7 @@ function FocusLiveNotificationBridgeInner() {
 
   useEffect(() => {
     if (!FocusLiveNotification) return;
-    const sub = FocusLiveNotification.addListener('onFocusLiveAction', event => {
-      if (event?.action) answer(event.action);
-    });
+    const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => answer(action));
     return () => {
       sub.remove();
     };

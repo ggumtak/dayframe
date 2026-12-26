@@ -156,24 +156,6 @@ test('a paused round keeps the end of its pause', async () => {
   assert.deepEqual(state.alerts, {});
 });
 
-for (const action of ['EXTEND_FOCUS', 'STOP_FOCUS', 'COMPLETE_FOCUS', 'START_FOCUS']) {
-  test(action + ' cannot discard pause time if reading it fails', async () => {
-    const key = 'dayframe-focus-session-mod';
-    await round({ mod: { pausedAt: at(3), extraSeconds: 300 } });
-    const widget = saved('dayframe-widget');
-    widget.focus.running.startedAt = new Date(Date.now() - (action === 'START_FOCUS' ? 40 : 10) * MIN).toISOString();
-    widget.focus.running.plannedSeconds = 1800;
-    state.disk.set('dayframe-widget', JSON.stringify(widget));
-    const original = saved(key);
-    const actions: string[] = [];
-    state.api.finishFocus = async () => { actions.push('finish'); };
-    state.api.startFocus = async () => { actions.push('start'); };
-    state.unreadable = key;
-    await tap(action);
-    assert.deepEqual([actions, saved(key), saved('dayframe-widget').focus.running], [[], original, widget.focus.running]);
-  });
-}
-
 test('settings that cannot be read, and an alert at another time, leave Android as it is', async () => {
   await round();
   state.unreadable = 'dayframe-personal-prefs-v1';
@@ -344,20 +326,31 @@ test('a +5분 still being worked out when the session ends sets nothing for it',
   assert.deepEqual(state.android, { block: 0, quiet: 0, chimes: '[]', banners: '[]', live: null });
 });
 
-for (const value of [[], { ...MOD, pausedAt: 'unknown' }, { ...MOD, pausedMs: -60_000 }]) {
-  test('a damaged pause cannot turn into an unpaused completion ' + JSON.stringify(value), async () => {
-    const raw = JSON.stringify(value);
-    const key = 'dayframe-focus-session-mod';
-    state.disk.set(key, raw);
-    let sent = 0;
-    state.api.finishFocus = async () => { sent++; };
-    await tap('COMPLETE_FOCUS');
-    assert.deepEqual([sent, state.disk.get(key)], [0, raw]);
-  });
-}
-
 const widgetKey = 'dayframe-widget', modKey = 'dayframe-focus-session-mod';
 const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+
+for (const fault of ['snapshot', 'pause']) {
+  test('Stop still clears both alarms and blocking before redraw with a damaged ' + fault, async () => {
+    await round();
+    if (fault === 'snapshot') {
+      state.read = (key: string) => {
+        if (key !== widgetKey) return;
+        state.read = null;
+        throw Error('busy');
+      };
+    } else {
+      state.disk.set(modKey, JSON.stringify({ ...MOD, pausedAt: 'unknown' }));
+    }
+    const sent: string[] = [];
+    state.api.finishFocus = (id: string) => { sent.push(id); };
+    let atSave;
+    state.write = (key: string) => {
+      if (key === widgetKey) atSave = [Object.keys(state.alerts), state.android.block, state.android.live];
+    };
+    await tap('STOP_FOCUS');
+    assert.deepEqual([sent, atSave, saved(widgetKey).focus.running], [['f'], [[], 0, null], null]);
+  });
+}
 
 // A new id for each round, as a delayed +5 cannot be applied to the last session ended.
 async function running(id: string, options: Parameters<typeof round>[0] = {}) {

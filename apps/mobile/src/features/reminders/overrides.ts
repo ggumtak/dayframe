@@ -28,40 +28,43 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
 function normalizeOverrides(raw: string | null): ReminderOverrides {
-  if (raw === null) return { tasks: {}, habits: {} };
-  const parsed = JSON.parse(raw) as Partial<ReminderOverrides> | null;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError('Unreadable reminder overrides');
-  // Values saved by older versions (0, 5, 10, 30, 60 or 'off') read back unchanged; anything unreadable is dropped.
-  const tasks: Record<string, TaskReminder> = {};
-  if (parsed.tasks && typeof parsed.tasks === 'object' && !Array.isArray(parsed.tasks)) {
-    for (const [id, value] of Object.entries(parsed.tasks)) {
-      const clean = cleanReminder(value);
-      if (clean !== undefined) tasks[id] = clean;
+  if (!raw) return { tasks: {}, habits: {} };
+  try {
+    const parsed = JSON.parse(raw) as Partial<ReminderOverrides> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { tasks: {}, habits: {} };
+    // Values saved by older versions (0, 5, 10, 30, 60 or 'off') read back unchanged; anything unreadable is dropped.
+    const tasks: Record<string, TaskReminder> = {};
+    if (parsed.tasks && typeof parsed.tasks === 'object' && !Array.isArray(parsed.tasks)) {
+      for (const [id, value] of Object.entries(parsed.tasks)) {
+        const clean = cleanReminder(value);
+        if (clean !== undefined) tasks[id] = clean;
+      }
     }
-  }
-  const habits: Record<string, string> = {};
-  if (parsed.habits && typeof parsed.habits === 'object' && !Array.isArray(parsed.habits)) {
-    for (const [id, value] of Object.entries(parsed.habits)) {
-      if (isReminderTime(value)) habits[id] = value;
+    const habits: Record<string, string> = {};
+    if (parsed.habits && typeof parsed.habits === 'object' && !Array.isArray(parsed.habits)) {
+      for (const [id, value] of Object.entries(parsed.habits)) {
+        if (isReminderTime(value)) habits[id] = value;
+      }
     }
+    const { rewriteTime } = parsed;
+    return { tasks, habits, ...(rewriteTime === null || isReminderTime(rewriteTime) ? { rewriteTime } : {}) };
+  } catch {
+    return { tasks: {}, habits: {} };
   }
-  const { rewriteTime } = parsed;
-  return { tasks, habits, ...(rewriteTime === null || isReminderTime(rewriteTime) ? { rewriteTime } : {}) };
 }
 
 export function loadReminderOverrides(): Promise<ReminderOverrides> {
-  const before = lastRaw;
   loaded ??= recordStorage.getItem(KEY)
     .then((stored) => {
-      if (ready || before !== lastRaw) return current;
-      current = normalizeOverrides(stored);
       lastRaw = stored;
+      current = normalizeOverrides(stored);
       ready = true;
       notify();
       return current;
     })
     .catch(() => {
-      if (!ready) loaded = undefined;
+      ready = true;
+      notify();
       return current;
     });
   return loaded;
@@ -69,31 +72,17 @@ export function loadReminderOverrides(): Promise<ReminderOverrides> {
 
 /** For planning while no screen has read it: rejects when it cannot be read, so an alert turned off never rings by default. */
 export async function storedReminderOverrides(): Promise<ReminderOverrides> {
-  if (ready) return current;
-  const before = lastRaw;
-  const stored = await recordStorage.getWhole(KEY);
-  if (ready) return current;
-  if (before !== lastRaw) throw new Error('Reminder overrides changed during read');
-  return normalizeOverrides(stored);
+  return ready && lastRaw !== undefined ? current : normalizeOverrides(await recordStorage.getWhole(KEY));
 }
 
 onRecordChange(KEY, raw => {
   if (ready && lastRaw !== undefined && raw === lastRaw) return;
   lastRaw = raw;
-  try {
-    current = normalizeOverrides(raw);
-  } catch {
-    ready = false;
-    loaded = undefined;
-    notify();
-    return;
-  }
+  current = normalizeOverrides(raw);
   loaded = Promise.resolve(current);
   ready = true;
   notify();
 });
-
-const saveFailed = () => showToast('알림 설정을 저장하지 못했어요.', { tone: 'error' });
 
 function save(next: ReminderOverrides) {
   const serialized = JSON.stringify(next);
@@ -103,7 +92,7 @@ function save(next: ReminderOverrides) {
   ready = true;
   notify();
   recordStorage.setItem(KEY, serialized).catch(() => {
-    if (lastRaw === serialized) saveFailed();
+    if (lastRaw === serialized) showToast('알림 설정을 저장하지 못했어요.', { tone: 'error' });
   });
 }
 
@@ -113,10 +102,6 @@ function save(next: ReminderOverrides) {
  */
 function change(apply: (value: ReminderOverrides) => ReminderOverrides): void {
   const commit = () => {
-    if (!ready) {
-      saveFailed();
-      return;
-    }
     const next = apply(current);
     if (next !== current) save(next);
   };

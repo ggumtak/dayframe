@@ -25,7 +25,7 @@ import { CALENDAR_RANGE, type WidgetDoneToday, type WidgetFocus, type WidgetHabi
 import { retryPendingQuickAdds, saveWidget } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
-import { deviceTimeZone, logicalDayStart, logicalToday, refreshDeviceTimeZone, Temporal } from '@/lib/dates';
+import { deviceTimeZone, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -33,7 +33,7 @@ import { showToast } from '@/lib/toast';
 import { alertsAllowedSincePlan, alertsHeldForFetch, type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
 import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
 
-import { loadReminderOverrides, useReminderOverrides, useReminderOverridesReady } from './overrides';
+import { useReminderOverrides, useReminderOverridesReady } from './overrides';
 import { useReminderSettings } from './settings';
 
 const combineHabitLogData = (results: UseQueryResult<HabitLog[], Error>[]) =>
@@ -150,20 +150,16 @@ export function BackgroundSync() {
     // Recheck when returning from Android's permission question or settings.
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'active') return;
-      if (!overridesReady) void loadReminderOverrides();
-      if (refreshDeviceTimeZone() !== deviceZone || overrides.rewriteTime) setRefreshAlerts(n => n + 1);
+      if (overrides.rewriteTime) setRefreshAlerts(n => n + 1);
       else void alertsAllowedSincePlan().then(allowed => { if (allowed) setRefreshAlerts(n => n + 1); });
     });
     return () => sub.remove();
-  }, [deviceZone, overrides.rewriteTime, overridesReady]);
+  }, [overrides.rewriteTime]);
   const { data: allHabits } = useHabits();
   const habitMeta = useHabitMetaMap();
   // The widget lists them as the 습관 tab does: by time group, each habit followed by the ones set to start after it.
   const habits = useMemo(() => habitDisplayOrder(
-    (allHabits ?? []).filter((habit) => {
-      if (habit.archived_at) return false;
-      try { Temporal.Now.instant().toZonedDateTimeISO(habit.timezone); return true; } catch { return false; }
-    }), (id) => habitMeta[id], (allHabits ?? []).map((habit) => habit.id),
+    (allHabits ?? []).filter((habit) => !habit.archived_at), (id) => habitMeta[id], (allHabits ?? []).map((habit) => habit.id),
   ), [allHabits, habitMeta]);
   const habitLogQueries = useMemo(
     () => habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
@@ -237,12 +233,12 @@ export function BackgroundSync() {
 
   const widgetSignature = useMemo(() => JSON.stringify([
     tasksSig, subtaskSig, projectsSig, doneToday.date, doneToday.count,
-    widgetHabits, widgetFocus, todayKey, deviceZone, startOfWeek, dayStartHour, timeFormat,
-  ]), [tasksSig, subtaskSig, projectsSig, doneToday, widgetHabits, widgetFocus, todayKey, deviceZone, startOfWeek, dayStartHour, timeFormat]);
+    widgetHabits, widgetFocus, todayKey, dayStartHour, timeFormat,
+  ]), [tasksSig, subtaskSig, projectsSig, doneToday, widgetHabits, widgetFocus, todayKey, dayStartHour, timeFormat]);
 
   const reminderSignature = useMemo(() => JSON.stringify([
-    tasksSig, projectsSig, settings, overrides, habitAlerts, todayKey, deviceZone, dayStartHour, timeFormat,
-  ]), [tasksSig, projectsSig, settings, overrides, habitAlerts, todayKey, deviceZone, dayStartHour, timeFormat]);
+    tasksSig, projectsSig, settings, overrides, habitAlerts, todayKey, dayStartHour, timeFormat,
+  ]), [tasksSig, projectsSig, settings, overrides, habitAlerts, todayKey, dayStartHour, timeFormat]);
 
   const latestWidget = useRef({ tasks, subtaskProgress, projects, doneToday, widgetHabits, widgetFocus });
   useEffect(() => {
@@ -323,23 +319,13 @@ export function BackgroundSync() {
   }, [settings.enabled]);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const refresh = () => {
+    const timer = setInterval(() => {
       if (!focusManager.isFocused() || !onlineManager.isOnline() || queryClient.isMutating()) return;
       void queryClient.refetchQueries({
         type: 'active', stale: true, predicate: query => query.queryKey[0] !== keys.update[0],
       }, { cancelRefetch: false });
-    };
-    const update = (state: string) => {
-      if (state === 'active') timer ??= setInterval(refresh, 180_000);
-      else {
-        clearInterval(timer);
-        timer = undefined;
-      }
-    };
-    const sub = AppState.addEventListener('change', update);
-    update(AppState.currentState ?? 'active');
-    return () => { clearInterval(timer); sub.remove(); };
+    }, 180_000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => onExternalChange(() => void invalidateAppQueries()), []);

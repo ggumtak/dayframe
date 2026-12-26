@@ -14,7 +14,7 @@ import { whileBusy } from '@/lib/inUse';
 const NOTIFICATION_TASK = 'dayframe-notification-actions';
 
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(NOTIFICATION_TASK, async ({ data }) => {
-  if (!data || typeof data !== 'object' || !('actionIdentifier' in data)) return;
+  if (!data || !('actionIdentifier' in data)) return;
   cancelIdleInstall();
   await whileBusy(() => handleReminderAction(data));
 });
