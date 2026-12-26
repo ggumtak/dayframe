@@ -55,23 +55,28 @@ test('account import is atomic and bounded, with independent active program and 
   assert.equal(book.has(templateKey('bad')), false);
   for (let i = 1; i < programLimits.added; i++) book = addProgram(book, data('alt' + i), 'cursor' + i, false);
   assert.throws(() => addProgram(book, data('full'), 'f'), /limit/);
+  // An extra argument from an untyped caller cannot raise the registration limit.
+  assert.throws(() => Reflect.apply(registerProgram, undefined, [programIndex(book), data('more').template, 'm', false, 40]), /limit/);
   assert.equal(programIndex(book).activeId, 'orb');
   assert.throws(() => saveIndex(book, index, index), /changed/);
 });
 
-test('a library an assistant filled past what the phone adds stays readable, usable and syncable', () => {
+test('an imported library of 40 stays readable, usable and syncable while the phone adds up to 8', () => {
   let book = addProgram(new Map(), data(), 'p');
-  let index = programIndex(book);
-  for (let i = 1; i < 24; i++) {
+  const index = structuredClone(programIndex(book));
+  for (let i = 1; i < 40; i++) {
     const { template } = data('alt' + i);
-    index = registerProgram(index, template, 'cursor' + i, false, 24);
+    const { id, name, importedAt } = template;
+    index.programs.push({ id, name, importedAt });
+    index.progress.push({ id, next: firstDay(), cursorId: 'cursor' + i });
     book = writePage(book, templateKey(template.id), template);
   }
   book = writePage(book, indexKey, index);
   checkQuota(book);
-  assert.equal(programIndex(book).programs.length, 24);
+  assert.equal(programIndex(book).programs.length, 40);
+  assert.equal(programLimits.added, 8);
   assert.equal(programIndex(book).activeId, 'orb');
-  assert.equal(programTemplate(book, 'alt23').id, 'alt23');
+  assert.equal(programTemplate(book, 'alt39').id, 'alt39');
   assert.throws(() => addProgram(book, data('more'), 'm'), /limit/);
 });
 

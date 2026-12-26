@@ -234,7 +234,7 @@ function Workout({ owner }: { owner: string }) {
           expanded={menu === item.id} open={editEntry} {...{ past, today, dayStart, start, remove, change, expand }} />;
       }}
       ListFooterComponent={<View style={styles.stack}>
-      {showRoutines && <MissingRoutineDrafts owner={owner} plans={plans} open={editEntry} />}
+      {showRoutines && <MissingRoutineDrafts owner={owner} plans={plans} programs={view.readable} focused={focused} open={editEntry} />}
       {showRoutines && <RestoreRotation owner={owner} book={book} />}
       {showRoutines && otherOrders(book).map((order, i) =>
         <Option key={i} label={'보관한 순서 · ' + order.map(e => e.name).join(' → ')}
