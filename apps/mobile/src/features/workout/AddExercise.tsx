@@ -65,7 +65,8 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
     input.current?.focus();
   }
   // The label beside its keys, or above them in large text.
-  const field = large ? { gap: space.xs } : [styles.row, { gap: space.md }];
+  const field = large ? { gap: space.xs } : [styles.row, { gap: space.sm }];
+  const keys = [styles.row, !large && { width: 168 }];
   const between = { minHeight: 48, justifyContent: 'space-between', alignContent: 'center' } as const;
   return <Panel title="운동 추가" close={close}>
     <TextInput ref={input} accessibilityLabel="운동 이름" autoFocus value={value.name} onChangeText={name => change({ ...value, name })}
@@ -75,7 +76,7 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
     <View style={{ gap: space.sm }}>
       <View style={field}>
         <Txt variant="smallStrong" tone="muted" style={!large && styles.fill}>세트</Txt>
-        <View style={[styles.row, !large && { width: 176 }]}>
+        <View style={keys}>
           <Step text="−" label="세트 수 줄이기" disabled={plan.sets <= 1} run={() => change({ ...value, sets: plan.sets - 1 })} />
           <View accessible accessibilityLabel={plan.sets + '세트'} style={styles.fill}>
             <Txt variant="heading" tabular numberOfLines={1} style={{ textAlign: 'center' }}>{plan.sets}</Txt>
@@ -84,8 +85,11 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
         </View>
       </View>
       <View style={field}>
-        <Txt variant="smallStrong" tone="muted" style={!large && styles.fill}>휴식 (초)</Txt>
-        <View style={[styles.row, !large && { width: 176 }]}>
+        <View style={!large && styles.fill}>
+          <Txt variant="smallStrong" tone="muted">휴식 (초)</Txt>
+          <Txt variant="small" tone="muted" tabular>{'기본 휴식 ' + standard + '초'}</Txt>
+        </View>
+        <View style={keys}>
           <Step text="−5" label="새 운동 휴식 5초 줄이기" disabled={!plan.rest} run={() => change({ ...value, rest: String(Math.max(0, plan.rest - 5)) })} />
           <View style={styles.fill}>
             <NumberInput id="" field="seconds" label="새 운동 휴식 초" active={resting} value={rest} change={rest => change({ ...value, rest })} />
@@ -94,11 +98,13 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
         </View>
       </View>
     </View>
-    <View style={[styles.wrap, between]}>
-      <Txt variant="small" tone="muted" tabular>{'기본 휴식 ' + standard + '초'}</Txt>
-      {!!rest && plan.rest !== standard && <Link text={plan.rest + '초를 기본으로 저장'} label={'기본 휴식, ' + plan.rest + '초를 기본으로 저장'}
-        run={() => setDefaultRest(plan.rest)} />}
-    </View>
+    {!!rest && plan.rest !== standard && <View style={{ alignItems: 'flex-end' }}>
+      <Link text={plan.rest + '초를 기본으로 저장'} label={'기본 휴식, ' + plan.rest + '초를 기본으로 저장'} run={() => {
+        // 추가 moves up into this place, so a second press of the same tap must not reach it.
+        last.current = { at: Date.now(), name: typed };
+        setDefaultRest(plan.rest);
+      }} />
+    </View>}
     <Button label="추가" disabled={!typed} onPointerDown={keepFocus} onPress={press} />
     {latest && <View style={styles.line} accessibilityLiveRegion="polite">
       <Icon name="check" size={16} color={colors.accentText} />

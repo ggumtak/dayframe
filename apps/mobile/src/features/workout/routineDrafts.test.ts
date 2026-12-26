@@ -100,7 +100,9 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const Keyboard = { addListener: native.event, dismiss: noop }, AccessibilityInfo = { sendAccessibilityEvent: noop };
   export const Platform = { OS: 'android', select: choices => choices.android }, StyleSheet = { create: Object }, useWindowDimensions = () => ({ width: 360, height: 780, fontScale: 1 });
   export const useTheme = () => ({ colors: {} }), space = {}, radius = {}, type = {}, CARD_GAP = 8, CARD_INSET = 12;
-  export const useSafeAreaInsets = () => ({ left: 0, right: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
+  const navigation = { setOptions: noop };
+  export const useNavigation = () => navigation;
+  export const useSafeAreaInsets = () => ({ left: 0, right: 0, bottom: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
   export const useSession = () => ({ account: phone.owner && { id: phone.owner } }), claimedAccountId = () => phone.owner;
   export const usePrograms = () => ({ view: phone.view(), date: '2026-12-20', sheets: noop, legacy: phone.legacy });
   export const useScreenFocused = () => phone.focused, useLocalSearchParams = () => ({}), KEY_PRIORITY = {};
@@ -899,10 +901,17 @@ test('routine drafts on the phone', async t => {
     await type(restField, '');
     assert.equal(find('기본 휴식, 90초를 기본으로 저장'), undefined);
     await type(restField, '120');
+    let now = 9000;
+    t.mock.method(Date, 'now', () => now);
     await tap('기본 휴식, 120초를 기본으로 저장');
     get('기본 휴식 120초');
     assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
+    // 추가 has moved into its place: the second press of a double tap adds nothing.
     await tap('추가');
+    assert.equal(input(exercise), 'Plain');
+    now += 500;
+    await tap('추가');
+    t.mock.restoreAll();
     await type(exercise, 'known');
     assert.equal(input(restField), '150');
     get('5세트');
