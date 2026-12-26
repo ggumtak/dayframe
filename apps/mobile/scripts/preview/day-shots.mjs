@@ -121,7 +121,7 @@ export default [
   failed('wide', 'list', { width: 1280, height: 800 }),
   { name: 'day-360-tomorrow', path: '/', storage, viewport: SMALL, steps: [swipe(-150), { wait: 600 }] },
   { name: 'day-kinds', path: '/', storage, steps: [{ hold: { label: '오늘은 출근하는 날' } }, { wait: 600 }] },
-  { name: 'habits-filter-rest', path: '/habits', storage, steps: [{ click: { label: '쉬는 날 습관 보기' } }, { wait: 300 }] },
+  { name: 'habits-filter-rest', path: '/habits', storage, steps: [{ click: { label: '습관 메뉴' } }, { wait: 450 }, { click: { label: '쉬는 날 습관 보기' } }, { wait: 300 }, { expectText: "'쉬는 날' 습관을 보고 있어요" }] },
   { name: 'settings-today', path: '/settings/today', storage },
   cleanup('day-cleanup-list', [{ expectText: '이름이 같은 유형이 있어요. 하나로 합칠 수 있어요.' }, { expectText: '없는 유형에 연결된 습관' }]),
   cleanup('day-cleanup-panel', [openRow(/^주말, 습관 1개/), { wait: 300 }, { expectText: '연결된 습관' }]),

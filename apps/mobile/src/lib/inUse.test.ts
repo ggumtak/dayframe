@@ -115,7 +115,7 @@ test('every other text box was checked for text that outlives it', () => {
     // Goes away with its box, or with the sheet around both.
     'features/dayType/DayKindEditor.tsx': 1, 'features/dayType/DayKindSettings.tsx': 1, 'features/focus/MinuteControl.tsx': 1,
     'features/growth/PracticeEditor.tsx': 4, 'features/growth/SessionEditor.tsx': 6, 'features/growth/Week.tsx': 1,
-    'features/habits/HabitLookPicker.tsx': 1, 'features/habitSteps/HabitSteps.tsx': 1, 'features/reading/BookEditor.tsx': 7,
+    'features/habits/HabitCard.tsx': 1, 'features/habits/HabitLookPicker.tsx': 1, 'features/habitSteps/HabitSteps.tsx': 1, 'features/reading/BookEditor.tsx': 7,
     'features/reading/GoalEditor.tsx': 2, 'features/reading/ProgressEditor.tsx': 2, 'features/reminders/ReminderChips.tsx': 2,
     'features/routineRun/RoutineRunSetup.tsx': 5, 'features/tasks/TaskList.tsx': 1, 'features/tasks/TaskPomoRow.tsx': 1,
     'features/workout/program/ImportPreview.tsx': 1, 'features/workout/program/Measures.tsx': 1,

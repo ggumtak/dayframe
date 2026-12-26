@@ -71,6 +71,12 @@ function useSteps(owner: string, habit: string, date: string) {
   return { steps: failed ? null : steps, retry };
 }
 
+/** How far today's items of a habit are, for a row that only says so. */
+export function useStepCount(habit: string, date: string): { done: number; total: number } {
+  const { steps } = useSteps(claimedAccountId() ?? '', habit, date);
+  return useMemo(() => ({ done: steps?.filter((step) => step.checked).length ?? 0, total: steps?.length ?? 0 }), [steps]);
+}
+
 function notify(error: unknown) {
   showToast(error instanceof Error && [c.date, c.load, c.missing, c.stale].includes(error.message) ? error.message : c.save, { tone: 'error' });
 }
@@ -135,7 +141,7 @@ export function StepDraft({ habit, date, original, close, current }: {
  * Every item is done but the habit is not, as after a last tick made offline. Says so and offers the habit's own
  * check. Nothing is written until it is tapped.
  */
-function StepsUnrecorded({ habit, date }: { habit: Habit; date: string }) {
+export function StepsUnrecorded({ habit, date }: { habit: Habit; date: string }) {
   const { data } = useHabitLogs(habit.id, false);
   const { setLog } = useHabitActions();
   const { pressBlocked } = useSortableRow();
