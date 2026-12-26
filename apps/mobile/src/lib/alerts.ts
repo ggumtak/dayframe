@@ -63,6 +63,7 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
 
 /** Schedules the alert for `key`, replacing one already waiting. The system delivers it even if the app is closed. */
 export async function scheduleAlert(key: AlertKey, at: number, title: string, body: string): Promise<void> {
+  if (!Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) return;
   const request = ++revision[key];
   if (supported && key === 'workout') {
     await enqueue(key, () => Notifications.cancelScheduledNotificationAsync('dayframe-workout'));
@@ -94,9 +95,9 @@ export async function waitingAlerts(): Promise<Partial<Record<AlertKey, { at: nu
   const requests = supported ? await Notifications.getAllScheduledNotificationsAsync() : [];
   const waiting: Partial<Record<AlertKey, { at: number; title: string; body: string }>> = {};
   for (const key of ['focus', 'rest'] as const) {
-    const request = requests.find(({ identifier }) => identifier === 'dayframe-' + key);
+    const request = requests.find(item => item?.identifier === 'dayframe-' + key);
     const at = (request?.trigger as { value?: unknown } | null | undefined)?.value;
-    if (request && typeof at === 'number') waiting[key] = { at, title: request.content.title ?? '', body: request.content.body ?? '' };
+    if (request && typeof at === 'number') waiting[key] = { at, title: request.content?.title ?? '', body: request.content?.body ?? '' };
   }
   return waiting;
 }

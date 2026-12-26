@@ -2,7 +2,7 @@ import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, us
 import { StyleSheet, TextInput } from 'react-native';
 
 import { Card, Txt } from '@/components/ui';
-import { claimedAccountId } from '@/data/client';
+import { onRecordFlush, recordOwner } from '@/features/sync/storage';
 import { space, type, useTheme } from '@/theme';
 
 import { MAX_HAPPINESS_CHARS } from './rewrite';
@@ -19,7 +19,7 @@ export function RewriteHappiness({ date, stored, actions, endSweep }: {
   endSweep: () => void;
 }) {
   const { colors } = useTheme();
-  const [owner] = useState(claimedAccountId);
+  const [owner] = useState(recordOwner);
   const { inputProps, typedText, replaceText } = useWritingInput(stored);
   const draft = useRef(stored);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -27,9 +27,10 @@ export function RewriteHappiness({ date, stored, actions, endSweep }: {
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
-    if (owner === claimedAccountId()) saveHappiness(date, draft.current);
+    if (owner === recordOwner()) saveHappiness(date, draft.current);
   }, [date, owner]);
   useImperativeHandle(actions, () => ({ flush }), [flush]);
+  useEffect(() => onRecordFlush(flush), [flush]);
   useEffect(() => flush, [flush]);
   useEffect(() => {
     if (timer.current !== null || draft.current === stored) return;

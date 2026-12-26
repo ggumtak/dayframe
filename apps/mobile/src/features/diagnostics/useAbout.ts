@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { showCopied } from '@/lib/copiedToast';
@@ -21,19 +22,21 @@ export function useAbout() {
   const errors = useErrorLog();
   // "3분 전" keeps up while the screen stays open.
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
   // Read again on coming back, so the row is right after a trip to the phone's settings.
   const [chip, setChip] = useState(() => chipSummary(readChipStatus()));
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setChip(chipSummary(readChipStatus()));
-    });
-    return () => sub.remove();
-  }, []);
+  useFocusEffect(useCallback(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const update = (state: string) => {
+      clearInterval(timer);
+      if (state !== 'active') return;
+      setChip(chipSummary(readChipStatus()));
+      setNow(Date.now());
+      timer = setInterval(() => setNow(Date.now()), 30_000);
+    };
+    const sub = AppState.addEventListener('change', update);
+    update(AppState.currentState ?? 'active');
+    return () => { sub.remove(); clearInterval(timer); };
+  }, []));
 
   const copyLog = async () => {
     try {
