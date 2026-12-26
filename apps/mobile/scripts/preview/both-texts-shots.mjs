@@ -57,6 +57,64 @@ const plan = async page => {
   assert.equal(await last(page, label).inputValue(), '전날 보내기 점심 전에 꼭\n받는 사람 확인하기');
   await page.keyboard.press('Escape');
 };
+const APART = '작성한 글을 실수노트에 따로 저장했어요.';
+const fields = {
+  plan: { label: '1번 실수 개선 방법', stored: value => value.entries[0].fixPlan, own: value => value.entries.slice(1).map(entry => entry.fixPlan),
+    change: text => `value.entries[0].fixPlan = '${text}'; return value;` },
+  promise: { label: '다음 주 한 가지 다짐', stored: value => value.reviews[saturday].weeklyCommitment, own: value => value.entries.slice(1).map(entry => entry.rawText),
+    change: text => `value.reviews['${saturday}'].weeklyCommitment = '${text}'; return value;` },
+};
+const theirs = '비 오는 날에는 더 일찍 나서기. '.repeat(70).trim(), later = '눈 오는 날에는 더 일찍 나서기. '.repeat(70).trim();
+/** A text without room beside this one arrives between two keys, and typing goes on through seven pauses. */
+const long = ({ label, stored, own, change }, { again = false, closed = false } = {}) => async page => {
+  let typed = '가방은 전날 밤에 싸 두기. '.repeat(75).trim();
+  const box = () => last(page, label);
+  const type = async text => { typed += text; await page.keyboard.type(text, { delay: 15 }); };
+  await box().click();
+  await box().fill(typed);
+  await settled(page, mistakes, stored, typed);
+  await page.keyboard.press('Control+End');
+  await type(' 점심');
+  await elsewhere(page, mistakes, change(theirs));
+  for (let i = 0; i < 7; i++) {
+    await type(' ' + i);
+    await page.waitForTimeout(450);
+    assert.equal(await box().inputValue(), typed, 'the box keeps what is typed in it');
+    if (again && i === 3) await elsewhere(page, mistakes, change(later));
+  }
+  const kept = again ? later : theirs;
+  await settled(page, mistakes, stored, kept);
+  await settled(page, mistakes, value => own(value).join('|'), typed);
+  if (closed) {
+    // Typed right before the app goes away.
+    await type(' 끝');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(400);
+    await settled(page, mistakes, value => own(value).join('|'), typed);
+    return;
+  }
+  await type(' 끝');
+  await page.keyboard.press('Escape');
+  await box().evaluate(el => el.blur());
+  await page.getByText(APART, { exact: true }).waitFor({ timeout: 3000 });
+  await settled(page, mistakes, value => own(value).join('|'), typed);
+  await page.getByText(kept, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 3000 });
+  // A 다짐 stands in the list, after its number.
+  await page.getByText(typed).filter({ visible: true }).first().waitFor({ timeout: 3000 });
+  await box().scrollIntoViewIfNeeded();
+};
+/** Typed, taken back, and another text came in between: the box shows what is stored. */
+const undone = async page => {
+  const { label, stored } = fields.plan, joined = '전날 보내기\n받는 사람 확인하기';
+  await last(page, label).click();
+  await last(page, label).fill('전날 보내기!');
+  await elsewhere(page, mistakes, "value.entries[0].fixPlan += '\\n받는 사람 확인하기'; return value;");
+  await page.waitForTimeout(60);
+  await last(page, label).fill('전날 보내기');
+  await settled(page, mistakes, stored, joined);
+  await page.waitForTimeout(500);
+  assert.equal(await last(page, label).inputValue(), joined);
+};
 const insight = async page => {
   await page.getByLabel('깨달음: 걸으면 생각이 정리된다.', { exact: true }).click();
   await last(page, '내용 고치기').fill('아침에 걸으면 생각이 정리된다.');
@@ -80,12 +138,18 @@ const quote = (mine, theirs) => async page => {
   await page.getByRole('button', { name: '취소', exact: true }).filter({ visible: true }).last().click();
 };
 const habit = '/habit/' + ids.weeklyHabit;
-const long = quote('하루에 한 번이면 충분하고 못 한 날은 그냥 내일 하면 된다', '이불이 보송보송하면 잠도 잘 온다는 것을 꼭 기억하기로 하자');
+const longQuote = quote('하루에 한 번이면 충분하고 못 한 날은 그냥 내일 하면 된다', '이불이 보송보송하면 잠도 잘 온다는 것을 꼭 기억하기로 하자');
 
 export default [
   shot('plan', '/diary?section=mistake', plan),
+  shot('plan-long', '/diary?section=mistake', long(fields.plan)),
+  shot('plan-again', '/diary?section=mistake', long(fields.plan, { again: true })),
+  shot('plan-closed', '/diary?section=mistake', long(fields.plan, { closed: true })),
+  shot('promise-long', '/diary?section=mistake', long(fields.promise, { again: true }), { storage: { ...storage,
+    [mistakes]: JSON.stringify({ entries: [note], reviews: { [saturday]: { weekSaturday: saturday, weeklyInsight: null, weeklyCommitment: '', organizedAt: null, updatedAt: createdAt } } }) } }),
+  shot('undone', '/diary?section=mistake', undone),
   shot('insight', '/diary?section=insight', insight),
   shot('quote', habit, quote('조금씩', '꾸준히')),
-  shot('quote-long', habit, long, { viewport: { width: 320, height: 660 } }),
-  shot('quote-large', habit, long, { viewport: { width: 320, height: 660 }, initScript: rpc + releases + largeText }),
+  shot('quote-long', habit, longQuote, { viewport: { width: 320, height: 660 } }),
+  shot('quote-large', habit, longQuote, { viewport: { width: 320, height: 660 }, initScript: rpc + releases + largeText }),
 ];
