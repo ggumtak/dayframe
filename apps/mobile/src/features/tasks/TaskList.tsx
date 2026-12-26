@@ -24,7 +24,6 @@ import { radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { useDailyFocus } from './mitStore';
 import { ScheduleSheet } from './ScheduleSheet';
-import { SectionLine } from '@/features/today/SectionLine';
 import { SubtaskMenu } from './SubtaskMenu';
 import { TaskElapsedContext, TaskWaitContext } from './taskLinks';
 import { TaskMenu } from './TaskMenu';
@@ -291,15 +290,13 @@ export interface TaskRowsProps {
   focusedTaskId?: string | null;
   /** `today`: the quiet 오늘 row (title + time); see `TaskRow`. */
   variant?: 'default' | 'today' | 'matrix';
-  /** 오늘's 지금 task: its row carries the `지금` badge. */
-  badge?: import('@/features/tasks/todayList').TodayBadge | null;
-  /** The row the 저녁 heading stands above; from there on rows do not repeat the mark. */
-  eveningFrom?: string | null;
+  /** 오늘's 지금 task: its row carries the `지금` badge, and the word 시작 unless it is being worked on. */
+  badge?: (import('@/features/tasks/todayList').TodayBadge & { working?: boolean }) | null;
 }
 
 type TaskRowRendererProps = Pick<TaskRowsProps,
   'model' | 'hideStart' | 'hideDate' | 'hideProject' | 'selectedIds' | 'onToggleSelect' | 'onStartSelect' | 'onSurface' | 'focusedTaskId'
-  | 'variant' | 'badge' | 'eveningFrom'> & {
+  | 'variant' | 'badge'> & {
   /** The rows sit in a `SortableList`, which turns a hold into its `onHold` (so the rows leave out their long press). */
   inSortable: boolean;
 };
@@ -310,7 +307,7 @@ type TaskRowRendererProps = Pick<TaskRowsProps,
  */
 export function useTaskRowRenderers({
   model, hideStart, hideDate, hideProject, selectedIds: selectedProp, onToggleSelect: toggleProp, onStartSelect: startProp,
-  onSurface, focusedTaskId, variant, badge, eveningFrom, inSortable,
+  onSurface, focusedTaskId, variant, badge, inSortable,
 }: TaskRowRendererProps) {
   const { colors, taskTitleFace } = useTheme();
   const { widthClass } = useLayout();
@@ -359,14 +356,13 @@ export function useTaskRowRenderers({
     const hasAnySubtasks = (children.get(task.id)?.length ?? 0) + doneSubtasks.length > 0;
     const isExpanded = !nested && isExpandedRow(task);
     const projectId = hideProject ? null : task.project_id;
-    const row = (
+    return (
       <TaskRow
         task={task} hideStart={hideStart || !focusable.has(task.id)} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
-        underEvening={!!eveningFrom}
         badge={!nested && badge?.id === task.id ? badge.label : undefined}
-        namedStart={!nested && badge?.id === task.id && badge.start}
+        namedStart={!nested && badge?.id === task.id && !badge.working}
         projectName={projectId ? projectNames.get(projectId) : undefined}
         subtaskProgress={progress.get(task.id)}
         subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
@@ -377,7 +373,6 @@ export function useTaskRowRenderers({
         isSubtask={nested || !!task.parent_task_id} inlineSubtask={nested}
         swipeEnabled={!selecting && variant !== 'matrix'} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
     );
-    return !nested && eveningFrom === task.id ? <View><SectionLine title="저녁" />{row}</View> : row;
   };
 
   /** A row's inline subtasks (when expanded): dragged with the row, but outside its long-press detector. */
@@ -442,7 +437,7 @@ export const ROWS_SHOWN = 50;
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideStart, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
-  focusedTaskId, variant, badge, eveningFrom, staticLayout, later,
+  focusedTaskId, variant, badge, staticLayout, later,
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -450,7 +445,7 @@ export const TaskRows = memo(function TaskRows({
   const selecting = (selectedIds !== undefined ? selectedIds : selection?.selectedIds ?? null) !== null;
   const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
-    model, hideStart, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, badge, eveningFrom,
+    model, hideStart, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, badge,
     inSortable: allowSort,
   });
   const restingBackground = useRowBackground();

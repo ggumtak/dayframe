@@ -76,8 +76,6 @@ export interface TaskRowProps {
   isMit?: boolean;
   /** Marked for "오늘 저녁". */
   isEvening?: boolean;
-  /** The row stands under a 저녁 heading, so it does not repeat the mark. */
-  underEvening?: boolean;
   /** The highlighted task stays a normal, actionable row. */
   badge?: '지금' | '다음' | '추천';
   /** Its start button says 시작 where the other rows show ▶. Both start that one task. */
@@ -189,7 +187,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 
 export const TaskRow = memo(function TaskRow({
   task, elapsed, waitLabel, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate, hideStart,
-  isLast, isMit, isEvening, underEvening, badge, namedStart, selectable, selected, onToggleSelect,
+  isLast, isMit, isEvening, badge, namedStart, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
   variant = 'default', isSubtask = !!task.parent_task_id, inlineSubtask,
 }: TaskRowProps) {
@@ -436,12 +434,11 @@ export const TaskRow = memo(function TaskRow({
     ...(planned ? [{ key: 'planned', text: planned, color: colors.textMuted, strong: false }] : []),
     ...(task.recurrence_rule ? [{ key: 'repeat', text: '반복', color: colors.textMuted, strong: false }] : []),
   ];
-  const showEvening = !!isEvening && !underEvening;
   const subtaskText = `하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}`;
-  const details = facts.length || isMit || showEvening || subtaskCount ? (
+  const details = facts.length || isMit || isEvening || subtaskCount ? (
     <View style={styles.todayLine}>
       {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
-      {showEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
+      {isEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
       {facts.map((fact, index) => (
         <Text key={fact.key} style={[(fact.strong ? type.smallStrong : type.small) as TextStyle, styles.tabular, { color: fact.color }]}>
           {fact.text}{index < facts.length - 1 ? ' ·' : ''}

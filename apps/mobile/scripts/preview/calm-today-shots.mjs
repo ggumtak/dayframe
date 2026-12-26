@@ -14,7 +14,9 @@ const base = {
 };
 const FIRST = '팀 스탠드업', OTHER = '우유랑 계란 사기';
 const open = createFixtures().tasks.filter((_, i) => [2, 3, 4, 5, 7].includes(i));
-const EVENING_HABIT = createFixtures().habits.find(habit => habit.name === '독서 20분').id;
+const { habits, habitLogs } = createFixtures();
+const TODAY = new Date(MORNING + 9 * 3600e3).toISOString().slice(0, 10);
+const doneHabits = habits.filter(habit => habitLogs.some(log => log.habit_id === habit.id && log.log_date === TODAY && log.status === 'completed'));
 const FIXED = ['서랍 열기', '더 보기', '할 일 빠른 추가', '시간표 보기', runCopy.start];
 
 const named = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
@@ -138,13 +140,12 @@ const day = [
     page => press(page, '오늘로 돌아가기'),
     page => named(page, runCopy.start).waitFor({ timeout: 4000 }),
   ])) },
-  { name: 'calm-habits', steps: run([page => press(page, '습관 5개 남음'), page => at(page, '/habits')]) },
-  // A filter left on 습관 must not hide what the line promises.
-  { name: 'calm-habits-filter', steps: run([
-    page => tab(page, '습관'),
-    page => page.getByText('출근하는 날', { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 }),
-    page => tab(page, '할 일'), page => press(page, '습관 5개 남음'), page => at(page, '/habits'),
-    async page => assert.equal(await page.locator('[aria-label*="물 8잔 마시기"]').filter({ visible: true }).count() > 0, true),
+  // The whole 습관 tab, finished habits too: a list of only the open ones would drop a step name being typed.
+  { name: 'calm-habits', steps: run([page => press(page, '습관 5개 남음'), page => at(page, '/habits'),
+    page => page.waitForFunction(() => !location.search, undefined, { timeout: 4000 }),
+    async page => {
+      for (const habit of doneHabits) await page.getByText(habit.name, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 4000 });
+    },
   ]) },
   // Asked for once, focused once: coming back from the timetable leaves the keyboard alone.
   { name: 'calm-feedback-focus', steps: run([
@@ -153,35 +154,6 @@ const day = [
     page => page.evaluate(() => document.activeElement.blur()),
     page => press(page, '시간표 보기'), page => press(page, '목록 보기'), page => page.waitForTimeout(700),
     async page => assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA'),
-  ]) },
-  // A run waits at a task that itself waits for another: neither the badge nor the bar offers it, the next one is offered.
-  { name: 'calm-run-waiting', storage: {
-    ...base.storage,
-    'dayframe-task-links-v1': JSON.stringify({ [open[1].id]: { kind: 'task', id: open[0].id } }),
-    'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date: new Date(MORNING).toISOString().slice(0, 10), index: 1, session: null,
-      steps: open.slice(0, 3).map(task => ({ id: task.id, due: task.due_at })) }),
-  }, steps: run([
-    async page => {
-      const lead = page.locator('[aria-label*="지금 할 일"]').filter({ visible: true });
-      assert.equal(await lead.count(), 1);
-      assert.match(await lead.getAttribute('aria-label'), new RegExp(open[2].title));
-      await says(page, runCopy.progress(3, 3));
-    },
-  ]) },
-  // The first task waits for a habit of the evening: it stands after it, the next one is 지금, and 저녁 shows it.
-  { name: 'calm-waiting', storage: {
-    ...base.storage, 'dayframe-personal-prefs-v1': JSON.stringify({ todayHabitsPosition: 'list' }),
-    'dayframe-habit-meta-v1': JSON.stringify({ [EVENING_HABIT]: { timeOfDay: 'evening' } }),
-    'dayframe-task-links-v1': JSON.stringify({ [open[0].id]: { kind: 'habit', id: EVENING_HABIT } }),
-  }, steps: run([
-    async page => {
-      const lead = page.locator('[aria-label*="지금 할 일"]').filter({ visible: true });
-      assert.equal(await lead.count(), 1);
-      assert.doesNotMatch(await lead.getAttribute('aria-label'), new RegExp(FIRST));
-      const y = async locator => (await locator.filter({ visible: true }).first().boundingBox()).y;
-      assert.ok(await y(page.getByLabel(FIRST + ' 완료', { exact: true })) > await y(page.getByText('독서 20분')), 'the task stands before its habit');
-    },
-    page => pickSlot('저녁')(page), page => row(page, FIRST), page => row(page, '저녁 운동 30분'),
   ]) },
   { name: 'calm-feedback', steps: run([
     page => gone(page, todayTitle),

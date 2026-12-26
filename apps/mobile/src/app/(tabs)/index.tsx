@@ -55,7 +55,7 @@ import { FeedbackLine } from '@/features/planning/FeedbackLine';
 import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
-import { nextTasks, startQueue, taskWindow, todayChain } from '@/features/tasks/nextTask';
+import { nextTasks, taskWindow, todayChain } from '@/features/tasks/nextTask';
 import { TaskElapsedContext, taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
@@ -63,8 +63,7 @@ import { arrangeToday, arrangeTodayEntries, habitKey, leadSchedule, manualRank, 
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createRowContextReuser, createTodayReuser, dayQuickAddDefaults, dayWord, filterTasksByTimeSlot,
-  groupByPriority, groupByTimeOfDay, overdueMoveCount, partitionDailyFocus, shownTasks, splitToday, taskTimeBucket, timeSlotCounts, tomorrowChoices,
-  type TodayBadge,
+  groupByPriority, groupByTimeOfDay, overdueMoveCount, partitionDailyFocus, shownTasks, splitToday, todayBadge, timeSlotCounts, tomorrowChoices,
   type TodayGrouping, type TodayTimeSlot,
 } from '@/features/tasks/todayList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
@@ -74,11 +73,9 @@ import { DaySwipe } from '@/features/today/DateStrip';
 import { habitRemaining } from '@/features/habits/remaining';
 import { DayPanel } from '@/features/today/DayPanel';
 import { DaySummary } from '@/features/today/DaySummary';
-import { eveningFrom, eveningLast, eveningTasks as eveningOf } from '@/features/today/evening';
 import { QuietLine } from '@/features/today/QuietLine';
 import { SectionLine } from '@/features/today/SectionLine';
 import { useFocusStatus } from '@/features/focus/runtime';
-import { nextReady, runSteps } from '@/features/taskRun/model';
 import { taskRun } from '@/features/taskRun/store';
 import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
 import { TodayHeader } from '@/features/today/TodayHeader';
@@ -136,7 +133,7 @@ function Aside({ off, children }: { off: boolean; children: ReactNode }) {
 
 /**
  * 할 일: finish one thing now. The date, one line for the day (done, 지난 일, 시간표), then one list of its tasks that can be
- * dragged into any order: the first open row is 지금, every row starts itself, evening rows stand under 저녁. Below it quiet lines
+ * dragged into any order: the task to do now carries a badge, every row starts itself. Below it quiet lines
  * for what is still open elsewhere (습관, 읽을 책, 피드백) and the folded 완료한 일. Everything else is named in ⋯.
  */
 export default function Today() {
@@ -241,6 +238,9 @@ export default function Today() {
   const run = useRoutineRun();
   const { isActive: focusing, activeTarget } = useFocusStatus();
   const taskSteps = taskRun.useValue();
+  const workingId = !isToday ? undefined : focusing ? (activeTarget?.kind === 'task' ? activeTarget.id : undefined)
+    : taskSteps?.date === todayIso ? taskSteps.steps[taskSteps.index]?.id : undefined;
+  const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
   const now = useMinute() * 60_000;
   const clockHour = new Date(now).getHours();
   const inEvening = clockHour >= 18 || clockHour < prefs.dayStartHour;
@@ -382,17 +382,6 @@ export default function Today() {
     }
     return { chain, waitLabels: waitLabels.size > 0 ? waitLabels : EMPTY_WAIT_MAP };
   }, [activeHabits, habitStatus, byId, done, allVisibleToday, links, dayStartHour, now]);
-  const waitingIds = useMemo(() => new Set([...chain].flatMap(([id, status]) => status === 'waiting' ? [id] : [])), [chain]);
-  const { checks, focusable } = useTaskKinds();
-
-  // What is being worked on may stay 지금. The step a run waits at only while it can be started.
-  const queued = !isToday || focusing || taskSteps?.date !== todayIso ? null
-    : taskSteps.session ? taskSteps : nextReady(taskSteps, byId, checks, waitingIds);
-  const queuedId = queued?.steps[queued.index]?.id;
-  const workingId = !isToday ? undefined : focusing ? (activeTarget?.kind === 'task' ? activeTarget.id : undefined)
-    : queuedId && (taskSteps?.session || !waitingIds.has(queuedId)) ? queuedId : undefined;
-  const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
-
   const manual = sort === 'manual';
   // Today's pinned MIT and evening focus never leak into other days' ordering or grouping.
   const effectiveMitIds = isToday ? dailyFocus.mitIds : EMPTY_IDS;
@@ -413,24 +402,20 @@ export default function Today() {
     return null;
   }, [links, habitGroupMap]);
 
-  // Marked 저녁, at an evening hour, or following something of the evening. The one set behind the 저녁 heading, group
-  // and filter.
-  const lateDue = useMemo(() => new Set(eveningOf(due, links,
-    task => taskTimeBucket(task, eveningSet, resolveLinkedBucket) === 'evening', id => habitGroupMap.get(id) === 'evening')),
-  [due, links, eveningSet, resolveLinkedBucket, habitGroupMap]);
   const timeCounts = useMemo(() => timeSlotCounts(
-    due, overdue.length, lateDue, resolveLinkedBucket,
+    due, overdue.length, eveningSet, resolveLinkedBucket,
     listHabits.length ? pendingHabits.map(habit => habitGroupMap.get(habit.id) ?? 'anytime') : [],
-  ), [overdue.length, due, lateDue, resolveLinkedBucket, listHabits.length, pendingHabits, habitGroupMap]);
+  ), [overdue.length, due, eveningSet, resolveLinkedBucket, listHabits.length, pendingHabits, habitGroupMap]);
 
   // What 전체 counts beyond the three slots: past tasks, and tasks and habits without a time.
   const untimed = timeCounts.all - timeCounts.morning - timeCounts.afternoon - timeCounts.evening - overdue.length;
   const outsideSlots = [overdue.length ? '지난 일 ' + overdue.length : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
 
   const slotDue = useMemo(
-    () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, lateDue, resolveLinkedBucket)),
-    [due, timeTab, lateDue, resolveLinkedBucket],
+    () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
+    [due, timeTab, eveningSet, resolveLinkedBucket],
   );
+  const { checks } = useTaskKinds();
   const focusDue = useMemo(() => partitionKinds(due, checks).focus, [due, checks]);
   const slotOverdue = useMemo(() => timeTab === 'all' ? overdue.filter(t => !checks.has(t.id)) : EMPTY_TASKS,
     [timeTab, overdue, checks]);
@@ -455,20 +440,15 @@ export default function Today() {
     [focusDue, effectiveMitIds, effectiveEveningIds, byTime, waitingEvening],
   );
   const groupHabits = grouping === 'priority' && !selecting && listHabits.some(habit => habitPriority(habitMeta[habit.id]) < 4);
-  const dayGroups = useMemo(() => byTime ? groupByTimeOfDay([], restDue, lateDue, selecting ? NO_HABITS : listHabits, habitGroupMap)
+  const dayGroups = useMemo(() => byTime ? groupByTimeOfDay([], restDue, eveningSet, selecting ? NO_HABITS : listHabits, habitGroupMap)
     : groupHabits ? groupByPriority([], restDue, listHabits, habitMeta)
       : grouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
-  [byTime, lateDue, selecting, habitGroupMap, groupHabits, grouped, restDue, projectIds, grouping, listHabits, habitMeta]);
+  [byTime, eveningSet, selecting, habitGroupMap, groupHabits, grouped, restDue, projectIds, grouping, listHabits, habitMeta]);
   const dayMit = useMemo(() => manual ? [...mitTasks].sort(compareManual) : mitTasks, [mitTasks, manual, compareManual]);
 
-  // The evening's rows close the day in 일정순: marked 저녁, or at an evening hour. Pinned ones stay on top.
-  const lateIds = useMemo(() => grouped ? EMPTY_IDS
-    : focusDue.filter(task => lateDue.has(task.id) && !effectiveMitIds.includes(task.id)).map(taskId),
-  [grouped, focusDue, effectiveMitIds, lateDue]);
-  const lateSet = useMemo(() => new Set(lateIds), [lateIds]);
   const arrangement = useMemo(() => ({
-    mitIds: effectiveMitIds, eveningIds: sort === 'schedule' ? lateIds : effectiveEveningIds, links, manualIds: manual ? savedOrder : null,
-  }), [effectiveMitIds, effectiveEveningIds, sort, lateIds, links, manual, savedOrder]);
+    mitIds: effectiveMitIds, eveningIds: effectiveEveningIds, links, manualIds: manual ? savedOrder : null,
+  }), [effectiveMitIds, effectiveEveningIds, links, manual, savedOrder]);
   const scheduledList = useMemo(() => grouped ? [] : arrangeToday(focusDue, arrangement),
     [grouped, focusDue, arrangement]);
   const [reuseRows] = useState(createRowContextReuser);
@@ -478,18 +458,24 @@ export default function Today() {
     now, chain, evening: eveningSet, mitIds: effectiveMitIds, manualOrder: manual ? savedOrder : null, dayStartHour,
   })[0] ?? null : null, [isToday, focusDue, now, chain, eveningSet, effectiveMitIds, manual, savedOrder, dayStartHour]);
   // While a routine runs it is the thing to do now, so no row is marked. A task in 집중 or the step of a task run is 지금
-  // itself.
+  // itself, and nothing else is 다음.
   const nowTask = run.active ? null : workId ? byId.get(workId) ?? null : nextTask;
+  const badge = useMemo(() => workId ? nowTask && { id: nowTask.id, label: '지금' as const } : todayBadge(nowTask, now,
+    !!nowTask && (effectiveMitIds.includes(nowTask.id) || chain.get(nowTask.id) === 'ready')),
+    [workId, nowTask, now, effectiveMitIds, chain]);
 
   // Change presentation only. Cursor, AI screen context, drag and multi-select all use the same visible order.
   const defaultSchedule = !phone && isToday && !grouped && sort === 'schedule';
   const dayList = useMemo(() => defaultSchedule ? leadSchedule(scheduledList, nowTask, arrangement) : scheduledList,
     [defaultSchedule, scheduledList, nowTask, arrangement]);
+  const preferred = useMemo(() => nowTask
+    ? { id: nowTask.id, label: badge?.label ?? '다음' as const, working: focusing && !!workId } : null, [badge?.label, nowTask, focusing, workId]);
+
   // The folded count stays beside today's progress. Planning actions belong with the expanded rows.
   const foldedPast = foldedGroups.has('overdue-rows');
   // Dragging switches to manual order. Don't suddenly expand the overdue panel above the user's finger.
   // Starting a routine changes nothing about today's tasks, so 지난 일 stays as it was then too.
-  const hasListWork = nextTask || (slotListHabits.length && pendingHabits.length);
+  const hasListWork = nextTask || (condensed && slotListHabits.length && pendingHabits.length);
   const overdueOpen = !foldedPast && (!isToday || timeTab !== 'all' || !hasListWork || expandedPast === todayIso);
   // Overdue tasks that are all 체크만 show in their own card, but moving them to today still starts here.
   const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
@@ -507,15 +493,14 @@ export default function Today() {
   const dayEntries = useMemo(() => {
     if (grouped) return [];
     const entries = arrangeTodayEntries(dayList, selecting ? NO_HABITS : listHabits, arrangement.manualIds, arrangement.links);
-    if (sort === 'schedule') return eveningLast(entries, lateSet, habitGroupMap);
     return sort === 'priority' ? priorityEntries(entries, habitMeta, arrangement) : entries;
-  }, [grouped, dayList, selecting, listHabits, arrangement, sort, habitMeta, lateSet, habitGroupMap]);
-  // Of the habit rows only the step a running routine is on is marked: the first open task is 지금.
-  const cue = useMemo(() => isToday && !grouped && run.active ? listCue(dayEntries, {
-    preferred: null, manual, run, now, dayStartHour, chain, evening: eveningSet, statuses: habitStatus,
+  }, [grouped, dayList, selecting, listHabits, arrangement, sort, habitMeta]);
+  const cue = useMemo(() => isToday && !grouped && !workId ? listCue(dayEntries, {
+    preferred, manual, run, now, dayStartHour, chain, evening: eveningSet, statuses: habitStatus,
     groups: habitGroupMap, meta: habitMeta, dates: habitDates, details: habitDetails, startOfWeek: prefs.startOfWeek,
-  }) : null, [dayStartHour, isToday, grouped, dayEntries, manual, run, now, chain,
+  }) : null, [dayStartHour, isToday, grouped, workId, dayEntries, preferred, manual, run, now, chain,
     eveningSet, habitStatus, habitGroupMap, habitMeta, habitDates, habitDetails, prefs.startOfWeek]);
+  const leadBadge = cue?.kind === 'task' ? cue : workId ? preferred : null;
 
   // Filter after arranging and choosing the cue so a hidden row keeps its place and its badge.
   const { mitList, displayGroups, eveningTasks, todayList, todayEntries } = useMemo(() => {
@@ -590,17 +575,6 @@ export default function Today() {
       flat: selecting ? todayList : todayEntries.flatMap(entry => entry.kind === 'task' ? [entry.task] : []),
     });
   }, [mainView, slotOverdue, overdueOpen, grouped, todayList, todayEntries, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
-
-  // One order to start in: 위에서부터 시작 works through these rows, and the first of them is 지금 unless one is worked on.
-  const startRows = useMemo(() => startQueue(visibleFocus.filter(task => focusable.has(task.id)), links, chain),
-    [visibleFocus, focusable, links, chain]);
-  const leadId = !isToday || run.active ? undefined
-    : workId ?? runSteps(startRows)[0]?.id;
-  const leadBadge = useMemo<TodayBadge | null>(() => leadId
-    ? { id: leadId, label: '지금', start: !workId } : null, [leadId, workId]);
-  const eveningAt = useMemo(() => grouped || timeTab !== 'all' ? null
-    : eveningFrom(selecting ? todayList.map(task => ({ kind: 'task' as const, key: task.id, task })) : todayEntries, lateSet, habitGroupMap, nowTask?.id),
-  [grouped, timeTab, selecting, todayList, todayEntries, lateSet, habitGroupMap, nowTask?.id]);
 
   const visibleListTasks = useMemo(() => mainView === 'list' ? [...checkRows, ...visibleFocus] : [],
     [mainView, checkRows, visibleFocus]);
@@ -863,7 +837,7 @@ export default function Today() {
             onToggle={selecting && overdueOpen ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
         )}>
-        {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={leadBadge}
+        {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={workId ? preferred : null}
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
       </SectionCard>
   ) : null;
@@ -874,7 +848,7 @@ export default function Today() {
     <TodayHabits dated habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} />
   ) : !openHabits.length || openHabits.some(habit => habitDetails.get(habit.id)?.logsPending) ? null : (
     <QuietLine title={openHabits.some(habit => habitDetails.get(habit.id)?.logsMissing) ? '습관' : `습관 ${openHabits.length}개 남음`}
-      onPress={() => router.navigate({ pathname: '/habits', params: { remaining: '1', at: String(Date.now()) } })} />
+      onPress={() => router.navigate('/habits')} />
   );
 
   const slotTitle = timeTab === 'all' ? undefined : SLOT_LABELS[timeTab];
@@ -972,7 +946,7 @@ export default function Today() {
                 {mitList.length ? (
                   <SectionCard style={taskSectionStyle}>
                     <TaskRows
-                      model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" hideDate={!isToday} badge={leadBadge}
+                      model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" hideDate={!isToday} badge={preferred}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
@@ -981,12 +955,12 @@ export default function Today() {
                     renderHabits={renderGroupHabits}
                     groups={displayGroups} model={dayModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
                     focusedTaskId={cursor.focusedId} todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={!isToday}
-                    onOrderChange={reorderToday} badge={leadBadge} condensed={condensed} />
+                    onOrderChange={reorderToday} badge={preferred} condensed={condensed} />
                 ) : null}
                 {eveningTasks.length ? (
                   <SectionCard style={taskSectionStyle} header={<SectionLine title="저녁" />}>
                     <TaskRows
-                      model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={leadBadge}
+                      model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={preferred}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
@@ -1004,7 +978,7 @@ export default function Today() {
                 header={showTaskHeading ? <SectionLine title={dayLabel + ' 할 일'} count={todayList.length} /> : undefined}>
                 {selecting || !listHabits.length ? (
                   <TaskRows
-                    model={dayModel} tasks={todayList} variant="today" hideDate={!isToday} badge={leadBadge} eveningFrom={eveningAt}
+                    model={dayModel} tasks={todayList} variant="today" hideDate={!isToday} badge={leadBadge}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId}
                     onOrderChange={selecting ? undefined : reorderToday} onStartSelect={startSelect} />
                 ) : (
@@ -1014,7 +988,7 @@ export default function Today() {
                     habitDetails={habitDetails} habitDates={habitDates}
                     compact={condensed} habitCue={cue?.kind === 'habit' ? cue : undefined}
                     activeStepId={condensed && isToday && run.active ? run.id : undefined}
-                    onReorder={reorderEntries} onStartSelect={startSelect} badge={leadBadge} eveningFrom={eveningAt} focusedTaskId={cursor.focusedId} />
+                    onReorder={reorderEntries} onStartSelect={startSelect} badge={leadBadge} focusedTaskId={cursor.focusedId} />
                 )}
               </SectionCard>
             )}
@@ -1106,7 +1080,7 @@ export default function Today() {
             <PlanningEntry today={isToday} focused={isFocused} />
             {isToday && inEvening ? <EveningPlanEntry /> : null}
           </Aside>
-          {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={startRows} byId={byId} /></Aside> : null}
+          {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={visibleFocus} byId={byId} /></Aside> : null}
           {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
               {top}
@@ -1137,7 +1111,7 @@ export default function Today() {
             undated={roots.filter(task => !task.due_at).length}
             pendingHabits={isToday ? pendingHabits.length : 0}
             highlight={highlightedHabit && { name: highlightedHabit.name, priority: habitPriority(habitMeta[highlightedHabit.id]) }}
-            next={run.active ? null : leadId ? byId.get(leadId) ?? null : nowTask}
+            next={cue?.kind === 'habit' ? null : nowTask}
             close={() => setOverview(false)} showDone={showDone}
             plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
         ) : null}
