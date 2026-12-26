@@ -91,7 +91,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
   next thing. Under the summary line: `위에서부터 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
   list from edge to edge (habit rows share the same drag order) · then one quiet 48 dp line each, only while true:
-  `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지`, `오늘 피드백` (in the evening, once written, on past
+  `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지` (`오늘 분량 완료` once read), `오늘 피드백` (in the evening, once written, on past
   days, or asked for in ⋯; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
   56 dp, and the + at the bottom right is the one filled button. Every open row has its check, its title and one grey line, and
   its own start button in one column at the right: ▶, or the word 시작 on the one row the day recommends

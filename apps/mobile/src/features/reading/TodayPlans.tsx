@@ -14,7 +14,7 @@ import { type DailyStrip, offlineStrip, todaySelector } from './today';
 
 const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayReadingSheet })));
 
-/** `quiet`: one line of 할 일, there only while today's reading is still open. */
+/** `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. */
 export const TodayPlans = memo(function TodayPlans({ day, quiet }: { day: string; quiet?: boolean }) {
   const { account } = useSession();
   return account ? <ReadingStrip key={account.id + day} owner={account.id} day={day} quiet={quiet} /> : null;
@@ -41,9 +41,9 @@ function ReadingStrip({ owner, day, quiet }: { owner: string; day: string; quiet
     : row.read >= row.target ? c.todayDoneShort : row.through !== null ? c.pageTo(row.through) : c.todayReview;
   const settled = !!row?.title && !row.finish && row.read >= row.target;
   return <>
-    {row && quiet ? settled ? null : (
-      <QuietLine title={row.title && !row.finish && row.through !== null ? c.quietPage(row.through) : row.title ? c.quietTitle : next}
-        detail={row.title && (row.finish || row.through === null) ? next : undefined} label={c.todayOpen}
+    {row && quiet ? (
+      <QuietLine title={row.title && !row.finish && !settled && row.through !== null ? c.quietPage(row.through) : row.title ? c.quietTitle : next}
+        detail={row.title && (row.finish || settled || row.through === null) ? next : undefined} label={c.todayOpen}
         hint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')} onPress={() => setOpen(true)} />
     ) : row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
       accessibilityHint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')}

@@ -258,14 +258,15 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>('all');
   // The timestamp distinguishes a new request from returning to the same tab after clearing its filter.
-  const remainingLink = remainingParam === '1' ? (at ?? 'remaining') : null;
+  // `remaining=0` comes from 할 일: the whole list, so a habit being edited stays on it when it completes.
+  const remainingLink = remainingParam === '1' ? (at ?? 'remaining') : remainingParam === '0' ? `all:${at}` : null;
   const [appliedRemainingLink, setAppliedRemainingLink] = useState<string | null>(null);
   if (isFocused && remainingLink !== appliedRemainingLink) {
     setAppliedRemainingLink(remainingLink);
     if (remainingLink) {
       setKindFilter('all');
       setSelectedHabitIds(null);
-      setRemainingDay(todayKey);
+      setRemainingDay(remainingParam === '1' ? todayKey : null);
     }
   }
   useEffect(() => {
