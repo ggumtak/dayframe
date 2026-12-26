@@ -1,8 +1,8 @@
 import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
-import { feedbackDomain, mergeFeedback, parseFeedback } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
-import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo } from '../diary/weeklyMemo.ts';
+import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { keepBothTexts } from './bothTexts.ts';
 
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
@@ -60,9 +60,12 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
 export class DamagedRecord extends Error {}
 
 /** Like `unpack`, but `undefined` when the stored text can't be read, which is not the same as a cleared record. */
-export function readRecords(key: string, raw: string | null, keepDamagedDays = false): Record<string, Json> | undefined {
+export function readRecords(key: string, raw: string | null): Record<string, Json> | undefined {
   if (raw === null) return {};
   if (plain.has(key)) return { [key]: raw };
+  if (key === weeklyMemoKey) {
+    return Object.fromEntries(Object.entries(parseWeeklyMemos(raw)).map(([week, entry]) => [key + '/' + week, entry]));
+  }
   let value: Json;
   try {
     value = JSON.parse(raw) as Json;
@@ -77,33 +80,21 @@ export function readRecords(key: string, raw: string | null, keepDamagedDays = f
     console.warn(`[records] Ignoring non-object diary payload for ${key}`);
     return undefined;
   }
-  if (key === weeklyMemoKey || key === feedbackDomain) {
-    const parse = key === weeklyMemoKey ? parseWeeklyMemo : parseFeedback;
-    return Object.fromEntries(Object.entries(value).flatMap(([date, item]) => {
-      const entry = parse(date, item);
-      if (entry) return [[key + '/' + date, entry]];
-      // The mirror needs the original for recovery. An invalid calendar key is still ignored.
-      return keepDamagedDays && parse(date, { content: '' }) ? [[key + '/' + date, item]] : [];
-    }));
-  }
   return Object.fromEntries(
-    Object.entries(value)
+    Object.entries(key === feedbackDomain ? parseFeedbacks(value) : value)
       .filter(([date]) => ISO_DATE_RE.test(date))
       .map(([date, entry]) => [key + '/' + date, entry]),
   );
 }
 
 /** A stored diary day that is not a diary entry. Kept as it is, never sent, never taken for a deletion. */
-export function brokenDay(key: string, value: Json | undefined) {
-  if (value == null) return false;
-  if (key.startsWith(rewriteKey + '/')) return !parseRewriteDay(key.slice(rewriteKey.length + 1), value);
-  return isDailyRecord(domainOf(key)) && !(obj(value) && typeof value.content === 'string');
-}
+export const brokenDay = (key: string, value: Json | undefined) => key.startsWith(diaryKey + '/') && value != null
+  && !(obj(value) && typeof value.content === 'string');
 
-export function pack(key: string, records: Record<string, Json>, keepDamagedDays = false): string | null {
+export function pack(key: string, records: Record<string, Json>): string | null {
   if (isDailyRecord(key)) {
     const dayPrefix = key + '/';
-    return JSON.stringify(Object.fromEntries(Object.entries(records).filter(([k,v]) => k.startsWith(dayPrefix) && (v !== null || keepDamagedDays))
+    return JSON.stringify(Object.fromEntries(Object.entries(records).filter(([k,v]) => k.startsWith(dayPrefix) && v !== null)
       .map(([k,v]) => [k.slice(dayPrefix.length),v])));
   }
   const v = records[key];

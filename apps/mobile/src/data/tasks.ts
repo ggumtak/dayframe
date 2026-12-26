@@ -13,7 +13,6 @@ import { completionDismissKey, repeatedOccurrence, useDismissedCompletions } fro
 import { api, rejectsField } from '@/lib/api';
 import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
-import { registerAccountStoreReset } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 import {
   movedOccurrenceSlot, nextOccurrence, occurrenceFloor, type Project, type Section, type SectionInput, type SectionPatch,
@@ -643,7 +642,6 @@ function setHidden(ids: Iterable<string>, hidden: boolean) {
 export const isTaskHidden = (id: string) => hiddenIds.has(id);
 export const hideTasks = (ids: Iterable<string>) => setHidden(ids, true);
 export const unhideTasks = (ids: Iterable<string>) => setHidden(ids, false);
-registerAccountStoreReset(() => { if (hiddenIds.size) unhideTasks(hiddenIds); });
 const getHiddenVersion = () => hiddenVersion;
 const subscribeHidden = (listener: () => void) => {
   hiddenListeners.add(listener);

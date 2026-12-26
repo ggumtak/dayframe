@@ -153,7 +153,7 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
             && q.state && typeof q.state === 'object' && !Array.isArray(q.state));
           client.clientState.queries.push(...valid.filter(q => hashes.has(q.queryHash)));
           const tasks = reuse.tasks;
-          const before = valid.find(q => q.queryHash === tasks?.queryHash)?.state.data;
+          const before = reads.clientState.queries.find(q => q.queryHash === tasks?.queryHash)?.state.data;
           if (tasks && Array.isArray(tasks.queryKey) && Array.isArray(before) && Array.isArray(tasks.state?.data)) {
             const data = tasks.state.data.map(row => typeof row === 'number' ? before[row] : row);
             if (data.every(row => row && typeof row === 'object')) {

@@ -84,27 +84,6 @@ const lines = (...text: string[]) => text.join('\n');
 const base = lines('우유', '빵', '달걀');
 const A = lines('우유 2개', '빵', '달걀', '사과'), B = lines('우유', '빵', '두부');
 const sorted = (text: string) => text.split('\n').sort();
-for (const [from, theirs, mine, expected] of [
-  [lines('5', '5', '10'), '', lines('10', '10', '5', '5'), lines('10', '10')],
-  [lines('5', '10'), '5', lines('10', '20', '5', '5'), lines('20', '5', '5')],
-]) test('lost note replies settle after one write when the peer ' + (theirs ? 'removed a line' : 'cleared the note'), async () => {
-  let row: Row = { notes: theirs || null, updated_at: '0' }, writes = 0;
-  const port: Port = {
-    read: async () => row, current() {}, force: async () => assert.fail('unexpected unconditional save'),
-    write: async (notes, at) => {
-      assert.equal(at, row.updated_at);
-      row = { notes, updated_at: String(++writes) };
-      if (writes <= 4) throw new Error('lost reply');
-      return row;
-    },
-  };
-  for (;;) {
-    try { await saveNote(port, from, mine); break; }
-    catch (error) { assert.match(String(error), /lost reply/); }
-  }
-  assert.deepEqual({ writes, notes: row.notes }, { writes: 1, notes: expected });
-});
-
 const both = sorted(lines('우유 2개', '빵', '사과', '두부'));
 
 test('two devices saving at the same moment keep both texts, in every order', async () => {

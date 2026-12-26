@@ -32,7 +32,6 @@ import { type DiaryPromptsReply, diaryPromptSchema } from '@/features/ai/schemas
 import { nowContext } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { onRecordFlush, recordOwner } from '@/features/sync/storage';
 import { useMinute } from '@/lib/clock';
 import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
@@ -376,7 +375,6 @@ function DiaryEditor({
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const { inputProps, typedText, replaceText } = useWritingInput(storedContent);
-  const [owner] = useState(recordOwner);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftRef = useRef(storedContent);
   const initialText = useRef(storedContent);
@@ -410,16 +408,14 @@ function DiaryEditor({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (!dirtyRef.current || recordOwner() !== owner) return;
+    if (!dirtyRef.current) return;
     const contentToSave = draftRef.current;
     const promptUsed = pendingPromptRef.current;
     dirtyRef.current = false;
     pendingPromptRef.current = undefined;
     saveDiaryContent(dateIso, contentToSave, promptUsed, initialText.current);
     initialText.current = contentToSave;
-  }, [dateIso, owner]);
-
-  useEffect(() => onRecordFlush(flush), [flush]);
+  }, [dateIso]);
 
   const discard = useCallback(() => {
     if (saveTimerRef.current) {

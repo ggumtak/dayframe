@@ -1,8 +1,6 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
-import { discardUndo } from './toast.ts';
-
 export interface LocalStoreOptions<T> {
   key: string;
   initial: T;
@@ -66,7 +64,6 @@ export function registerAccountStoreReload(fn: () => void | Promise<void>): () =
 
 /** Clears every account-scoped local store's in-memory cache and persisted AsyncStorage entry. */
 export async function resetAccountLocalStores(): Promise<void> {
-  discardUndo();
   await Promise.all([...accountResetters].map((fn) => Promise.resolve().then(fn).catch(() => {})));
 }
 
@@ -317,8 +314,6 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     // Shown until the new read is back, so that a write meanwhile builds on it.
     if (waiting) receive(waiting.raw);
     if (!hydrated) {
-      // Let the initial read merge early edits. A second read could race that write.
-      if (!loaded || changedBeforeLoad) return whenHydrated();
       const started = reloadGeneration;
       await whenHydrated();
       if (started !== reloadGeneration) return;

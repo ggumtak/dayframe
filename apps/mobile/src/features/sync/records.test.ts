@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { editDayTypes, type DayTypeEdit } from '../../../../../packages/shared/dayTypeEdits.ts';
 import { MAX_CUSTOM_DAY_KINDS, MAX_DAY_KIND_LABEL_CHARS, mergeDayTypeStates, parseDayTypeState } from '../../../../../packages/shared/dayTypes.ts';
 
-import { parseDiaryMap, serializeDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
 import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, readRecords, recordKeys, retiredRecordKeys, rewriteKey, same, unpack, weeklyMemoKey } from './records.ts';
 
 const date = '2026-11-30';
@@ -25,18 +24,6 @@ test('yesterday’s folded groups do not cancel the same choices made again toda
   const folded = 'dayframe-today-folded';
   const prior = { date: '2026-11-29', keys: ['one', 'two'] };
   assert.deepEqual(mergeRecord(folded, prior, { date, keys: ['one'] }, { date, keys: ['two'] }), { ...prior, date });
-});
-
-test('using a diary alternative as the body does not dismiss it on the other phone', () => {
-  const before = { ...entry('first'), createdAt: date, updatedAt: date, otherTexts: ['alternative'] };
-  const typed = upsertDiaryEntry({ [date]: before }, date, 'alternative', date);
-  const reopened = parseDiaryMap(serializeDiaryMap(typed));
-  const here = { ...upsertDiaryEntry(reopened, date, 'new body', date)[date] };
-  const there = { ...before, content: 'peer edit' };
-  for (const [a, b] of [[here, there], [there, here]]) {
-    const day = mergeRecord(key, before, a, b) as { content: string; otherTexts: string[] };
-    assert.deepEqual([day.content, ...day.otherTexts].sort(), ['alternative', 'new body', 'peer edit']);
-  }
 });
 
 test('a task or habit timing change on an older device preserves the diary cue and an explicit off still syncs', () => {

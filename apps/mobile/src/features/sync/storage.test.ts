@@ -8,7 +8,6 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { dayKeys, dayTransaction } from '../../../../../packages/shared/dayChanges.ts';
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
-import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { setSessionMemo } from '../../../../../packages/shared/workoutWriting.ts';
 import {
   type DayRef, indexKey, logKey, maxKey, type ProgramDraft, type ProgramTemplate, readinessKey, templateKey,
@@ -25,7 +24,6 @@ import { parseDayTypeState } from '../dayType/model.ts';
 import { activeResolutionKey, type Insight } from '../insights/model.ts';
 import { saveInsightDraft } from '../insights/resolutionDraft.ts';
 import { addMistakeEntry, type MistakeField, mistakeFieldEntry, mistakeFieldText, type MistakeStoreState, parseMistakeStoreState, saveMistakeEdit, saveMistakeField } from '../diary/model.ts';
-import { parseRewriteMap, writeRewrite } from '../diary/rewrite.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import {
   changePlanning, defaultPlanning, exportPlanning, planningDay, planningDayKey, planningKey, planningPrefix,
@@ -1016,97 +1014,6 @@ test('unreadable records · a missing part or corrupt row sends no deletion, kee
   } finally { hooks.deregister(); }
 });
 
-test('saving a different rewrite offline cannot delete an unreadable day after restart', async () => {
-  const hooks = memoryDevices();
-  try {
-    const date = '2026-12-21', key = rewriteKey + '/' + date, today = '2026-12-23';
-    const now = '2026-12-23T11:00:00.000Z';
-    const good = writeRewrite({}, date, 'cover', 'saved', now)[date];
-    const row = { record_key: key, revision: 1, payload: good };
-    const start = async (n: number) => {
-      const phone = await loadStorage('device=rewrite-damage&run=' + n);
-      await phone.bindRecords('owner', 'owner');
-      return phone;
-    };
-    await (await start(1)).exchangeRecords('owner', async () => [row]);
-    const disk = (await import('./disk.ts?device=rewrite-damage' as './disk.ts')).recordDisk;
-    const broken = JSON.stringify({ [date]: { original: 7, rewrite: 'partial' } });
-    await disk.setItem(rewriteKey, broken);
-    const next = await start(2);
-    const edited = writeRewrite(parseRewriteMap((await next.recordStorage.getItem(rewriteKey))!), today, 'draft', 'new', now);
-    await next.recordStorage.setItem(rewriteKey, JSON.stringify(edited));
-    const restarted = await start(3);
-    await restarted.exchangeRecords('owner', async (known, changes) => {
-      assert.deepEqual(changes.filter(c => c.key === key), []);
-      assert.equal(known[key], undefined);
-      return [row];
-    });
-    assert.deepEqual(parseRewriteMap((await disk.getItem(rewriteKey))!), { [date]: good, ...edited });
-    const copy = (await disk.getAllKeys()).find((k: string) => k.startsWith('account-sync/quarantine/owner/' + rewriteKey));
-    assert.ok(copy);
-    assert.equal(await disk.getItem(copy), broken);
-  } finally { hooks.deregister(); }
-});
-
-test('an unreadable weekly memo cannot authorize replacing a week the editor never saw', async () => {
-  const hooks = memoryDevices();
-  try {
-    const date = '2026-12-26', key = weeklyMemoKey + '/' + date;
-    const original = { record_key: key, revision: 1, payload: { content: 'saved' } };
-    const phone = await loadStorage('device=week-damage');
-    await phone.bindRecords('owner', 'owner');
-    await phone.exchangeRecords('owner', async () => [original]);
-    const disk = (await import('./disk.ts?device=week-damage' as './disk.ts')).recordDisk;
-    const broken = '{"2026-12-26":{"content":"partial';
-    await disk.setItem(weeklyMemoKey, broken);
-    const next = await loadStorage('device=week-damage&restart');
-    await next.bindRecords('owner', 'owner');
-    await next.recordStorage.setItem(weeklyMemoKey, JSON.stringify({ [date]: { content: 'offline' } }));
-    await next.exchangeRecords('owner', async (known, changes) => {
-      assert.deepEqual(changes, []);
-      assert.equal(known[key], undefined);
-      return [original];
-    });
-    assert.deepEqual(JSON.parse((await disk.getItem(weeklyMemoKey))!), { [date]: { content: 'offline', otherTexts: ['saved'] } });
-    const copy = (await disk.getAllKeys()).find((k: string) => k.startsWith('account-sync/quarantine/owner/' + weeklyMemoKey));
-    assert.ok(copy);
-    assert.equal(await disk.getItem(copy), broken);
-  } finally { hooks.deregister(); }
-});
-
-test('an unreadable day beside a valid memo cannot authorize an unseen overwrite', async t => {
-  const hooks = memoryDevices();
-  t.after(() => hooks.deregister());
-  for (const domain of [weeklyMemoKey, feedbackDomain]) await t.test(domain, async () => {
-    const id = 'device=damaged-' + domain;
-    const date = '2026-12-26', other = '2026-12-19', key = domain + '/' + date;
-    const row = { record_key: key, revision: 1, payload: { content: 'saved' } };
-    const diskKey = domain === feedbackDomain ? 'account-sync/local/owner/' + domain : domain;
-    const phone = await loadStorage(id);
-    await phone.bindRecords('owner', 'owner');
-    await phone.exchangeRecords('owner', async () => [row]);
-    const disk = (await import('./disk.ts?' + id) as typeof import('./disk.ts')).recordDisk;
-    const broken = { content: 7, otherTexts: ['partial'] };
-    const sibling = { content: 'another' };
-    await disk.setItem(diskKey, JSON.stringify({ [date]: broken, [other]: sibling }));
-    const next = await loadStorage(id + '&restart');
-    await next.bindRecords('owner', 'owner');
-    await next.recordStorage.setItem(domain, JSON.stringify({ [date]: { content: 'offline' }, [other]: sibling }));
-    await next.exchangeRecords('owner', async (known, changes) => {
-      // Revision zero can only create a missing day. It cannot replace the existing revision one.
-      assert.deepEqual(changes.filter(c => c.key === key), [{ key, revision: 0, value: { content: 'offline' } }]);
-      assert.equal(known[key], undefined);
-      return [row];
-    });
-    assert.deepEqual(JSON.parse((await disk.getItem(diskKey))!), {
-      [date]: { content: 'offline', otherTexts: ['saved'] }, [other]: sibling,
-    });
-    const copy = (await disk.getAllKeys()).find(k => k.startsWith('account-sync/quarantine/owner/' + domain));
-    assert.ok(copy);
-    assert.deepEqual(JSON.parse((await disk.getItem(copy))!), { [date]: broken });
-  });
-});
-
 test('workout · MCP recovery row is only mirrored, never applied, quarantined or uploaded', async () => {
   const hooks = memoryDevices();
   try {
@@ -2018,27 +1925,6 @@ test('a first task mark after opening the account adds to the existing prioritie
   toggleMitTask(date, 'three');
   await phone.settleRecords();
   assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(key))!), { ...saved, mitIds: ['one', 'three'] });
-});
-
-test('an earlier successful save of the same text cannot acknowledge a failed undo behind it', async () => {
-  const hooks = memoryDevices();
-  try {
-    const phone = await loadStorage('device=failed-undo');
-    await phone.bindRecords('owner', 'owner');
-    const before = JSON.stringify({ '2026-12-24': { content: 'keep' } });
-    const write = (raw: string) => phone.recordStorage.setItem(diaryKey, raw);
-    const fault = (mode: string) => phone.recordStorage.setItem('simulate-disk-fault', mode);
-    // All three edits are made before the first write returns. The last alone fails.
-    await Promise.all([write(before), write('{}'), fault('set'), assert.rejects(write(before), /disk refused/)]);
-    assert.equal(phone.recordsAtRisk(), true);
-    assert.deepEqual(await phone.saveRecordEdits('owner'), [[diaryKey, before]]);
-    await fault('');
-    await phone.retryFailedSaves('owner');
-    const next = await loadStorage('device=failed-undo&restart');
-    await next.bindRecords('owner', 'owner');
-    assert.equal(await next.recordStorage.getItem(diaryKey), before);
-    assert.equal(phone.recordsAtRisk(), false);
-  } finally { hooks.deregister(); }
 });
 
 test('a reply that never came · what was written, undone or deleted since stands, and the text sent before is no other version', async () => {

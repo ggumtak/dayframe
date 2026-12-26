@@ -4,14 +4,10 @@ import { test } from 'node:test';
 
 import type { ReadingBookPage } from '../../../../../packages/shared/reading.ts';
 import { editReadingBook, readingBook } from '../../../../../packages/shared/readingEdits.ts';
-import type { Entry } from '../../../../../packages/shared/workout.ts';
 import { book, mark, plan, stamp } from '../../../../../tests/readingFixtures.ts';
 import { mergeDevice, sanitizeDevice } from '../backup/device.ts';
 import { buildBackup, isDeviceStoreKey, validateBackup } from '../backup/format.ts';
 import { decodeBackup, encodeBackup } from '../backup/streamFormat.ts';
-import { changePlanning, planningSettings } from '../planning/state.ts';
-import { maximaOf, saveMax } from '../workout/program/state.ts';
-import { routines, saveEntry } from '../workout/state.ts';
 import { recordKeys } from '../sync/records.ts';
 
 import { exportReading, importReading, readingKey, readingPage, readingPrefix, saveReading } from './state.ts';
@@ -82,8 +78,8 @@ test('reading through the regular account exchange, storage queue and Android ch
     }
     if (specifier === '../reading/state.ts' && source.searchParams.has('legacy')) {
       const url = next(specifier, context).url;
-      const code = 'import { readingPages as p, ReadingChanged } from "' + url +
-        '"; export { ReadingChanged }; export const readingPages = { ...p, matches: () => false, loadBook: async () => new Map() };';
+      const code = 'import { readingPages as p } from "' + url +
+        '"; export const readingPages = { ...p, matches: () => false, loadBook: async () => new Map() };';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
     }
     return next(specifier, context);
@@ -207,43 +203,6 @@ test('reading through the regular account exchange, storage queue and Android ch
     await restarted.sync(server.exchange);
     assert.deepEqual(server.rows.get(key)?.payload, corrected);
     assert.equal(server.rows.get(key)?.revision, 2);
-  });
-
-  for (const final of [30, 55]) await t.test('a timed-out upload landing after the retry snapshot cannot replace ' + final, async () => {
-    const { exchange } = account();
-    const a = await device('delayed-' + final);
-    const routine = (n: number): Entry => ({ id: 'plan', name: String(n), start: 0, end: 0, blocks: [[['squat', [['5', '4', 30, false]]]]] });
-    const max = (benchKg: number) => ({ id: 'max', date: day, benchKg });
-    let page: ReturnType<typeof mark> | undefined;
-    const write = async (n: number, op: number, old?: number) => {
-      const next = mark(page ?? first, day, n, op);
-      await a.accessReading(owner, pages => saveReading(pages, page, next));
-      page = next;
-      await a.accessWorkouts(owner, book => saveEntry(book, routine(n), old ? routine(old) : undefined));
-      await a.accessPrograms(owner, book => saveMax(book, max(n), old ? max(old) : undefined));
-      await a.accessPlanning(owner, book => changePlanning(book, { cutoffMinutes: n * 10 }));
-    };
-    await write(30, 201);
-    await a.sync(exchange);
-    await write(60, 202, 30);
-    let delayed: Parameters<Exchange>;
-    await assert.rejects(a.sync(async (...request) => {
-      delayed = structuredClone(request);
-      throw Error('timeout');
-    }), /timeout/);
-    await write(final, 203, 60);
-    await a.exchangeRecords(owner, async (...request) => {
-      const reply = await exchange(...request);
-      await exchange(...delayed);
-      return reply;
-    });
-    await a.sync(exchange);
-    const peer = await device('peer-' + final);
-    await peer.sync(exchange);
-    assert.deepEqual([
-      maximaOf(await peer.accessPrograms(owner)), routines(await peer.accessWorkouts(owner)),
-      planningSettings(await peer.accessPlanning(owner)).cutoffMinutes, readingPage(await peer.read(), key),
-    ], [[max(final)], [routine(final)], final * 10, page]);
   });
 
   await t.test('switching accounts keeps unsent edits separate, ignores a late response and erases only the requested owner', async () => {

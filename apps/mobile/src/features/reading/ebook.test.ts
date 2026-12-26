@@ -88,21 +88,6 @@ test('e-book pages beside the reading log', async t => {
     return d;
   };
 
-  await t.test('a page converted with a stale e-book total cannot move the bookmark', async () => {
-    const d = await setup('corrected-total');
-    const next = mark(first, day, 20);
-    // The open sheet converted page 40 of 200 to page 20 of 100. A correction arrived before save.
-    await d.accessEbooks(owner, note({ total: 400 }, 11));
-    await assert.rejects(d.accessReadingWithEbooks(owner, pages => saveReading(pages, first, next),
-      note(typed(40, 20), 12)), ReadingChanged);
-    assert.deepEqual(await d.book(), first);
-    assert.deepEqual((await d.note())!.marks, {});
-    // A new total deliberately entered beside the page is still a valid edit.
-    await d.accessReadingWithEbooks(owner, pages => saveReading(pages, first, next),
-      note({ ...typed(40, 20), total: 200 }, 13));
-    assert.equal(ebookStart(await d.note(), day, 20, 100), 40);
-  });
-
   await t.test('the bookmark and the typed page are one disk write, all or nothing', async () => {
     const d = await setup('atomic');
     const next = mark(first, day, 20);

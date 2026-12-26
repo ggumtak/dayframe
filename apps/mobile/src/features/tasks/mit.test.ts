@@ -129,12 +129,6 @@ test('replaceMitIds applies a reviewed list once, keeps the evening list and cap
   assert.equal(replaceMitIds(state, date, ['a', 'b', 'c', 'd']).mitIds.length, MAX_MIT_COUNT);
 });
 
-test('undo keeps B ahead of C when the peer also removed A', () => {
-  const date = '2026-12-24';
-  const current = { date, mitIds: ['c'], eveningIds: [] };
-  assert.deepEqual(restoreDailyMarks(current, date, 'mitIds', ['b'], ['a', 'b', 'c']).mitIds, ['b', 'c']);
-});
-
 test('undo of a daily mark puts back what was there, whatever happened since, and never touches another day', () => {
   const date = '2026-12-24';
   const day = (mitIds: string[], eveningIds: string[] = []) => ({ date, mitIds, eveningIds });

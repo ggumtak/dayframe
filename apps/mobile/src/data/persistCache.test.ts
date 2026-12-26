@@ -121,19 +121,24 @@ test('a damaged query in the optional reads row cannot prevent restoring offline
   }
 });
 
-test('an invalid optional habit history state cannot drop the queue', async () => {
-  const { cache, mem, restore } = setup();
+test('a damaged history cannot hide writes or prevent task edits from reusing rows by hash', async () => {
+  const { cache, mem } = setup();
   const history: HabitLog[] = [];
   markHistory(history, day);
   const queries = [tasks(all), query(['habit-logs', 'h'], history)];
   await cache.write(snapshot(queries, 1), day);
-  await cache.write(snapshot([...queries, copied], 2), day);
+  const edited = tasks([...all, row(1200)]);
+  await cache.write(snapshot([edited, queries[1], copied], 2), day);
   const broken = JSON.parse(mem.get(aux)!);
-  broken.clientState.queries[1].state = true;
+  // The primary row has the key for these edits. Only the old task data needs to be reused.
+  const [historyQuery, taskQuery] = broken.clientState.queries;
+  assert.equal(taskQuery.queryHash, edited.queryHash);
+  historyQuery.state = true;
+  delete taskQuery.queryKey;
   mem.set(aux, JSON.stringify(broken));
-  const restored = await restore();
-  assert.deepEqual(restored.mutations, snapshot([], 2).clientState.mutations);
-  assert.deepEqual(restored.queries, [copied, queries[0]]);
+  const restored = await cache.restoreClient();
+  assert.ok(restored);
+  assert.deepEqual(restored.clientState, snapshot([copied, edited], 2).clientState);
 });
 
 test('a damaged optional task index leaves the outbox readable', async () => {

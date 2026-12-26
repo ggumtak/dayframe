@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 
 import { hideTasks, useTaskActions, whenCopied } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
-import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
+import { createLocalStore } from '@/lib/localStore';
 
 import { linksAfterCopy, parsePending, withoutPending, withPending } from './pendingDeletesModel';
 import type { TaskLink } from './taskChain';
@@ -23,7 +23,6 @@ const editLinks = (edit: (links: Record<string, TaskLink>) => Record<string, Tas
 
 // One per waiting toast: told when a copy was refused, so its original stays.
 const waiting = new Set<(id: string) => void>();
-registerAccountStoreReset(() => waiting.clear());
 whenCopied({
   refused: (id, copies) => {
     for (const keep of waiting) keep(id);
@@ -47,11 +46,11 @@ export function deferDelete(rootIds: readonly string[], remove: (id: string) => 
   pendingDeletes.set((pending) => withPending(pending, rootIds));
   return {
     undo: () => {
-      if (!waiting.delete(keep)) return;
+      waiting.delete(keep);
       pendingDeletes.set((pending) => withoutPending(pending, rootIds));
     },
     commit: () => {
-      if (!waiting.delete(keep)) return;
+      waiting.delete(keep);
       const gone = rootIds.filter((id) => !kept.has(id));
       for (const id of gone) remove(id);
       // A kept one may wait again by now, behind a later toast.

@@ -460,16 +460,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     }
   };
 
-  // Blur, background and unmount can all run before the optimistic task update arrives.
-  type TextEdit = Partial<Pick<Task, 'title' | 'notes'>>;
-  const submitted = useRef<TextEdit>({});
-  useEffect(() => { submitted.current = {}; }, [task.id, task.title, task.notes, title, notes]);
-  const saveText = useCallback((edit: TextEdit) => {
-    const patch = { ...edit };
-    if (patch.title === submitted.current.title) delete patch.title;
-    if (patch.notes === submitted.current.notes) delete patch.notes;
-    if (!Object.keys(patch).length) return;
-    submitted.current = { ...submitted.current, ...patch };
+  const saveText = useCallback((patch: TaskPatch) => {
     if (!('notes' in patch) || patch.notes === undefined) {
       flow.update(task.id, patch);
       return;
@@ -498,7 +489,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     cancelDebounce();
     if (skipSave.current) return;
     const next = title.trim();
-    if (next && next !== task.title) saveText({ title: next });
+    if (next && next !== task.title) flow.update(task.id, { title: next });
     else setTitle(task.title);
   };
   const saveNotes = () => {
@@ -547,7 +538,6 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       const original = edit && latestById.get(edit.id);
       const renamed = !!edit && !!original && !!trimmed && trimmed !== edit.from && trimmed !== original.title;
       if (renamed) update(original.id, { title: trimmed });
-      if (edit && original && trimmed) edit.from = trimmed;
       return renamed || Object.keys(patch).length > 0;
     };
     const app = AppState.addEventListener('change', (state) => {

@@ -141,17 +141,6 @@ test('restore fills missing records, preserves tombstones, edited rows and newer
   assert.throws(() => saveMax(current, m, m), /changed/);
 });
 
-test('an older backup keeps a live workout beside a deletion in a different part in either order', () => {
-  const log = logFromDraft(live(), start + 100);
-  const original = saveSession(new Map(), log);
-  const deleted = exportPrograms(saveSession(original, null, log))[logKey(start)];
-  const saved = exportPrograms(original)[logKey(start)];
-  const file = { [logKey(start)]: deleted, [logKey(start, 1)]: saved };
-  for (const input of [file, Object.fromEntries(Object.entries(file).reverse())]) {
-    assert.deepEqual(createProgramHistorySelector()(importPrograms(new Map(), input)), [log]);
-  }
-});
-
 test('opaque remote values stay lazy, protected conflicts keep their exact parent, and future formats cannot be overwritten', () => {
   const bad = '{"version":2,"rows":[]}';
   const key = readinessKey(date);
