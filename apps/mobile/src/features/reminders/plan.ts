@@ -35,10 +35,11 @@ export const reminderId = (taskId: string, occurrence: string) => REMINDER_PREFI
 /** Reads back what `reminderId` (or its snoozed copy) encoded. */
 export function parseReminderId(id: string): { taskId: string; occurrence: string } | null {
   const match = /^(?:task|snooze)-([0-9a-f-]{36})-(\d+)$/.exec(id);
-  return match ? { taskId: match[1], occurrence: new Date(Number(match[2])).toISOString() } : null;
+  return match ? safely(() => ({ taskId: match[1], occurrence: new Date(Number(match[2])).toISOString() })) : null;
 }
 
 const MAX_REPEAT_STEPS = 400;
+export const TASK_ALERT_LIMIT = 60;
 
 /**
  * The alerts the device should hold: each open task's coming occurrences inside the horizon, earliest
@@ -64,7 +65,7 @@ export function planReminders(
     const maxSteps = repeatsAhead ? MAX_REPEAT_STEPS : 1;
     let scheduled = 0;
     for (let step = 0; occurrence && scheduled < maxPerTask && step < maxSteps; step++) {
-      const at = alertTime(task, occurrence, settings, own);
+      const at = safely(() => alertTime(task, occurrence!, settings, own));
       if (at === null || at > horizon) break;
       if (at > now) {
         planned.push({ id: reminderId(task.id, occurrence), taskId: task.id, occurrence, at });
@@ -76,7 +77,7 @@ export function planReminders(
       occurrence = next;
     }
   }
-  return planned.sort((a, b) => a.at - b.at).slice(0, options.limit ?? 60);
+  return planned.sort((a, b) => a.at - b.at).slice(0, options.limit ?? TASK_ALERT_LIMIT);
 }
 
 function safely<T>(run: () => T): T | null {
@@ -123,7 +124,8 @@ export function planHabitReminders(habits: HabitReminderInput[], now: number, da
     if (!match) continue;
     const hour = Number(match[1]);
     const dayStart = clampDayStart(habit.dayStartHour ?? 0);
-    const today = logicalToday(habit.timezone, dayStart, Temporal.Instant.fromEpochMilliseconds(now));
+    const today = safely(() => logicalToday(habit.timezone, dayStart, Temporal.Instant.fromEpochMilliseconds(now)));
+    if (!today) continue;
     for (let offset = 0; offset < days; offset++) {
       const date = today.add({ days: offset });
       if (habit.doneThrough && Temporal.PlainDate.compare(date, Temporal.PlainDate.from(habit.doneThrough)) <= 0) continue;
@@ -139,7 +141,7 @@ export function planHabitReminders(habits: HabitReminderInput[], now: number, da
 
 export function parseHabitReminderId(id: string): { habitId: string; date: string } | null {
   const match = /^(?:habit|habit-snooze)-([0-9a-f-]{36})-(\d{4}-\d{2}-\d{2})$/.exec(id);
-  return match ? { habitId: match[1], date: match[2] } : null;
+  return match ? safely(() => ({ habitId: match[1], date: Temporal.PlainDate.from(match[2]).toString() })) : null;
 }
 
 /** Use the habit horizon and logical day, but no habit ID or notification check-in. */
@@ -250,5 +252,5 @@ export function planBriefingReminders(
 
 export function parseBriefingReminderId(id: string): { date: string } | null {
   const match = /^briefing-(\d{4}-\d{2}-\d{2})$/.exec(id);
-  return match ? { date: match[1] } : null;
+  return match ? safely(() => ({ date: Temporal.PlainDate.from(match[1]).toString() })) : null;
 }

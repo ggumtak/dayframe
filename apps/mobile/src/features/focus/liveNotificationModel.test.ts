@@ -46,6 +46,8 @@ test('buildFocusLivePayload accounts for pause time and +5m extensions cleanly',
   assert.equal(paused.title, '뽀모도로');
   assert.equal(paused.badgeText, '일시정지');
   assert.equal(paused.canExtend, false);
+  // The same frozen clock can belong to a replacement session. Its notification must own the next tap.
+  assert.notEqual(liveNotificationSyncKey(paused), liveNotificationSyncKey({ ...paused, session: 's2' }));
 });
 
 test('buildFocusLivePayload supports stopwatch count-up and rest breaks', () => {

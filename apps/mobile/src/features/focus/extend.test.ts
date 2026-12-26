@@ -6,9 +6,15 @@ import { before, beforeEach, test } from 'node:test';
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const state = {};
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
-  const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
+  const write = async (key, value) => {
+    if (state.unwritable === key) throw new Error('busy');
+    state.disk.set(key, value);
+  }, remove = async key => { state.disk.delete(key); };
   const native = name => value => { state.android[name] = value; };
-  export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
+  export default { getItem: read, setItem: write, removeItem: remove, multiGet: async keys => {
+      if (keys.includes('dayframe-theme')) await state.readSettings?.();
+      return Promise.all(keys.map(async key => [key, await read(key)]));
+    },
     configure: (apps, scopes) => { state.android.choices = { apps, scopes }; }, setFocusUntil: native('block'), setFocusQuietUntil: native('quiet'), setChimes: native('chimes'), setBreakBanners: native('banners'),
     show: native('live'), dismiss: () => { state.android.live = null; } };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
@@ -27,7 +33,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     const list = Object.entries(state.alerts).map(([key, { at, title, body }]) =>
       ({ identifier: 'dayframe-' + key, content: { title, body }, trigger: { type: 'date', value: at } }));
     await state.waiting?.();
-    return list;
+    return state.requests ?? list;
   };
   export const scheduleNotificationAsync = async ({ identifier, content, trigger }) => {
     state.alerts[identifier.slice(9)] = { at: trigger.date, title: content.title, body: content.body, ...(content.sound ? { sound: true } : {}) };
@@ -59,7 +65,7 @@ const saved = (key: string) => JSON.parse(state.disk.get(key) ?? 'null');
 function beforeRound() {
   startedAt = Date.now() - 10 * MIN;
   const running = { id: 'f', startedAt: new Date(startedAt).toISOString(), plannedSeconds: 1500, taskId: null };
-  Object.assign(state, { unreadable: '', waiting: null, api: { finishFocus: async () => {} }, alerts: {}, android: {}, disk: new Map([
+  Object.assign(state, { unreadable: '', unwritable: '', waiting: null, requests: null, readSettings: null, api: { finishFocus: async () => {} }, alerts: {}, android: {}, disk: new Map([
     ['dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], focus: { date: '', count: 0, seconds: 0, running } })],
   ]) });
 }
@@ -126,7 +132,45 @@ test('a paused round keeps the end of its pause', async () => {
   await tap('EXTEND_FOCUS');
   assert.deepEqual([state.android.block, state.android.quiet, state.android.banners], [pausedAt + 60 * MIN, pausedAt + 60 * MIN, '[]']);
   assert.equal(state.android.live.phase, 'paused');
+  assert.equal(saved('dayframe-widget').focus.running.paused, true);
   assert.deepEqual(state.alerts, {});
+});
+
+for (const action of ['EXTEND_FOCUS', 'STOP_FOCUS', 'COMPLETE_FOCUS', 'START_FOCUS']) {
+  test(action + ' cannot discard pause time if reading it fails', async () => {
+    const key = 'dayframe-focus-session-mod';
+    await round({ mod: { pausedAt: at(3), extraSeconds: 300 } });
+    const widget = saved('dayframe-widget');
+    widget.focus.running.startedAt = new Date(Date.now() - (action === 'START_FOCUS' ? 40 : 10) * MIN).toISOString();
+    widget.focus.running.plannedSeconds = 1800;
+    state.disk.set('dayframe-widget', JSON.stringify(widget));
+    const original = saved(key);
+    const actions: string[] = [];
+    state.api.finishFocus = async () => { actions.push('finish'); };
+    state.api.startFocus = async () => { actions.push('start'); };
+    state.unreadable = key;
+    await tap(action);
+    assert.deepEqual([actions, saved(key), saved('dayframe-widget').focus.running], [[], original, widget.focus.running]);
+  });
+}
+
+for (const action of ['EXTEND_FOCUS', 'STOP_FOCUS', 'COMPLETE_FOCUS']) {
+  test(action + ' on a stale widget cannot overwrite a replacement timer’s pause', async () => {
+    const key = 'dayframe-focus-session-mod';
+    await round({ id: 'next', mod: { id: 'next', pausedAt: at(8) } });
+    const original = saved(key);
+    let finishes = 0;
+    state.api.finishFocus = async () => { finishes++; };
+    await tap(action);
+    assert.deepEqual([saved(key), finishes], [original, 0]);
+  });
+}
+
+test('a failed extension write leaves the previous widget and alarm deadline in place', async () => {
+  await round();
+  state.unwritable = 'dayframe-focus-session-mod';
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual([saved('dayframe-widget').focus.running.plannedSeconds, state.alerts.focus.at, state.android], [1500, at(25), {}]);
 });
 
 test('settings that cannot be read, and an alert at another time, leave Android as it is', async () => {
@@ -138,8 +182,89 @@ test('settings that cannot be read, and an alert at another time, leave Android 
   beforeRound();
   await round();
   state.alerts.focus.at = at(40);
+  const previous = structuredClone(state.alerts);
   await tap('EXTEND_FOCUS');
   assert.deepEqual(state.android, {});
+  assert.deepEqual(state.alerts, previous);
+  assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1500);
+});
+
+test('an incomplete scheduled request cannot hide a known break when the widget extends a timer', async () => {
+  await round();
+  state.requests = [
+    { identifier: 'dayframe-focus', trigger: { value: at(25) }, content: null },
+    { identifier: 'dayframe-rest', trigger: { value: at(30) }, content: state.alerts.rest },
+  ];
+  await tap('EXTEND_FOCUS');
+  assert.equal(state.alerts.rest?.at, at(35));
+});
+
+test('a null alarm row cannot hide the focus and break deadlines', async () => {
+  await round();
+  state.requests = [
+    null,
+    { identifier: 'dayframe-focus', trigger: { value: at(25) }, content: state.alerts.focus },
+    { identifier: 'dayframe-rest', trigger: { value: at(30) }, content: state.alerts.rest },
+  ];
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual([state.alerts.focus?.at, state.alerts.rest?.at], [at(30), at(35)]);
+});
+
+for (const key of ['focus', 'rest']) {
+  test('an unreadable trigger on a known ' + key + ' alert leaves the widget and both alarms unchanged', async () => {
+    await round();
+    state.requests = Object.entries(state.alerts).map(([kind, alarm]) => ({
+      identifier: 'dayframe-' + kind, trigger: key === kind ? null : { value: (alarm as { at: number }).at }, content: alarm,
+    }));
+    const before = structuredClone(state.alerts);
+    await tap('EXTEND_FOCUS');
+    assert.deepEqual(state.alerts, before);
+    assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1500);
+  });
+}
+
+test('a missing habit row cannot stop a widget extension after the new duration is saved', async () => {
+  await round({ habits: [null as never, { id: 'h', name: 'reading' }], target: { kind: 'habit', id: 'h' } });
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual([state.android.live?.title, state.alerts.focus.at, state.alerts.rest.at], ['reading', at(30), at(35)]);
+});
+
+test('an unrepresentable extension cannot displace an active focus or break alarm', async () => {
+  await round();
+  const before = structuredClone(state.alerts);
+  await tap('EXTEND_FOCUS', { id: 'f', addSeconds: 1e14 });
+  assert.deepEqual(state.alerts, before);
+  assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1500);
+});
+
+test('an unknown timer start cannot be extended even when there are no native alarms', async () => {
+  await round();
+  const current = saved('dayframe-widget');
+  current.focus.running.startedAt = 'not a timestamp';
+  state.disk.set('dayframe-widget', JSON.stringify(current));
+  state.alerts = {};
+  await tap('EXTEND_FOCUS');
+  assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1500);
+});
+
+test('a failed alarm read cannot cancel an unknown break or replace another focus alert', async () => {
+  await round();
+  state.alerts.focus.at = at(40);
+  const original = structuredClone(state.alerts);
+  state.waiting = async () => { throw Error('unavailable'); };
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual(state.alerts, original);
+  assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1500);
+});
+
+test('an expired widget button cannot restart an elapsed timer with five more minutes', async () => {
+  await round();
+  const current = saved('dayframe-widget');
+  current.focus.running.startedAt = new Date(Date.now() - 26 * MIN).toISOString();
+  state.disk.set('dayframe-widget', JSON.stringify(current));
+  state.alerts = {};
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual([state.alerts, saved('dayframe-widget').focus.running.plannedSeconds], [{}, 1500]);
 });
 
 test('while the app is open its own timer hands the new end to Android', async () => {
@@ -205,6 +330,30 @@ test('a widget start whose settings cannot be read still runs with its alert', a
   assert.deepEqual([state.android, state.alerts.focus.at], [{}, ends(50)]);
 });
 
+test('a start answered after sign-out cannot install alerts or a session in the widget', async () => {
+  const { saveWidget } = await import('../widget/render.ts');
+  state.api.startFocus = () => saveWidget(null);
+  await tap('START_FOCUS', { minutes: 25 });
+  const widget = saved('dayframe-widget');
+  assert.deepEqual([widget.signedIn, widget.focus?.running?.id, state.alerts, state.android], [false, undefined, {}, {}]);
+});
+
+test('a finish answered after sign-out cannot dismiss the next account’s alerts', async () => {
+  const { saveWidget } = await import('../widget/render.ts');
+  await round();
+  const original = structuredClone(state.alerts);
+  state.api.finishFocus = () => saveWidget(null);
+  await tap('COMPLETE_FOCUS');
+  assert.deepEqual([state.alerts, state.android], [original, {}]);
+});
+
+test('stopping during a widget start cannot put its finish alert back', async () => {
+  state.readSettings = async () => { await tap('STOP_FOCUS', { id: 'new' }); };
+  await start();
+  assert.equal(saved('dayframe-widget').focus.running, null);
+  assert.deepEqual(state.alerts, {});
+});
+
 // Last: the app never uses an ended session's id again.
 test('a +5분 still being worked out when the session ends sets nothing for it', async () => {
   await round();
@@ -220,3 +369,33 @@ test('a +5분 still being worked out when the session ends sets nothing for it',
   assert.deepEqual(state.alerts, {});
   assert.deepEqual(state.android, { block: 0, quiet: 0, chimes: '[]', banners: '[]', live: null });
 });
+
+for (const [elapsed, paused] of [[59, false], [60, false], [25, true]] as const) {
+  test('completing with ' + elapsed + ' net seconds on the widget follows the one-minute minimum', async t => {
+    const now = Date.parse('2026-12-22T03:00:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const id = 'timer-' + elapsed;
+    const start = now - (paused ? 600 : elapsed) * 1000;
+    const widget = saved('dayframe-widget');
+    Object.assign(widget.focus.running, { id, startedAt: new Date(start).toISOString() });
+    state.disk.set('dayframe-widget', JSON.stringify(widget));
+    if (paused) state.disk.set('dayframe-focus-session-mod', JSON.stringify({ ...MOD, id, pausedAt: start + elapsed * 1000 }));
+    const sent: string[] = [];
+    state.api.finishFocus = async (_: string, body: { status: string }) => { sent.push(body.status); };
+    await tap('COMPLETE_FOCUS', { id });
+    const { count, seconds } = saved('dayframe-widget').focus;
+    assert.deepEqual([sent, count, seconds], elapsed < 60 ? [['cancelled'], 0, 0] : [['completed'], 1, 60]);
+  });
+}
+
+for (const value of [[], { ...MOD, pausedAt: 'unknown' }, { ...MOD, pausedMs: -60_000 }]) {
+  test('a damaged pause cannot turn into an unpaused completion ' + JSON.stringify(value), async () => {
+    const raw = JSON.stringify(value);
+    const key = 'dayframe-focus-session-mod';
+    state.disk.set(key, raw);
+    let sent = 0;
+    state.api.finishFocus = async () => { sent++; };
+    await tap('COMPLETE_FOCUS');
+    assert.deepEqual([sent, state.disk.get(key)], [0, raw]);
+  });
+}

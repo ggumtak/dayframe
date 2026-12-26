@@ -34,6 +34,27 @@ const failOnce = () => { disk.reads = () => { disk.reads = () => {}; throw new E
 const remove = (owner: string, ids: Set<string>) =>
   store.changePendingAdds(items => items.filter(item => item.owner !== owner || !ids.has(item.id)));
 
+test('an incomplete queued task is never filtered out when a different add settles', async () => {
+  const before = JSON.stringify([owned('first'), { ...owned('second'), at: undefined }]);
+  disk.raw = before;
+  await remove('A', new Set(['first']));
+  assert.equal(disk.raw, before);
+  await assert.rejects(store.unsentAdds('A'));
+  await assert.rejects(store.changePendingAdds(items => [...items, owned('third')], true));
+  assert.equal(disk.raw, before);
+});
+
+test('a bad timestamp cannot discard a queued task or prevent sending the next one', async () => {
+  const broken = { ...owned('first'), at: 'invalid' };
+  disk.raw = JSON.stringify([broken, owned('second')]);
+  const sent: string[] = [];
+  await drainCaptures(async () => 'A', store.readPendingAdds, async item => {
+    sent.push(item.id);
+    return 'done';
+  }, remove);
+  assert.deepEqual([sent, saved()], [['second'], [broken]]);
+});
+
 test('one failed read while an answered add is removed cannot erase the others', async () => {
   disk.raw = JSON.stringify([owned('first'), owned('second')]);
   await drainCaptures(async () => 'A', store.readPendingAdds, async item => {

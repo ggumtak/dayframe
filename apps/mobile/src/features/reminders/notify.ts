@@ -4,7 +4,7 @@ import { AppState, Linking } from 'react-native';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 
 import { nextCheckIn } from '@/features/habits/checkIn';
-import { dayMet, periodProgress } from '@/features/habits/goal';
+import { dayMet, dayTarget, metThrough, periodProgress } from '@/features/habits/goal';
 import { readPreference } from '@/features/settings/accountPreferences';
 import { accentPalette, DEFAULT_ACCENT } from '@/features/settings/palettes';
 import { parsePersonalPrefs, type TimeFormat } from '@/features/settings/prefs';
@@ -16,15 +16,15 @@ import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToda
 import { noteUse, whileBusy } from '@/lib/inUse';
 import { nextOccurrence, occurrenceFloor, type Task } from '@/lib/shared';
 
-import { cancelOccurrence } from './cancel';
+import { cancelHabitAlert, cancelOccurrence, withCancellations } from './cancel';
 import { completeOccurrence, postponeOccurrenceToTomorrow } from './complete';
 import { leadAhead } from './lead';
-import { loadReminderOverrides, type ReminderOverrides } from './overrides';
+import { storedReminderOverrides, type ReminderOverrides } from './overrides';
 import {
   alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, type HabitReminderInput, parseBriefingReminderId, parseHabitReminderId,
   parseReminderId, planBriefingReminders, planHabitReminders, planReminders, type PlannedReminder,
   parseRewriteReminderId, planRewriteReminders, REMINDER_PREFIX, reminderId, type ReminderSettings,
-  type ReminderTarget, REWRITE_PREFIX, SNOOZE_PREFIX,
+  type ReminderTarget, REWRITE_PREFIX, SNOOZE_PREFIX, TASK_ALERT_LIMIT,
 } from './plan';
 import { loadReminderSettings } from './settings';
 
@@ -50,6 +50,7 @@ const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 let prepared: Promise<void> | undefined;
 let syncQueue: Promise<void> = Promise.resolve();
 let syncEpoch = 0;
+let signOuts = 0;
 // Alerts planned one at a time, which a list fetched before them does not know about.
 let singles = 0;
 /** Whether nothing has planned or cleared an alert since this was called. */
@@ -64,6 +65,24 @@ function enqueueSync(run: (epoch: number) => Promise<void>): Promise<void> {
   const next = syncQueue.then(() => run(epoch));
   syncQueue = next.catch(() => {});
   return next;
+}
+
+// Expo saves a request before asking Android to arm it. A failure must not leave a signature that looks armed.
+async function arm(withdrawn: ReadonlySet<string>, request: Notifications.NotificationRequestInput & { identifier: string }): Promise<void> {
+  if (withdrawn.has(request.identifier)) return;
+  try {
+    await Notifications.scheduleNotificationAsync(request);
+    if (withdrawn.has(request.identifier)) await Notifications.cancelScheduledNotificationAsync(request.identifier);
+  } catch (error) {
+    await Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {});
+    throw error;
+  }
+}
+
+// A sign-out waits for buttons and widgets too. A failed alarm must not interrupt the action's widget update.
+function enqueueSingle(run: () => Promise<void>): Promise<void> {
+  syncQueue = syncQueue.then(run).catch(() => {});
+  return syncQueue;
 }
 
 /** The channel and the buttons; safe to call any number of times, from the app or a background task. */
@@ -169,11 +188,18 @@ export interface ReminderExtras {
 /** An alert Android has not shown yet although its time has come: phones hold them back by minutes while they sleep. */
 const LATE_MS = 3_600_000;
 function isLate(request: Notifications.NotificationRequest, now: number): boolean {
-  const at = Number.parseInt(String(request.content.data?.signature), 10);
+  const at = Number.parseInt(String(request.content?.data?.signature), 10);
   return at <= now && at > now - LATE_MS;
 }
 
+async function scheduledRequests() {
+  const requests = await Notifications.getAllScheduledNotificationsAsync();
+  if (!Array.isArray(requests)) throw new Error('Scheduled notifications unavailable');
+  return requests;
+}
+
 async function syncRemindersNow(
+  withdrawn: ReadonlySet<string>,
   taskList: Task[] | undefined, settings: ReminderSettings, context: ReminderContext,
   extra: ReminderExtras = {},
 ): Promise<void> {
@@ -184,7 +210,9 @@ async function syncRemindersNow(
   const personalPrefs = getPersonalPrefs();
   const timeFormat = extra.timeFormat ?? personalPrefs.timeFormat;
   const dayStartHour = extra.dayStartHour ?? personalPrefs.dayStartHour;
-  const granted = (await reminderPermission()) === 'granted';
+  // A failed permission read must not be treated as a decision to withdraw all alerts.
+  const granted = (await Notifications.getPermissionsAsync())?.granted;
+  if (typeof granted !== 'boolean') throw new Error('Notification permission unavailable');
   if (fetched && !granted) return; // Nothing would show, and this is not the place to ask.
   if (!fetched) plannedWithoutPermission = !granted;
   await prepareReminders();
@@ -206,13 +234,18 @@ async function syncRemindersNow(
     ? planReminders(fetched ? tasks.filter((task) => !fetched.unsent(task.id)) : tasks, settings, now, stepRepeat, { leadFor: (task) => own[task.id] })
     : [];
   const wanted = new Map<string, { item: { at: number }; content: Notifications.NotificationContentInput; signature: string; channel: string }>(
-    planned.map((item) => {
+    planned.flatMap((item) => {
       const lead = own[item.taskId];
-      const content = reminderContent(
-        byId.get(item.taskId)!, item.occurrence, settings, context,
-        typeof lead === 'number' ? lead : settings.leadMinutes, item.at, timeFormat,
-      );
-      return [item.id, { item, content, signature: signature(item, content), channel: CHANNEL }] as const;
+      try {
+        const content = reminderContent(
+          byId.get(item.taskId)!, item.occurrence, settings, context,
+          typeof lead === 'number' ? lead : settings.leadMinutes, item.at, timeFormat,
+        );
+        return [[item.id, { item, content, signature: signature(item, content), channel: CHANNEL }] as const];
+      } catch (error) {
+        if (error instanceof RangeError) return []; // A date or zone this device cannot display.
+        throw error;
+      }
     }));
 
   // Daily Today briefing digest (only on logical days with actual tasks).
@@ -261,7 +294,7 @@ async function syncRemindersNow(
 
   // A failed read still permits scheduling by stable ID. Report that withdrawals may have failed.
   let failed = false;
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => {
+  const scheduled = await scheduledRequests().catch(() => {
     failed = true;
     return [];
   });
@@ -271,25 +304,38 @@ async function syncRemindersNow(
   const leave = (id: string, request: Notifications.NotificationRequest) => {
     const parsed = parseReminderId(id);
     if (!parsed) {
+      // Android can still be holding a recent alert. Keep it only if the same day and time are still due.
+      if (!wanted.has(id) && isLate(request, now)) {
+        const matches = (item: { id: string; at: number }) => item.id === id && item.at <= now
+          && item.at === Number.parseInt(String(request.content?.data?.signature), 10);
+        const habitId = parseHabitReminderId(id)?.habitId;
+        const habit = habitId && habits.get(habitId);
+        if (habit) return planHabitReminders([habit], now - LATE_MS, 2).some(matches);
+        if (id.startsWith(REWRITE_PREFIX) && extra.rewriteDoneOn !== undefined) {
+          return planRewriteReminders(extra.overrides?.rewriteTime, extra.rewriteDoneOn, deviceTimeZone(), dayStartHour, now - LATE_MS).some(matches);
+        }
+      }
       return id.startsWith(BRIEFING_PREFIX)
-        && (!briefings || (settings.enabled && settings.briefingHour !== null && !wanted.has(id) && isLate(request, now)));
+        && (!briefings || (settings.enabled && settings.briefingHour !== null && !wanted.has(id) && isLate(request, now)
+          && tasks.some(task => !task.completed_at && task.due_at)));
     }
     if (fetched?.unsent(parsed.taskId)) return true;
     const task = byId.get(parsed.taskId);
     if (!settings.enabled || own[parsed.taskId] === 'off') return false;
     if (task) {
-      if (!id.startsWith(REMINDER_PREFIX) || !task.due_at || wanted.has(id)) return false;
-      const ahead = Date.parse(parsed.occurrence) - Date.parse(task.due_at);
-      return isLate(request, now) && (ahead === 0 || (ahead > 0 && !!task.recurrence_rule));
+      if (!id.startsWith(REMINDER_PREFIX) || task.completed_at || !task.due_at || wanted.has(id)) return false;
+      return isLate(request, now) && planReminders([task], settings, now - LATE_MS, stepRepeat, { leadFor: () => own[task.id] })
+        .some(item => item.id === id && item.at <= now && item.at === Number.parseInt(String(request.content?.data?.signature), 10));
     }
     const { list } = extra;
-    if (!list || !(Number(request.content.data?.fetchedAt) > list.at) || list.known.has(parsed.taskId)) return false;
+    if (!list || !(Number(request.content?.data?.fetchedAt) > list.at) || list.known.has(parsed.taskId)) return false;
     heldForFetch = true;
     return true;
   };
   const kept = new Set<string>();
   for (const request of scheduled) {
-    const id = request.identifier;
+    const id = request?.identifier;
+    if (typeof id !== 'string') continue;
     // The local diary can be ready before the task list, especially offline.
     if (!taskList && !id.startsWith(REWRITE_PREFIX)) continue;
     if (id.startsWith(REWRITE_PREFIX) && extra.rewriteDoneOn === undefined) continue;
@@ -300,36 +346,39 @@ async function syncRemindersNow(
     if (id.startsWith(HABIT_SNOOZE_PREFIX)) {
       const parsed = parseHabitReminderId(id);
       const habit = parsed ? habits.get(parsed.habitId) : undefined;
-      if (!habit || (habit.doneThrough && Temporal.PlainDate.compare(Temporal.PlainDate.from(parsed!.date), Temporal.PlainDate.from(habit.doneThrough)) <= 0)) {
-        await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+      if (!habit || !parsed || habit.offDates?.includes(parsed.date) || (habit.doneThrough && parsed.date <= habit.doneThrough)) {
+        await Notifications.cancelScheduledNotificationAsync(id).catch(() => { failed = true; });
       }
     } else if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX) || id.startsWith(REWRITE_PREFIX)) {
       const want = wanted.get(id);
-      if (want && request.content.data?.signature === want.signature) kept.add(id);
-      else await Notifications.cancelScheduledNotificationAsync(id).catch(() => {
-        if (id.startsWith(REWRITE_PREFIX)) failed = true;
-      });
+      if (want && request.content?.data?.signature === want.signature) kept.add(id);
+      else await Notifications.cancelScheduledNotificationAsync(id).catch(() => { failed = true; });
     } else if (id.startsWith(SNOOZE_PREFIX)) {
       // A snoozed alert stays only while its occurrence is still open.
       const parsed = parseReminderId(id);
       const task = parsed ? byId.get(parsed.taskId) : undefined;
-      if (!task || !task.due_at || Date.parse(task.due_at) !== Date.parse(parsed!.occurrence)) {
-        await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+      if (!task || !settings.enabled || own[task.id] === 'off' || task.completed_at || (task.all_day && settings.allDayHour === null)
+        || !task.due_at || Date.parse(task.due_at) !== Date.parse(parsed!.occurrence)) {
+        await Notifications.cancelScheduledNotificationAsync(id).catch(() => { failed = true; });
       }
     }
   }
-  for (const [id, { item, content, signature: sig, channel }] of wanted) {
-    if (kept.has(id)) continue;
-    // An app update waiting for the phone to be quiet keeps clear of the alerts it was told of, and this is a new one.
-    if (AppState.currentState !== 'active') cancelIdleInstall();
-    await Notifications.scheduleNotificationAsync({
-      identifier: id,
-      content: { ...content, data: { ...content.data, signature: sig, ...(fetched ? { fetchedAt: fetched.at } : {}) } },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: item.at, channelId: channel },
-    }).catch(() => {
-      if (id.startsWith(REWRITE_PREFIX)) failed = true;
-    });
-  }
+  // Android can run out of alarm slots. Give the nearest deadlines across all categories first choice.
+  const upcoming = [...wanted].filter(([id]) => !kept.has(id)).sort((a, b) => a[1].item.at - b[1].item.at);
+  if (upcoming.length) await whileBusy(async () => {
+    let disarmed = false;
+    for (const [id, { item, content, signature: sig, channel }] of upcoming) {
+      if (!disarmed && AppState.currentState !== 'active') {
+        cancelIdleInstall();
+        disarmed = true;
+      }
+      await arm(withdrawn, {
+        identifier: id,
+        content: { ...content, data: { ...content.data, signature: sig, ...(fetched ? { fetchedAt: fetched.at } : {}) } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: item.at, channelId: channel },
+      }).catch(() => { failed = true; });
+    }
+  });
   if (failed) throw new Error('Could not update all scheduled alerts');
 }
 
@@ -341,10 +390,10 @@ export function syncReminders(
   tasks: Task[] | undefined, settings: ReminderSettings, context: ReminderContext,
   extra: ReminderExtras = {},
 ): Promise<void> {
-  return enqueueSync(async (epoch) => {
+  return withCancellations(withdrawn => enqueueSync(async (epoch) => {
     if (epoch !== syncEpoch) return;
-    await syncRemindersNow(tasks, settings, context, extra);
-  });
+    await syncRemindersNow(withdrawn, tasks, settings, context, extra);
+  }));
 }
 
 /**
@@ -354,30 +403,40 @@ export function syncReminders(
 export function syncFetchedReminders(
   read: () => Promise<{ tasks: Task[]; settings: ReminderSettings; context: ReminderContext; extra: ReminderExtras } | null>,
 ): Promise<void> {
-  const next = syncQueue.then(async () => {
+  const next = withCancellations(withdrawn => syncQueue.then(async () => {
     const plan = await read();
-    if (plan) await syncRemindersNow(plan.tasks, plan.settings, plan.context, plan.extra);
-  });
+    if (plan) await syncRemindersNow(withdrawn, plan.tasks, plan.settings, plan.context, plan.extra);
+  }));
   syncQueue = next.catch(() => {});
   return next;
 }
 
 /** Withdraws every task, habit, diary and briefing alert on sign-out. */
 export function clearReminders(): Promise<void> {
+  signOuts++;
   return enqueueSync(async () => {
-    const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+    // Sign-out has no later plan to repair a transient failure. Retry only the failed operation once.
+    const scheduled = await scheduledRequests().catch(scheduledRequests).catch(() => []);
     await Promise.all(scheduled
-      .filter((request) => [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
-      .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {})));
+      .filter((request) => typeof request?.identifier === 'string'
+        && [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
+      .map(({ identifier }) => {
+        const cancel = () => Notifications.cancelScheduledNotificationAsync(identifier);
+        return cancel().catch(cancel).catch(() => {});
+      }));
   });
 }
 
 /** Schedules a single upcoming occurrence of a task a notification button or a widget just added, moved or completed. */
-export async function scheduleSingleTaskAlert(task: Task): Promise<void> {
+export function scheduleSingleTaskAlert(task: Task): Promise<void> {
+  return withCancellations(withdrawn => enqueueSingle(() => scheduleTask(task, withdrawn)));
+}
+
+async function scheduleTask(task: Task, withdrawn: ReadonlySet<string>): Promise<void> {
   if (task.completed_at || !task.due_at) return;
   const [settings, overrides, rawPrefs] = await Promise.all([
     loadReminderSettings(),
-    loadReminderOverrides(),
+    storedReminderOverrides(),
     readPreference(PERSONAL_PREFS_KEY).catch(() => null),
   ]);
   const own = overrides.tasks[task.id];
@@ -397,35 +456,65 @@ export async function scheduleSingleTaskAlert(task: Task): Promise<void> {
   );
   const nextId = reminderId(task.id, task.due_at);
   const sig = signature({ at }, content);
+  // Adding one alert between full plans must respect the same nearest-task limit.
+  const scheduled = await scheduledRequests().catch(scheduledRequests);
+  if (scheduled.some(r => r?.identifier === nextId && r.content?.data?.signature === sig)) return;
+  const others = scheduled.filter(r => r?.identifier !== nextId && typeof r?.identifier === 'string' && r.identifier.startsWith(REMINDER_PREFIX));
+  let replace: string | undefined;
+  if (others.length >= TASK_ALERT_LIMIT) {
+    const latest = others.map(r => ({ id: r.identifier, at: Number.parseInt(String(r.content?.data?.signature), 10) }))
+      .filter(item => Number.isFinite(item.at)).sort((a, b) => b.at - a.at)[0];
+    if (!latest || at >= latest.at) return;
+    replace = latest.id;
+  }
   await prepareReminders();
   singles += 1;
-  await Notifications.scheduleNotificationAsync({
+  await arm(withdrawn, {
     identifier: nextId,
     content: { ...content, data: { ...content.data, signature: sig, fetchedAt: Date.now() } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL },
-  }).catch(() => {});
+  });
+  if (replace && !withdrawn.has(nextId)) await Notifications.cancelScheduledNotificationAsync(replace);
 }
 
 type Response = Pick<Notifications.NotificationResponse, 'actionIdentifier'> & {
-  notification: { request: { identifier: string; content?: { title?: string | null; body?: string | null } } };
+  notification: { date?: number; request: { identifier: string; content?: { title?: string | null; body?: string | null } } };
 };
+
+// Android can deliver the same button to the background task and a newly active listener.
+const loggedButtons = new Set<string>();
 
 /**
  * Handles 완료, 15분 뒤, 내일로, and 습관 기록하기/1시간 뒤 buttons. Runs identically in foreground or background.
  */
-export async function handleReminderAction(response: Response): Promise<void> {
-  const id = response.notification.request.identifier;
+export function handleReminderAction(response: Response): Promise<void> {
+  return withCancellations(withdrawn => handleButton(response, withdrawn));
+}
+
+async function handleButton(response: Response, withdrawn: ReadonlySet<string>): Promise<void> {
+  const session = signOuts;
+  const id = response?.notification?.request?.identifier;
+  if (typeof id !== 'string') return;
   if (parseBriefingReminderId(id)) {
     await Notifications.dismissNotificationAsync(id).catch(() => {});
     return;
   }
   const habit = parseHabitReminderId(id);
   if (habit) {
+    const shown = response.notification.date;
+    if (response.actionIdentifier === LOG_HABIT && shown && Number.isFinite(shown)) {
+      const key = id + '@' + shown;
+      if (loggedButtons.has(key)) return;
+      loggedButtons.add(key);
+      if (loggedButtons.size > 32) loggedButtons.delete(loggedButtons.values().next().value!);
+    }
     await Notifications.dismissNotificationAsync(id).catch(() => {});
+    if (session !== signOuts) return;
     if (response.actionIdentifier === SNOOZE_HABIT) {
       const content = response.notification.request.content ?? {};
       await prepareReminders();
-      await Notifications.scheduleNotificationAsync({
+      if (session !== signOuts) return;
+      await enqueueSingle(() => arm(withdrawn, {
         identifier: HABIT_SNOOZE_PREFIX + habit.habitId + '-' + habit.date,
         content: {
           title: content.title ?? '습관', body: content.body ?? '오늘의 습관을 기록할 시간입니다.',
@@ -433,7 +522,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
           categoryIdentifier: HABIT_CATEGORY, data: { url: 'dayframe:///habit/' + habit.habitId },
         },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: Date.now() + HABIT_SNOOZE_MINUTES * 60_000, channelId: CHANNEL },
-      }).catch(() => {});
+      }));
       return;
     }
     if (response.actionIdentifier === LOG_HABIT) await logHabitFromAlert(habit.habitId, habit.date);
@@ -442,10 +531,12 @@ export async function handleReminderAction(response: Response): Promise<void> {
   const parsed = parseReminderId(id);
   if (!parsed) return;
   await Notifications.dismissNotificationAsync(id).catch(() => {});
+  if (session !== signOuts) return;
   if (response.actionIdentifier === SNOOZE) {
     const content = response.notification.request.content ?? {};
     await prepareReminders();
-    await Notifications.scheduleNotificationAsync({
+    if (session !== signOuts) return;
+    await enqueueSingle(() => arm(withdrawn, {
       identifier: SNOOZE_PREFIX + id.replace(/^(task|snooze)-/, ''),
       content: {
         title: content.title ?? '할 일', body: content.body ?? '', sound: true, priority: 'high', color: NOTIFICATION_COLOR,
@@ -453,11 +544,12 @@ export async function handleReminderAction(response: Response): Promise<void> {
         categoryIdentifier: CATEGORY, data: { url: 'dayframe:///task/' + parsed.taskId, fetchedAt: Date.now() },
       },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: Date.now() + SNOOZE_MINUTES * 60_000, channelId: CHANNEL },
-    }).catch(() => {});
+    }));
     return;
   }
   if (response.actionIdentifier === POSTPONE) {
-    const outcome = await postponeOccurrenceToTomorrow(parsed.taskId, parsed.occurrence);
+    const outcome = await postponeOccurrenceToTomorrow(parsed.taskId, parsed.occurrence, () => session === signOuts);
+    if (session !== signOuts) return;
     if (outcome.status === 'failed') {
       await Notifications.scheduleNotificationAsync({
         content: { title: '일정을 미루지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 일정을 변경해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
@@ -466,12 +558,15 @@ export async function handleReminderAction(response: Response): Promise<void> {
       return;
     }
     await cancelOccurrence(parsed.taskId, parsed.occurrence);
+    if (session !== signOuts) return;
     if (outcome.status === 'done') await scheduleSingleTaskAlert(outcome.task);
+    if (session !== signOuts) return;
     await widgetTaskChanged(parsed.taskId, outcome.task);
     return;
   }
   if (response.actionIdentifier !== COMPLETE) return;
-  const outcome = await completeOccurrence(parsed.taskId, parsed.occurrence);
+  const outcome = await completeOccurrence(parsed.taskId, parsed.occurrence, () => session === signOuts);
+  if (session !== signOuts) return;
   if (outcome.status === 'failed') {
     await Notifications.scheduleNotificationAsync({
       content: { title: '완료하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 완료해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
@@ -480,11 +575,12 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   await cancelOccurrence(parsed.taskId, parsed.occurrence);
+  if (session !== signOuts) return;
   // Completion-mode repeating tasks only know their next due date once completed, so schedule it right away.
   if (outcome.status === 'done' && !outcome.task.completed_at && outcome.task.due_at && outcome.task.recurrence_rule) {
     await scheduleSingleTaskAlert(outcome.task);
   }
-  await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
+  if (session === signOuts) await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
 }
 
 /**
@@ -496,7 +592,8 @@ export function listenForReminders(
   changed: () => void,
 ): () => void {
   const respond = (response: Notifications.NotificationResponse) => {
-    const id = response.notification.request.identifier;
+    const id = response?.notification?.request?.identifier;
+    if (typeof id !== 'string') return;
     const task = parseReminderId(id);
     const habit = parseHabitReminderId(id);
     const briefing = parseBriefingReminderId(id);
@@ -513,32 +610,44 @@ export function listenForReminders(
     }
   };
   const subscription = Notifications.addNotificationResponseReceivedListener(respond);
-  const launch = Notifications.getLastNotificationResponse();
-  if (launch) {
-    Notifications.clearLastNotificationResponse();
-    if (launch.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
-      respond(launch);
-    }
+  let launch: Notifications.NotificationResponse | null = null;
+  try {
+    launch = Notifications.getLastNotificationResponse();
+    if (launch) Notifications.clearLastNotificationResponse();
+  } catch {
+    // A response Android could not decode must not prevent listening for the next one.
   }
+  if (launch?.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) respond(launch);
   return () => subscription.remove();
 }
 
 /** The 기록하기 button: one check-in for that day, by the same rule as a tap in the app. */
 async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
+  const session = signOuts;
   try {
     const [habits, logs] = await Promise.all([api.habits(), api.habitLogs(habitId)]);
+    if (session !== signOuts) return;
     const habit = habits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
     const todayLog = logs.find((log) => log.log_date === date);
-    if (dayMet(habit, todayLog)) return;
+    if (todayLog?.status === 'skipped' || todayLog?.status === 'frozen' || dayMet(habit, todayLog)) return;
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
-    const progress = periodProgress(habit, logs, date);
+    const prefs = habit.cadence === 'weekly' ? await readPreference(PERSONAL_PREFS_KEY).catch(() => undefined) : null;
+    const { startOfWeek } = parsePersonalPrefs(prefs ?? null);
+    const progress = periodProgress(habit, logs, date, startOfWeek);
     const next = nextCheckIn(habit, todayCount, progress);
-    if (!next.status) return;
+    if (!next.status || session !== signOuts) return;
     await api.setHabitLog(habitId, date, { status: next.status, count: next.count });
+    if (session !== signOuts) return;
+    if (next.count >= dayTarget(habit)) {
+      const through = prefs === undefined ? null : metThrough(habit, progress + next.count - todayCount, date, startOfWeek);
+      await cancelHabitAlert(habitId, date, through ?? date);
+    }
+    if (session !== signOuts) return;
     await widgetHabitChanged(habitId, date, next.count,
       (startOfWeek) => periodProgress(habit, logs, date, startOfWeek) + next.count - todayCount);
   } catch {
+    if (session !== signOuts) return;
     await Notifications.scheduleNotificationAsync({
       content: { title: '기록하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 기록해 주세요.', data: { url: 'dayframe:///habit/' + habitId } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: CHANNEL },

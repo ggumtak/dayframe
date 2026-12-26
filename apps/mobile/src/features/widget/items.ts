@@ -33,7 +33,8 @@ export interface WidgetHabit {
 }
 
 export interface WidgetFocus {
-  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null; habitId?: string | null } | null;
+  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null; habitId?: string | null;
+    paused?: boolean; pausedMs?: number } | null;
   /** The local day the totals belong to. */
   date: string;
   count: number;
@@ -127,13 +128,19 @@ export function snapshotTasks(
     });
 }
 
+// A cached task may refer to a zone that this device cannot resolve.
+function widgetDue(at: string, zone: string) {
+  try { return Temporal.Instant.from(at).toZonedDateTimeISO(zone); } catch { return null; }
+}
+
 /** Today's list as the widget shows it: earliest due first (so overdue days lead), then by priority. */
 export function widgetRows(tasks: WidgetTask[], now: number, dayStartHour = 0): WidgetRow[] {
   const nowInstant = Temporal.Instant.fromEpochMilliseconds(now);
   const rows: (WidgetRow & { sort: number })[] = [];
   for (const task of tasks) {
     if (!task.due_at) continue;
-    const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
+    const due = widgetDue(task.due_at, task.timezone);
+    if (!due) continue;
     const today = logicalToday(task.timezone, dayStartHour, nowInstant);
     const order = Temporal.PlainDate.compare(due.toPlainDate(), today);
     if (order > 0) continue;
@@ -229,7 +236,8 @@ export function upcomingRows(
   const sorted = [...tasks].sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!) || a.priority - b.priority);
   for (const task of sorted) {
     if (!task.due_at) continue;
-    const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
+    const due = widgetDue(task.due_at, task.timezone);
+    if (!due) continue;
     const zoneToday = todayIn(task.timezone);
     const ahead = zoneToday.until(due.toPlainDate()).days;
     if (ahead >= 1 && ahead <= 7) {
@@ -299,8 +307,11 @@ export function habitToday(
 /** The focus timer as the widget shows it: a session past its end counts as finished. */
 export function focusState(focus: WidgetFocus | null | undefined, now: number, timeZone: string, dayStartHour = 0) {
   const today = logicalToday(timeZone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
-  const running = focus?.running && Date.parse(focus.running.startedAt) + focus.running.plannedSeconds * 1000 > now ? focus.running : null;
-  const endsAt = running ? Temporal.Instant.fromEpochMilliseconds(Date.parse(running.startedAt) + running.plannedSeconds * 1000)
+  const session = focus?.running;
+  const end = session ? Date.parse(session.startedAt) + session.plannedSeconds * 1000 + (session.pausedMs ?? 0) : 0;
+  const running = session && Number.isSafeInteger(end) && Number.isFinite(new Date(end).getTime())
+    && (session.paused || end > now) ? session : null;
+  const endsAt = running && !running.paused ? Temporal.Instant.fromEpochMilliseconds(end)
     .toZonedDateTimeISO(timeZone) : null;
   const sameDay = focus?.date === today;
   return {
@@ -371,13 +382,13 @@ export function stopFocusFinish(
 export function adjustCalendar(
   calendar: Record<string, number> | undefined,
   previous: Pick<WidgetTask, 'due_at' | 'timezone'> | undefined,
-  next: Pick<WidgetTask, 'due_at' | 'timezone' | 'recurrence_rule'> | null,
+  next: Pick<WidgetTask, 'due_at' | 'timezone' | 'recurrence_rule' | 'recurrence_mode'> | null,
 ): Record<string, number> | undefined {
   if (!calendar) return calendar;
-  const oldDay = previous?.due_at ? Temporal.Instant.from(previous.due_at).toZonedDateTimeISO(previous.timezone).toPlainDate().toString() : null;
-  const newDay = next?.due_at ? Temporal.Instant.from(next.due_at).toZonedDateTimeISO(next.timezone).toPlainDate().toString() : null;
-  // A repeating task's future occurrences were already counted in `calendar`; only its finished day leaves.
-  const addNew = newDay && newDay !== oldDay && !next?.recurrence_rule;
+  const oldDay = previous?.due_at ? widgetDue(previous.due_at, previous.timezone)?.toPlainDate().toString() : null;
+  const newDay = next?.due_at ? widgetDue(next.due_at, next.timezone)?.toPlainDate().toString() : null;
+  // Only schedule-based repeats already have their future occurrences counted.
+  const addNew = newDay && newDay !== oldDay && (!next?.recurrence_rule || next.recurrence_mode === 'completion');
   if (!oldDay && !addNew) return calendar;
   const updated = { ...calendar };
   if (oldDay && oldDay !== newDay && (updated[oldDay] ?? 0) > 0) {
@@ -450,7 +461,8 @@ export function calendarDateRows(
   const rows: (WidgetRow & { sort: number; preview: number })[] = [];
   for (const task of tasks) {
     if (!task.due_at) continue;
-    const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
+    const due = widgetDue(task.due_at, task.timezone);
+    if (!due) continue;
     const dueKey = due.toPlainDate().toString();
     const timed = !task.all_day;
     const sort = timed ? due.hour * 60 + due.minute : -1;

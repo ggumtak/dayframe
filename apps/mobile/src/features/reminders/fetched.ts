@@ -14,7 +14,8 @@ import { unsentEdits } from './unsent';
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const readAccount = () => AsyncStorage.getItem('dayframe-account');
 
-/** When the newest list planned from was asked for: three widgets refresh at once, and their answers can cross. */
+/** Order requests independently of wall time, which can go backwards while the app is running. */
+let requested = 0;
 let newest = 0;
 
 /**
@@ -24,6 +25,7 @@ let newest = 0;
  */
 export async function beforeFetch(): Promise<((fetched: FetchedTasks) => Promise<void>) | null> {
   if (await reminderPermission() !== 'granted') return null;
+  const request = ++requested;
   const at = Date.now();
   const undisturbed = sameAlertsSince();
   const account = await readAccount();
@@ -31,16 +33,20 @@ export async function beforeFetch(): Promise<((fetched: FetchedTasks) => Promise
   const before = await unsentEdits();
   return async ({ tasks, projects, current }) => {
     // This can wait for the network, which must not hold up the app's own plan or a sign-out.
-    if ((await auth.getSession()).data.session?.user.id !== account) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const session = await Promise.race([
+      auth.getSession(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5000); }),
+    ]).finally(() => clearTimeout(timer));
+    if (session?.data.session?.user.id !== account) return;
     await syncFetchedReminders(async () => {
-      const valid = () => at >= newest && undisturbed() && current();
+      const valid = () => request >= newest && undisturbed() && current();
       if (!valid()) return null;
       const [settings, overrides, prefs, after, owner] = await Promise.all([
         loadReminderSettings(), storedReminderOverrides(), readPreference(PERSONAL_PREFS_KEY).then(parsePersonalPrefs), unsentEdits(),
         readAccount(),
       ]);
       if (owner !== account || !valid()) return null;
-      newest = at;
+      newest = request;
       const byId = new Map(tasks.map((task) => [task.id, task]));
       const names = new Map(projects.map((project) => [project.id, project.name]));
       const children = new Map<string, number>();

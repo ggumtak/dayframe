@@ -16,6 +16,25 @@ const task = (id: string, extra: Partial<ReminderTask>): ReminderTask => ({
 const daily = (_task: ReminderTask, after: string) => new Date(Date.parse(after) + 86_400_000).toISOString();
 const kst = (at: number) => new Date(at).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
 
+test('a malformed all-day date cannot block a different task', () => {
+  const invalid = task('a', { due_at: 'bad', all_day: true });
+  const good = task('b', { due_at: '2026-11-21T12:00:00Z' });
+  assert.deepEqual(planReminders([invalid, good], defaultReminderSettings, now, daily).map(r => r.taskId), [good.id]);
+});
+
+test('one unavailable habit zone cannot block other habits', () => {
+  const good = { id: 'one', time: '19:00', timezone: 'Asia/Seoul', doneThrough: null };
+  const invalid = { ...good, id: 'two', timezone: 'Invalid/Zone' };
+  assert.deepEqual(planHabitReminders([invalid, good], now, 1).map(r => r.habitId), ['one']);
+});
+
+test('unrepresentable dates from notification identifiers are ignored', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.equal(parseReminderId('task-' + id + '-999999999999999999'), null);
+  assert.equal(parseHabitReminderId('habit-snooze-' + id + '-2026-02-29'), null);
+  assert.equal(parseBriefingReminderId('briefing-2026-13-01'), null);
+});
+
 test('opt-in rewrite cue uses the habit horizon, opens its logical day, skips saved days and cannot check in a habit', () => {
   const plan = (time?: string | null, done: string | null = null) => planRewriteReminders(time, done, 'Asia/Seoul', 3, now);
   for (const off of [undefined, null, '', '25:01', '03:61']) assert.deepEqual(plan(off), []);

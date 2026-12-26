@@ -30,8 +30,10 @@ async function storedAdds(): Promise<PendingQuickAdd[]> {
   if (raw === null) return [];
   const items: unknown = JSON.parse(raw);
   if (!Array.isArray(items)) throw new SyntaxError('Unreadable widget queue');
-  return items.filter((item): item is PendingQuickAdd => !!item && typeof item.id === 'string'
-    && typeof item.text === 'string' && typeof item.defaultDate === 'string' && typeof item.at === 'string');
+  // A partial read must not leave an unrecognised task out of the next write.
+  if (!items.every(item => !!item && typeof item.id === 'string' && typeof item.text === 'string'
+    && typeof item.defaultDate === 'string' && typeof item.at === 'string')) throw new Error('Incomplete widget queue');
+  return items;
 }
 
 async function storeAdds(items: PendingQuickAdd[]): Promise<void> {
@@ -118,7 +120,11 @@ export function restoreUnclaimedAdds(adds: readonly PendingQuickAdd[]): Promise<
 export async function readSnapshot(): Promise<WidgetSnapshot> {
   try {
     const stored = await AsyncStorage.getItem(KEY);
-    return stored ? { ...empty, ...JSON.parse(stored) as WidgetSnapshot } : empty;
+    if (!stored) return empty;
+    const snapshot = { ...empty, ...JSON.parse(stored) as WidgetSnapshot };
+    if (!Array.isArray(snapshot.tasks)) snapshot.tasks = [];
+    else if (snapshot.tasks.some(task => !task)) snapshot.tasks = snapshot.tasks.filter(Boolean);
+    return snapshot;
   } catch {
     return empty;
   }

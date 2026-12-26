@@ -19,7 +19,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     setFocusQuietUntil() { throw new Error('gone'); },
     setBreakBanners(json) { state.android.push(['banners', json]); },
     dismiss() { state.android.push(['live']); },
-    async multiGet(keys) { return keys.map(key => [key, state.disk.get(key) ?? null]); },
+    async multiGet(keys) { state.readPrefs?.(); return keys.map(key => [key, state.disk.get(key) ?? null]); },
   };
   export const accountApi = owner => { state.owners.push(owner); return state.api; };
   export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) });
@@ -28,7 +28,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const analyzeTask = ({ text }) => ({ tokens: [],
     task: { title: text.replace(/ @.*/, ''), tags: text.split(' @').slice(1), priority: 4, project: null, due_at: null, all_day: false } });
   export const uuid = () => 'id' + ++state.ids;
-  export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {} };
+  export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {}, setItem: async () => {} };
   const noop = () => null;
   export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
@@ -64,6 +64,7 @@ before(async () => {
 let created: string[];
 beforeEach(() => {
   created = [];
+  state.readPrefs = null;
   Object.assign(state, { disk: new Map([['dayframe-personal-prefs-v1', '{"dayStartHour":0}']]), read: () => {}, owners: [], android: [], ids: 0, api: {
     createTask: async (input: Task) => { created.push(input.title); return input; },
     tags: async () => [],
@@ -76,6 +77,32 @@ beforeEach(() => {
 });
 const queue = () => JSON.parse(state.disk.get('dayframe-widget-pending-adds') ?? '[]') as PendingQuickAdd[];
 const notice = () => JSON.parse(state.disk.get('dayframe-widget') ?? '{}').notice;
+
+test('a widget habit cannot move to a different account while the tap loads settings', async () => {
+  state.disk.set('dayframe-account', 'A');
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [] }));
+  state.api.createHabit = async (input: { name: string }) => { created.push(input.name); };
+  state.readPrefs = () => { state.disk.set('dayframe-account', 'B'); };
+  await click('QUICK_ADD_HABIT', { name: 'read' });
+  assert.deepEqual([created, snapshot().habits ?? []], [[], []]);
+});
+
+test('a widget habit is sent with the account that typed it', async () => {
+  state.disk.set('dayframe-account', 'A');
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [] }));
+  state.api.createHabit = async (input: { name: string }) => { created.push(input.name); };
+  await click('QUICK_ADD_HABIT', { name: 'read' });
+  assert.deepEqual([created, state.owners], [['read'], ['A']]);
+});
+
+test('a date without an instant on a saved widget task does not block later captures', async () => {
+  state.disk.set('dayframe-account', 'A');
+  const task = { owner: 'A', id: 'a', text: 'old', defaultDate: 'none', priority: 1, at: '2026-12-01' };
+  state.disk.set('dayframe-widget-pending-adds', JSON.stringify([task,
+    { ...task, id: 'b', text: 'next', at: '2026-12-02T10:00:00Z' }]));
+  await send();
+  assert.deepEqual([created, queue()], [['next'], [task]]);
+});
 
 test('a task typed while signed out, or while the account cannot be read, is saved and announced but not sent', async () => {
   await tap('milk');
@@ -210,3 +237,33 @@ test('ending the timer from the widget with the app closed also ends the blockin
     assert.deepEqual(state.android, [['block', 0], ['banners', '[]'], ['live']]);
   }
 });
+
+const runningFocus = (id: string) => state.disk.set('dayframe-widget', JSON.stringify({
+  signedIn: true, tasks: [], focus: { date: '', count: 0, seconds: 0,
+    running: { id, startedAt: new Date(Date.now() - 300_000).toISOString(), plannedSeconds: 1500 } },
+}));
+
+test('a stop for an old widget timer cannot end the current one or withdraw its alerts', async () => {
+  runningFocus('new');
+  const finishes: string[] = [];
+  state.api.finishFocus = async (id: string) => { finishes.push(id); };
+  await click('STOP_FOCUS', { id: 'old' });
+  assert.deepEqual([finishes, snapshot().focus.running?.id, state.android], [[], 'new', []]);
+});
+
+test('a replacement timer survives a stop that was still being saved', async () => {
+  runningFocus('old');
+  state.api.finishFocus = async () => { runningFocus('new'); };
+  await click('STOP_FOCUS', { id: 'old' });
+  assert.deepEqual([snapshot().focus.running?.id, state.android], ['new', []]);
+});
+
+for (const action of ['STOP_FOCUS', 'EXTEND_FOCUS', 'COMPLETE_FOCUS']) {
+  test(action + ' without an id never changes the current timer', async () => {
+    runningFocus('new');
+    const finishes: string[] = [];
+    state.api.finishFocus = async (id: string) => { finishes.push(id); };
+    await click(action);
+    assert.deepEqual([finishes, snapshot().focus.running?.plannedSeconds, state.android], [[], 1500, []]);
+  });
+}
