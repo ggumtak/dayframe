@@ -3,7 +3,7 @@ import { ids } from './fixtures.mjs';
 import { pickSlot } from './record-preview.mjs';
 
 const tap = (label) => ({ click: { label } });
-const timed = '우선순위 중간, 디자인 리뷰 피드백 정리';
+const timed = '우선순위 중간, 디자인 리뷰 피드백 정리, 지금 할 일';
 const quickAdd = [
   tap('할 일 빠른 추가'),
   { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } },

@@ -93,8 +93,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지`, `오늘 피드백` (in the evening, once written, on past
   days, or asked for in ⋯; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
   56 dp, and the + at the bottom right is the one filled button. Every open row has its check, its title and one grey line, and
-  its own start button in one column at the right: ▶, or the word 시작 on the first row that can be started, which is marked 지금.
-  Evening rows close the day under `저녁` in 일정순. ⋯ names the rest: 하루 한눈에, 매트릭스, 시간대, 검색, 루틴 시작, 오늘 정리,
+  its own start button in one column at the right: ▶, or the word 시작 on the one row the day recommends
+  (지금 · 다음 · 추천). A task marked for the evening shows a moon. ⋯ names the rest: 하루 한눈에, 매트릭스, 시간대, 검색, 루틴 시작, 오늘 정리,
   오늘 피드백, 그룹·정렬, 여러 개 선택, 공유, 설정. A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.

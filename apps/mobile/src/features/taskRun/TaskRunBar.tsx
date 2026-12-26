@@ -51,8 +51,8 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
       <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
         style={({ pressed }) => [styles.startLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
         <View style={styles.startIcon}><Icon name="play" size={16} color={colors.accentText} /></View>
-        <Txt variant="smallStrong" tone="accent">{copy.start}</Txt>
-        <Txt variant="small" tone="muted" tabular>{copy.count(preview.count)}</Txt>
+        <Txt variant="smallStrong" tone="accent" style={styles.shrink}>{copy.start}</Txt>
+        <Txt variant="small" tone="muted" tabular style={styles.shrink}>{copy.count(preview.count)}</Txt>
       </Pressable>
     );
   }
@@ -104,7 +104,7 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
   return (
     <View style={[panel, styles.running]}>
       <View style={styles.line}>
-        <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(preview.at + 1, run.steps.length)}</Txt>
+        <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(run.index + 1, run.steps.length)}</Txt>
         <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName ?? state}</Txt>
       </View>
       {sets ? <Txt variant="small" tone="muted" tabular>{sets}</Txt> : null}
@@ -132,6 +132,7 @@ const styles = StyleSheet.create({
   panel: { marginHorizontal: space.md, marginVertical: 3, paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   title: { flex: 1, minWidth: 0 },
+  shrink: { flexShrink: 1, minWidth: 0 },
   running: { paddingVertical: space.sm, gap: space.sm },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, alignItems: 'center' },
 });

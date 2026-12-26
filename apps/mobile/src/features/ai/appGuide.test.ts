@@ -31,3 +31,11 @@ test('화면 찾기 leads to the search over all records, and the task search do
   assert.equal(guideMatches(guide, '모든 기록 검색')[0]?.route, '/records-search');
   assert.ok(!found('모든 기록', false).includes('모든 기록 검색'));
 });
+
+test('names that left the 할 일 screen still lead to where the thing is now', () => {
+  const ids = (query: string) => guideMatches(guide, query).map(entry => entry.id);
+  assert.ok(ids('진행률').includes('index') && ids('진행률').includes('overview'));
+  assert.equal(ids('타임라인')[0], 'timeline');
+  assert.deepEqual(found('타임라인', true), ['시간표']);
+  assert.deepEqual(found('시간표', true), ['시간표']);
+});
