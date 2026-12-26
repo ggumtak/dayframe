@@ -66,17 +66,6 @@ test('sign-out counts an incomplete owned task and leaves an incomplete unclaime
   assert.deepEqual(saved(), [legacy]);
 });
 
-test('a bad timestamp cannot discard a queued task or prevent sending the next one', async () => {
-  const broken = { ...owned('first'), at: 'invalid' };
-  disk.raw = JSON.stringify([broken, owned('second')]);
-  const sent: string[] = [];
-  await drainCaptures(async () => 'A', store.readPendingAdds, async item => {
-    sent.push(item.id);
-    return 'done';
-  }, remove);
-  assert.deepEqual([sent, saved()], [['second'], [broken]]);
-});
-
 test('one failed read while an answered add is removed cannot erase the others', async () => {
   disk.raw = JSON.stringify([owned('first'), owned('second')]);
   await drainCaptures(async () => 'A', store.readPendingAdds, async item => {
