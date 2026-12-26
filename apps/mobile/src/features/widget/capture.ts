@@ -91,7 +91,7 @@ export async function captureTask(item: Capture, input: TaskInput, project: stri
 }
 
 type OwnedCapture = Capture & { owner?: string; at: string };
-export type CaptureOutcome = 'done' | 'retry' | 'tags' | 'dropped' | 'invalid';
+export type CaptureOutcome = 'done' | 'retry' | 'tags' | 'dropped';
 
 export function checkpointCapture<T extends OwnedCapture>(queue: T[], item: T) {
   const index = queue.findIndex(q => q.owner === item.owner && q.id === item.id && q.at === item.at);
@@ -117,11 +117,11 @@ export async function drainCaptures<T extends OwnedCapture>(
     if (owner !== await account()) return;
     // A pre-upgrade record with no owner cannot safely be attributed to the current account.
     if (item?.owner !== owner || typeof item.id !== 'string') continue;
-    if (!Number.isFinite(Date.parse(item.at))) continue;
+    if (!Number.isFinite(Date.parse(item.at))) { settled.add(item.id); continue; }
     const outcome = await send(item).catch(() => 'retry' as const);
     if (owner !== await account()) return;
     if (outcome === 'retry') break;
-    if (outcome === 'done' || outcome === 'dropped') settled.add(item.id);
+    if (outcome !== 'tags') settled.add(item.id);
   }
   if (settled.size && owner === await account()) await remove(owner, settled);
 }

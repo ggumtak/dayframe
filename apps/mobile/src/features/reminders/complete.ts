@@ -21,7 +21,7 @@ export type Completion =
  * The task is read first so a stale alert never completes a later occurrence of a repeating task,
  * and the request id is derived from the occurrence so a second tap changes nothing.
  */
-export async function completeOccurrence(taskId: string, occurrence: string, current: () => boolean): Promise<Completion> {
+export async function completeOccurrence(taskId: string, occurrence: string, current: () => boolean = () => true): Promise<Completion> {
   try {
     const task = await api.task(taskId);
     if (!current()) return { status: 'failed' };
@@ -41,7 +41,7 @@ export async function completeOccurrence(taskId: string, occurrence: string, cur
  * Postpones one occurrence to tomorrow in the task's own time zone, respecting `dayStartHour`, keeping its
  * wall time (or all-day status) and preserving a repeating series's anchor via `preserve_recurrence: true`.
  */
-export async function postponeOccurrenceToTomorrow(taskId: string, occurrence: string, current: () => boolean): Promise<Completion> {
+export async function postponeOccurrenceToTomorrow(taskId: string, occurrence: string, current: () => boolean = () => true): Promise<Completion> {
   try {
     const [task, rawPrefs] = await Promise.all([
       api.task(taskId),

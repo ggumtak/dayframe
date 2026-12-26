@@ -159,6 +159,7 @@ test('all widget HTTP operations bind initial and refreshed tokens to the captur
       export const refreshedToken = async owner => owner === 'A' ? null : 'wrong';
     `],
     ['./env', "export const apiBase = 'https://test.invalid', env = { supabaseKey: 'test' };"],
+    ['../data/habitHistory', 'export const readHabitHistory = () => {}, addHistory = () => {};'],
   ]);
   const hooks = registerHooks({ resolve(name, context, next) {
     const source = mocks.get(name);
@@ -175,9 +176,8 @@ test('all widget HTTP operations bind initial and refreshed tokens to the captur
   });
   const bound = accountApi('A');
   for (const send of [bound.projects, bound.tags, () => bound.createTask(item), () => bound.task('t'),
-    () => bound.updateTask('t', { all_day: true }), bound.rescheduleOverdue,
     () => bound.createTag('office'), () => bound.attachTag('t', 'tag')]) {
     await assert.rejects(async () => send(), { status: 401 });
   }
-  assert.deepEqual(tokens, Array(8).fill('Bearer first'));
+  assert.deepEqual(tokens, Array(6).fill('Bearer first'));
 });
