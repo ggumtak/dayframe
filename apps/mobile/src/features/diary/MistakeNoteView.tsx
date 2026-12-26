@@ -80,9 +80,9 @@ import {
   getMistakeStore,
   getWeeklyMemo,
   removeMistake,
-  saveMistakeFixPlan,
+  autoSaveMistakeField,
+  mistakeFieldSplit,
   saveMistakeTask,
-  saveWeeklyCommitment,
   saveWeeklyMemo,
   toggleMistakeDone,
   useLegacyMemo,
@@ -126,6 +126,7 @@ function AutoSaveField({
   editing: controlledEditing,
   onEditingChange,
   onSave,
+  isSplit,
   registerFlusher,
 }: {
   value: string;
@@ -138,7 +139,10 @@ function AutoSaveField({
   disabled?: boolean;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
-  onSave: (next: string, expected: string) => void;
+  /** Returns what is stored now, with what another device wrote. */
+  onSave: (next: string, expected: string) => string | undefined;
+  /** Whether this text was stored apart, for want of room beside another device's. */
+  isSplit?: (text: string) => boolean;
   registerFlusher: (fn: () => void) => () => void;
 }) {
   const { colors } = useTheme();
@@ -149,6 +153,7 @@ function AutoSaveField({
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSaveRef = useRef(onSave);
+  const isSplitRef = useRef(isSplit);
   const [shownText, setShownText] = useState(value);
   const [internalEditing, setInternalEditing] = useState(Boolean(autoFocus));
   const isEditing = !disabled && (controlledEditing ?? internalEditing);
@@ -156,14 +161,31 @@ function AutoSaveField({
   const hadKeyboardRef = useRef(false);
   const enteredEditAtRef = useRef(0);
 
+  const isEditingRef = useRef(isEditing);
+
   useEffect(() => {
     onSaveRef.current = onSave;
+    isSplitRef.current = isSplit;
+    isEditingRef.current = isEditing;
   });
 
   const setEditing = useCallback((next: boolean) => {
     if (onEditingChange) onEditingChange(next);
     else setInternalEditing(next);
   }, [onEditingChange]);
+
+  /** Shows the stored text. While a text stored apart is still being typed it stays in the box, and is saved there. */
+  const adopt = useCallback((stored: string) => {
+    if (stored === draftRef.current) return;
+    if (isSplitRef.current?.(draftRef.current)) {
+      if (isEditingRef.current) return;
+      showToast('작성한 글을 실수노트에 따로 저장했어요.', { why: 'unseen' });
+    }
+    baseRef.current = stored;
+    draftRef.current = stored;
+    replaceText(stored);
+    setShownText(stored);
+  }, [replaceText]);
 
   const flush = useCallback(() => {
     if (timerRef.current) {
@@ -173,9 +195,10 @@ function AutoSaveField({
     if (!dirtyRef.current) return;
     dirtyRef.current = false;
     setShownText(draftRef.current);
-    onSaveRef.current(draftRef.current, baseRef.current);
+    const stored = onSaveRef.current(draftRef.current, baseRef.current);
     baseRef.current = draftRef.current;
-  }, []);
+    if (stored !== undefined) adopt(stored);
+  }, [adopt]);
 
   const finishEditing = useCallback(() => {
     flush();
@@ -197,14 +220,8 @@ function AutoSaveField({
   }, [isEditing]));
 
   useEffect(() => {
-    if (dirtyRef.current) return;
-    if (value !== draftRef.current) {
-      baseRef.current = value;
-      draftRef.current = value;
-      replaceText(value);
-      setShownText(value);
-    }
-  }, [value, replaceText]);
+    if (!dirtyRef.current) adopt(value);
+  }, [value, isEditing, adopt]);
 
   useEffect(() => {
     if (prevEditingRef.current && !isEditing) {
@@ -1081,7 +1098,8 @@ export function MistakeNoteView({
                             leadingIcon="corner-down-right"
                             autoFocus={autoFocusFixId === entry.id}
                             maxEditHeight={Math.max(120, Math.round(windowHeight * 0.28))}
-                            onSave={(next, from) => saveMistakeFixPlan(entry.id, next, from)}
+                            onSave={(next, from) => autoSaveMistakeField({ id: entry.id }, next, from)}
+                            isSplit={text => mistakeFieldSplit({ id: entry.id }, text)}
                             registerFlusher={registerFlusher}
                           />
                           {hasFixPlan ? (
@@ -1231,6 +1249,7 @@ export function MistakeNoteView({
                   },
                 });
               }
+              return getWeeklyMemo(selectedSaturdayIso);
             }}
             registerFlusher={registerFlusher}
           />
@@ -1266,7 +1285,8 @@ export function MistakeNoteView({
               maxLength={MAX_COMMITMENT_CHARS}
               leadingIcon="compass"
               maxEditHeight={Math.max(120, Math.round(windowHeight * 0.28))}
-              onSave={(next, from) => saveWeeklyCommitment(selectedSaturdayIso, next, from)}
+              onSave={(next, from) => autoSaveMistakeField({ week: selectedSaturdayIso }, next, from)}
+              isSplit={text => mistakeFieldSplit({ week: selectedSaturdayIso }, text)}
               registerFlusher={registerFlusher}
             />
           </View>

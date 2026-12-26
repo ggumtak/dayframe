@@ -3,13 +3,13 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import {
-  addMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, setWeeklyCommitment, updateMistakeFixPlan,
+  addMistakeEntry, deleteMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, setWeeklyCommitment, updateMistakeFixPlan,
   updateMistakeRawText,
   type DiaryEntry, type DiaryMap, type MistakeEntry, type MistakeStoreState, type SaturdayReviewMeta,
 } from '../../../../../packages/shared/diary.ts';
 import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts';
 
-import { keepMistakeTexts } from '../sync/bothTexts.ts';
+import { isOwnId, keepMistakeTexts } from '../sync/bothTexts.ts';
 
 export * from '../../../../../packages/shared/diary.ts';
 
@@ -623,13 +623,32 @@ export function saveMistakeEdit(state: MistakeStoreState, opened: MistakeEntry, 
     : addMistakeEntry(state, { id: newId, date: opened.date, rawText: text, nowIso });
 }
 
+/** An entry's 개선 방법 or a week's promise: the fields that save themselves while they are typed in. */
+export type MistakeField = { id: string } | { week: string };
+
+export function mistakeFieldText(state: MistakeStoreState, field: MistakeField): string | undefined {
+  return 'id' in field ? state.entries.find(entry => entry.id === field.id)?.fixPlan : state.reviews[field.week]?.weeklyCommitment ?? '';
+}
+
+/** The entry that took `text` in when the field had no room for it beside another device's. */
+export function mistakeFieldEntry(state: MistakeStoreState, field: MistakeField, text: string): MistakeEntry | undefined {
+  if (!text.trim() || mistakeFieldText(state, field) === text) return undefined;
+  return state.entries.find(entry => 'id' in field ? entry.fixPlan === text && isOwnId(entry.id, field.id)
+    : entry.rawText === text.trim() && isOwnId(entry.id, field.week));
+}
+
 /**
- * Saves a field that saves itself while it is typed in, an entry's 개선 방법 or a week's promise. `from` is what this text
- * was typed on: what another device wrote there since stays too.
+ * Saves such a field. `from` is what this text was typed on: what another device wrote there since stays too. Once the
+ * text has an entry of its own, typing goes on there, or each pause would leave one more of them.
  */
 export function saveMistakeField(
-  state: MistakeStoreState, field: { id: string } | { week: string }, text: string, from: string, nowIso: string,
+  state: MistakeStoreState, field: MistakeField, text: string, from: string, nowIso: string,
 ): MistakeStoreState {
+  const own = mistakeFieldEntry(state, field, from);
+  if (own) {
+    if (!text.trim()) return deleteMistakeEntry(state, own.id);
+    return 'id' in field ? updateMistakeFixPlan(state, own.id, text, nowIso) : updateMistakeRawText(state, own.id, text, nowIso);
+  }
   const write = (value: string) => 'id' in field ? updateMistakeFixPlan(state, field.id, value, nowIso)
     : setWeeklyCommitment(state, field.week, value, nowIso);
   const mine = write(text);

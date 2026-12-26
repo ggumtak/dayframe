@@ -21,6 +21,9 @@ import {
   mergeMistakeStates,
   linkMistakeTask,
   type MistakeEntry,
+  type MistakeField,
+  mistakeFieldEntry,
+  mistakeFieldText,
   type MistakeStoreState,
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
@@ -259,11 +262,21 @@ export function saveMistakeTask(id: string, taskId: string | undefined, expected
   mistakeStore.set(prev => linkMistakeTask(prev, id, taskId, expected, nowIso));
 }
 
-/** `from`: the text the change was typed on, for the field that saves itself. Without it the plan is replaced. */
-export function saveMistakeFixPlan(id: string, fixPlan: string, from?: string): void {
+export function saveMistakeFixPlan(id: string, fixPlan: string): void {
   const nowIso = new Date().toISOString();
-  mistakeStore.set((prev) => from === undefined ? updateMistakeFixPlan(prev, id, fixPlan, nowIso)
-    : saveMistakeField(prev, { id }, fixPlan, from, nowIso));
+  mistakeStore.set((prev) => updateMistakeFixPlan(prev, id, fixPlan, nowIso));
+}
+
+/** For a field that saves itself: `from` is the text the change was typed on. Returns what the field holds now. */
+export function autoSaveMistakeField(field: MistakeField, text: string, from: string): string | undefined {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => saveMistakeField(prev, field, text, from, nowIso));
+  return mistakeFieldText(mistakeStore.get(), field);
+}
+
+/** Whether `text`, typed into the field, is kept in an entry of its own. */
+export function mistakeFieldSplit(field: MistakeField, text: string): boolean {
+  return mistakeFieldEntry(mistakeStore.get(), field, text) !== undefined;
 }
 
 export function toggleMistakeDone(id: string): void {
@@ -275,10 +288,9 @@ export function removeMistake(id: string): void {
   mistakeStore.set((prev) => deleteMistakeEntry(prev, id));
 }
 
-export function saveWeeklyCommitment(weekSaturday: string, weeklyCommitment: string, from?: string): void {
+export function saveWeeklyCommitment(weekSaturday: string, weeklyCommitment: string): void {
   const nowIso = new Date().toISOString();
-  mistakeStore.set((prev) => from === undefined ? setWeeklyCommitment(prev, weekSaturday, weeklyCommitment, nowIso)
-    : saveMistakeField(prev, { week: weekSaturday }, weeklyCommitment, from, nowIso));
+  mistakeStore.set((prev) => setWeeklyCommitment(prev, weekSaturday, weeklyCommitment, nowIso));
 }
 
 export function setWeekOrganizing(weekSaturday: string): void {

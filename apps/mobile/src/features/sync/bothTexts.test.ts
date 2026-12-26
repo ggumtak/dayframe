@@ -51,9 +51,10 @@ for (const { name, key, put, get, join = '\n', needed } of fields) test(name + '
   assert.equal(both('약속', '같은 글', '같은 글'), '같은 글');
   const three = ['가', '나', '다'];
   assert.equal(both(three.join(join), ['가', '나', '다 끝'].join(join), ['가 앞', '나', '다'].join(join)), ['가 앞', '나', '다 끝'].join(join));
-  // No text both have seen.
+  // No text both have seen. A line removed on one side comes back, which loses less than leaving out one that was written.
   assert.equal(both(null, '여기', '저기'), ['여기', '저기'].join(join));
   assert.equal(both(null, ['여기', '저기'].join(join), '저기'), ['여기', '저기'].join(join));
+  assert.equal(both(null, '가', three.join(join)), three.join(join));
   // Each removed what the other kept.
   assert.equal(get(mergeRecord(key, put(['가', '나'].join(join)), put('가'), put('나'))), ['가', '나'].join(join));
   if (needed) return;
@@ -149,6 +150,57 @@ test('a field that saves itself keeps what another device wrote while it was typ
   assert.equal(plan({ entries: [], reviews: {} }, '글', '').entries.length, 0);
   const long = plan(mistakes(entry({ fixPlan: '나'.repeat(1500) })) as unknown as MistakeStoreState, '가'.repeat(1500), '');
   assert.deepEqual(long.entries.map(({ fixPlan }) => fixPlan[0]), ['나', '가']);
+});
+
+test('typing on in a field without room for both texts leaves one more entry, holding the last of it', () => {
+  type Store = MistakeStoreState;
+  const mine = '가'.repeat(1100), theirs = '나'.repeat(1100), saturday = '2026-12-26';
+  const kinds = [
+    { field: { id: 'm' }, put: (text: string) => mistakes(entry({ fixPlan: text })), stored: (state: Store) => state.entries[0].fixPlan,
+      own: (state: Store) => state.entries.slice(1).map(({ fixPlan }) => fixPlan) },
+    { field: { week: saturday }, put: (text: string) => mistakes(null, text), stored: (state: Store) => state.reviews[saturday].weeklyCommitment,
+      own: (state: Store) => state.entries.map(({ rawText }) => rawText) },
+  ];
+  for (const { field, put, stored, own } of kinds) {
+    // The other text came with a sync after a pause had saved this one, or right before the first save.
+    const synced = mergeRecord(mistakesKey, put(''), put(mine), put(theirs)) as unknown as Store;
+    for (const [start, begun] of [[synced, mine], [put(theirs) as unknown as Store, '']] as const) {
+      let state = start, from = begun;
+      const type = (text: string) => { state = saveMistakeField(state, field, text, from, LATER); from = text; };
+      for (let i = 0; i < 7; i++) type(mine + ' ' + '다'.repeat(i));
+      assert.equal(stored(state), theirs);
+      assert.deepEqual(own(state), [from]);
+      // Another one comes while this is typed.
+      const again = '라'.repeat(1200), before = state;
+      state = mergeRecord(mistakesKey, before as unknown as Json, before as unknown as Json, ('id' in field
+        ? { ...before, entries: before.entries.map((item, i) => i ? item : { ...item, fixPlan: again }) }
+        : { ...before, reviews: { [saturday]: { ...before.reviews[saturday], weeklyCommitment: again } } }) as unknown as Json) as unknown as Store;
+      type(mine + ' 끝');
+      assert.equal(stored(state), again);
+      assert.deepEqual(own(state), [mine + ' 끝']);
+      // The same words, too long once more: the entry above says something else by now, so they get one too.
+      const more = saveMistakeField(state, field, mine, '', LATER);
+      assert.deepEqual(own(saveMistakeField(more, field, mine + '.', mine, LATER)), [mine + ' 끝', mine + '.']);
+      // All of it taken out again: nothing is left of it, and typing goes on beside the other text.
+      type('');
+      assert.deepEqual(own(state), []);
+      type('짧게');
+      assert.equal(stored(state), lines('짧게', again));
+    }
+  }
+});
+
+test('an entry the AI split off is not taken for the one a long text got', () => {
+  const state = { entries: [entry({ fixPlan: '다른 글' }), entry({ id: 'm~2', fixPlan: '알람' })], reviews: {} } as unknown as MistakeStoreState;
+  assert.deepEqual(saveMistakeField(state, { id: 'm' }, '알람 두 개', '알람', LATER).entries.map(({ fixPlan }) => fixPlan),
+    [lines('알람 두 개', '다른 글'), '알람']);
+});
+
+test('rows without an id, or with the same one, never get each other\'s text', () => {
+  const row = (text: string, id?: string): Row => ({ ...(id ? { id } : {}), kind: 'insight', text, createdAt: NOW });
+  const mine = [row('P'), row('Q'), row('A', 'i'), row('X', 'd'), row('Y', 'd')];
+  const merged = mergeRecord(insightsKey, [row('0', 'i')], mine, [row('R'), row('B', 'i'), row('Z', 'd')]);
+  assert.deepEqual(merged, [row('P'), row('Q'), row(lines('A', 'B'), 'i'), row('X', 'd'), row('Y', 'd')]);
 });
 
 test('the 응원 문구 sheet: opened, changed elsewhere, then saved', () => {

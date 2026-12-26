@@ -15,6 +15,7 @@ const textOf = (value: unknown) => value === undefined || value === null ? '' : 
 /** Without empty lines around it. The lines themselves stay to the letter, or the next merge takes one for another. */
 const bare = (text: string) => text.replace(/^(?:[^\S\n]*\n)+/, '').replace(/\n\s*$/, '');
 
+/** Without a base both texts are new, and all their lines stay: a line removed on one side comes back, but none is lost. */
 function bothTexts(base: string, mine: string, theirs: string): string {
   if (theirs === base || theirs === mine) return mine;
   if (mine === base) return theirs;
@@ -40,14 +41,29 @@ export function mergeQuotes(base: string, mine: string, theirs: string): string 
   return bothTexts(from, here, there).split('\n').map(part => part.trim()).filter(Boolean).join(QUOTE_JOIN);
 }
 
-/** The same text always gets the same id, so a merge made again adds nothing. */
-function ownId(id: string, text: string): string {
+// Not the AI's id for a part it split off, which ends in ~ and a number.
+const OWN = '~t';
+/** The same text always gets the same id, so a merge made again adds nothing. `taken`: an entry there now holds another text. */
+function ownId(id: string, text: string, taken: (id: string) => boolean): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
-  return id + '~' + (hash >>> 0).toString(36);
+  let own: string;
+  do own = id + OWN + (hash++ >>> 0).toString(36);
+  while (taken(own));
+  return own;
 }
 
-const rowsOf = (list: unknown) => new Map(Array.isArray(list) ? list.filter(isRow).map(row => [row.id, row]) : []);
+/** Whether the entry `own` was made for a text that did not fit into the entry or week `id`. */
+export const isOwnId = (own: string, id: string) => own.startsWith(id + OWN) && !own.includes('~', id.length + OWN.length);
+
+/** Rows by id. Null where two share one: which text belongs to which is not known. A row without an id is in no pair. */
+function rowsOf(list: unknown): Map<string, Row | null> {
+  const rows = new Map<string, Row | null>();
+  for (const row of Array.isArray(list) ? list : []) {
+    if (isRow(row) && typeof row.id === 'string') rows.set(row.id, rows.has(row.id) ? null : row);
+  }
+  return rows;
+}
 
 interface Lists {
   /** Each text field and its limit. */
@@ -65,12 +81,13 @@ function keepRows(base: unknown, mine: unknown, theirs: unknown, merged: unknown
   const added: Row[] = [];
   let changed = false;
   const rows = merged.map((row: unknown) => {
-    const a = isRow(row) ? here.get(row.id) : undefined, b = isRow(row) ? there.get(row.id) : undefined;
-    if (!isRow(row) || !a || !b) return row;
+    if (!isRow(row) || typeof row.id !== 'string') return row;
+    const a = here.get(row.id), b = there.get(row.id), prior = before.get(row.id);
+    if (!a || !b || prior === null) return row;
     let next = row;
     const over: Record<string, string> = {};
     for (const [field, limit] of Object.entries(limits)) {
-      const found = fieldText(before.get(row.id), a, b, field, limit);
+      const found = fieldText(prior, a, b, field, limit);
       if (!found) continue;
       const { text, over: own } = found;
       if (own !== undefined) over[field] = own;
@@ -78,7 +95,9 @@ function keepRows(base: unknown, mine: unknown, theirs: unknown, merged: unknown
       if (joined && (own !== undefined || (text !== a[field] && text !== b[field]))) next = joined(next, field);
     }
     if (Object.keys(over).length) {
-      const id = ownId(String(row.id), Object.values(over).join('\n'));
+      const holds = (other: Row | null | undefined) => !!other && Object.entries(over).every(([field, text]) => other[field] === text);
+      const id = ownId(row.id, Object.values(over).join('\n'), own =>
+        [here, there].some(rows => rows.has(own) && !holds(rows.get(own))));
       if (!here.has(id) && !there.has(id)) added.push({ ...split(next, over), id });
     }
     changed ||= next !== row;
@@ -119,7 +138,7 @@ export function keepMistakeTexts(base: unknown, mine: MistakeStoreState, theirs:
     if (!found) continue;
     const { text, over } = found;
     if (over !== undefined) {
-      const id = ownId(week, over);
+      const id = ownId(week, over, own => state.entries.some(entry => entry.id === own && entry.rawText !== over.trim()));
       if (!state.entries.some(entry => entry.id === id)) state = addMistakeEntry(state, { id, date: week, rawText: over, nowIso: review.updatedAt });
     }
     if (text !== review.weeklyCommitment) state = { ...state, reviews: { ...state.reviews, [week]: { ...review, weeklyCommitment: text } } };
