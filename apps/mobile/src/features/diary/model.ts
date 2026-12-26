@@ -3,10 +3,13 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import {
-  addMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, updateMistakeRawText,
+  addMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, setWeeklyCommitment, updateMistakeFixPlan,
+  updateMistakeRawText,
   type DiaryEntry, type DiaryMap, type MistakeEntry, type MistakeStoreState, type SaturdayReviewMeta,
 } from '../../../../../packages/shared/diary.ts';
 import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts';
+
+import { isOwnId, keepMistakeTexts } from '../sync/bothTexts.ts';
 
 export * from '../../../../../packages/shared/diary.ts';
 
@@ -618,6 +621,49 @@ export function saveMistakeEdit(state: MistakeStoreState, opened: MistakeEntry, 
   return current === opened.rawText
     ? updateMistakeRawText(state, opened.id, text, nowIso)
     : addMistakeEntry(state, { id: newId, date: opened.date, rawText: text, nowIso });
+}
+
+/** An entry's 개선 방법 or a week's promise: the fields that save themselves while they are typed in. */
+export type MistakeField = { id: string } | { week: string };
+
+/** Where a text typed into a field is kept: the field, or the 원문 of the entry a promise got. */
+type Place = MistakeField | { raw: string };
+
+export function mistakeFieldText(state: MistakeStoreState, place: Place): string | undefined {
+  if ('week' in place) return state.reviews[place.week]?.weeklyCommitment ?? '';
+  const id = 'id' in place ? place.id : place.raw, entry = state.entries.find(row => row.id === id);
+  return 'id' in place ? entry?.fixPlan : entry?.rawText;
+}
+
+/** The entry that took `text` in when there was no room for it beside another device's. */
+export function mistakeFieldEntry(state: MistakeStoreState, place: Place, text: string): string | undefined {
+  if (!text.trim() || mistakeFieldText(state, place) === text) return undefined;
+  return state.entries.find(entry => 'id' in place ? entry.fixPlan === text && isOwnId(entry.id, place.id)
+    : entry.rawText === text.trim() && isOwnId(entry.id, 'week' in place ? place.week : place.raw))?.id;
+}
+
+/**
+ * Saves such a field. `from` is what this text was typed on: what another device wrote there since stays too. `own` is
+ * the entry this text got before, and typing goes on there, or each pause would leave one more of them. Returns the
+ * one it is in now.
+ */
+export function saveMistakeField(
+  state: MistakeStoreState, field: MistakeField, text: string, from: string, nowIso: string,
+  own = mistakeFieldEntry(state, field, from),
+): { state: MistakeStoreState; own?: string } {
+  let place: Place = field, base = from;
+  if (own !== undefined) {
+    // An emptied box takes nothing from the entry, which another device may have written on. It can be deleted there.
+    if (!text.trim()) return { state };
+    const entry: Place = 'id' in field ? { id: own } : { raw: own };
+    // Deleted elsewhere while this is typed: all of the text is new again.
+    if (mistakeFieldText(state, entry) === undefined) base = '';
+    else place = entry;
+  }
+  const write = (value: string) => 'week' in place ? setWeeklyCommitment(state, place.week, value, nowIso)
+    : 'id' in place ? updateMistakeFixPlan(state, place.id, value, nowIso) : updateMistakeRawText(state, place.raw, value, nowIso);
+  const mine = write(text), next = keepMistakeTexts(write(base), mine, state, mine);
+  return { state: next, own: mistakeFieldEntry(next, place, text) ?? (place === field ? undefined : own) };
 }
 
 export function markWeekOrganizing(state: MistakeStoreState, weekSaturday: string): MistakeStoreState {

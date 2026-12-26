@@ -21,6 +21,9 @@ import {
   mergeMistakeStates,
   linkMistakeTask,
   type MistakeEntry,
+  type MistakeField,
+  mistakeFieldEntry,
+  mistakeFieldText,
   type MistakeStoreState,
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
@@ -30,6 +33,7 @@ import {
   setWeeklyCommitment,
   toggleMistakeReviewed,
   saveMistakeEdit,
+  saveMistakeField,
   updateMistakeFixPlan,
   updateMistakeRawText,
   upsertDiaryEntry,
@@ -261,6 +265,18 @@ export function saveMistakeTask(id: string, taskId: string | undefined, expected
 export function saveMistakeFixPlan(id: string, fixPlan: string): void {
   const nowIso = new Date().toISOString();
   mistakeStore.set((prev) => updateMistakeFixPlan(prev, id, fixPlan, nowIso));
+}
+
+/** For a field that saves itself, see `saveMistakeField`. Returns what the field holds now, and the text's own entry. */
+export function autoSaveMistakeField(field: MistakeField, text: string, from: string, own?: string) {
+  const saved = saveMistakeField(mistakeStore.get(), field, text, from, new Date().toISOString(), own);
+  mistakeStore.set(saved.state);
+  return { stored: mistakeFieldText(saved.state, field), own: saved.own };
+}
+
+/** The entry of its own that `text`, typed into the field, was given by a sync. */
+export function mistakeFieldSplit(field: MistakeField, text: string): string | undefined {
+  return mistakeFieldEntry(mistakeStore.get(), field, text);
 }
 
 export function toggleMistakeDone(id: string): void {
