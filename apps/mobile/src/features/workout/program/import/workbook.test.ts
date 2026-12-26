@@ -174,7 +174,7 @@ test('data descriptors, inline-only strings, large UTF-8 boundaries and ignoring
 });
 
 test('ranges, duration, reserve, max effort and unilateral prescriptions stay distinct', async () => {
-  for (const [value, max] of [['8-9', 9], ['8–12', 12], ['8~12', 12], ['8-12회', 12]] as const) {
+  for (const [value, max] of [['8-9', 9], ['8–12', 12], ['8~12', 12]] as const) {
     assert.deepEqual(prescription('1', value, 'RPE 8'), { sets: 1, reps: { min: 8, max }, targetRpe: 8 });
   }
   for (const value of ['30s', '30초']) {
@@ -185,8 +185,8 @@ test('ranges, duration, reserve, max effort and unilateral prescriptions stay di
   });
   assert.deepEqual(prescription('', '3x8/side', '@7'), { sets: 3, reps: 8, perSide: true, targetRpe: 7 });
   assert.deepEqual(prescription('3', '3×8/side', '@7.5'), { sets: 3, reps: 8, perSide: true, targetRpe: 7.5 });
-  assert.deepEqual(prescription('3', '8 each', ''), { sets: 3, reps: 8, perSide: true, targetRpe: null });
-  assert.deepEqual(prescription('3', '1분', ''), { sets: 3, reps: { seconds: 60 }, targetRpe: null });
+  for (const rawReps of ['8 each', '1분', '8-12회'])
+    assert.deepEqual(prescription('3', rawReps, ''), { sets: 3, reps: null, targetRpe: null, rawReps });
   assert.equal(prescription('1', '3x8/side', 'RIR ?')?.rawReps, '3x8/side');
   const parts = makeParts();
   parts[alpha] = parts[alpha].replaceAll('8~12', 'AMRAP').replaceAll('@7.5', 'RIR 2');

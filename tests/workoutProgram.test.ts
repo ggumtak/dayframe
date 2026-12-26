@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archive, isWorkoutKey, lift, openDraft, readWorkoutPage, liveKey } from '../packages/shared/workout.ts';
+import { editExercise } from '../packages/shared/workoutActions.ts';
 import {
   bytesOf, type DayRef, dayKey, encodeProgramDraft, encodeProgramPage, groupsKey, indexKey, isProgramKey, logKey, maxKey,
   type ProgramDay, type ProgramDraft, ProgramError, type ProgramIndex, programLimits, type ProgramPage, type ProgramRows, type ProgramTemplate,
@@ -103,25 +104,20 @@ test('cutting the first write leaves only a readable plan and never holds up a d
   assert.equal(records.get(templateKey('x'))?.revision, 1);
 });
 
-test('one simultaneous import per connection can take 23 stored plans to 28 without losing a listing', async () => {
+test('one simultaneous import per connection can take 19 stored plans to 24 without losing a listing', async () => {
   const { records, put, index } = transfers();
-  let before = emptyIndex();
-  for (let i = 0; i < 23; i++) {
-    const plan = makeTemplate('p' + i), key = templateKey(plan.id);
-    records.set(key, { revision: 1, payload: encodeProgramPage(key, plan) });
-    before = registerProgram(before, plan, 'cursor-' + i);
-  }
-  records.set(indexKey, { revision: 23, payload: encodeProgramPage(indexKey, before) });
+  for (let i = 0; i < 19; i++) await put(i, { action: 'import', template: makeTemplate('p' + i) });
+  const before = index();
   const plans = Array.from({ length: 5 }, (_, i) => ({ action: 'import', template: makeTemplate('r' + i) } as const));
-  const results = await Promise.allSettled(plans.map(input => put(23, input)));
+  const results = await Promise.allSettled(plans.map(input => put(19, input)));
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
-  assert.equal(index().programs.length, 24);
-  assert.equal(records.size, 28 + 1);
+  assert.equal(index().programs.length, 20);
+  assert.equal(records.size, 24 + 1);
   for (const input of plans) await put(records.get(indexKey)!.revision, input);
-  assert.deepEqual(index().programs.slice(0, 23), before.programs);
-  assert.deepEqual(index().progress.slice(0, 23), before.progress);
-  assert.deepEqual(index().programs.slice(23).map(p => p.id).sort(), plans.map(p => p.template.id));
-  assert.equal(records.get(indexKey)!.revision, 28);
+  assert.deepEqual(index().programs.slice(0, 19), before.programs);
+  assert.deepEqual(index().progress.slice(0, 19), before.progress);
+  assert.deepEqual(index().programs.slice(19).map(p => p.id).sort(), plans.map(p => p.template.id));
+  assert.equal(records.get(indexKey)!.revision, 24);
   for (const [key, row] of records) if (key !== indexKey) assert.equal(row.revision, 1);
 });
 
@@ -303,6 +299,21 @@ test('a template requires all 48 core days, unique references and bounded UTF-8 
   invalid([{ ...days[0], items: days[1].items }, ...days.slice(1)]);
   invalid(days.map(d => ({ ...d, items: [{ type: 'note', id: dayKey(d), text: '글'.repeat(programLimits.text) }] })));
   assert.throws(() => readProgramPage(key, ' '.repeat(programLimits.templateBytes + 1)), /limit/);
+});
+
+test('turning one warm-up into work drops its label only on the changed set', () => {
+  const ex = log.blocks[0][0];
+  const warmup = { ...ex, groups: [{ ...group, kind: 'warmup' as const, rawLabel: 'Warm-up', sets: 3 }],
+    sets: ['a', 'b', 'c'].map(id => ({ ...ex.sets[0], id })) };
+  for (const set of [1, 2, 3]) {
+    const edited = editExercise(warmup, { set, kind: 'work' });
+    for (const [i, row] of edited.sets.entries()) {
+      const part = edited.groups.find(g => g.id === row.groupId)!;
+      assert.equal(part.kind, i + 1 === set ? 'work' : 'warmup');
+      assert.equal(part.rawLabel, i + 1 === set ? undefined : 'Warm-up');
+    }
+    encodeProgramPage(logKey(start), rows({ ...log, blocks: [[edited]] }));
+  }
 });
 
 test('set kinds, rep targets, actual effort and rest are independently validated', () => {

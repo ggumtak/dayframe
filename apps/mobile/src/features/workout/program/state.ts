@@ -149,7 +149,11 @@ export type ProgramImport = { template: ProgramTemplate; readiness: Readiness[];
 export function addProgram(book: ProgramBook, data: ProgramImport, cursorId: string, activate = true): ProgramBook {
   const { template, readiness, maxima } = data;
   const index = registerProgram(programIndex(book), template, cursorId, activate);
-  let next = writePage(book, templateKey(template.id), template);
+  const key = templateKey(template.id);
+  // Template pages can arrive before the index.
+  if (!book.has(key) && [...book.keys()].filter(k => programKeyKind(k) === 'template').length >= programLimits.added)
+    throw new ProgramError('limit');
+  let next = writePage(book, key, template);
   const rowsByKey = new Map<string, (OneRM | Readiness)[]>();
   for (const row of readiness) {
     const key = readinessKey(row.date);

@@ -14,7 +14,8 @@ import { indexKey, logKey, maxKey, programLimits, readinessKey, templateKey } fr
 import { OPERATIONS } from '../../../packages/shared/operations.ts';
 import { importProgram } from '../../../supabase/functions/api/workoutImport.ts';
 import { programInput } from '../../../supabase/functions/api/workoutProgram.ts';
-import { archive as workbook, makeParts, options } from './preview/workout-synthetic.ts';
+import { archive as workbook, makeParts, options, sheetBuilder } from './preview/workout-synthetic.ts';
+import { parseWorkbook as currentWorkbook } from '../src/features/workout/program/import/workbook.ts';
 import {
   exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, routinesKey, saveEntry,
   saveLive, saveTip, tipsOf,
@@ -60,12 +61,27 @@ test('one import action preserves the installed workout operations and in-app co
 });
 
 const phone = path => fromGit('551c722e', old + 'program/' + path + '.ts');
+test('workbook groups, continuation rows and unread notes match the installed phone', async () => {
+  const { parseWorkbook } = await phone('import/workbook');
+  const sheet = sheetBuilder();
+  for (let week = 1; week <= 4; week++) {
+    const c = 2 + 9 * (week - 1);
+    sheet.put(1, c + 1, 'Exercise', 'Sets', 'Reps', 'RPE');
+    for (const [i, reps] of ['1분', '8-12회', '8 each', '8/side'].entries()) {
+      sheet.put(2 + 2 * i, c, 'W' + week + 'D' + (i + 1), 'Paper moon', 3, reps, '@7');
+      sheet.put(3 + 2 * i, c + 2, week % 2 ? undefined : 3, week <= 2 ? '3x8 each' : '3x8/side', 'RIR 2');
+    }
+  }
+  const bytes = workbook({ ...makeParts(), 'xl/worksheets/alpha.xml': sheet.xml() });
+  assert.deepEqual(await currentWorkbook(bytes, options), await parseWorkbook(bytes, options));
+});
+
 function exchange(rows) {
   return {
     read: async keys => new Map([...rows].filter(([key]) => keys.includes(key))),
     keys: async () => new Set(rows.keys()),
     save: async (key, revision, payload) => {
-      assert.equal(rows.get(key)?.revision ?? 0, revision);
+      if ((rows.get(key)?.revision ?? 0) !== revision) return false;
       rows.set(key, { revision: revision + 1, payload });
       return true;
     },
@@ -90,8 +106,8 @@ test('the installed phone reads an unlisted MCP template, then syncs the switch,
   const offline = add(add(sync(new Map()), 'local1'), 'local2');
   const db = exchange(rows);
   const input = structuredClone(template), stored = structuredClone(template);
-  Object.assign(input.days[0].items[0].groups[0], { rawReps: '8-12회', restSeconds: 60, rawRest: '1분' });
-  Object.assign(stored.days[0].items[0].groups[0], { rawReps: '8-12회', restSeconds: 60 });
+  Object.assign(input.days[0].items[0].groups[0], { rawReps: '8-12', restSeconds: 60, rawRest: '1분' });
+  Object.assign(stored.days[0].items[0].groups[0], { rawReps: '8-12', restSeconds: 60 });
   const save = db.save;
   db.save = async (...args) => {
     await save(...args);
@@ -123,7 +139,7 @@ test('the installed phone reads an unlisted MCP template, then syncs the switch,
   checkQuota(finished);
 });
 
-test('the previous phone needs only the new template limit to use a full library', async t => {
+for (const racing of [2, 5]) test('two offline phones with eight plans each fit after ' + racing + ' racing imports', async t => {
   const { programLimits: installed } = await fromGit('551c722e', 'packages/shared/workoutProgram.ts');
   const { parseWorkbook } = await phone('import/workbook');
   const { addProgram, programIndex, programTemplate } = await phone('state');
@@ -133,22 +149,32 @@ test('the previous phone needs only the new template limit to use a full library
   const { template } = await parseWorkbook(workbook(makeParts()), options);
   const previous = installed.templates;
   t.after(() => { installed.templates = previous; });
-  installed.templates = programLimits.templates;
   const local = (book, i) => addProgram(book, { template: { ...template, id: 'local-' + i }, readiness: [], maxima: [] }, 'c' + i);
+  let left = new Map(), right = new Map();
+  for (let i = 0; i < 8; i++) {
+    left = local(left, i);
+    right = local(right, i + 8);
+  }
+  installed.templates = programLimits.templates;
+  const offline = importPrograms(right, exportPrograms(left));
   const rows = new Map();
   const db = exchange(rows);
-  for (let i = 0; i < 24; i++) {
-    await importProgram(i, { action: 'import', template: { ...template, id: 'server-' + i } }, db);
-  }
-  let offline = new Map();
-  for (let i = 0; i < 16; i++) offline = local(offline, i);
+  const add = (revision, i) => importProgram(revision, { action: 'import', template: { ...template, id: 'server-' + i } }, db);
+  for (let i = 0; i < 19; i++) await add(i, i);
+  const ids = Array.from({ length: racing }, (_, i) => 19 + i);
+  const replies = await Promise.allSettled(ids.map(i => add(19, i)));
+  assert.equal(replies.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(rows.size, 19 + racing + 1);
+  await assert.rejects(add(20, 'extra'), /below 20/);
+  for (const i of ids) await add(rows.get(indexKey).revision, i);
   const merged = programPages.receivePages(offline, [...rows].map(([record_key, row]) => ({ record_key, ...row })), new Map());
   checkQuota(merged);
   const restored = importPrograms(new Map(), exportPrograms(merged));
-  assert.equal(programIndex(restored).progress.length, 40);
-  assert.equal(programTemplate(restored, 'server-23').name, template.name);
+  assert.equal(programIndex(restored).progress.length, 16 + 19 + racing);
+  assert.ok(programIndex(restored).programs.length <= 40);
+  assert.equal(programTemplate(restored, 'server-' + ids.at(-1)).name, template.name);
   assert.equal(createProgramView()(restored, undefined, options.date).active.template.id, 'local-15');
-  assert.throws(() => local(restored, 16), /limit/);
+  if (racing === 5) assert.throws(() => local(restored, 16), /limit/);
 });
 
 test('v3.5.0 and #114 read all v1 pages alongside groups and RPE, without seeing the new namespace', async () => {

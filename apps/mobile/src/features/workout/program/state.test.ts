@@ -55,15 +55,22 @@ test('account import is atomic and bounded, with independent active program and 
   bad.maxima[0].benchKg = -10;
   assert.throws(() => addProgram(book, bad, 'b'));
   assert.equal(book.has(templateKey('bad')), false);
-  for (let i = 1; i < programLimits.templates; i++) book = addProgram(book, data('alt' + i), 'cursor' + i, false);
+  for (let i = 1; i < 8; i++) book = addProgram(book, data('alt' + i), 'cursor' + i, false);
   assert.throws(() => addProgram(book, data('full'), 'f'), /limit/);
+  const unlisted = new Map(book);
+  unlisted.delete(indexKey);
+  assert.throws(() => addProgram(unlisted, data('full'), 'f'), /limit/);
+  assert.throws(() => addProgram(new Map([[indexKey, book.get(indexKey)!]]), data('full'), 'f'), /limit/);
+  assert.equal(programIndex(book).programs.length, programLimits.added);
+  assert.equal(book.has(templateKey('full')), false);
   assert.equal(programIndex(book).activeId, 'orb');
   assert.throws(() => saveIndex(book, index, index), /changed/);
 });
 
 test('a 40-program library merges, streams, restores and opens the final card within both page and account limits', async t => {
   assert.equal(programLimits.templates, 40);
-  function library(from: number, to: number) {
+  function library(from: number, to: number): ProgramBook {
+    if (to - from > 8) return importPrograms(library(from, from + 8), exportPrograms(library(from + 8, to)));
     let book: ProgramBook = new Map();
     for (let i = from; i < to; i++) {
       const plan = data(String(i).padStart(64, 'p'));
@@ -210,7 +217,13 @@ test('seeded phone edits and cuts before and after every import step leave all p
       const book = phone(), current = programIndex(book);
       const cursor = current.progress[pick(current.progress.length)];
       switch ((n + round) % 4) {
-        case 0: publish(addProgram(book, data('local-' + n), 'local-' + n, !!pick(2))); break;
+        case 0: {
+          const id = 'local-' + n;
+          const offline = addProgram(new Map(), data(id), id);
+          const merged = importPrograms(book, exportPrograms(offline)), index = programIndex(merged);
+          publish(saveIndex(merged, index, activateProgram(index, pick(2) ? id : current.activeId)));
+          break;
+        }
         case 1: publish(saveIndex(book, current, activateProgram(current, pick(2) ? cursor.id : null))); break;
         case 2: publish(saveIndex(book, current, jumpTo(current, programTemplate(book, cursor.id),
           { ...firstDay(), day: 3 }, cursor.cursorId, 'jump-' + n))); break;

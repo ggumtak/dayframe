@@ -11,8 +11,8 @@ const number = (text: string, max: number) => {
   return /^\d+(?:\.0+)?$/.test(text) && n > 0 && n <= max ? n : undefined;
 };
 export function durationSeconds(input: string, rest = false) {
-  const match = /^(\d{1,5})(s|sec|초|min|분)?$/.exec(compact(input));
-  if (!match || (!rest && !match[2])) return;
+  const match = (rest ? /^(\d{1,5})(s|sec|초|min|분)?$/ : /^(\d{1,5})(s|sec|초)$/).exec(compact(input));
+  if (!match) return;
   const seconds = +match[1] * (match[2] === '분' || match[2] === 'min' ? 60 : 1);
   if ((rest || seconds > 0) && seconds <= 86400) return seconds;
 }
@@ -20,7 +20,7 @@ export function durationSeconds(input: string, rest = false) {
 export function repTarget(input: string): RepTarget | null {
   const seconds = durationSeconds(input);
   if (seconds) return { seconds };
-  const value = compact(input).replace(/회$/, '');
+  const value = compact(input);
   const count = number(value, 9999);
   if (count) return count;
   const range = /^(\d{1,4})[~∼–—-](\d{1,4})$/.exec(value);
@@ -31,7 +31,7 @@ export function repTarget(input: string): RepTarget | null {
 // value, or multiply a sets column by an embedded set count a second time.
 export function prescription(sets: string, reps: string, rpe: string) {
   const value = compact(reps);
-  const side = /^(?:(\d{1,3})[x×])?(\d{1,4})(?:\/side|each|회씩)$/.exec(value);
+  const side = /^(?:(\d{1,3})[x×])?(\d{1,4})\/side$/.exec(value);
   const embedded = side?.[1] && number(side[1], programLimits.sets);
   const count = number(compact(sets), programLimits.sets) ?? (!sets && embedded);
   if (!count) return;

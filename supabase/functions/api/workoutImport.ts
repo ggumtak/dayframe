@@ -20,7 +20,7 @@ type Exchange = {
 const layout = "Only 3 blocks of 4 weeks with working sets on days 1–4 fit. Optional days 5–6 may be omitted. "
   + "If the sheet differs or labels disagree with position, stop and ask the user. Never copy weeks or add exercises.";
 const changed = "Index revision changed. Read get_workout_routines view programs, reconcile and resend the original plan unchanged.";
-const maxStored = 24;
+const maxStored = 20;
 
 type Problem = { path: string; message: string };
 const maxProblems = 50;
@@ -77,7 +77,7 @@ function checkDays(plan: ProgramTemplate, refuse: (path: string, message: string
         const parsed = prescription(String(g.sets), g.rawReps ?? "", g.rawRpe ?? "")!;
         // The phone prefixes rawReps with sets ×. An independently readable
         // set count here would be displayed twice, even if the counts agree.
-        if (g.rawReps && (prescription("", g.rawReps, "") || !equalData(parsed.reps, g.reps) ||
+        if (g.rawReps && (/^\d+[x×]\d/.test(compact(g.rawReps)) || !equalData(parsed.reps, g.reps) ||
           parsed.amrap !== g.amrap || parsed.perSide !== g.perSide || (parsed.rawReps && g.reps !== null)))
           refuse(group + ".rawReps", mismatch);
         if (g.rawRpe && (parsed.targetRpe !== g.targetRpe || parsed.targetRir !== g.targetRir))
@@ -195,7 +195,7 @@ export async function importProgram(expected: number, input: ImportInput, db: Ex
   let next: ProgramIndex;
   let listing: string;
   try {
-    next = registerProgram(index, plan, crypto.randomUUID(), activate);
+    next = registerProgram(index, plan, crypto.randomUUID(), activate, prior ? programLimits.templates : maxStored);
     listing = encodeProgramPage(indexKey, next);
   } catch {
     refuse("index", "The updated index would exceed its page limit.");

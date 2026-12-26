@@ -27,10 +27,11 @@ export function nextDay(template: ProgramTemplate, current: DayRef, optional?: 5
   return block < 3 ? { block: (block + 1) as DayRef['block'], week: 1, day: 1 } : null;
 }
 
-export function registerProgram(index: ProgramIndex, template: ProgramTemplate, cursorId: string, activate = true): ProgramIndex {
+export function registerProgram(index: ProgramIndex, template: ProgramTemplate, cursorId: string, activate = true,
+  limit: number = programLimits.added): ProgramIndex {
   const { id, name, importedAt } = template;
   if (index.programs.some(p => p.id === id)) throw new ProgramError('changed');
-  if (index.programs.length >= programLimits.templates) throw new ProgramError('limit');
+  if (index.programs.length >= limit) throw new ProgramError('limit');
   dayAt(template, firstDay());
   return {
     ...index, programs: [...index.programs, { id, name, importedAt }],

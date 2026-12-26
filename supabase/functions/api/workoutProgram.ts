@@ -311,6 +311,8 @@ export async function writeProgram(db: Supabase, expected: number, input: z.infe
       fail: message => { throw new ProgramFailure(message); },
     });
   }
+  // A phone can move the cursor while the time zone request is in flight.
+  if (input.action === "record" && typeof zone === "function") zone = await zone();
   const book = await pages(db);
   if (input.action === "readiness" || input.action === "max") {
     const { action, ...values } = input;
@@ -340,6 +342,7 @@ export async function writeProgram(db: Supabase, expected: number, input: z.infe
     if (expected !== revision) throw new ProgramFailure(JSON.stringify({
       revision, activeId: index.activeId, message: "Selection may have changed. Check view programs and let the owner choose.",
     }));
+    check(!index.otherActiveIds?.length);
     const next = input.program_id === null
       ? activateProgram(index, null)
       : moveProgram(index, selection(book, input.program_id).template, { action: "activate" });

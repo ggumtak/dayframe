@@ -129,6 +129,7 @@ export function editExercise(ex: LoggedExercise, patch: SetPatch): LoggedExercis
       rows.forEach(s => ids.set(s.id, id));
       return [{ ...group, id, sets: rows.length, kind: i === 1 ? kind : group.kind }];
     });
+    if (group.kind === 'warmup') delete split.find(g => g.kind === kind)!.rawLabel;
     groups = groups.flatMap(g => g === group ? split : [g]);
     sets = sets.map(s => ids.has(s.id) ? { ...s, groupId: ids.get(s.id)! } : s);
   }
