@@ -26,6 +26,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|`update_task` skip_occurrence, guarded by the due value it skips|none|yes|no|app toast|queued|ai.test, task-details.test|implemented|
 |T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent; `add_task` copy_of + top_level, then `delete_task` for the original|none|yes|deleting the original: exact title + token|app toast; MCP none|queued|ai.test, copy-task.test|implemented|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|
+|T7b overdue delete|Overdue bar of 할 일, 예정 and 일정 분산: 모두 삭제, 선택 삭제|task delete with everything beneath; repeating ones only skip the occurrence|`open_overdue_delete` (opens the list, the owner confirms there)|none (`delete_task` one by one)|none|yes|the bar's 모두 삭제 at one tap; the list has a confirm button|app toast, 10 s|queued|overdueDelete.test, workspaceCommands.test|implemented|
 |T8 delete task|Swipe, detail|task delete, then its start conditions, reminder, priorities and Today order|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
 |T9 오늘의 핵심 and 오늘 저녁|Today, detail|`dayframe-daily-focus-v1`|`update_task` is_mit/is_evening|`edit_item` area daily_focus (E)|personal|yes|no|app toast|record sync|mcp.test "stale revision cannot overwrite"|implemented|
 |T10 Today order, and order in a list|Drag|`dayframe-today-order-v1`; task position|`reorder_today`, `reorder_tasks`|`edit_item` area today_order (E); `update_task` position; applies only under manual sort (`applies_when`); the sort itself is a synced setting|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
@@ -102,6 +103,7 @@ Every command, with its matrix row.
 |`skip_task_occurrence`|T5|
 |`promote_subtask`|T6|
 |`reschedule_overdue`|T7|
+|`open_overdue_delete`|T7b|
 |`delete_task`|T8|
 |`reorder_today`|T10|
 |`reorder_tasks`|T10|

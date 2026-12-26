@@ -23,6 +23,7 @@ import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { dayWord } from '@/features/tasks/todayList';
+import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { DayEstimate, PlanDates } from '@/features/tasks/PlanDates';
 import { planDays } from '@/features/tasks/planningDays';
@@ -92,6 +93,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const [showPlanDay, setShowPlanDay] = useState(false);
+  const overdueDelete = useOverdueDelete();
   const [comparing, setComparing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const clearSelection = selection.clear;
@@ -296,7 +298,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     view !== 'year' && (activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0))
   );
 
-  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen || comparing;
+  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || overdueDelete.picking || menuOpen || comparing;
 
   const swipeWeek = useMemo(() => Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -646,7 +648,8 @@ export function UpcomingScreen({ view, setStoredView }: {
                         const undo = flow.moveOverdueToday(overdue);
                         showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                       }}
-                      moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
+                      moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기"
+                      onDeleteAll={() => overdueDelete.deleteAll(overdue)} onPickDelete={() => overdueDelete.pick(overdue)} />
                   )}>
                     {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
                   </SectionCard>
@@ -778,6 +781,7 @@ export function UpcomingScreen({ view, setStoredView }: {
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)} initialTab="overdue"
         overdue={overdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
+      {overdueDelete.layer}
     </Screen></TaskSelectionContext.Provider>
   );
 }

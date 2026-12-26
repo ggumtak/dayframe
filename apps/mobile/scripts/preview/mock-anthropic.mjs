@@ -233,6 +233,7 @@ function command(user) {
     ] };
   }
 
+  if (requestText === '지난 할 일 다 지워 줘') return { intent: 'apply', reply: '목록에서 골라 주세요.', actions: [commandAction('open_overdue_delete', '')] };
   if (requestText === '목록이랑 섹션 순서 바꾸고 복제도 해 줘') {
     const ids = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(user)?.[1] ?? '').split('\n')
       .map((row) => /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim());

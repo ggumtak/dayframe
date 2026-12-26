@@ -175,6 +175,7 @@ export const OPERATIONS: readonly Operation[] = [
   device('settings.ai_model', none('phone-only: the owner decides what a request costs'), none('phone-only: the owner decides what a request costs')),
   device('settings.account', none('phone-only: credentials, connections, time zone and backup stay with the owner'),
     none('phone-only: an assistant must not widen its own access')),
+  device('task.overdue_delete', ai('open_overdue_delete'), SCREEN),
   device('app.open_screen', ai('open_screen', 'open_task', 'open_list', 'open_habit', 'open_filter'), SCREEN),
 
   // Planning

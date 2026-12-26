@@ -4,6 +4,7 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, Segmented, Sheet, Txt } from '@/components/ui';
+import { useTaskActions } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -16,8 +17,12 @@ import { type BalancedProposal, planBalancedReschedule, type SubtaskProgress, su
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
+import { DeleteOverdueList } from './DeleteOverdueSheet';
+import { OverdueDeleteActions } from './OverdueBar';
+import { overdueDeleteCopy } from './overdueDeleteCopy';
 import { placementClock, placementFits, redistributionDate } from './placement';
 import { PriorityMark } from './PriorityMark';
+import { deleteAllOverdue } from './taskRemoval';
 import { planAutoTimeSlots } from './todayList';
 import { usePlacementGuard } from './usePlacementGuard';
 import { useTaskFlow } from './useTaskFlow';
@@ -44,19 +49,27 @@ interface PlanDaySheetProps {
  * repeating task's occurrence back without touching its series.
  */
 export function PlanDaySheet(props: PlanDaySheetProps) {
+  // 지난 할 일 삭제 is a page of this sheet: Back returns to the plan, deleting closes both.
+  const [picking, setPicking] = useState(false);
+  const close = () => {
+    setPicking(false);
+    props.onClose();
+  };
   return (
-    <Sheet visible={props.visible} onClose={props.onClose}
-      title={props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
-      {props.visible ? <PlanDaySheetInner {...props} /> : null}
+    <Sheet visible={props.visible} onClose={close} onBack={picking ? () => setPicking(false) : undefined}
+      title={picking ? overdueDeleteCopy.title : props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
+      {!props.visible ? null : picking ? <DeleteOverdueList overdue={props.overdue} onClose={close} />
+        : <PlanDaySheetInner {...props} onPickDelete={() => setPicking(true)} />}
     </Sheet>
   );
 }
 
 function PlanDaySheetInner({
-  visible, onClose, overdue, allOpen, openRoots, subtaskProgress, initialTab,
-}: PlanDaySheetProps) {
+  visible, onClose, onPickDelete, overdue, allOpen, openRoots, subtaskProgress, initialTab,
+}: PlanDaySheetProps & { onPickDelete: () => void }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
+  const taskActions = useTaskActions();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const nowMs = useMinute() * 60_000;
@@ -203,6 +216,11 @@ function PlanDaySheetInner({
       actionLabel: '실행 취소',
       onAction: undo,
     });
+    onClose();
+  };
+
+  const deleteAll = () => {
+    deleteAllOverdue(overdue.map((task) => task.id), taskActions);
     onClose();
   };
 
@@ -498,8 +516,11 @@ function PlanDaySheetInner({
           </>
         )}
       </ScrollView>
+      {activeTab === 'overdue' ? (
+        <OverdueDeleteActions count={overdue.length} onDeleteAll={deleteAll} onPick={onPickDelete} style={{ marginTop: space.md }} />
+      ) : null}
       <Button
-        label="AI 하루 계획" leading={<AiIcon size={16} color={colors.text} />} kind="secondary" style={{ marginTop: space.sm }}
+        label="AI 하루 계획" leading={<AiIcon size={16} color={colors.text} />} kind="secondary" style={{ marginTop: activeTab === 'overdue' ? space.md : space.sm }}
         onPress={() => {
           onClose();
           router.push(AI_ROUTES.plan);

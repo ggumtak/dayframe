@@ -144,6 +144,9 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     }
     case 'search_tasks':
       return { navigate: () => router.push({ pathname: '/search', params: { q: op.query } }) };
+    // The screen opens the sheet itself (ask.tsx): it needs no route, and nothing goes before the owner's tap there.
+    case 'open_overdue_delete':
+      return null;
     case 'open_filter':
       return getSavedFilters().includes(op.filter) ? { navigate: () => router.navigate({
         pathname: '/inbox', params: { scope: 'view:' + op.filter.id, at: String(Date.now()) },

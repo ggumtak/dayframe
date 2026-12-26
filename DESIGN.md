@@ -88,6 +88,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
+- **지난 일** (할 일 and 예정 unfolded, 일정 분산): `모두 오늘로` and `일정 분산` beside the label, then a line for clearing:
+  `선택 삭제` (a sheet with every one ticked and one danger button that names the count) and, under the right thumb, the
+  large `모두 삭제`: danger outline and text, never a fill, at least 52 dp high, the widest of the bar, 12 dp or more from
+  the touch areas above it, never cut or shrunk. It acts at one tap with a 10 s undo. Repeating tasks only pass over the
+  missed occurrence. At 320 dp and with large text `일정 분산` wraps first.
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
   next thing. Under the summary line: `위에서부터 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
   list from edge to edge (habit rows share the same drag order) · then one quiet 48 dp line each, only while true:

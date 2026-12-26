@@ -49,6 +49,7 @@ import {
   useSections,
   useTagActions,
   useTags,
+  bySchedule,
   useTaskActions,
   useTasks,
   setTaskKind,
@@ -264,6 +265,7 @@ import { getPersonalPrefs, setPersonalPrefs, usePersonalPrefs } from '@/features
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColorEntry } from '@/features/tasks/listColors';
 import { getDailyFocus, toggleEveningTask, toggleMitTask } from '@/features/tasks/mitStore';
+import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
 import { deferDelete } from '@/features/tasks/pendingDeletes';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
@@ -284,6 +286,7 @@ import { canFollowTask, type TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { habitKey, isHabitKey, syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
+import { splitToday } from '@/features/tasks/todayList';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { duplicateTask, localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { redrawWidgets } from '@/features/widget/render';
@@ -1807,6 +1810,7 @@ export default function AskAssistant() {
 
   const taskActions = useTaskActions();
   const taskFlow = useTaskFlow();
+  const overdueDelete = useOverdueDelete();
   const habitActions = useHabitActions();
   const applyPlanning = useAssistantPlanning();
   const projectActions = useProjectActions();
@@ -3969,6 +3973,12 @@ export default function AskAssistant() {
 
   const requestApply = (selectedActions: CommandAction[]) => {
     if (!selectedActions.length || applyingRef.current) return;
+    // The proposal only opens the list: what goes is confirmed there.
+    if (selectedActions.some((action) => action.kind === 'open_overdue_delete')) {
+      setAskRoomDrafts(roomId, null);
+      overdueDelete.pick(splitToday(activeTasks, bySchedule, Date.now(), dayStartHour).overdue);
+      return;
+    }
     if (requiresDeleteConfirmation(selectedActions)) {
       setPendingDeleteActions(selectedActions);
       return;
@@ -4937,6 +4947,7 @@ export default function AskAssistant() {
         />
       </KeyGate>
 
+      {overdueDelete.layer}
       {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 초기화, 자동 초기화 주기 */}
       <Sheet visible={picking} onClose={() => setPicking(false)} title="이번 요청에 포함할 자료">
         {attachments.map(name => <Row key={name} icon="paperclip" label={name}
