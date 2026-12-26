@@ -21,7 +21,9 @@ import {
   saveMax, saveProgramDraft, saveReadiness,
 } from '../workout/program/state.ts';
 import { parseDayTypeState } from '../dayType/model.ts';
-import { activeResolutionKey } from '../insights/model.ts';
+import { activeResolutionKey, type Insight } from '../insights/model.ts';
+import { saveInsightDraft } from '../insights/resolutionDraft.ts';
+import { addMistakeEntry, type MistakeStoreState, parseMistakeStoreState, saveMistakeEdit, saveMistakeField } from '../diary/model.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import {
   changePlanning, defaultPlanning, exportPlanning, planningDay, planningDayKey, planningKey, planningPrefix,
@@ -36,6 +38,7 @@ import {
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { recoveryAction } from './mcpRecovery.ts';
+import { mergeQuotes } from './bothTexts.ts';
 import { DamagedRecord, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, taskAppsKey, taskPomosKey, weeklyMemoKey } from './records.ts';
 
 // Node loads one isolated module per simulated device or restart.
@@ -1977,4 +1980,164 @@ test('a change that never arrived and was undone here does not undo the same cha
     await sync();
     assert.deepEqual(rows.get(key)!.payload, { content: 'C' });
   } finally { hooks.deregister(); }
+});
+
+// Every line is a word of its own, so what was written and what is stored can be compared line by line.
+const written = (value: unknown) => JSON.stringify(value).match(/L\d+/g) ?? [];
+type Notes = { insights: Insight[]; mistakes: MistakeStoreState; habits: Record<string, { quote?: string }>; templates: { id: string; title: string; items: string[]; notes?: string }[] };
+const noteKeys = { insights: 'dayframe-insights-v1', mistakes: 'dayframe-mistake-notes-v1', habits: 'dayframe-habit-meta-v1', templates: 'dayframe-checklist-templates' } as const;
+
+/**
+ * Phones that edit the same few entries, offline or with an editor open, while replies get lost, edits land during an
+ * exchange and the app restarts. `peer` is one more phone on a released version.
+ */
+async function writeTogether(name: string, seed: number, steps: number, wide: number, peer: boolean, calm = false) {
+  const random = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  const at = '2026-12-22T00:00:00.000Z', week = '2026-12-26';
+  const rows = new Map<string, { record_key: string; revision: number; payload: Json }>();
+  const phones = await Promise.all(['a', 'b'].map(id => loadStorage('device=' + name + id)));
+  if (peer) phones.push(await loadStorage('device=' + name + 'old&legacyInsights'));
+  for (const phone of phones) await phone.bindRecords('owner', null);
+  type Phone = (typeof phones)[number];
+  let count = 0, ids = 0;
+  const must = new Set<string>();
+  const line = () => 'L' + count++ + '.'.repeat(wide);
+  const load = async (phone: Phone): Promise<Notes> => {
+    const read = async (key: string, none: unknown) => JSON.parse(await phone.recordStorage.getItem(key) ?? JSON.stringify(none));
+    return { insights: await read(noteKeys.insights, []), mistakes: parseMistakeStoreState(JSON.stringify(await read(noteKeys.mistakes, {}))),
+      habits: await read(noteKeys.habits, {}), templates: await read(noteKeys.templates, []) };
+  };
+  const save = async (phone: Phone, before: Notes, after: Notes) => {
+    for (const name of Object.keys(noteKeys) as (keyof Notes)[]) {
+      if (!isDeepStrictEqual(before[name], after[name])) await phone.recordStorage.setItem(noteKeys[name], JSON.stringify(after[name]));
+    }
+  };
+  /** A line changed, added or taken out. */
+  const typed = (text: string, join: string, needed: boolean) => {
+    const parts = text ? text.split(join) : [], where = random(parts.length + 1), what = random(5);
+    if (what === 0 && parts.length > (needed ? 1 : 0)) parts.splice(where % parts.length, 1);
+    else if (what === 1 && !needed) parts.length = 0;
+    else parts.splice(where, what === 2 ? 1 : 0, line());
+    // No box takes more.
+    while (parts.join(join).length > 2000) parts.shift();
+    return parts.join(join);
+  };
+  const waiting: { phone: Phone; finish: (state: Notes) => Notes; adds: string[]; drops: string[] }[] = [];
+  async function finish(edit: (typeof waiting)[number]) {
+    const before = await load(edit.phone), after = edit.finish(before);
+    await save(edit.phone, before, after);
+    for (const word of edit.adds) if (written(after).includes(word)) must.add(word);
+    for (const word of edit.drops) must.delete(word);
+  }
+  async function edit(phone: Phone) {
+    const state = await load(phone), kind = random(calm ? 6 : 8);
+    const later = !calm && random(3) === 0 && phone !== phones[2];
+    const change = (from: string, join: string, needed: boolean, put: (state: Notes, text: string) => Notes) => {
+      const text = typed(from, join, needed), had = written(from), has = written(text);
+      return { phone, finish: (now: Notes) => put(now, text), adds: has.filter(word => !had.includes(word)), drops: had.filter(word => !has.includes(word)) };
+    };
+    let next: (typeof waiting)[number] | undefined;
+    const newId = 'n' + ids++;
+    if (kind === 0) {
+      const item = state.insights[random(state.insights.length + 1)];
+      next = item ? change(item.text, '\n', true, (now, text) => ({ ...now, insights: saveInsightDraft(now.insights, item, text, () => newId, at).list }))
+        : change('', '\n', true, (now, text) => ({ ...now, insights: [...now.insights, { id: newId, kind: 'insight', text, createdAt: at }] }));
+    } else if (kind <= 2) {
+      const item = state.mistakes.entries[random(state.mistakes.entries.length + 1)];
+      if (!item) next = change('', '\n', true, (now, rawText) => ({ ...now, mistakes: addMistakeEntry(now.mistakes, { id: newId, date: '2026-12-22', rawText, nowIso: at }) }));
+      else if (kind === 1) next = change(item.rawText, '\n', true, (now, text) => ({ ...now, mistakes: saveMistakeEdit(now.mistakes, item, text, newId, at) }));
+      else next = change(item.fixPlan, '\n', false, (now, text) => ({ ...now, mistakes: saveMistakeField(now.mistakes, { id: item.id }, text, item.fixPlan, at) }));
+    } else if (kind === 3) {
+      const from = state.mistakes.reviews[week]?.weeklyCommitment ?? '';
+      next = change(from, '\n', false, (now, text) => ({ ...now, mistakes: saveMistakeField(now.mistakes, { week }, text, from, at) }));
+    } else if (kind === 4) {
+      const id = 'h' + random(2), from = state.habits[id]?.quote ?? '';
+      next = change(from, ' / ', false, (now, text) => {
+        const quote = mergeQuotes(from, text, now.habits[id]?.quote ?? '');
+        return { ...now, habits: { ...now.habits, [id]: quote ? { quote } : {} } };
+      });
+    } else if (kind === 5) {
+      const from = state.templates.find(row => row.id === 't')?.notes ?? '';
+      // No screen edits a saved template, so nothing is open here for long.
+      next = change(from, '\n', false, (now, notes) => ({ ...now, templates: [{ id: 't', title: '출장', items: [], ...(notes ? { notes } : {}) }, ...now.templates.filter(row => row.id !== 't')] }));
+      return finish(next);
+    } else if (kind === 6 && state.insights.length) {
+      const item = state.insights[random(state.insights.length)];
+      next = { phone, adds: [], drops: written(item), finish: now => ({ ...now, insights: now.insights.filter(row => row.id !== item.id) }) };
+      return finish(next);
+    } else if (kind === 7 && state.mistakes.entries.length) {
+      const item = state.mistakes.entries[random(state.mistakes.entries.length)];
+      next = { phone, adds: [], drops: written(item), finish: now => ({ ...now, mistakes: { ...now.mistakes, entries: now.mistakes.entries.filter(row => row.id !== item.id) } }) };
+      return finish(next);
+    }
+    if (next && later) waiting.push(next);
+    else if (next) await finish(next);
+  }
+  let sent = 0;
+  const exchange = (phone: Phone, trouble: number) => phone.exchangeRecords('owner', async (known, changes) => {
+    if (trouble === 1) throw new Error('offline');
+    for (const { key, revision, value } of changes) if ((rows.get(key)?.revision ?? 0) === revision) {
+      rows.set(key, { record_key: key, revision: revision + 1, payload: structuredClone(value) });
+      sent++;
+    }
+    if (trouble === 2) throw new Error('lost');
+    const answer = structuredClone([...rows.values()].filter(row => known[row.record_key] !== row.revision));
+    if (trouble === 3) await edit(phone);
+    return answer;
+  });
+  const settle = async () => {
+    for (let round = 0; round < 4; round++) for (const phone of phones) {
+      let left = 8;
+      while (await exchange(phone, 0)) assert.ok(left--, 'the exchanges never end');
+    }
+    const states = await Promise.all(phones.map(load)), before = sent;
+    for (const state of states) assert.deepEqual(state, states[0]);
+    assert.deepEqual(JSON.parse(JSON.stringify(rows.get(noteKeys.insights)?.payload ?? [])), states[0].insights);
+    for (const phone of phones) await exchange(phone, 0);
+    assert.equal(sent, before, 'nothing is left to send');
+    return states[0];
+  };
+  for (let step = 1; step <= steps; step++) {
+    const phone = phones[random(phones.length)], what = random(10);
+    if (what < 6) await edit(phone);
+    else if (what === 6 && waiting.length) await finish(waiting.splice(random(waiting.length), 1)[0]);
+    else if (what === 7 && !calm && random(4) === 0) {
+      await phone.detachRecords('owner');
+      await phone.bindRecords('owner', null);
+    } else await exchange(phone, calm ? 0 : random(5)).catch(error => assert.match(error.message, /offline|lost/));
+    if (step % 60 === 0) {
+      while (waiting.length) await finish(waiting.pop()!);
+      const state = await settle(), words = written(state);
+      if (!peer) for (const word of must) assert.ok(words.includes(word), word + ' is gone after step ' + step);
+      if (calm) assert.equal(new Set(words).size, words.length, 'a line stands twice after step ' + step);
+      assert.ok(state.mistakes.entries.every(row => row.rawText.trim() && row.rawText.length <= 2000 && row.fixPlan.length <= 2000));
+      assert.ok(state.insights.every(row => row.text.trim() && row.text.length <= 2000));
+      // Not a book that only grows: most of it goes, on both phones.
+      if (random(2)) {
+        const [first] = phones, now = await load(first);
+        await save(first, now, { insights: now.insights.slice(0, 2), mistakes: { entries: now.mistakes.entries.slice(0, 2), reviews: {} }, habits: {}, templates: [] });
+        const kept = new Set(written(await load(first)));
+        for (const word of [...must]) if (!kept.has(word)) must.delete(word);
+        await settle();
+      }
+    }
+  }
+  return count;
+}
+
+test('two phones and the server · thousands of edits in one place lose no line and always settle', async () => {
+  const hooks = memoryDevices();
+  try {
+    // Saved and exchanged only: every line is there exactly once.
+    assert.ok(await writeTogether('calm', 3, 6000, 1, false, true) > 2000);
+    // Editors left open, deletions, lost replies, restarts.
+    assert.ok(await writeTogether('rough', 5, 6000, 1, false) > 2000);
+    // Lines so long that a few of them do not fit in one text.
+    assert.ok(await writeTogether('long', 7, 3000, 600, false) > 1000);
+  } finally { hooks.deregister(); }
+});
+
+test('a phone on a released version beside them neither loops nor breaks what was put together', async () => {
+  const hooks = memoryDevices();
+  try { await writeTogether('mixed', 9, 3000, 300, true); } finally { hooks.deregister(); }
 });
