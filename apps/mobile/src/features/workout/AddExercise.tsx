@@ -1,0 +1,123 @@
+import { useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, TextInput, type TextInputInstance, View } from 'react-native';
+
+import { Button, Divider, Icon, Txt } from '@/components/ui';
+import { radius, space, useTheme } from '@/theme';
+
+import { Link, Panel, Parts, styles } from './Controls';
+import { setDefaultRest, useDefaultRest } from './defaultRest';
+import { clean, common, type Entry, type Exercise } from './model';
+import { NumberInput } from './NumberPad';
+import { knownPlans, mostSets, type NewExercise, planOf, restOf } from './register';
+
+/** In a browser the press would take the focus from the name, and close the keyboard between two exercises. */
+const keepFocus = (e: { preventDefault(): void }) => { if (Platform.OS === 'web') e.preventDefault(); };
+const describe = (sets: number, rest: string) => [sets + '세트', rest];
+
+function Step({ text, label, disabled, run }: { text: string; label: string; disabled?: boolean; run: () => void }) {
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled}
+    onPointerDown={keepFocus} onPress={run} style={({ pressed }) => [styles.action, { borderRadius: radius.md, opacity: disabled ? 0.4 : 1,
+      backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
+    <Txt variant="bodyStrong" tabular numberOfLines={1}>{text}</Txt>
+  </Pressable>;
+}
+
+/** 운동 추가: name, sets and rest together. It stays open for the next exercise until the owner closes it. */
+export function AddExercise({ value, change, add, latest, undo, here, logs, plans, large, resting, close }: {
+  value: NewExercise; change: (next: NewExercise) => void;
+  /** False when the workout has no room for it. */
+  add: (name: string, sets: number, rest: number) => boolean;
+  /** The last one added since this opened. */
+  latest?: Exercise; undo: () => void;
+  here: Exercise[]; logs: Entry[]; plans: Entry[]; large: boolean;
+  /** The number pad is open on the rest field. */
+  resting: boolean; close: () => void;
+}) {
+  const { colors } = useTheme();
+  const standard = useDefaultRest();
+  const input = useRef<TextInputInstance>(null);
+  const last = useRef({ at: 0, name: '' });
+  const { known, names } = useMemo(() => knownPlans(logs, plans), [logs, plans]);
+  // Names already in this workout come last, and nothing moves while exercises are added.
+  const [present] = useState(() => here.map(e => e.name));
+  const choices = useMemo(() => {
+    const all = new Set([...names, ...common]);
+    for (const name of present) all.delete(name);
+    return [...all, ...new Set(present)];
+  }, [names, present]);
+  const plan = planOf(value, known, standard);
+  const rest = value.rest ?? String(plan.rest);
+  const typed = clean(value.name);
+
+  function submit(name: string, picked: boolean) {
+    if (!name.trim()) return;
+    // A second press this soon is the same press. After a choice the list is another one, so any name counts.
+    const now = Date.now(), before = last.current;
+    if (now - before.at < 400 && (picked || before.name === clean(name))) return;
+    const { sets, rest } = planOf({ ...value, name }, known, standard);
+    if (!add(name, sets, rest)) return;
+    last.current = { at: now, name: clean(name) };
+    change({ name: '' });
+  }
+  function press() {
+    submit(value.name, false);
+    input.current?.focus();
+  }
+  // The label beside its keys, or above them in large text.
+  const field = large ? { gap: space.xs } : [styles.row, { gap: space.md }];
+  const between = { minHeight: 48, justifyContent: 'space-between', alignContent: 'center' } as const;
+  return <Panel title="운동 추가" close={close}>
+    <TextInput ref={input} accessibilityLabel="운동 이름" autoFocus value={value.name} onChangeText={name => change({ ...value, name })}
+      placeholder="운동 이름" placeholderTextColor={colors.textFaint} returnKeyType="done"
+      submitBehavior="submit" blurOnSubmit={Platform.OS === 'web' ? false : undefined} onSubmitEditing={() => submit(value.name, false)}
+      style={[styles.input, { color: colors.text, backgroundColor: colors.surfaceMuted }]} />
+    <View style={{ gap: space.sm }}>
+      <View style={field}>
+        <Txt variant="smallStrong" tone="muted" style={!large && styles.fill}>세트</Txt>
+        <View style={[styles.row, !large && { width: 176 }]}>
+          <Step text="−" label="세트 수 줄이기" disabled={plan.sets <= 1} run={() => change({ ...value, sets: plan.sets - 1 })} />
+          <View accessible accessibilityLabel={plan.sets + '세트'} style={styles.fill}>
+            <Txt variant="heading" tabular numberOfLines={1} style={{ textAlign: 'center' }}>{plan.sets}</Txt>
+          </View>
+          <Step text="+" label="세트 수 늘리기" disabled={plan.sets >= mostSets} run={() => change({ ...value, sets: plan.sets + 1 })} />
+        </View>
+      </View>
+      <View style={field}>
+        <Txt variant="smallStrong" tone="muted" style={!large && styles.fill}>휴식 (초)</Txt>
+        <View style={[styles.row, !large && { width: 176 }]}>
+          <Step text="−5" label="새 운동 휴식 5초 줄이기" disabled={!plan.rest} run={() => change({ ...value, rest: String(Math.max(0, plan.rest - 5)) })} />
+          <View style={styles.fill}>
+            <NumberInput id="" field="seconds" label="새 운동 휴식 초" active={resting} value={rest} change={rest => change({ ...value, rest })} />
+          </View>
+          <Step text="+5" label="새 운동 휴식 5초 늘리기" disabled={plan.rest > 86395} run={() => change({ ...value, rest: String(plan.rest + 5) })} />
+        </View>
+      </View>
+    </View>
+    <View style={[styles.wrap, between]}>
+      <Txt variant="small" tone="muted" tabular>{'기본 휴식 ' + standard + '초'}</Txt>
+      {!!rest && plan.rest !== standard && <Link text={plan.rest + '초로 바꾸기'} label={'기본 휴식 ' + plan.rest + '초로 바꾸기'}
+        run={() => setDefaultRest(plan.rest)} />}
+    </View>
+    <Button label="추가" disabled={!typed} onPointerDown={keepFocus} onPress={press} />
+    {latest && <View style={styles.line} accessibilityLiveRegion="polite">
+      <Icon name="check" size={16} color={colors.accentText} />
+      <View style={styles.fill}><Parts parts={[latest.name, ...describe(latest.sets.length, restOf(latest.sets))]} /></View>
+      <Link text="되돌리기" label={latest.name + ' 추가 되돌리기'} run={undo} />
+    </View>}
+    <View>
+      {choices.filter(name => clean(name).includes(typed)).slice(0, 18).map((name, i) => {
+        const last = known.get(clean(name));
+        return <View key={name}>
+          {i > 0 && <Divider />}
+          <Pressable accessibilityLabel={name} accessibilityRole="button" onPointerDown={keepFocus}
+            accessibilityValue={last && { text: describe(last.sets, last.rest + '초').join(', ') }}
+            style={[styles.wrap, between]} onPress={() => submit(name, true)}>
+            <Txt style={{ flexShrink: 1 }}>{name}</Txt>
+            {last && <Parts parts={describe(last.sets, last.rest + '초')} />}
+          </Pressable>
+        </View>;
+      })}
+    </View>
+  </Panel>;
+}

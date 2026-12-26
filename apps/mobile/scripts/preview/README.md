@@ -22,6 +22,7 @@ node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/plannin
 node scripts/preview/run.mjs --shots scripts/preview/feedback-shots.mjs  # 스케줄 피드백, render counts for ten characters, day rollover, copies, failed save, AI consent
 node scripts/preview/run.mjs --shots scripts/preview/review-shots.mjs --only review-summary,review-summary-large  # 실수노트, long summary, 원문 and fix plan at normal and 320 dp large type
 node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동, eight tabs, timers, focused fields with simulated keyboard space
+node scripts/preview/run.mjs --shots scripts/preview/workout-register-shots.mjs --out scripts/preview/out/register/light  # 운동 추가: five in a row, default rest, kill, live, sizes
 node scripts/preview/run.mjs --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/light  # swap, records, finish and rest at 320/360 dp, normal and double text
 node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/dark
 node scripts/preview/run.mjs --skip-build --shots scripts/preview/workout-render-shots.mjs  # assert commit counts, interval cleanup and timestamp recovery

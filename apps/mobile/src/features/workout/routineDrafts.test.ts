@@ -62,7 +62,7 @@ function event(name: string, fn: (...args: any[]) => unknown) {
 }
 function Control({ ref, children, ...props }: any) {
   useImperativeHandle(ref, () => ({
-    isFocused: () => true, measureInWindow: (read: (...args: number[]) => void) => read(0, 0, 360, 780),
+    isFocused: () => true, focus() {}, measureInWindow: (read: (...args: number[]) => void) => read(0, 0, 360, 780),
   }));
   useLayoutEffect(() => {
     controls.add(props);
@@ -131,7 +131,7 @@ test('routine drafts on the phone', async t => {
     resolve(name, context, next) {
       if (name === 'react-native' || name === 'expo-router' || name === 'react-native-safe-area-context' ||
         name === '@react-native-async-storage/async-storage' || /\/(Live|FinishSheet|Measures|ProgramHome|usePrograms)$/.test(name) ||
-        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage))/.test(name))) {
+        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage|settings\/accountPreferences))/.test(name))) {
         return { shortCircuit: true, url: mock };
       }
       if (name.startsWith('@/') || (name.startsWith('.') && context.parentURL?.startsWith(src.href))) {
@@ -213,6 +213,8 @@ test('routine drafts on the phone', async t => {
     await tap('새 루틴');
     await tap('운동 추가');
     await type('운동 이름', 'unsubmitted');
+    await type('운동 이름', '');
+    await tap('세트 수 늘리기');
     await tap('닫기');
     await tap('취소');
     await tap('A 편집');
@@ -254,6 +256,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Row');
     await tap('추가');
+    await tap('닫기');
     await tap('Row 세트 추가');
     await type('Row 1세트 무게 kg', '21.5');
     await type('Row 2세트 횟수', '9');
@@ -263,6 +266,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Pull');
     await tap('추가');
+    await tap('닫기');
     await tap('Pull 메뉴');
     await tap('슈퍼세트로 묶기');
     await tap('Row');
@@ -482,6 +486,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 추가');
     await type('운동 이름', 'Pull');
     await tap('추가');
+    await tap('닫기');
     await emit('change', 'inactive');
     const oldDraft = phone.disk.get(key)!;
     await tap('저장');
@@ -522,6 +527,133 @@ test('routine drafts on the phone', async t => {
     await tap('저장');
     assert.deepEqual(plans()[0], { ...original, name: 'legacy' });
     assert.deepEqual(drafts(), {});
+  });
+
+  const blocksOf = (routine: string) => plans().find(p => p.name === routine)!.blocks.map(([[label, sets]]) => [label, sets.length, sets[0][2]]);
+  const exercise = '운동 이름', restField = '새 운동 휴식 초';
+
+  await t.test('five exercises go in one after another, and an empty or repeated press adds nothing', async () => {
+    t.mock.method(Date, 'now', () => 5000);
+    await tap('새 루틴');
+    await type(name, 'Five');
+    await tap('운동 추가');
+    assert.equal(get('추가').disabled, true);
+    await act(async () => get(exercise).onSubmitEditing());
+    for (const next of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      await type(exercise, next);
+      // A press and the keyboard's own key answer the same screen, before it can change.
+      await act(async () => { const { onPress } = get('추가'); onPress(); onPress(); get(exercise).onSubmitEditing(); });
+      assert.equal(input(exercise), '');
+      // The keyboard can hand the finished word over once more.
+      await type(exercise, next);
+      await tap('추가');
+      await type(exercise, '');
+    }
+    await tap('닫기');
+    await tap('저장');
+    assert.deepEqual(blocksOf('Five'), ['One', 'Two', 'Three', 'Four', 'Five'].map(n => [n, 3, 90]));
+    t.mock.restoreAll();
+  });
+
+  await t.test('a second press on a choice does not add the one that moved under it', async () => {
+    let now = 9000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('B 편집');
+    await tap('운동 추가');
+    await type(exercise, '풀');
+    await tap('풀업');
+    now += 200;
+    await tap('벤치프레스');
+    now += 200;
+    await tap('스쿼트');
+    await tap('스쿼트 추가 되돌리기');
+    get('풀업 추가 되돌리기');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('B'), [['Lift', 2, 45], ['풀업', 3, 90]]);
+    t.mock.restoreAll();
+  });
+
+  await t.test('a new exercise left half-typed comes back after a kill, also over an untouched routine', async () => {
+    for (const open of ['새 루틴', 'A 편집']) {
+      await tap(open);
+      await tap('운동 추가');
+      await type(exercise, 'Half ro');
+      await tap('세트 수 늘리기');
+      await tap('새 운동 휴식 5초 줄이기');
+      await tick(1000);
+      await restart();
+      await tap(open);
+      assert.equal(input(exercise), 'Half ro');
+      assert.equal(input(restField), '85');
+      get('4세트');
+      await tap('닫기');
+      get(resumed);
+      get('운동 추가 · Half ro');
+      await back();
+    }
+    await tap('A 편집');
+    await type(exercise, 'Half row');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('A'), [['Lift', 2, 45], ['Half row', 4, 85]]);
+    assert.deepEqual(Object.keys(drafts()), ['new']);
+    const all = JSON.parse(phone.disk.get(key)!);
+    all.drafts.new.adding = { name: 5 };
+    phone.disk.set(key, JSON.stringify(all));
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(), '');
+    assert.equal(find(resumed), undefined);
+  });
+
+  await t.test('the default rest is set where exercises are added, for new ones only and for one account only', async () => {
+    const { bindPreferences, getPreference, unbindPreferences, writePreference } = await import('../settings/accountPreferences.ts');
+    await bindPreferences('first', 'first');
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, {
+      ...original, id: 'log', start: 1000, end: 2000, blocks: [[['Known', Array.from({ length: 5 }, () => ['20', '8', 150, true])]]],
+    })); });
+    await tap('A 편집');
+    await tap('운동 추가');
+    get('기본 휴식 90초');
+    await type(exercise, 'Before');
+    await tap('추가');
+    await type(exercise, 'Plain');
+    assert.equal(find('기본 휴식 120초로 바꾸기'), undefined);
+    await type(restField, '');
+    assert.equal(find('기본 휴식 90초로 바꾸기'), undefined);
+    await type(restField, '120');
+    await tap('기본 휴식 120초로 바꾸기');
+    get('기본 휴식 120초');
+    assert.equal(find('기본 휴식 120초로 바꾸기'), undefined);
+    await tap('추가');
+    await type(exercise, 'known');
+    assert.equal(input(restField), '150');
+    get('5세트');
+    await tap('추가');
+    await type(exercise, 'Next');
+    assert.equal(input(restField), '120');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('A'), [['Lift', 2, 45], ['Before', 3, 90], ['Plain', 3, 120], ['known', 5, 150], ['Next', 3, 120]]);
+    assert.deepEqual(blocksOf('B'), [['Lift', 2, 45]]);
+
+    await act(unbindPreferences);
+    assert.equal(phone.disk.has('dayframe-workout-rest'), false);
+    await act(() => bindPreferences('second', 'first'));
+    await tap('B 편집');
+    await tap('운동 추가');
+    get('기본 휴식 90초');
+    await act(() => writePreference('dayframe-workout-rest', 'damaged'));
+    get('기본 휴식 90초');
+    await back();
+    await back();
+    await act(unbindPreferences);
+    await act(() => bindPreferences('first', 'second'));
+    assert.equal(getPreference('dayframe-workout-rest'), '120');
+    await act(unbindPreferences);
   });
 
   await t.test('invalid JSON and an old format never obstruct the editor', async () => {

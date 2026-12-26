@@ -16,6 +16,7 @@ import type { Tips } from '../../../../../packages/shared/workoutWriting';
 import type { ExerciseGroups, OneRM, Rpe, SetResult } from '../../../../../packages/shared/workoutProgram';
 
 import { Action, Input, Link, Note, Option, Panel, Parts, revealInput, SortPanel, styles, Tile } from './Controls';
+import { AddExercise } from './AddExercise';
 import { AlternativeChips, type Picker, SwapNotice } from './AlternativesPicker';
 import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
@@ -30,9 +31,10 @@ import { type Field, nextField, recordTarget, type Target } from './keypad';
 import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
-  exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, uid, undoRemaining, type Values, weight,
+  exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, undoRemaining, type Values, weight,
 } from './model';
 import { memoIndex, previousByExercise, previousSet, type PreviousSet, type RecentSession, recentSessions } from './previous';
+import { newExercise, type NewExercise, restOf } from './register';
 import { copy } from './program/copy';
 import {
   backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, updateResult, warmupIds,
@@ -81,11 +83,13 @@ function exerciseNames(entries: Entry[]) {
 }
 
 export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit,
-  details, max, program, openWeeks, guide, top }: {
+  unfinished, onNewExercise, details, max, program, openWeeks, guide, top }: {
   details?: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean;
   /** Above the exercises, below the name in a routine. */
   top?: ReactElement;
   onRoutineEdit?: (draft: Draft, groups: ExerciseGroups[]) => void;
+  /** A half-typed new exercise from an earlier visit. It opens where it was left. */
+  unfinished?: NewExercise; onNewExercise?: (next: NewExercise) => void;
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
   /** A program's own words for an exercise, by its planned id. */
   guide?: ReadonlyMap<string, string>;
@@ -104,7 +108,10 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const ratingId = d.rest?.from ?? (d.selected ? d.undo?.id : undefined);
   const rated = ratingId && meta.find(ex => ex.sets.some(s => s.id === ratingId));
   const rate = useCallback((id: string, value: Rpe | null) => actions.current.rate(id, value), []);
-  const [mode, modeTo] = useState<Mode>('main');
+  const [mode, modeTo] = useState<Mode>(unfinished ? 'add' : 'main');
+  const [adding, type] = useState<NewExercise>(unfinished ?? { name: '' });
+  /** Added since 운동 추가 opened. */
+  const [added, setAdded] = useState<string[]>([]);
   const actions = useRef<EditorActions>(null!);
   const overlay = useRef<OverlayHandle>(null);
   const [target, select] = useState('');
@@ -272,13 +279,23 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     hidePad();
     // Free search can find old names beyond the hint window. Build that
     // separate list only on demand, never during a render or on each key.
-    if (next === 'add' || next === 'swap') {
+    if (next === 'swap') {
       if (historyNames.current?.logs !== logs) historyNames.current = { logs, names: exerciseNames(logs) };
       suggest([...new Set([...d.blocks.flat().map(e => e.name), ...historyNames.current.names, ...exerciseNames(plans), ...common])]);
     }
     if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(() => report(true));
     if (id) select(id);
     if (next === 'finish') setStale(clocks(d).stale);
+    if (mode === 'add' && added.length) {
+      // One new exercise opens for its numbers. After several, the list reads better folded.
+      if (added.length === 1) expand(ids => new Set(ids).add(added[0]));
+      // A running workout stays on its current set.
+      if (!live) {
+        if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
+        appendFrame.current = requestAnimationFrame(() => scroll.current?.scrollToEnd());
+      }
+    }
+    if (next === 'add') setAdded([]);
     modeTo(next);
   }
   function edit(next: Draft, nextFollowing = following, valueOnly = false, preferred?: Entry, changes?: ExerciseGroups[]) {
@@ -487,23 +504,26 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     setReuseSwap(false);
     go('swap', picker.id);
   }
-  function add(name: string) {
-    if (!name.trim()) return;
-    if (mode === 'swap' && exercise) {
-      if (live) switchExercise(exercise, name.trim(), reuseSwap);
-      else replace({ ...exercise, name: name.trim() });
-    } else {
-      const last = live ? previousSet(previous(name), 0) : undefined;
-      const ex = { id: uid(), name: name.trim(), sets: [{ ...lift(undefined, last), done: past }] };
-      edit(changeBlocks(d, [...d.blocks, [ex]]), past ? following :
-        new Map(following).set(ex.id, addedSet(undefined, ex.sets[0])));
-      expand(ids => new Set(ids).add(ex.id));
-    }
+  function swap(name: string) {
+    if (!name.trim() || !exercise) return;
+    if (live) switchExercise(exercise, name.trim(), reuseSwap);
+    else replace({ ...exercise, name: name.trim() });
     go();
-    if (d.blocks.length && mode === 'add') {
-      if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
-      appendFrame.current = requestAnimationFrame(() => scroll.current?.scrollToEnd());
+  }
+  function typeNew(next: NewExercise) {
+    type(next);
+    onNewExercise?.(next);
+  }
+  function register(name: string, sets: number, rest: number) {
+    const made = newExercise(name, { sets, rest }, live ? previous(name) : undefined, past);
+    const next = changeBlocks(d, [...d.blocks, [made.exercise]]);
+    if (details && !supportsGroups(next)) {
+      showToast(copy.limit, { tone: 'error' });
+      return false;
     }
+    edit(next, past ? following : new Map(following).set(made.exercise.id, made.following));
+    setAdded(ids => [...ids, made.exercise.id]);
+    return true;
   }
 
   // Stable dispatch to the last committed render. A memoized sibling must
@@ -620,19 +640,27 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (mode === 'sets' && exercise) return <SortPanel title="세트 순서" items={exercise.sets} keyOf={byId}
       describe={(s, i) => (i + 1) + '세트 · ' + summary(s) + ' · ' + s.seconds + '초' + (s.done ? ' · 완료' : '')}
       change={sets => replace({ ...exercise, sets })} close={() => go()} />;
-    if (mode === 'add' || mode === 'swap') {
-      const swapping = live && mode === 'swap' && exercise;
+    if (mode === 'add') {
+      const here = d.blocks.flat(), latest = here.findLast(e => added.includes(e.id));
+      return <AddExercise value={adding} change={typeNew} add={register} latest={latest} here={here} {...{ logs, plans, large }}
+        undo={() => {
+          blocks(d.blocks.map(g => g.filter(e => e !== latest)).filter(g => g.length));
+          setAdded(ids => ids.filter(id => id !== latest?.id));
+        }} resting={pad?.field === 'seconds'} close={() => go()} />;
+    }
+    if (mode === 'swap') {
+      const swapping = live && exercise;
       const remaining = swapping ? exercise.sets.filter(s => !s.done).length : 0;
       const pickName = (value: string) => { typeName(value); setReuseSwap(false); };
-      return <Panel title={mode === 'add' ? '운동 추가' : '운동 교체'} close={() => go()}>
+      return <Panel title="운동 교체" close={() => go()}>
         <Input auto label="운동 이름" value={query} change={pickName} />
         {swapping && !!query.trim() && query.trim() !== swapping.name && <SwapNotice done={swapping.sets.length - remaining}
           scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseSwap)} />}
         <Button disabled={!query.trim() || (!!swapping && (!remaining || swapping.name === query.trim()))}
-          label={mode === 'add' ? '추가' : '교체'} onPress={() => add(query)} />
+          label="교체" onPress={() => swap(query)} />
         {suggestions.filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
           <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line}
-            onPress={() => swapping ? pickName(n) : add(n)}><Txt>{n}</Txt></Pressable>)}
+            onPress={() => swapping ? pickName(n) : swap(n)}><Txt>{n}</Txt></Pressable>)}
       </Panel>;
     }
     if (mode === 'group' && group && exercise) return <Panel title="슈퍼세트로 묶기" close={() => go()}>
@@ -662,9 +690,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
 
     const timedSpot = spot && timed(groupOf(meta.find(row => row.id === spot.exercise.id), spot.set.id));
     const target = spot && goal(spot.set, timedSpot ? copy.seconds : copy.times);
-    const addExercise = () => { typeName(''); go('add'); };
+    const addExercise = () => go('add');
+    // A name still waiting there is not forgotten.
+    const addLabel = ['운동 추가', adding.name.trim()].filter(Boolean).join(' · ');
     const tools = <View style={styles.wrap}>
-      <Tile icon="plus" text="운동 추가" scale={scale} run={addExercise} />
+      <Tile icon="plus" text={addLabel} scale={scale} run={addExercise} />
       {live && d.blocks.length > 1 && <Tile icon="move" text="운동 순서" scale={scale} run={() => go('sort')} />}
       {!live && undoReuse && <Tile icon="rotate-ccw" text="되돌리기" label="되돌리기, 지난번 적용 취소" scale={scale} run={restoreReused} />}
     </View>;
@@ -682,7 +712,8 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           scroll.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.pad, { gap: space.sm }, live && !!top && { paddingTop: 0 }]}
         ListHeaderComponent={live ? top : <>
-          <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />
+          <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })}
+            auto={!past && !d.name && !d.blocks.length} />
           {top}
         </>}
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
@@ -691,7 +722,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           {...{ expanded, following, previous, memos, tips, writing, scale, pad, live, past, large, actions, activeRow }} />} />
       {!pad && !memoActive && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
-        {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
+        {!live ? tools : !d.blocks.length ? <Button label={addLabel} icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
             {undoReuse ? <UndoKey what="지난번 적용 취소" scale={scale} run={restoreReused} />
               : bulk ? <UndoKey what="모두 완료 취소" scale={scale} run={undoAll} />
@@ -847,7 +878,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
   // Folded, one line says how far it is and what to lift, or what was lifted.
   const glance = open ? maximum == null ? [] : [copy.maxOf(maximum)]
     : past || finished ? [count, ...performance(ex.sets, s => timed(groupOf(info, s.id)) ? copy.seconds : '')]
-    : [count, upcoming ? goal(upcoming, unitOf(upcoming)) : ''].filter(Boolean);
+    : [count, upcoming ? goal(upcoming, unitOf(upcoming)) : '', live ? '' : '휴식 ' + restOf(ex.sets)].filter(Boolean);
   const duration = info?.groups.some(g => timed(g));
   const showGroups = program || (info && (info.groups.length > 1 || info.groups[0]?.kind !== 'work'));
   const planId = info?.plannedExerciseId;

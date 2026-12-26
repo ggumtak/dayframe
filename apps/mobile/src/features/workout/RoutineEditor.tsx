@@ -15,6 +15,7 @@ import { copy } from './program/copy';
 import { initialGroups, supportsGroups } from './program/live';
 import { matchGroups, storedGroups } from './program/state';
 import type { WorkoutEditorProps } from './program/WorkoutEditor';
+import { type NewExercise } from './register';
 import {
   parseRoutineDrafts, putRoutineDraft, resumeRoutine, type RoutineDrafts, routineKey, sameRoutine, saveRoutineEdit, snapshotRoutine,
 } from './routineDraftsModel';
@@ -46,7 +47,9 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     initial: draft, before: draft.source ? row : undefined,
     details: !legacy && supportsGroups(draft) ? initialGroups(draft, draft.source ? matchGroups(row, draft.source) : undefined) : undefined,
   };
-  let latest = initial, groups = details;
+  // Left half-typed in 운동 추가, even over an otherwise untouched routine.
+  const unfinished = resumed || draft.source ? saved?.adding : undefined;
+  let latest = initial, groups = details, adding = unfinished;
   let pending = false, saving = false, done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const active = () => !done && claimedAccountId() === owner;
@@ -54,7 +57,7 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     clearTimeout(timer);
     if (!pending || !active()) return;
     pending = false;
-    const snapshot = snapshotRoutine(latest, groups, before);
+    const snapshot = snapshotRoutine(latest, groups, before, adding);
     store.set(all => putRoutineDraft(all, owner, key, snapshot));
   };
   const finish = () => {
@@ -63,16 +66,24 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     done = true;
     store.set(all => putRoutineDraft(all, owner, key, null));
   };
+  const touch = () => {
+    pending = true;
+    clearTimeout(timer);
+    timer = setTimeout(keep, 1000);
+  };
   return {
-    initial, details, resumed, keep, finish,
+    initial, details, unfinished, resumed: resumed || !!unfinished, keep, finish,
+    newExercise(next: NewExercise) {
+      if (done || saving) return;
+      adding = next.name.trim() ? next : undefined;
+      touch();
+    },
     // Capture before React can batch the last keystroke together with a close. No traversal on a key.
     change(next: Draft, meta: ExerciseGroups[]) {
       if (done || saving) return;
       latest = next;
       if (details) groups = meta;
-      pending = true;
-      clearTimeout(timer);
-      timer = setTimeout(keep, 1000);
+      touch();
     },
     async save() {
       if (saving || !active()) return;
@@ -125,6 +136,7 @@ function ReadyRoutine(props: WorkoutEditorProps) {
   useEffect(() => { if (!focused) edit.keep(); }, [focused, edit]);
   return <>
     <Editor live={false} initial={edit.initial} details={edit.details} onRoutineEdit={edit.change}
+      unfinished={edit.unfinished} onNewExercise={edit.newExercise}
       {...{ focused, plans, tips, logs, journal }} max={programs.view.max}
       openWeeks={name => programs.weeks(name)}
       persistTip={(name, text, prior) => accessWorkouts(owner, book => saveTip(book, name, text, prior)).then(() => {})}

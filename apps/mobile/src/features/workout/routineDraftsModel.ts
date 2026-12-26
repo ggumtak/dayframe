@@ -3,6 +3,7 @@ import { readWorkout, routinesKey } from '../../../../../packages/shared/workout
 import { encodeProgramPage, type ExerciseGroups, groupsKey, ProgramError, type RoutineGroups } from '../../../../../packages/shared/workoutProgram.ts';
 import { archive, type Draft, type Entry, exerciseLabel, openDraft } from './model.ts';
 import { initialGroups } from './program/live.ts';
+import { type NewExercise, readNewExercise } from './register.ts';
 import { routineSlots, saveRegularEntry, type WorkoutPair } from './program/regular.ts';
 import { matchGroups, storedGroups } from './program/state.ts';
 import { conflictCopy } from './state.ts';
@@ -13,18 +14,20 @@ export type RoutineDraft = {
   before: RoutineGroups | null;
   edited: Entry;
   slots: RoutineGroups['slots'] | null;
+  /** A new exercise typed but not added yet. An older app ignores it. */
+  adding?: NewExercise;
 };
 export type RoutineDrafts = { version: 1; owner: string; drafts: Record<string, RoutineDraft> };
 export const routineKey = (source: Entry | null) => source ? 'routine:' + source.id : 'new';
 
-export function snapshotRoutine(draft: Draft, meta: ExerciseGroups[] | undefined, before?: RoutineGroups): RoutineDraft {
+export function snapshotRoutine(draft: Draft, meta: ExerciseGroups[] | undefined, before?: RoutineGroups, adding?: NewExercise): RoutineDraft {
   // A name can still be empty and a number can still be mid-entry. Only 저장 normalizes them.
   const edited: Entry = {
     id: draft.id, name: draft.name, start: 0, end: 0,
     blocks: draft.blocks.map(block => block.map(ex => [exerciseLabel(ex.name, ex.note),
       ex.sets.map(s => [s.kg, s.reps, s.seconds, s.done])])),
   };
-  return { source: draft.source, before: before ?? null, edited, slots: meta ? routineSlots(edited, meta) : null };
+  return { source: draft.source, before: before ?? null, edited, slots: meta ? routineSlots(edited, meta) : null, ...(adding && { adding }) };
 }
 
 export function resumeRoutine({ source, before, edited, slots }: RoutineDraft) {
@@ -49,7 +52,7 @@ export function sameRoutine({ edited, slots }: RoutineDraft, saved: Entry | null
 
 export function putRoutineDraft(all: RoutineDrafts | null, owner: string, key: string, next: RoutineDraft | null) {
   const drafts = all?.owner === owner ? all.drafts : {};
-  if (next && sameRoutine(next, next.source, next.before ?? undefined)) next = null;
+  if (next && !next.adding && sameRoutine(next, next.source, next.before ?? undefined)) next = null;
   if (equalData(drafts[key], next ?? undefined)) return all;
   const rest = { ...drafts };
   if (next) rest[key] = next;
@@ -86,8 +89,9 @@ export function parseRoutineDrafts(raw: string): RoutineDrafts | null {
         try { encodeProgramPage(groupsKey, { version: 1, rows: [{ id: layout.id, basis: layout, slots }] }); }
         catch (error) { if (!(error instanceof ProgramError && error.code === 'limit')) continue; }
       }
-      const draft = { source, before, edited, slots };
-      if (!sameRoutine(draft, source, before ?? undefined)) drafts[key] = draft;
+      const adding = readNewExercise(item.adding);
+      const draft = { source, before, edited, slots, ...(adding && { adding }) };
+      if (adding || !sameRoutine(draft, source, before ?? undefined)) drafts[key] = draft;
     } catch { /* A damaged edit must not hide the other routines. */ }
   }
   return { version: 1, owner: value.owner, drafts };
