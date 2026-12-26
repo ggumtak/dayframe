@@ -55,9 +55,9 @@ class WorkoutRulesTest {
   @Test fun anEndedRestGoesByItselfWithoutTheAlarm() {
     val rest = workout(restEnd = start + 90_000)
     assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, start))
-    assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, rest.restEnd - SHORT_REST_MS))
+    assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, rest.restEnd - NEAR_MS))
     // Too short for an alarm: gone before the time reads under zero.
-    assertEquals(rest.restEnd + SHORT_GRACE_MS, workoutExpiry(rest, rest.restEnd - SHORT_REST_MS + 1))
+    assertEquals(rest.restEnd + SHORT_GRACE_MS, workoutExpiry(rest, rest.restEnd - NEAR_MS + 1))
     assertEquals(rest.restEnd + SHORT_GRACE_MS, workoutExpiry(rest, rest.restEnd - 1))
     assertFalse(endsSoon(rest, rest.restEnd))
     assertFalse(endsSoon(workout(), start))
@@ -160,6 +160,33 @@ class WorkoutRulesTest {
     assertEquals(start + 2 * min, nextWorkoutDraw(rest, rest.restEnd, minutes = true))
     // A chip that counts by itself needs only the end.
     assertEquals(rest.restEnd, nextWorkoutDraw(rest, start, minutes = false))
+  }
+
+  /** Android: no alarm sooner than 5 s after it was asked for. */
+  private fun comes(next: Long, now: Long) = if (isNear(next, now)) next else maxOf(next, now + 5_000)
+
+  @Test fun noMinuteComesLateWheneverTheSetWasChecked() {
+    for (second in 0L until 60L) for (ms in listOf(0L, 1L, 500L, 999L)) for (rest in listOf(0L, 5_000L, 20_000L, 63_000L, 90_000L, 540_000L)) {
+      val began = start + second * 1_000 + ms
+      val of = if (rest > 0) workout(restEnd = began + rest, restStart = began) else workout(restStart = began)
+      var now = began
+      repeat(12) {
+        val drawn = workoutChip(of, now, seconds = false)
+        val at = comes(nextWorkoutDraw(of, now, minutes = true), now)
+        assertEquals("$second.$ms s, rest $rest", drawn, workoutChip(of, at - 1, seconds = false))
+        assertNotEquals("$second.$ms s, rest $rest: drawn for nothing", drawn, workoutChip(of, at, seconds = false))
+        now = at
+      }
+    }
+  }
+
+  @Test fun theMinuteAfterARestIsNotLate() {
+    // Checked 28 s in, 90 s of rest: over at 1:58, two seconds before the next minute.
+    val rest = workout(restEnd = start + 118_000, restStart = start + 28_000)
+    val next = nextWorkoutDraw(rest, rest.restEnd, minutes = true)
+    assertEquals(start + 120_000, next)
+    assertTrue("the app draws it", isNear(next, rest.restEnd))
+    assertFalse("the one after it is the alarm's", isNear(nextWorkoutDraw(rest, next, minutes = true), next))
   }
 
   @Test fun theAlarmIsAlwaysLater() {

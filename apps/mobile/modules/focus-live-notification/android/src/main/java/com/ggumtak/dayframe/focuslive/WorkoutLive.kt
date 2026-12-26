@@ -85,7 +85,8 @@ internal object WorkoutLive {
     // Home right after checking a set: the rest is saved a moment after the app was left.
     if (justLeft(leftAt, SystemClock.elapsedRealtime())) startCounting(app, next)
     val wait = if (same) burstWait(drawnAt, SystemClock.elapsedRealtime()) else 0L
-    if (wait > 0L && FocusLiveRenderer.canShow(app)) {
+    // Never drawn right here: JavaScript would wait for it, and with it the alert at the end of the rest.
+    if (FocusLiveRenderer.canShow(app)) {
       schedule(app, burstAlarm(next, System.currentTimeMillis(), wait, minutes = FocusLiveRenderer.chipNeedsText))
       again(app, wait)
       return true
@@ -203,11 +204,12 @@ internal object WorkoutLive {
     FocusLiveRenderer.postWorkout(app, face, workoutChip(workout, now, seconds), leaving)
     drawnAt = SystemClock.elapsedRealtime()
     remember(app, leaving.at)
-    schedule(app, nextWorkoutDraw(workout, now, minutes = FocusLiveRenderer.chipNeedsText))
+    val next = nextWorkoutDraw(workout, now, minutes = FocusLiveRenderer.chipNeedsText)
+    schedule(app, next)
     followScreen(app, FocusLiveRenderer.chipNeedsText && workoutCountsSeconds(workout, now) && !FocusOverlay.isAppVisible)
     main.removeCallbacks(tick)
     drawing = null
-    if (seconds) again(app, nextRestSecond(workout, now)) else if (endsSoon(workout, now)) again(app, workout.restEnd - now)
+    if (seconds) again(app, nextRestSecond(workout, now)) else if (isNear(next, now)) again(app, next - now)
     return true
   }
 

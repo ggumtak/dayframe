@@ -26,12 +26,15 @@ internal data class Workout(
 internal const val REST_GRACE_MS = 2_000L
 
 /**
- * Android puts off an alarm asked for less than 5 s ahead. A rest this short is ended by the running app instead, and
- * should that be gone, by the system before the time falls under zero.
+ * Android puts off an alarm asked for less than 5 s ahead. What has to be drawn sooner, the running app draws by itself;
+ * the alarm still comes, late, should the app be gone by then.
  */
-internal const val SHORT_REST_MS = 6_000L
+internal const val NEAR_MS = 6_000L
+internal fun isNear(at: Long, now: Long) = at - now < NEAR_MS
+
+/** With the app gone, the system takes so short a rest down before its time falls under zero. */
 internal const val SHORT_GRACE_MS = 400L
-internal fun endsSoon(workout: Workout, now: Long) = workout.rests(now) && workout.restEnd - now < SHORT_REST_MS
+internal fun endsSoon(workout: Workout, now: Long) = workout.rests(now) && isNear(workout.restEnd, now)
 
 /**
  * When the system itself is to take away the notification drawn at `now`. An alarm can be late or refused, and a rest
