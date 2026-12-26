@@ -14,6 +14,8 @@ const base = {
 const day = 86_400_000;
 const [REPORT, DENTIST] = createFixtures().tasks.map(task => task.title);
 const VITAMIN = '비타민 사 두기', PLANT = '화분 물 주기', ENDED = '끝난 강의 복습', NOTES = '회의록 정리';
+const ARRIVED = '새로 온 할 일';
+let live;
 const row = (db, id, title, extra) => ({ ...db.tasks[0], id: '00000000-0000-4000-8099-00000000000' + id, title, notes: null, priority: 4,
   project_id: null, section_id: null, due_at: new Date(MORNING - 2 * day).toISOString(), ...extra });
 const repeats = { recurrence_rule: 'FREQ=DAILY', recurrence_anchor_at: new Date(MORNING - 9 * day).toISOString() };
@@ -113,11 +115,11 @@ const list = [
     async page => assert.equal(deletes(page), 0))] },
   // The longest message, on the narrowest screen: what was left is not cut off.
   { name: 'od-all-left', viewport: { width: 320, height: 800 }, prepare: db => { mixed(db); db.tasks.push(ended(db)); }, steps: [unfold(5), { wait: 400 }, ...run(
-    page => press(page, copy.allLabel(5)), page => says(page, copy.done(3, 1) + ' · ' + copy.left(1)), page => shows(page, ENDED, true),
-    async page => assert.ok(await page.getByText(copy.left(1)).filter({ visible: true }).last().evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'the toast is cut'),
+    page => press(page, copy.allLabel(5)), page => says(page, copy.done(3, 1) + ' · ' + copy.kept(1)), page => shows(page, ENDED, true),
+    async page => assert.ok(await page.getByText(copy.kept(1), { exact: false }).filter({ visible: true }).last().evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'the toast is cut'),
   )] },
   { name: 'od-all-undatable', prepare: db => { db.tasks = [...db.tasks.slice(2), ended(db)]; }, steps: [unfold(1), { wait: 400 }, ...run(
-    page => press(page, copy.allLabel(1)), page => says(page, copy.left(1)), page => shows(page, ENDED, true),
+    page => press(page, copy.allLabel(1)), page => says(page, copy.kept(1)), page => shows(page, ENDED, true),
   )] },
   { name: 'od-pick', prepare: db => { mixed(db); db.tasks.push(ended(db)); }, steps: [...run(watch), unfold(5), { wait: 400 }, ...run(
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)),
@@ -125,6 +127,7 @@ const list = [
       assert.equal(await box(page, PLANT).getAttribute('aria-checked'), 'true');
       assert.equal(await box(page, ENDED).getAttribute('aria-checked'), 'false');
       assert.equal(await box(page, ENDED).getAttribute('aria-disabled'), 'true');
+      await box(page, ENDED).getByText(copy.keptRow, { exact: true }).waitFor({ timeout: 2000 });
       await box(page, NOTES + ', ').getByText(new RegExp(copy.subtasks(2))).waitFor({ timeout: 2000 });
     },
   ), { snap: 'open' }, ...run(
@@ -139,6 +142,35 @@ const list = [
   ), { snap: 'toast' }, ...run(undo, page => page.waitForTimeout(700),
     page => shows(page, REPORT, true), page => shows(page, PLANT, true),
     async page => assert.equal(deletes(page), 0),
+  )] },
+  // A task that arrives while the finger is down is not deleted: another one is finished meanwhile, which reads the list again.
+  { name: 'od-all-arrived', prepare: db => { live = db; }, steps: [...run(watch), unfold(2), { wait: 500 }, ...run(
+    async page => {
+      const { x, y, width, height } = await named(page, copy.allLabel(2)).boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      live.tasks.push(row(live, 7, ARRIVED));
+      await named(page, DENTIST + ' 완료').evaluate(el => el.click());
+      await named(page, ARRIVED + ' 완료').waitFor({ timeout: 6000 });
+      await page.mouse.up();
+    },
+    page => says(page, copy.doneAll(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
+  )] },
+  // Once the sheet starts to close, by Escape or the scrim, its keys and its button do nothing more.
+  ...['Escape', 'scrim'].map(way => ({ name: 'od-pick-closing-' + way.toLowerCase(), steps: [...run(watch), unfold(2), { wait: 400 }, ...run(
+    page => press(page, copy.pickLabel), page => says(page, copy.confirm(2)),
+    async page => {
+      if (way === 'Escape') await page.keyboard.press('Escape');
+      else await page.mouse.click(200, 40);
+      await page.keyboard.press('Control+Enter');
+      await page.waitForTimeout(700);
+    },
+    page => shows(page, REPORT, true), page => shows(page, DENTIST, true), async page => assert.deepEqual(page.sent, []),
+  )] })),
+  // Folded, the bar still says how many 모두 삭제 takes.
+  { name: 'od-upcoming-folded', path: '/upcoming', prepare: mixed, steps: [{ click: { label: '기한 지난 할 일 4개 접기' } }, { wait: 500 }, ...run(
+    page => shows(page, NOTES, false), page => says(page, copy.all),
+    async page => assert.ok((await named(page, '기한 지난 할 일 4개 펼치기').innerText()).includes('4')),
   )] },
   // Closing deletes nothing, and the timetable reaches both through 일정 분산.
   { name: 'od-timetable', prepare: mixed, steps: [...run(watch), { click: { label: '시간표 보기' } }, { wait: 500 }, ...run(

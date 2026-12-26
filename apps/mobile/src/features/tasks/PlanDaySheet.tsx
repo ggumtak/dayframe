@@ -51,15 +51,24 @@ interface PlanDaySheetProps {
 export function PlanDaySheet(props: PlanDaySheetProps) {
   // 지난 할 일 삭제 is a page of this sheet: Back returns to the plan, deleting closes both.
   const [picking, setPicking] = useState(false);
-  const close = () => {
+  const closing = useRef(false);
+  const leave = () => {
+    closing.current = true;
     setPicking(false);
+  };
+  const close = () => {
+    leave();
     props.onClose();
   };
+  const pick = () => {
+    closing.current = false;
+    setPicking(true);
+  };
   return (
-    <Sheet visible={props.visible} onClose={close} onBack={picking ? () => setPicking(false) : undefined}
+    <Sheet visible={props.visible} onClose={close} onBack={picking ? leave : undefined}
       title={picking ? overdueDeleteCopy.title : props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
-      {!props.visible ? null : picking ? <DeleteOverdueList overdue={props.overdue} onClose={close} />
-        : <PlanDaySheetInner {...props} onPickDelete={() => setPicking(true)} />}
+      {!props.visible ? null : picking ? <DeleteOverdueList overdue={props.overdue} closing={closing} onClose={close} />
+        : <PlanDaySheetInner {...props} onPickDelete={pick} />}
     </Sheet>
   );
 }

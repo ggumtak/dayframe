@@ -13,7 +13,9 @@ export const overdueDeleteCopy = {
     : !deleted ? `반복 할 일 ${skipped}개는 이번만 넘겼어요`
       : `할 일 ${deleted}개는 삭제하고, 반복 ${skipped}개는 이번만 넘겼어요`),
   doneAll: (count: number) => `지난 할 일 ${count}개를 삭제했어요`,
-  left: (count: number) => `반복 ${count}개는 다음 일정을 못 정해 남겼어요`,
+  // One neutral message for everything that was kept, whatever the reason.
+  kept: (count: number) => `${count}개는 그대로 뒀어요`,
+  keptRow: '지금은 삭제할 수 없어요',
   none: '삭제할 지난 할 일이 없어요',
   aiTitle: '지난 할 일 골라 삭제할까요?',
   aiDetail: '목록을 먼저 보고 삭제할 할 일만 고를 수 있어요',

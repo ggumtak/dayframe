@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Pressable, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
 
@@ -5,6 +6,7 @@ import { Icon, Txt, useOnCard } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
+import { heldPress } from './overdueDelete';
 import { overdueDeleteCopy } from './overdueDeleteCopy';
 
 /**
@@ -116,6 +118,8 @@ export function OverdueDeleteActions({ plain = false, count, onDeleteAll, onPick
   style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
+  // `onDeleteAll` holds the list it was drawn with: the one the finger came down on counts, not one that grew meanwhile.
+  const [press] = useState(() => heldPress<() => void>());
   return (
     <View style={[styles.deleteLine, style]}>
       <BarAction quiet plain={plain} label={overdueDeleteCopy.pick} accessibilityLabel={overdueDeleteCopy.pickLabel}
@@ -124,7 +128,8 @@ export function OverdueDeleteActions({ plain = false, count, onDeleteAll, onPick
           onPick();
         }} />
       <Pressable
-        accessibilityRole="button" accessibilityLabel={overdueDeleteCopy.allLabel(count)} onPress={onDeleteAll}
+        accessibilityRole="button" accessibilityLabel={overdueDeleteCopy.allLabel(count)}
+        onPressIn={() => press.down(onDeleteAll)} onPressOut={press.up} onPress={() => press.take(onDeleteAll)()}
         style={({ pressed }) => [styles.deleteAll, { borderColor: colors.danger, backgroundColor: pressed ? colors.dangerSoft : 'transparent' }]}>
         <Txt variant="bodyStrong" tone="danger" style={{ textAlign: 'center' }}>{overdueDeleteCopy.all}</Txt>
       </Pressable>

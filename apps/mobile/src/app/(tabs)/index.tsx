@@ -896,7 +896,6 @@ export default function Today() {
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
-      onDeleteOverdue={() => overdueDelete.deleteAll(overdue)} onPickOverdue={() => overdueDelete.pick(overdue)}
       keyboardActive={isFocused && mainView === 'timeline' && !planning && !overdueDelete.picking && !menuOpen} />
   );
 

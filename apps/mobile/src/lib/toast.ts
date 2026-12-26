@@ -10,6 +10,8 @@ export interface Toast {
   extra?: { label: string; onPress: () => void };
   /** Milliseconds on screen, when the usual time does not fit. */
   duration?: number;
+  /** An error waits until this one is gone: its undo covers several items, and only one of them failed. */
+  errorsWait?: boolean;
   /** Runs when the toast goes away without its action being used. */
   onDismiss?: () => void;
 }
@@ -216,8 +218,8 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
     present(toast);
     return;
   }
-  if (active && !isError && waits
-    && (heldUndo || hasAction(active) || active.tone === 'error')) {
+  if (active && (isError ? (heldUndo?.toast ?? active).errorsWait
+    : waits && (heldUndo || hasAction(active) || active.tone === 'error'))) {
     if (deferredToast?.tone === 'error') {
       toast.onDismiss?.();
       return;
@@ -230,7 +232,7 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
   const undo = heldUndo?.toast ?? covered;
   if (undo && stillFits(undo, isError, why)) {
     if (covered) {
-      const left = Math.min(TOAST_ACTION_DURATION, Math.max(TOAST_RESUME_DURATION, endsAt - Date.now()));
+      const left = Math.min(toastDurationFor(covered), Math.max(TOAST_RESUME_DURATION, endsAt - Date.now()));
       heldUndo = { toast: covered, left };
       clearTimer();
     }

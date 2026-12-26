@@ -645,7 +645,7 @@ function HorizontalTaskBar({
  */
 export function Timeline({
   tasks, sessions, timeZone, day, overdueCount = 0, completedToday = [], repeatPreviews = [], onComplete, onAddAt, onRescheduleTime,
-  onPlanOverdue, onMoveOverdueToday, onDeleteOverdue, onPickOverdue, onSchedule, onQuickAdd, onQuickMenu, keyboardActive = false,
+  onPlanOverdue, onMoveOverdueToday, onSchedule, onQuickAdd, onQuickMenu, keyboardActive = false,
 }: {
   tasks: Task[];
   sessions: FocusSession[];
@@ -663,8 +663,6 @@ export function Timeline({
   onQuickMenu?: () => void;
   onPlanOverdue?: () => void;
   onMoveOverdueToday?: () => void;
-  onDeleteOverdue?: () => void;
-  onPickOverdue?: () => void;
   keyboardActive?: boolean;
 }) {
   const { colors, taskTitleFace } = useTheme();
@@ -1108,8 +1106,7 @@ export function Timeline({
         <OverdueBar
           count={overdueCount} separator
           onSpread={onPlanOverdue} spreadLabel={`기한이 지난 할 일 ${overdueCount}개 일정 분산`}
-          onMoveToday={onMoveOverdueToday} moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기"
-          onDeleteAll={onDeleteOverdue} onPickDelete={onPickOverdue} />
+          onMoveToday={onMoveOverdueToday} moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
       ) : null}
 
       {dailySummary || onQuickAdd ? (

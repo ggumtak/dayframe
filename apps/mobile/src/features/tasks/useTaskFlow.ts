@@ -4,14 +4,14 @@ import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { completedTasksOnce, hideTasks, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
+import { completedTasksOnce, hideTasks, isTaskHidden, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { datePhrase } from '@/lib/occurrences';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
-import { getToastSnapshot, showToast } from '@/lib/toast';
+import { endUndo, getToastSnapshot, showToast } from '@/lib/toast';
 
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { deferDelete } from './pendingDeletes';
@@ -247,16 +247,19 @@ export function useTaskFlow() {
   const moveOverdueToday = useCallback((overdue: Task[]) => {
     const { dayStartHour } = getPersonalPrefs();
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    // A delete still behind its undo toast is sent first (this one's toast ends it anyway), so that the server, which moves
+    // whatever is overdue, no longer finds those tasks.
+    if (allOpen.some((task) => isTaskHidden(task.id) && dueBucket(task, dayStartHour) === 'overdue')) endUndo();
     const seen = new Set<string>();
     const targets: Task[] = [];
     for (const task of overdue) {
-      if (seen.has(task.id)) continue;
+      if (seen.has(task.id) || isTaskHidden(task.id)) continue;
       seen.add(task.id);
       targets.push(task);
     }
     // `actions.rescheduleOverdue()` also moves nested overdue subtasks omitted from top-level `overdue`; snapshot them too.
     for (const task of allOpen) {
-      if (seen.has(task.id)) continue;
+      if (seen.has(task.id) || isTaskHidden(task.id)) continue;
       if (dueBucket(task, dayStartHour) === 'overdue') {
         seen.add(task.id);
         targets.push(task);

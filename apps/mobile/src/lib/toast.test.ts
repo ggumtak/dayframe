@@ -305,6 +305,33 @@ test('a background message waits for an undo or an error, and for a reason that 
   host.unregister();
 });
 
+test('a longer undo keeps all its time after a reason, and an error may wait for it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const host = mountHost();
+  const undo = { actionLabel: '실행 취소', onAction: () => {}, duration: 10_000, errorsWait: true };
+  showToast('할 일 3개를 삭제했어요', undo);
+  t.mock.timers.tick(1000);
+  showToast('최대 3개까지예요.', { why: 'blocked' });
+  t.mock.timers.tick(TOAST_PLAIN_DURATION);
+  assert.equal(getToastSnapshot().toast?.message, '할 일 3개를 삭제했어요');
+  t.mock.timers.tick(8999);
+  assert.equal(getToastSnapshot().toast?.message, '할 일 3개를 삭제했어요');
+  t.mock.timers.tick(1);
+  assert.equal(getToastSnapshot().toast, null);
+
+  showToast('할 일 2개를 삭제했어요', undo);
+  showToast('저장하지 못했어요.', { tone: 'error' });
+  assert.equal(getToastSnapshot().toast?.message, '할 일 2개를 삭제했어요');
+  // Also while the undo has stepped aside for a reason.
+  showToast('최대 3개까지예요.', { why: 'blocked' });
+  t.mock.timers.tick(TOAST_PLAIN_DURATION);
+  assert.equal(getToastSnapshot().toast?.message, '할 일 2개를 삭제했어요');
+  t.mock.timers.tick(10_000);
+  assert.equal(getToastSnapshot().toast?.message, '저장하지 못했어요.');
+  dismissToast();
+  host.unregister();
+});
+
 test('a covered undo is committed, not leaked, when every host goes away', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const host = mountHost();

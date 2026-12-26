@@ -1,5 +1,5 @@
 import { queryClient } from '@/data/client';
-import { keys } from '@/data/keys';
+import { keys, writes } from '@/data/keys';
 import { hideTasks, isTaskHidden, openFamily, unhideTasks, type useTaskActions } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
@@ -9,7 +9,7 @@ import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { deletePlan, skipTarget } from './batchUndo';
-import { overduePlan } from './overdueDelete';
+import { missedTarget, overduePlan } from './overdueDelete';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy';
 import { deferDelete } from './pendingDeletes';
 import type { TaskLink } from './taskChain';
@@ -61,14 +61,19 @@ export function holdDelete(selected: readonly Task[], remove: Actions['remove'])
   };
 }
 
-/** Moves each repeating task on to its next occurrence, its series untouched. One whose rule gives none stays as it is. */
-export function skipOccurrences(tasks: readonly Task[], update: Actions['update']) {
-  const skipped: { id: string; previousDueAt: string; previousOccurrenceAt: string | null; nextDueAt: string }[] = [];
+/** Moves each repeating task on to its `target`, its series untouched. One whose rule gives none stays as it is. */
+export function skipOccurrences(
+  tasks: readonly Task[], update: Actions['update'], target: (task: Task) => string | null = (task) => skipTarget(task),
+) {
+  const skipped: { id: string; previousDueAt: string; previousOccurrenceAt: string | null; nextDueAt: string; status: () => string | undefined }[] = [];
   for (const task of tasks) {
-    const nextDueAt = skipTarget(task);
+    const nextDueAt = target(task);
     if (!nextDueAt || !task.due_at) continue;
     update(task.id, { due_at: nextDueAt, expected_due_at: task.due_at, preserve_recurrence: true });
-    skipped.push({ id: task.id, previousDueAt: task.due_at, previousOccurrenceAt: task.occurrence_at, nextDueAt });
+    const write = queryClient.getMutationCache().findAll({ mutationKey: writes.updateTask }).at(-1);
+    skipped.push({
+      id: task.id, previousDueAt: task.due_at, previousOccurrenceAt: task.occurrence_at, nextDueAt, status: () => write?.state.status,
+    });
   }
   return {
     count: skipped.length,
@@ -76,9 +81,15 @@ export function skipOccurrences(tasks: readonly Task[], update: Actions['update'
       const cached = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
       for (const entry of skipped) {
         const current = cached.find((item) => item.id === entry.id);
+        const status = entry.status();
+        // Refused: it never moved, or was moved on the other phone first.
+        if (!current || status === 'error') continue;
+        // Right after the tap the list may not show the move yet. Any other date was set elsewhere since.
+        const waiting = status !== 'success' && sameInstant(current.due_at, entry.previousDueAt);
+        if (!waiting && !sameInstant(current.due_at, entry.nextDueAt)) continue;
         update(entry.id, {
           due_at: entry.previousDueAt,
-          expected_due_at: current?.due_at ?? entry.nextDueAt,
+          expected_due_at: entry.nextDueAt,
           preserve_recurrence: true,
         });
         patchCachedOccurrenceAt(entry.id, entry.previousOccurrenceAt, entry.previousDueAt);
@@ -103,27 +114,29 @@ export function deleteAllOverdue(listed: readonly string[], actions: Actions): v
 
 /**
  * Removes the `ticked` ones of `listed`, looking each up again, with one toast whose undo takes back both parts.
- * `everything` also says which were left, since no list showed them.
+ * `everything` also says how many were kept, since no list showed them.
  */
 export function deleteOverdue(listed: readonly string[], ticked: ReadonlySet<string>, actions: Actions, everything = false): void {
+  const now = Temporal.Now.instant();
+  const { dayStartHour } = getPersonalPrefs();
   const { remove, skip, left } = overduePlan(listed, ticked, {
     open: (queryClient.getQueryData<Task[]>(keys.tasks) ?? []).filter((task) => !isTaskHidden(task.id)),
     completed: queryClient.getQueryData<Task[]>(keys.completedTasks),
-    now: Temporal.Now.instant(),
-    dayStartHour: getPersonalPrefs().dayStartHour,
+    now,
+    dayStartHour,
   });
-  const leftOver = everything && left ? copy.left(left) : null;
   if (!remove.length && !skip.length) {
-    showToast(leftOver ?? copy.none, { why: 'blocked' });
+    showToast(left ? copy.kept(left) : copy.none, { why: 'blocked' });
     return;
   }
   haptic.warning();
-  const skipped = skipOccurrences(skip, actions.update);
+  const skipped = skipOccurrences(skip, actions.update, (task) => missedTarget(task, now, dayStartHour));
   const held = remove.length ? holdDelete(remove, actions.remove) : null;
   const deleted = held?.count ?? 0;
   const done = everything && !skipped.count ? copy.doneAll(deleted) : copy.done(deleted, skipped.count);
-  showToast(leftOver ? `${done} · ${leftOver}` : done, {
+  showToast(everything && left ? `${done} · ${copy.kept(left)}` : done, {
     duration: UNDO_MS,
+    errorsWait: true,
     actionLabel: '실행 취소',
     onAction: () => {
       held?.undo();
