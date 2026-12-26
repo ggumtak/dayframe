@@ -323,10 +323,8 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     return merged;
   }
   if ((key === 'dayframe-daily-focus-v1' || key === 'dayframe-today-folded') && obj(local) && obj(remote)
-    && typeof local.date === 'string' && typeof remote.date === 'string') {
-    if (local.date !== remote.date) return local.date > remote.date ? local : remote;
-    // Both phones started this date empty, even when a choice repeats yesterday's.
-    if (obj(base) && base.date !== local.date) return mergeValue(undefined, local, remote) ?? local;
+    && typeof local.date === 'string' && typeof remote.date === 'string' && local.date !== remote.date) {
+    return local.date > remote.date ? local : remote;
   }
   if (key === 'dayframe-ai-review-v1' && obj(local) && obj(remote)) {
     const localTs = reviewTimestamp(local);

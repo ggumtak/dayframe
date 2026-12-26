@@ -362,8 +362,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [editingSubTitle, setEditingSubTitle] = useState('');
   // The subtask being edited and its draft, read by blur/submit handlers that may run after the next edit started.
-  type SubtaskEdit = { id: string; from: string; draft: string };
-  const editingSubRef = useRef<SubtaskEdit | null>(null);
+  const editingSubRef = useRef<{ id: string; draft: string } | null>(null);
   const [newTag, setNewTag] = useState('');
   const [sheet, setSheet] = useState<ModalKind>(null);
   const [completedSubsOverride, setCompletedSubsOverride] = useState<boolean | null>(null);
@@ -536,7 +535,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       const edit = editingSubRef.current;
       const trimmed = edit?.draft.trim();
       const original = edit && latestById.get(edit.id);
-      const renamed = !!edit && !!original && !!trimmed && trimmed !== edit.from && trimmed !== original.title;
+      const renamed = !!original && !!trimmed && trimmed !== original.title;
       if (renamed) update(original.id, { title: trimmed });
       return renamed || Object.keys(patch).length > 0;
     };
@@ -637,17 +636,17 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     if (!next) setSubtaskParse(false);
   };
 
-  const saveSubDraft = (edit: SubtaskEdit) => {
+  const saveSubDraft = (edit: { id: string; draft: string }) => {
     const trimmed = edit.draft.trim();
     const original = byId.get(edit.id);
-    if (original && trimmed && trimmed !== edit.from && trimmed !== original.title) flow.update(edit.id, { title: trimmed });
+    if (original && trimmed && trimmed !== original.title) flow.update(edit.id, { title: trimmed });
   };
 
   const startInlineSubtaskEdit = (sub: Task) => {
     haptic.tap();
     const previous = editingSubRef.current;
     if (previous && previous.id !== sub.id) saveSubDraft(previous);
-    editingSubRef.current = { id: sub.id, from: sub.title.trim(), draft: sub.title };
+    editingSubRef.current = { id: sub.id, draft: sub.title };
     setEditingSubId(sub.id);
     setEditingSubTitle(sub.title);
   };

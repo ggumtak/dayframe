@@ -56,22 +56,6 @@ test('the task screen keeps another device’s title when the local title did no
     exports.TaskEditor({ task: { id: 'parent', title: text }, onExiting: noop });
   };
   t.beforeEach(() => { slots.clear(); writes = []; byId.set(sub.id, sub); });
-  await t.test('leaving an untouched rename never resubmits a stale subtask title after a peer edit', () => {
-    render('parent');
-    rename!(sub);
-    byId.set(sub.id, { ...sub, title: 'newer' });
-    background!('background');
-    blur!();
-    rename!(byId.get(sub.id)!);
-    change!(' newer ');
-    byId.set(sub.id, { ...sub, title: 'later' });
-    blur!();
-    rename!(byId.get(sub.id)!);
-    change!('typed');
-    blur!();
-    assert.deepEqual(writes, ['sub/typed']);
-  });
-
   await t.test('changing only spaces does not resubmit a main title after a peer rename', () => {
     render('parent');
     title!.onChangeText(' parent ');

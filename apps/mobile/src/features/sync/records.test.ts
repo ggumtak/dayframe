@@ -10,22 +10,6 @@ const date = '2026-11-30';
 const key = diaryKey + '/' + date;
 const entry = (content: string) => ({ date, content, promptUsed: null });
 
-test('two phones repeating yesterday’s choices on a new day keep both new selections', () => {
-  const last = '2026-11-29', focus = 'dayframe-daily-focus-v1';
-  const before = { date: last, mitIds: ['one'], eveningIds: ['two'] };
-  const a = { date, mitIds: ['one'], eveningIds: [] };
-  const b = { date, mitIds: [], eveningIds: ['two'] };
-  for (const [here, there] of [[a, b], [b, a]]) {
-    assert.deepEqual(mergeRecord(focus, before, here, there), { ...before, date });
-  }
-});
-
-test('yesterday’s folded groups do not cancel the same choices made again today', () => {
-  const folded = 'dayframe-today-folded';
-  const prior = { date: '2026-11-29', keys: ['one', 'two'] };
-  assert.deepEqual(mergeRecord(folded, prior, { date, keys: ['one'] }, { date, keys: ['two'] }), { ...prior, date });
-});
-
 test('a task or habit timing change on an older device preserves the diary cue and an explicit off still syncs', () => {
   const key = 'dayframe-reminder-overrides';
   const enabled = { tasks: {}, habits: {}, rewriteTime: '22:00' };
