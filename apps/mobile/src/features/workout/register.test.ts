@@ -36,16 +36,17 @@ test('a known one brings the sets and rest it was last done with, else the ones 
   const logs = [entry('skipped', 'Row', sets(7, 10), 30), entry('new', 'Row\n비고\u2063 · slow', sets(4, 120, true), 20), entry('old', 'Row', sets(2, 60, true), 10)];
   const { known, names } = knownPlans(logs, [entry('a', 'Row', sets(5, 45)), entry('b', 'Calf raise', sets(6, 40))]);
   const plan = (name: string) => planOf({ name }, known, 90);
-  assert.deepEqual(plan('row'), { sets: 4, rest: 120 });
+  const last = logs[1].blocks[0][0][1];
+  assert.deepEqual(plan('row'), { sets: 4, rest: 120, last });
   assert.deepEqual(plan('calfraise'), { sets: 6, rest: 40 });
-  assert.deepEqual(planOf({ name: 'Row', sets: 1 }, known, 90), { sets: 1, rest: 120 });
+  assert.deepEqual(planOf({ name: 'Row', sets: 1 }, known, 90), { sets: 1, rest: 120, last });
   assert.deepEqual([...names], ['Row', 'Calf raise']);
 });
 
 test('several sets get the same numbers as one set and 세트 추가 did', () => {
   const last: Sets = [['20', '8', 60, true], ['25', '6', 60, true], ['30', '5', 60, false]];
   for (const history of [undefined, last]) {
-    const { exercise, following } = newExercise(' Row ', { sets: 4, rest: 75 }, history);
+    const { exercise, following } = newExercise(' Row ', { sets: 4, rest: 75, last: history });
     let expected = [lift({ kg: '', reps: '', seconds: 75 }, previousSet(history, 0))];
     let auto = addedSet(undefined, expected[0]);
     for (let i = 1; i < 4; i++) {
@@ -57,8 +58,8 @@ test('several sets get the same numbers as one set and 세트 추가 did', () =>
     assert.deepEqual(exercise.sets.map(s => ({ ...s, id: '' })), expected.map(s => ({ ...s, id: '' })));
     assert.deepEqual([...following.values()], [...auto.values()]);
     assert.equal(new Set(exercise.sets.map(s => s.id)).size, 4);
+    assert.ok(exercise.sets.every(s => !s.done));
   }
-  assert.ok(newExercise('Row', { sets: 2, rest: 90 }, undefined, true).exercise.sets.every(s => s.done));
 });
 
 test('adding while resting leaves the rest, its end and the set being done alone', () => {
@@ -74,9 +75,15 @@ test('adding while resting leaves the rest, its end and the set being done alone
 
 test('a half-typed exercise is read back, and damaged numbers fall back instead of hiding the name', () => {
   assert.deepEqual(readNewExercise({ name: 'Ro', sets: 5, rest: '75' }), { name: 'Ro', sets: 5, rest: '75' });
-  for (const bad of [undefined, null, 'Ro', {}, { name: 3 }, { name: '  ', sets: 2 }]) assert.equal(readNewExercise(bad), undefined);
+  for (const bad of [undefined, null, 'Ro', {}, { name: 3 }, { name: '  ', sets: 0 }]) assert.equal(readNewExercise(bad), undefined);
+  for (const edit of [{ name: '', sets: 4 }, { name: '', rest: '0' }]) assert.deepEqual(readNewExercise(edit), edit);
   assert.deepEqual(readNewExercise({ name: 'Ro', sets: 0, rest: '-1', more: 1 }), { name: 'Ro' });
   assert.deepEqual(readNewExercise({ name: 'Ro', sets: 2.5, rest: 90 }), { name: 'Ro' });
+});
+
+test('a skipped first set does not supply the rest, including when the first work rest is zero', () => {
+  const row = entry('row', 'Row', [['', '', 30, false], ['20', '8', 0, true], ['25', '6', 120, true]], 10);
+  assert.equal(knownPlans([row], []).known.get('row')?.rest, 0);
 });
 
 test('rest reads as one number, or a range when the sets differ', () => {

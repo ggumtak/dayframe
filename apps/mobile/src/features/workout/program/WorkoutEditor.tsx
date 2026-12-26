@@ -92,7 +92,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   };
 
   return <><Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, guide, today, condition }}
-    program={!!origin} max={view.max} logs={history}
+    program={!!origin} view={view} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
     persist={async (d, preferred, exercises) => {

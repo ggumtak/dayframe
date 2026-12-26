@@ -7,7 +7,7 @@ import program from './workout-program-shots.mjs';
 import ui from './workout-ui-shots.mjs';
 
 const split = ui[0].storage, planned = program.find(s => s.name === 'program-live').storage;
-const first = '하이 인클라인 별빛 모아 올리기 (느린 버전)', second = '바람개비 넓게 당기기', lift = '성운 접기';
+const first = '하이 인클라인 별빛 모아 올리기 (느린 버전)', lift = '성운 접기';
 const prefix = 'local/workout-v1/' + USER_ID + '/';
 const seed = rows => JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows } });
 const wait = (ms = 420) => ({ wait: ms, noSettle: true });

@@ -1,6 +1,9 @@
+import type { SessionLog, SetGroup } from '../../../../../packages/shared/workoutProgram.ts';
 import { addedSet, type Following } from './carry.ts';
 import { clean, type Entry, type Exercise, exerciseInfo, lift, uid } from './model.ts';
 import { previousSet } from './previous.ts';
+import { groupOf, timed } from './program/live.ts';
+import { extraFor, groupsFor, type ProgramBook } from './program/state.ts';
 
 type SavedSets = Entry['blocks'][number][number][1];
 
@@ -17,17 +20,35 @@ export function parseRest(raw: string | null) {
 
 /** The exercise being typed in. A number is only there once the owner changed it. */
 export type NewExercise = { name: string; sets?: number; rest?: string };
-type Plan = { sets: number; rest: number };
+export type Plan = { sets: number; rest: number; last?: SavedSets; duration?: number };
 
 /** Sets and rest of every exercise the last time it was done, else as it is planned. Logs are newest first. */
-export function knownPlans(logs: Entry[], plans: Entry[]) {
+export function knownPlans(logs: Entry[], plans: Entry[], book?: ProgramBook, sessions?: SessionLog[]) {
   const known = new Map<string, Plan>();
   const names = new Set<string>();
   const read = (entries: Entry[], done: boolean) => {
-    for (const { blocks } of entries) for (const group of blocks) for (const [label, sets] of group) {
-      const { name } = exerciseInfo(label), key = clean(name);
-      names.add(name);
-      if (!known.has(key) && (!done || sets.some(s => s[3]))) known.set(key, { sets: Math.min(mostSets, sets.length), rest: sets[0][2] });
+    for (const entry of entries) {
+      let record: SessionLog | null | undefined;
+      const routine = !done && book ? groupsFor(book, entry) : undefined;
+      for (const [i, block] of entry.blocks.entries()) for (const [j, [label, sets]] of block.entries()) {
+        const { name } = exerciseInfo(label), key = clean(name);
+        names.add(name);
+        if (known.has(key)) continue;
+        if (done && record === undefined) {
+          record = (sessions ? sessions.find(log => log.id === entry.id && log.start === entry.start) : book && extraFor(book, entry)) ?? null;
+        }
+        const logged = record?.blocks[i][j];
+        const slot = routine?.slots.find(s => s.block === i && s.exercise === j);
+        const planned = slot?.groups.flatMap(g => Array<SetGroup>(g.sets).fill(g));
+        const group = (k: number) => logged ? groupOf(logged, logged.sets[k].id) : planned?.[k];
+        const at = sets.findIndex((s, k) => (!done || s[3]) && group(k)?.kind !== 'warmup');
+        if (at < 0) continue;
+        const plan: Plan = { sets: Math.min(mostSets, sets.length), rest: sets[at][2] };
+        const duration = timed(group(at));
+        if (done) plan.last = sets;
+        if (duration) plan.duration = duration;
+        known.set(key, plan);
+      }
     }
   };
   read(logs, true);
@@ -38,15 +59,15 @@ export function knownPlans(logs: Entry[], plans: Entry[]) {
 /** What a press on 추가 would add now. An emptied rest field falls back like an untouched one. */
 export function planOf({ name, sets, rest }: NewExercise, known: ReadonlyMap<string, Plan>, standard: number): Plan {
   const last = known.get(clean(name));
-  return { sets: sets ?? last?.sets ?? startSets, rest: rest ? +rest : last?.rest ?? standard };
+  return { ...last, sets: sets ?? last?.sets ?? startSets, rest: rest ? +rest : last?.rest ?? standard };
 }
 
 /** The same sets as one new set and 세트 추가 for each of the others. */
-export function newExercise(name: string, plan: Plan, last?: SavedSets, done = false) {
+export function newExercise(name: string, plan: Plan) {
   const sets: Exercise['sets'] = [];
   let following: Following | undefined;
   for (let i = 0; i < plan.sets; i++) {
-    const set = { ...lift(sets[i - 1] ?? { kg: '', reps: '', seconds: plan.rest }, previousSet(last, i)), done };
+    const set = lift(sets[i - 1] ?? { kg: '', reps: '', seconds: plan.rest }, previousSet(plan.last, i));
     sets.push(set);
     following = addedSet(following, set);
   }
@@ -57,12 +78,11 @@ export function newExercise(name: string, plan: Plan, last?: SavedSets, done = f
 export function readNewExercise(value: unknown): NewExercise | undefined {
   if (!value || typeof value !== 'object') return;
   const { name, sets, rest } = value as Record<string, unknown>;
-  if (typeof name !== 'string' || !name.trim()) return;
-  return {
-    name,
-    ...(typeof sets === 'number' && Number.isInteger(sets) && sets >= 1 && sets <= mostSets ? { sets } : {}),
-    ...(typeof rest === 'string' && /^\d{1,5}$/.test(rest) && +rest <= longestRest ? { rest } : {}),
-  };
+  if (typeof name !== 'string') return;
+  const next: NewExercise = { name };
+  if (typeof sets === 'number' && Number.isInteger(sets) && sets >= 1 && sets <= mostSets) next.sets = sets;
+  if (typeof rest === 'string' && /^\d{1,5}$/.test(rest) && +rest <= longestRest) next.rest = rest;
+  if (name.trim() || next.sets || next.rest) return next;
 }
 
 /** 90초, or 60–90초 when the sets differ. */

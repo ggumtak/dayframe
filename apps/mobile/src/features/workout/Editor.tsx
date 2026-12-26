@@ -35,12 +35,13 @@ import {
   exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, undoRemaining, type Values, weight,
 } from './model';
 import { memoIndex, previousByExercise, previousSet, type PreviousSet, type RecentSession, recentSessions } from './previous';
-import { newExercise, type NewExercise, restOf } from './register';
+import { newExercise, type NewExercise, type Plan, restOf } from './register';
 import { copy } from './program/copy';
 import {
   backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, updateResult, warmupIds,
 } from './program/live';
 import { GroupHeader, SetDetails } from './program/SetControls';
+import type { ProgramView } from './program/view';
 
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
 export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
@@ -84,8 +85,8 @@ function exerciseNames(entries: Entry[]) {
 }
 
 export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit, links,
-  unfinished, onNewExercise, details, max, program, openWeeks, guide, today, condition, top }: {
-  details?: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean;
+  unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
+  details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
   top?: ReactElement;
   /** Stands above the exercises of a running workout, less of it while the named rest is on. */
@@ -142,10 +143,12 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const large = width / scale < 306;
   const layout = useMemo(() => grid(width, scale, live || !!initial.start), [width, scale, live, initial.start]);
   const { target: pad, open: showPad, controls } = useNumberPad();
-  const hidePad = useCallback(() => { showPad(undefined); Keyboard.dismiss(); }, [showPad]);
+  const [shown, showKeyboard] = useState(false);
+  // The keyboard can disappear while this screen's listeners are detached.
+  const keyboard = shown && Keyboard.isVisible();
+  const hidePad = useCallback(() => { showPad(undefined); showKeyboard(false); Keyboard.dismiss(); }, [showPad]);
   useEffect(() => { if (!focused && pad) showPad(undefined); }, [focused, pad, showPad]);
   const [stale, setStale] = useState(false);
-  const [keyboard, showKeyboard] = useState(false);
   const [memoActive, setMemoActive] = useState(false);
   const typing = !!pad || memoActive || keyboard;
   const compact = typing || height < 560;
@@ -346,6 +349,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     }
     const moved = next.blocks.flat().find(e => e.sets.some(s => s.id === first.id));
     if (!moved) return;
+    if (confirmed.size) {
+      const keep = new Set(confirmed);
+      for (const set of moved.sets) keep.delete(set.id);
+      confirmBodyweight(keep);
+    }
     const auto = new Map(following);
     auto.delete(ex.id);
     const suggested = initialFollowing({ ...next, blocks: [[moved]] }, true).get(moved.id);
@@ -504,7 +512,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       if (memoInput.current?.isFocused()) memoInput.current.blur();
       else if (pad) hidePad();
       else if (overlay.current?.dismissPicker()) return true;
-      else if (keyboard) Keyboard.dismiss();
+      else if (keyboard) hidePad();
       else if (mode !== 'main') actions.current.back();
       else if (live) actions.current.leave();
       else void close();
@@ -532,14 +540,17 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     type(next);
     onNewExercise?.(next);
   }
-  function register(name: string, sets: number, rest: number) {
-    const made = newExercise(name, { sets, rest }, live ? previous(name) : undefined, past);
+  function register(name: string, plan: Plan) {
+    const made = newExercise(name, live ? plan : { ...plan, last: undefined });
     const next = changeBlocks(d, [...d.blocks, [made.exercise]]);
     if (details && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
       return false;
     }
-    edit(next, past ? following : new Map(following).set(made.exercise.id, made.following));
+    // Reconcile gives the appended exercise one fresh work group for all its sets.
+    const groups = details && reconcile(next, meta);
+    if (groups && plan.duration) groups[groups.length - 1].groups[0].reps = { seconds: plan.duration };
+    edit(next, past ? following : new Map(following).set(made.exercise.id, made.following), false, undefined, groups);
     setAdded(ids => [...ids, made.exercise.id]);
     return true;
   }
@@ -659,9 +670,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       change={sets => replace({ ...exercise, sets })} close={() => go()} />;
     if (mode === 'add') {
       const here = d.blocks.flat(), latest = here.findLast(e => added.includes(e.id));
-      return <AddExercise value={adding} change={typeNew} add={register} latest={latest} here={here} {...{ logs, plans, large }}
+      return <AddExercise value={adding} change={typeNew} add={register} latest={latest} here={here} {...{ logs, plans, view, program, large }}
         undo={() => {
-          blocks(d.blocks.map(g => g.filter(e => e !== latest)).filter(g => g.length));
+          edit(changeBlocks(d, d.blocks.filter(g => g[0] !== latest)));
           setAdded(ids => ids.filter(id => id !== latest?.id));
         }} resting={pad?.field === 'seconds'} close={() => go()} />;
     }
@@ -735,7 +746,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           {top}
         </>}
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
-        renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={max} program={program} guide={guide} layout={layout} warmups={warmups}
+        renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={view.max} program={program} guide={guide} layout={layout} warmups={warmups}
           rest={item.some(e => expanded.has(e.id)) ? d.rest?.from : undefined}
           all={live && spot?.group === item ? spot.exercise.id : undefined} activeExercise={live ? padExercise?.id : undefined} activeId={live ? followId : undefined} padExercise={pad && padExercise?.id}
           {...{ expanded, following, previous, memos, tips, writing, scale, pad, live, past, large, actions, activeRow }} />} />
@@ -791,7 +802,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     </ExerciseOverlay>
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {
-        edit({ ...d, selected: null }, following, false, undefined, updateResult(meta, detailId, rpe, kind));
+        edit(d, following, false, undefined, updateResult(meta, detailId, rpe, kind));
         showDetail(undefined);
       }} />}
     {live && <FinishSheet visible={mode === 'finish'} draft={d} {...{ counts, busy, stale, save, large, width, height, warmups, meta, confirmed }} extra={condition}
@@ -902,7 +913,9 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
   const showGroups = program || (info && (info.groups.length > 1 || info.groups[0]?.kind !== 'work'));
   const planId = info?.plannedExerciseId;
   const note = [planId && guide?.get(planId), text.trim()].filter(Boolean).join('\n');
-  const hasLast = !past && ex.sets.some((s, k) => program && live ? s.last : previousSet(last, k));
+  // An exercise added mid-workout can have a newer record than the one at the start.
+  const captured = live && (program || !sourceLabel);
+  const hasLast = !past && ex.sets.some((s, k) => captured ? s.last : previousSet(last, k));
   const column = hasLast ? layout.column : undefined;
   const heads: [string, object][] = [['세트', { width: NUMBER }], ...(column ? [['지난번', { width: column }] as [string, object]] : []), ['kg', styles.fill],
     [duration ? work.every(s => timed(groupOf(info, s.id))) ? copy.seconds : copy.times + '/' + copy.seconds : '회', styles.fill],
@@ -950,7 +963,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
           {head && <GroupHeader {...{ ex, info, group, live, following }} collapsed={hidden} toggle={toggleGroup}
             skip={() => { if (!hidden) toggleGroup(); actions.current.skip(ex, group.id); }}
             fill={() => actions.current.fill(ex, group.id)} />}
-          {!hidden && <SetRow s={s} k={k} name={ex.name} id={ex.id} result={info?.sets[k]} duration={!!timed(group)} planned={program && live}
+          {!hidden && <SetRow s={s} k={k} name={ex.name} id={ex.id} result={info?.sets[k]} duration={!!timed(group)} captured={captured}
             auto={s.done ? undefined : following?.get(s.id)} last={previousSet(last, k)} field={pad?.id === s.id ? pad.field : undefined}
             here={s.id === activeId} column={column} {...{ live, past, large, layout, scale, actions, activeRow }} />}
         </Fragment>;
@@ -997,16 +1010,16 @@ function CardFoot({ name, scale, recent, reveal, add, swap, all }: {
 }
 
 const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field, here, column, live, past, large, layout, scale, actions,
-  activeRow, result, duration, planned }:
+  activeRow, result, duration, captured }:
   RowProps & { id: string; name: string; k: number; s: Lift; here: boolean; auto?: AutoFields; last?: PreviousSet; field?: Field;
-    result?: SetResult; duration?: boolean; planned?: boolean; scale: number;
+    result?: SetResult; duration?: boolean; captured?: boolean; scale: number;
     /** Width of the 지난번 column, or none when there is nothing to show or no room for it. */
     column?: number }) {
   const { colors } = useTheme();
   const label = name + ' ' + (k + 1) + '세트';
   const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
   const unit = duration ? copy.seconds : copy.times;
-  const last = planned ? s.last && [s.last.kg, s.last.reps] : recent;
+  const last = captured ? s.last && [s.last.kg, s.last.reps] : recent;
   // Only a set that was, or last time was, done without weight says so. Otherwise the empty field asks for one.
   const noWeight = past || s.done || (last && !last[0]) ? copy.bodyOnly : '무게';
   // The fields already show these numbers.
@@ -1065,7 +1078,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
         </View>}
       </Pressable>}
       {/* A finished set opens its kind and RPE wherever its numbers are pressed. */}
-      {live && s.done && !!result && !!(duration ? s.seconds : s.reps) && !field && <Pressable accessible={false} aria-hidden tabIndex={-1} onPress={() => actions.current.details(s.id)}
+      {live && s.done && !!result && !!s.reps && !field && <Pressable accessible={false} aria-hidden tabIndex={-1} onPress={() => actions.current.details(s.id)}
         style={{ position: 'absolute', left: NUMBER + GAP, right: CHECK + GAP, top: 0, bottom: 0 }} />}
     </View>
     {!column && !past && last && !repeated && <Pressable disabled={!apply} {...apply} onPointerDown={apply && keepFocus}

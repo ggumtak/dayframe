@@ -8,7 +8,8 @@ import { Link, Panel, Parts, styles } from './Controls';
 import { setDefaultRest, useDefaultRest } from './defaultRest';
 import { clean, common, type Entry, type Exercise } from './model';
 import { NumberInput } from './NumberPad';
-import { knownPlans, mostSets, type NewExercise, planOf, restOf } from './register';
+import type { ProgramView } from './program/view';
+import { knownPlans, mostSets, type NewExercise, type Plan, planOf, restOf } from './register';
 
 /** In a browser the press would take the focus from the name, and close the keyboard between two exercises. */
 const keepFocus = (e: { preventDefault(): void }) => { if (Platform.OS === 'web') e.preventDefault(); };
@@ -24,21 +25,24 @@ function Step({ text, label, disabled, run }: { text: string; label: string; dis
 }
 
 /** 운동 추가: name, sets and rest together. It stays open for the next exercise until the owner closes it. */
-export function AddExercise({ value, change, add, latest, undo, here, logs, plans, large, resting, close }: {
+export function AddExercise({ value, change, add, latest, undo, here, logs, plans, view, program, large, resting, close }: {
   value: NewExercise; change: (next: NewExercise) => void;
   /** False when the workout has no room for it. */
-  add: (name: string, sets: number, rest: number) => boolean;
+  add: (name: string, plan: Plan) => boolean;
   /** The last one added since this opened. */
   latest?: Exercise; undo: () => void;
   here: Exercise[]; logs: Entry[]; plans: Entry[]; large: boolean;
+  view: ProgramView; program?: boolean;
   /** The number pad is open on the rest field. */
   resting: boolean; close: () => void;
 }) {
   const { colors } = useTheme();
   const standard = useDefaultRest();
   const input = useRef<TextInputInstance>(null);
-  const last = useRef({ at: 0, name: '' });
-  const { known, names } = useMemo(() => knownPlans(logs, plans), [logs, plans]);
+  const latestName = useRef(value.name);
+  const last = useRef<{ at: number; name?: string }>({ at: -Infinity });
+  const { known, names } = useMemo(() => knownPlans(logs, plans, view.readable, program ? view.logs : undefined),
+    [logs, plans, view, program]);
   // Names already in this workout come last, and nothing moves while exercises are added.
   const [present] = useState(() => here.map(e => e.name));
   const choices = useMemo(() => {
@@ -53,25 +57,34 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
   function submit(name: string, picked: boolean) {
     if (!name.trim()) return;
     // A second press this soon is the same press. After a choice the list is another one, so any name counts.
-    const now = Date.now(), before = last.current;
-    if (now - before.at < 400 && (picked || before.name === clean(name))) return;
-    const { sets, rest } = planOf({ ...value, name }, known, standard);
-    if (!add(name, sets, rest)) return;
-    last.current = { at: now, name: clean(name) };
+    const now = Date.now(), before = last.current, key = clean(name);
+    if (now - before.at < 400 && (picked || before.name === key)) return;
+    if (!add(name, planOf({ ...value, name }, known, standard))) return;
+    last.current = { at: now, name: key };
+    latestName.current = '';
     change({ name: '' });
   }
   function press() {
-    submit(value.name, false);
+    submit(latestName.current, false);
     input.current?.focus();
+  }
+  function undoOnce() {
+    const now = Date.now();
+    if (last.current.name === undefined && now - last.current.at < 400) return;
+    // The next undo or a choice can move into the same place.
+    last.current = { at: now };
+    undo();
   }
   // The label beside its keys, or above them in large text.
   const field = large ? { gap: space.xs } : [styles.row, { gap: space.sm }];
   const keys = [styles.row, !large && { width: 168 }];
   const between = { minHeight: 48, justifyContent: 'space-between', alignContent: 'center' } as const;
   return <Panel title="운동 추가" close={close}>
-    <TextInput ref={input} accessibilityLabel="운동 이름" autoFocus value={value.name} onChangeText={name => change({ ...value, name })}
+    <TextInput ref={input} accessibilityLabel="운동 이름" autoFocus value={value.name}
+      onChangeText={name => { latestName.current = name; change({ ...value, name }); }}
       placeholder="운동 이름" placeholderTextColor={colors.textFaint} returnKeyType="done"
-      submitBehavior="submit" blurOnSubmit={Platform.OS === 'web' ? false : undefined} onSubmitEditing={() => submit(value.name, false)}
+      submitBehavior="submit" blurOnSubmit={Platform.OS === 'web' ? false : undefined}
+      onSubmitEditing={e => submit(e?.nativeEvent.text ?? latestName.current, false)}
       style={[styles.input, { color: colors.text, backgroundColor: colors.surfaceMuted }]} />
     <View style={{ gap: space.sm }}>
       <View style={field}>
@@ -109,7 +122,7 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
     {latest && <View style={styles.line} accessibilityLiveRegion="polite">
       <Icon name="check" size={16} color={colors.accentText} />
       <View style={styles.fill}><Parts parts={[latest.name, ...describe(latest.sets.length, restOf(latest.sets))]} /></View>
-      <Link text="되돌리기" label={latest.name + ' 추가 되돌리기'} run={undo} />
+      <Link text="되돌리기" label={latest.name + ' 추가 되돌리기'} run={undoOnce} />
     </View>}
     <View>
       {choices.filter(name => clean(name).includes(typed)).slice(0, 18).map((name, i) => {
