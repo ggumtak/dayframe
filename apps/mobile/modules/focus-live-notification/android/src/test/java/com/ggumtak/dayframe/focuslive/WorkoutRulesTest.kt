@@ -6,7 +6,8 @@ import org.junit.Test
 class WorkoutRulesTest {
   private val min = 60_000L
   private val start = 1_000_000_000_000L
-  private fun workout(restEnd: Long = 0L) = Workout("w1", "Legs", start, restEnd, until = start + 360 * min)
+  private fun workout(restEnd: Long = 0L, restStart: Long = if (restEnd > 0L) start else 0L) =
+    Workout("w1", "Legs", start, restStart, restEnd, until = start + 360 * min)
 
   @Test fun aRestCountsDownAndTheWorkoutUpAgainAfterIt() {
     val now = start + 5 * min
@@ -33,6 +34,57 @@ class WorkoutRulesTest {
     assertNull(workoutFace(workout(), start + 360 * min))
     assertEquals(start + 360 * min, nextWorkoutDraw(workout(), start + 359 * min, minutes = true))
     assertEquals(start + 360 * min, nextWorkoutDraw(workout(), start, minutes = false))
+  }
+
+  @Test fun aRestWithoutAnEndCountsUpFromItsOwnStart() {
+    val began = start + 20 * min
+    val open = workout(restStart = began)
+    val face = workoutFace(open, began + 90_000)!!
+    assertTrue(face.isBreak)
+    assertFalse(face.isCountdown)
+    assertEquals(began, face.targetEpochMs)
+    assertEquals("휴식", face.badgeText)
+    assertEquals("휴식 0분", workoutChip(open, began + 59_999, seconds = false))
+    assertEquals("휴식 1분", workoutChip(open, began + min, seconds = false))
+    assertEquals("1시간 5분", workoutChip(open, began + 65 * min, seconds = false))
+    assertEquals(began + 2 * min, nextWorkoutDraw(open, began + min, minutes = true))
+    assertFalse(workoutCountsSeconds(open, began + min))
+    for (m in 0L until 60L) assertTrue(workoutChip(open, began + m * min, seconds = false).length < 7)
+  }
+
+  @Test fun anEndedRestGoesByItselfWithoutTheAlarm() {
+    val rest = workout(restEnd = start + 90_000)
+    assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, start))
+    assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, rest.restEnd - 1))
+    // Drawn again after the rest, or without one, it stays for as long as the workout does.
+    assertEquals(rest.until, workoutExpiry(rest, rest.restEnd))
+    assertEquals(rest.until, workoutExpiry(workout(restStart = start), start + min))
+    val late = rest.copy(restEnd = rest.until + min)
+    assertEquals(rest.until, workoutExpiry(late, start))
+  }
+
+  @Test fun runningOutIsNotASwipe() {
+    val rest = workout(restEnd = start + 90_000)
+    val expires = workoutExpiry(rest, start)
+    assertFalse(ranOut(expires, rest.restEnd - 1))
+    assertTrue(ranOut(expires, expires))
+    assertTrue(ranOut(expires, expires + 10 * min))
+  }
+
+  @Test fun aLateAlarmBringsBackOnlyWhatRanOut() {
+    val expires = workoutExpiry(workout(restEnd = start + 90_000), start)
+    assertTrue(mayReturn(expires, held = false, now = expires + min))
+    assertFalse("taken down before its time", mayReturn(expires, held = false, now = start + 30_000))
+    assertFalse("stopped with its service", mayReturn(expires, held = true, now = start + 30_000))
+    assertFalse("stopped with its service, the alarm late", mayReturn(expires, held = true, now = expires + min))
+  }
+
+  @Test fun aBurstOfTapsIsDrawnAtItsStartAndEnd() {
+    assertEquals(0L, burstWait(0L, 100L))
+    assertEquals(BURST_MS, burstWait(1_000L, 1_000L))
+    assertEquals(1L, burstWait(1_000L, 1_000L + BURST_MS - 1))
+    assertEquals(0L, burstWait(1_000L, 1_000L + BURST_MS))
+    assertEquals(0L, burstWait(9_000L, 10L))
   }
 
   @Test fun theChipCountsARestInSecondsOrSaysItsMinutes() {

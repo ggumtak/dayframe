@@ -1,25 +1,41 @@
 import { useEffect } from 'react';
+import { AppState } from 'react-native';
 
-import { onRecordChange, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { recordDisk } from '@/features/sync/disk';
+import { onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
-import { programDiskPrefix } from './program/replica';
-import { workoutPrefix } from './state';
-import { followPill, workoutPill } from './workoutPill';
+import { programDiskPrefix, programLiveKey } from './program/replica';
+import { liveKey, workoutPrefix } from './state';
+import { keepPill, savedBooks } from './workoutPill';
+
+/** Takes the workout out of the status bar: its account is no longer the open one. */
+export function dropWorkoutPill() {
+  try { FocusLiveNotification?.dismissWorkout?.(); } catch { /* Signing out goes on. */ }
+}
 
 /** Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. */
 export function useWorkoutPill(owner: string | undefined, loading: boolean) {
   const signedOut = !owner && !loading;
   useEffect(() => {
-    if (signedOut) FocusLiveNotification?.dismissWorkout?.();
+    if (signedOut) dropWorkoutPill();
     if (!owner) return;
-    const refresh = followPill(FocusLiveNotification, () =>
-      workoutPill(workoutSnapshot(owner), programSnapshot(owner), Date.now()));
-    if (!refresh) return;
-    refresh();
-    const regular = onRecordChange(workoutPrefix(owner), refresh);
-    const programs = onRecordChange(programDiskPrefix(owner), refresh);
-    // Swiping the app away ends this too, but not the workout.
-    return () => { regular(); programs(); };
+    return keepPill(FocusLiveNotification, {
+      books: () => recordOwner() === owner ? { workouts: workoutSnapshot(owner), programs: programSnapshot(owner) } : undefined,
+      async saved() {
+        const damaged = new Map<string, string>();
+        const workout = workoutPrefix(owner) + liveKey;
+        const rows = new Map(await recordDisk.multiGet([workout, programDiskPrefix(owner) + programLiveKey], false, damaged));
+        return savedBooks(rows.get(workout) ?? null, rows.get(programDiskPrefix(owner) + programLiveKey) ?? null, !damaged.has(workout));
+      },
+      onChange(fn) {
+        const stops = [workoutPrefix(owner), programDiskPrefix(owner)].map(key => onRecordChange(key, fn));
+        return () => stops.forEach(stop => stop());
+      },
+      onReturn(fn) {
+        const listener = AppState.addEventListener('change', state => { if (state === 'active') fn(); });
+        return () => listener.remove();
+      },
+    });
   }, [owner, signedOut]);
 }

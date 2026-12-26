@@ -106,7 +106,7 @@ internal object FocusLiveRenderer {
   private const val CATEGORY_STOPWATCH = "stopwatch"
   private const val NOTIFICATION_ID = 42077
   private const val ROUTINE_NOTIFICATION_ID = 42078
-  const val WORKOUT_NOTIFICATION_ID = 42079
+  const val WORKOUT_NOTIFICATION_ID = 42080
   private const val REQ_OPEN_FOCUS = 42100
   private const val REQ_ACTION_TOGGLE = 42101
   private const val REQ_ACTION_EXTEND = 42102
@@ -294,6 +294,9 @@ internal object FocusLiveRenderer {
     return manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
   }
 
+  /** Whether anything posted here can be seen: neither all notifications nor this channel alone is turned off. */
+  fun canShow(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).areNotificationsEnabled() && channelOn(ctx)
+
   private fun post(ctx: Context, state: LiveState) {
     cancelTick(ctx)
     if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
@@ -304,17 +307,26 @@ internal object FocusLiveRenderer {
       notification(ctx, state, now, if (byText) minutesText(state, now) else null))
   }
 
-  /** The workout's own notification. `chip`: the text for a chip that cannot count. `swept`: sent when it is swiped away. */
-  fun workoutNotification(ctx: Context, state: LiveState, chip: String, swept: PendingIntent): Notification =
-    notification(ctx, state, System.currentTimeMillis(), if (chipNeedsText) chip else null, swept)
+  /** The workout's own notification. `chip`: the text for a chip that cannot count. */
+  fun workoutNotification(ctx: Context, state: LiveState, chip: String, leaving: Leaving): Notification =
+    notification(ctx, state, System.currentTimeMillis(), if (chipNeedsText) chip else null, leaving)
 
-  fun postWorkout(ctx: Context, state: LiveState, chip: String, swept: PendingIntent) =
-    NotificationManagerCompat.from(ctx).notify(WORKOUT_NOTIFICATION_ID, workoutNotification(ctx, state, chip, swept))
+  fun postWorkout(ctx: Context, state: LiveState, chip: String, leaving: Leaving) =
+    NotificationManagerCompat.from(ctx).notify(WORKOUT_NOTIFICATION_ID, workoutNotification(ctx, state, chip, leaving))
 
   fun cancelWorkout(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(WORKOUT_NOTIFICATION_ID)
 
+  /** Whether the workout's notification is there. Unanswered, it is taken to be. */
+  fun workoutPosted(ctx: Context): Boolean = runCatching {
+    val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.activeNotifications.any { it.id == WORKOUT_NOTIFICATION_ID }
+  }.getOrDefault(true)
+
+  /** How a workout's notification goes: the system takes it away at `at`, and `told` is sent then or when it is swiped. */
+  class Leaving(val at: Long, val told: PendingIntent)
+
   private fun notification(
-    ctx: Context, state: LiveState, now: Long, chip: String?, swept: PendingIntent? = null,
+    ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null,
   ): Notification {
     ensureChannel(ctx)
 
@@ -382,8 +394,8 @@ internal object FocusLiveRenderer {
         .setWhen(state.targetEpochMs)
         .setShowWhen(true)
       // A countdown that reached zero while the app sleeps would sit there as a stale timer; the system
-      // takes it down instead. An awake app replaces it first with the break or the next round. A workout goes on
-      // after its rest: WorkoutLive draws it again then.
+      // takes it down instead. An awake app replaces it first with the break or the next round. A workout says
+      // itself when it is to go (below).
       if (state.isCountdown && !state.workout) builder.setTimeoutAfter((state.targetEpochMs - now).coerceAtLeast(0L) + 2000L)
     } else {
       builder
@@ -392,9 +404,10 @@ internal object FocusLiveRenderer {
     }
 
     // Native notification shade action buttons.
-    if (state.workout) {
+    if (leaving != null) {
       // A set is marked and a rest changed in the workout itself, one tap away.
-      builder.setContentText(state.badgeText).setSubText(null).setDeleteIntent(swept)
+      builder.setContentText(state.badgeText).setSubText(null).setDeleteIntent(leaving.told)
+        .setTimeoutAfter((leaving.at - now).coerceAtLeast(1L))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
     } else if (state.routine) {
       builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
@@ -440,7 +453,12 @@ internal object FocusLiveRenderer {
       else ->
         Notification.Metric.TimeDifference.forStopwatch(Instant.ofEpochMilli(state.targetEpochMs.coerceAtMost(now)), format)
     }
-    val label = if (state.isCountdown) "남은 시간" else if (state.workout) "운동 시간" else "집중 시간"
+    val label = when {
+      state.isCountdown -> "남은 시간"
+      !state.workout -> "집중 시간"
+      state.isBreak -> "휴식 시간"
+      else -> "운동 시간"
+    }
     val style = Notification.MetricStyle()
       .addMetric(Notification.Metric(value, label))
       .setCriticalMetric(0)

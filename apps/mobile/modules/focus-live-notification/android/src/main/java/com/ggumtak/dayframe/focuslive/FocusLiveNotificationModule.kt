@@ -42,10 +42,11 @@ class WorkoutLivePayload : Record {
   @Field var session: String = ""
   @Field var title: String = ""
   @Field var startedAt: Double = 0.0
+  @Field var restStart: Double = 0.0
   @Field var restEnd: Double = 0.0
   @Field var until: Double = 0.0
 
-  internal fun toWorkout() = Workout(session, title, startedAt.toLong(), restEnd.toLong(), until.toLong())
+  internal fun toWorkout() = Workout(session, title, startedAt.toLong(), restStart.toLong(), restEnd.toLong(), until.toLong())
 }
 
 /**
@@ -101,9 +102,9 @@ class FocusLiveNotificationModule : Module() {
       runCatching { FocusLiveRenderer.dismiss(context, routine = false) }
     }
 
-    // The running workout, in its own notification (WorkoutLive).
+    // The running workout, in its own notification (WorkoutLive). False when the phone does not allow it now.
     Function("showWorkout") { payload: WorkoutLivePayload ->
-      runCatching { WorkoutLive.show(context, payload.toWorkout()) }
+      runCatching { WorkoutLive.show(context, payload.toWorkout()) }.getOrDefault(false)
     }
 
     Function("dismissWorkout") {

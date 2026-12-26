@@ -35,7 +35,9 @@ export interface WorkoutLivePayload {
   session: string;
   title: string;
   startedAt: number;
-  /** 0 without a rest that ends. */
+  /** 0 without a rest. */
+  restStart: number;
+  /** 0 without a rest that ends: one that only began counts up from `restStart`. */
   restEnd: number;
   /** The notification goes away by itself then. */
   until: number;
@@ -69,7 +71,8 @@ interface FocusLiveNotificationNativeModule {
   show(payload: FocusLiveNotificationPayload): void;
   dismiss(): void;
   /** The workout's own notification, apart from the timer's above. Missing in 3.9.2 and older. */
-  showWorkout?(payload: WorkoutLivePayload): void;
+  /** False: the phone allows no such notification now. */
+  showWorkout?(payload: WorkoutLivePayload): boolean;
   dismissWorkout?(): void;
   /** The button tapped for `session` within the last minute while no screen could answer it, once (missing in 3.9.0 and older). */
   takeAction?(session: string): { action: FocusLiveAction; at: number } | null;

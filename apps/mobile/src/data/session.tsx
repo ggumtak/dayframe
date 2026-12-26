@@ -12,7 +12,7 @@ import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
-import { useWorkoutPill } from '@/features/workout/useWorkoutPill';
+import { dropWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
@@ -46,10 +46,13 @@ async function storedAccount(): Promise<Account | null> {
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
 async function detachAccount(previous: string | null) {
+  dropWorkoutPill();
   // A note being typed is saved while its account is still the open one.
   if (previous) await flushWriters(previous);
   if (previous) await import('../features/meditation/transport').then(m => m.detachMeditation(previous, false));
   await detachRecords(previous);
+  // Again, for a set saved while the account was still open.
+  dropWorkoutPill();
   if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
 }
 
