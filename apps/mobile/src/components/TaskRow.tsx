@@ -12,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { isTaskHidden, openFamily } from '@/data/tasks';
 import { runCopy } from '@/features/taskRun/copy';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
@@ -22,6 +23,7 @@ import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
+import { endUndo, getToastSnapshot } from '@/lib/toast';
 import { fontFamily, priorityMarkStyle, priorityTone, space, type, useMotion, useTheme } from '@/theme';
 
 import { Checkbox, CheckMark } from './Checkbox';
@@ -289,6 +291,8 @@ export const TaskRow = memo(function TaskRow({
 
   const finish = useCallback(() => {
     if (checked || finishing.current) return;
+    // Finish a deferred child delete before completion reads the parent's open descendants.
+    if (!task.recurrence_rule && getToastSnapshot().toast && [...openFamily(task.id)].some(isTaskHidden)) endUndo();
     finishing.current = true;
     setChecked(true);
     if (!reduced) settleOpacity.set(withTiming(0.58, { duration: 145 }));

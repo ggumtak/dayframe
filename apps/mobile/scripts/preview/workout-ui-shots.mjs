@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { exerciseLabel } from '../../../../packages/shared/workout.ts';
 import { USER_ID } from './fixtures.mjs';
 import { largeText, offline, record, releases, rpc } from './record-preview.mjs';
-import program from './workout-program-shots.mjs';
+import program, { rate } from './workout-program-shots.mjs';
 
 const prefix = 'local/workout-v1/' + USER_ID + '/dayframe-workout-v1';
 const seed = rows => JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows } });
@@ -69,7 +69,7 @@ for (const [width, height] of [[320, 690], [360, 780], [412, 892]]) for (const l
   shot('history', [tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), snap('entry'), tap(long + ' 펼치기'), wait()]);
   const planned = program.find(s => s.name === 'program-live').storage;
   shot('program', [wait(), snap('home'), tap('운동 시작'), wait(), snap('start'), record, wait(), snap('rest'),
-    tap('RPE 8'), record, wait()], planned);
+    ...rate('성운 접기 2세트', '8'), record, wait()], planned);
 }
 
 // The free workout, and one that is over.

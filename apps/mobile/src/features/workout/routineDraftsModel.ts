@@ -4,6 +4,7 @@ import { encodeProgramPage, type ExerciseGroups, groupsKey, ProgramError, type R
 import type { AutoFields, Following } from './carry.ts';
 import { archive, type Draft, type Entry, exerciseInfo, exerciseLabel, openDraft, uid } from './model.ts';
 import { initialGroups, reconcile, supportsGroups } from './program/live.ts';
+import { type NewExercise, readNewExercise } from './register.ts';
 import { routineSlots, saveRegularEntry, type WorkoutPair } from './program/regular.ts';
 import { matchGroups, type ProgramBook, storedGroups } from './program/state.ts';
 import { conflictCopy, routines, type WorkoutBook } from './state.ts';
@@ -17,6 +18,8 @@ export type RoutineDraft = {
   copyId?: string;
   /** One digit per set, in block order. Only fields still following an earlier set need a bit. */
   links?: string;
+  /** A new exercise typed but not added yet. An older app ignores it. */
+  adding?: NewExercise;
 };
 export type RoutineDrafts = { version: 1; owner: string; drafts: Record<string, RoutineDraft> };
 export const routineKey = (source: Entry | null) => source ? 'routine:' + source.id : 'new';
@@ -30,7 +33,7 @@ function copyIdFor(draft: Draft) {
 }
 
 export function snapshotRoutine(draft: Draft, meta: ExerciseGroups[] | undefined, before?: RoutineGroups,
-  following?: Map<string, Following>): RoutineDraft {
+  following?: Map<string, Following>, adding?: NewExercise): RoutineDraft {
   // A name can still be empty and a number can still be mid-entry. Only 저장 normalizes them.
   let links = '';
   const edited: Entry = {
@@ -44,7 +47,7 @@ export function snapshotRoutine(draft: Draft, meta: ExerciseGroups[] | undefined
   };
   const copyId = copyIdFor(draft);
   return { source: draft.source, before: before ?? null, edited, slots: meta ? routineSlots(edited, meta) : null,
-    ...(copyId ? { copyId } : {}), ...(/[1-7]/.test(links) ? { links } : {}) };
+    ...(copyId ? { copyId } : {}), ...(/[1-7]/.test(links) ? { links } : {}), ...(adding && { adding }) };
 }
 
 export function resumeRoutine({ source, before, edited, slots, links, copyId }: RoutineDraft, row?: RoutineGroups, legacy = false) {
@@ -110,10 +113,16 @@ export function routineSaved(edit: RoutineDraft, plans: Entry[], programs?: Prog
     sameRoutine(edit, plan, programs && storedGroups(programs, plan.id), cleanup));
 }
 
+/** Nothing left to keep. A half-typed exercise over a routine as it is saved stays, one from a finished 저장 does not. */
+export function routineDone(edit: RoutineDraft, plans: Entry[], programs?: ProgramBook, cleanup = false) {
+  return routineSaved(edit, plans, programs, cleanup) &&
+    !(edit.adding && edit.source && routineSaved({ ...edit, copyId: undefined }, plans, programs, cleanup));
+}
+
 export function putRoutineDraft(all: RoutineDrafts | null, owner: string, key: string, next: RoutineDraft | null,
   plans: Entry[] = [], programs?: ProgramBook) {
   const drafts = all?.owner === owner ? all.drafts : {};
-  if (next && (sameRoutine(next, null) || routineSaved(next, plans, programs))) next = null;
+  if (next && ((!next.adding && sameRoutine(next, null)) || routineDone(next, plans, programs))) next = null;
   if (equalData(drafts[key], next ?? undefined)) return all;
   const rest = { ...drafts };
   if (next) rest[key] = next;
@@ -154,7 +163,9 @@ export function parseRoutineDrafts(raw: string): RoutineDrafts | null {
       if (source && typeof copyId === 'string' && /^[a-z0-9]+$/.test(copyId) && copyId !== edited.id) draft.copyId = copyId;
       if (typeof links === 'string' && /^[0-7]+$/.test(links) &&
           links.length === edited.blocks.flat().reduce((n, ex) => n + ex[1].length, 0)) draft.links = links;
-      if (!sameRoutine(draft, null)) drafts[key] = draft;
+      const adding = readNewExercise(item.adding);
+      if (adding) draft.adding = adding;
+      if (adding || !sameRoutine(draft, null)) drafts[key] = draft;
     } catch { /* A damaged edit must not hide the other routines. */ }
   }
   return { version: 1, owner: value.owner, drafts };

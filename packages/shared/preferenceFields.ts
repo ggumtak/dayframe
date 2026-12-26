@@ -12,7 +12,7 @@ const groups: Record<string, readonly string[]> = {
 const singles = [
   'theme', 'accent', 'haptics-enabled', 'today-view', 'today-sort', 'today-group', 'today-done',
   'upcoming-view', 'list-scope', 'list-sort', 'list-done-window', 'matrix-scope', 'matrix-collapsed', 'diary-section',
-  'diary-observed-from',
+  'diary-observed-from', 'workout-rest',
 ].map((name) => 'dayframe-' + name);
 export const preferenceKeys = [...Object.keys(groups), ...singles];
 export type Fields = Record<string, string>;

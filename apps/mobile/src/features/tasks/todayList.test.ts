@@ -94,9 +94,9 @@ test('splitToday for another day: tasks dated that day, no 지난 일, each in i
   const yearEnd = makeTask('year-end', { due_at: '2026-12-31T03:00:00Z' });
   const all = [late, today, tomorrow, yearEnd];
   // Tomorrow: only what is dated tomorrow; nothing is overdue on another day.
-  assert.deepEqual(splitToday(all, byDue, nowMs, 0, 1), { overdue: [], due: [tomorrow] });
+  assert.deepEqual(splitToday(all, byDue, nowMs, 0, 1), { overdue: [], allOverdue: [], due: [tomorrow] });
   // Yesterday: an open task dated yesterday is that day's, not 지난 일.
-  assert.deepEqual(splitToday(all, byDue, nowMs, 0, -1), { overdue: [], due: [late] });
+  assert.deepEqual(splitToday(all, byDue, nowMs, 0, -1), { overdue: [], allOverdue: [], due: [late] });
   // Across a month and a year end.
   assert.deepEqual(splitToday(all, byDue, nowMs, 0, 38).due.map((task) => task.id), ['year-end']);
   // Today is unchanged by the parameter.
@@ -418,10 +418,12 @@ test('overdue move count includes appointments and nested rows, separate from vi
   const past = { due_at: new Date(nowMs - 86400000).toISOString() };
   const tasks = [makeTask('work', past), makeTask('appointment', past)];
   const checks = new Set(['appointment']);
-  const count = overdueMoveCount(tasks, checks, nowMs, 0);
+  const count = overdueMoveCount(splitToday(tasks, byDue, nowMs).allOverdue, checks);
   assert.deepEqual(count, { total: 2, appointments: 1 });
   assert.match(kindCopy.moveAll(count.total, count.appointments), /^2개.*약속.*1개/);
-  assert.equal(overdueMoveCount([...tasks, makeTask('child', { ...past, parent_task_id: 'work' })], checks, nowMs, 0).total, 3);
+  const nested = splitToday([...tasks, makeTask('child', { ...past, parent_task_id: 'work' })], byDue, nowMs);
+  assert.equal(nested.overdue.length, 2);
+  assert.equal(overdueMoveCount(nested.allOverdue, checks).total, 3);
 });
 
 test('time cards retain the given task and habit order, including habit-only and all-day cards', () => {

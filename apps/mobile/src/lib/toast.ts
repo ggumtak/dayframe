@@ -230,7 +230,7 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
   const undo = heldUndo?.toast ?? covered;
   if (undo && stillFits(undo, isError, why)) {
     if (covered) {
-      const left = Math.min(TOAST_ACTION_DURATION, Math.max(TOAST_RESUME_DURATION, endsAt - Date.now()));
+      const left = Math.min(toastDurationFor(covered), Math.max(TOAST_RESUME_DURATION, endsAt - Date.now()));
       heldUndo = { toast: covered, left };
       clearTimer();
     }

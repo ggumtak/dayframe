@@ -24,7 +24,8 @@ import { accessPlanning } from '@/features/sync/storage';
 import { MAX_MIT_COUNT } from '@/features/tasks/mit';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { deviceTimeZone, dueMinutes, formatTime, logicalDayStart, Temporal, weekdayName } from '@/lib/dates';
+import { useMinute } from '@/lib/clock';
+import { dueMinutes, formatTime, Temporal, weekdayName } from '@/lib/dates';
 import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, space, useTheme } from '@/theme';
@@ -188,12 +189,11 @@ function Review({ date }: { date: string }) {
   const [triage, setTriage] = useState(false);
   const [all, setAll] = useState(false);
   const [schedule, setSchedule] = useState(false);
-  const zone = deviceTimeZone();
-  const { overdue, yesterday, timed, untimed, choices } = useMemo(() => {
-    // Use the same midpoint as Today so both agree for tasks in other time zones.
-    const dayRef = logicalDayStart(Temporal.PlainDate.from(date), zone, dayStartHour).epochMilliseconds + 12 * 3_600_000;
-    return reviewTasks(tasks, bySchedule, dayRef, dayStartHour, focus.mitIds);
-  }, [tasks, date, zone, dayStartHour, focus.mitIds]);
+  const minute = useMinute();
+  const { overdue, allOverdue, yesterday, timed, untimed, choices } = useMemo(
+    () => reviewTasks(tasks, bySchedule, minute * 60_000, dayStartHour, focus.mitIds),
+    [tasks, minute, dayStartHour, focus.mitIds],
+  );
   const visible = all ? choices : choices.filter((task, i) => i < 3 || focus.isMit(task.id));
   return <>
     <Card style={styles.card}>
@@ -254,7 +254,7 @@ function Review({ date }: { date: string }) {
           onPress={() => setAll(!all)} style={styles.more} /> : null}
       </View>
     </Card>
-    <PlanDaySheet visible={triage} onClose={() => setTriage(false)} overdue={overdue} allOpen={tasks}
+    <PlanDaySheet visible={triage} onClose={() => setTriage(false)} overdue={allOverdue} allOpen={tasks}
       openRoots={roots} subtaskProgress={progress} initialTab="overdue" />
   </>;
 }
