@@ -80,17 +80,18 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close,
+export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit,
   details, max, program, openWeeks, guide, top }: {
   details?: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean;
-  /** Stays above the exercises of a running workout. */
+  /** Above the exercises, below the name in a routine. */
   top?: ReactElement;
+  onRoutineEdit?: (draft: Draft, groups: ExerciseGroups[]) => void;
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
   /** A program's own words for an exercise, by its planned id. */
   guide?: ReadonlyMap<string, string>;
   initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
   tips: Tips; persistTip: SaveTip; journal: WritingJournal;
-  persist: (d: Draft, preferred: Entry | undefined, meta: ExerciseGroups[]) => Promise<void>; commit: Commit; close: () => Promise<void>;
+  persist?: (d: Draft, preferred: Entry | undefined, meta: ExerciseGroups[]) => Promise<void>; commit: Commit; close: () => Promise<void>;
 }) {
   const [{ draft: d, following, counts, meta, warmups }, setDraft] = useState(() => {
     const meta = details ?? [];
@@ -290,7 +291,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const ignore = groups === meta ? warmups : warmupIds(groups);
     const recount = live && (!valueOnly || groups !== meta);
     setDraft({ draft: next, following: nextFollowing, meta: groups, warmups: ignore, counts: recount ? setCounts(next.blocks, ignore) : counts });
-    if (!live) return;
+    if (!live) return onRoutineEdit?.(next, groups);
     if (!valueOnly) {
       const nextSpot = current(next, ignore);
       if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
@@ -298,6 +299,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     persistDraft(next, preferred, groups);
   }
   function persistDraft(next: Draft, preferred?: Entry, groups = meta) {
+    if (!persist) return;
     writing.buffer.cancel();
     const n = ++serial.current;
     const write = persist(writing.buffer.apply({ ...next, source: initial.source }), preferred, groups);
@@ -679,8 +681,10 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           scroll.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.pad, { gap: space.sm }, live && !!top && { paddingTop: 0 }]}
-        ListHeaderComponent={live ? top :
-          <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
+        ListHeaderComponent={live ? top : <>
+          <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />
+          {top}
+        </>}
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={max} program={program} guide={guide} layout={layout} warmups={warmups}
           all={live && spot?.group === item ? spot.exercise.id : undefined} activeExercise={live ? padExercise?.id : undefined} activeId={live ? followId : undefined} padExercise={pad && padExercise?.id}
