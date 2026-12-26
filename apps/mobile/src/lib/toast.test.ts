@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import {
   dismissToast, endUndo, getToastSnapshot, newToastHostId, registerToastHost, showToast,
   TOAST_ACTION_DURATION, TOAST_ERROR_DURATION, TOAST_MAX_DURATION, TOAST_PLAIN_DURATION, TOAST_RESUME_DURATION,
-  TOAST_UNDO_LIMIT, toastDurationFor, toastLinesFor, triggerActiveToastAction, warnLocalWrite,
+  TOAST_UNDO_LIMIT, toastDurationFor, toastLinesFor, triggerActiveToastAction, triggerActiveToastExtra, warnLocalWrite,
 } from './toast.ts';
 
 function mountHost() {
@@ -51,6 +51,21 @@ test('a completion can be undone across sheets without restarting its celebratio
   assert.ok(!getToastSnapshot().carried);
   dismissToast();
   root.unregister();
+});
+
+test('the second choice runs once, closes the toast and does not undo', () => {
+  const host = mountHost();
+  const calls: string[] = [];
+  showToast('6/8회 기록했습니다.', {
+    actionLabel: '실행 취소', onAction: () => calls.push('undo'), onDismiss: () => calls.push('dismiss'),
+    extra: { label: '직접 입력', onPress: () => calls.push('type') },
+  });
+  assert.ok(triggerActiveToastExtra());
+  assert.deepEqual(calls, ['dismiss', 'type']);
+  assert.equal(getToastSnapshot().toast, null);
+  assert.equal(triggerActiveToastExtra(), false);
+  assert.equal(triggerActiveToastAction(), false);
+  host.unregister();
 });
 
 test('a replaced toast runs onDismiss; the action runs onAction but not onDismiss', () => {

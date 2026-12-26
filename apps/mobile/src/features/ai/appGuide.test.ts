@@ -31,3 +31,10 @@ test('화면 찾기 leads to the search over all records, and the task search do
   assert.equal(guideMatches(guide, '모든 기록 검색')[0]?.route, '/records-search');
   assert.ok(!found('모든 기록', false).includes('모든 기록 검색'));
 });
+
+test('the suggestions and the daily goal still lead to 집중', () => {
+  const guide = appGuide(DEFAULT_TAB_BAR, true);
+  for (const query of ['오늘의 추천', '집중 추천', '하루 목표']) {
+    assert.ok(guideMatches(guide, query).some(entry => entry.id === 'focus'), query);
+  }
+});
