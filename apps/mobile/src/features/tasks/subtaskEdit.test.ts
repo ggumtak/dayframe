@@ -8,7 +8,7 @@ test('the task screen keeps another device’s title when the local title did no
   const sub = { id: 'sub', title: 'first' };
   const byId = new Map([[sub.id, sub]]);
   let writes: string[] = [];
-  let rename: (task: typeof sub) => void, change: (text: string) => void, blur: () => void, background: (state: string) => void;
+  let background: (state: string) => void;
   let title: { onChangeText: (text: string) => void; onBlur: () => void };
   let slot = 0;
   const slots = new Map<number, unknown>();
@@ -16,14 +16,11 @@ test('the task screen keeps another device’s title when the local title did no
   const identity = (v: unknown) => v;
   // Capture the real menu, row and background handlers without mounting native views.
   function jsx(_view: unknown, props: {
-    onRename?: typeof rename; onChangeDraft?: typeof change; renderItem?: typeof rename; onCommitEdit?: (focus: boolean) => void;
+    renderItem?: (task: typeof sub) => void;
     maxLength?: number; onChangeText?: (text: string) => void; onBlur?: () => void;
   }) {
     if (props.maxLength === 500 && props.onBlur && props.onChangeText) title = { onChangeText: props.onChangeText, onBlur: props.onBlur };
-    if (props.onRename) rename = props.onRename;
     if (props.renderItem) props.renderItem(sub);
-    if (props.onChangeDraft) change = props.onChangeDraft;
-    if (props.onCommitEdit) blur = props.onCommitEdit.bind(null, false);
   }
   const mocks = {
     jsx, jsxs: jsx, memo: identity, useCallback: identity, useMemo: (fn: () => unknown) => fn(),
