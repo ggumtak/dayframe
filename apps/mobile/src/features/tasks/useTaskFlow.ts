@@ -247,28 +247,30 @@ export function useTaskFlow() {
   const moveOverdueToday = useCallback((overdue: Task[]) => {
     const { dayStartHour } = getPersonalPrefs();
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    // A delete still behind its undo toast is sent first (this one's toast ends it anyway), so that the server, which moves
-    // whatever is overdue, no longer finds those tasks.
-    if (allOpen.some((task) => isTaskHidden(task.id) && dueBucket(task, dayStartHour) === 'overdue')) endUndo();
     const seen = new Set<string>();
     const targets: Task[] = [];
     for (const task of overdue) {
-      if (seen.has(task.id) || isTaskHidden(task.id)) continue;
+      if (seen.has(task.id)) continue;
       seen.add(task.id);
       targets.push(task);
     }
     // `actions.rescheduleOverdue()` also moves nested overdue subtasks omitted from top-level `overdue`; snapshot them too.
     for (const task of allOpen) {
-      if (seen.has(task.id) || isTaskHidden(task.id)) continue;
+      if (seen.has(task.id)) continue;
       if (dueBucket(task, dayStartHour) === 'overdue') {
         seen.add(task.id);
         targets.push(task);
       }
     }
-    const undos = targets.map(restoreSchedule);
+    const undos = targets.map((task) => ({ id: task.id, deleting: isTaskHidden(task.id), undo: restoreSchedule(task) }));
+    // A delete still behind its undo toast is sent first (this one's toast ends it anyway), so that the server, which moves
+    // whatever is overdue, no longer finds those tasks. One in the same batch of the assistant has no toast yet.
+    if (undos.some((entry) => entry.deleting)) endUndo();
     actions.rescheduleOverdue();
     return () => {
-      for (const undo of undos) undo();
+      const left = new Set(queryClient.getQueryData<Task[]>(keys.tasks)?.map((task) => task.id));
+      // A delete that was sent has nothing left to put back.
+      for (const { id, deleting, undo } of undos) if (!deleting || left.has(id)) undo();
     };
   }, [actions, restoreSchedule]);
 

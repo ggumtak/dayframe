@@ -156,6 +156,27 @@ const list = [
     },
     page => says(page, copy.doneAll(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
   )] },
+  // The same in the sheet: a row that could not go when the finger came down stays, though it could by the time it lifts.
+  { name: 'od-pick-held', prepare: db => {
+    live = db;
+    db.tasks.push(row(db, 1, NOTES), row(db, 6, '매일 녹음', { ...repeats, parent_task_id: '00000000-0000-4000-8099-000000000001', due_at: new Date(MORNING + 3 * day).toISOString() }));
+  }, steps: [...run(watch), unfold(3), { wait: 500 }, ...run(
+    page => press(page, copy.pickLabel), page => says(page, copy.confirm(2)),
+    async page => {
+      assert.equal(await box(page, NOTES).getAttribute('aria-disabled'), 'true');
+      const { x, y, width, height } = await page.getByRole('button', { name: copy.confirm(2), exact: true }).filter({ visible: true }).last().boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      Object.assign(live.tasks.find(task => task.title === '매일 녹음'), { recurrence_rule: null, recurrence_anchor_at: null });
+      await named(page, DENTIST + ' 완료').evaluate(el => el.click());
+      for (let i = 0; i < 60 && await box(page, NOTES).getAttribute('aria-disabled') === 'true'; i++) await page.waitForTimeout(100);
+      assert.notEqual(await box(page, NOTES).getAttribute('aria-disabled'), 'true');
+      // The toast of the finished one lies over the button for a while.
+      await page.getByText('실행 취소', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: 8000 });
+      await page.mouse.up();
+    },
+    page => says(page, copy.done(1, 0)), page => shows(page, REPORT, false), page => shows(page, NOTES, true),
+  )] },
   // Once the sheet starts to close, by Escape or the scrim, its keys and its button do nothing more.
   ...['Escape', 'scrim'].map(way => ({ name: 'od-pick-closing-' + way.toLowerCase(), steps: [...run(watch), unfold(2), { wait: 400 }, ...run(
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(2)),

@@ -10,7 +10,7 @@ import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
 
-import { overduePlan, type OverdueRow, overdueRows, stillListed } from './overdueDelete';
+import { heldPress, overduePlan, type OverdueRow, overdueRows, stillListed } from './overdueDelete';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy';
 import { deleteAllOverdue, deleteOverdue, SECOND_TAP_MS } from './taskRemoval';
 
@@ -102,10 +102,12 @@ export function DeleteOverdueList({ overdue, closing, onClose }: {
     haptic.tap();
     setTicked(new Set(all ? [] : listed));
   };
+  const [held] = useState(heldPress);
   const confirm = () => {
     // The button and the keys are still there while the sheet slides away.
     if (!count || closing.current) return;
-    deleteOverdue(listed, ticked, actions);
+    // Exactly those that were counted: a row that could not go then stays, even if it could by now.
+    deleteOverdue(listed, going, actions);
     onClose();
   };
 
@@ -166,7 +168,7 @@ export function DeleteOverdueList({ overdue, closing, onClose }: {
           );
         })}
       </ScrollView>
-      <Button label={copy.confirm(count)} kind="danger" disabled={!count} onPress={confirm} style={styles.confirm} />
+      <Button label={copy.confirm(count)} kind="danger" disabled={!count} {...held(confirm)} style={styles.confirm} />
     </>
   );
 }

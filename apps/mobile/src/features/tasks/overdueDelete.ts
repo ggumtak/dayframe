@@ -24,45 +24,54 @@ interface Lists { open: readonly Task[]; completed: readonly Task[] | undefined;
 /**
  * Where a missed repeating task goes: to its first occurrence of the owner's today or later, also when that time has
  * passed, so that only what was missed before today is given up. Like `isOverdue`, an occurrence belongs to its date.
+ * One that counts from its completion counts from now, as when it is completed or skipped by hand.
  */
 export function missedTarget(task: Task, now: Temporal.Instant, dayStartHour: number): string | null {
+  if (task.recurrence_mode === 'completion') return skipTarget(task, now);
   const today = logicalToday(task.timezone, dayStartHour, now).toZonedDateTime(task.timezone).toInstant();
   return skipTarget(task, today.subtract({ nanoseconds: 1 }));
 }
 
 const openById = (open: readonly Task[]) => new Map(open.filter((task) => !task.completed_at).map((task) => [task.id, task]));
+const knownById = (open: readonly Task[], completed: Lists['completed']) => new Map([...(completed ?? []), ...open].map((task) => [task.id, task]));
 
 /**
- * Whether what stands above `task` cannot be told: a parent is not open and the finished ones are not loaded. It may be
- * beneath any one-off task then.
+ * Whether `task` is beneath `id`, as far as can be told: once a parent is in neither list (finished on another phone, or
+ * the finished ones are not loaded), anything may stand above it.
  */
-function strays(task: Task | undefined, byId: ReadonlyMap<string, Task>, completed: Lists['completed']): boolean {
-  if (completed) return false;
+function mayBeBeneath(task: Task | undefined, id: string, known: ReadonlyMap<string, Task>): boolean {
   const seen = new Set<string>();
-  for (let at = task; at?.parent_task_id && !seen.has(at.id); at = byId.get(at.parent_task_id)) {
-    if (!byId.has(at.parent_task_id)) return true;
+  for (let at = task; at?.parent_task_id && !seen.has(at.id); at = known.get(at.parent_task_id)) {
+    if (at.parent_task_id === id || !known.has(at.parent_task_id)) return true;
     seen.add(at.id);
   }
   return false;
 }
 
+/** Tells for an id whether deleting it would end a series: it repeats, or something repeating is or may be beneath it. */
+export function seriesGuard({ open, completed }: Pick<Lists, 'open' | 'completed'>): (id: string) => boolean {
+  const known = knownById(open, completed);
+  const repeating = open.filter((task) => task.recurrence_rule && !task.completed_at);
+  return (id) => repeating.some((task) => task.id === id || mayBeBeneath(task, id, known));
+}
+
 /**
  * The rows for `ids`, read from the lists as they are now: what is gone, finished or no longer overdue drops out, and
- * so does a subtask beneath another of them, which is part of that row.
+ * so does a subtask beneath one that is deleted, which is part of that row.
  */
 export function overdueRows(ids: readonly string[], { open, completed, now, dayStartHour }: Lists): OverdueRow[] {
   const byId = openById(open);
   const nested = [...byId.values(), ...(completed ?? [])].filter((task) => task.parent_task_id);
-  const unsure = [...byId.values()].some((task) => task.recurrence_rule && strays(task, byId, completed));
+  const endsSeries = seriesGuard({ open, completed });
   const rows: OverdueRow[] = [];
   const covered = new Set<string>();
   for (const id of new Set(ids)) {
     const task = byId.get(id);
     if (!task || !isOverdue(task, now.epochMilliseconds, dayStartHour)) continue;
     const family = withDescendants(nested, id);
-    for (const other of family) if (other !== id) covered.add(other);
     const effect = task.recurrence_rule ? (missedTarget(task, now, dayStartHour) ? 'skip' : 'keep')
-      : unsure || [...family].some((other) => byId.get(other)?.recurrence_rule) ? 'keep' : 'delete';
+      : endsSeries(id) ? 'keep' : 'delete';
+    if (effect === 'delete') for (const other of family) if (other !== id) covered.add(other);
     rows.push({ task, effect, family });
   }
   return rows.filter((row) => !covered.has(row.task.id));
@@ -72,10 +81,9 @@ export function overdueRows(ids: readonly string[], { open, completed, now, dayS
 export function overduePlan(listed: readonly string[], ticked: ReadonlySet<string>, lists: Lists): { remove: Task[]; skip: Task[]; left: number } {
   const kept = listed.filter((id) => !ticked.has(id));
   const rows = overdueRows(listed, lists).filter((row) => ticked.has(row.task.id));
-  const byId = openById(lists.open);
-  const unsure = kept.some((id) => strays(byId.get(id), byId, lists.completed));
+  const known = knownById(lists.open, lists.completed);
   // One left out may prove to be beneath a chosen one, once the finished task between them is known: then neither goes.
-  const remove = unsure ? [] : rows.filter((row) => row.effect === 'delete' && !kept.some((id) => row.family.has(id)));
+  const remove = rows.filter((row) => row.effect === 'delete' && !kept.some((id) => mayBeBeneath(known.get(id), row.task.id, known)));
   const skip = rows.filter((row) => row.effect === 'skip');
   return {
     remove: remove.map((row) => row.task),
@@ -95,25 +103,40 @@ export function stillListed(listed: readonly string[], ticked: ReadonlySet<strin
   return left.length === listed.length ? listed : left;
 }
 
-/** How soon after the finger lifts its press arrives. */
+/** How soon after the finger lifts its press arrives, at the latest. */
 const RELEASE_MS = 500;
 
 /**
- * What a press acts on: `T` as it was when the finger went down, not as it became under it. A screen reader's tap has no
- * such moment and takes the latest.
+ * The handlers of a button that acts on what it showed when the finger went down, not on what came under it: `run` as it
+ * was then. Sliding off and back presses in again, but is still the same touch. A screen reader's tap has no such moment
+ * and runs the latest.
  */
-export function heldPress<T>() {
-  let held: { value: T } | null = null;
-  return {
-    down: (value: T) => { held = { value }; },
-    up: () => {
-      const mine = held;
-      setTimeout(() => { if (held === mine) held = null; }, RELEASE_MS);
-    },
-    take: (latest: T): T => {
-      const value = held ? held.value : latest;
-      held = null;
-      return value;
-    },
+export function heldPress() {
+  let held: { run: () => void } | null = null;
+  let touching = false;
+  const release = () => {
+    const mine = held;
+    setTimeout(() => { if (held === mine && !touching) held = null; }, RELEASE_MS);
   };
+  const lift = () => {
+    touching = false;
+    release();
+  };
+  return (run: () => void) => ({
+    onTouchStart: (event: { nativeEvent: { touches: ArrayLike<unknown> } }) => {
+      // A second finger is not a new touch.
+      if (touching && event.nativeEvent.touches.length > 1) return;
+      touching = true;
+      held = { run };
+    },
+    onTouchEnd: lift,
+    onTouchCancel: lift,
+    onPressIn: () => { if (!touching) held = { run }; },
+    onPressOut: () => { if (!touching) release(); },
+    onPress: () => {
+      const now = held?.run ?? run;
+      held = null;
+      now();
+    },
+  });
 }

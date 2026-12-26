@@ -308,7 +308,7 @@ test('a background message waits for an undo or an error, and for a reason that 
 test('a longer undo keeps all its time after a reason, and an error may wait for it', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const host = mountHost();
-  const undo = { actionLabel: '실행 취소', onAction: () => {}, duration: 10_000, errorsWait: true };
+  const undo = { actionLabel: '실행 취소', onAction: () => {}, duration: 10_000, othersWait: true };
   showToast('할 일 3개를 삭제했어요', undo);
   t.mock.timers.tick(1000);
   showToast('최대 3개까지예요.', { why: 'blocked' });
@@ -328,6 +328,51 @@ test('a longer undo keeps all its time after a reason, and an error may wait for
   assert.equal(getToastSnapshot().toast?.message, '할 일 2개를 삭제했어요');
   t.mock.timers.tick(10_000);
   assert.equal(getToastSnapshot().toast?.message, '저장하지 못했어요.');
+  dismissToast();
+  host.unregister();
+});
+
+test('an undo that makes others wait is ended early only by the next undo', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const host = mountHost();
+  let sent = 0, opened = 0;
+  const remove = () => showToast('할 일 3개를 삭제했어요', {
+    actionLabel: '실행 취소', onAction: () => {}, duration: 10_000, othersWait: true, onDismiss: () => { sent++; },
+  });
+  const open = { onAction: () => { opened++; } };
+  for (const [message, options] of [
+    ['서버 오류가 났어요', { tone: 'error', actionLabel: '확인', ...open }], ['AI 제안이 준비되었습니다.', { actionLabel: '확인', ...open }],
+    ['루틴을 기록했어요.', { why: 'background' }], ['파일을 저장했어요.', { why: 'unseen' }], ['바꿨어요.', {}],
+  ] as const) {
+    sent = 0;
+    remove();
+    t.mock.timers.tick(1000);
+    showToast(message, options);
+    assert.deepEqual([getToastSnapshot().toast?.message, sent], ['할 일 3개를 삭제했어요', 0], message);
+    // Its turn comes when the undo is over, not before.
+    t.mock.timers.tick(8999);
+    assert.equal(sent, 0, message);
+    t.mock.timers.tick(1);
+    assert.deepEqual([getToastSnapshot().toast?.message, sent], [message, 1]);
+    if ('actionLabel' in options) assert.equal(triggerActiveToastAction(), true);
+    else dismissToast();
+  }
+  assert.equal(opened, 2);
+
+  // A reason with a button steps in, and gives the undo back.
+  sent = 0;
+  remove();
+  showToast('이미 지난 날짜예요.', { why: 'blocked', actionLabel: '날짜 변경', ...open });
+  assert.equal(getToastSnapshot().toast?.message, '이미 지난 날짜예요.');
+  showToast('서버 오류가 났어요', { tone: 'error', actionLabel: '확인', ...open });
+  showToast('바꿨어요.');
+  dismissToast();
+  assert.deepEqual([getToastSnapshot().toast?.message, sent], ['할 일 3개를 삭제했어요', 0]);
+  // The owner's next undoable action takes over, then what waited.
+  showToast('우유 완료', { actionLabel: '실행 취소', onAction: () => {} });
+  assert.deepEqual([getToastSnapshot().toast?.message, sent], ['우유 완료', 1]);
+  dismissToast();
+  assert.equal(getToastSnapshot().toast?.message, '서버 오류가 났어요');
   dismissToast();
   host.unregister();
 });

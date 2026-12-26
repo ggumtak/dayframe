@@ -119,7 +119,7 @@ export function OverdueDeleteActions({ plain = false, count, onDeleteAll, onPick
 }) {
   const { colors } = useTheme();
   // `onDeleteAll` holds the list it was drawn with: the one the finger came down on counts, not one that grew meanwhile.
-  const [press] = useState(() => heldPress<() => void>());
+  const [held] = useState(heldPress);
   return (
     <View style={[styles.deleteLine, style]}>
       <BarAction quiet plain={plain} label={overdueDeleteCopy.pick} accessibilityLabel={overdueDeleteCopy.pickLabel}
@@ -129,7 +129,7 @@ export function OverdueDeleteActions({ plain = false, count, onDeleteAll, onPick
         }} />
       <Pressable
         accessibilityRole="button" accessibilityLabel={overdueDeleteCopy.allLabel(count)}
-        onPressIn={() => press.down(onDeleteAll)} onPressOut={press.up} onPress={() => press.take(onDeleteAll)()}
+        {...held(onDeleteAll)}
         style={({ pressed }) => [styles.deleteAll, { borderColor: colors.danger, backgroundColor: pressed ? colors.dangerSoft : 'transparent' }]}>
         <Txt variant="bodyStrong" tone="danger" style={{ textAlign: 'center' }}>{overdueDeleteCopy.all}</Txt>
       </Pressable>

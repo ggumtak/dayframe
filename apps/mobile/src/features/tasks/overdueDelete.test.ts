@@ -5,7 +5,9 @@ import { Temporal } from '@js-temporal/polyfill';
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 
 import { keys } from '../../data/keys.ts';
-import type { Task } from '../../lib/shared.ts';
+import { nextDueAfterCompleteWith } from '../../data/optimistic.ts';
+import { nextOccurrence, occurrenceFloor, type Task } from '../../lib/shared.ts';
+import { skipTarget } from './batchUndo.ts';
 import { heldPress, missedTarget, type OverdueRow, overduePlan, overdueRows, stillListed } from './overdueDelete.ts';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy.ts';
 
@@ -41,7 +43,8 @@ let toast: typeof import('../../lib/toast.ts');
 let data: typeof import('../../data/tasks.ts');
 let links: typeof import('./taskLinks.ts').taskLinks;
 let reminders: typeof import('../reminders/overrides.ts');
-let restarted: typeof import('./pendingDeletes.ts');
+let pending: typeof import('./pendingDeletes.ts');
+let restarted: typeof pending;
 let actions: ReturnType<typeof import('../../data/tasks.ts').useTaskActions>;
 let flow: ReturnType<typeof import('./useTaskFlow.ts').useTaskFlow>;
 before(async () => {
@@ -70,6 +73,7 @@ before(async () => {
     toast = await import('../../lib/toast.ts');
     ({ taskLinks: links } = await import('./taskLinks.ts'));
     reminders = await import('../reminders/overrides.ts');
+    pending = await import('./pendingDeletes.ts');
     // The same module as the next start of the app loads it: only what is on the disk is left.
     restarted = await import('./pendingDeletes.ts' + '?restart') as typeof restarted;
     actions = data.useTaskActions();
@@ -106,12 +110,33 @@ test('rows say what happens to each: deleted with what is beneath it, passed ove
     row('future', { due_at: day(1) }), row('c1', { parent_task_id: 'future' }),
   ];
   assert.deepEqual(summary(rowsOf(tasks, undefined, [row('done', { parent_task_id: 'a', completed_at: day(-1) })])), [
-    ['a', 'delete', 3], ['r', 'skip', 1], ['e', 'keep', 0], ['bad', 'keep', 0],
+    ['a', 'delete', 3], ['r', 'skip', 1], ['r1', 'skip', 0], ['e', 'keep', 0], ['bad', 'keep', 0],
     // Deleting it would end the series beneath it.
     ['b', 'keep', 1],
     // An overdue subtask goes alone when its parent is not overdue.
     ['c1', 'delete', 0],
   ]);
+});
+
+test('an overdue task shown by itself, beneath one that stays, is listed and cleared too', () => {
+  // On 할 일 the undated task between them hides neither; the same beneath a one-off one goes with it.
+  const under = (id: string) => [row(id + '1', { parent_task_id: id, due_at: null }), row(id + '2', { parent_task_id: id + '1' })];
+  const tasks = [daily('r'), ...under('r'), ended('e'), ...under('e'), row('a'), ...under('a')], ids = ['r', 'r2', 'e', 'e2', 'a', 'a2'];
+  assert.deepEqual(summary(rowsOf(tasks, ids)), [['r', 'skip', 2], ['r2', 'delete', 0], ['e', 'keep', 2], ['e2', 'delete', 0], ['a', 'delete', 2]]);
+  assert.deepEqual(plan(tasks, ids), { remove: ['r2', 'e2', 'a'], skip: ['r'], left: 1 });
+});
+
+test('one that counts from its completion goes where completing or skipping it now would take it', () => {
+  const clock = Temporal.Instant.from('2026-03-10T15:00:00Z');
+  for (const [rule, next] of [['FREQ=WEEKLY', '2026-03-17'], ['FREQ=MONTHLY', '2026-04-10'], ['FREQ=DAILY;INTERVAL=3', '2026-03-13'],
+    ['FREQ=DAILY', '2026-03-11'], ['FREQ=WEEKLY;BYDAY=MO,TH', '2026-03-12']]) for (const all_day of [true, false]) {
+    const due = '2026-03-03T' + (all_day ? '00' : '09') + ':00:00Z';
+    const task = daily('r', { due_at: due, recurrence_anchor_at: due, recurrence_rule: rule, recurrence_mode: 'completion', all_day });
+    const target = missedTarget(task, clock, 0);
+    assert.equal(target, next + due.slice(10), rule);
+    assert.equal(target, skipTarget(task, clock));
+    assert.equal(target, nextDueAfterCompleteWith(task, { occurrenceFloor, nextOccurrence }, clock.toString()));
+  }
 });
 
 test('a missed repeating task goes to the first occurrence of the owner’s today, also when its time has passed', () => {
@@ -134,7 +159,7 @@ test('a missed repeating task goes to the first occurrence of the owner’s toda
   assert.equal(target(at('2026-03-09T09:00:00Z', { occurrence_at: '2026-03-10T09:00:00Z' }), '2026-03-10T15:00:00Z'), '2026-03-11T09:00:00Z');
 });
 
-test('while the finished tasks are not loaded, a one-off stays if something repeating or left out may be beneath it', () => {
+test('a one-off stays if something repeating or left out may be beneath it, as far as the lists tell', () => {
   const lists = (open: Task[], completed?: Task[]) => ({ open, completed, now, dayStartHour: 0 });
   const removed = (open: Task[], completed: Task[] | undefined, listed: string[], ticked = listed) => {
     const { remove, skip, left } = overduePlan(listed, new Set(ticked), lists(open, completed));
@@ -152,6 +177,10 @@ test('while the finished tasks are not loaded, a one-off stays if something repe
   const out = [row('a'), row('b'), row('out', { parent_task_id: 'done' }), daily('r')];
   assert.deepEqual(removed(out, undefined, ['a', 'b', 'out', 'r'], ['a', 'b', 'r']), [['r'], 2]);
   assert.deepEqual(removed(out, [done], ['a', 'b', 'out', 'r'], ['a', 'b', 'r']), [['b', 'r'], 1]);
+  // The list is there, but was read before the other phone finished that task.
+  assert.deepEqual(removed(series, [], ['a', 'b']), [[], 2]);
+  assert.deepEqual(removed(deeper, [row('old', { completed_at: day(-3) })], ['a']), [[], 1]);
+  assert.deepEqual(removed(out, [], ['a', 'b', 'out', 'r'], ['a', 'b', 'r']), [['r'], 2]);
   // Nothing of the kind: they go without waiting for the list.
   assert.deepEqual(removed([row('a'), row('a1', { parent_task_id: 'a' }), daily('r')], undefined, ['a', 'r']), [['a', 'r'], 0]);
 });
@@ -166,17 +195,36 @@ test('a ticked task moved elsewhere leaves the sheet for good, so midnight does 
   assert.deepEqual(overduePlan(left, ticked, { open, completed: [], now: tomorrow, dayStartHour: 0 }).remove.map(task => task.id), ['a']);
 });
 
-test('a press acts on the list the finger came down on, a screen reader’s on the latest', async () => {
-  const press = heldPress<string[]>();
-  press.down(['a']);
-  press.up();
-  assert.deepEqual(press.take(['a', 'arrived']), ['a']);
-  assert.deepEqual(press.take(['a', 'arrived']), ['a', 'arrived']);
-  // Slid off the button: that press is over.
-  press.down(['a']);
-  press.up();
+test('a press acts on what the finger came down on, a screen reader’s on the latest', async () => {
+  const held = heldPress(), ran: string[] = [], touches = (count: number) => ({ nativeEvent: { touches: Array(count).fill(0) } });
+  const show = (name: string) => held(() => { ran.push(name); });
+  // The first of the two is sent before or after the other.
+  for (const order of [['onTouchStart', 'onPressIn'], ['onPressIn', 'onTouchStart']] as const) {
+    for (const event of order) show('old')[event](touches(1));
+    // Slid off, long enough for something new to come, and back; a second finger beside it.
+    show('old').onPressOut();
+    await new Promise(resolve => setTimeout(resolve, 520));
+    show('new').onPressIn();
+    show('new').onTouchStart(touches(2));
+    show('new').onTouchEnd();
+    show('new').onPress();
+    show('new').onPressOut();
+  }
+  assert.deepEqual(ran.splice(0), ['old', 'old']);
+  // A mouse or a key has no touch.
+  show('old').onPressIn();
+  show('new').onPressOut();
+  show('new').onPress();
+  show('new').onPress();
+  assert.deepEqual(ran.splice(0), ['old', 'new']);
+  // Lifted off the button: that press is over.
+  show('old').onTouchStart(touches(1));
+  show('old').onPressIn();
+  show('old').onPressOut();
+  show('old').onTouchEnd();
   await new Promise(resolve => setTimeout(resolve, 520));
-  assert.deepEqual(press.take(['b']), ['b']);
+  show('new').onPress();
+  assert.deepEqual(ran, ['new']);
 });
 
 test('the plan reads every id again: gone, finished, moved and unticked ones stay out, and nothing new comes in', () => {
@@ -307,7 +355,7 @@ test('one refused by the server: the undo stays for the rest and leaves that one
   const undoToast = toast.getToastSnapshot().toast;
   await tick();
   assert.equal(toast.getToastSnapshot().toast, undoToast, 'the undo is not covered');
-  // What the other phone made of it, read since.
+  // What the other phone made of it, read since: left alone.
   client.setQueryData<Task[]>(keys.tasks, list => list?.map(task => (task.id === 'r' ? { ...task, due_at: day(5) } : task)));
   stale = new Set();
   calls = [];
@@ -327,7 +375,35 @@ test('only repeating ones, one refused: the undo is not lost either, before or a
   calls = [];
   assert.equal(toast.triggerActiveToastAction(), true);
   await tick();
-  assert.deepEqual([calls, cached('s')!.due_at], [['PATCH /tasks/s'], day(-2)]);
+  // The list does not tell that it was refused: asking again changes nothing there.
+  assert.deepEqual([calls, cached('r')!.due_at, cached('s')!.due_at], [['PATCH /tasks/r', 'PATCH /tasks/s'], day(-2), day(-2)]);
+});
+
+test('the undo also takes back one that a late answer shows on its old date, or not at all', async () => {
+  const ids = load(daily('late'), daily('fresh'));
+  const before = client.getQueryData<Task[]>(keys.tasks)!;
+  removal.deleteAllOverdue(ids, actions);
+  await tick();
+  // Read before the moves arrived; one was made on this phone and had not reached the server either.
+  client.setQueryData(keys.tasks, before.filter(task => task.id === 'late'));
+  calls = [];
+  toast.triggerActiveToastAction();
+  await tick();
+  assert.deepEqual(calls, ['PATCH /tasks/late', 'PATCH /tasks/fresh']);
+});
+
+test('what repeats by the time the delete is sent, or has something repeating beneath it, is shown again instead', async () => {
+  const ids = load(row('a'), row('b'), row('b1', { parent_task_id: 'b', due_at: null }), row('c'));
+  links.set({ a: { kind: 'habit', id: 'h' }, c: { kind: 'habit', id: 'h' } });
+  removal.deleteAllOverdue(ids, actions);
+  await tick();
+  assert.deepEqual([shown(), waiting()], [[], ['a', 'b', 'c']]);
+  client.setQueryData<Task[]>(keys.tasks, list => list?.map(task => (
+    task.id === 'a' || task.id === 'b1' ? { ...task, recurrence_rule: 'FREQ=DAILY', recurrence_anchor_at: day(-2) } : task)));
+  toast.dismissToast();
+  await tick();
+  assert.deepEqual(calls.filter(call => call.startsWith('DELETE')), ['DELETE /tasks/c']);
+  assert.deepEqual([shown(), waiting(), Object.keys(links.get())], [['a', 'b', 'b1'], [], ['a']]);
 });
 
 test('the undo does not write over a date set elsewhere since', async () => {
@@ -360,6 +436,22 @@ test('모두 오늘로 leaves what waits behind a delete: it is sent first, and 
   undo();
   await tick();
   assert.deepEqual([calls, cached('b')!.due_at], [['PATCH /tasks/b'], day(-2)]);
+});
+
+test('deleted and then 모두 오늘로 in one batch of the assistant: the undo puts back the date and time of both', async () => {
+  const at = day(-2);
+  const [a, b] = load(row('a', { all_day: false }), row('b'));
+  data.hideTasks([a]);
+  const held = pending.deferDelete([a], actions.remove);
+  const undo = flow.moveOverdueToday([cached(a)!, cached(b)!]);
+  // What the server made of the hidden one, read since.
+  client.setQueryData<Task[]>(keys.tasks, list => list?.map(task => ({ ...task, due_at: TODAY })));
+  await tick();
+  held.undo();
+  data.unhideTasks([a]);
+  undo();
+  await tick();
+  assert.deepEqual([shown(), cached('a')!.due_at, cached('a')!.all_day, cached('b')!.due_at], [['a', 'b'], at, false, at]);
 });
 
 test('the sheet deletes the ticked ones, says when only repeating ones or nothing was left', async () => {
