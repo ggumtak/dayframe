@@ -1,0 +1,1339 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect } from 'react';
+import ts from 'typescript';
+
+import { groupsKey, programLimits, type SessionLog } from '../../../../../packages/shared/workoutProgram.ts';
+import { transferableDeviceKey } from '../backup/device.ts';
+import { recordKeys } from '../sync/records.ts';
+import { archive, type Entry, openDraft } from './model.ts';
+import { initialGroups, reconcile, updateResult } from './program/live.ts';
+import { saveRegularDraft, type WorkoutPair } from './program/regular.ts';
+import { programDiskPrefix } from './program/replica.ts';
+import { groupsFor, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
+import { createProgramView } from './program/view.ts';
+import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, saveRoutineEdit, snapshotRoutine } from './routineDraftsModel.ts';
+import { history, liveOf, routines, routinesKey, saveEntry, workoutPrefix } from './state.ts';
+
+const key = 'dayframe-routine-drafts-v1';
+const original: Entry = {
+  id: 'one', name: 'A', start: 0, end: 0, blocks: [[['Lift', [['12', '7', 45, false], ['15', '6', 60, false]]]]],
+};
+const other = { ...original, id: 'two', name: 'B' };
+const resumed = '작성 중이던 기록을 불러왔어요.';
+
+test('repeating the same save against a changed source reuses its conflict copy', () => {
+  const draft = { ...openDraft(original, false, []), name: 'mine' };
+  const meta = initialGroups(draft);
+  const pair = { workouts: saveEntry(new Map(), { ...original, name: 'theirs' }), programs: new Map() };
+  const submit = (current: WorkoutPair) => saveRoutineEdit(current, draft, meta, '2026-12-20');
+  const once = submit(pair);
+  assert.deepEqual(routines(once.workouts).map(p => p.name), ['theirs', 'mine · 보관본']);
+  assert.deepEqual(submit(once), once);
+});
+
+test('swapping sets during recovery and back after reopening keeps the warmup at 12 kg', () => {
+  const draft = openDraft(original, false, []);
+  const groups = updateResult(initialGroups(draft), draft.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: original.id, basis: original, slots: [{ block: 0, exercise: 0, groups }] };
+  const pair = { workouts: saveEntry(new Map(), original), programs: saveGroups(new Map(), row) };
+  draft.blocks[0][0].sets.reverse();
+  const { initial, details, before } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  initial.blocks[0][0].sets.reverse();
+  const saved = saveRoutineEdit(pair, initial, reconcile(initial, details!), '2026-12-20', before);
+  const [plan] = routines(saved.workouts);
+  assert.deepEqual(plan, original);
+  assert.deepEqual(groupsFor(saved.programs, plan)?.slots[0].groups, groups);
+
+  // A partial match (same weights, changed reps) cannot prove a reorder.
+  draft.blocks[0][0].sets[1].reps = '8';
+  assert.deepEqual(resumeRoutine(snapshotRoutine(draft, undefined), row).details?.[0].groups, groups);
+});
+
+test('groups left behind by a save during recovery are not bound by a reorder', () => {
+  const lift = (first: string, second: string): Entry => ({ ...original,
+    blocks: [[['Lift', [['15', first, 60, false], ['15', second, 60, false]]]]] });
+  const basis = lift('5', '8');
+  const start = openDraft(basis, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: basis.id, basis, slots: [{ block: 0, exercise: 0, groups }] };
+  // Saved as 8/8 while the groups could not be read, then only the second set changed.
+  const draft = openDraft(lift('8', '8'), false, []);
+  draft.blocks[0][0].sets[1].reps = '5';
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  assert.deepEqual(details?.[0].groups, groups);
+  assert.deepEqual(details?.[0].sets.map(s => s.id), initial.blocks[0][0].sets.map(s => s.id));
+});
+
+test('a note saved during recovery does not hide a reorder', () => {
+  const start = openDraft(original, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: original.id, basis: original, slots: [{ block: 0, exercise: 0, groups }] };
+  const noted = openDraft(original, false, []);
+  noted.blocks[0][0].note = 'slow';
+  const source = archive(noted, true, 0);
+  assert.notDeepEqual(source.blocks, original.blocks);
+  const draft = openDraft(source, false, []);
+  draft.blocks[0][0].sets.reverse();
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  const warmup = details![0].groups.find(g => g.kind === 'warmup')!.id;
+  const id = details![0].sets.find(s => s.groupId === warmup)!.id;
+  assert.equal(initial.blocks[0][0].sets.find(s => s.id === id)?.kg, '12');
+});
+
+test('an exercise used twice is never bound by the order of the other one', () => {
+  const lifts = (second: [string, string]): Entry => ({ ...original, blocks: [['5', '8'], second].map(reps =>
+    [['Lift', reps.map(r => ['15', r, 60, false])]]) as Entry['blocks'] });
+  const basis = lifts(['8', '10']);
+  const start = openDraft(basis, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[1][0].sets[0].id, null, 'warmup')[1].groups;
+  const row = { id: basis.id, basis, slots: [{ block: 1, exercise: 0, groups }] };
+  const draft = openDraft(lifts(['8', '8']), false, []);
+  draft.blocks[1][0].sets[1].reps = '5';
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  assert.deepEqual(details?.[1].groups, groups);
+  assert.deepEqual(details?.[1].sets.map(s => s.id), initial.blocks[1][0].sets.map(s => s.id));
+});
+
+test('identical sets in different groups leave the saved group order intact', () => {
+  const source = structuredClone(original);
+  const sets = source.blocks[0][0][1];
+  sets.unshift(sets[0]);
+  const draft = openDraft(source, false, []);
+  const groups = updateResult(initialGroups(draft), draft.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  draft.blocks[0][0].sets.reverse();
+  const row = { id: source.id, basis: source, slots: [{ block: 0, exercise: 0, groups }] };
+  assert.deepEqual(resumeRoutine(snapshotRoutine(draft, undefined), row).details?.[0].groups, groups);
+});
+
+test('only complete routine drafts are read, with a separate slot for an unnamed new routine', () => {
+  const draft = openDraft(original, false, []);
+  const changed = updateResult(initialGroups(draft), draft.blocks[0][0].sets[0].id, null, 'warmup');
+  const edit = snapshotRoutine(draft, changed);
+  const fresh = snapshotRoutine({ ...draft, source: null, name: '' }, changed);
+  const corrected = { ...fresh, edited: { ...original, name: 'Corrected' }, slots: null };
+  assert.equal(putRoutineDraft(null, 'first', 'new', corrected, [original])?.drafts.new, corrected);
+  const valid = { version: 1, owner: 'first', drafts: { new: fresh, 'routine:one': edit } };
+  const parse = (value: unknown) => parseRoutineDrafts(JSON.stringify(value));
+  assert.deepEqual(parse(valid), valid);
+  assert.equal(resumeRoutine(fresh).initial.name, '');
+  assert.equal(resumeRoutine(fresh).initial.source, null);
+  assert.equal(resumeRoutine(edit).details?.[0].groups[0].kind, 'warmup');
+  const old = openDraft({ ...original, id: 'older id' }, false, []);
+  const renamed = snapshotRoutine({ ...old, name: 'renamed' }, initialGroups(old));
+  assert.deepEqual(parse({ ...valid, drafts: { 'routine:older id': renamed } })?.drafts['routine:older id'], renamed);
+  assert.equal(parseRoutineDrafts('{'), null);
+  for (const bad of [null, [], {}, { ...valid, version: 0 }, { ...valid, owner: null }]) assert.equal(parse(bad), null);
+  for (const bad of [null, {}, { ...edit, source: other }, { ...edit, source: null }, { ...edit, before: {} },
+    { ...edit, edited: { ...edit.edited, start: 1 } }, { ...edit, edited: { ...edit.edited, blocks: [[]] } },
+    { ...edit, slots: [] }, { ...edit, slots: [{ block: 0, exercise: 0, groups: [] }] },
+    { ...edit, slots: [{ block: 0, exercise: 0, groups: [{ ...changed[0].groups[0], sets: 3 }] }] }]) {
+    assert.deepEqual(parse({ ...valid, drafts: { new: fresh, 'routine:one': bad } })?.drafts, { new: fresh });
+  }
+  assert.equal(putRoutineDraft(null, 'first', routineKey(original), snapshotRoutine(draft, initialGroups(draft)), [original]), null);
+  assert.equal(putRoutineDraft(null, 'first', 'new', snapshotRoutine(openDraft(null, false, []), [])), null);
+  assert.ok(!recordKeys.includes(key));
+  assert.equal(transferableDeviceKey(key), false);
+});
+
+// Mount the actual tab, Editor, set controls and confirmation sheet. Native views expose their callbacks by label.
+const { createRoot } = createRequire(import.meta.url)('react-dom/client');
+const controls = new Set<any>();
+const listeners = new Map<string, Set<(...args: any[]) => unknown>>();
+function event(name: string, fn: (...args: any[]) => unknown) {
+  const set = listeners.get(name) ?? new Set();
+  listeners.set(name, set);
+  set.add(fn);
+  return { remove: () => set.delete(fn) };
+}
+function Control({ ref, children, ...props }: any) {
+  useImperativeHandle(ref, () => ({
+    isFocused: () => true, focus() {}, measureInWindow: (read: (...args: number[]) => void) => read(0, 0, 360, 780),
+  }));
+  useLayoutEffect(() => {
+    controls.add(props);
+    return () => { controls.delete(props); };
+  });
+  return typeof children === 'function' ? children({ pressed: false }) : children;
+}
+const native = {
+  Control, Header: (p: any) => createElement(Fragment, null, p.left, p.right),
+  Sheet: (p: any) => p.visible ? p.children : null,
+  FlatList: ({ ListHeaderComponent, ListFooterComponent, data, renderItem }: any) =>
+    createElement(Fragment, null, ListHeaderComponent, ...data.map((item: unknown, index: number) => renderItem({ item, index })), ListFooterComponent),
+  event,
+};
+const mock = 'data:text/javascript,' + encodeURIComponent(`
+  const { phone, native } = globalThis.routineTest;
+  const noop = () => null;
+  export const { Control, Header, Sheet, FlatList } = native;
+  export { Control as Button, Control as IconButton, Control as Chip, Control as View, Control as Pressable,
+    Control as ScrollView, Control as TextInput, Control as Card, Control as Screen, Control as ScreenKeyboardAvoid };
+  export const Txt = p => native.Control({ ...p, text: p.children, children: null });
+  export const BackHandler = { addEventListener: native.event }, AppState = BackHandler;
+  export const Keyboard = { addListener: native.event, dismiss: noop, isVisible: () => phone.keyboard }, AccessibilityInfo = { sendAccessibilityEvent: noop };
+  export const router = { canGoBack: () => true, back: () => phone.exits++ }, haptic = { tap: noop };
+  export const activateKeepAwakeAsync = async () => {}, deactivateKeepAwake = activateKeepAwakeAsync;
+  export const Platform = { OS: 'android', select: choices => choices.android }, StyleSheet = { create: Object }, useWindowDimensions = () => ({ width: 360, height: 780, fontScale: 1 });
+  export const useTheme = () => ({ colors: {} }), space = {}, radius = {}, type = {}, CARD_GAP = 8, CARD_INSET = 12;
+  const navigation = { setOptions: noop };
+  export const useNavigation = () => navigation;
+  export const useSafeAreaInsets = () => ({ left: 0, right: 0, bottom: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
+  export const useSession = () => ({ account: phone.owner && { id: phone.owner } }), claimedAccountId = () => phone.owner;
+  export const usePrograms = () => ({ view: phone.view(), date: '2026-12-20', sheets: noop, legacy: phone.legacy });
+  export const useScreenFocused = () => phone.focused, useLocalSearchParams = () => ({ session: phone.session }), KEY_PRIORITY = {};
+  export { noop as useScreenContext, noop as useKeyHandler, noop as useAddShortcut, noop as useTabScrollTop,
+    noop as useAssistantSource, noop as AssistantButton, noop as safeBack, noop as BackToRecords, noop as elevation,
+    noop as ProgressBar, noop as Icon, noop as Row, noop as Loading, noop as Segmented, noop as Divider, noop as useSubmitShortcut,
+    noop as ProgramHome, noop as PlanRow, noop as RoutineToggle, noop as matchesCombo, noop as ToastHost,
+    noop as useSortScroll, noop as SortableList, noop as SortScrollContext, noop as tabBeforeWorkout,
+    noop as ReadinessSheet, noop as useRecovery, noop as accountRpc, noop as refreshAccount,
+    noop as useLogicalTodayKey, noop as sayDone, noop as Temporal, noop as deviceTimeZone, noop as formatDate, noop as logicalDateForInstant };
+  export default {
+    getAllKeys: async () => [...phone.disk.keys()],
+    multiGet: async keys => {
+      if (keys.includes(phone.failRead)) throw Error('unreadable');
+      return keys.map(k => [k, phone.disk.get(k) ?? null]);
+    },
+    multiSet: async pairs => {
+      if (phone.fail && pairs.some(([k]) => k === phone.fail)) throw Error('disk full');
+      if (phone.hold && pairs.some(([k]) => k === phone.hold.key)) await phone.hold.write.promise;
+      for (const [k,v] of pairs) { phone.writes.push(k); phone.disk.set(k, v); }
+      if (pairs.some(([k]) => k === phone.loseReply)) { phone.loseReply = ''; throw Error('lost reply'); }
+    },
+    multiRemove: async keys => keys.forEach(k => phone.disk.delete(k)),
+  };
+`);
+
+test('routine drafts on the phone', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let storage: typeof import('../sync/storage.ts');
+  let local: typeof import('../../lib/localStore.ts');
+  const phone = {
+    owner: 'first' as string | null, disk: new Map<string, string>(), writes: [] as string[], fail: '', focused: true, legacy: false,
+    failRead: '', loseReply: '', hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
+    keyboard: false, exits: 0, session: '',
+    view: () => createProgramView()(storage.programSnapshot(phone.owner!), undefined, '2026-12-20'),
+  };
+  const win = { HTMLIFrameElement: class {} };
+  Object.assign(globalThis, {
+    routineTest: { phone, native }, window: win, IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+  });
+  const src = new URL('../../', import.meta.url);
+  let boot = 0;
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (name === 'react-native' || name === 'expo-router' || name === 'react-native-safe-area-context' ||
+        name === 'expo-keep-awake' || name === '@react-native-async-storage/async-storage' || /\/(Measures|ProgramHome|usePrograms)$/.test(name) ||
+        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage|settings\/accountPreferences))/.test(name))) {
+        return { shortCircuit: true, url: mock };
+      }
+      if (name.startsWith('@/') || (name.startsWith('.') && context.parentURL?.startsWith(src.href))) {
+        const base = name.startsWith('@/') ? new URL(name.slice(2), src) : new URL(name, context.parentURL);
+        if (!/\.tsx?$/.test(base.pathname)) base.pathname += existsSync(new URL(base.href + '.ts')) ? '.ts' : '.tsx';
+        if (/\/(workout|WorkoutEditor|RoutineEditor)\.tsx$|\/(localStore|storage|disk)\.ts$/.test(base.pathname)) base.search = 'boot=' + boot;
+        return next(base.href, context);
+      }
+      return next(name, context);
+    },
+    load(url, context, next) {
+      if (!url.startsWith(src.href) || !new URL(url).pathname.endsWith('.tsx')) return next(url, context);
+      const { outputText } = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+      });
+      return { format: 'module', source: outputText, shortCircuit: true };
+    },
+  });
+  t.after(() => hooks.deregister());
+  const host = () => ({ nodeType: 1, tagName: 'DIV', addEventListener() {},
+    ownerDocument: { nodeType: 9, defaultView: win, addEventListener() {}, documentElement: {} } });
+  let root: ReturnType<typeof createRoot>, Tab: typeof import('../../app/(tabs)/workout.tsx').default;
+  const book = () => storage.workoutSnapshot(phone.owner!)!;
+  const plans = () => routines(book());
+  const render = () => act(async () => root.render(createElement(Tab)));
+  const unmount = () => act(async () => root.unmount());
+  async function launch() {
+    boot++;
+    storage = await import('../sync/storage.ts');
+    local = await import('../../lib/localStore.ts');
+    Tab = (await import('../../app/(tabs)/workout.tsx')).default;
+    await storage.bindRecords(phone.owner!, phone.owner);
+    await storage.accessWorkoutPair(phone.owner!);
+    root = createRoot(host());
+    await render();
+  }
+  async function restart() {
+    // Abrupt stop: only what made it to disk BEFORE cleanup can reach the next JS runtime.
+    const disk = new Map(phone.disk);
+    await unmount();
+    phone.disk = disk;
+    await launch();
+  }
+  const drafts = () => parseRoutineDrafts(phone.disk.get(key) ?? '')?.drafts ?? {};
+  const find = (name: string) => [...controls].reverse().find(p => (p.accessibilityLabel ?? p.label ?? p.text) === name);
+  function get(name: string) {
+    const p = find(name);
+    assert.ok(p, 'missing ' + name);
+    return p;
+  }
+  const tap = (label: string) => act(async () => {
+    const p = get(label);
+    assert.ok(!p.disabled, 'disabled ' + label);
+    p.onPress();
+  });
+  const type = (label: string, text: string) => act(async () => get(label).onChangeText(text));
+  const emit = (name: string, value?: string) => act(async () => {
+    if (name === 'keyboardDidShow' || name === 'keyboardDidHide') phone.keyboard = name === 'keyboardDidShow';
+    const entries = [...listeners.get(name) ?? []];
+    assert.ok(entries.length, name);
+    for (const fn of entries.reverse()) if (fn(value)) break;
+  });
+  const back = () => emit('hardwareBackPress');
+  const name = '루틴 이름';
+  const input = (label = name) => get(label).value;
+  const tick = (ms: number) => act(async () => t.mock.timers.tick(ms));
+  const update = (value: Entry | null, source = original) => act(async () => {
+    await storage.accessWorkouts('first', b => saveEntry(b, value, source));
+  });
+  t.beforeEach(async () => {
+    Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
+      legacy: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '' });
+    await launch();
+    await act(async () => {
+      await storage.accessWorkouts('first', book => saveEntry(saveEntry(book, original), other));
+    });
+  });
+  t.afterEach(unmount);
+
+  for (const removed of [false, true]) await t.test('returning to the old source keeps an edit after a remote ' +
+    (removed ? 'deletion' : 'change'), async () => {
+    await tap('A 편집');
+    await type(name, 'in progress');
+    await tick(1000);
+    await update(removed ? null : { ...original, name: 'theirs' });
+    await type(name, 'A');
+    await back();
+    await restart();
+    await tap(removed ? '이 초안 이어 쓰기 · A' : 'theirs 편집');
+    get(resumed);
+    assert.equal(input(), 'A');
+    await tap('저장');
+    assert.ok(plans().some(p => p.name === 'A · 보관본'));
+  });
+
+  await t.test('a failed draft read blocks writes until the saved slots can be merged', async () => {
+    await tap('A 편집');
+    await type(name, 'kept');
+    await back();
+    const before = phone.disk.get(key);
+    phone.failRead = key;
+    await restart();
+    await tap('B 편집');
+    await type(name, 'typing');
+    await tick(1000);
+    assert.equal(input(), 'typing');
+    assert.equal(phone.disk.get(key), before);
+    phone.failRead = '';
+    await emit('change', 'background');
+    await restart();
+    assert.equal(drafts()['routine:one'].edited.name, 'kept');
+    assert.equal(drafts()['routine:two'].edited.name, 'typing');
+  });
+
+  await t.test('the first write after a read error never erases an unseen draft in the same slot', async () => {
+    await tap('A 편집');
+    await type(name, 'unseen');
+    await back();
+    phone.failRead = key;
+    await restart();
+    await tap('A 편집');
+    assert.equal(input(), 'A');
+    phone.failRead = '';
+    await type(name, 'separate');
+    await tick(1000);
+    await tap('저장');
+    assert.equal(plans()[0].name, 'separate');
+    await restart();
+    await tap('separate 편집');
+    assert.equal(input(), 'unseen');
+  });
+
+  await t.test('a failed autosave retries without another keystroke on background and leaving', async () => {
+    await tap('A 편집');
+    for (const event of ['background', 'back']) {
+      phone.fail = key;
+      await type(name, event);
+      await tick(1000);
+      assert.notEqual(drafts()['routine:one']?.edited.name, event);
+      phone.fail = '';
+      if (event === 'background') await emit('change', event);
+      else await back();
+      assert.equal(drafts()['routine:one'].edited.name, event);
+    }
+  });
+
+  for (const trigger of ['background', 'blur', 'reopen']) await t.test('a failed discard retries on ' + trigger, async () => {
+    await tap('A 편집');
+    await type(name, 'discard me');
+    await back();
+    await tap('A 편집');
+    await tap('지우기');
+    phone.fail = key;
+    await tap('삭제');
+    assert.ok(drafts()['routine:one']);
+    phone.fail = '';
+    if (trigger === 'background') await emit('change', 'background');
+    if (trigger === 'blur') { phone.focused = false; await render(); }
+    if (trigger === 'reopen') {
+      await tap('A 편집');
+      assert.equal(input(), 'A');
+      await back();
+    }
+    await restart();
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a linked set still follows after restart, a manually filled field does not', async () => {
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await type('운동 이름', 'Row');
+    await tap('추가');
+    await tap('닫기');
+    await tap('Row 세트 추가');
+    await type('Row 1세트 무게 kg', '2');
+    await type('Row 2세트 횟수', '7');
+    assert.equal(input('Row 2세트 무게 kg'), '2');
+    await back();
+    await restart();
+    await tap('새 루틴');
+    await type('Row 1세트 무게 kg', '25');
+    await type('Row 1세트 횟수', '9');
+    assert.equal(input('Row 2세트 무게 kg'), '25');
+    assert.equal(input('Row 2세트 횟수'), '7');
+  });
+
+  await t.test('untouched, cancelled add and reverted edits leave no draft', async () => {
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await type('운동 이름', 'unsubmitted');
+    await type('운동 이름', '');
+    await tap('닫기');
+    await tap('취소');
+    await tap('A 편집');
+    await type(name, 'A+');
+    await type(name, 'A');
+    await back();
+    assert.ok(!phone.writes.includes(key));
+    await tap('A 편집');
+    await type('Lift 비고', 'temporary');
+    await tick(1000);
+    assert.ok(drafts()['routine:one']);
+    await type('Lift 비고', '');
+    await back();
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('fast typing and ✕ in one batch keep the final value, separately for each routine', async () => {
+    await tap('A 편집');
+    await act(async () => {
+      for (let i = 1; i <= 100; i++) get(name).onChangeText('A' + i);
+      assert.ok(!phone.writes.includes(key));
+      get('취소').onPress();
+    });
+    assert.equal(drafts()['routine:one'].edited.name, 'A100');
+    assert.equal(plans()[0].name, 'A');
+    await tap('B 편집');
+    assert.equal(find(resumed), undefined);
+    await type(name, 'B edit');
+    await back();
+    await tap('A 편집');
+    assert.equal(input(), 'A100');
+    get(resumed);
+    await tap('취소');
+    assert.equal(phone.writes.filter(k => k === key).length, 2);
+  });
+
+  await t.test('one second after the last change, a cold launch resumes the new routine with all its sets and notes', async () => {
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await type('운동 이름', 'Row');
+    await tap('추가');
+    await tap('닫기');
+    await tap('Row 세트 추가');
+    await type('Row 1세트 무게 kg', '21.5');
+    await type('Row 2세트 횟수', '9');
+    await tap('Row 1세트 상세');
+    await tap('워밍업');
+    await tap('저장');
+    await tap('운동 추가');
+    await type('운동 이름', 'Pull');
+    await tap('추가');
+    await tap('닫기');
+    await tap('Pull 메뉴');
+    await tap('슈퍼세트로 묶기');
+    await tap('Row');
+    await type('Row 대체 운동 이름', 'Alternate');
+    await tap('Row 대체 운동 추가');
+    await tick(990);
+    await type('Row 비고', 'one\ntwo');
+    await tick(999);
+    assert.equal(phone.disk.has(key), false);
+    await tick(1);
+    assert.ok(drafts().new);
+    assert.equal(phone.writes.filter(k => k === key).length, 1);
+    await restart();
+    await tap('새 루틴');
+    get(resumed);
+    assert.equal(input(), '');
+    assert.equal(input('Row 비고'), 'one\ntwo');
+    get('Alternate 대체 운동 삭제');
+    get('워밍업 1세트');
+    assert.equal(input('Row 1세트 무게 kg'), '21.5');
+    assert.equal(input('Row 2세트 횟수'), '9');
+    assert.deepEqual(drafts().new.edited.blocks.map(b => b.map(ex => ex[0].split('\n')[0])), [['Row', 'Pull']]);
+    await type(name, 'New');
+    await tap('저장');
+    const saved = plans().find(p => p.name === 'New')!;
+    assert.equal(saved.blocks.length, 1);
+    assert.equal(groupsFor(storage.programSnapshot('first')!, saved)?.slots[0].groups[0].kind, 'warmup');
+    assert.deepEqual(drafts(), {});
+    await tap('새 루틴');
+    assert.equal(input(), '');
+    assert.equal(find(resumed), undefined);
+  });
+
+  await t.test('Back dismisses the menu, panel, keypad and keyboard before leaving the editor', async () => {
+    await tap('A 편집');
+    await type(name, 'kept');
+    await tap('Lift 메뉴');
+    get('메뉴 닫기');
+    await back();
+    assert.equal(find('메뉴 닫기'), undefined);
+    await tap('운동 추가');
+    await back();
+    assert.equal(input(), 'kept');
+    await act(async () => get('Lift 1세트 횟수').onFocus());
+    get('숫자판 닫기');
+    await back();
+    assert.equal(find('숫자판 닫기'), undefined);
+    await emit('keyboardDidShow');
+    await back();
+    assert.equal(input(), 'kept');
+    await emit('keyboardDidHide');
+    await back();
+    assert.equal(find(name), undefined);
+    await restart();
+    await tap('A 편집');
+    assert.equal(input(), 'kept');
+  });
+
+  await t.test('tab blur, background and unmount flush immediately, even before the timer', async () => {
+    await tap('새 루틴');
+    await type(name, 'blur');
+    phone.focused = false;
+    await render();
+    assert.equal(drafts().new.edited.name, 'blur');
+    phone.focused = true;
+    await render();
+    assert.equal(input(), 'blur');
+    await type(name, 'background');
+    await emit('change', 'background');
+    assert.equal(drafts().new.edited.name, 'background');
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(), 'background');
+    await type(name, 'unmount');
+    await unmount();
+    assert.equal(drafts().new.edited.name, 'unmount');
+    await launch();
+    await tap('새 루틴');
+    assert.equal(input(), 'unmount');
+  });
+
+  await t.test('failed 저장 keeps the latest edit across restart, retry clears only that routine', async () => {
+    await tap('새 루틴');
+    await type(name, 'another draft');
+    await tap('취소');
+    await tap('A 편집');
+    await type(name, 'before');
+    await tick(1000);
+    await type(name, 'after');
+    phone.fail = workoutPrefix('first') + routinesKey;
+    await tap('저장');
+    get('저장 실패 · 다시 시도');
+    assert.equal(drafts()['routine:one'].edited.name, 'after');
+    assert.equal(plans()[0].name, 'A');
+    phone.fail = '';
+    await restart();
+    await tap('A 편집');
+    assert.equal(input(), 'after');
+    await tap('저장');
+    await tick(2000);
+    assert.equal(plans()[0].name, 'after');
+    assert.deepEqual(Object.keys(drafts()), ['new']);
+    await tap('after 편집');
+    assert.equal(find(resumed), undefined);
+  });
+
+  await t.test('a note too long to save with its groups still reopens for correction', async () => {
+    await tap('A 편집');
+    await tap('Lift 1세트 상세');
+    await tap('워밍업');
+    await tap('저장');
+    const note = 'n'.repeat(programLimits.pageBytes);
+    await type('Lift 비고', note);
+    await tap('저장');
+    get('저장 실패 · 다시 시도');
+    await restart();
+    await tap('A 편집');
+    assert.equal(input('Lift 비고').length, note.length);
+    get('워밍업 1세트');
+    await type('Lift 비고', 'shortened');
+    await tap('저장');
+    assert.ok(plans()[0].blocks[0][0][0].includes('shortened'));
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('Back while saving cannot let the first save close or erase a later edit', async () => {
+    await tap('A 편집');
+    await type(name, 'submitted');
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: workoutPrefix('first') + routinesKey, write };
+    await tap('저장');
+    assert.equal(drafts()['routine:one'].edited.name, 'submitted');
+    await back();
+    await tap('A 편집');
+    await type(name, 'still typing');
+    await tick(1000);
+    await act(async () => { write.resolve(); });
+    assert.equal(plans()[0].name, 'submitted');
+    assert.equal(input(), 'still typing');
+    assert.equal(drafts()['routine:one'].edited.name, 'still typing');
+  });
+
+  for (const lost of [false, true]) await t.test('a name-only correction survives a new routine save ' +
+    (lost ? 'after a lost reply' : 'still in flight'), async () => {
+    await tap('새 루틴');
+    await type(name, 'Typo');
+    await tap('운동 추가');
+    await type('운동 이름', 'Pull');
+    await tap('추가');
+    await tap('닫기');
+    const write = Promise.withResolvers<void>();
+    const page = workoutPrefix('first') + routinesKey;
+    if (lost) phone.loseReply = page;
+    else phone.hold = { key: page, write };
+    await tap('저장');
+    if (lost) get('저장 실패 · 다시 시도');
+    else {
+      await back();
+      await tap('새 루틴');
+    }
+    await type(name, 'Corrected');
+    await tap('저장');
+    await act(async () => { write.resolve(); });
+    const corrected = plans().find(p => p.name === 'Corrected' || p.name === 'Corrected · 보관본');
+    assert.equal(corrected?.blocks[0][0][0], 'Pull');
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('only explicit confirmation discards, even with a pending keystroke', async () => {
+    await tap('A 편집');
+    await type(name, 'A+');
+    await tap('취소');
+    await tap('A 편집');
+    await tap('지우기');
+    get('삭제한 초안은 되돌릴 수 없어요.');
+    await tap('취소');
+    assert.equal(input(), 'A+');
+    await type(name, 'A++');
+    await tap('지우기');
+    await tap('삭제');
+    await tick(2000);
+    await restart();
+    assert.deepEqual(drafts(), {});
+    await tap('A 편집');
+    assert.equal(input(), 'A');
+    assert.equal(find(resumed), undefined);
+  });
+
+  for (const removed of [false, true]) await t.test('a routine ' + (removed ? 'deleted' : 'edited') + ' elsewhere stays that way, with the edit saved apart', async () => {
+    await tap('A 편집');
+    await type(name, 'mine');
+    await tap('Lift 1세트 상세');
+    await tap('워밍업');
+    await tap('저장');
+    await back();
+    await update(removed ? null : { ...original, name: 'theirs' });
+    await restart();
+    await tap(removed ? '이 초안 이어 쓰기 · mine' : 'theirs 편집');
+    assert.equal(input(), 'mine');
+    await type('Lift 비고', 'more');
+    await tap('저장');
+    assert.equal(plans().find(p => p.id === 'one')?.name, removed ? undefined : 'theirs');
+    const copy = plans().find(p => p.name === 'mine · 보관본')!;
+    assert.notEqual(copy.id, original.id);
+    assert.ok(copy.blocks[0][0][0].includes('more'));
+    assert.equal(groupsFor(storage.programSnapshot('first')!, copy)?.slots[0].groups[0].kind, 'warmup');
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('editing just the group kind cannot overwrite a newer group with an unchanged routine', async () => {
+    const group = (kind: 'top' | 'backoff') => ({ id: 'one', basis: original, slots: [{ block: 0, exercise: 0,
+      groups: [{ id: 'g', kind, sets: 2, reps: null, targetRpe: null }] }] });
+    await storage.accessPrograms('first', book => saveGroups(book, group('top')));
+    await tap('A 편집');
+    await tap('Lift 1세트 상세');
+    await tap('워밍업');
+    await tap('저장');
+    await back();
+    await storage.accessPrograms('first', book => saveGroups(book, group('backoff'), group('top')));
+    await restart();
+    await tap('A 편집');
+    get('워밍업 1세트');
+    await tap('저장');
+    const programs = storage.programSnapshot('first')!;
+    assert.deepEqual(groupsFor(programs, original), group('backoff'));
+    const copy = plans().find(p => p.name === 'A · 보관본')!;
+    assert.equal(groupsFor(programs, copy)?.slots[0].groups[0].kind, 'warmup');
+  });
+
+  await t.test('a draft now identical to the saved routine is not offered', async () => {
+    await tap('A 편집');
+    await type(name, 'both');
+    await back();
+    await update({ ...original, name: 'both' });
+    await tap('both 편집');
+    assert.equal(input(), 'both');
+    assert.equal(find(resumed), undefined);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a saved new routine does not occupy the new slot again, even after a rename', async () => {
+    await tap('새 루틴');
+    await type(name, 'complete');
+    await tap('운동 추가');
+    await type('운동 이름', 'Pull');
+    await tap('추가');
+    await tap('닫기');
+    await emit('change', 'inactive');
+    const oldDraft = phone.disk.get(key)!;
+    await tap('저장');
+    const saved = plans().find(p => p.name === 'complete')!;
+    await update({ ...saved, name: 'renamed' }, saved);
+    phone.disk.set(key, oldDraft);
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(), '');
+    assert.equal(find(resumed), undefined);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('only the saved conflict copy clears its draft after a stop before cleanup', async () => {
+    await tap('A 편집');
+    await type(name, 'mine');
+    await back();
+    const draft = phone.disk.get(key)!;
+    await update(null);
+    await act(async () => {
+      await storage.accessWorkouts('first', b => saveEntry(b, { ...original, id: 'unrelated', name: 'mine · 보관본' }));
+    });
+    await restart();
+    await tap('이 초안 이어 쓰기 · mine');
+    await tap('저장');
+    assert.equal(plans().filter(p => p.name === 'mine · 보관본').length, 2);
+    phone.disk.set(key, draft);
+    await restart();
+    assert.equal(find('이 초안 이어 쓰기 · mine'), undefined);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a pre-upgrade draft saved without typing again also survives a lost reply and restart', async () => {
+    const legacy = { source: original, before: null, edited: { ...original, name: 'mine' }, slots: null };
+    phone.disk.set(key, JSON.stringify({ version: 1, owner: 'first', drafts: { 'routine:one': legacy } }));
+    await update({ ...original, name: 'theirs' });
+    await restart();
+    await tap('theirs 편집');
+    phone.loseReply = workoutPrefix('first') + routinesKey;
+    await tap('저장');
+    get('저장 실패 · 다시 시도');
+    await restart();
+    assert.deepEqual(plans().map(p => p.name), ['theirs', 'B', 'mine · 보관본']);
+    assert.deepEqual(drafts(), {});
+  });
+
+  for (const conflict of [false, true]) await t.test('retry after losing the reply for ' +
+    (conflict ? 'a conflict copy' : 'a group edit') + ' saves once', async () => {
+    await tap('A 편집');
+    await tap('Lift 1세트 상세');
+    await tap('워밍업');
+    await tap('저장');
+    if (conflict) await update({ ...original, name: 'theirs' });
+    phone.loseReply = programDiskPrefix('first') + groupsKey;
+    await tap('저장');
+    get('저장 실패 · 다시 시도');
+    await tap('저장 실패 · 다시 시도');
+    assert.equal(plans().length, conflict ? 3 : 2);
+    const saved = plans().find(p => p.name === (conflict ? 'A · 보관본' : 'A'))!;
+    assert.equal(groupsFor(storage.programSnapshot('first')!, saved)?.slots[0].groups[0].kind, 'warmup');
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a second editor saving the same draft while the first copy is in flight makes only one', async () => {
+    await tap('A 편집');
+    await type(name, 'mine');
+    await update({ ...original, name: 'theirs' });
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: workoutPrefix('first') + routinesKey, write };
+    await tap('저장');
+    await back();
+    await tap('theirs 편집');
+    assert.equal(input(), 'mine');
+    await tap('Lift 1세트 상세');
+    await tap('저장');
+    await tap('저장');
+    await act(async () => { write.resolve(); });
+    assert.deepEqual(plans().map(p => p.name), ['theirs', 'B', 'mine · 보관본']);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a draft begun during recovery keeps current groups only on matching exercises and set counts', async () => {
+    const source: Entry = { ...original, blocks: [...original.blocks, [['Row', [['', '', 90, false]]]], [['Press', [['', '', 90, false]]]]] };
+    await update(source);
+    phone.legacy = true;
+    await render();
+    await tap('A 편집');
+    await tap('Lift 세트 추가');
+    await type('Row 비고', 'keep');
+    await tap('Press 메뉴');
+    await tap('교체');
+    await tap('다른 운동 찾기');
+    await type('운동 이름', 'Curl');
+    await tap('교체');
+    await back();
+    assert.equal(drafts()['routine:one'].slots, null);
+    const group = { id: 'g', kind: 'warmup' as const, sets: 1, reps: null, targetRpe: null };
+    const slot = { block: 1, exercise: 0, groups: [group] };
+    // The old row also had Curl. The draft replaced Press, so that earlier Curl's group must stay detached.
+    const basis = structuredClone(source);
+    basis.blocks[2][0][0] = 'Curl';
+    await storage.accessPrograms('first', b => saveGroups(b, { id: source.id, basis,
+      slots: [{ block: 0, exercise: 0, groups: [{ ...group, sets: 2 }] }, slot, { ...slot, block: 2 }] }));
+    phone.legacy = false;
+    await restart();
+    await tap('A 편집');
+    get('워밍업 1세트');
+    get('Lift 3세트 상세');
+    get('Curl 1세트 상세');
+    await tap('저장');
+    assert.equal(plans().length, 2);
+    const saved = groupsFor(storage.programSnapshot('first')!, plans()[0])!;
+    assert.deepEqual(saved.basis, plans()[0]);
+    assert.deepEqual(saved.slots[1], slot);
+    assert.equal(saved.slots[0].groups[0].kind, 'work');
+    assert.equal(saved.slots[0].groups[0].sets, 3);
+    assert.equal(saved.slots[2].groups[0].kind, 'work');
+  });
+
+  await t.test('an earlier rename leaves groups attached after a restart without a spurious conflict', async () => {
+    const slot = { block: 0, exercise: 0, groups: [{ id: 'g', kind: 'top' as const, sets: 2, reps: 5, targetRpe: null }] };
+    await storage.accessPrograms('first', b => saveGroups(b, { id: original.id, basis: original, slots: [slot] }));
+    const renamed = { ...original, name: 'renamed' };
+    await update(renamed);
+    await tap('renamed 편집');
+    await type('Lift 비고', 'after rename');
+    await back();
+    await restart();
+    await tap('renamed 편집');
+    await tap('저장');
+    assert.equal(plans().length, 2);
+    const saved = plans()[0];
+    assert.ok(saved.blocks[0][0][0].includes('after rename'));
+    assert.deepEqual(groupsFor(storage.programSnapshot('first')!, saved)?.slots, [slot]);
+  });
+
+  await t.test('the legacy editor without group support keeps its original save path', async () => {
+    phone.legacy = true;
+    await render();
+    await tap('A 편집');
+    await type(name, 'legacy');
+    await back();
+    assert.equal(drafts()['routine:one'].slots, null);
+    await restart();
+    await tap('A 편집');
+    assert.equal(input(), 'legacy');
+    await tap('저장');
+    assert.deepEqual(plans()[0], { ...original, name: 'legacy' });
+    assert.deepEqual(drafts(), {});
+  });
+
+  const blocksOf = (routine: string) => plans().find(p => p.name === routine)!.blocks.map(([[label, sets]]) => [label, sets.length, sets[0][2]]);
+  const exercise = '운동 이름', restField = '새 운동 휴식 초';
+
+  await t.test('a double tap on undo removes only the last addition, and a later tap still works', async t => {
+    let now = 5000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('새 루틴');
+    await type(name, 'Three');
+    await tap('운동 추가');
+    for (const text of ['Row', 'Chest', 'Lift']) {
+      await type(exercise, text);
+      await tap('추가');
+    }
+    await tap('Lift 추가 되돌리기');
+    now += 100;
+    await tap('Chest 추가 되돌리기');
+    await tick(1000);
+    assert.deepEqual(drafts().new.edited.blocks.flat().map(([name]) => name), ['Row', 'Chest']);
+    now += 400;
+    await tap('Chest 추가 되돌리기');
+    now += 400;
+    await tap('Row 추가 되돌리기');
+    now += 100;
+    // The last undo disappeared and a choice moved under the finger.
+    await tap('벤치프레스');
+    assert.equal(find('벤치프레스 추가 되돌리기'), undefined);
+    await type(exercise, 'Row');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('Three'), [['Row', 3, 90]]);
+  });
+
+  for (const key of ['Done', '추가']) await t.test(key + ' uses the last Korean syllable before the next render', async () => {
+    await update({ ...original, blocks: [[['바벨', Array.from({ length: 4 }, () => ['', '', 125, false])]]] });
+    await tap('새 루틴');
+    await type(name, 'Bar');
+    await tap('운동 추가');
+    await type(exercise, '바베');
+    await act(async () => {
+      if (key === 'Done') get(exercise).onSubmitEditing({ nativeEvent: { text: '바벨' } });
+      else { get(exercise).onChangeText('바벨'); get('추가').onPress(); }
+    });
+    assert.equal(input(exercise), '');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('Bar'), [['바벨', 4, 125]]);
+  });
+
+  await t.test('sets and rest entered before the name survive a cold launch', async () => {
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await tap('세트 수 늘리기');
+    await type(restField, '120');
+    await emit('change', 'background');
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(exercise), '');
+    get('4세트');
+    assert.equal(input(restField), '120');
+  });
+
+  for (const leave of [true, false]) await t.test('a slow save keeps the next half-typed exercise ' + (leave ? 'after leaving' : 'before leaving'), async () => {
+    await tap('새 루틴');
+    await type(name, 'First');
+    await tap('운동 추가');
+    await tap('Lift');
+    await back();
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: workoutPrefix('first') + routinesKey, write };
+    await tap('저장');
+    await back();
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await type(exercise, 'Half');
+    if (leave) { await back(); await back(); }
+    await act(async () => { write.resolve(); });
+    if (!leave) { await back(); await back(); }
+    assert.deepEqual(blocksOf('First'), [['Lift', 2, 45]]);
+    assert.equal(drafts().new?.adding?.name, 'Half');
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(exercise), 'Half');
+    await back();
+    assert.equal(input(), '');
+  });
+
+  const date = '2026-12-20';
+  const live = () => liveOf(book())!;
+  async function start(blocks = original.blocks) {
+    const draft = openDraft({ ...original, blocks }, true, [], 5000);
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises: initialGroups(draft) }));
+    });
+  }
+
+  const rowLog = (start: number, count: number, kg: string, rest: number): Entry => ({
+    id: 'row' + start, name: 'Rows', start, end: start + 1,
+    blocks: [[['Row', Array.from({ length: count }, (_, i) => [kg, String(5 + i), rest, true])]]],
+  });
+  const log = (entry: Entry) => act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, entry)); });
+  await t.test('a workout that arrives while training supplies the rest and all the numbers together', async () => {
+    await log(rowLog(1000, 2, '15', 60));
+    await start();
+    const recent = rowLog(6000, 5, '40', 150);
+    await log(recent);
+    await tap('운동 추가');
+    await tap('Row');
+    const added = live().blocks.at(-1)![0].sets;
+    assert.deepEqual(added.map(s => [s.kg, s.reps, s.seconds, s.done]), recent.blocks[0][0][1].map(([kg, reps, rest]) => [kg, reps, rest, false]));
+    await back();
+    await type('Row 1세트 무게 kg', '45');
+    get('Row 1세트 지난번 40 kg × 5회 적용');
+  });
+
+  await t.test('adding to an older log never checks the new sets', async () => {
+    const old = { ...original, id: 'older', start: 1000, end: 2000 };
+    await log(old);
+    await log(rowLog(6000, 6, '40', 150));
+    phone.session = old.id;
+    await restart();
+    await tap('운동 추가');
+    await tap('Row');
+    await back();
+    await tap('저장');
+    const [label, sets] = history(book()).find(log => log.id === old.id)!.blocks[1][0];
+    assert.equal(label, 'Row');
+    assert.equal(sets.length, 6);
+    assert.ok(sets.every(s => !s[3]));
+  });
+
+  const program = { id: 'p', day: { block: 1, week: 1, day: 1 }, expectedCursorId: 'go' } as const;
+  const prior: SessionLog = { id: 'prior', name: 'Prior', date, start: 1000, end: 2000, program, blocks: [[{
+    id: 'hold', name: 'Hold', groups: [{ id: 'time', sets: 3, kind: 'work', reps: { seconds: 30 }, targetRpe: null }],
+    sets: [30, 31, 32].map(actualSeconds => ({ id: 'h' + actualSeconds, groupId: 'time', kg: '', reps: '', done: true, restSeconds: 90, actualSeconds, actualRpe: 8 })),
+  }], [{
+    id: 'lift', name: 'Lift', groups: [{ id: 'warm', sets: 2, kind: 'warmup', reps: 8, targetRpe: null },
+      { id: 'work', sets: 2, kind: 'work', reps: 5, targetRpe: null }],
+    sets: [30, 45, 165, 120].map((restSeconds, i) => ({ id: 's' + i, groupId: i < 2 ? 'warm' : 'work',
+      kg: '20', reps: '5', restSeconds, done: i !== 0, actualRpe: null, ...(i === 0 && { skipped: true as const }) })),
+  }]] };
+  async function startProgram() {
+    await storage.accessPrograms('first', book => saveProgramDraft(saveSession(book, prior), {
+      version: 1, draft: openDraft(null, true, [], 5000), date, program, exercises: [],
+    }));
+    await render();
+    await tap('운동 추가');
+  }
+
+  await t.test('the first completed work set supplies the rest, past skipped and completed warm-ups', async () => {
+    await startProgram();
+    await tap('Lift');
+    assert.deepEqual(phone.view().current!.draft.blocks[0][0].sets.map(s => s.seconds), [165, 165, 165, 165]);
+  });
+
+  await t.test('every set of a timed exercise added again is saved in seconds', async () => {
+    await startProgram();
+    await tap('Hold');
+    await back();
+    await tap('Hold 모두 완료');
+    await tap('모두 완료');
+    await tap('종료');
+    await tap('기록만 저장');
+    const saved = phone.view().logs.find(log => log.id !== prior.id)!;
+    assert.deepEqual(saved.blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.actualRpe]), [[30, '', null], [31, '', null], [32, '', null]]);
+  });
+
+  await t.test('a checked blank duration stays editable even with a rest', async () => {
+    const draft = openDraft({ ...original, blocks: [[['Hold', [['', '30', 90, false]]]]] }, true, [], 5000);
+    const exercises = initialGroups(draft);
+    exercises[0].groups[0].reps = { seconds: 30 };
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises }));
+    });
+    await type('Hold 1세트 초', '');
+    await tap('Hold 1세트 완료');
+    const overlay = () => [...controls].some(p => p['aria-hidden'] && p.tabIndex === -1 && p.onPress);
+    assert.equal(overlay(), false);
+    await act(async () => get('Hold 1세트 초').onFocus());
+    await type('Hold 1세트 초', '45');
+    await back();
+    assert.equal(overlay(), true);
+  });
+
+  for (const paired of [false, true]) await t.test('rating a completed set keeps the chosen set' + (paired ? ' in a superset' : ''), async () => {
+    const [a] = original.blocks[0], b: typeof a = ['Row', a[1]];
+    await start(paired ? [[a, b]] : [[a], [b]]);
+    await tap('Lift 1세트 완료');
+    if (find('Row 펼치기')) await tap('Row 펼치기');
+    const row = paired ? 2 : 1;
+    await tap('Row ' + row + '세트 선택');
+    if (find('Lift 펼치기')) await tap('Lift 펼치기');
+    await tap('Lift 1세트 상세');
+    await tap('RPE 8');
+    await tap('저장');
+    assert.equal(phone.view().current?.exercises[0].sets[0].actualRpe, 8);
+    assert.equal(live().selected, live().blocks.flat()[1].sets[row - 1].id);
+    assert.ok(get('Row ' + row + '세트 선택').accessibilityState.selected);
+  });
+
+  for (const exit of [back, () => tap('뒤로')]) await t.test((exit === back ? 'Back' : 'the arrow') + ' works after leaving with a keyboard open', async () => {
+    await start();
+    for (const visible of [false, true]) {
+      const before = phone.exits;
+      await emit('keyboardDidShow');
+      phone.focused = false;
+      await render();
+      phone.keyboard = visible;
+      phone.focused = true;
+      await render();
+      if (visible) {
+        await exit();
+        assert.equal(phone.exits, before);
+        // No keyboardDidHide callback after dismissal.
+      }
+      await exit();
+      assert.equal(phone.exits, before + 1);
+    }
+    assert.ok(live());
+  });
+
+  await t.test('undoing an addition still allows undoing all remaining sets and restoring rest', async () => {
+    await start();
+    await tap('Lift 1세트 완료');
+    const before = live();
+    await tap('Lift 모두 완료');
+    await tap('모두 완료');
+    await tap('운동 추가');
+    await tap('풀업');
+    await tap('풀업 추가 되돌리기');
+    await back();
+    await tap('되돌리기, 모두 완료 취소');
+    assert.deepEqual(live(), before);
+  });
+
+  await t.test('the empty weight question comes back after replacing the exercise', async () => {
+    await start([[['Pushup', [['', '8', 90, false]]]]]);
+    await tap('Pushup 1세트 완료');
+    await tap('종료');
+    await tap('다 맨몸 맞아요');
+    assert.equal(find('다 맨몸 맞아요'), undefined);
+    await back();
+    await tap('Pushup 1세트 완료');
+    await tap('Pushup 운동 교체');
+    await tap('다른 운동 찾기');
+    await type(exercise, 'Bench');
+    await tap('교체');
+    await type('Bench 1세트 횟수', '5');
+    await tap('Bench 1세트 완료');
+    await tap('종료');
+    get('Bench, 1세트');
+  });
+
+  await t.test('five exercises go in one after another, and an empty or repeated press adds nothing', async () => {
+    t.mock.method(Date, 'now', () => 5000);
+    await tap('새 루틴');
+    await type(name, 'Five');
+    await tap('운동 추가');
+    assert.equal(get('추가').disabled, true);
+    await act(async () => get(exercise).onSubmitEditing());
+    for (const next of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      await type(exercise, next);
+      // A press and the keyboard's own key answer the same screen, before it can change.
+      await act(async () => { const { onPress } = get('추가'); onPress(); onPress(); get(exercise).onSubmitEditing(); });
+      assert.equal(input(exercise), '');
+      // The keyboard can hand the finished word over once more.
+      await type(exercise, next);
+      await tap('추가');
+      await type(exercise, '');
+    }
+    await tap('닫기');
+    await tap('저장');
+    assert.deepEqual(blocksOf('Five'), ['One', 'Two', 'Three', 'Four', 'Five'].map(n => [n, 3, 90]));
+    t.mock.restoreAll();
+  });
+
+  await t.test('a second press on a choice does not add the one that moved under it', async () => {
+    let now = 9000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('B 편집');
+    await tap('운동 추가');
+    await type(exercise, '풀');
+    await tap('풀업');
+    now += 200;
+    await tap('벤치프레스');
+    now += 200;
+    await tap('스쿼트');
+    await tap('스쿼트 추가 되돌리기');
+    get('풀업 추가 되돌리기');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('B'), [['Lift', 2, 45], ['풀업', 3, 90]]);
+    t.mock.restoreAll();
+  });
+
+  await t.test('a new exercise left half-typed comes back after a kill, also over an untouched routine', async () => {
+    for (const open of ['새 루틴', 'A 편집']) {
+      await tap(open);
+      await tap('운동 추가');
+      await type(exercise, 'Half ro');
+      await tap('세트 수 늘리기');
+      await tap('새 운동 휴식 5초 줄이기');
+      await tick(1000);
+      await restart();
+      await tap(open);
+      assert.equal(input(exercise), 'Half ro');
+      assert.equal(input(restField), '85');
+      get('4세트');
+      await tap('닫기');
+      get(resumed);
+      get('운동 추가 · Half ro');
+      await back();
+    }
+    await tap('A 편집');
+    await type(exercise, 'Half row');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('A'), [['Lift', 2, 45], ['Half row', 4, 85]]);
+    assert.deepEqual(Object.keys(drafts()), ['new']);
+    const all = JSON.parse(phone.disk.get(key)!);
+    all.drafts.new.adding = { name: 5 };
+    phone.disk.set(key, JSON.stringify(all));
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(), '');
+    assert.equal(find(resumed), undefined);
+  });
+
+  await t.test('a half-typed exercise is retried after a failed write, and goes with the routine it was saved with', async () => {
+    await tap('A 편집');
+    await tap('운동 추가');
+    phone.fail = key;
+    await type(exercise, 'Half ro');
+    await tick(1000);
+    assert.equal(phone.disk.has(key), false);
+    phone.fail = '';
+    await emit('change', 'background');
+    assert.deepEqual(drafts()['routine:one'].adding, { name: 'Half ro' });
+    await restart();
+    // The list has looked through the drafts by now. The routine itself is as it was saved.
+    assert.ok(drafts()['routine:one']);
+    await tap('A 편집');
+    assert.equal(input(exercise), 'Half ro');
+    await tap('닫기');
+    await type(name, 'A+');
+    await tick(1000);
+    await update({ ...original, name: 'theirs' });
+    const left = phone.disk.get(key)!;
+    await tap('저장');
+    assert.ok(plans().some(p => p.name === 'A+ · 보관본'));
+    // Stopped between the save and the removal of the draft.
+    phone.disk.set(key, left);
+    await restart();
+    assert.deepEqual(drafts(), {});
+    await tap('새 루틴');
+    await type(name, 'New');
+    await tap('운동 추가');
+    await type(exercise, 'Row');
+    await tap('추가');
+    await type(exercise, 'Half');
+    await tick(1000);
+    const fresh = phone.disk.get(key)!;
+    await back();
+    await tap('저장');
+    phone.disk.set(key, fresh);
+    await restart();
+    await tap('새 루틴');
+    assert.equal(find(exercise), undefined);
+    assert.equal(input(), '');
+  });
+
+  await t.test('the default rest is set where exercises are added, for new ones only and for one account only', async () => {
+    const { bindPreferences, getPreference, unbindPreferences, writePreference } = await import('../settings/accountPreferences.ts');
+    await bindPreferences('first', 'first');
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, {
+      ...original, id: 'log', start: 1000, end: 2000, blocks: [[['Known', Array.from({ length: 5 }, () => ['20', '8', 150, true])]]],
+    })); });
+    await tap('A 편집');
+    await tap('운동 추가');
+    get('기본 휴식 90초');
+    await type(exercise, 'Before');
+    await tap('추가');
+    await type(exercise, 'Plain');
+    assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
+    await type(restField, '');
+    assert.equal(find('기본 휴식, 90초를 기본으로 저장'), undefined);
+    await type(restField, '120');
+    let now = 9000;
+    t.mock.method(Date, 'now', () => now);
+    await tap('기본 휴식, 120초를 기본으로 저장');
+    get('기본 휴식 120초');
+    assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
+    // 추가 has moved into its place: the second press of a double tap adds nothing.
+    await tap('추가');
+    assert.equal(input(exercise), 'Plain');
+    now += 500;
+    await tap('추가');
+    t.mock.restoreAll();
+    await type(exercise, 'known');
+    assert.equal(input(restField), '150');
+    get('5세트');
+    await tap('추가');
+    await type(exercise, 'Next');
+    assert.equal(input(restField), '120');
+    await tap('추가');
+    await back();
+    await tap('저장');
+    assert.deepEqual(blocksOf('A'), [['Lift', 2, 45], ['Before', 3, 90], ['Plain', 3, 120], ['known', 5, 150], ['Next', 3, 120]]);
+    assert.deepEqual(blocksOf('B'), [['Lift', 2, 45]]);
+
+    await act(unbindPreferences);
+    assert.equal(phone.disk.has('dayframe-workout-rest'), false);
+    await act(() => bindPreferences('second', 'first'));
+    await tap('B 편집');
+    await tap('운동 추가');
+    get('기본 휴식 90초');
+    await act(() => writePreference('dayframe-workout-rest', 'damaged'));
+    get('기본 휴식 90초');
+    await back();
+    await back();
+    await act(unbindPreferences);
+    await act(() => bindPreferences('first', 'second'));
+    assert.equal(getPreference('dayframe-workout-rest'), '120');
+    await act(unbindPreferences);
+  });
+
+  await t.test('invalid JSON and an old format never obstruct the editor', async () => {
+    for (const broken of ['{', '{"version":0,"owner":"first","drafts":{"new":{}}}', 'null']) {
+      phone.disk.set(key, broken);
+      await restart();
+      await tap('A 편집');
+      assert.equal(input(), 'A');
+      await back();
+      await tap('새 루틴');
+      assert.equal(input(), '');
+      await back();
+    }
+  });
+
+  await t.test('account reset and stale callbacks never reveal or replace another account’s edit', async () => {
+    await tap('새 루틴');
+    await type(name, 'private');
+    await tick(1000);
+    const leftover = phone.disk.get(key)!;
+    await type(name, 'late');
+    const oldClose = get('취소').onPress;
+    await act(async () => {
+      phone.owner = null;
+      await storage.detachRecords('first');
+      await local.resetAccountLocalStores();
+    });
+    assert.equal(phone.disk.has(key), false);
+    // Even if an old key survived a failed removal, the next owner cannot see it.
+    phone.disk.set(key, leftover);
+    phone.owner = 'second';
+    await restart();
+    await tap('새 루틴');
+    assert.equal(input(), '');
+    assert.equal(find(resumed), undefined);
+    await type(name, 'second edit');
+    await act(async () => oldClose());
+    await tick(1000);
+    assert.equal(drafts().new.edited.name, 'second edit');
+    assert.equal(phone.disk.get(key)?.includes('private'), false);
+  });
+});

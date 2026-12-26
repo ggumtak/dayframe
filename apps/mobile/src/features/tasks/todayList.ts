@@ -58,19 +58,13 @@ export function splitToday(
   nowMs: number,
   dayStartHour = 0,
   dayOffset = 0,
-): { overdue: Task[]; due: Task[] } {
+): { overdue: Task[]; allOverdue: Task[]; due: Task[] } {
   const buckets = todayBuckets(tasks, nowMs, dayStartHour, dayOffset);
-  const overdue: Task[] = [];
-  const due: Task[] = [];
-  for (const task of tasks) {
-    const bucket = buckets.get(task.id);
-    if (!bucket) continue;
-    if (task.parent_task_id && buckets.has(task.parent_task_id)) continue;
-    (bucket === 'overdue' ? overdue : due).push(task);
-  }
-  overdue.sort(compare);
-  due.sort(compare);
-  return { overdue, due };
+  const top = (task: Task) => !task.parent_task_id || !buckets.has(task.parent_task_id);
+  // The picker needs the nested rows too, so unticking a parent can reveal them.
+  const allOverdue = tasks.filter(task => buckets.get(task.id) === 'overdue').sort(compare);
+  const due = tasks.filter(task => buckets.get(task.id) === 'today' && top(task)).sort(compare);
+  return { overdue: allOverdue.filter(top), allOverdue, due };
 }
 
 function todayBuckets(tasks: readonly Task[], nowMs: number, dayStartHour: number, dayOffset: number) {
@@ -97,15 +91,8 @@ function todayBuckets(tasks: readonly Task[], nowMs: number, dayStartHour: numbe
 }
 
 /** The bulk action also moves nested rows and appointments displayed in the separate card. */
-export function overdueMoveCount(tasks: readonly Task[], checks: ReadonlySet<string>, nowMs: number, dayStartHour: number) {
-  let total = 0;
-  let appointments = 0;
-  for (const [id, bucket] of todayBuckets(tasks, nowMs, dayStartHour, 0)) {
-    if (bucket !== 'overdue') continue;
-    total++;
-    if (checks.has(id)) appointments++;
-  }
-  return { total, appointments };
+export function overdueMoveCount(allOverdue: readonly Task[], checks: ReadonlySet<string>) {
+  return { total: allOverdue.length, appointments: allOverdue.filter(t => checks.has(t.id)).length };
 }
 
 export function groupByProject(overdue: readonly Task[], due: readonly Task[], projectIds: readonly string[]): TodayGroup[] {

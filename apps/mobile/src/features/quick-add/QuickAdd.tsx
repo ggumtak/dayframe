@@ -44,7 +44,9 @@ import type { TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import { parseTypedTime, timeInputText } from '@/features/tasks/timeInput';
+import { splitToday } from '@/features/tasks/todayList';
 import { onBack } from '@/lib/back';
+import { useMinute } from '@/lib/clock';
 import {
   describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, Temporal,
@@ -2152,14 +2154,10 @@ function QuickAddPlanDayHost({ onClose }: { onClose: () => void }) {
   const { dayStartHour } = usePersonalPrefs();
   const { tasks, roots } = useTaskIndex();
   const { progress: subtaskProgress } = useSubtaskProgress();
+  const minute = useMinute();
   const overdueTasks = useMemo(
-    () => tasks.filter((t) => {
-      if (t.parent_task_id) return false;
-      const d = dueDate(t);
-      if (!d) return false;
-      return Temporal.PlainDate.compare(d, logicalToday(t.timezone, dayStartHour)) < 0;
-    }),
-    [tasks, dayStartHour],
+    () => splitToday(tasks, () => 0, minute * 60_000, dayStartHour).allOverdue,
+    [tasks, minute, dayStartHour],
   );
   return (
     <PlanDaySheet

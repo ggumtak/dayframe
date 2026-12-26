@@ -60,7 +60,7 @@ export type ProgramRows<T extends Item = Item> = { version: 1; rows: (T | Tombst
 export type ProgramPage = ProgramTemplate | ProgramIndex | ProgramRows;
 
 export const programLimits = {
-  templates: 8, pages: 1024, templateBytes: 512 * 1024, pageBytes: 256 * 1024, accountBytes: 16 * 1024 * 1024,
+  templates: 40, added: 8, pages: 1024, templateBytes: 512 * 1024, pageBytes: 256 * 1024, accountBytes: 16 * 1024 * 1024,
   exercises: 24, sets: 100, items: 100, text: 4096, name: 160, rows: 1500,
 } as const;
 export const programPrefix = 'dayframe-wp-v1-';
