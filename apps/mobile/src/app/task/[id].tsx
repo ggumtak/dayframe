@@ -339,7 +339,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const [syncedNotes, setSyncedNotes] = useState(task.notes ?? '');
   // What the text in the box was made from, or last saved as. Another device's text may arrive meanwhile; that is not it.
   const [notesFrom, setNotesFrom] = useState(task.notes ?? '');
-  const titleDirty = title !== syncedTitle;
+  const titleDirty = title.trim() !== syncedTitle.trim();
   const [notesFocused, setNotesFocused] = useState(false);
   const notesDirty = (notes.trim() ? notes : '') !== notesFrom;
   if (task.title !== syncedTitle) {

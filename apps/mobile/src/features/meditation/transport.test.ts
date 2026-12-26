@@ -70,6 +70,31 @@ test('a widget start that cannot begin always reports why, and never hides an er
   } finally { hooks.deregister(); }
 });
 
+test('a late reservation cannot start playback or unlock a replacement after sign-out', async t => {
+  const hooks = registerHooks({ resolve: (s, ctx, next) =>
+    ctx.parentURL?.endsWith('/meditation/transport.ts?reservation') ? { shortCircuit: true, url: mock } : next(s, ctx) });
+  t.after(() => hooks.deregister());
+  const { native } = await import(mock);
+  const player = await import('./transport.ts?reservation' as './transport.ts');
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+  native.call = async (owner: string, operation: string) => {
+    if (operation === 'reserve') await (owner === 'A' ? first : second).promise;
+    return { version: 1, owner, sequence: 1, pending: 0 };
+  };
+  const started: string[] = [];
+  await player.attach('A');
+  const old = player.reserve('A', async () => started.push('A'));
+  await player.detachMeditation('A', false);
+  await player.attach('B');
+  const current = player.reserve('B', async () => started.push('B'));
+  first.resolve();
+  const detached = await old.then(() => false, () => true);
+  const stillReserved = player.occupied();
+  second.resolve();
+  await current;
+  assert.deepEqual([detached, started, stillReserved, player.occupied()], [true, ['B'], true, false]);
+});
+
 test('the app and the player agree on how long the fade takes', () => {
   const root = new URL('../../../modules/meditation-audio/android/src/main/java/com/ggumtak/dayframe/meditation/Timeline.kt', import.meta.url);
   assert.match(readFileSync(root, 'utf8'), new RegExp('FADE_MINUTES = ' + fadeMinutes + '\\b'));
