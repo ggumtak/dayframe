@@ -52,6 +52,21 @@ test('swapping sets during recovery and back after reopening keeps the warmup at
   assert.deepEqual(resumeRoutine(snapshotRoutine(draft, undefined), row).details?.[0].groups, groups);
 });
 
+test('groups left behind by a save during recovery are not bound by a reorder', () => {
+  const lift = (first: string, second: string): Entry => ({ ...original,
+    blocks: [[['Lift', [['15', first, 60, false], ['15', second, 60, false]]]]] });
+  const basis = lift('5', '8');
+  const start = openDraft(basis, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: basis.id, basis, slots: [{ block: 0, exercise: 0, groups }] };
+  // Saved as 8/8 while the groups could not be read, then only the second set changed.
+  const draft = openDraft(lift('8', '8'), false, []);
+  draft.blocks[0][0].sets[1].reps = '5';
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  assert.deepEqual(details?.[0].groups, groups);
+  assert.deepEqual(details?.[0].sets.map(s => s.id), initial.blocks[0][0].sets.map(s => s.id));
+});
+
 test('identical sets in different groups leave the saved group order intact', () => {
   const source = structuredClone(original);
   const sets = source.blocks[0][0][1];

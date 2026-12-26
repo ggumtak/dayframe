@@ -67,9 +67,11 @@ export function resumeRoutine({ source, before, edited, slots, links, copyId }: 
     details: initialGroups(initial, { id: edited.id, basis: edited, slots }) };
   const original = source ? matchGroups(row, source) : undefined;
   const details = !legacy && supportsGroups(initial) ? initialGroups(initial, matchGroups(original, edited)) : undefined;
-  if (details && row) {
-    // Bind the recovered groups to editor IDs in saved order only for a unique, exact permutation.
-    const prior = row.basis.blocks.flat();
+  if (details && row && source) {
+    // Bind the recovered groups to editor IDs in saved order only for a unique, exact permutation. The groups must
+    // still belong to the sets this edit began with: a later save during the recovery leaves them behind.
+    const begun = source.blocks.flat();
+    const prior = row.basis.blocks.flat().filter(old => begun.some(now => equalData(now, old)));
     for (const [i, [label, sets]] of edited.blocks.flat().entries()) {
       const info = details[i];
       if (info.groups.length < 2) continue;

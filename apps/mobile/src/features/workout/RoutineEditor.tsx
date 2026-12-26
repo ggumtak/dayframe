@@ -122,7 +122,14 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     // Capture before React can batch the last keystroke together with a close. No traversal on a key.
     change(next: Draft, meta: ExerciseGroups[], auto: Map<string, Following>) {
       if (done || saving) return;
-      if (next.blocks === latest.blocks && next.name === latest.name && equalData(groups, meta)) return;
+      if (next.blocks === latest.blocks && next.name === latest.name && equalData(groups, meta)) {
+        // Nothing new, but an earlier write may have failed.
+        if (retryWrite) {
+          clearTimeout(timer);
+          timer = setTimeout(keep, 1000);
+        }
+        return;
+      }
       latest = next;
       following = auto;
       if (details) groups = meta;
