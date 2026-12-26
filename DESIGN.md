@@ -145,7 +145,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
   최근 기록 opens up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
-  and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.
+  and offers 지난 값 사용. The rest bar keeps its ±5 and skip controls while typing.
   종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
   이대로 저장 to keep the log as entered.
   The number pad takes the action bar's place
