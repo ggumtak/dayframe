@@ -620,13 +620,13 @@ test('routine drafts on the phone', async t => {
     await type(exercise, 'Before');
     await tap('추가');
     await type(exercise, 'Plain');
-    assert.equal(find('기본 휴식 120초로 바꾸기'), undefined);
+    assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
     await type(restField, '');
-    assert.equal(find('기본 휴식 90초로 바꾸기'), undefined);
+    assert.equal(find('기본 휴식, 90초를 기본으로 저장'), undefined);
     await type(restField, '120');
-    await tap('기본 휴식 120초로 바꾸기');
+    await tap('기본 휴식, 120초를 기본으로 저장');
     get('기본 휴식 120초');
-    assert.equal(find('기본 휴식 120초로 바꾸기'), undefined);
+    assert.equal(find('기본 휴식, 120초를 기본으로 저장'), undefined);
     await tap('추가');
     await type(exercise, 'known');
     assert.equal(input(restField), '150');

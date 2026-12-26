@@ -144,7 +144,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   All meet 4.5:1 on both row backgrounds. Controls have 48 dp targets.
   운동 추가 is one place for name, sets and rest, in a routine and in a running workout. It stays open for the next exercise, names the last one
   added with 되돌리기, and closes only on ✕ or Back. A new exercise has 3 sets and the 기본 휴식, a known one the sets and rest of last time (shown at
-  the right of its row). The 기본 휴식 stands under the rest, and changes only on `n초로 바꾸기`, which shows when the rest differs. It never touches exercises already there.
+  the right of its row). The 기본 휴식 stands under the rest, and changes only on `n초를 기본으로 저장`, which shows when the rest differs. It never touches exercises already there.
   A half-typed exercise stays, and the 운동 추가 key shows its name. A folded exercise in the routine editor shows its sets and rest.
   Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`). Edit a session line in 운동 기록.
   최근 기록 opens up to three dates, kg×회, gaps and memos.

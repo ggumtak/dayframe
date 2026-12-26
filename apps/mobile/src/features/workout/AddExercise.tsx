@@ -96,7 +96,7 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, plan
     </View>
     <View style={[styles.wrap, between]}>
       <Txt variant="small" tone="muted" tabular>{'기본 휴식 ' + standard + '초'}</Txt>
-      {!!rest && plan.rest !== standard && <Link text={plan.rest + '초로 바꾸기'} label={'기본 휴식 ' + plan.rest + '초로 바꾸기'}
+      {!!rest && plan.rest !== standard && <Link text={plan.rest + '초를 기본으로 저장'} label={'기본 휴식, ' + plan.rest + '초를 기본으로 저장'}
         run={() => setDefaultRest(plan.rest)} />}
     </View>
     <Button label="추가" disabled={!typed} onPointerDown={keepFocus} onPress={press} />

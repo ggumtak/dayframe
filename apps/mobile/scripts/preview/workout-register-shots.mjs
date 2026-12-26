@@ -72,7 +72,7 @@ const result = [['별 접기', 3, 60], ['구름 말기', 3, 90], ['꽃비 받기
 shot('five', [wait(), ...routineOfFive, saved('저녁별', result), wait()]);
 // The same with the keyboard alone, and a default of 75 seconds set on the way.
 shot('default', [wait(), tap('새 루틴'), typed('루틴 이름', '저녁별'), tap('운동 추가'), snap('open'), typed(NAME, '구름 말기'),
-  tap(REST), wait(), snap('pad'), tap('7'), tap('5'), wait(), tap('기본 휴식 75초로 바꾸기'), wait(200), hides('기본 휴식 75초로 바꾸기'), snap('set'), tap('추가'),
+  tap(REST), wait(), snap('pad'), tap('7'), tap('5'), wait(), tap('기본 휴식, 75초를 기본으로 저장'), wait(200), hides('기본 휴식, 75초를 기본으로 저장'), snap('set'), tap('추가'),
   ...['꽃비 받기', '달 굴리기'].flatMap(name => [typed(NAME, name), { press: 'Enter', noSettle: true }, holds(NAME, '')]),
   tap('닫기'), tap('저장'), saved('저녁별', [['구름 말기', 3, 75], ['꽃비 받기', 3, 75], ['달 굴리기', 4, 120]]),
   saved('새벽별 A', [['별 접기', 3, 60], ['노을 감기', 3, 60]]), run(async page => {
