@@ -310,7 +310,6 @@ test('every workspace action produces an identified preview and none can auto-ap
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
-    open_overdue_delete: [''],
     hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,workout' }],
     start_run_focus: ['', {}, startable], advance_run_focus: ['', {}, inRun], stop_run_focus: ['', {}, inRun],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
@@ -345,18 +344,6 @@ test('every workspace action produces an identified preview and none can auto-ap
     assert.deepEqual(parse([raw], state, 'answer').actions, []);
     assert.equal(parse([make('add_task', '', { title: '운동' }), raw], state).autoAdd, undefined);
   }
-});
-
-test('지난 할 일 삭제 is proposed alone, as a sheet to open and never as a delete', () => {
-  const raw = make('open_overdue_delete');
-  const { actions, autoAdd } = parse([raw]);
-  assert.deepEqual([actions.length, autoAdd, actions[0].kind, isDeleteAction(actions[0])], [1, undefined, 'open_overdue_delete', false]);
-  assert.deepEqual([actions[0].operation?.title, actions[0].operation?.detail],
-    ['지난 할 일 골라 삭제할까요?', '목록을 먼저 보고 삭제할 할 일만 고를 수 있어요']);
-  // Naming tasks, or riding along with another change, is not this command.
-  assert.deepEqual(parse([make('open_overdue_delete', 't')]).actions, []);
-  assert.deepEqual(parse([make('open_overdue_delete', '', { title: 'x' })]).actions, []);
-  assert.deepEqual(parse([make('add_task', '', { title: '운동' }), raw]).actions.map(action => action.kind), ['add_task']);
 });
 
 test('planning completion needs the current pending day and never infers a date or accepts extra fields', () => {

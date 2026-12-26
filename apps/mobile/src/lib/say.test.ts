@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { getSpoken, say, sayDone, subscribeSpoken } from './say.ts';
-import { endUndo, getToastSnapshot, newToastHostId, registerToastHost, showToast, toastOverSheet } from './toast.ts';
+import { getToastSnapshot, newToastHostId, registerToastHost, showToast, toastOverSheet } from './toast.ts';
 
 test('say shows no toast, repeats the same words and clears itself', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -28,12 +28,6 @@ test('only a change to the data ends an older undo', (t) => {
   sayDone('이름을 바꿨습니다.');
   assert.equal(getToastSnapshot().toast, null);
   assert.equal(sent, 1);
-  // One for several items is not ended by it; closing the app or signing out does.
-  showToast('할 일 3개를 삭제했어요', { actionLabel: '실행 취소', onAction: () => {}, othersWait: true, onDismiss: () => { sent += 1; } });
-  sayDone('이름을 바꿨습니다.');
-  assert.equal(sent, 1);
-  endUndo();
-  assert.equal(sent, 2);
   unregister();
   t.mock.timers.tick(4000);
 });

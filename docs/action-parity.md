@@ -26,7 +26,6 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|`update_task` skip_occurrence, guarded by the due value it skips|none|yes|no|app toast|queued|ai.test, task-details.test|implemented|
 |T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent; `add_task` copy_of + top_level, then `delete_task` for the original|none|yes|deleting the original: exact title + token|app toast; MCP none|queued|ai.test, copy-task.test|implemented|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|
-|T7b overdue delete|Overdue bar of 할 일, 예정 and 일정 분산: 모두 삭제, 선택 삭제|task delete with everything beneath; repeating ones only skip the occurrence|`open_overdue_delete` (opens the list, the owner confirms there)|none (`delete_task` one by one)|none|yes|the bar's 모두 삭제 at one tap; the list has a confirm button|app toast, 10 s|queued|overdueDelete.test, workspaceCommands.test|implemented|
 |T8 delete task|Swipe, detail|task delete, then its start conditions, reminder, priorities and Today order|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
 |T9 오늘의 핵심 and 오늘 저녁|Today, detail|`dayframe-daily-focus-v1`|`update_task` is_mit/is_evening|`edit_item` area daily_focus (E)|personal|yes|no|app toast|record sync|mcp.test "stale revision cannot overwrite"|implemented|
 |T10 Today order, and order in a list|Drag|`dayframe-today-order-v1`; task position|`reorder_today`, `reorder_tasks`|`edit_item` area today_order (E); `update_task` position; applies only under manual sort (`applies_when`); the sort itself is a synced setting|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
@@ -40,6 +39,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T18 folded Today groups|Today|`dayframe-today-folded`|none|none|—|—|—|—|record sync|—|excluded: view state of one screen|
 |T19 app a task opens|Detail, task menu, Today row|`dayframe-task-apps-v1`|`add_task`, `update_task` task_app|`add_task`, `update_task` app: only an app the owner's records already link; `list_habits` view run_setup lists them|personal|yes|no|app toast; MCP none|record sync|appLink.test, storage.test, habit-details.test|implemented|
 |T20 a task's own 뽀모도로|Detail, 집중, Today row|`dayframe-task-pomodoro-v1`|none yet|none yet|none|—|no|no|record sync|taskPomo.test, storage.test, appLink.test|next|
+|T21 overdue delete|할 일, 예정 and 일정 분산 · 모두 삭제, 선택 삭제|delete selected trees or skip missed occurrences|none|none|—|—|one tap or confirm the selection|app toast, 10 s|queued|overdueDelete.test|excluded: screen only, the owner chooses which overdue items to remove|
 |L1 lists|Sidebar|project queue, `dayframe-project-meta-v1`|`add_list`, `update_list`, `delete_list`, `reorder_lists`|`list_projects`, `edit_item` projects (create, rename, position), `project_meta` (colour, icon, pin, checklist mode, progress, check_only_default)|none|yes|delete confirms|app toast; delete none|queued; order online|ai.test, mcp.test, itemCommands.test|next|
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`, `reorder_sections`|`edit_item` sections (create, rename, position), `delete_task` area `sections`|none|yes|delete confirms; MCP exact name + token|delete none|queued; order online|ai.test, mcp.test, items.test, itemCommands.test|implemented|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename), `delete_task` area `tags`|none|yes|delete confirms; MCP exact name + token|delete none|queued|ai.test, mcp.test, items.test|implemented|
@@ -103,7 +103,6 @@ Every command, with its matrix row.
 |`skip_task_occurrence`|T5|
 |`promote_subtask`|T6|
 |`reschedule_overdue`|T7|
-|`open_overdue_delete`|T7b|
 |`delete_task`|T8|
 |`reorder_today`|T10|
 |`reorder_tasks`|T10|

@@ -559,7 +559,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 123);
+  assert.equal(COMMAND_KINDS.length, 122);
   assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);

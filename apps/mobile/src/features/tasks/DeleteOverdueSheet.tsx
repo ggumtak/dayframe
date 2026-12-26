@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { Button, SelectBox, Sheet, Txt } from '@/components/ui';
-import { useCompletedTasks, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useCompletedTasks, useTaskIndex } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { formatDue, Temporal } from '@/lib/dates';
@@ -18,7 +18,6 @@ const rowId = (row: OverdueRow) => row.task.id;
 
 /** The two ways to clear 지난 일 for a screen: `deleteAll` at one tap, `pick` in a sheet. The screen renders `layer` last. */
 export function useOverdueDelete() {
-  const actions = useTaskActions();
   const [picking, setPicking] = useState<readonly Task[] | null>(null);
   const [settling, setSettling] = useState(false);
   useEffect(() => {
@@ -39,7 +38,7 @@ export function useOverdueDelete() {
     },
     deleteAll: (overdue: readonly Task[]) => {
       setSettling(true);
-      deleteAllOverdue(overdue.map((task) => task.id), actions);
+      deleteAllOverdue(overdue.map((task) => task.id));
     },
     layer: (
       <>
@@ -67,7 +66,6 @@ export function DeleteOverdueList({ overdue, closing, onClose }: {
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const { tasks } = useTaskIndex();
   const { data: completed } = useCompletedTasks();
-  const actions = useTaskActions();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const [listed, setListed] = useState<readonly string[]>(() => overdueRows(
     overdue.map((task) => task.id), { open: tasks, completed, now: Temporal.Now.instant(), dayStartHour },
@@ -79,7 +77,7 @@ export function DeleteOverdueList({ overdue, closing, onClose }: {
   const { rows, going } = useMemo(() => {
     const lists = { open: tasks, completed, now: Temporal.Now.instant(), dayStartHour };
     const plan = overduePlan(listed, ticked, lists);
-    return { rows: overdueRows(listed, lists), going: new Set([...plan.remove, ...plan.skip].map((task) => task.id)) };
+    return { rows: plan.rows, going: new Set([...plan.remove, ...plan.skip].map((task) => task.id)) };
   }, [listed, ticked, tasks, completed, dayStartHour]);
   const left = stillListed(listed, ticked, rows);
   if (left !== listed) setListed(left);
@@ -107,7 +105,7 @@ export function DeleteOverdueList({ overdue, closing, onClose }: {
     // The button and the keys are still there while the sheet slides away.
     if (!count || closing.current) return;
     // Exactly those that were counted: a row that could not go then stays, even if it could by now.
-    deleteOverdue(listed, going, actions);
+    deleteOverdue(listed, going);
     onClose();
   };
 

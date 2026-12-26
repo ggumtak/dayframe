@@ -70,35 +70,38 @@ export function OverdueBar({
     );
   }
 
+  const controls = (
+    <View style={[styles.line, onCard && styles.cardRow]}>
+      {foldable ? (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
+          accessibilityState={{ expanded: !!open }} hitSlop={LABEL_HIT}
+          onPress={() => {
+            haptic.tap();
+            onToggle();
+          }}
+          style={({ pressed }) => [styles.label, { opacity: pressed ? 0.6 : 1 }]}>
+          {label}
+        </Pressable>
+      ) : (
+        <View style={styles.label}>{label}</View>
+      )}
+      {onMoveToday ? (
+        <BarAction plain={plain} label={moveText ?? '모두 오늘로'} accessibilityLabel={moveText ?? moveTodayLabel} onPress={onMoveToday} />
+      ) : null}
+      {/* Last, so it is the one that wraps where the line is too short. */}
+      {onSpread ? (
+        <BarAction quiet plain={plain} label="일정 분산" accessibilityLabel={spreadLabel}
+          onPress={() => {
+            haptic.tap();
+            onSpread();
+          }} />
+      ) : null}
+    </View>
+  );
   return (
     <View style={[styles.bar, edge]}>
-      <View style={[styles.line, onCard && styles.cardRow]}>
-        {foldable ? (
-          <Pressable
-            accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
-            accessibilityState={{ expanded: !!open }} hitSlop={LABEL_HIT}
-            onPress={() => {
-              haptic.tap();
-              onToggle();
-            }}
-            style={({ pressed }) => [styles.label, { opacity: pressed ? 0.6 : 1 }]}>
-            {label}
-          </Pressable>
-        ) : (
-          <View style={styles.label}>{label}</View>
-        )}
-        {onMoveToday ? (
-          <BarAction plain={plain} label={moveText ?? '모두 오늘로'} accessibilityLabel={moveText ?? moveTodayLabel} onPress={onMoveToday} />
-        ) : null}
-        {/* Last, so it is the one that wraps where the line is too short. */}
-        {onSpread ? (
-          <BarAction quiet plain={plain} label="일정 분산" accessibilityLabel={spreadLabel}
-            onPress={() => {
-              haptic.tap();
-              onSpread();
-            }} />
-        ) : null}
-      </View>
+      {controls}
       {onDeleteAll && onPickDelete ? (
         <OverdueDeleteActions plain={plain} count={count} onDeleteAll={onDeleteAll} onPick={onPickDelete} style={styles.deletes} />
       ) : null}

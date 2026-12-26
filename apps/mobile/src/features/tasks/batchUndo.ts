@@ -1,6 +1,4 @@
-import { Temporal } from '@js-temporal/polyfill';
-
-import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '../../lib/shared.ts';
+import type { Task, TaskPatch } from '../../lib/shared.ts';
 
 // Selection and undo bookkeeping for multi-select (BatchBar), free of React Native so node:test can check it.
 
@@ -58,19 +56,6 @@ export function resolveSelected<T>(ids: ReadonlySet<string>, byId: ReadonlyMap<s
     if (task) out.push(task);
   }
   return out;
-}
-
-/** Where a repeating task goes when its current occurrence is skipped, or null when its rule gives no next one. */
-export function skipTarget(task: Task, now = Temporal.Now.instant()): string | null {
-  if (!task.recurrence_rule || !task.due_at) return null;
-  try {
-    return nextOccurrence(
-      task.recurrence_rule, task.timezone, task.recurrence_anchor_at ?? task.due_at, occurrenceFloor(task, now),
-      task.all_day, task.recurrence_local_time, task.recurrence_mode ?? 'schedule',
-    );
-  } catch {
-    return null;
-  }
 }
 
 /**

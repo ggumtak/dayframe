@@ -1,96 +1,114 @@
 import type { Temporal } from '@js-temporal/polyfill';
 
-import { isOverdue } from '../../data/overdue.ts';
+import { isOverdue, rescheduledOccurrence } from '../../data/overdue.ts';
 import { withDescendants } from '../../data/taskTree.ts';
 import { logicalToday } from '../../lib/dayMath.ts';
-import type { Task } from '../../lib/shared.ts';
-import { skipTarget } from './batchUndo.ts';
+import { repeatsOn } from '../../lib/occurrences.ts';
+import { nextOccurrence, occurrenceFloor, type Task } from '../../lib/shared.ts';
 
-// What 지난 할 일 삭제 lists and does, free of React Native so node:test can check it.
+interface Lists { open: readonly Task[]; completed: readonly Task[] | undefined; now: Temporal.Instant; dayStartHour: number }
+type Tasks = ReadonlyMap<string, Task>;
 
 export interface OverdueRow {
   task: Task;
-  /**
-   * `skip`: a repeating task only passes over the missed occurrence. `keep`: it cannot be chosen, since that would end
-   * a series (no next occurrence to move to, or a repeating subtask beneath a one-off task, as far as can be told).
-   */
   effect: 'delete' | 'skip' | 'keep';
-  /** The task and everything beneath it, finished subtasks too: the server deletes the whole tree. */
   family: ReadonlySet<string>;
+  above: string[];
+  next: string | null;
 }
 
-interface Lists { open: readonly Task[]; completed: readonly Task[] | undefined; now: Temporal.Instant; dayStartHour: number }
+/** Only ids, schedule fields and revisions need to survive a restart. A null target means delete. */
+export interface OverdueChange {
+  id: string;
+  family: Record<string, string>;
+  above: string[];
+  due: string;
+  next: string | null;
+}
 
-/**
- * Where a missed repeating task goes: to its first occurrence of the owner's today or later, also when that time has
- * passed, so that only what was missed before today is given up. Like `isOverdue`, an occurrence belongs to its date.
- * One that counts from its completion counts from now, as when it is completed or skipped by hand.
- */
+/** Preserve today's occurrence, even after its time. Other completion intervals count from now. */
 export function missedTarget(task: Task, now: Temporal.Instant, dayStartHour: number): string | null {
-  if (task.recurrence_mode === 'completion') return skipTarget(task, now);
-  const today = logicalToday(task.timezone, dayStartHour, now).toZonedDateTime(task.timezone).toInstant();
-  return skipTarget(task, today.subtract({ nanoseconds: 1 }));
-}
-
-const openById = (open: readonly Task[]) => new Map(open.filter((task) => !task.completed_at).map((task) => [task.id, task]));
-const knownById = (open: readonly Task[], completed: Lists['completed']) => new Map([...(completed ?? []), ...open].map((task) => [task.id, task]));
-
-/**
- * Whether `task` is beneath `id`, as far as can be told: once a parent is in neither list (finished on another phone, or
- * the finished ones are not loaded), anything may stand above it.
- */
-function mayBeBeneath(task: Task | undefined, id: string, known: ReadonlyMap<string, Task>): boolean {
-  const seen = new Set<string>();
-  for (let at = task; at?.parent_task_id && !seen.has(at.id); at = known.get(at.parent_task_id)) {
-    if (at.parent_task_id === id || !known.has(at.parent_task_id)) return true;
-    seen.add(at.id);
+  if (!task.recurrence_rule || !task.due_at) return null;
+  try {
+    const today = logicalToday(task.timezone, dayStartHour, now);
+    const completion = task.recurrence_mode === 'completion';
+    if (completion && repeatsOn([task], today, nextOccurrence).length) return rescheduledOccurrence(task, now.epochMilliseconds, dayStartHour);
+    const after = completion ? now : today.toZonedDateTime(task.timezone).toInstant().subtract({ nanoseconds: 1 });
+    return nextOccurrence(task.recurrence_rule, task.timezone, task.recurrence_anchor_at ?? task.due_at,
+      occurrenceFloor(task, after), task.all_day, task.recurrence_local_time, task.recurrence_mode);
+  } catch {
+    return null;
   }
-  return false;
 }
 
-/** Tells for an id whether deleting it would end a series: it repeats, or something repeating is or may be beneath it. */
-export function seriesGuard({ open, completed }: Pick<Lists, 'open' | 'completed'>): (id: string) => boolean {
-  const known = knownById(open, completed);
-  const repeating = open.filter((task) => task.recurrence_rule && !task.completed_at);
-  return (id) => repeating.some((task) => task.id === id || mayBeBeneath(task, id, known));
+export const knownById = ({ open, completed }: Pick<Lists, 'open' | 'completed'>) =>
+  new Map([...(completed ?? []), ...open].map(task => [task.id, task]));
+
+export const taskVersion = (t: Task) => JSON.stringify([
+  t.updated_at, t.kind, t.project_id, t.section_id, t.priority, t.position,
+  t.parent_task_id, t.completed_at, t.due_at, t.all_day, t.timezone, t.duration_minutes,
+  t.recurrence_rule, t.recurrence_mode, t.recurrence_anchor_at, t.recurrence_local_time, t.occurrence_at,
+]);
+
+/** A missing parent could hide either a pending edit or an unticked descendant. */
+function ancestors(task: Task, known: Tasks): string[] | null {
+  const above: string[] = [];
+  for (let id = task.parent_task_id; id; id = known.get(id)!.parent_task_id) {
+    if (!known.has(id) || above.includes(id)) return null;
+    above.push(id);
+  }
+  return above;
 }
 
-/**
- * The rows for `ids`, read from the lists as they are now: what is gone, finished or no longer overdue drops out, and
- * so does a subtask beneath one that is deleted, which is part of that row.
- */
-export function overdueRows(ids: readonly string[], { open, completed, now, dayStartHour }: Lists): OverdueRow[] {
-  const byId = openById(open);
-  const nested = [...byId.values(), ...(completed ?? [])].filter((task) => task.parent_task_id);
-  const endsSeries = seriesGuard({ open, completed });
+/** A cascading delete needs exactly the same descendants, including completed ones. */
+export function unchanged({ id, family, above }: OverdueChange, known: Tasks, source: 'cache' | 'server') {
+  // Only the cache includes the parents. A changed path could put us below a different pending edit.
+  if (source === 'cache' && above.some((key, i) => known.get(key)?.parent_task_id !== (above[i + 1] ?? null))) return false;
+  const ids = withDescendants([...known.values()], id);
+  return ids.size === Object.keys(family).length && [...ids].every(key => {
+    const task = known.get(key);
+    return task && taskVersion(task) === family[key];
+  });
+}
+
+/** A one-off task takes its whole tree. A series beneath it, even across an unknown parent, must survive. */
+export function overdueRows(ids: readonly string[], lists: Lists, known = knownById(lists)): OverdueRow[] {
+  const { open, now, dayStartHour } = lists;
+  const repeats = open.filter(task => task.recurrence_rule && !task.completed_at).map(task => ancestors(task, known));
+  const nested = [...known.values()].filter(task => task.parent_task_id);
   const rows: OverdueRow[] = [];
   const covered = new Set<string>();
   for (const id of new Set(ids)) {
-    const task = byId.get(id);
-    if (!task || !isOverdue(task, now.epochMilliseconds, dayStartHour)) continue;
+    const task = known.get(id);
+    if (!task || task.completed_at || !isOverdue(task, now.epochMilliseconds, dayStartHour)) continue;
     const family = withDescendants(nested, id);
-    const effect = task.recurrence_rule ? (missedTarget(task, now, dayStartHour) ? 'skip' : 'keep')
-      : endsSeries(id) ? 'keep' : 'delete';
+    const above = ancestors(task, known);
+    const next = missedTarget(task, now, dayStartHour);
+    const effect = !above ? 'keep' : task.recurrence_rule ? (next ? 'skip' : 'keep')
+      : repeats.some(path => !path || path.includes(id)) ? 'keep' : 'delete';
     if (effect === 'delete') for (const other of family) if (other !== id) covered.add(other);
-    rows.push({ task, effect, family });
+    rows.push({ task, effect, family, above: above ?? [], next });
   }
-  return rows.filter((row) => !covered.has(row.task.id));
+  return rows.filter(row => !covered.has(row.task.id));
 }
 
-/** What confirming does with the `listed` ids, of which `ticked` were left chosen. */
-export function overduePlan(listed: readonly string[], ticked: ReadonlySet<string>, lists: Lists): { remove: Task[]; skip: Task[]; left: number } {
-  const kept = listed.filter((id) => !ticked.has(id));
-  const rows = overdueRows(listed, lists).filter((row) => ticked.has(row.task.id));
-  const known = knownById(lists.open, lists.completed);
-  // One left out may prove to be beneath a chosen one, once the finished task between them is known: then neither goes.
-  const remove = rows.filter((row) => row.effect === 'delete' && !kept.some((id) => mayBeBeneath(known.get(id), row.task.id, known)));
-  const skip = rows.filter((row) => row.effect === 'skip');
-  return {
-    remove: remove.map((row) => row.task),
-    skip: skip.map((row) => row.task),
-    // Chosen, but kept for one of the reasons above.
-    left: rows.length - remove.length - skip.length,
-  };
+/** Count and snapshot exactly what the button can take. Never take an unticked task through its parent. */
+export function overduePlan(listed: readonly string[], ticked: ReadonlySet<string>, lists: Lists) {
+  const known = knownById(lists);
+  const rows = overdueRows(listed, lists, known);
+  const kept = listed.filter(id => !ticked.has(id) && known.has(id)).map(id => ancestors(known.get(id)!, known));
+  const remove: OverdueChange[] = [], skip: OverdueChange[] = [];
+  let left = 0;
+  for (const { task, effect, family, above, next } of rows) {
+    if (!ticked.has(task.id)) continue;
+    if (effect === 'keep' || (effect === 'delete' && kept.some(path => !path || path.includes(task.id)))) {
+      left++;
+      continue;
+    }
+    const versions = Object.fromEntries([...family].map(id => [id, taskVersion(known.get(id)!)]));
+    (next ? skip : remove).push({ id: task.id, family: versions, above, due: task.due_at!, next });
+  }
+  return { rows, remove, skip, left };
 }
 
 /**

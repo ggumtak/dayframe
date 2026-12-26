@@ -1,5 +1,4 @@
 import { type MeditationContext, parseMeditation, safeMeditation } from '../meditation/assistant.ts';
-import { overdueDeleteCopy } from '../tasks/overdueDeleteCopy.ts';
 import { kindCopy } from '../tasks/taskKindCopy.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
@@ -51,7 +50,7 @@ export const WORKSPACE_LABELS = {
   merge_day_type: '하루 유형 합치기', delete_day_type: '하루 유형 삭제',
   ...dayTypeLabels,
   open_screen: '화면 열기', open_task: '할 일 열기', open_list: '목록 열기', open_habit: '습관 열기',
-  search_tasks: '할 일 검색', open_overdue_delete: overdueDeleteCopy.title, open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
+  search_tasks: '할 일 검색', open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
   hide_tab: '탭 숨기기', show_tab: '탭 표시', reorder_tabs: '탭 순서',
   start_focus: '집중 시작', pause_focus: '일시정지', resume_focus: '이어하기', finish_focus: '집중 완료',
   delete_diary: '일기 삭제', update_insight: '깨달음·다짐 수정', delete_insight: '깨달음·다짐 삭제',
@@ -122,7 +121,6 @@ type Operation =
   | DayOperation
   | DayTypeOperation
   | { kind: 'search_tasks'; query: string }
-  | { kind: 'open_overdue_delete' }
   | { kind: 'open_filter'; filter: SavedFilter }
   | { kind: 'delete_filter'; filter: SavedFilter }
   | { kind: 'add_filter' | 'update_filter'; before?: SavedFilter; input: NewSavedFilterInput }
@@ -262,9 +260,6 @@ export function parseWorkspaceOperation(
   if (kind === 'search_tasks') {
     const query = get('query', 200);
     return !id && only('query') && query ? { kind, query, title: query, detail: '검색 결과 열기' } : null;
-  }
-  if (kind === 'open_overdue_delete') {
-    return !id && only() ? { kind, title: overdueDeleteCopy.aiTitle, detail: overdueDeleteCopy.aiDetail } : null;
   }
   if (kind === 'open_filter' || kind === 'delete_filter') {
     const filter = w.filters.find(f => f.id === id);

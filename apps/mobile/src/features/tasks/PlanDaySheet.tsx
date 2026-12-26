@@ -4,7 +4,6 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, Segmented, Sheet, Txt } from '@/components/ui';
-import { useTaskActions } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -78,7 +77,6 @@ function PlanDaySheetInner({
 }: PlanDaySheetProps & { onPickDelete: () => void }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
-  const taskActions = useTaskActions();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const nowMs = useMinute() * 60_000;
@@ -229,7 +227,7 @@ function PlanDaySheetInner({
   };
 
   const deleteAll = () => {
-    deleteAllOverdue(overdue.map((task) => task.id), taskActions);
+    deleteAllOverdue(overdue.map((task) => task.id));
     onClose();
   };
 

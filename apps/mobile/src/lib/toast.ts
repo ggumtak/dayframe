@@ -10,11 +10,6 @@ export interface Toast {
   extra?: { label: string; onPress: () => void };
   /** Milliseconds on screen, when the usual time does not fit. */
   duration?: number;
-  /**
-   * For an undo that covers several items: only another undo ends it early. An error (one of the items failed) and any
-   * other message wait until it is gone; a `blocked` reason steps in and gives it back.
-   */
-  othersWait?: boolean;
   /** Runs when the toast goes away without its action being used. */
   onDismiss?: () => void;
 }
@@ -56,8 +51,6 @@ export const TOAST_RESUME_DURATION = 3000;
 export const TOAST_UNDO_LIMIT = 15_000;
 /** An error covered sooner than this has not been read. */
 export const TOAST_ERROR_READ = 2500;
-/** What an action that takes back the owner's last change is called. */
-const UNDO_LABELS = ['실행 취소', '되돌리기'];
 const SHORT_MESSAGE = 14;
 const PER_CHARACTER = 90;
 
@@ -212,9 +205,8 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
   // An error covered before anyone could read it is shown once more afterwards, unless it is settled or a newer one came.
   const unread = !!active && !isError && !settled && active.tone === 'error' && !hasAction(active)
     && active.id !== returnedErrorId && Date.now() - shownAt < TOAST_ERROR_READ;
-  const guarded = !!(heldUndo?.toast ?? active)?.othersWait;
-  if (settled && !(guarded && !hasAction(toast)) && deferredToast?.tone === 'error') dropDeferred();
-  if (hasAction(toast) && (!guarded || (!isError && UNDO_LABELS.includes(toast.actionLabel ?? '')))) {
+  if (settled && deferredToast?.tone === 'error') dropDeferred();
+  if (hasAction(toast)) {
     // The newest action wins; a waiting message still gets its turn after it.
     dropHeldUndo();
     if (unread) setErrorAside();
@@ -224,8 +216,8 @@ export function showToast(message: string, options: ShowToastOptions = {}): void
     present(toast);
     return;
   }
-  if (guarded ? isError || why !== 'blocked'
-    : active && waits && !isError && (heldUndo || hasAction(active) || active.tone === 'error')) {
+  if (active && !isError && waits
+    && (heldUndo || hasAction(active) || active.tone === 'error')) {
     if (deferredToast?.tone === 'error') {
       toast.onDismiss?.();
       return;
@@ -283,10 +275,9 @@ export function dismissToast(): void {
 
 /**
  * Ends the undo on screen, or the one that stepped aside, sending what it held back: once signed out or closed the app
- * no longer could. Other messages, an error too, stay. `sparing` leaves one that makes others wait.
+ * no longer could. Other messages, an error too, stay.
  */
-export function endUndo(sparing = false): void {
-  if (sparing && (heldUndo?.toast ?? snapshot.toast)?.othersWait) return;
+export function endUndo(): void {
   dropHeldUndo();
   if (hasAction(snapshot.toast)) close(true, true);
 }

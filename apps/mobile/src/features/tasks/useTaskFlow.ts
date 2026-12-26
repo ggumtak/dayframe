@@ -4,14 +4,14 @@ import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { completedTasksOnce, hideTasks, isTaskHidden, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
+import { completedTasksOnce, hideTasks, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { datePhrase } from '@/lib/occurrences';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
-import { endUndo, getToastSnapshot, showToast } from '@/lib/toast';
+import { getToastSnapshot, showToast } from '@/lib/toast';
 
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { deferDelete } from './pendingDeletes';
@@ -262,15 +262,10 @@ export function useTaskFlow() {
         targets.push(task);
       }
     }
-    const undos = targets.map((task) => ({ id: task.id, deleting: isTaskHidden(task.id), undo: restoreSchedule(task) }));
-    // A delete still behind its undo toast is sent first (this one's toast ends it anyway), so that the server, which moves
-    // whatever is overdue, no longer finds those tasks. One in the same batch of the assistant has no toast yet.
-    if (undos.some((entry) => entry.deleting)) endUndo();
+    const undos = targets.map(restoreSchedule);
     actions.rescheduleOverdue();
     return () => {
-      const left = new Set(queryClient.getQueryData<Task[]>(keys.tasks)?.map((task) => task.id));
-      // A delete that was sent has nothing left to put back.
-      for (const { id, deleting, undo } of undos) if (!deleting || left.has(id)) undo();
+      for (const undo of undos) undo();
     };
   }, [actions, restoreSchedule]);
 

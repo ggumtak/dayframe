@@ -1775,7 +1775,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       // E: one planning transition per request, and a day-type undo is submitted alone like a merge.
       const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);
       if (planningStep(kind) && actions.some(a => planningStep(a.kind))) continue;
-      if ((kind === 'undo_day_type_change' || kind === 'accept_planning_draft' || kind === 'open_overdue_delete') && raw.actions.length !== 1) continue;
+      if ((kind === 'undo_day_type_change' || kind === 'accept_planning_draft') && raw.actions.length !== 1) continue;
       if ((kind === 'save_planning_draft' || kind === 'set_schedule_feedback') && actions.some(a => a.kind === kind)) continue;
       // Each binding is previewed against the roles as they are now: one change per role, never a swap in one step.
       if (operation.kind === 'bind_planning_habit' && actions.some(a => a.operation?.kind === 'bind_planning_habit'

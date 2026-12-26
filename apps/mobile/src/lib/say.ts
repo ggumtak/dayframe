@@ -30,10 +30,10 @@ export function say(message: string): void {
 
 /**
  * `say` for a change made to the owner's data. It also ends the undo on screen, as the toast it replaces did: an older
- * undo must not stay up beside a newer change it could overwrite. (The one of 지난 할 일 삭제 checks that itself.)
+ * undo must not stay up beside a newer change it could overwrite.
  */
 export function sayDone(message: string): void {
-  endUndo(true);
+  endUndo();
   say(message);
 }
 

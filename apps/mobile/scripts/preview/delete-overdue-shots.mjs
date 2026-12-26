@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 
 import { overdueDeleteCopy as copy } from '../../src/features/tasks/overdueDeleteCopy.ts';
-import { saveKey } from './ai-shots.mjs';
 import { createFixtures, MORNING, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
@@ -13,7 +12,7 @@ const base = {
 };
 const day = 86_400_000;
 const [REPORT, DENTIST] = createFixtures().tasks.map(task => task.title);
-const VITAMIN = '비타민 사 두기', PLANT = '화분 물 주기', ENDED = '끝난 강의 복습', NOTES = '회의록 정리';
+const PLANT = '화분 물 주기', ENDED = '끝난 강의 복습', NOTES = '회의록 정리';
 const ARRIVED = '새로 온 할 일';
 let live;
 const row = (db, id, title, extra) => ({ ...db.tasks[0], id: '00000000-0000-4000-8099-00000000000' + id, title, notes: null, priority: 4,
@@ -208,13 +207,7 @@ const list = [
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
     page => press(page, copy.allLabel(4)), page => says(page, copy.done(3, 1)),
   ), { snap: 'toast' }, ...run(undo, page => page.waitForTimeout(600), page => shows(page, NOTES, true))] },
-  { name: 'od-ai', path: '/assistant', prepare: mixed, steps: [...run(watch), ...saveKey(),
-    { fill: { label: '무엇을 도와드릴까요?', value: '지난 할 일 다 지워 줘' } }, { click: { label: '자유 부탁' } }, { wait: 800 },
-    { expectText: copy.aiTitle }, { expectText: copy.aiDetail }, { snap: 'proposal' },
-    { click: { label: '화면 열기' } }, { wait: 500 }, ...run(page => says(page, copy.confirm(4)), async page => assert.deepEqual(page.sent, [])), { snap: 'sheet' },
-    ...run(page => page.getByText(copy.confirm(4), { exact: true }).last().click(), page => says(page, copy.done(3, 1)), undo,
-      async page => { await page.waitForTimeout(600); assert.equal(deletes(page), 0); }),
-  ] },
+
 ];
 
 export default [

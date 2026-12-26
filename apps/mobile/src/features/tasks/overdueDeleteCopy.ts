@@ -17,6 +17,4 @@ export const overdueDeleteCopy = {
   kept: (count: number) => `${count}개는 그대로 뒀어요`,
   keptRow: '지금은 삭제할 수 없어요',
   none: '삭제할 지난 할 일이 없어요',
-  aiTitle: '지난 할 일 골라 삭제할까요?',
-  aiDetail: '목록을 먼저 보고 삭제할 할 일만 고를 수 있어요',
 };
