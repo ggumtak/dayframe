@@ -24,6 +24,7 @@ import { radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { useDailyFocus } from './mitStore';
 import { ScheduleSheet } from './ScheduleSheet';
+import { SectionLine } from '@/features/today/SectionLine';
 import { SubtaskMenu } from './SubtaskMenu';
 import { TaskElapsedContext, TaskWaitContext } from './taskLinks';
 import { TaskMenu } from './TaskMenu';
@@ -292,11 +293,13 @@ export interface TaskRowsProps {
   variant?: 'default' | 'today' | 'matrix';
   /** 오늘's 지금 task: its row carries the `지금` badge. */
   badge?: import('@/features/tasks/todayList').TodayBadge | null;
+  /** The row the 저녁 heading stands above; from there on rows do not repeat the mark. */
+  eveningFrom?: string | null;
 }
 
 type TaskRowRendererProps = Pick<TaskRowsProps,
   'model' | 'hideStart' | 'hideDate' | 'hideProject' | 'selectedIds' | 'onToggleSelect' | 'onStartSelect' | 'onSurface' | 'focusedTaskId'
-  | 'variant' | 'badge'> & {
+  | 'variant' | 'badge' | 'eveningFrom'> & {
   /** The rows sit in a `SortableList`, which turns a hold into its `onHold` (so the rows leave out their long press). */
   inSortable: boolean;
 };
@@ -307,12 +310,13 @@ type TaskRowRendererProps = Pick<TaskRowsProps,
  */
 export function useTaskRowRenderers({
   model, hideStart, hideDate, hideProject, selectedIds: selectedProp, onToggleSelect: toggleProp, onStartSelect: startProp,
-  onSurface, focusedTaskId, variant, badge, inSortable,
+  onSurface, focusedTaskId, variant, badge, eveningFrom, inSortable,
 }: TaskRowRendererProps) {
   const { colors, taskTitleFace } = useTheme();
   const { widthClass } = useLayout();
   const { focusable } = useTaskKinds();
-  const phoneToday = variant === 'today' && widthClass === 'compact';
+  const today = variant === 'today';
+  const phoneToday = today && widthClass === 'compact';
   const selection = useContext(TaskSelectionContext);
   // Read the maps once per list so an updated chain or clock only invalidates the affected rows.
   const elapsed = useContext(TaskElapsedContext);
@@ -355,12 +359,14 @@ export function useTaskRowRenderers({
     const hasAnySubtasks = (children.get(task.id)?.length ?? 0) + doneSubtasks.length > 0;
     const isExpanded = !nested && isExpandedRow(task);
     const projectId = hideProject ? null : task.project_id;
-    return (
+    const row = (
       <TaskRow
         task={task} hideStart={hideStart || !focusable.has(task.id)} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
+        underEvening={!!eveningFrom}
         badge={!nested && badge?.id === task.id ? badge.label : undefined}
+        namedStart={!nested && badge?.id === task.id && badge.start}
         projectName={projectId ? projectNames.get(projectId) : undefined}
         subtaskProgress={progress.get(task.id)}
         subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
@@ -371,6 +377,7 @@ export function useTaskRowRenderers({
         isSubtask={nested || !!task.parent_task_id} inlineSubtask={nested}
         swipeEnabled={!selecting && variant !== 'matrix'} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
     );
+    return !nested && eveningFrom === task.id ? <View><SectionLine title="저녁" />{row}</View> : row;
   };
 
   /** A row's inline subtasks (when expanded): dragged with the row, but outside its long-press detector. */
@@ -380,7 +387,7 @@ export function useTaskRowRenderers({
     const doneSubtasks = completedChildren.get(task.id) ?? [];
     const collapseDone = doneSubtasks.length > 2 && !expandedDone.has(task.id);
     return (
-      <View style={{ marginLeft: phoneToday ? 20 : 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
+      <View style={{ marginLeft: phoneToday ? 24 : 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
         {openSubtasks.map((child) => (
           <View key={child.id}>{renderRow(child, false, true)}</View>
         ))}
@@ -390,7 +397,7 @@ export function useTaskRowRenderers({
             onPress={() => toggleDoneSubtasks(task.id)}
             style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
             <Feather name="chevron-down" size={14} color={colors.textFaint} />
-            <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 보기</Text>
+            <Text style={[type.metaStrong as TextStyle, today && (type.smallStrong as TextStyle), { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 보기</Text>
           </Pressable>
         ) : (
           <>
@@ -411,7 +418,7 @@ export function useTaskRowRenderers({
                 onPress={() => toggleDoneSubtasks(task.id)}
                 style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                 <Feather name="chevron-up" size={14} color={colors.textFaint} />
-                <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 접기</Text>
+                <Text style={[type.metaStrong as TextStyle, today && (type.smallStrong as TextStyle), { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 접기</Text>
               </Pressable>
             ) : null}
           </>
@@ -435,7 +442,7 @@ export const ROWS_SHOWN = 50;
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideStart, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
-  focusedTaskId, variant, badge, staticLayout, later,
+  focusedTaskId, variant, badge, eveningFrom, staticLayout, later,
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -443,7 +450,7 @@ export const TaskRows = memo(function TaskRows({
   const selecting = (selectedIds !== undefined ? selectedIds : selection?.selectedIds ?? null) !== null;
   const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
-    model, hideStart, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, badge,
+    model, hideStart, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, badge, eveningFrom,
     inSortable: allowSort,
   });
   const restingBackground = useRowBackground();
@@ -466,7 +473,7 @@ export const TaskRows = memo(function TaskRows({
     <Pressable
       accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
       style={({ pressed }) => [styles.more, { opacity: pressed ? 0.6 : 1 }]}>
-      <Text style={[type.metaStrong as TextStyle, { color: colors.accentText }]}>더 보기</Text>
+      <Text style={[(variant === 'today' ? type.smallStrong : type.metaStrong) as TextStyle, { color: colors.accentText }]}>더 보기</Text>
     </Pressable>
   ) : null;
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { arrangeToday, partitionKinds } from '../tasks/todayOrder.ts';
-import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
+import { advance, nextOpen, nextReady, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
 
 const row = (id: string) => ({ id, due_at: '2026-12-20T00:00:00Z', parent_task_id: null, completed_at: null });
 const rows = ['a', 'b', 'c', 'd'].map(row);
@@ -113,4 +113,15 @@ test('the cursor accepts a synced representation of the same instant only for th
   assert.equal(advance(run, synced).index, 1);
   synced.set('b', { ...row('b'), due_at: '2026-12-20T00:00:00.000001+00:00' });
   assert.equal(advance(run, synced).index, 2);
+});
+
+test('the next step of a run is never one that waits while another can go on', () => {
+  const due = '2026-01-05T00:00:00Z';
+  const tasks = new Map(['a', 'b', 'c'].map(id => [id, { id, due_at: due, completed_at: null, parent_task_id: null }]));
+  const queued: TaskRun = { owner: 'o', date: 'd', steps: ['a', 'b', 'c'].map(id => ({ id, due })), index: 1, session: null };
+  const none = new Set<string>();
+  assert.equal(nextReady(queued, tasks, none, none), queued);
+  assert.equal(nextReady(queued, tasks, none, new Set(['b'])).index, 2);
+  // Nothing else is left: the run stays where it is instead of ending by itself.
+  assert.equal(nextReady(queued, tasks, none, new Set(['b', 'c'])).index, 1);
 });

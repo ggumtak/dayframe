@@ -40,8 +40,8 @@ export function CheckMark(props: CheckProps) {
  * completed item that has settled: a quiet grey square with a check. The multi-select mark is round (`SelectBox`), so the
  * two never look alike.
  */
-export const Checkbox = memo(function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress }: CheckProps & {
-  onPress: () => void; label: string;
+export const Checkbox = memo(function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress, hitSlop = 10 }: CheckProps & {
+  onPress: () => void; label: string; hitSlop?: number;
   /** Optional guard (e.g. a sortable list's tap guard): when false, skips press animation, haptic and `onPress`. */
   canPress?: () => boolean;
 }) {
@@ -70,7 +70,7 @@ export const Checkbox = memo(function Checkbox({ checked, done, size = 20, prior
 
   return (
     <Pressable
-      accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} aria-checked={checked} hitSlop={10}
+      accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} aria-checked={checked} hitSlop={hitSlop}
       onPressIn={() => {
         if (canPress && !canPress()) return;
         if (!reduced) scale.set(withTiming(0.88, { duration: 70 }));

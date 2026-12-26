@@ -4,6 +4,8 @@ import { liveKinds, refreshKinds, useTaskKinds } from '@/features/tasks/useTaskK
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dueMinutes, formatTime, sameInstant, logicalToday, deviceTimeZone } from '@/lib/dates';
 import { roundsToday } from '@/features/tasks/pomoRounds';
+import { todayChain } from '@/features/tasks/nextTask';
+import { taskLinks } from '@/features/tasks/taskLinks';
 import { taskPomos } from '@/features/tasks/taskPomo';
 import { splitToday } from '@/features/tasks/todayList';
 import { byPosition, isTaskHidden } from '@/data/tasks';
@@ -26,7 +28,7 @@ import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { runCopy as copy, type runLabels } from './copy';
-import { advance, begin, follow, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
+import { advance, begin, follow, nextReady, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
 import { habitModalOpen, lendRunTap, taskRun } from './store';
 
 type Action = keyof typeof runLabels;
@@ -99,8 +101,15 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     return { appointment: task && formatTime(dueMinutes(task)!, timeFormat) + ' ' + task.title,
       errands: items.filter(t => t.all_day).length, occurrences: items.map(t => [t.id, t.due_at, t.all_day]) };
   }, [tasks, checks, dayStartHour, timeFormat, queue, now]);
-  const current = tasks?.get(queue.steps[queue.index]?.id);
-  const following = tasks && active && run.session ? advance(run, tasks, checks) : queue;
+  const links = taskLinks.useValue();
+  const waiting = useMemo(() => {
+    const open = tasks ? queue.steps.flatMap(s => tasks.get(s.id) ?? []) : [];
+    const chain = tasks && todayChain(open, links, tasks, new Set(), new Map(), dayStartHour, now);
+    return new Set([...chain ?? []].flatMap(([id, status]) => status === 'waiting' ? [id] : []));
+  }, [tasks, queue, links, dayStartHour, now]);
+  const following = !tasks ? queue : nextReady(active && run.session ? advance(run, tasks, checks) : queue, tasks, checks, waiting);
+  const at = queue.session ? queue : following;
+  const current = tasks?.get(at.steps[at.index]?.id);
   const next = tasks?.get(following.steps[following.index]?.id);
   const meditating = useOccupied();
   const blocked = meditating ? 'busy' : pending || (next && !focusable.has(next.id)) ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
@@ -109,7 +118,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const preview: RunPreview = {
     key: JSON.stringify([queue, summary, current?.updated_at, next?.updated_at, next?.duration_minutes, next && pomos[next.id]]),
     appointment: summary?.appointment, errands: summary?.errands,
-    active, canStart: !blocked && !!current, count: queue.steps.length,
+    active, canStart: !blocked && !!current, count: queue.steps.length, at: at.index,
     current: current?.title, next: next?.title,
   };
 
@@ -171,7 +180,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   // A row or suggestion would otherwise start a lone session and end the waiting run without a word.
   function claim(taskId: string, advanceRun: boolean) {
     const inBreak = resting && restStore.get()?.nextSessionId === run.session;
-    const step = ready && !stale ? (inBreak ? run.steps[run.index].id : waitingStep(run)) : undefined;
+    const step = ready && !stale ? (inBreak ? run.steps[run.index].id : waitingStep(run && !run.session ? following as TaskRun : run)) : undefined;
     // Starting the same task cuts its break short, and the focus runtime keeps the reserved session.
     if (inBreak && step === taskId) return false;
     if (!step || (step === taskId && !advanceRun)) return false;

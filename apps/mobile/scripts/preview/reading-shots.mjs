@@ -33,9 +33,31 @@ const init = rpc + '\n' + releases + '\n' + `(() => {
 const checkStrip = { measure: async page => {
   const strip = await page.getByLabel(c.todayOpen, { exact: true }).boundingBox();
   const task = await page.getByText('팀 스탠드업').first().boundingBox();
-  if (!strip || strip.height < 44 || strip.height > 48 || !task || task.y < strip.y + strip.height - 1
-    || task.y + task.height > viewport.height) throw Error('Reading strip displaced the first task');
+  // One quiet line under the list: the first task keeps its place on the first screen.
+  if (!strip || strip.height < 48 || strip.height > 52 || !task || task.y + task.height > strip.y
+    || task.y + task.height > viewport.height) throw Error('Reading line displaced the first task');
 } };
+/** Today's page as the device keeps it. A finished quota takes its line off 할 일. */
+const recorded = (page, done) => ({ measure: async view => {
+  await view.waitForFunction(value => Object.keys(localStorage).some(key => key.includes('reading-v1')
+    && localStorage.getItem(key).includes('"value":' + value)), page, { timeout: 4000 });
+  await view.waitForTimeout(400);
+  const lines = await view.getByLabel(c.todayOpen, { exact: true }).filter({ visible: true }).count();
+  if (lines !== (done ? 0 : 1)) throw Error('Reading lines: ' + lines);
+} });
+// Holds every load of the tasks, then lets them all fail.
+const heldTasks = `(() => {
+  const fetch = window.fetch.bind(window);
+  window.tasksFail = window.holdTasks = !!window.failFirst;
+  window.fetch = (url, args) => window.holdTasks && /\\/tasks(_with_kind)?\\?/.test(String(url))
+    ? new Promise(done => {
+      const before = window.failTasks;
+      const fail = () => done(Response.json({ error: { code: 'BAD', message: 'x' } }, { status: 400 }));
+      window.failTasks = () => { window.tasksFail = true; before?.(); fail(); };
+      if (window.tasksFail) fail();
+    })
+    : fetch(url, args);
+})();`;
 
 function data(mode, date = now) {
   const storage = { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID };
@@ -141,16 +163,48 @@ export default [
   shot('behind', 'behind', '/reading', [tap(c.status.behind), text(c.goalName), oneLine]),
   shot('empty', 'empty', '/reading', [text(c.status.chooseBook)]),
   shot('unknown', 'unknown', '/reading', [text(c.unknownPages)]),
-  shot('today', 'active', '/', [text(c.amountShort(12, 30)), checkStrip]),
+  shot('today', 'active', '/', [text(c.quietPage(145)), checkStrip]),
   shot('progress', 'active', '/', [tap(c.todayOpen), text(c.todayComplete(145))]),
-  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), text(c.amountShort(30, 30))]),
+  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), recorded(145, true)]),
   shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.todayPages)]),
   // Leaving would drop a typed page, so the way out waits until it is saved or undone.
   shot('typed-page', 'active', '/', [tap(c.todayOpen), text(c.open), fill(c.inputPage, '130'), { rejectText: c.open }, { snap: 'typed' },
-    fill(c.inputPage, '127'), text(c.open), fill(c.inputPage, '130'), tap(c.save), text(c.amountShort(15, 30))]),
+    fill(c.inputPage, '127'), text(c.open), fill(c.inputPage, '130'), tap(c.save), recorded(130), text(c.quietPage(145))]),
   shot('finish-early', 'active', '/', [tap(c.todayOpen), tap(c.finish), text(c.finishCheck),
     { snap: 'ask' }, { click: { text: c.cancel } }, text(c.todayComplete(145)), tap(c.finish), tap(c.finish), text(c.finishToast(book))]),
-  shot('keyboard-done', 'active', '/', [tap(c.todayOpen), fill(c.inputPage, '130'), { press: 'Enter' }, text(c.amountShort(15, 30))]),
+  shot('keyboard-done', 'active', '/', [tap(c.todayOpen), fill(c.inputPage, '130'), { press: 'Enter' }, recorded(130)]),
+  // Refreshing the tasks fails while a page is being typed: the sheet and the number stay.
+  (base => ({ ...base, initScript: base.initScript + heldTasks, prepare: db => { db.tasks = []; db.completions = []; } }))(
+    shot('refresh-failed', 'active', '/', [text('오늘 할 일 없음'), { measure: async page => {
+      await page.evaluate(() => { window.holdTasks = true; });
+      await page.keyboard.press('r');
+      await page.waitForFunction(() => !!window.failTasks, undefined, { timeout: 4000 });
+    } }, tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
+      await page.evaluate(() => { window.failTasks(); });
+      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'attached', timeout: 8000 });
+      const value = await page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
+      if (value !== '130') throw Error('The typed page was lost: ' + value);
+    } }, { snap: 'typed' }, tap(c.save), recorded(130)])),
+  // Nothing of the tasks is on the device and their first load failed: trying again keeps the sheet too.
+  (base => ({ ...base, initScript: base.initScript + 'window.failFirst = true;' + heldTasks }))(
+    shot('refresh-retry', 'active', '/', [text('불러오지 못했습니다'), tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
+      await page.evaluate(() => {
+        window.tasksFail = false;
+        window.failTasks = undefined;
+        // Away and back, as the app sees it.
+        for (const state of ['hidden', 'visible']) {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        }
+      });
+      await page.waitForFunction(() => !!window.failTasks, undefined, { timeout: 4000 });
+      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'detached', timeout: 4000 });
+      const value = () => page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
+      if (await value() !== '130') throw Error('The typed page was lost while trying again');
+      await page.evaluate(() => window.failTasks());
+      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'attached', timeout: 4000 });
+      if (await value() !== '130') throw Error('The typed page was lost after trying again');
+    } }, tap(c.save), recorded(130)])),
   shot('new-goal', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), text(c.goalChoice(1, 4))]),
   shot('setup', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), tap(c.goalChoice(1, 4)),
     text(c.quota(0, 1)), tap(c.addBook), fill(c.bookTitle, '하늘 정원'), fill(c.total, '200'), last(c.addBook),

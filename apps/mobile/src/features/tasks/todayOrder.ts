@@ -50,7 +50,7 @@ function arrangeAutomatically<T extends { id: string }>(rows: readonly T[], { mi
     if (pinnedIds.has(row.id)) continue;
     (evening.has(row.id) ? later : day).push(row);
   }
-  return [...pinned, ...afterParents(day, links), ...later];
+  return [...pinned, ...afterParents(day, links), ...afterParents(later, links)];
 }
 
 /**

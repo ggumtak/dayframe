@@ -331,7 +331,12 @@ export function partitionDailyFocus(
   return { mitTasks, eveningTasks, restOverdue, restDue };
 }
 
-export interface TodayBadge { id: string; label: '지금' | '다음' | '추천' }
+export interface TodayBadge {
+  id: string;
+  label: '지금' | '다음' | '추천';
+  /** Its start button wears the word 시작. */
+  start?: boolean;
+}
 
 /** A recommendation is not a meeting in progress. Keep generic list fallbacks unbadged. */
 export function todayBadge(task: Task | null, now: number, recommended: boolean): TodayBadge | null {

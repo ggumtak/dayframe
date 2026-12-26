@@ -55,11 +55,11 @@ export function DayKindChip({ kind, dayLabel, compact = false, iconOnly = false,
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${dayLabel}${josa(dayLabel, '은/는')} ${option.label}`}
-      hitSlop={8} onPress={onToggle} onLongPress={onLongPress} delayLongPress={350}
+      hitSlop={10} onPress={onToggle} onLongPress={onLongPress} delayLongPress={350}
       style={({ pressed }) => [styles.chip, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.6 : 1 }]}>
       <Icon name={option.icon} size={12} color={colors.textMuted} />
       {showText ? (
-        <Txt variant="caption" tone="muted" numberOfLines={1} style={[styles.label, compact && styles.compactLabel]}>
+        <Txt variant="small" tone="muted" numberOfLines={1} style={[styles.label, compact && styles.compactLabel]}>
           {option.shortLabel}
         </Txt>
       ) : null}
@@ -156,7 +156,7 @@ export function useDayKindToggle(isoDate: string, _dayLabel = '오늘'): [DayKin
 }
 
 const styles = StyleSheet.create({
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, height: 22, borderRadius: 11 },
-  label: { fontWeight: '700' },
-  compactLabel: { maxWidth: 44 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, minHeight: 28, borderRadius: 14 },
+  label: { fontWeight: '600' },
+  compactLabel: { maxWidth: 52 },
 });
