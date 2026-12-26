@@ -51,14 +51,16 @@ export interface PillRecords {
   books(): PillBooks | undefined;
   /** What the disk says, read without opening the books: on a start no screen may need them, least of all offline. */
   saved(): Promise<PillBooks>;
-  /** Done once the alert at the end of the rest is cancelled or planned for the last change. */
-  alert(): Promise<unknown>;
+  /** Its listeners run after the one that cancels or plans the alert at the end of the rest. */
   onChange(fn: () => void): () => void;
   /** The app is in front again. */
   onReturn(fn: () => void): () => void;
 }
-/** An alert that takes longer waits for something else, such as an answer to Android's question. */
-const ALERT_MS = 2000;
+/**
+ * Once all listeners of a change have run and Android has been told of the alert, which it is a moment later. Its answer
+ * is not waited for: the app may be gone before it comes.
+ */
+const afterAlert = (fn: () => void) => void Promise.resolve().then(fn);
 
 /**
  * The running workout in the status bar. Nothing on the web or in an installed app from before the workout had a slot
@@ -71,7 +73,7 @@ export function createPill(native: Native | null, clock: () => number = Date.now
     /** Takes it down. Nothing brings it back before `resume`, whatever is still being saved. */
     drop() {
       left = true;
-      try { native?.dismissWorkout?.(); } catch { /* Signing out goes on. */ }
+      afterAlert(() => { try { native?.dismissWorkout?.(); } catch { /* Signing out goes on. */ } });
     },
     /** An account's records are open. */
     resume() {
@@ -85,7 +87,6 @@ export function createPill(native: Native | null, clock: () => number = Date.now
       let last: string | undefined;
       let start: PillBooks | undefined;
       let ended = false;
-      let waiting = false;
       const refresh = () => {
         if (ended) return;
         try {
@@ -106,39 +107,23 @@ export function createPill(native: Native | null, clock: () => number = Date.now
           else if (native.showWorkout?.(pill) === false) last = undefined;
         } catch { /* An unreadable workout says nothing about the one shown. */ }
       };
-      // The sound at the end of a rest comes first: drawing holds everything up for a moment. A listener after this one
-      // may be what sets the alert, so it is asked for once all have run.
-      const later = async () => {
-        if (waiting) return;
-        waiting = true;
-        await Promise.resolve();
-        let alert: Promise<unknown> | undefined;
-        while (alert !== records.alert()) {
-          alert = records.alert();
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          await Promise.race([alert, new Promise(done => { timer = setTimeout(done, ALERT_MS); })]).catch(() => {});
-          clearTimeout(timer);
-        }
-        waiting = false;
-        refresh();
-      };
       const begin = () => {
         void records.saved().then(books => {
           if (!left && records.books()) start = books;
-          return later();
+          refresh();
         }).catch(() => { /* The books tell once they are open. */ });
       };
       const stops = [records.onChange(() => {
         // At once, so that nothing read of an account outlives it.
         if (left || !records.books()) refresh();
-        else void later();
+        else afterAlert(refresh);
       }), records.onReturn(() => {
         // Notifications may have been allowed meanwhile, or this one stopped with the app.
         if (last !== 'null') last = undefined;
-        void later();
+        refresh();
       })];
       restart = begin;
-      void later();
+      refresh();
       begin();
       // Swiping the app away ends this too, but not the workout.
       return () => {

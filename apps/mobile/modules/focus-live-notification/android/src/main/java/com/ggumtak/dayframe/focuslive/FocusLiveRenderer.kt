@@ -109,8 +109,10 @@ internal object FocusLiveRenderer {
   const val WORKOUT_NOTIFICATION_ID = 42080
   private const val WORKOUT_GROUP_NOTIFICATION_ID = 42081
   private const val WORKOUT_GROUP = "workout"
-  /** Longer than any workout is shown without being drawn again. */
-  private const val WORKOUT_GROUP_MS = 6 * 3_600_000L
+  /** The group outlives the workout in it: going first, it would take that along, which reads as swiped away. */
+  private const val WORKOUT_GROUP_EXTRA_MS = 60_000L
+  /** What the group standing was last given as the end of the workout. */
+  private var workoutGroupUntil = 0L
   private const val REQ_OPEN_FOCUS = 42100
   private const val REQ_ACTION_TOGGLE = 42101
   private const val REQ_ACTION_EXTEND = 42102
@@ -316,19 +318,19 @@ internal object FocusLiveRenderer {
     notification(ctx, state, System.currentTimeMillis(), if (chipNeedsText) chip else null, leaving)
 
   fun postWorkout(ctx: Context, state: LiveState, chip: String, leaving: Leaving) {
-    runCatching { groupWorkout(ctx) }
+    runCatching { groupWorkout(ctx, leaving.until) }
     NotificationManagerCompat.from(ctx).notify(WORKOUT_NOTIFICATION_ID, workoutNotification(ctx, state, chip, leaving))
   }
 
   /**
    * Android 16 pools an app's loose notifications and mutes what joins them, so the alert at the end of the rest would
    * come without its sound. A group with a summary is left alone. The summary itself is never seen: a group of one is
-   * drawn as that one.
+   * drawn as that one. Each set puts off its end with the workout's.
    */
-  private fun groupWorkout(ctx: Context) {
+  private fun groupWorkout(ctx: Context, until: Long) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
     val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    if (manager.activeNotifications.any { it.id == WORKOUT_GROUP_NOTIFICATION_ID }) return
+    if (workoutGroupUntil == until && manager.activeNotifications.any { it.id == WORKOUT_GROUP_NOTIFICATION_ID }) return
     ensureChannel(ctx)
     manager.notify(WORKOUT_GROUP_NOTIFICATION_ID, NotificationCompat.Builder(ctx, CHANNEL_ID)
       .setSmallIcon(resolveSmallIcon(ctx))
@@ -336,8 +338,9 @@ internal object FocusLiveRenderer {
       .setGroupSummary(true)
       .setSilent(true)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setTimeoutAfter(WORKOUT_GROUP_MS)
+      .setTimeoutAfter((until - System.currentTimeMillis()).coerceAtLeast(0L) + WORKOUT_GROUP_EXTRA_MS)
       .build())
+    workoutGroupUntil = until
   }
 
   fun cancelWorkout(ctx: Context) {
@@ -352,8 +355,11 @@ internal object FocusLiveRenderer {
     manager.activeNotifications.any { it.id == WORKOUT_NOTIFICATION_ID }
   }.getOrDefault(true)
 
-  /** How a workout's notification goes: the system takes it away at `at`, and `told` is sent then or when it is swiped. */
-  class Leaving(val at: Long, val told: PendingIntent)
+  /**
+   * How a workout's notification goes: the system takes it away at `at`, and `told` is sent then or when it is swiped.
+   * `until`: when the workout itself is given up.
+   */
+  class Leaving(val at: Long, val until: Long, val told: PendingIntent)
 
   private fun notification(
     ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null,

@@ -26,11 +26,26 @@ internal data class Workout(
 internal const val REST_GRACE_MS = 2_000L
 
 /**
+ * Android puts off an alarm asked for less than 5 s ahead. A rest this short is ended by the running app instead, and
+ * should that be gone, by the system before the time falls under zero.
+ */
+internal const val SHORT_REST_MS = 6_000L
+internal const val SHORT_GRACE_MS = 400L
+internal fun endsSoon(workout: Workout, now: Long) = workout.rests(now) && workout.restEnd - now < SHORT_REST_MS
+
+/**
  * When the system itself is to take away the notification drawn at `now`. An alarm can be late or refused, and a rest
  * would go on counting past zero.
  */
-internal fun workoutExpiry(workout: Workout, now: Long) =
-  if (workout.rests(now)) (workout.restEnd + REST_GRACE_MS).coerceAtMost(workout.until) else workout.until
+internal fun workoutExpiry(workout: Workout, now: Long) = if (!workout.rests(now)) workout.until
+  else (workout.restEnd + if (endsSoon(workout, now)) SHORT_GRACE_MS else REST_GRACE_MS).coerceAtMost(workout.until)
+
+/**
+ * When a notification went, by the clock since boot. A process started only to hear of it hears late, so for one that
+ * has drawn nothing yet its start counts.
+ */
+internal fun wentAt(now: Long, processStart: Long, drawn: Boolean) =
+  if (!drawn && now - processStart in 0L until 3_000L) processStart else now
 
 /**
  * Whether an alarm may draw a notification that is not there any more. Not one taken down before its time, and not one

@@ -15,16 +15,15 @@ export const dropWorkoutPill = pill.drop;
 export const resumeWorkoutPill = pill.resume;
 
 /**
- * Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. `alert`: the
- * last change to the alert at the end of a rest, which goes before.
+ * Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. Used after
+ * the effect that sets the alert at the end of a rest: that goes first.
  */
-export function useWorkoutPill(owner: string | undefined, loading: boolean, alert: () => Promise<unknown>) {
+export function useWorkoutPill(owner: string | undefined, loading: boolean) {
   const signedOut = !owner && !loading;
   useEffect(() => {
     if (signedOut) dropWorkoutPill();
     if (!owner) return;
     return pill.watch({
-      alert,
       books: () => recordOwner() === owner ? { workouts: workoutSnapshot(owner), programs: programSnapshot(owner) } : undefined,
       saved: () => savedBooks(recordDisk.getStrict, owner),
       onChange(fn) {
@@ -36,5 +35,5 @@ export function useWorkoutPill(owner: string | undefined, loading: boolean, aler
         return () => listener.remove();
       },
     });
-  }, [owner, signedOut, alert]);
+  }, [owner, signedOut]);
 }

@@ -42,7 +42,6 @@ function phone() {
     workouts: undefined as WorkoutBook | null | undefined,
     programs: undefined as ProgramBook | null | undefined,
     disk: savedRows(null),
-    alert: Promise.resolve() as Promise<unknown>,
     pill: createPill(null),
     change: () => {},
     comeBack: () => {},
@@ -63,7 +62,6 @@ function phone() {
       app.close = app.pill.watch({
         books: () => app.signedIn ? { workouts: app.workouts, programs: app.programs } : undefined,
         saved: () => app.disk,
-        alert: () => app.alert,
         onChange(fn) { app.change = fn; return () => { app.change = () => {}; }; },
         onReturn(fn) { app.comeBack = fn; return () => { app.comeBack = () => {}; }; },
       })!;
@@ -220,45 +218,41 @@ test('every way out of an account drops the workout before anything is awaited',
   assert.ok(session.indexOf('resumeWorkoutPill()') > session.indexOf('claimLocalData(next'));
 });
 
-test('the alert at the end of the rest is cancelled and planned before the notification is touched', async () => {
+test('Android is told of the alert first, and its answer is not waited for', async () => {
   const { app, shown } = phone();
   await app.open();
   const { draft, book } = running();
   await app.save(book);
-  let cancelled = () => {}, planned = () => {};
-  // As the session does it: its listener may run after this one.
-  app.workouts = saveLive(book, { ...draft, rest: adjust(draft.rest!, 5, start) }, draft.id);
-  app.change();
-  app.alert = new Promise<void>(done => { cancelled = done; });
-  await settled();
-  assert.equal(shown.length, 1);
-  // Another change while the first alert is on its way waits for its own.
-  app.workouts = saveLive(book, { ...draft, rest: null }, draft.id);
-  app.change();
-  app.alert = new Promise<void>(done => { planned = done; });
-  cancelled();
-  await settled();
-  assert.equal(shown.length, 1);
-  planned();
-  await settled();
-  assert.equal(shown.length, 2);
-  assert.equal(shown[1]?.restEnd, 0);
-  // One that failed holds nothing up.
-  app.alert = Promise.reject(new Error('refused'));
+  const told: number[] = [];
+  // As `cancelAlert` does it, from the listener before this one. It never gets an answer.
+  const alert = () => { void Promise.resolve().then(() => { told.push(shown.length); return new Promise(() => {}); }); };
+  for (const end of [saveLive(book, { ...draft, rest: adjust(draft.rest!, -5, start) }, draft.id),
+    saveLive(book, { ...draft, rest: adjust(draft.rest!, -10, start) }, draft.id), finish(book, draft, false, start + MIN)]) {
+    app.workouts = end;
+    app.programs = new Map();
+    alert();
+    app.change();
+    // Nothing but what is already waiting to run: the process may end here.
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  assert.deepEqual(told, [1, 2, 3]);
+  assert.deepEqual(shown.slice(1).map(pill => pill && pill.restEnd), [start + 85_000, start + 80_000, null]);
+
   await app.save(book);
-  assert.equal(shown.length, 3);
+  alert();
+  app.pill.drop();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(told.at(-1), 5);
+  assert.equal(shown.at(-1), null);
 });
 
-test('an alert waiting for an answer holds the notification up two seconds at most', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { app, shown } = phone();
-  await app.open();
-  app.alert = new Promise(() => {});
-  await app.save(running().book);
-  assert.equal(shown.length, 0);
-  t.mock.timers.tick(2000);
-  await settled();
-  assert.equal(shown.length, 1);
+test('the session sets the alert before it draws, also as an account is signed out by itself', () => {
+  const session = readFileSync(new URL('../../data/session.tsx', import.meta.url), 'utf8');
+  assert.ok(session.indexOf('useWorkoutPill(owner') > session.indexOf("scheduleAlert('workout'"));
+  const out = session.slice(session.indexOf("event === 'SIGNED_OUT'"));
+  assert.ok(out.indexOf("cancelAlert('workout')") < out.indexOf('dropWorkoutPill()'));
 });
 
 test('refused for lack of permission, it is asked again on the way back, and then no more', async () => {
@@ -368,7 +362,7 @@ test('a forgotten workout is not shown, and comes back with its next set', async
 
 test('an app from before the workout slot, or no app at all, is left alone', () => {
   const never = () => assert.fail('nothing to read for');
-  const records = { books: never, saved: never, alert: never, onChange: never, onReturn: never };
+  const records = { books: never, saved: never, onChange: never, onReturn: never };
   assert.equal(createPill(null).watch(records), undefined);
   // What 3.9.2 has: `show` and `dismiss` are the focus timer's.
   const pill = createPill({ show: never, dismiss: never } as object);

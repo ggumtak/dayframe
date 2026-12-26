@@ -54,10 +54,6 @@ async function detachAccount(previous: string | null) {
   if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
 }
 
-/** The last change to the alert at the end of a workout's rest. */
-let restAlert: Promise<void> = Promise.resolve();
-const latestRestAlert = () => restAlert;
-
 function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
   const open = recordOwner();
   // Before anything is awaited: what is still being saved must not bring its title back.
@@ -85,7 +81,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   usePreferenceSync(account?.id);
   useRecordSync(account?.id);
   useFilterNames(account?.id);
-  useWorkoutPill(account?.id, isLoading, latestRestAlert);
 
   const owner = account?.id;
   // Planning's foreground observer, clock and device sync live in PlanningBridge (one per signed-in shell).
@@ -104,13 +99,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (end == null) return;
       if (end === last) return;
       last = end;
-      restAlert = end > Date.now() ? scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.') : cancelAlert('workout');
+      void (end > Date.now() ? scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.') : cancelAlert('workout'));
     }
     refresh(owner);
     const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
     const programs = onRecordChange(programDiskPrefix(owner), () => refresh(owner));
     return () => { regular(); programs(); };
   }, [owner]);
+  // After the effect above: drawing holds everything up for a moment, and the alert must not wait for it.
+  useWorkoutPill(owner, isLoading);
 
   useEffect(() => {
     if (!isConfigured) {
@@ -156,6 +153,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
+        // Both at once, Android told of the alert first: at the very end of a rest it would still sound.
+        const silenced = cancelAlert('workout');
         dropWorkoutPill();
         setClaimedAccount(null);
         const cleanup = ownership.then(async () => {
@@ -165,7 +164,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
-        void Promise.all([cancelAlert('workout'), clearReminders(), saveWidget(null)]).catch(() => {});
+        void Promise.all([silenced, clearReminders(), saveWidget(null)]).catch(() => {});
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;

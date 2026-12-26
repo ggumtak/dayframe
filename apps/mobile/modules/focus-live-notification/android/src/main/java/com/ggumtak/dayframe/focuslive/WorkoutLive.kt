@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -113,7 +114,8 @@ internal object WorkoutLive {
       takeDown(app)
       return
     }
-    if (SystemClock.elapsedRealtime() >= intent.getLongExtra(EXTRA_GOES, Long.MAX_VALUE)) {
+    val went = wentAt(SystemClock.elapsedRealtime(), Process.getStartElapsedRealtime(), drawn = drawnAt > 0L)
+    if (went >= intent.getLongExtra(EXTRA_GOES, Long.MAX_VALUE)) {
       // The rest is over and its alarm late. The workout goes on.
       if (!FocusLiveRenderer.workoutPosted(app)) draw(app)
       return
@@ -141,7 +143,8 @@ internal object WorkoutLive {
 
   /** Dayframe came to the front or left it. */
   fun appMoved(context: Context) {
-    if (!FocusLiveRenderer.chipNeedsText) return
+    // Elsewhere only a drawing still waiting is hurried up: the app may be put aside before its turn.
+    if (!FocusLiveRenderer.chipNeedsText && drawing == null) return
     val app = context.applicationContext
     leftAt = if (FocusOverlay.isAppVisible) 0L else SystemClock.elapsedRealtime()
     main.post { runCatching { appMovedNow(app) } }
@@ -150,7 +153,7 @@ internal object WorkoutLive {
   @Synchronized
   private fun appMovedNow(app: Context) {
     val workout = load(app) ?: return
-    if (!workout.rests(System.currentTimeMillis())) return
+    if (drawing == null && !workout.rests(System.currentTimeMillis())) return
     startCounting(app, workout)
     draw(app)
   }
@@ -161,7 +164,8 @@ internal object WorkoutLive {
     runCatching { app.startService(Intent(app, WorkoutRestService::class.java)) }
   }
 
-  private var drawing: Context? = null
+  /** Set while the next drawing comes from this process, not from the alarm. */
+  @Volatile private var drawing: Context? = null
   private val tick = Runnable { runCatching { onTick() } }
 
   @Synchronized
@@ -202,7 +206,8 @@ internal object WorkoutLive {
     schedule(app, nextWorkoutDraw(workout, now, minutes = FocusLiveRenderer.chipNeedsText))
     followScreen(app, FocusLiveRenderer.chipNeedsText && workoutCountsSeconds(workout, now) && !FocusOverlay.isAppVisible)
     main.removeCallbacks(tick)
-    if (seconds) again(app, nextRestSecond(workout, now)) else drawing = null
+    drawing = null
+    if (seconds) again(app, nextRestSecond(workout, now)) else if (endsSoon(workout, now)) again(app, workout.restEnd - now)
     return true
   }
 
@@ -262,9 +267,9 @@ internal object WorkoutLive {
    */
   private fun leaving(app: Context, workout: Workout, now: Long): FocusLiveRenderer.Leaving {
     val at = workoutExpiry(workout, now)
-    return FocusLiveRenderer.Leaving(at, broadcast(app, REQ_LEFT, receiver(app, FocusLiveActionReceiver.ACTION_WORKOUT_LEFT)
+    return FocusLiveRenderer.Leaving(at, workout.until, broadcast(app, REQ_LEFT, receiver(app, FocusLiveActionReceiver.ACTION_WORKOUT_LEFT)
       .setData(Uri.fromParts("workout", workout.session, at.toString()))
-      .putExtra(EXTRA_GOES, SystemClock.elapsedRealtime() + (at - now).coerceAtLeast(0L))))
+      .putExtra(EXTRA_GOES, SystemClock.elapsedRealtime() + (at - System.currentTimeMillis()).coerceAtLeast(0L))))
   }
 
   /** Also the way back to minutes for a process ended in the middle of a rest. */

@@ -55,7 +55,12 @@ class WorkoutRulesTest {
   @Test fun anEndedRestGoesByItselfWithoutTheAlarm() {
     val rest = workout(restEnd = start + 90_000)
     assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, start))
-    assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, rest.restEnd - 1))
+    assertEquals(rest.restEnd + REST_GRACE_MS, workoutExpiry(rest, rest.restEnd - SHORT_REST_MS))
+    // Too short for an alarm: gone before the time reads under zero.
+    assertEquals(rest.restEnd + SHORT_GRACE_MS, workoutExpiry(rest, rest.restEnd - SHORT_REST_MS + 1))
+    assertEquals(rest.restEnd + SHORT_GRACE_MS, workoutExpiry(rest, rest.restEnd - 1))
+    assertFalse(endsSoon(rest, rest.restEnd))
+    assertFalse(endsSoon(workout(), start))
     // Drawn again after the rest, or without one, it stays for as long as the workout does.
     assertEquals(rest.until, workoutExpiry(rest, rest.restEnd))
     assertEquals(rest.until, workoutExpiry(workout(restStart = start), start + min))
@@ -88,6 +93,12 @@ class WorkoutRulesTest {
     assertFalse("taken down before its time", mayReturn(expires, held = false, now = start + 30_000))
     assertFalse("stopped with its service", mayReturn(expires, held = true, now = start + 30_000))
     assertFalse("stopped with its service, the alarm late", mayReturn(expires, held = true, now = expires + min))
+  }
+
+  @Test fun aSwipeHeardLateIsStillASwipe() {
+    assertEquals("the process was started to hear of it", 10_000L, wentAt(10_350L, processStart = 10_000L, drawn = false))
+    assertEquals("it drew the notification itself", 10_350L, wentAt(10_350L, processStart = 10_000L, drawn = true))
+    assertEquals("it was there for something else", 90_000L, wentAt(90_000L, processStart = 10_000L, drawn = false))
   }
 
   @Test fun aBurstOfTapsIsDrawnAtItsStartAndEnd() {
