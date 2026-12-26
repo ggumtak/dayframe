@@ -5,14 +5,16 @@ import { test } from 'node:test';
 import { act, createElement, Fragment, useImperativeHandle, useLayoutEffect } from 'react';
 import ts from 'typescript';
 
-import { programLimits } from '../../../../../packages/shared/workoutProgram.ts';
+import { groupsKey, programLimits } from '../../../../../packages/shared/workoutProgram.ts';
 import { transferableDeviceKey } from '../backup/device.ts';
 import { recordKeys } from '../sync/records.ts';
 import { type Entry, openDraft } from './model.ts';
 import { initialGroups, updateResult } from './program/live.ts';
+import type { WorkoutPair } from './program/regular.ts';
+import { programDiskPrefix } from './program/replica.ts';
 import { groupsFor, saveGroups } from './program/state.ts';
 import { createProgramView } from './program/view.ts';
-import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, snapshotRoutine } from './routineDraftsModel.ts';
+import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, saveRoutineEdit, snapshotRoutine } from './routineDraftsModel.ts';
 import { routines, routinesKey, saveEntry, workoutPrefix } from './state.ts';
 
 const key = 'dayframe-routine-drafts-v1';
@@ -21,6 +23,16 @@ const original: Entry = {
 };
 const other = { ...original, id: 'two', name: 'B' };
 const resumed = '작성 중이던 기록을 불러왔어요.';
+
+test('repeating the same save against a changed source reuses its conflict copy', () => {
+  const draft = { ...openDraft(original, false, []), name: 'mine' };
+  const meta = initialGroups(draft);
+  const pair = { workouts: saveEntry(new Map(), { ...original, name: 'theirs' }), programs: new Map() };
+  const submit = (current: WorkoutPair) => saveRoutineEdit(current, draft, meta, '2026-12-20');
+  const once = submit(pair);
+  assert.deepEqual(routines(once.workouts).map(p => p.name), ['theirs', 'mine · 보관본']);
+  assert.deepEqual(submit(once), once);
+});
 
 test('only complete routine drafts are read, with a separate slot for an unnamed new routine', () => {
   const draft = openDraft(original, false, []);
@@ -44,7 +56,7 @@ test('only complete routine drafts are read, with a separate slot for an unnamed
     { ...edit, slots: [{ block: 0, exercise: 0, groups: [{ ...changed[0].groups[0], sets: 3 }] }] }]) {
     assert.deepEqual(parse({ ...valid, drafts: { new: fresh, 'routine:one': bad } })?.drafts, { new: fresh });
   }
-  assert.equal(putRoutineDraft(null, 'first', routineKey(original), snapshotRoutine(draft, initialGroups(draft))), null);
+  assert.equal(putRoutineDraft(null, 'first', routineKey(original), snapshotRoutine(draft, initialGroups(draft)), [original]), null);
   assert.equal(putRoutineDraft(null, 'first', 'new', snapshotRoutine(openDraft(null, false, []), [])), null);
   assert.ok(!recordKeys.includes(key));
   assert.equal(transferableDeviceKey(key), false);
@@ -101,11 +113,15 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     noop as useLogicalTodayKey, noop as sayDone, noop as Temporal, noop as deviceTimeZone, noop as formatDate, noop as logicalDateForInstant };
   export default {
     getAllKeys: async () => [...phone.disk.keys()],
-    multiGet: async keys => keys.map(k => [k, phone.disk.get(k) ?? null]),
+    multiGet: async keys => {
+      if (keys.includes(phone.failRead)) throw Error('unreadable');
+      return keys.map(k => [k, phone.disk.get(k) ?? null]);
+    },
     multiSet: async pairs => {
       if (phone.fail && pairs.some(([k]) => k === phone.fail)) throw Error('disk full');
       if (phone.hold && pairs.some(([k]) => k === phone.hold.key)) await phone.hold.write.promise;
       for (const [k,v] of pairs) { phone.writes.push(k); phone.disk.set(k, v); }
+      if (pairs.some(([k]) => k === phone.loseReply)) { phone.loseReply = ''; throw Error('lost reply'); }
     },
     multiRemove: async keys => keys.forEach(k => phone.disk.delete(k)),
   };
@@ -117,7 +133,7 @@ test('routine drafts on the phone', async t => {
   let local: typeof import('../../lib/localStore.ts');
   const phone = {
     owner: 'first' as string | null, disk: new Map<string, string>(), writes: [] as string[], fail: '', focused: true, legacy: false,
-    hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
+    failRead: '', loseReply: '', hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
     view: () => createProgramView()(storage.programSnapshot(phone.owner!), undefined, '2026-12-20'),
   };
   const win = { HTMLIFrameElement: class {} };
@@ -201,13 +217,121 @@ test('routine drafts on the phone', async t => {
     await storage.accessWorkouts('first', b => saveEntry(b, value, source));
   });
   t.beforeEach(async () => {
-    Object.assign(phone, { owner: 'first', focused: true, fail: '', hold: undefined, legacy: false, writes: [], disk: new Map() });
+    Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
+      legacy: false, writes: [], disk: new Map() });
     await launch();
     await act(async () => {
       await storage.accessWorkouts('first', book => saveEntry(saveEntry(book, original), other));
     });
   });
   t.afterEach(unmount);
+
+  for (const removed of [false, true]) await t.test('returning to the old source keeps an edit after a remote ' +
+    (removed ? 'deletion' : 'change'), async () => {
+    await tap('A 편집');
+    await type(name, 'in progress');
+    await tick(1000);
+    await update(removed ? null : { ...original, name: 'theirs' });
+    await type(name, 'A');
+    await back();
+    await restart();
+    await tap(removed ? '이 초안 이어 쓰기 · A' : 'theirs 편집');
+    get(resumed);
+    assert.equal(input(), 'A');
+    await tap('저장');
+    assert.ok(plans().some(p => p.name === 'A · 보관본'));
+  });
+
+  await t.test('a failed draft read blocks writes until the saved slots can be merged', async () => {
+    await tap('A 편집');
+    await type(name, 'kept');
+    await back();
+    const before = phone.disk.get(key);
+    phone.failRead = key;
+    await restart();
+    await tap('B 편집');
+    await type(name, 'typing');
+    await tick(1000);
+    assert.equal(input(), 'typing');
+    assert.equal(phone.disk.get(key), before);
+    phone.failRead = '';
+    await emit('change', 'background');
+    await restart();
+    assert.equal(drafts()['routine:one'].edited.name, 'kept');
+    assert.equal(drafts()['routine:two'].edited.name, 'typing');
+  });
+
+  await t.test('the first write after a read error never erases an unseen draft in the same slot', async () => {
+    await tap('A 편집');
+    await type(name, 'unseen');
+    await back();
+    phone.failRead = key;
+    await restart();
+    await tap('A 편집');
+    assert.equal(input(), 'A');
+    phone.failRead = '';
+    await type(name, 'separate');
+    await tick(1000);
+    await tap('저장');
+    assert.equal(plans()[0].name, 'separate');
+    await restart();
+    await tap('separate 편집');
+    assert.equal(input(), 'unseen');
+  });
+
+  await t.test('a failed autosave retries without another keystroke on background and leaving', async () => {
+    await tap('A 편집');
+    for (const event of ['background', 'back']) {
+      phone.fail = key;
+      await type(name, event);
+      await tick(1000);
+      assert.notEqual(drafts()['routine:one']?.edited.name, event);
+      phone.fail = '';
+      if (event === 'background') await emit('change', event);
+      else await back();
+      assert.equal(drafts()['routine:one'].edited.name, event);
+    }
+  });
+
+  for (const trigger of ['background', 'blur', 'reopen']) await t.test('a failed discard retries on ' + trigger, async () => {
+    await tap('A 편집');
+    await type(name, 'discard me');
+    await back();
+    await tap('A 편집');
+    await tap('지우기');
+    phone.fail = key;
+    await tap('삭제');
+    assert.ok(drafts()['routine:one']);
+    phone.fail = '';
+    if (trigger === 'background') await emit('change', 'background');
+    if (trigger === 'blur') { phone.focused = false; await render(); }
+    if (trigger === 'reopen') {
+      await tap('A 편집');
+      assert.equal(input(), 'A');
+      await back();
+    }
+    await restart();
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a linked set still follows after restart, a manually filled field does not', async () => {
+    await tap('새 루틴');
+    await tap('운동 추가');
+    await type('운동 이름', 'Row');
+    await tap('추가');
+    await tap('닫기');
+    await tap('Row 세트 추가');
+    await type('Row 1세트 무게 kg', '2');
+    await type('Row 2세트 횟수', '7');
+    assert.equal(input('Row 2세트 무게 kg'), '2');
+    await back();
+    await restart();
+    await tap('새 루틴');
+    await type('Row 1세트 무게 kg', '25');
+    await type('Row 1세트 횟수', '9');
+    assert.equal(input('Row 2세트 무게 kg'), '25');
+    assert.equal(input('Row 2세트 횟수'), '7');
+  });
 
   await t.test('untouched, cancelled add and reverted edits leave no draft', async () => {
     await tap('새 루틴');
@@ -478,9 +602,10 @@ test('routine drafts on the phone', async t => {
     await tap('both 편집');
     assert.equal(input(), 'both');
     assert.equal(find(resumed), undefined);
+    assert.deepEqual(drafts(), {});
   });
 
-  await t.test('a new routine saved just before termination does not occupy the new slot again', async () => {
+  await t.test('a saved new routine does not occupy the new slot again, even after a rename', async () => {
     await tap('새 루틴');
     await type(name, 'complete');
     await tap('운동 추가');
@@ -490,11 +615,118 @@ test('routine drafts on the phone', async t => {
     await emit('change', 'inactive');
     const oldDraft = phone.disk.get(key)!;
     await tap('저장');
+    const saved = plans().find(p => p.name === 'complete')!;
+    await update({ ...saved, name: 'renamed' }, saved);
     phone.disk.set(key, oldDraft);
     await restart();
     await tap('새 루틴');
     assert.equal(input(), '');
     assert.equal(find(resumed), undefined);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('only the saved conflict copy clears its draft after a stop before cleanup', async () => {
+    await tap('A 편집');
+    await type(name, 'mine');
+    await back();
+    const draft = phone.disk.get(key)!;
+    await update(null);
+    await act(async () => {
+      await storage.accessWorkouts('first', b => saveEntry(b, { ...original, id: 'unrelated', name: 'mine · 보관본' }));
+    });
+    await restart();
+    await tap('이 초안 이어 쓰기 · mine');
+    await tap('저장');
+    assert.equal(plans().filter(p => p.name === 'mine · 보관본').length, 2);
+    phone.disk.set(key, draft);
+    await restart();
+    assert.equal(find('이 초안 이어 쓰기 · mine'), undefined);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a pre-upgrade draft saved without typing again also survives a lost reply and restart', async () => {
+    const legacy = { source: original, before: null, edited: { ...original, name: 'mine' }, slots: null };
+    phone.disk.set(key, JSON.stringify({ version: 1, owner: 'first', drafts: { 'routine:one': legacy } }));
+    await update({ ...original, name: 'theirs' });
+    await restart();
+    await tap('theirs 편집');
+    phone.loseReply = workoutPrefix('first') + routinesKey;
+    await tap('저장');
+    get('저장 실패 · 다시 시도');
+    await restart();
+    assert.deepEqual(plans().map(p => p.name), ['theirs', 'B', 'mine · 보관본']);
+    assert.deepEqual(drafts(), {});
+  });
+
+  for (const conflict of [false, true]) await t.test('retry after losing the reply for ' +
+    (conflict ? 'a conflict copy' : 'a group edit') + ' saves once', async () => {
+    await tap('A 편집');
+    await tap('Lift 1세트 상세');
+    await tap('워밍업');
+    await tap('저장');
+    if (conflict) await update({ ...original, name: 'theirs' });
+    phone.loseReply = programDiskPrefix('first') + groupsKey;
+    await tap('저장');
+    get('저장 실패 · 다시 시도');
+    await tap('저장 실패 · 다시 시도');
+    assert.equal(plans().length, conflict ? 3 : 2);
+    const saved = plans().find(p => p.name === (conflict ? 'A · 보관본' : 'A'))!;
+    assert.equal(groupsFor(storage.programSnapshot('first')!, saved)?.slots[0].groups[0].kind, 'warmup');
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a second editor saving the same draft while the first copy is in flight makes only one', async () => {
+    await tap('A 편집');
+    await type(name, 'mine');
+    await update({ ...original, name: 'theirs' });
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: workoutPrefix('first') + routinesKey, write };
+    await tap('저장');
+    await back();
+    await tap('theirs 편집');
+    assert.equal(input(), 'mine');
+    await tap('저장');
+    await act(async () => { write.resolve(); });
+    assert.deepEqual(plans().map(p => p.name), ['theirs', 'B', 'mine · 보관본']);
+    assert.deepEqual(drafts(), {});
+  });
+
+  await t.test('a draft begun during recovery keeps current groups only on matching exercises and set counts', async () => {
+    const source: Entry = { ...original, blocks: [...original.blocks, [['Row', [['', '', 90, false]]]], [['Press', [['', '', 90, false]]]]] };
+    await update(source);
+    phone.legacy = true;
+    await render();
+    await tap('A 편집');
+    await tap('Lift 세트 추가');
+    await type('Row 비고', 'keep');
+    await tap('Press 메뉴');
+    await tap('교체');
+    await tap('다른 운동 찾기');
+    await type('운동 이름', 'Curl');
+    await tap('교체');
+    await back();
+    assert.equal(drafts()['routine:one'].slots, null);
+    const group = { id: 'g', kind: 'warmup' as const, sets: 1, reps: null, targetRpe: null };
+    const slot = { block: 1, exercise: 0, groups: [group] };
+    // The old row also had Curl. The draft replaced Press, so that earlier Curl's group must stay detached.
+    const basis = structuredClone(source);
+    basis.blocks[2][0][0] = 'Curl';
+    await storage.accessPrograms('first', b => saveGroups(b, { id: source.id, basis,
+      slots: [{ block: 0, exercise: 0, groups: [{ ...group, sets: 2 }] }, slot, { ...slot, block: 2 }] }));
+    phone.legacy = false;
+    await restart();
+    await tap('A 편집');
+    get('워밍업 1세트');
+    get('Lift 3세트 상세');
+    get('Curl 1세트 상세');
+    await tap('저장');
+    assert.equal(plans().length, 2);
+    const saved = groupsFor(storage.programSnapshot('first')!, plans()[0])!;
+    assert.deepEqual(saved.basis, plans()[0]);
+    assert.deepEqual(saved.slots[1], slot);
+    assert.equal(saved.slots[0].groups[0].kind, 'work');
+    assert.equal(saved.slots[0].groups[0].sets, 3);
+    assert.equal(saved.slots[2].groups[0].kind, 'work');
   });
 
   await t.test('an earlier rename leaves groups attached after a restart without a spurious conflict', async () => {
@@ -606,6 +838,49 @@ test('routine drafts on the phone', async t => {
     await tap('새 루틴');
     assert.equal(input(), '');
     assert.equal(find(resumed), undefined);
+  });
+
+  await t.test('a half-typed exercise is retried after a failed write, and goes with the routine it was saved with', async () => {
+    await tap('A 편집');
+    await tap('운동 추가');
+    phone.fail = key;
+    await type(exercise, 'Half ro');
+    await tick(1000);
+    assert.equal(phone.disk.has(key), false);
+    phone.fail = '';
+    await emit('change', 'background');
+    assert.deepEqual(drafts()['routine:one'].adding, { name: 'Half ro' });
+    await restart();
+    // The list has looked through the drafts by now. The routine itself is as it was saved.
+    assert.ok(drafts()['routine:one']);
+    await tap('A 편집');
+    assert.equal(input(exercise), 'Half ro');
+    await tap('닫기');
+    await type(name, 'A+');
+    await tick(1000);
+    await update({ ...original, name: 'theirs' });
+    const left = phone.disk.get(key)!;
+    await tap('저장');
+    assert.ok(plans().some(p => p.name === 'A+ · 보관본'));
+    // Stopped between the save and the removal of the draft.
+    phone.disk.set(key, left);
+    await restart();
+    assert.deepEqual(drafts(), {});
+    await tap('새 루틴');
+    await type(name, 'New');
+    await tap('운동 추가');
+    await type(exercise, 'Row');
+    await tap('추가');
+    await type(exercise, 'Half');
+    await tick(1000);
+    const fresh = phone.disk.get(key)!;
+    await back();
+    await tap('저장');
+    phone.disk.set(key, fresh);
+    await restart();
+    await tap('새 루틴');
+    assert.equal(find(exercise), undefined);
+    assert.equal(input(), '');
   });
 
   await t.test('the default rest is set where exercises are added, for new ones only and for one account only', async () => {

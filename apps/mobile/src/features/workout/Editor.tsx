@@ -82,12 +82,13 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit,
+export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit, links,
   unfinished, onNewExercise, details, max, program, openWeeks, guide, top }: {
   details?: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean;
   /** Above the exercises, below the name in a routine. */
   top?: ReactElement;
-  onRoutineEdit?: (draft: Draft, groups: ExerciseGroups[]) => void;
+  links?: Map<string, Following>;
+  onRoutineEdit?: (draft: Draft, groups: ExerciseGroups[], following: Map<string, Following>) => void;
   /** A half-typed new exercise from an earlier visit. It opens where it was left. */
   unfinished?: NewExercise; onNewExercise?: (next: NewExercise) => void;
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
@@ -100,7 +101,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const [{ draft: d, following, counts, meta, warmups }, setDraft] = useState(() => {
     const meta = details ?? [];
     const warmups = warmupIds(meta);
-    return { draft: initial, following: initialFollowing(initial, live), counts: setCounts(live ? initial.blocks : [], warmups),
+    return { draft: initial, following: links ?? initialFollowing(initial, live), counts: setCounts(live ? initial.blocks : [], warmups),
       meta, warmups };
   });
   const [detailId, showDetail] = useState<string>();
@@ -308,7 +309,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const ignore = groups === meta ? warmups : warmupIds(groups);
     const recount = live && (!valueOnly || groups !== meta);
     setDraft({ draft: next, following: nextFollowing, meta: groups, warmups: ignore, counts: recount ? setCounts(next.blocks, ignore) : counts });
-    if (!live) return onRoutineEdit?.(next, groups);
+    if (!live) return onRoutineEdit?.(next, groups, nextFollowing);
     if (!valueOnly) {
       const nextSpot = current(next, ignore);
       if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
