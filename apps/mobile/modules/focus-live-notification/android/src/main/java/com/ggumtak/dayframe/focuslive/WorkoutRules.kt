@@ -32,19 +32,30 @@ internal const val REST_GRACE_MS = 2_000L
 internal fun workoutExpiry(workout: Workout, now: Long) =
   if (workout.rests(now)) (workout.restEnd + REST_GRACE_MS).coerceAtMost(workout.until) else workout.until
 
-/** Whether a notification with this expiry went by itself, rather than by the owner's hand. */
-internal fun ranOut(expiresAt: Long, now: Long) = now >= expiresAt - REST_GRACE_MS
-
 /**
  * Whether an alarm may draw a notification that is not there any more. Not one taken down before its time, and not one
  * a service held when the process ended: Active apps > Stop removes that one without telling.
  */
-internal fun mayReturn(expiresAt: Long, held: Boolean, now: Long) = !held && ranOut(expiresAt, now)
+internal fun mayReturn(expiresAt: Long, held: Boolean, now: Long) = !held && now >= expiresAt
+
+/**
+ * How long after the app was left its service is still asked for. Android refuses a start some 5 s after (the default of
+ * its own setting). A set checked on the way out is saved within that time.
+ */
+internal const val LEFT_MS = 4_000L
+internal fun justLeft(leftAt: Long, now: Long) = leftAt > 0L && now - leftAt in 0L until LEFT_MS
 
 /** Taps on "+5초" follow each other faster than a notification should change: the next drawing waits so long. */
 internal const val BURST_MS = 500L
 internal fun burstWait(drawnAt: Long, now: Long): Long =
   if (drawnAt == 0L || now < drawnAt) 0L else (drawnAt + BURST_MS - now).coerceAtLeast(0L)
+
+/**
+ * The alarm while a drawing waits. Should the process end before it, the alarm draws what was saved, long before the end
+ * the notification still counts to.
+ */
+internal fun burstAlarm(workout: Workout, now: Long, wait: Long, minutes: Boolean): Long =
+  nextWorkoutDraw(workout, now, minutes).coerceAtMost(now + wait + 1_000L)
 
 /** Longer rests show minutes until this is left. */
 internal const val WORKOUT_SECONDS_MS = 10 * 60_000L

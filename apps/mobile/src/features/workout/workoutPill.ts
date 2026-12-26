@@ -1,6 +1,6 @@
 import type { WorkoutLivePayload } from '../../../modules/focus-live-notification';
 import type { Draft } from './model.ts';
-import { type ProgramBook, programLiveKey } from './program/replica.ts';
+import { type ProgramBook, programLiveKey, programPages } from './program/replica.ts';
 import { peekProgram } from './program/state.ts';
 import { liveKey, liveOf, type WorkoutBook, workoutPages } from './state.ts';
 
@@ -27,21 +27,22 @@ export function workoutPill({ workouts, programs }: PillBooks, now: number): Wor
   };
 }
 
-/** Both running drafts as they are on the disk. `whole`: no part of the row was lost. */
-export function savedBooks(workout: string | null, program: string | null, whole = true): PillBooks {
-  let workouts: WorkoutBook | null = null;
-  let programs: ProgramBook = new Map();
-  try {
-    if (workout !== null) {
-      const row = JSON.parse(workout);
-      workoutPages.readPage(liveKey, row.pending ?? row.base);
-      workouts = new Map([[liveKey, row]]);
-    } else if (whole) workouts = new Map();
-  } catch { /* It may still run. */ }
-  try {
-    if (program !== null) programs = new Map([[programLiveKey, JSON.parse(program)]]);
-  } catch { /* An unreadable program runs nothing. */ }
-  return { workouts, programs };
+/**
+ * Both running drafts as they are on the disk, each read on its own: one that fails says nothing about the other.
+ * `read` rejects a row whose parts are not all there.
+ */
+export async function savedBooks(read: (key: string) => Promise<string | null>, owner: string): Promise<PillBooks> {
+  async function book<P>(pages: { prefixFor(owner: string): string; readRow(key: string, raw: string): P }, key: string) {
+    const raw = await read(pages.prefixFor(owner) + key);
+    return new Map(raw === null ? [] : [[key, pages.readRow(key, raw)]]);
+  }
+  const [workouts, programs] = await Promise.allSettled([book(workoutPages, liveKey), book(programPages, programLiveKey)]);
+  return {
+    // It may still run.
+    workouts: workouts.status === 'fulfilled' ? workouts.value : null,
+    // An unreadable program runs nothing.
+    programs: programs.status === 'fulfilled' ? programs.value : new Map(),
+  };
 }
 
 type Native = { showWorkout?(pill: WorkoutLivePayload): boolean | void; dismissWorkout?(): void };
@@ -50,50 +51,101 @@ export interface PillRecords {
   books(): PillBooks | undefined;
   /** What the disk says, read without opening the books: on a start no screen may need them, least of all offline. */
   saved(): Promise<PillBooks>;
+  /** Done once the alert at the end of the rest is cancelled or planned for the last change. */
+  alert(): Promise<unknown>;
   onChange(fn: () => void): () => void;
   /** The app is in front again. */
   onReturn(fn: () => void): () => void;
 }
+/** An alert that takes longer waits for something else, such as an answer to Android's question. */
+const ALERT_MS = 2000;
 
 /**
- * Passes each change on once, until the returned function is called. Nothing on the web or in an installed app from
- * before the workout had a slot of its own.
+ * The running workout in the status bar. Nothing on the web or in an installed app from before the workout had a slot
+ * of its own.
  */
-export function keepPill(native: Native | null, records: PillRecords, clock: () => number = Date.now) {
-  if (!native?.showWorkout || !native.dismissWorkout) return;
-  let last: string | undefined;
-  let start: PillBooks | undefined;
-  let ended = false;
-  const refresh = () => {
-    if (ended) return;
-    try {
-      const open = records.books();
-      // Its notification goes with the account. Should the same one come back, it is shown again.
-      if (!open) { last = start = undefined; return; }
-      // Until a book is opened, what was on the disk at the start holds: only an open book can change it.
-      const pill = workoutPill({
-        workouts: open.workouts === undefined ? start?.workouts : open.workouts,
-        programs: open.programs === undefined ? start?.programs : open.programs,
-      }, clock());
-      if (pill === undefined) return;
-      const key = JSON.stringify(pill);
-      if (key === last) return;
-      last = key;
-      if (!pill) native.dismissWorkout?.();
-      // Not allowed yet: asked again when it may have changed.
-      else if (native.showWorkout?.(pill) === false) last = undefined;
-    } catch { /* An unreadable workout says nothing about the one shown. */ }
+export function createPill(native: Native | null, clock: () => number = Date.now) {
+  let left = false;
+  let restart: (() => void) | undefined;
+  return {
+    /** Takes it down. Nothing brings it back before `resume`, whatever is still being saved. */
+    drop() {
+      left = true;
+      try { native?.dismissWorkout?.(); } catch { /* Signing out goes on. */ }
+    },
+    /** An account's records are open. */
+    resume() {
+      if (!left) return;
+      left = false;
+      restart?.();
+    },
+    /** Passes each change on once, until the returned function is called. */
+    watch(records: PillRecords) {
+      if (!native?.showWorkout || !native.dismissWorkout) return;
+      let last: string | undefined;
+      let start: PillBooks | undefined;
+      let ended = false;
+      let waiting = false;
+      const refresh = () => {
+        if (ended) return;
+        try {
+          const open = left ? undefined : records.books();
+          // Its notification goes with the account. Should the same one come back, it is shown again.
+          if (!open) { last = start = undefined; return; }
+          // Until a book is opened, what was on the disk at the start holds: only an open book can change it.
+          const pill = workoutPill({
+            workouts: open.workouts === undefined ? start?.workouts : open.workouts,
+            programs: open.programs === undefined ? start?.programs : open.programs,
+          }, clock());
+          if (pill === undefined) return;
+          const key = JSON.stringify(pill);
+          if (key === last) return;
+          last = key;
+          if (!pill) native.dismissWorkout?.();
+          // Not allowed yet: asked again when it may have changed.
+          else if (native.showWorkout?.(pill) === false) last = undefined;
+        } catch { /* An unreadable workout says nothing about the one shown. */ }
+      };
+      // The sound at the end of a rest comes first: drawing holds everything up for a moment. A listener after this one
+      // may be what sets the alert, so it is asked for once all have run.
+      const later = async () => {
+        if (waiting) return;
+        waiting = true;
+        await Promise.resolve();
+        let alert: Promise<unknown> | undefined;
+        while (alert !== records.alert()) {
+          alert = records.alert();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([alert, new Promise(done => { timer = setTimeout(done, ALERT_MS); })]).catch(() => {});
+          clearTimeout(timer);
+        }
+        waiting = false;
+        refresh();
+      };
+      const begin = () => {
+        void records.saved().then(books => {
+          if (!left && records.books()) start = books;
+          return later();
+        }).catch(() => { /* The books tell once they are open. */ });
+      };
+      const stops = [records.onChange(() => {
+        // At once, so that nothing read of an account outlives it.
+        if (left || !records.books()) refresh();
+        else void later();
+      }), records.onReturn(() => {
+        // Notifications may have been allowed meanwhile, or this one stopped with the app.
+        if (last !== 'null') last = undefined;
+        void later();
+      })];
+      restart = begin;
+      void later();
+      begin();
+      // Swiping the app away ends this too, but not the workout.
+      return () => {
+        ended = true;
+        if (restart === begin) restart = undefined;
+        stops.forEach(stop => stop());
+      };
+    },
   };
-  const stops = [records.onChange(refresh), records.onReturn(() => {
-    // Notifications may have been allowed meanwhile, or this one stopped with the app.
-    if (last !== 'null') last = undefined;
-    refresh();
-  })];
-  refresh();
-  void records.saved().then(books => {
-    if (records.books()) start = books;
-    refresh();
-  }).catch(() => { /* The books tell once they are open. */ });
-  // Swiping the app away ends this too, but not the workout.
-  return () => { ended = true; stops.forEach(stop => stop()); };
 }

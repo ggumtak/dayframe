@@ -6,13 +6,13 @@ import { flushWriters } from '@/features/notes/writer';
 import { clearReminders } from '@/features/reminders/notify';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
 import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
-import { dropWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
+import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
@@ -51,12 +51,17 @@ async function detachAccount(previous: string | null) {
   if (previous) await flushWriters(previous);
   if (previous) await import('../features/meditation/transport').then(m => m.detachMeditation(previous, false));
   await detachRecords(previous);
-  // Again, for a set saved while the account was still open.
-  dropWorkoutPill();
   if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
 }
 
+/** The last change to the alert at the end of a workout's rest. */
+let restAlert: Promise<void> = Promise.resolve();
+const latestRestAlert = () => restAlert;
+
 function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
+  const open = recordOwner();
+  // Before anything is awaited: what is still being saved must not bring its title back.
+  if (open && open !== account.id) dropWorkoutPill();
   const claim = ownership.then(async () => {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
     if (previous !== account.id) {
@@ -80,7 +85,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   usePreferenceSync(account?.id);
   useRecordSync(account?.id);
   useFilterNames(account?.id);
-  useWorkoutPill(account?.id, isLoading);
+  useWorkoutPill(account?.id, isLoading, latestRestAlert);
 
   const owner = account?.id;
   // Planning's foreground observer, clock and device sync live in PlanningBridge (one per signed-in shell).
@@ -99,8 +104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (end == null) return;
       if (end === last) return;
       last = end;
-      if (end > Date.now()) void scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.');
-      else void cancelAlert('workout');
+      restAlert = end > Date.now() ? scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.') : cancelAlert('workout');
     }
     refresh(owner);
     const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
@@ -124,6 +128,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void claimLocalData(next, metadata).then(() => {
           if (!active || version !== request) return;
           setClaimedAccount(next.id);
+          resumeWorkoutPill();
           setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
           setLoading(false);
           resumePendingWritesIfReady();
@@ -151,6 +156,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
+        dropWorkoutPill();
         setClaimedAccount(null);
         const cleanup = ownership.then(async () => {
           const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
@@ -179,6 +185,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(() => ({
     account, isLoading,
     signOut: async () => {
+      dropWorkoutPill();
       setClaimedAccount(null);
       const cleanup = ownership.then(async () => {
         const previous = await AsyncStorage.getItem(ACCOUNT_KEY);

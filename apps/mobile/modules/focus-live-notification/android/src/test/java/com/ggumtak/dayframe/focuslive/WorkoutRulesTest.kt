@@ -63,17 +63,28 @@ class WorkoutRulesTest {
     assertEquals(rest.until, workoutExpiry(late, start))
   }
 
-  @Test fun runningOutIsNotASwipe() {
-    val rest = workout(restEnd = start + 90_000)
-    val expires = workoutExpiry(rest, start)
-    assertFalse(ranOut(expires, rest.restEnd - 1))
-    assertTrue(ranOut(expires, expires))
-    assertTrue(ranOut(expires, expires + 10 * min))
+  @Test fun aRestSavedJustAfterLeavingMayStillBeCounted() {
+    assertFalse("in front, or never left", justLeft(0L, 5_000L))
+    assertTrue(justLeft(5_000L, 5_000L))
+    assertTrue(justLeft(5_000L, 5_000L + LEFT_MS - 1))
+    assertFalse(justLeft(5_000L, 5_000L + LEFT_MS))
+    assertFalse(justLeft(5_000L, 4_000L))
+  }
+
+  @Test fun aWaitingDrawingIsMadeUpForByTheAlarm() {
+    val shorter = workout(restEnd = start + 60_000)
+    assertEquals(start + 400 + 1_000, burstAlarm(shorter, start, 400, minutes = false))
+    // Skipped, there is no end to wait for: the rest still standing is not left until its old one.
+    assertEquals(start + 400 + 1_000, burstAlarm(workout(), start, 400, minutes = false))
+    val ending = workout(restEnd = start + 300)
+    assertEquals(ending.restEnd, burstAlarm(ending, start, 400, minutes = true))
   }
 
   @Test fun aLateAlarmBringsBackOnlyWhatRanOut() {
     val expires = workoutExpiry(workout(restEnd = start + 90_000), start)
     assertTrue(mayReturn(expires, held = false, now = expires + min))
+    assertTrue(mayReturn(expires, held = false, now = expires))
+    assertFalse("swiped in the last two seconds", mayReturn(expires, held = false, now = expires - 1))
     assertFalse("taken down before its time", mayReturn(expires, held = false, now = start + 30_000))
     assertFalse("stopped with its service", mayReturn(expires, held = true, now = start + 30_000))
     assertFalse("stopped with its service, the alarm late", mayReturn(expires, held = true, now = expires + min))

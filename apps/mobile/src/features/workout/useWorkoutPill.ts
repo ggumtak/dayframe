@@ -5,29 +5,28 @@ import { recordDisk } from '@/features/sync/disk';
 import { onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
-import { programDiskPrefix, programLiveKey } from './program/replica';
-import { liveKey, workoutPrefix } from './state';
-import { keepPill, savedBooks } from './workoutPill';
+import { programDiskPrefix } from './program/replica';
+import { workoutPrefix } from './state';
+import { createPill, savedBooks } from './workoutPill';
 
-/** Takes the workout out of the status bar: its account is no longer the open one. */
-export function dropWorkoutPill() {
-  try { FocusLiveNotification?.dismissWorkout?.(); } catch { /* Signing out goes on. */ }
-}
+const pill = createPill(FocusLiveNotification);
+/** The account is being left: its workout goes from the status bar and stays away until `resumeWorkoutPill`. */
+export const dropWorkoutPill = pill.drop;
+export const resumeWorkoutPill = pill.resume;
 
-/** Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. */
-export function useWorkoutPill(owner: string | undefined, loading: boolean) {
+/**
+ * Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. `alert`: the
+ * last change to the alert at the end of a rest, which goes before.
+ */
+export function useWorkoutPill(owner: string | undefined, loading: boolean, alert: () => Promise<unknown>) {
   const signedOut = !owner && !loading;
   useEffect(() => {
     if (signedOut) dropWorkoutPill();
     if (!owner) return;
-    return keepPill(FocusLiveNotification, {
+    return pill.watch({
+      alert,
       books: () => recordOwner() === owner ? { workouts: workoutSnapshot(owner), programs: programSnapshot(owner) } : undefined,
-      async saved() {
-        const damaged = new Map<string, string>();
-        const workout = workoutPrefix(owner) + liveKey;
-        const rows = new Map(await recordDisk.multiGet([workout, programDiskPrefix(owner) + programLiveKey], false, damaged));
-        return savedBooks(rows.get(workout) ?? null, rows.get(programDiskPrefix(owner) + programLiveKey) ?? null, !damaged.has(workout));
-      },
+      saved: () => savedBooks(recordDisk.getStrict, owner),
       onChange(fn) {
         const stops = [workoutPrefix(owner), programDiskPrefix(owner)].map(key => onRecordChange(key, fn));
         return () => stops.forEach(stop => stop());
@@ -37,5 +36,5 @@ export function useWorkoutPill(owner: string | undefined, loading: boolean) {
         return () => listener.remove();
       },
     });
-  }, [owner, signedOut]);
+  }, [owner, signedOut, alert]);
 }

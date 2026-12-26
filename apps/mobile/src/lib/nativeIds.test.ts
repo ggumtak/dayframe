@@ -31,6 +31,6 @@ test('no two notifications or pending intents of the native modules share a numb
   assert.deepEqual([...names].filter(([, uses]) => uses.length > 1), []);
   // The scan sees them: this module's list, complete.
   assert.deepEqual(ids.filter(({ name }) => name.startsWith('focus-live-notification/')).map(({ id }) => id), [
-    42077, 42078, 42079, 42080, 42100, 42101, 42102, 42103, 42104, 42105, 42106, 42107, 42108, 42109, 42110, 42111, 42112, 42113,
+    42077, 42078, 42079, 42080, 42081, 42100, 42101, 42102, 42103, 42104, 42105, 42106, 42107, 42108, 42109, 42110, 42111, 42112, 42113,
   ]);
 });

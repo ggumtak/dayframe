@@ -107,6 +107,10 @@ internal object FocusLiveRenderer {
   private const val NOTIFICATION_ID = 42077
   private const val ROUTINE_NOTIFICATION_ID = 42078
   const val WORKOUT_NOTIFICATION_ID = 42080
+  private const val WORKOUT_GROUP_NOTIFICATION_ID = 42081
+  private const val WORKOUT_GROUP = "workout"
+  /** Longer than any workout is shown without being drawn again. */
+  private const val WORKOUT_GROUP_MS = 6 * 3_600_000L
   private const val REQ_OPEN_FOCUS = 42100
   private const val REQ_ACTION_TOGGLE = 42101
   private const val REQ_ACTION_EXTEND = 42102
@@ -311,10 +315,36 @@ internal object FocusLiveRenderer {
   fun workoutNotification(ctx: Context, state: LiveState, chip: String, leaving: Leaving): Notification =
     notification(ctx, state, System.currentTimeMillis(), if (chipNeedsText) chip else null, leaving)
 
-  fun postWorkout(ctx: Context, state: LiveState, chip: String, leaving: Leaving) =
+  fun postWorkout(ctx: Context, state: LiveState, chip: String, leaving: Leaving) {
+    runCatching { groupWorkout(ctx) }
     NotificationManagerCompat.from(ctx).notify(WORKOUT_NOTIFICATION_ID, workoutNotification(ctx, state, chip, leaving))
+  }
 
-  fun cancelWorkout(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(WORKOUT_NOTIFICATION_ID)
+  /**
+   * Android 16 pools an app's loose notifications and mutes what joins them, so the alert at the end of the rest would
+   * come without its sound. A group with a summary is left alone. The summary itself is never seen: a group of one is
+   * drawn as that one.
+   */
+  private fun groupWorkout(ctx: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
+    val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (manager.activeNotifications.any { it.id == WORKOUT_GROUP_NOTIFICATION_ID }) return
+    ensureChannel(ctx)
+    manager.notify(WORKOUT_GROUP_NOTIFICATION_ID, NotificationCompat.Builder(ctx, CHANNEL_ID)
+      .setSmallIcon(resolveSmallIcon(ctx))
+      .setGroup(WORKOUT_GROUP)
+      .setGroupSummary(true)
+      .setSilent(true)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setTimeoutAfter(WORKOUT_GROUP_MS)
+      .build())
+  }
+
+  fun cancelWorkout(ctx: Context) {
+    val manager = NotificationManagerCompat.from(ctx)
+    manager.cancel(WORKOUT_NOTIFICATION_ID)
+    manager.cancel(WORKOUT_GROUP_NOTIFICATION_ID)
+  }
 
   /** Whether the workout's notification is there. Unanswered, it is taken to be. */
   fun workoutPosted(ctx: Context): Boolean = runCatching {
@@ -409,6 +439,7 @@ internal object FocusLiveRenderer {
       builder.setContentText(state.badgeText).setSubText(null).setDeleteIntent(leaving.told)
         .setTimeoutAfter((leaving.at - now).coerceAtLeast(1L))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setGroup(WORKOUT_GROUP)
     } else if (state.routine) {
       builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
       if (isPaused) builder.addAction(0, "다시 시작", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))

@@ -34,7 +34,8 @@ import androidx.core.content.ContextCompat
  *   standing. So it goes back to minutes as soon as it is put aside.
  *
  * WorkoutRestService keeps it awake for up to 3 minutes from leaving the app in such a rest. Android allows that start
- * only for a moment after the app was in front. Refused, or once the screen was off, the chip says minutes.
+ * only for a moment after the app was in front, also for a set still being saved then (show). Refused, or once the screen
+ * was off, the chip says minutes.
  *
  * Should no alarm come in time, the system takes an ended rest down by itself (workoutExpiry) and tells `left`.
  */
@@ -45,6 +46,7 @@ internal object WorkoutLive {
   /** When the system takes the posted notification away, and whether the service held it. */
   private const val KEY_EXPIRES = "expiresAt"
   private const val KEY_HELD = "held"
+  private const val EXTRA_GOES = "goesAt"
 
   private val main = Handler(Looper.getMainLooper())
   private var service: WorkoutRestService? = null
@@ -52,6 +54,8 @@ internal object WorkoutLive {
   private var alarmAt = 0L
   /** When it was drawn last (since boot), 0 when it is not there. */
   private var drawnAt = 0L
+  /** When Dayframe was left (since boot), 0 while it is in front. */
+  @Volatile private var leftAt = 0L
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("focus-live-workout", Context.MODE_PRIVATE)
@@ -77,8 +81,11 @@ internal object WorkoutLive {
     prefs.edit().putBoolean(LiveState.KEY_SHOWN, true).remove(KEY_AWAY).putString("session", next.session)
       .putString("title", next.title).putLong("startedAt", next.startedAt).putLong("restStart", next.restStart)
       .putLong("restEnd", next.restEnd).putLong("until", next.until).apply()
+    // Home right after checking a set: the rest is saved a moment after the app was left.
+    if (justLeft(leftAt, SystemClock.elapsedRealtime())) startCounting(app, next)
     val wait = if (same) burstWait(drawnAt, SystemClock.elapsedRealtime()) else 0L
     if (wait > 0L && FocusLiveRenderer.canShow(app)) {
+      schedule(app, burstAlarm(next, System.currentTimeMillis(), wait, minutes = FocusLiveRenderer.chipNeedsText))
       again(app, wait)
       return true
     }
@@ -93,7 +100,7 @@ internal object WorkoutLive {
     takeDown(app)
   }
 
-  /** The notification went: swiped away by the owner, or its time ran out. */
+  /** The notification went: swiped away by the owner, turned off in the settings, or its time ran out. */
   @Synchronized
   fun left(context: Context, intent: Intent) {
     val app = context.applicationContext
@@ -101,7 +108,12 @@ internal object WorkoutLive {
     val workout = load(app) ?: return
     // One of a workout before this one says nothing about this one.
     if (which.schemeSpecificPart != workout.session) return
-    if (ranOut(which.fragment?.toLongOrNull() ?: 0L, System.currentTimeMillis())) {
+    if (!FocusLiveRenderer.canShow(app)) {
+      // Turned off, not swiped away: once allowed again, the app shows it.
+      takeDown(app)
+      return
+    }
+    if (SystemClock.elapsedRealtime() >= intent.getLongExtra(EXTRA_GOES, Long.MAX_VALUE)) {
       // The rest is over and its alarm late. The workout goes on.
       if (!FocusLiveRenderer.workoutPosted(app)) draw(app)
       return
@@ -119,7 +131,11 @@ internal object WorkoutLive {
     val prefs = prefs(app)
     // Taken down by the owner without a word (Active apps > Stop), it comes back only with the app.
     if (!FocusLiveRenderer.workoutPosted(app) &&
-      !mayReturn(prefs.getLong(KEY_EXPIRES, 0L), prefs.getBoolean(KEY_HELD, false), System.currentTimeMillis())) return
+      !mayReturn(prefs.getLong(KEY_EXPIRES, 0L), prefs.getBoolean(KEY_HELD, false), System.currentTimeMillis())) {
+      // Its group may have been left behind.
+      FocusLiveRenderer.cancelWorkout(app)
+      return
+    }
     draw(app)
   }
 
@@ -127,6 +143,7 @@ internal object WorkoutLive {
   fun appMoved(context: Context) {
     if (!FocusLiveRenderer.chipNeedsText) return
     val app = context.applicationContext
+    leftAt = if (FocusOverlay.isAppVisible) 0L else SystemClock.elapsedRealtime()
     main.post { runCatching { appMovedNow(app) } }
   }
 
@@ -134,11 +151,14 @@ internal object WorkoutLive {
   private fun appMovedNow(app: Context) {
     val workout = load(app) ?: return
     if (!workout.rests(System.currentTimeMillis())) return
-    // Not startForegroundService: that one ends the app if the rest is skipped before the service is there.
-    if (counts(app, workout) && FocusLiveRenderer.canShow(app)) {
-      runCatching { app.startService(Intent(app, WorkoutRestService::class.java)) }
-    }
+    startCounting(app, workout)
     draw(app)
+  }
+
+  private fun startCounting(app: Context, workout: Workout) {
+    if (service != null || !counts(app, workout) || !FocusLiveRenderer.canShow(app)) return
+    // Not startForegroundService: that one ends the app if the rest is skipped before the service is there.
+    runCatching { app.startService(Intent(app, WorkoutRestService::class.java)) }
   }
 
   private var drawing: Context? = null
@@ -230,17 +250,21 @@ internal object WorkoutLive {
 
   private fun alarms(app: Context) = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
-  private fun broadcast(app: Context, code: Int, action: String, data: Uri? = null): PendingIntent = PendingIntent.getBroadcast(
-    app, code, Intent(app, FocusLiveActionReceiver::class.java).setAction(action).setData(data),
-    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  private fun broadcast(app: Context, code: Int, intent: Intent): PendingIntent = PendingIntent.getBroadcast(
+    app, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
-  private fun tickIntent(app: Context) = broadcast(app, REQ_TICK, FocusLiveActionReceiver.ACTION_WORKOUT_TICK)
+  private fun receiver(app: Context, action: String) = Intent(app, FocusLiveActionReceiver::class.java).setAction(action)
+  private fun tickIntent(app: Context) = broadcast(app, REQ_TICK, receiver(app, FocusLiveActionReceiver.ACTION_WORKOUT_TICK))
 
-  /** The workout and the expiry are its data, so what an older notification sends keeps saying what that one was. */
+  /**
+   * The workout and the expiry are its data, so what an older notification sends keeps saying what that one was. The
+   * moment it goes is told by the clock Android removes it by, which nobody sets: before it, it was swiped away.
+   */
   private fun leaving(app: Context, workout: Workout, now: Long): FocusLiveRenderer.Leaving {
     val at = workoutExpiry(workout, now)
-    return FocusLiveRenderer.Leaving(at, broadcast(app, REQ_LEFT, FocusLiveActionReceiver.ACTION_WORKOUT_LEFT,
-      Uri.fromParts("workout", workout.session, at.toString())))
+    return FocusLiveRenderer.Leaving(at, broadcast(app, REQ_LEFT, receiver(app, FocusLiveActionReceiver.ACTION_WORKOUT_LEFT)
+      .setData(Uri.fromParts("workout", workout.session, at.toString()))
+      .putExtra(EXTRA_GOES, SystemClock.elapsedRealtime() + (at - now).coerceAtLeast(0L))))
   }
 
   /** Also the way back to minutes for a process ended in the middle of a rest. */
