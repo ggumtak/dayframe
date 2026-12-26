@@ -7,6 +7,7 @@ import { claimedAccountId } from '@/data/client';
 import { accessWorkoutPair, accessWorkouts, workoutJournal } from '@/features/sync/storage';
 import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
 import { showToast, warnLocalWrite } from '@/lib/toast';
+import { equalData } from '../../../../../packages/shared/dayChanges';
 import type { ExerciseGroups } from '../../../../../packages/shared/workoutProgram';
 import { Option, styles } from './Controls';
 import { Editor } from './Editor';
@@ -59,7 +60,7 @@ export function MissingRoutineDrafts({ owner, plans, programs, focused, open }: 
     if (all?.owner !== owner || store.get() !== all) return;
     let next: RoutineDrafts | null = all;
     for (const [key, edit] of Object.entries(all.drafts)) {
-      if (routineDone(edit, plans, programs)) next = putRoutineDraft(next, owner, key, null);
+      if (routineDone(edit, plans, programs, true)) next = putRoutineDraft(next, owner, key, null);
     }
     if (next !== all) write(owner, next);
   }, [owner, all, plans, programs]);
@@ -82,13 +83,13 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
   };
   const saved = slot();
   const row = draft.source ? storedGroups(view.readable, draft.source.id) : undefined;
-  const resumed = saved && !routineSaved(saved, plans, view.readable);
+  const resumed = saved && !routineSaved(saved, plans, view.readable, true);
   const { initial, details, before, links } = resumed ? resumeRoutine(saved, row, legacy) : {
     initial: draft, before: row, links: undefined,
     details: !legacy && supportsGroups(draft) ? initialGroups(draft, draft.source ? matchGroups(row, draft.source) : undefined) : undefined,
   };
   // Left half-typed in 운동 추가, even over an otherwise untouched routine.
-  const unfinished = saved && !routineDone(saved, plans, view.readable) ? saved.adding : undefined;
+  const unfinished = saved && !routineDone(saved, plans, view.readable, true) ? saved.adding : undefined;
   let latest = initial, groups = details, following = links, adding = unfinished;
   let programs: ProgramBook = view.readable;
   let unseen = false;
@@ -134,6 +135,14 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     // Capture before React can batch the last keystroke together with a close. No traversal on a key.
     change(next: Draft, meta: ExerciseGroups[], auto: Map<string, Following>) {
       if (done || saving) return;
+      if (next.blocks === latest.blocks && next.name === latest.name && equalData(groups, meta)) {
+        // Nothing new, but an earlier write may have failed.
+        if (retryWrite) {
+          clearTimeout(timer);
+          timer = setTimeout(keep, 1000);
+        }
+        return;
+      }
       latest = next;
       following = auto;
       if (details) groups = meta;

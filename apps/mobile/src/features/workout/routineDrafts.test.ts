@@ -9,7 +9,7 @@ import { groupsKey, programLimits } from '../../../../../packages/shared/workout
 import { transferableDeviceKey } from '../backup/device.ts';
 import { recordKeys } from '../sync/records.ts';
 import { type Entry, openDraft } from './model.ts';
-import { initialGroups, updateResult } from './program/live.ts';
+import { initialGroups, reconcile, updateResult } from './program/live.ts';
 import type { WorkoutPair } from './program/regular.ts';
 import { programDiskPrefix } from './program/replica.ts';
 import { groupsFor, saveGroups } from './program/state.ts';
@@ -34,11 +34,57 @@ test('repeating the same save against a changed source reuses its conflict copy'
   assert.deepEqual(submit(once), once);
 });
 
+test('swapping sets during recovery and back after reopening keeps the warmup at 12 kg', () => {
+  const draft = openDraft(original, false, []);
+  const groups = updateResult(initialGroups(draft), draft.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: original.id, basis: original, slots: [{ block: 0, exercise: 0, groups }] };
+  const pair = { workouts: saveEntry(new Map(), original), programs: saveGroups(new Map(), row) };
+  draft.blocks[0][0].sets.reverse();
+  const { initial, details, before } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  initial.blocks[0][0].sets.reverse();
+  const saved = saveRoutineEdit(pair, initial, reconcile(initial, details!), '2026-12-20', before);
+  const [plan] = routines(saved.workouts);
+  assert.deepEqual(plan, original);
+  assert.deepEqual(groupsFor(saved.programs, plan)?.slots[0].groups, groups);
+
+  // A partial match (same weights, changed reps) cannot prove a reorder.
+  draft.blocks[0][0].sets[1].reps = '8';
+  assert.deepEqual(resumeRoutine(snapshotRoutine(draft, undefined), row).details?.[0].groups, groups);
+});
+
+test('groups left behind by a save during recovery are not bound by a reorder', () => {
+  const lift = (first: string, second: string): Entry => ({ ...original,
+    blocks: [[['Lift', [['15', first, 60, false], ['15', second, 60, false]]]]] });
+  const basis = lift('5', '8');
+  const start = openDraft(basis, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: basis.id, basis, slots: [{ block: 0, exercise: 0, groups }] };
+  // Saved as 8/8 while the groups could not be read, then only the second set changed.
+  const draft = openDraft(lift('8', '8'), false, []);
+  draft.blocks[0][0].sets[1].reps = '5';
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  assert.deepEqual(details?.[0].groups, groups);
+  assert.deepEqual(details?.[0].sets.map(s => s.id), initial.blocks[0][0].sets.map(s => s.id));
+});
+
+test('identical sets in different groups leave the saved group order intact', () => {
+  const source = structuredClone(original);
+  const sets = source.blocks[0][0][1];
+  sets.unshift(sets[0]);
+  const draft = openDraft(source, false, []);
+  const groups = updateResult(initialGroups(draft), draft.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  draft.blocks[0][0].sets.reverse();
+  const row = { id: source.id, basis: source, slots: [{ block: 0, exercise: 0, groups }] };
+  assert.deepEqual(resumeRoutine(snapshotRoutine(draft, undefined), row).details?.[0].groups, groups);
+});
+
 test('only complete routine drafts are read, with a separate slot for an unnamed new routine', () => {
   const draft = openDraft(original, false, []);
   const changed = updateResult(initialGroups(draft), draft.blocks[0][0].sets[0].id, null, 'warmup');
   const edit = snapshotRoutine(draft, changed);
   const fresh = snapshotRoutine({ ...draft, source: null, name: '' }, changed);
+  const corrected = { ...fresh, edited: { ...original, name: 'Corrected' }, slots: null };
+  assert.equal(putRoutineDraft(null, 'first', 'new', corrected, [original])?.drafts.new, corrected);
   const valid = { version: 1, owner: 'first', drafts: { new: fresh, 'routine:one': edit } };
   const parse = (value: unknown) => parseRoutineDrafts(JSON.stringify(value));
   assert.deepEqual(parse(valid), valid);
@@ -535,6 +581,31 @@ test('routine drafts on the phone', async t => {
     assert.equal(drafts()['routine:one'].edited.name, 'still typing');
   });
 
+  for (const lost of [false, true]) await t.test('a name-only correction survives a new routine save ' +
+    (lost ? 'after a lost reply' : 'still in flight'), async () => {
+    await tap('새 루틴');
+    await type(name, 'Typo');
+    await tap('운동 추가');
+    await type('운동 이름', 'Pull');
+    await tap('추가');
+    const write = Promise.withResolvers<void>();
+    const page = workoutPrefix('first') + routinesKey;
+    if (lost) phone.loseReply = page;
+    else phone.hold = { key: page, write };
+    await tap('저장');
+    if (lost) get('저장 실패 · 다시 시도');
+    else {
+      await back();
+      await tap('새 루틴');
+    }
+    await type(name, 'Corrected');
+    await tap('저장');
+    await act(async () => { write.resolve(); });
+    const corrected = plans().find(p => p.name === 'Corrected' || p.name === 'Corrected · 보관본');
+    assert.equal(corrected?.blocks[0][0][0], 'Pull');
+    assert.deepEqual(drafts(), {});
+  });
+
   await t.test('only explicit confirmation discards, even with a pending keystroke', async () => {
     await tap('A 편집');
     await type(name, 'A+');
@@ -687,6 +758,8 @@ test('routine drafts on the phone', async t => {
     await back();
     await tap('theirs 편집');
     assert.equal(input(), 'mine');
+    await tap('Lift 1세트 상세');
+    await tap('저장');
     await tap('저장');
     await act(async () => { write.resolve(); });
     assert.deepEqual(plans().map(p => p.name), ['theirs', 'B', 'mine · 보관본']);

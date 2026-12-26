@@ -2,8 +2,8 @@ import { equalData } from '../../../../../packages/shared/dayChanges.ts';
 import { readWorkout, routinesKey } from '../../../../../packages/shared/workout.ts';
 import { encodeProgramPage, type ExerciseGroups, groupsKey, ProgramError, type RoutineGroups } from '../../../../../packages/shared/workoutProgram.ts';
 import type { AutoFields, Following } from './carry.ts';
-import { archive, type Draft, type Entry, exerciseLabel, openDraft, uid } from './model.ts';
-import { initialGroups, supportsGroups } from './program/live.ts';
+import { archive, type Draft, type Entry, exerciseInfo, exerciseLabel, openDraft, uid } from './model.ts';
+import { initialGroups, reconcile, supportsGroups } from './program/live.ts';
 import { type NewExercise, readNewExercise } from './register.ts';
 import { routineSlots, saveRegularEntry, type WorkoutPair } from './program/regular.ts';
 import { matchGroups, type ProgramBook, storedGroups } from './program/state.ts';
@@ -70,15 +70,33 @@ export function resumeRoutine({ source, before, edited, slots, links, copyId }: 
     details: initialGroups(initial, { id: edited.id, basis: edited, slots }) };
   const original = source ? matchGroups(row, source) : undefined;
   const details = !legacy && supportsGroups(initial) ? initialGroups(initial, matchGroups(original, edited)) : undefined;
-  return { initial, details, links: following, before: source ? row : undefined };
+  if (details && row && source) {
+    // Bind the recovered groups to editor IDs in saved order only for a unique, exact permutation. The groups must
+    // still belong to the sets this edit began with: a later save during the recovery leaves them behind.
+    const begun = source.blocks.flat();
+    const prior = row.basis.blocks.flat().filter(old => begun.some(now => equalData(now, old)));
+    for (const [i, [label, sets]] of edited.blocks.flat().entries()) {
+      const info = details[i];
+      if (info.groups.length < 2) continue;
+      const matches = prior.filter(([name, old]) => old.length === sets.length && exerciseInfo(name).name === exerciseInfo(label).name);
+      if (matches.length !== 1) continue;
+      const order = matches[0][1].map(set => sets.findIndex(s => equalData(s, set)));
+      if (order.includes(-1) || new Set(order).size !== sets.length) continue;
+      info.sets = info.sets.map((s, j) => ({ ...s, id: info.sets[order[j]].id }));
+    }
+  }
+  return { initial, details: details && reconcile(initial, details), links: following, before: source ? row : undefined };
 }
 
 /** Ignore generated group IDs, including the plain work group supplied for an unannotated exercise. */
-export function sameRoutine({ source, edited, slots, copyId }: RoutineDraft, saved: Entry | null, row?: RoutineGroups) {
+export function sameRoutine({ source, edited, slots, copyId }: RoutineDraft, saved: Entry | null, row?: RoutineGroups, cleanup = false) {
   if (!saved) return !source && !edited.name.trim() && !edited.blocks.length;
   if (saved.id !== edited.id && saved.id !== copyId) return false;
-  // An ID allocated for a new routine or a conflict copy can survive a later rename.
-  if (source && saved.id === edited.id && edited.name.trim() !== saved.name.trim()) return false;
+  // Only crash cleanup can recognize a new routine or a conflict copy after a later rename.
+  if (!cleanup || (source && saved.id === edited.id)) {
+    const name = saved.id === copyId ? conflictCopy(edited, copyId).name : edited.name;
+    if (name.trim() !== saved.name.trim()) return false;
+  }
   if (!equalData(edited.blocks, saved.blocks)) return false;
   if (!slots) return true;
   const original = matchGroups(row, saved);
@@ -90,15 +108,15 @@ export function sameRoutine({ source, edited, slots, copyId }: RoutineDraft, sav
   });
 }
 
-export function routineSaved(edit: RoutineDraft, plans: Entry[], programs?: ProgramBook) {
+export function routineSaved(edit: RoutineDraft, plans: Entry[], programs?: ProgramBook, cleanup = false) {
   return plans.some(plan => (plan.id === edit.edited.id || plan.id === edit.copyId) &&
-    sameRoutine(edit, plan, programs && storedGroups(programs, plan.id)));
+    sameRoutine(edit, plan, programs && storedGroups(programs, plan.id), cleanup));
 }
 
 /** Nothing left to keep. A half-typed exercise over a routine as it is saved stays, one from a finished 저장 does not. */
-export function routineDone(edit: RoutineDraft, plans: Entry[], programs?: ProgramBook) {
-  return routineSaved(edit, plans, programs) &&
-    !(edit.adding && edit.source && routineSaved({ ...edit, copyId: undefined }, plans, programs));
+export function routineDone(edit: RoutineDraft, plans: Entry[], programs?: ProgramBook, cleanup = false) {
+  return routineSaved(edit, plans, programs, cleanup) &&
+    !(edit.adding && edit.source && routineSaved({ ...edit, copyId: undefined }, plans, programs, cleanup));
 }
 
 export function putRoutineDraft(all: RoutineDrafts | null, owner: string, key: string, next: RoutineDraft | null,
