@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
-  Button, Divider, Header, Icon, IconButton, ProgressBar, Row, safeBack, Screen, SectionCard, Segmented, SelectBox, Sheet, Txt,
+  Button, Divider, EmptyState, Header, Icon, IconButton, ListSkeleton, ProgressBar, Row, safeBack, Screen, SectionCard, Segmented, SelectBox, Sheet, Txt,
 } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { focusBreakdown } from '@/features/focus/breakdown';
@@ -53,7 +53,7 @@ function formatSessionTimeRange(
 export default function FocusRecords() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
-  const { data: sessions } = useFocusSessions();
+  const { data: sessions, isPending, isError, refetch } = useFocusSessions();
   const deleteFocus = useDeleteFocus();
   const personalPrefs = usePersonalPrefs();
   const { day, timeZone, todayStats, nameOf } = useFocusStatus();
@@ -436,7 +436,10 @@ export default function FocusRecords() {
               ) : null}
             </View>
           </SectionCard>
-        ) : <Txt variant="small" tone="muted">아직 집중 기록이 없어요.</Txt>}
+        ) : sessions ? <Txt variant="small" tone="muted">아직 집중 기록이 없어요.</Txt>
+          : isError ? <EmptyState title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+            action={<Button label="다시 시도" kind="secondary" onPress={() => void refetch()} />} />
+            : isPending ? <ListSkeleton /> : null}
       </ScrollView>
 
       <ChoiceSheet visible={choosingGoal} onClose={() => setChoosingGoal(false)} label="하루 집중 목표"

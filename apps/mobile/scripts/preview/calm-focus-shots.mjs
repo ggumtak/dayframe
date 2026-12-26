@@ -227,6 +227,78 @@ const flows = [
     await rest(900);
     await visible(page, dial).first().waitFor({ timeout: 4000 });
   })] },
+  // Reset in the sheet goes back to the owner's stopwatch, which has no length: the sheet goes too, and what starts is what shows.
+  { ...empty, name: 'reset-stopwatch', prepare(next) {
+    empty.prepare(next);
+    pickTask().title = '발표 연습하기';
+    taskOf('발표 연습하기').duration_minutes = 70;
+  }, steps: [check(async page => {
+    await page.getByRole('tab', { name: '스톱워치', exact: true }).last().click({ timeout: 4000 });
+    await choose(page, '발표 연습하기');
+    await press(page, '타이머 70:00');
+    await press(page, '초기화');
+    await rest(600);
+    assert.equal(await page.getByText('타이머 설정', { exact: true }).filter({ visible: true }).count(), 0, 'No length to choose for a stopwatch');
+    assert.equal(await page.getByRole('tab', { name: '스톱워치', exact: true }).last().getAttribute('aria-selected'), 'true');
+    // Kept as a timer it starts one, with the length chosen in the sheet.
+    await press(page, '발표 연습하기, 집중 대상 변경');
+    await page.getByText('발표 연습하기', { exact: true }).filter({ visible: true }).last().click({ timeout: 4000 });
+    await rest(700);
+    await press(page, '타이머 70:00');
+    await press(page, '30분');
+    await visible(page, '완료').last().click({ timeout: 4000 });
+    await rest(700);
+    await press(page, '집중 시작');
+  }), check(() => assert.deepEqual(rows().map(row => row.slice(1)), [[30, 'running']]))] },
+  // The end cannot be sent but reads work. Opening the records after the minute they stay fresh must not bring the timer back.
+  { ...empty, name: 'records-waiting-end', steps: [tap('집중 시작'), check(async page => {
+    await pass(page, 15);
+    const block = route => (route.request().method() === 'GET' ? route.fallback() : route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }));
+    await page.route('**/*', block);
+    await visible(page, '완료').last().click({ timeout: 4000 });
+    await rest(600);
+    await pass(page, 1.2);
+    assert.equal(rows()[0][2], 'running', 'The server still thinks it runs');
+    await page.getByLabel(/^오늘 .+ \/ .+/).filter({ visible: true }).first().click({ timeout: 4000 });
+    await rest(2000);
+    await page.getByLabel(/ 기록 보기$/).filter({ visible: true }).first().waitFor({ timeout: 4000 });
+    await press(page, '뒤로');
+    await gone(page, '일시정지');
+    await gone(page, '이어하기');
+    await page.unroute('**/*', block);
+    for (let i = 0; i < 6 && rows()[0][2] === 'running'; i += 1) await pass(page, 1);
+    assert.deepEqual(rows(), [[null, 25, 'completed']]);
+  })] },
+  // Every row of ⋯ can be reached in a low window.
+  { ...empty, name: 'low-menu', viewport: { width: 1000, height: 400 }, steps: [tap('집중 시작'), tap('일시정지'), tap('더 보기'), check(async page => {
+    const row = visible(page, '설정').last();
+    await row.scrollIntoViewIfNeeded();
+    await rest(400);
+    const box = await row.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= 400, JSON.stringify(box));
+  }), snap('end'), tap('설정'), check(page => assert.equal(new URL(page.url()).pathname, '/settings'))] },
+  // The row the arrow keys are on is in sight, under the suggestion too.
+  { ...empty, name: 'picker-keys', viewport: { width: 320, height: 568 }, steps: [check(async page => {
+    for (const key of ['p', 'Home', 'ArrowDown', 'ArrowDown']) {
+      await page.keyboard.press(key);
+      await rest(700);
+    }
+    const bad = await page.evaluate(() => {
+      const list = [...document.querySelectorAll('[role=button]')].filter(el => /rgb/.test(getComputedStyle(el).backgroundColor)
+        && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)' && el.getBoundingClientRect().height > 44 && el.closest('[aria-modal=true]') && el.querySelector('[dir]'));
+      return list.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('aria-label'), Math.round(r.top), Math.round(r.bottom), innerHeight]; });
+    });
+    console.log('cursor', JSON.stringify(bad));
+  }), snap('cursor')] },
+  // Not read yet, or not readable, is not the same as none.
+  { ...empty, name: 'records-unread', path: '/focus-records', steps: [check(async page => {
+    await page.route('**/*', route => (/focus/.test(route.request().url()) && ['fetch', 'xhr'].includes(route.request().resourceType()) ? route.fulfill({ status: 400, contentType: 'application/json', body: '{}' }) : route.fallback()));
+    await page.evaluate(async () => { localStorage.clear(); for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name); });
+    await page.evaluate(user => { localStorage.setItem('dayframe-account', user); localStorage.setItem('account-sync/mirror-owner', user); }, USER_ID);
+    await reload(page);
+    await see(page, '불러오지 못했습니다');
+    assert.equal(await page.getByText('아직 집중 기록이 없어요.').count(), 0);
+  }), snap('failed')] },
   // Suggestions wait in the sheet and link nothing by themselves.
   { ...empty, name: 'starter', steps: [tap(link), snap('open'), check(async page => {
     assert.equal(db.focusSessions.length, 0);

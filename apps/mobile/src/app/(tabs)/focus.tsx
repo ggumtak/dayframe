@@ -1,7 +1,7 @@
 import { MeditationPanel, ModePicker, useMeditationTab } from '@/features/meditation/Meditation';
 import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { router, useLocalSearchParams } from 'expo-router';
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, type StyleProp, StyleSheet, Text, type TextStyle, TextInput,
   useWindowDimensions, View, type ViewStyle,
@@ -176,6 +176,16 @@ function OutlineButton({ label, icon, onPress, style, accessibilityLabel }: {
   return (
     <Button label={label} accessibilityLabel={accessibilityLabel} kind="secondary" icon={icon} onPress={onPress}
       style={[styles.outline, { borderColor: colors.control }, style]} />
+  );
+}
+
+/** The check box with 48 dp to touch, in the room of its drawing. The box inside stays the one a screen reader finds. */
+function RoomyCheckbox(props: ComponentProps<typeof Checkbox>) {
+  const side = (48 - (props.size ?? 20)) / 2;
+  return (
+    <Pressable accessible={false} focusable={false} onPress={() => { (props.checked ? haptic.light : haptic.success)(); props.onPress(); }} style={[styles.roomy, { margin: -side }]}>
+      <Checkbox {...props} />
+    </Pressable>
   );
 }
 
@@ -413,9 +423,15 @@ export default function Focus() {
   const confirmCancel = !!running && confirmCancelSessionId === running.id;
   const confirmComplete = !!running && confirmCompleteSessionId === running.id;
 
+  // A length chosen in the sheet is for the mode a start would use. Back on the owner's stopwatch there is none to choose.
+  if (configuring && prefs.mode === 'stopwatch') setConfiguring(false);
+
   const pickerOpen = picking || (isFocused && pickTargetPending);
   const openConfig = useCallback(() => setConfiguring(true), []);
   const configSheetMaxHeight = Math.max(240, Math.round(windowHeight * 0.64));
+  const menuMaxHeight = Math.max(200, Math.round(windowHeight * 0.7));
+  /** The suggestion and the rows over the list to choose from. */
+  const [pickerTop, setPickerTop] = useState(0);
   const pickerListMaxHeight = Math.max(200, Math.round(windowHeight * 0.48));
 
   // Arriving from a task or habit attaches it (honoring configured timer duration or Pomodoro settings & remaining sets).
@@ -550,7 +566,7 @@ export default function Focus() {
     enabled: isFocused && pickerOpen,
     scrollRef: pickerScrollRef,
     estimatedRowHeight: 52,
-    headerOffset: 24,
+    headerOffset: 24 + pickerTop,
   });
 
   const closePicking = () => {
@@ -853,7 +869,7 @@ export default function Focus() {
       name={linkedTask.title} detail={linkedTotalSubs > 0 ? `${linkedDoneSubs.length}/${linkedTotalSubs}` : undefined}
       label={`${linkedTask.title}, 집중 대상 변경`} onPress={openPicker}
       mark={(
-        <Checkbox checked={false} size={24} priority={linkedTask.priority}
+        <RoomyCheckbox checked={false} size={24} priority={linkedTask.priority}
           onPress={() => completeLinked(linkedTask)} label={linkedTask.title + ' 완료'} />
       )} />
   ) : linkedHabit ? (
@@ -862,7 +878,7 @@ export default function Focus() {
     <TargetRow
       name={doneLink.task.title} done detail="다른 할 일 연결" label="다른 할 일 연결" onPress={openPicker}
       mark={(
-        <Checkbox checked done size={24} priority={doneLink.task.priority}
+        <RoomyCheckbox checked done size={24} priority={doneLink.task.priority}
           onPress={() => reopenLinked(doneLink.task)} label={doneLink.task.title + ' 완료 취소'} />
       )} />
   ) : (
@@ -977,7 +993,7 @@ export default function Focus() {
               <View style={{ alignSelf: 'stretch' }}>
                 {linkedOpenSubs.map((sub) => (
                   <View key={sub.id} style={styles.focusSubRow}>
-                    <Checkbox
+                    <RoomyCheckbox
                       checked={false} size={20} priority={sub.priority}
                       onPress={() => flow.complete(sub)} label={sub.title + ' 완료'} />
                     <Txt numberOfLines={2} style={{ flex: 1 }}>{sub.title}</Txt>
@@ -985,7 +1001,7 @@ export default function Focus() {
                 ))}
                 {linkedDoneSubs.map((sub) => (
                   <View key={sub.id} style={styles.focusSubRow}>
-                    <Checkbox
+                    <RoomyCheckbox
                       checked done size={20} priority={sub.priority}
                       onPress={() => flow.reopen(sub)} label={sub.title + ' 완료 취소'} />
                     <Txt numberOfLines={1} style={{ flex: 1, color: colors.textFaint, textDecorationLine: 'line-through' }}>
@@ -1027,7 +1043,7 @@ export default function Focus() {
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {menuOpen ? (
-          <>
+          <ScrollView style={{ maxHeight: menuMaxHeight }}>
             {running && !isRunningStopwatch ? (
               <AdjustRows paused={isPaused} onShorten={fromMenu(shortenFiveMin)} onExtend={fromMenu(extendFiveMin)} />
             ) : null}
@@ -1051,7 +1067,7 @@ export default function Focus() {
                 <Row icon="settings" label="설정" onPress={fromMenu(() => router.push('/settings'))} />
               </>
             ) : null}
-          </>
+          </ScrollView>
         ) : null}
       </Sheet>
 
@@ -1169,6 +1185,7 @@ export default function Focus() {
               ) : null}
             </View>
             <ScrollView ref={pickerScrollRef} keyboardShouldPersistTaps="handled" style={{ maxHeight: pickerListMaxHeight }}>
+              <View onLayout={(event) => setPickerTop(event.nativeEvent.layout.height)}>
               {!activeTarget && !normalizedQuery && !running && !onBreak && habits ? (
                 <FocusStarter tasks={tasks} habits={habits} onStart={closePicking} onLink={(kind, id) => {
                   const task = kind === 'task' ? byId.get(id) : undefined;
@@ -1196,6 +1213,7 @@ export default function Focus() {
                     closePicking();
                   }} />
               ) : null}
+              </View>
               {candidates.length ? <Txt variant="smallStrong" tone="muted">오늘 할 일</Txt> : null}
               {candidates.map(renderPickerTask)}
               {otherTasks.length ? <Txt variant="smallStrong" tone="muted" style={{ marginTop: space.md }}>다른 할 일</Txt> : null}
@@ -1280,6 +1298,7 @@ const styles = StyleSheet.create({
   half: { flexGrow: 1, flexBasis: 120 },
   short: { flexGrow: 1 },
   todayRow: { alignSelf: 'stretch', minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  roomy: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   overrideNote: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   focusSubRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: space.sm },
   habitRingBtn: {
