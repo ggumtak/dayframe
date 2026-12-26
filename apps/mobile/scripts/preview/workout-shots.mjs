@@ -49,7 +49,7 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
     blocks: plan.blocks.map((g, i) => g.map(([name, sets], j) => ({ id: 'e' + i + j, name,
       sets: sets.map(([kg, reps, seconds], k) => ({ id: 's' + i + j + k, kg, reps, seconds, done: !i && !k, last: { kg, reps } })) }))) };
   for (const timed of [true, false]) shot(timed ? 'overtime' : 'untimed', timed ? [] : [
-    snap('elapsed'), tap('휴식 15초 늘리기'),
+    snap('elapsed'), tap('휴식 5초 늘리기'),
   ], `(() => {
     const now = Date.now(), live = ${JSON.stringify(live)};
     live.start = now - 1260000; live.lastAction = now - 117000;
@@ -152,7 +152,7 @@ shots.push({
     tap('달 굴리기 메뉴'), tap('휴식 타이머, 45초'), tap('1세트, 45초'), fill('휴식 초', '60'), tap('적용'),
     tap('달 굴리기 메뉴'), tap('휴식 타이머, 45–60초'), snap('override'), tap('닫기'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('추가'),
     tap('별걸음 메뉴'), tap('슈퍼세트로 묶기'), tap('달 굴리기'), tap('저장'),
-    tap('달빛 시작'), { expectText: '천천히' }, record, record, tap('휴식 15초 늘리기'), tap('되돌리기, 완료 취소'),
+    tap('달빛 시작'), { expectText: '천천히' }, record, record, tap('휴식 5초 늘리기'), tap('되돌리기, 완료 취소'),
     record, tap('건너뛰기'), tap('달 굴리기 메뉴'), tap('세트 순서'),
     tap('2세트 · 32.5 kg · 8회 · 45초 위로'), tap('순서 변경 완료'), fill('달 굴리기 1세트 무게 kg', '35'), tap('숫자판 닫기'),
     record, tap('종료'), tap('루틴에도 반영'), tap('기록'), tap('달빛 기록 열기'),

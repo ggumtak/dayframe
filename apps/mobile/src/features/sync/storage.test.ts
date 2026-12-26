@@ -1906,6 +1906,27 @@ test('a save the disk refused is tried again without an exchange, so a restart o
   } finally { hooks.deregister(); }
 });
 
+test('a first task mark after opening the account adds to the existing priorities', async t => {
+  const name = 'device=late-marks';
+  const hooks = memoryDevices();
+  const alias = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '@/features/sync/storage') return next(new URL('./storage.ts?' + name, import.meta.url).href, context);
+    if (specifier === '@/lib/localStore') return next(new URL('../../lib/localStore.ts?marks', import.meta.url).href, context);
+    if (specifier === './mit') return next('./mit.ts', context);
+    return next(specifier, context);
+  } });
+  t.after(() => { alias.deregister(); hooks.deregister(); });
+  const phone = await loadStorage(name);
+  const date = '2026-12-23', key = 'dayframe-daily-focus-v1';
+  const saved = { date, mitIds: ['one'], eveningIds: ['two'] };
+  await phone.bindRecords('owner', 'owner');
+  await phone.exchangeRecords('owner', async () => [{ record_key: key, revision: 1, payload: saved }]);
+  const { toggleMitTask } = await import('../tasks/mitStore.ts');
+  toggleMitTask(date, 'three');
+  await phone.settleRecords();
+  assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(key))!), { ...saved, mitIds: ['one', 'three'] });
+});
+
 test('a reply that never came · what was written, undone or deleted since stands, and the text sent before is no other version', async () => {
   const hooks = memoryDevices();
   try {

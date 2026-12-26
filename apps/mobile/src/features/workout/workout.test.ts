@@ -121,7 +121,7 @@ test('uneven rounds advance through partners, rest on the actual last member and
   assert.equal(current(d)?.round, 0);
 });
 
-test('zero-target rest counts up across restart without a deadline until +15, including after a round', () => {
+test('zero-target rest counts up across restart without a deadline until +5, including after a round', () => {
   const first = begin();
   first.blocks[0][1].sets[0].seconds = 0;
   const partner = done(first);
@@ -135,9 +135,9 @@ test('zero-target rest counts up across restart without a deadline until +15, in
     const now = start + 117000;
     assert.equal(saved.live.rest.end, null);
     assert.deepEqual(clocks(saved.live, now).rest, { elapsed: 117, planned: null, left: null });
-    const rest = adjust(saved.live.rest, 15, now);
-    assert.equal(rest.end, now + 15000);
-    assert.deepEqual(clocks({ ...draft, rest }, now).rest, { elapsed: 117, planned: 132, left: 15 });
+    const rest = adjust(saved.live.rest, 5, now);
+    assert.equal(rest.end, now + 5000);
+    assert.deepEqual(clocks({ ...draft, rest }, now).rest, { elapsed: 117, planned: 122, left: 5 });
   }
   const next = done(round, start + 120000);
   assert.equal(next.rest, null);
@@ -168,8 +168,8 @@ test('all clocks are absolute after restart, screen off, wall clock jumps, overt
   assert.equal(clocks(d, start - 2000).total, 0);
   assert.equal(clocks(d, start - 2000).rest?.elapsed, 0);
   assert.equal(clocks(d, start + 86400000).stale, true);
-  assert.equal(adjust(d.rest!, 15, start + 117000)?.end, start + 132000);
-  assert.equal(adjust(d.rest!, -15, start)?.end, start + 95000);
+  assert.equal(adjust(d.rest!, 5, start + 117000)?.end, start + 122000);
+  assert.equal(adjust(d.rest!, -5, start)?.end, start + 105000);
   assert.equal(done(d).rest, null);
 });
 
