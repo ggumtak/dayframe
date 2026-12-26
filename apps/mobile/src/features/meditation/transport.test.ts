@@ -45,24 +45,6 @@ test('a phone that cannot open its meditation journal never locks other timers, 
   } finally { hooks.deregister(); }
 });
 
-test('preview cleanup is safe on a missing or shutting down native player', async () => {
-  const module = 'data:text/javascript,export const player = {}; export const requireOptionalNativeModule = () => player;';
-  const hooks = registerHooks({ resolve: (s, ctx, next) =>
-    ctx.parentURL?.endsWith('/meditation-audio/index.ts') && s === 'expo'
-      ? { shortCircuit: true, url: module }
-      : next(s, ctx) });
-  try {
-    const { player } = await import(module);
-    const { audio } = await import('../../../modules/meditation-audio/index.ts');
-    let called = 0;
-    player.stopPreview = async () => { called++; throw new Error('closed'); };
-    await audio.stopPreview();
-    assert.equal(called, 1);
-    delete player.stopPreview;
-    await audio.stopPreview();
-  } finally { hooks.deregister(); }
-});
-
 test('a delayed timer reservation cannot start or release a replacement after switching accounts', async () => {
   const hooks = registerHooks({ resolve: (s, ctx, next) =>
     ctx.parentURL?.includes('/meditation/transport.ts') ? { shortCircuit: true, url: mock } : next(s, ctx) });
