@@ -12,13 +12,14 @@ import type { ExerciseGroups } from '../../../../../packages/shared/workoutProgr
 import { Option, styles } from './Controls';
 import { Editor } from './Editor';
 import type { Following } from './carry';
-import { archive, type Draft, type Entry } from './model';
+import { archive, type Draft, type Entry, openDraft } from './model';
 import { copy } from './program/copy';
 import { initialGroups, supportsGroups } from './program/live';
 import { matchGroups, type ProgramBook, storedGroups } from './program/state';
 import type { WorkoutEditorProps } from './program/WorkoutEditor';
+import { type NewExercise, readNewExercise } from './register';
 import {
-  parseRoutineDrafts, putRoutineDraft, resumeRoutine, type RoutineDrafts, routineKey, routineSaved, routineTarget, saveRoutineEdit, snapshotRoutine,
+  parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineDone, type RoutineDrafts, routineKey, routineSaved, routineTarget, saveRoutineEdit, snapshotRoutine,
 } from './routineDraftsModel';
 import { routines, saveEntry, saveTip } from './state';
 
@@ -59,7 +60,9 @@ export function MissingRoutineDrafts({ owner, plans, programs, focused, open }: 
     if (all?.owner !== owner || store.get() !== all) return;
     let next: RoutineDrafts | null = all;
     for (const [key, edit] of Object.entries(all.drafts)) {
-      if (routineSaved(edit, plans, programs, true)) next = putRoutineDraft(next, owner, key, null);
+      // A pending save checks the exact exercise it submitted. Leave crash cleanup of this slot to 새 루틴.
+      if (!edit.source && edit.adding) continue;
+      if (routineDone(edit, plans, programs, true)) next = putRoutineDraft(next, owner, key, null);
     }
     if (next !== all) write(owner, next);
   }, [owner, all, plans, programs]);
@@ -87,12 +90,19 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     initial: draft, before: row, links: undefined,
     details: !legacy && supportsGroups(draft) ? initialGroups(draft, draft.source ? matchGroups(row, draft.source) : undefined) : undefined,
   };
-  let latest = initial, groups = details, following = links;
+  // Left half-typed in 운동 추가, even over an otherwise untouched routine.
+  const unfinished = saved && !routineDone(saved, plans, view.readable, true) ? saved.adding : undefined;
+  let latest = initial, groups = details, following = links, adding = unfinished;
   let programs: ProgramBook = view.readable;
   let unseen = false;
-  let pending = false, saving = false, done = false;
+  let pending = !!saved?.adding && !saved.source && !unfinished, saving = false, done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const active = () => !done && claimedAccountId() === owner;
+  // Only the unfinished exercise is new. Leave it in 새 루틴 without the already saved ID.
+  const keepAddition = (adding: NewExercise) => {
+    const fresh = snapshotRoutine(openDraft(null, false, []), undefined);
+    write(owner, putRoutineDraft(store.get(), owner, key, { ...fresh, adding }));
+  };
   const keep = async () => {
     clearTimeout(timer);
     if (!active() || unseen) return;
@@ -107,7 +117,8 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
       if (slot()) { unseen = true; return; }
     }
     pending = false;
-    const snapshot = snapshotRoutine(latest, groups, before, following);
+    const snapshot = snapshotRoutine(latest, groups, before, following, adding);
+    if (!latest.source && adding && routineSaved(snapshot, plans, programs)) return keepAddition(adding);
     write(owner, putRoutineDraft(store.get(), owner, key, snapshot, plans, programs));
   };
   const finish = () => {
@@ -116,9 +127,19 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
     done = true;
     if (readable && !unseen) write(owner, putRoutineDraft(store.get(), owner, key, null));
   };
+  const touch = () => {
+    pending = true;
+    clearTimeout(timer);
+    timer = setTimeout(keep, 1000);
+  };
   return {
-    initial, details, links, resumed, keep, finish,
+    initial, details, links, unfinished, resumed: resumed || !!unfinished, keep, finish,
     refresh(current: Entry[], rows: ProgramBook) { plans = current; programs = rows; },
+    newExercise(next: NewExercise) {
+      if (done || saving) return;
+      adding = readNewExercise(next);
+      touch();
+    },
     // Capture before React can batch the last keystroke together with a close. No traversal on a key.
     change(next: Draft, meta: ExerciseGroups[], auto: Map<string, Following>) {
       if (done || saving) return;
@@ -133,9 +154,7 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
       latest = next;
       following = auto;
       if (details) groups = meta;
-      pending = true;
-      clearTimeout(timer);
-      timer = setTimeout(keep, 1000);
+      touch();
     },
     async save() {
       if (saving || !active()) return;
@@ -166,7 +185,9 @@ function start({ owner, draft, programs: { view, legacy, date }, plans }: Workou
         if (!active()) return;
         if (copied) showToast(copy.defaultCopy, { why: 'unseen' });
         // Back may have been followed by a new edit while the save waited for disk.
-        if (slot() === submitted) finish();
+        const current = slot();
+        if (current === submitted) finish();
+        else if (!latest.source && current?.adding && equalData(current, { ...submitted, adding: current.adding })) keepAddition(current.adding);
         return true;
       } finally { saving = false; }
     },
@@ -195,7 +216,8 @@ function ReadyRoutine(props: WorkoutEditorProps & { readable: boolean }) {
   useEffect(() => { if (!focused) edit.keep(); }, [focused, edit]);
   return <>
     <Editor live={false} initial={edit.initial} details={edit.details} links={edit.links} onRoutineEdit={edit.change}
-      {...{ focused, plans, tips, logs, journal }} max={programs.view.max}
+      unfinished={edit.unfinished} onNewExercise={edit.newExercise}
+      {...{ focused, plans, tips, logs, journal }} view={programs.view}
       openWeeks={name => programs.weeks(name)}
       persistTip={(name, text, prior) => accessWorkouts(owner, book => saveTip(book, name, text, prior)).then(() => {})}
       close={async () => { edit.keep(); close(); }}
