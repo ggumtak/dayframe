@@ -316,6 +316,14 @@ test('turning one warm-up into work drops its label only on the changed set', ()
   }
 });
 
+test('changing kind preserves free text and removes a recognized top set label', () => {
+  const ex = log.blocks[0][0];
+  const warmup = { ...ex, groups: [{ ...group, kind: 'warmup' as const, rawLabel: 'Tempo 3-1-1' }] };
+  assert.equal(editExercise(warmup, { set: 1, kind: 'work' }).groups[0].rawLabel, 'Tempo 3-1-1');
+  const top = { ...ex, groups: [{ ...group, rawLabel: 'Top set' }] };
+  assert.equal(editExercise(top, { set: 1, kind: 'backoff' }).groups[0].rawLabel, undefined);
+});
+
 test('set kinds, rep targets, actual effort and rest are independently validated', () => {
   for (let n = 2; n <= 20; ++n) assert.ok(validRpe(n / 2));
   for (const n of [0, 0.5, 10.5, 1.25, '1', NaN, Infinity]) assert.ok(!validRpe(n));

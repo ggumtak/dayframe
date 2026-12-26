@@ -901,6 +901,7 @@ test("program import advertises a single whole plan and the way back before a cl
     assert.ok(lead.toLowerCase().includes(word.toLowerCase()), word);
   }
   assert.ok(tool.description.length < 2048);
+  assert.match(lead, /structured target.*3x8.*reps:8.*then omit the raw field/i);
   for (const word of ["below 20", "unlisted", "omit the raw field", "lost reply", "activeId", "new ID"]) assert.ok(lead.includes(word), word);
   for (const word of ["8~12", "@7", "30s", "gap", "restore_previous", "routine_set"]) assert.ok(tool.description.includes(word), word);
   const actions = tool.inputSchema.properties.program.anyOf;
@@ -1222,18 +1223,18 @@ test("the label shown on a phone cannot contradict its reps, timer, RPE or RIR",
   assert.ok(!(await put(2, input)).isError);
 });
 
-test("a raw set count is refused even when the workbook leaves reps null", async () => {
+test("raw reps with a missing target require correcting the target before omitting the text", async () => {
   const { put, records } = await training();
   const template = paperPlan("paper");
   const item = template.days[0].items[0];
   assert.equal(item.type, "exercise");
   const before = structuredClone(records);
-  for (const rawReps of ["3x8", "3 × 8", "３Ｘ８ each"]) {
+  for (const rawReps of ["3x8", "3 × 8", "３Ｘ８ each", "8"]) {
     Object.assign(item.groups[0], { sets: 3, reps: null, rawReps });
     for (const preview_only of [true, false]) {
       const reply = await put(2, { action: "import", template, preview_only });
       assert.equal(reply.isError, !preview_only);
-      assert.match(reply.text, /rawReps.*omit the raw field/i);
+      assert.match(reply.text, /rawReps.*structured target.*3x8.*reps:8.*then omit the raw field/i);
     }
   }
   assert.deepEqual(records, before);
@@ -1247,6 +1248,7 @@ test("raw cells go through the workbook reader and cannot add a second set count
   const base = item.groups[0];
   const input = { action: "import", template };
   const wrong = [
+    { rawReps: "3 x AMRAP", sets: 3, reps: null },
     { rawReps: "3x8/side", sets: 3, reps: 8, perSide: true },
     { rawReps: "3×8/side", sets: 1, reps: 8, perSide: true },
     { rawReps: "8 each", reps: 8 }, { rawReps: "1분", reps: 60 },
@@ -1385,6 +1387,23 @@ test("record rejects a phone jump to another week during the time zone lookup", 
   assert.deepEqual(calls.map(c => c.path), ["/rest/v1/users", "/rest/v1/dayframe_account_records"]);
   assert.equal(records.get(indexKey)?.revision, 3);
   assert.equal(records.size, 3);
+});
+
+test("routine_set rejects a correction to another set during the time zone lookup", async () => {
+  const date = "2026-03-01", start = Date.parse(date), key = monthKey(start);
+  const page = (reps: string) => ({ version: 1, rows: [{ id: "fold", start, end: start + 500, name: "Fold",
+    blocks: [[["paper orbit", [["5", "3", 90, true], ["5", reps, 90, true]]]]] }] });
+  const { put, records, calls, read } = await training({ beforeProfile() {
+    records.set(key, { revision: 2, payload: page("8") });
+  } });
+  records.set(key, { revision: 1, payload: page("6") });
+  const reply = await put(0, { action: "routine_set", date, session_id: "fold", month_revision: 1,
+    block: 0, exercise: 0, name: "paper orbit", set: 1, rpe: 9 });
+  assert.ok(reply.isError);
+  assert.deepEqual(calls.map(c => c.path), ["/rest/v1/users", "/rest/v1/dayframe_account_records", "/rest/v1/dayframe_account_records"]);
+  const sets = (await read({ area: "workout_sets", date })).value[0].blocks[0][0].sets;
+  assert.equal(sets[0].actualRpe, null);
+  assert.equal(sets[1].reps, "8");
 });
 
 test("program reads and recording keep their original requests, small imports and retries skip history and profile data", async () => {

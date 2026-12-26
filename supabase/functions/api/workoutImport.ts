@@ -24,7 +24,7 @@ const maxStored = 20;
 
 type Problem = { path: string; message: string };
 const maxProblems = 50;
-const mismatch = "The phone cannot match this text to the target. Please omit the raw field.";
+const mismatch = "The phone cannot match this text. First correct the structured target from the workbook (e.g. 3x8 → sets:3, reps:8), then omit the raw field.";
 
 function guidance(name: string) {
   const label = compact(name).replace(/^[a-z0-9][.)]/, "")
@@ -77,7 +77,7 @@ function checkDays(plan: ProgramTemplate, refuse: (path: string, message: string
         const parsed = prescription(String(g.sets), g.rawReps ?? "", g.rawRpe ?? "")!;
         // The phone prefixes rawReps with sets ×. An independently readable
         // set count here would be displayed twice, even if the counts agree.
-        if (g.rawReps && (/^\d+[x×]\d/.test(compact(g.rawReps)) || !equalData(parsed.reps, g.reps) ||
+        if (g.rawReps && (/^\d+[x×](?:\d|amrap)/.test(compact(g.rawReps)) || !equalData(parsed.reps, g.reps) ||
           parsed.amrap !== g.amrap || parsed.perSide !== g.perSide || (parsed.rawReps && g.reps !== null)))
           refuse(group + ".rawReps", mismatch);
         if (g.rawRpe && (parsed.targetRpe !== g.targetRpe || parsed.targetRir !== g.targetRir))

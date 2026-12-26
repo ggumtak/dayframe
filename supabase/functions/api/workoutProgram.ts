@@ -291,9 +291,7 @@ async function put(db: Supabase, book: Book, key: string, expected: number, item
   return { ...await write(db, book, key, expected, { ...pageData, rows }), id: item.id };
 }
 
-type Timezone = string | (() => Promise<string>);
-async function localDate(db: Supabase, timezone: Timezone) {
-  const zone = typeof timezone === "string" ? timezone : await timezone();
+async function localDate(db: Supabase, zone: string) {
   const pref = (await db.user()).user_metadata?.df1_personal_prefs_v1_dayStartHour;
   const hour = typeof pref === "string" && /^[0-9a-f]{8}:[0-9a-f]{8}\|[0-5]$/.test(pref) ? Number(pref.slice(-1)) : 0;
   return (ms: number) => {
@@ -302,7 +300,7 @@ async function localDate(db: Supabase, timezone: Timezone) {
   };
 }
 
-export async function writeProgram(db: Supabase, expected: number, input: z.infer<typeof programInput>, zone: Timezone) {
+export async function writeProgram(db: Supabase, expected: number, input: z.infer<typeof programInput>, timezone: string | (() => Promise<string>)) {
   if (input.action === "import") {
     return importProgram(expected, input, {
       read: keys => load(db, ...keys),
@@ -311,8 +309,8 @@ export async function writeProgram(db: Supabase, expected: number, input: z.infe
       fail: message => { throw new ProgramFailure(message); },
     });
   }
-  // A phone can move the cursor while the time zone request is in flight.
-  if (input.action === "record" && typeof zone === "function") zone = await zone();
+  // A phone can change the cursor or correct a set during the time zone lookup.
+  const zone = typeof timezone === "string" ? timezone : await timezone();
   const book = await pages(db);
   if (input.action === "readiness" || input.action === "max") {
     const { action, ...values } = input;

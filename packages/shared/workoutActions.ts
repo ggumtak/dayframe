@@ -1,5 +1,6 @@
 import { equalData } from './dayChanges.ts';
 import { type Entry, exerciseInfo, exerciseLabel, uid, validKg, validReps, validWriting } from './workout.ts';
+import { groupKind } from './workoutPlan.ts';
 import {
   dayKey, type DayRef, type LoggedExercise, type ProgramDay, ProgramError, type ProgramIndex, type ProgramOrigin, type ProgramTemplate, type Rpe,
   type SessionExtra, type SessionLog, type SetKind, validRpe,
@@ -129,7 +130,7 @@ export function editExercise(ex: LoggedExercise, patch: SetPatch): LoggedExercis
       rows.forEach(s => ids.set(s.id, id));
       return [{ ...group, id, sets: rows.length, kind: i === 1 ? kind : group.kind }];
     });
-    if (group.kind === 'warmup') delete split.find(g => g.kind === kind)!.rawLabel;
+    if (group.rawLabel && groupKind(group.rawLabel)) delete split.find(g => g.kind === kind)!.rawLabel;
     groups = groups.flatMap(g => g === group ? split : [g]);
     sets = sets.map(s => ids.has(s.id) ? { ...s, groupId: ids.get(s.id)! } : s);
   }
