@@ -13,8 +13,10 @@ import { radius, space, useMotion, useTheme } from '@/theme';
  */
 export function OverdueBar({
   count, moveText, onOpen, openLabel, onSpread, onMoveToday, spreadLabel = '여러 날에 나누어 배정하기', moveTodayLabel = '모두 오늘로 옮기기',
-  open, onToggle, separator = false,
+  open, onToggle, separator = false, plain = false,
 }: {
+  /** 할 일: the screen's own two text sizes and outlined buttons. */
+  plain?: boolean;
   count: number;
   moveText?: string;
   /** One tap target for the whole row (no inline actions). */
@@ -41,7 +43,7 @@ export function OverdueBar({
 
   const label = (
     <>
-      <Txt variant="section" tone="danger" tabular accessibilityRole="header">지난 일 {count}</Txt>
+      <Txt variant={plain ? 'smallStrong' : 'section'} tone="danger" tabular accessibilityRole="header">지난 일 {count}</Txt>
       {foldable ? <Animated.View style={arrow}><Icon name="chevron-down" size={16} color={colors.textFaint} /></Animated.View> : null}
     </>
   );
@@ -55,7 +57,7 @@ export function OverdueBar({
           onOpen();
         }}
         style={({ pressed }) => [styles.row, onCard ? styles.cardRow : styles.openRow, edge, { opacity: pressed ? 0.6 : 1 }]}>
-        <Txt variant="section" tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
+        <Txt variant={plain ? 'smallStrong' : 'section'} tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </Pressable>
     );
@@ -88,9 +90,10 @@ export function OverdueBar({
               }}
               style={({ pressed }) => [
                 styles.actionPill,
-                { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
+                plain ? [styles.plainAction, { borderColor: colors.textMuted }] : null,
+                { backgroundColor: pressed ? colors.border : plain ? 'transparent' : colors.surfaceMuted },
               ]}>
-              <Txt variant="caption" tone="muted" style={styles.actionText}>일정 분산</Txt>
+              <Txt variant={plain ? 'smallStrong' : 'caption'} tone={plain ? 'default' : 'muted'} style={plain ? null : styles.actionText}>일정 분산</Txt>
             </Pressable>
           ) : null}
           {onMoveToday ? (
@@ -98,9 +101,10 @@ export function OverdueBar({
               accessibilityRole="button" accessibilityLabel={moveText ?? moveTodayLabel} hitSlop={PILL_HIT} onPress={onMoveToday}
               style={({ pressed }) => [
                 styles.actionPill,
-                { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
+                plain ? [styles.plainAction, { borderColor: colors.textMuted }] : null,
+                { backgroundColor: pressed ? colors.border : plain ? 'transparent' : colors.surfaceMuted },
               ]}>
-              <Txt variant="caption" tone="default" style={styles.actionText}>{moveText ?? '모두 오늘로'}</Txt>
+              <Txt variant={plain ? 'smallStrong' : 'caption'} tone="default" style={plain ? null : styles.actionText}>{moveText ?? '모두 오늘로'}</Txt>
             </Pressable>
           ) : null}
         </View>
@@ -122,5 +126,6 @@ const styles = StyleSheet.create({
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
   actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, flexShrink: 1 },
   actionPill: { flexShrink: 1, minHeight: 32, paddingHorizontal: 9, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  plainAction: { minHeight: 36, borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: space.md },
   actionText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
 });

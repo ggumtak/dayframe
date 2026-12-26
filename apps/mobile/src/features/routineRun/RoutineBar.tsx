@@ -146,8 +146,8 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
   wake?: boolean;
   condensed?: boolean;
   hidden?: boolean;
-  /** Today puts the idle launcher beside AI without relocating the active controls. */
-  renderToday?: (launcher?: ReactNode) => ReactNode;
+  /** Today offers the idle chooser from its ⋯ menu without relocating the active controls. */
+  renderToday?: (openChooser?: () => void) => ReactNode;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -478,20 +478,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     haptic.tap();
     setChoosing(true);
   };
-  const headerLauncher = renderToday && (hasIdleLaunch || lockCue) ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="루틴 시작"
-      accessibilityHint="실행할 루틴을 선택해요"
-      onPress={openChooser}
-      style={({ pressed }) => [styles.headerLauncher, pressed && { backgroundColor: colors.surfaceMuted }]}>
-      <Icon name="play" size={20} color={colors.accentText} />
-    </Pressable>
-  ) : undefined;
-
   return (
     <>
-      {renderToday?.(headerLauncher)}
+      {renderToday?.(hasIdleLaunch || lockCue ? openChooser : undefined)}
       {renderToday ? null : hasIdleLaunch ? (
         <View style={[styles.card, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {wakeOpen ? (
@@ -712,7 +701,6 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
 }
 
 const styles = StyleSheet.create({
-  headerLauncher: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   card: {
     marginHorizontal: CARD_INSET, marginBottom: CARD_GAP,
     borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',

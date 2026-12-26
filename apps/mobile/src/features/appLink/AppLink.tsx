@@ -28,7 +28,7 @@ export function OpenAppButton({ link, onPress, onPressIn, muted, style }: {
       }}
       style={({ pressed }) => [styles.button, styles.named, style, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Icon name="external-link" size={17} color={muted ? colors.textFaint : colors.textMuted} />
-      <Txt variant="caption" tone={muted ? 'faint' : 'muted'} numberOfLines={1} maxFontSizeMultiplier={1.1} style={styles.name}>{appName(link)}</Txt>
+      <Txt variant="small" tone={muted ? 'faint' : 'muted'} numberOfLines={1} maxFontSizeMultiplier={1.1} style={styles.name}>{appName(link)}</Txt>
     </Pressable>
   );
 }

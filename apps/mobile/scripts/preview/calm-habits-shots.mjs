@@ -174,6 +174,19 @@ export default [
       await label(page, '아침 스트레칭 하위 목록 접기').click();
       assert.equal(await label(page, '항목 이름').inputValue(), '컵 씻기');
     })], { storage: twoSteps }),
+  // 오늘 남은 습관 lets a finished habit go, but not while its steps are open with something typed.
+  shot('drafts-remaining', [click('습관 메뉴'), { wait: 400 }, check(async (page) => {
+    await page.getByText(/^오늘 남은 습관 \d+개$/).click();
+    await label(page, '아침 스트레칭 1단계 시작').click();
+    await page.getByText('+ 항목 추가', { exact: true }).first().click();
+    await label(page, '항목 이름').fill('컵 씻기');
+    await label(page, '아침 스트레칭 기록').click();
+    await label(page, '아침 스트레칭 기록 취소').waitFor({ timeout: 4000 });
+    await settle(600);
+    assert.equal(await label(page, '항목 이름').inputValue(), '컵 씻기');
+    await label(page, '아침 스트레칭 하위 목록 접기').click();
+    await label(page, '아침 스트레칭 기록 취소').waitFor({ state: 'hidden', timeout: 4000 });
+  })], { storage: twoSteps }),
   // On a low screen the menu scrolls to its last row.
   shot('menu-low', [click('습관 메뉴'), { wait: 400 }, check(async (page) => {
     const last = page.getByText('저녁 루틴', { exact: true }).or(page.getByText('오후 루틴', { exact: true })).last();

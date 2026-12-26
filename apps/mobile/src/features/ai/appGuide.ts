@@ -32,10 +32,12 @@ export interface GuideEntry {
   description: string;
   route: string;
   search?: string;
+  /** The name it had before, which still leads here like its title. */
+  formerly?: string;
 }
 
 const guides: Record<TabName, string> = {
-  index: '상단 주간 달력에서 날짜를 고르고, 진행률 옆에서 목록·타임라인·매트릭스를 바꿔요. 시간대 옆 +로 할 일을 추가해요. 진행률을 누르면 하루 한눈에가 열려요. ' + runCopy.guide,
+  index: '위쪽 날짜를 누르면 원하는 날을 고를 수 있어요. ‘시간표’ 버튼을 누르면 시간표를 볼 수 있어요. 오른쪽 아래 + 버튼으로 할 일을 추가해요. ‘더 보기’에는 ‘매트릭스’, ‘시간대’, ‘하루 한눈에’, ‘검색’이 있어요. ' + runCopy.guide,
   inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '하루 유형 관리에서 기본·추가 유형을 보고 비서가 합치거나 삭제한 유형과 연결을 되돌려요. 오른쪽 위 더 보기에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
@@ -57,13 +59,13 @@ const other: GuideEntry[] = [
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
   { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
-  { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
+  { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 더 보기 → 하루 한눈에', search: '진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
   { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', description: '미완료 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
   { id: 'handoff', title: 'AI랑 읽기', icon: 'share', location: '기록 → 관찰일기', description: '기간을 골라 일기를 복사하거나 파일로 저장해서 원하는 AI에게 건넬 수 있어요.', route: '/diary?section=thought&handoff=1' },
   { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
-  { id: 'timeline', title: '타임라인', icon: 'clock', location: '할 일 → 타임라인', description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
+  { id: 'timeline', title: '시간표', icon: 'clock', location: '할 일 → 시간표', formerly: '타임라인', description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
   { id: 'matrix', title: '매트릭스', icon: 'grid', location: '할 일 → 매트릭스', description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
   { id: 'thought', title: '관찰일기', icon: 'book-open', location: '기록 → 관찰일기', description: '현재 시각을 넣어 하고 있는 일과 기분을 적고, 더 보기에서 AI 주제를 받아요.', route: '/diary?section=thought' },
   { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '기록 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
@@ -87,6 +89,7 @@ export function appGuide(config: TabBarConfig, android: boolean, width = Infinit
     route: id === 'index' ? '/' : '/' + id,
     // Not named on the page any more, but still what people type to find it.
     ...(id === 'focus' ? { search: '하루 목표 오늘의 추천 집중 추천' } : {}),
+    ...(id === 'index' ? { search: '진행률 타임라인 주간 달력' } : {}),
   }));
   return [...tabs, ...other, ...availableScreens(android).map(screen => {
     const domain = SETTINGS_DOMAINS.find(d => d.id === screen.domain);
@@ -111,9 +114,10 @@ export function guideMatches(guide: readonly GuideEntry[], query: string): Guide
   const compact = (s: string) => s.toLowerCase().replace(/\s/g, '');
   const q = compact(query);
   if (!q) return [...guide];
-  const rank = (entry: GuideEntry) => compact(entry.title) === q ? 0 : compact(entry.title).includes(q) ? 1
+  const names = (entry: GuideEntry) => [entry.title, entry.formerly ?? ''].map(compact);
+  const rank = (entry: GuideEntry) => names(entry).includes(q) ? 0 : names(entry).some(name => name.includes(q)) ? 1
     : compact(entry.search ?? '').includes(q) ? 2 : 3;
-  const text = (entry: GuideEntry) => compact([entry.title, entry.location, entry.description, entry.search].join(' '));
+  const text = (entry: GuideEntry) => compact([entry.title, entry.location, entry.description, entry.search, entry.formerly].join(' '));
   const whole = guide.filter(entry => text(entry).includes(q));
   if (whole.length) return whole.sort((a, b) => rank(a) - rank(b));
   // Not there as one phrase: every word on its own, screens with one in their name first.
@@ -131,7 +135,7 @@ export function screensForSearch(guide: readonly GuideEntry[], query: string, fo
   // The page itself and its own row for the records are there already. #목록, @태그 and "-" words filter tasks.
   if (q.length < 2 || /(^|\s)-?[#@]/.test(query)) return [];
   const others = guideMatches(guide, query).filter(entry => entry.id !== 'search' && entry.id !== 'recordsSearch');
-  return found ? others.filter(entry => entry.title.toLowerCase().replace(/\s/g, '').startsWith(q)).slice(0, 2) : others.slice(0, 5);
+  return found ? others.filter(entry => [entry.title, entry.formerly ?? ''].some(name => name.toLowerCase().replace(/\s/g, '').startsWith(q))).slice(0, 2) : others.slice(0, 5);
 }
 
 export function guidePrompt(guide: readonly GuideEntry[]): string {

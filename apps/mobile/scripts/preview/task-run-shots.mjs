@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { runCopy as copy } from '../../src/features/taskRun/copy.ts';
 import { Temporal } from '@js-temporal/polyfill';
 import { createFixtures, MORNING, TIME_ZONE, USER_ID } from './fixtures.mjs';
-import { largeText, releases, rpc } from './record-preview.mjs';
+import { largeText, pickSlot, releases, rpc } from './record-preview.mjs';
 import { saveKey } from './ai-shots.mjs';
 import habitShots from './habit-day-shots.mjs';
 import planning from './planning-shots.mjs';
@@ -151,7 +151,7 @@ const orderShots = ['전체', '오전', '오후', '저녁'].map(slot => {
     },
     steps: [
       slot === '전체' ? tap('기한 지난 할 일 1개 펼치기')
-        : check(page => page.getByRole('tab', { name: new RegExp('^' + slot + ',') }).click({ timeout: 4000 })),
+        : check(pickSlot(slot)),
       { snap: 'list' },
       check(async page => {
         const lines = (await page.locator('body').innerText()).split('\n').map(line => line.replace(/^!+\s*/, ''));

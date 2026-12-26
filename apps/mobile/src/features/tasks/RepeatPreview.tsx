@@ -18,7 +18,11 @@ function previewMinutes(task: Task): number | null {
  * One task as it will fall on a later date of its repeat (예정, and 할 일 on a day ahead): shown for planning, not
  * checkable (only the current occurrence can be completed), opened to edit the task.
  */
-export function RepeatPreview({ task, timeFormat, isLast }: { task: Task; timeFormat: TimeFormat; isLast?: boolean }) {
+export function RepeatPreview({ task, timeFormat, isLast, roomy }: {
+  task: Task; timeFormat: TimeFormat; isLast?: boolean;
+  /** As high as the rows of 할 일. */
+  roomy?: boolean;
+}) {
   const { colors } = useTheme();
   const minutes = previewMinutes(task);
   return (
@@ -26,10 +30,10 @@ export function RepeatPreview({ task, timeFormat, isLast }: { task: Task; timeFo
       accessibilityRole="button" accessibilityLabel={task.title + ' 반복 예정'}
       onPress={() => router.push({ pathname: '/task/[id]', params: { id: task.id } })}
       style={({ pressed }) => [styles.preview, { opacity: pressed ? 0.6 : 1 }]}>
-      <View style={[styles.previewIcon, { borderColor: colors.border }]}>
+      <View style={[styles.previewIcon, roomy && { marginTop: 17 }, { borderColor: colors.border }]}>
         <Icon name="repeat" size={11} color={colors.textFaint} />
       </View>
-      <View style={[styles.previewBody, { borderBottomColor: colors.border }, isLast && { borderBottomWidth: 0 }]}>
+      <View style={[styles.previewBody, { borderBottomColor: colors.border }, isLast && { borderBottomWidth: 0 }, roomy && { paddingVertical: 17 }]}>
         <Txt variant="taskTitle" tone="muted" numberOfLines={2} style={styles.title}>{task.title}</Txt>
         {minutes !== null ? (
           <View style={styles.trailWrap}>

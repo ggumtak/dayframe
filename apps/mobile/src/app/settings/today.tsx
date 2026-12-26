@@ -122,7 +122,7 @@ export default function TodaySettings() {
         <ChoiceBlock
           icon="check-circle"
           label="습관 표시" options={TODAY_HABITS_OPTIONS} value={prefs.todayHabitsPosition}
-          description="동그라미는 한 줄에 모아서, 할 일 목록은 할 일 아래에 한 줄씩 보여요."
+          description="‘한 줄’은 남은 개수만 표시되고 누르면 ‘습관’ 탭이 열리며, ‘할 일 목록’은 할 일 아래에 습관이 한 줄씩 보여요."
           onChange={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })} />
         <Divider />
         <ChoiceBlock

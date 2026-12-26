@@ -69,11 +69,11 @@ const GroupSection = memo(function GroupSection({
         }}
         style={({ pressed }) => [styles.headerToggle, { opacity: pressed ? 0.6 : 1 }]}>
         <Txt
-          variant="eyebrow" tone={group.danger ? 'danger' : 'faint'}
+          variant="smallStrong" tone={group.danger ? 'danger' : 'muted'}
           numberOfLines={1} style={{ flexShrink: 1 }} accessibilityRole="header">
           {name}
         </Txt>
-        <Txt variant="meta" tone="faint" tabular>{count}</Txt>
+        <Txt variant="small" tone="muted" tabular>{count}</Txt>
         {hiddenOverdue > 0 ? <View style={[styles.overdueDot, { backgroundColor: colors.danger }]} /> : null}
         <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} color={colors.textFaint} />
       </Pressable>
@@ -165,8 +165,8 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
 const styles = StyleSheet.create({
   condensedList: { gap: 6 },
   list: { gap: CARD_GAP },
-  headerRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 34 },
-  headerToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, minWidth: 0 },
-  addBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  headerRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 48 },
+  headerToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, minWidth: 0 },
+  addBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   overdueDot: { width: 6, height: 6, borderRadius: 3 },
 });
