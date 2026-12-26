@@ -59,6 +59,8 @@ import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 const SIZE = 248;
+/** On a short screen, so that 집중 시작 is there without scrolling. */
+const SMALL_SIZE = 160;
 const STROKE = 7;
 const DIAL_CENTER = SIZE / 2;
 const DIAL_RADIUS = (SIZE - STROKE) / 2;
@@ -100,6 +102,8 @@ const FocusTimerDial = memo(function FocusTimerDial({
 }) {
   const { colors } = useTheme();
   const { shown, ratio } = useFocusClock();
+  const small = useWindowDimensions().height < 700;
+  const size = small ? SMALL_SIZE : SIZE;
   const ringColor = isPaused ? colors.accentRamp[1] : colors.accent;
   const showProgress = ratio > 0.002;
   const tipAngle = ratio * 2 * Math.PI - Math.PI / 2;
@@ -120,10 +124,10 @@ const FocusTimerDial = memo(function FocusTimerDial({
         onOpenConfig();
       }}
       style={({ pressed }) => ({
-        width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center', marginTop: space.xs,
+        width: size, height: size, alignItems: 'center', justifyContent: 'center', marginTop: space.xs,
         opacity: canConfigure && pressed ? 0.75 : 1,
       })}>
-      <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
+      <Svg width={size} height={size} viewBox={`0 0 ${SIZE} ${SIZE}`} style={StyleSheet.absoluteFill}>
         <Circle cx={DIAL_CENTER} cy={DIAL_CENTER} r={DIAL_RADIUS} stroke={colors.border} strokeWidth={STROKE} fill={colors.surface} />
         {showProgress ? (
           <Circle
@@ -144,7 +148,7 @@ const FocusTimerDial = memo(function FocusTimerDial({
       <Txt
         variant="display" numberOfLines={1} adjustsFontSizeToFit tabular
         maxFontSizeMultiplier={1.1}
-        style={{ fontSize: shown >= 3600 ? 38 : 54, lineHeight: 64, letterSpacing: -1, maxWidth: SIZE - 60 }}>
+        style={{ fontSize: small || shown >= 3600 ? 38 : 54, lineHeight: small ? 46 : 64, letterSpacing: -1, maxWidth: size - 40 }}>
         {formatDuration(shown)}
       </Txt>
       {canConfigure ? <Txt variant="smallStrong" tone="accent">시간 설정</Txt> : null}
@@ -187,7 +191,7 @@ function TargetRow({ mark, name, detail, done, label, onPress, children }: {
         <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => { haptic.tap(); onPress(); }}
           style={({ pressed }) => [styles.targetName, pressed && { opacity: 0.7 }]}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Txt variant={name ? 'bodyStrong' : 'body'} numberOfLines={2}
+            <Txt variant={name ? 'bodyStrong' : 'body'} numberOfLines={name ? 2 : undefined}
               style={done ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
               {name ?? '무엇에 집중할까요?'}
             </Txt>
@@ -1108,7 +1112,7 @@ export default function Focus() {
                     <View style={styles.sheetChips}>
                       {roundChoices.map((count) => (
                         <Chip
-                          key={count} label={`${count}세트`} selected={prefs.roundsBeforeLongBreak === count} style={styles.length}
+                          key={count} label={`${count}세트`} accessibilityLabel={`긴 휴식 주기 ${count}세트`} selected={prefs.roundsBeforeLongBreak === count} style={styles.length}
                           onPress={() => setFocusPrefs({ roundsBeforeLongBreak: count })} />
                       ))}
                     </View>

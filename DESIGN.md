@@ -76,8 +76,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   tablets the timeline already sits beside the list. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter.
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
-  of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 집중 and 예정
-  use a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 운동 · 기록.
+  of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 예정
+  uses a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 운동 · 기록.
   At normal scale all eight fit at 360 and 412 dp. At 320 dp 목록 and 기록 move to 더. If labels or 44 dp wide targets
   no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
 - **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 16 dp radius (`radius.card`),
@@ -97,8 +97,13 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
   the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
-  expand or collapse button. 습관 shows achieved counts above the daily bars. 집중 shows a tappable daily goal above
-  the dial and uses the same goal picker as settings.
+  expand or collapse button. 습관 shows achieved counts above the daily bars. 
+- **집중** does one thing: one session. Before a start it holds the four named modes, the clock (its one sheet has the
+  length, the sets and the breaks), a grey line that says what the next press runs, the last three lengths used, one line for
+  what it is for, 집중 시작, and today's time. While it runs there is ⋯, what it is for, 일시정지, `+5분` and 완료; 취소 takes the
+  place of `+5분` while paused. At most 16 pressable things before a start and 5 while it runs, the box and subtasks of a
+  linked task aside, in 20, 16 and 13 only beside the clock (`calm-focus-shots.mjs` counts both). Suggestions wait in
+  the sheet of `무엇에 집중할까요?` and never link themselves. The daily goal, the week and the records are on 집중 기록.
 - **성장** starts with a seed and one name. The branch uses the chosen accent and a fixed leaf layout. Rest days
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
