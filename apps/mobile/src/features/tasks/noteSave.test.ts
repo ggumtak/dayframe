@@ -84,6 +84,16 @@ const lines = (...text: string[]) => text.join('\n');
 const base = lines('우유', '빵', '달걀');
 const A = lines('우유 2개', '빵', '달걀', '사과'), B = lines('우유', '빵', '두부');
 const sorted = (text: string) => text.split('\n').sort();
+
+test('a queued note keeps repeated lines without reordering unrelated additions', async () => {
+  const stored = (notes: string | null) => ({ notes, updated_at: '1' });
+  const save = async (mine: string, theirs: string) => (await saveNote({
+    read: async () => stored(theirs), write: async notes => stored(notes), force: async notes => stored(notes), current() {},
+  }, '', mine)).notes;
+  assert.equal(await save('first', lines('other', 'first')), lines('first', 'other'));
+  assert.equal(await save('5', lines('5', '5')), lines('5', '5'));
+  assert.equal(await save(lines('5', '5'), '5'), lines('5', '5'));
+});
 const both = sorted(lines('우유 2개', '빵', '사과', '두부'));
 
 test('two devices saving at the same moment keep both texts, in every order', async () => {
@@ -200,4 +210,6 @@ test('only new writing is worth keeping aside', () => {
   assert.equal(wroteLines('a', ''), false);
   assert.equal(wroteLines('a', 'a\n\n'), false);
   assert.equal(wroteLines('a', 'a\nb'), true);
+  assert.equal(wroteLines('a', 'a\na'), true);
+  assert.equal(wroteLines('a\na\nb', 'b\na'), false);
 });

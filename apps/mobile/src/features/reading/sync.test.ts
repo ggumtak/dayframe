@@ -78,8 +78,8 @@ test('reading through the regular account exchange, storage queue and Android ch
     }
     if (specifier === '../reading/state.ts' && source.searchParams.has('legacy')) {
       const url = next(specifier, context).url;
-      const code = 'import { readingPages as p } from "' + url +
-        '"; export const readingPages = { ...p, matches: () => false, loadBook: async () => new Map() };';
+      const code = 'import { readingPages as p, ReadingChanged } from "' + url +
+        '"; export { ReadingChanged }; export const readingPages = { ...p, matches: () => false, loadBook: async () => new Map() };';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
     }
     return next(specifier, context);
@@ -203,6 +203,27 @@ test('reading through the regular account exchange, storage queue and Android ch
     await restarted.sync(server.exchange);
     assert.deepEqual(server.rows.get(key)?.payload, corrected);
     assert.equal(server.rows.get(key)?.revision, 2);
+  });
+
+  await t.test('an offline restart followed by a lost reply never turns a later correction into a conflict', async () => {
+    const server = account();
+    const offline = await device('several-edits');
+    const logged = mark(first, day, 30, 201);
+    await offline.accessReading(owner, pages => saveReading(pages, undefined, logged));
+    const back = await device('several-edits');
+    const sent = mark(logged, day, 60, 202);
+    await back.accessReading(owner, pages => saveReading(pages, logged, sent));
+    await assert.rejects(back.sync(async (known, changes) => {
+      const rows = await server.exchange(known, changes);
+      if (changes.some(change => change.key === key)) throw Error('lost');
+      return rows;
+    }), /lost/);
+    const corrected = mark(sent, day, 55, 203);
+    await back.accessReading(owner, pages => saveReading(pages, sent, corrected));
+    const restart = await device('several-edits');
+    await restart.sync(server.exchange);
+    assert.deepEqual(readingPage(await restart.read(), key), corrected);
+    assert.deepEqual(server.rows.get(key)?.payload, corrected);
   });
 
   await t.test('switching accounts keeps unsent edits separate, ignores a late response and erases only the requested owner', async () => {

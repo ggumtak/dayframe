@@ -17,9 +17,9 @@ function current(book: PlanningBook, key: string) {
 export const planningSettings = (book: PlanningBook) => (current(book, planningKey) as PlanningSettings | undefined) ?? defaultPlanning;
 export const planningDay = (book: PlanningBook, date: string) => current(book, planningDayKey(date)) as PlanningDay | undefined;
 
-function put(book: PlanningBook, key: string, value: PlanningPage): PlanningBook {
+function put(book: PlanningBook, key: string, value: PlanningPage, imported?: string[]): PlanningBook {
   if (same(current(book, key), value)) return book;
-  return new Map(book).set(key, { revision: 0, ...book.get(key), pending: value });
+  return new Map(book).set(key, { revision: 0, ...book.get(key), pending: value, imported });
 }
 
 export function changePlanning(book: PlanningBook, patch: Partial<PlanningOptions>): PlanningBook {
@@ -27,7 +27,8 @@ export function changePlanning(book: PlanningBook, patch: Partial<PlanningOption
   const options = { enabled, openOnBoot, quietUntilDone, cutoffMinutes };
   if (Object.keys(patch).some(k => !Object.hasOwn(options, k))) throw new Error('Unknown planning option');
   const next = readPlanningSettings({ version: 1, ...options, ...patch });
-  return same(next, { version: 1, ...options }) ? book : put(book, planningKey, next);
+  const imported = book.get(planningKey)?.imported?.filter(k => !Object.hasOwn(patch, k));
+  return same(next, { version: 1, ...options }) ? book : put(book, planningKey, next, imported);
 }
 
 // No synthetic pending day, implicit resets or edits to a finished day's timestamp.
@@ -39,19 +40,21 @@ export function recordPlanningDay(book: PlanningBook, entry: PlanningDay): Plann
   return here && (here.status === 'done' || value.status === 'skipped') ? book : put(book, key, value);
 }
 
-function merge(local: PlanningPage, remote: PlanningPage, base?: PlanningPage): PlanningPage {
+function merge(local: PlanningPage, remote: PlanningPage, base?: PlanningPage, imported?: string[]): PlanningPage {
   if ('status' in local && 'status' in remote) {
+    if (imported) return remote;
     return local.status === 'done' && remote.status !== 'done' ? local : remote;
   }
   if (!('enabled' in local) || !('enabled' in remote)) throw new Error('Planning page mismatch');
-  const before = base && 'enabled' in base ? base : defaultPlanning;
+  const before = base && 'enabled' in base ? base : imported ? remote : defaultPlanning;
   const result = { ...remote };
   // Only rebase fields deliberately changed offline. A disable survives an unrelated
   // concurrent edit. For conflicting cutoffs prefer the earlier safety release.
   for (const k of ['enabled', 'openOnBoot', 'quietUntilDone'] as const) {
+    if (imported?.includes(k)) continue;
     if (local[k] !== before[k]) result[k] = remote[k] === before[k] ? local[k] : local[k] && remote[k];
   }
-  if (local.cutoffMinutes !== before.cutoffMinutes) {
+  if (!imported?.includes('cutoffMinutes') && local.cutoffMinutes !== before.cutoffMinutes) {
     result.cutoffMinutes = remote.cutoffMinutes === before.cutoffMinutes
       ? local.cutoffMinutes : Math.min(local.cutoffMinutes, remote.cutoffMinutes);
   }
@@ -68,7 +71,7 @@ function receive(book: PlanningBook, rows: Incoming[], sent: Map<string, Change<
     const base = readPlanning(key, payload);
     const local = prior?.pending;
     const accepted = same(sent.get(key)?.value, base) || same(prior?.unconfirmed, base);
-    const value = local && !accepted ? merge(local, base, prior?.base) : local;
+    const value = local && !accepted ? merge(local, base, prior?.base, prior?.imported) : local;
     next.set(key, { revision, base, pending: same(value, base) ? undefined : value });
   }
   return next;
@@ -83,5 +86,5 @@ export function exportPlanning(book: PlanningBook): Record<string, string> {
 // The backup is additive. It contains neither grant state nor permission to enroll this device.
 export function importPlanning(book: PlanningBook, key: string, raw: string): PlanningBook {
   const value = readPlanning(key, JSON.parse(raw));
-  return current(book, key) ? book : put(book, key, value);
+  return current(book, key) ? book : put(book, key, value, Object.keys(value));
 }

@@ -141,6 +141,44 @@ test('restore fills missing records, preserves tombstones, edited rows and newer
   assert.throws(() => saveMax(current, m, m), /changed/);
 });
 
+test('restoring a deleted readiness entry offline cannot delete an unseen saved entry', () => {
+  const entry = data().readiness[0], key = readinessKey(date);
+  const original = saveReadiness(new Map(), entry);
+  const backup = exportPrograms(saveReadiness(original, null, entry));
+  const imported = importPrograms(new Map(), backup);
+  const row = { record_key: key, revision: 1, payload: original.get(key)!.pending };
+  const merged = programPages.receivePages(imported, [row], new Map());
+  assert.deepEqual(readinessOf(merged, date), [entry]);
+  assert.equal(merged.get(key)?.pending, undefined);
+});
+
+test('an offline file cannot switch a paused account back into a program', () => {
+  const active = addProgram(new Map(), data(), 'p');
+  const index = programIndex(active);
+  const paused = saveIndex(active, index, { ...index, activeId: null });
+  const imported = importPrograms(new Map(), exportPrograms(active));
+  const row = { record_key: indexKey, revision: 2, payload: paused.get(indexKey)!.pending };
+  const merged = programPages.receivePages(imported, [row], new Map());
+  assert.equal(programIndex(merged).activeId, null);
+  assert.deepEqual(programIndex(merged).otherActiveIds, [index.activeId]);
+});
+
+test('restoring a program log into a differently split month keeps one session and respects local deletion', () => {
+  const log = logFromDraft(live(), start + 100);
+  const here = saveSession(new Map(), log);
+  const backup = { [logKey(start, 1)]: exportPrograms(here)[logKey(start, 0)] };
+  const history = createProgramHistorySelector();
+  assert.deepEqual(history(importPrograms(here, backup)), [log]);
+  assert.deepEqual(history(importPrograms(saveSession(here, null, log), backup)), []);
+  const revision = { ...log, name: 'file revision' };
+  const other = { ...log, id: 'other' };
+  const different = { [logKey(start, 1)]: JSON.stringify({ version: 1, rows: [revision, other], conflicts: [log] }) };
+  const restored = importPrograms(here, different);
+  assert.deepEqual(history(restored), [log, other]);
+  assert.deepEqual(pageOf(restored, logKey(start, 0)), { version: 1, rows: [log], conflicts: [revision] });
+  assert.equal(importPrograms(restored, different), restored);
+});
+
 test('opaque remote values stay lazy, protected conflicts keep their exact parent, and future formats cannot be overwritten', () => {
   const bad = '{"version":2,"rows":[]}';
   const key = readinessKey(date);

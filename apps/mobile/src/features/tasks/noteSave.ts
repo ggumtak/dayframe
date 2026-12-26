@@ -1,5 +1,5 @@
 import { ApiFailure } from '../../lib/apiErrors.ts';
-import { mergeNotes } from './noteMerge.ts';
+import { mergeNotes, unmatchedLines } from './noteMerge.ts';
 
 /** The server's own limit for a note. */
 export const MAX_NOTES = 10_000;
@@ -26,7 +26,7 @@ export async function saveNote<T extends Stored>({ read, write, force, current }
   for (let left = TRIES; left > 0; left--) {
     const there = await read();
     current();
-    const merged = mergeNotes(from, mine, there.notes ?? '');
+    const merged = mergeNotes(from, mine, there.notes ?? '', true);
     const notes = merged.trim() ? merged : null;
     // Sent before and only its answer was lost, or written the same elsewhere.
     if (notes === there.notes) return there;
@@ -44,6 +44,5 @@ export async function saveNote<T extends Stored>({ read, write, force, current }
 
 /** Whether `mine` holds a line that was not in `from`: writing that would be gone with the save. */
 export function wroteLines(from: string, mine: string): boolean {
-  const before = new Set(from.split(/\r?\n/));
-  return mine.split(/\r?\n/).some(line => line.trim() && !before.has(line));
+  return unmatchedLines(from.split(/\r?\n/), mine.split(/\r?\n/)).some(line => line.trim());
 }

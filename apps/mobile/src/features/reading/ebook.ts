@@ -3,6 +3,7 @@ import {
 } from '../../../../../packages/shared/ebook.ts';
 import { type Book, type Change, type Incoming, isolatedPages, pageStore } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
+import { ReadingChanged } from './state.ts';
 
 export * from '../../../../../packages/shared/ebook.ts';
 
@@ -23,12 +24,14 @@ export function ebookStart(page: EbookPage | undefined, day: string, bookmark: n
   return typed && total === typed.total && toOriginalPage(typed.page, total, originalTotal ?? 0) === bookmark ? typed.page : undefined;
 }
 
-/** Sets only the named fields on the newest local copy, so it never needs a stale check. */
+/** The bookmark conversion depends on the total the editor showed, even when it did not edit that total. */
 export function noteEbooks(book: EbookReplica, notes: EbookNote[], op: string): EbookReplica {
   const next = new Map(book);
   for (const { id, edit } of notes) {
     const key = ebookKey(id);
-    next.set(key, { revision: 0, ...next.get(key), imported: undefined, pending: editEbook(ebookPage(next, id), id, op, edit) });
+    const before = ebookPage(next, id);
+    if (before && edit.mark && edit.total === undefined && ebookTotal(before) !== edit.mark.total) throw new ReadingChanged();
+    next.set(key, { revision: 0, ...next.get(key), imported: undefined, pending: editEbook(before, id, op, edit) });
   }
   return next;
 }

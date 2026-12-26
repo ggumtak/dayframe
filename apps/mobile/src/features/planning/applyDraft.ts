@@ -72,14 +72,34 @@ export async function acceptPlanningDraft(owner: string, date: string, expectedW
   if (!sameReview(fresh, seen, kind)) return 'changed';
   const focus = draftFocusToApply(fresh, choices.focus);
   if (focus === 'needed') return 'needsFocus';
+  // Each disk write yields to incoming sync. Only our own calendar choice and priorities may have changed.
+  const recheck = (prioritiesWritten = false): ApplyResult | undefined => {
+    if (!current() || deps.draft()?.writeId !== expectedWriteId) return 'stale';
+    const done = deps.settled();
+    if (done === undefined) return 'stale';
+    if (done) return 'settled';
+    const now = deps.review();
+    if (!now) return 'stale';
+    if (kind !== undefined && now.kind.calendar !== kind) return 'changed';
+    if (prioritiesWritten && join(now.focus.before) !== join(fresh.ids)) return 'changed';
+    // Applying the chosen kind can itself resolve a calendar conflict.
+    const reviewed = kind === undefined ? now : { ...now, kind: { ...now.kind, state: seen.kind.state } };
+    if (!sameReview(reviewed, seen, kind)) return 'changed';
+  };
   try {
-    if (kind !== undefined) await deps.commitKind(date, kind, seen.kind.manual);
-    if (!current()) return 'stale';
-    if (focus === 'write') await deps.commitPriorities(date, fresh.ids, seen.focus.before);
+    if (kind !== undefined) {
+      await deps.commitKind(date, kind, seen.kind.manual);
+      const stop = recheck();
+      if (stop) return stop;
+    }
+    if (focus === 'write') {
+      await deps.commitPriorities(date, fresh.ids, seen.focus.before);
+      const stop = recheck(true);
+      if (stop) return stop;
+    }
   } catch (error) {
     return error instanceof AcceptChanged ? 'changed' : 'failed';
   }
-  if (!current()) return 'stale';
   if (!complete) return 'ok';
   return await deps.finish() ? 'ok' : 'finishFailed';
 }

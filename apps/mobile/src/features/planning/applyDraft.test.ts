@@ -107,6 +107,41 @@ test('stale draft and changed account never write', async () => {
   assert.deepEqual([state.focusWrites, state.finishes], [0, 0]);
 });
 
+test('a change while the calendar is being saved stops the old priorities and finish', async t => {
+  for (const event of ['draft', 'tasks', 'settled']) await t.test(event, async () => {
+    const { state, deps, seen } = world();
+    const save = deps.commitKind;
+    deps.commitKind = async (...args) => {
+      await save(...args);
+      if (event === 'draft') state.draft = { ...draft, writeId: id(99), mitIds: [C] };
+      if (event === 'tasks') state.tasks = [task(1)];
+      if (event === 'settled') state.settled = true;
+    };
+    const result = await acceptPlanningDraft(owner, date, draft.writeId, seen(), {}, deps);
+    assert.deepEqual([state.focusWrites, state.finishes], [0, 0]);
+    assert.equal(result, event === 'draft' ? 'stale' : event === 'tasks' ? 'changed' : 'settled');
+  });
+});
+
+test('a draft replaced while saving priorities cannot finish planning for its replacement', async () => {
+  const { state, deps, seen } = world();
+  const save = deps.commitPriorities;
+  deps.commitPriorities = async (...args) => { await save(...args); state.draft = null; };
+  assert.equal(await acceptPlanningDraft(owner, date, draft.writeId, seen(), {}, deps), 'stale');
+  assert.equal(state.finishes, 0);
+});
+
+test('a peer clearing the new priorities back to the original list stops completion', async () => {
+  const { state, deps, seen } = world();
+  const save = deps.commitPriorities;
+  deps.commitPriorities = async (...args) => {
+    await save(...args);
+    state.memory.focus = { date, mitIds: [] };
+  };
+  assert.equal(await acceptPlanningDraft(owner, date, draft.writeId, seen(), {}, deps), 'changed');
+  assert.equal(state.finishes, 0);
+});
+
 test('a write that reached only memory is written again on retry, and the morning finishes only once it is on disk', async () => {
   const { state, deps, seen } = world();
   state.failFocus = true;

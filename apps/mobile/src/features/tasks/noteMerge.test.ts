@@ -5,6 +5,20 @@ import { mergeNotes } from './noteMerge.ts';
 
 const lines = (...text: string[]) => text.join('\n');
 
+test('a retry or a parallel edit cannot collapse intentionally repeated note lines', () => {
+  const base = lines('head', 'tail');
+  const mine = lines('head', '5', 'tail');
+  for (const other of [lines('head', '5', '5', 'tail'), lines('head', '5', 'tail', '5')]) {
+    assert.equal(mergeNotes(base, mine, other, true), other);
+    assert.equal(mergeNotes(base, other, mine, true), other);
+  }
+  const withEdit = lines('updated', '5', 'tail');
+  const repeated = lines('head', '5', '5', 'tail');
+  const once = mergeNotes(base, withEdit, repeated, true);
+  assert.equal(once, lines('updated', '5', '5', 'tail'));
+  assert.equal(mergeNotes(base, withEdit, once, true), once);
+});
+
 test('a note changed on one side only is that side', () => {
   assert.equal(mergeNotes('a', 'b', 'a'), 'b');
   assert.equal(mergeNotes('a', 'a', 'b'), 'b');

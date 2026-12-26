@@ -10,6 +10,32 @@ const date = '2026-11-30';
 const key = diaryKey + '/' + date;
 const entry = (content: string) => ({ date, content, promptUsed: null });
 
+test('two phones repeating yesterday’s choices on a new day keep both new selections', () => {
+  const last = '2026-11-29', focus = 'dayframe-daily-focus-v1', folded = 'dayframe-today-folded';
+  const before = { date: last, mitIds: ['one'], eveningIds: ['two'] };
+  const a = { date, mitIds: ['one'], eveningIds: [] };
+  const b = { date, mitIds: [], eveningIds: ['two'] };
+  for (const [here, there] of [[a, b], [b, a]]) {
+    assert.deepEqual(mergeRecord(focus, before, here, there), { ...before, date });
+  }
+  const prior = { date: last, keys: ['one', 'two'] };
+  assert.deepEqual(mergeRecord(folded, prior, { date, keys: ['one'] }, { date, keys: ['two'] }), { ...prior, date });
+});
+
+test('a diary copy moved or dismissed on one phone stays resolved across a concurrent edit', () => {
+  const before = { ...entry('main'), otherTexts: ['second', 'third'] };
+  const edited = { ...entry('updated'), otherTexts: ['second', 'third', 'new'] };
+  for (const resolved of [{ ...entry('main\n\nsecond'), otherTexts: ['third'] }, entry('main')]) {
+    for (const [a, b] of [[resolved, edited], [edited, resolved]]) {
+      const day = mergeRecord(key, before, a, b) as { content: string; otherTexts: string[] };
+      assert.equal(day.otherTexts.includes('second'), false);
+      assert.equal(day.otherTexts.includes('third'), 'otherTexts' in resolved);
+      assert.ok(day.otherTexts.includes('new'));
+      assert.ok([day.content, ...day.otherTexts].includes('updated'));
+    }
+  }
+});
+
 test('a task or habit timing change on an older device preserves the diary cue and an explicit off still syncs', () => {
   const key = 'dayframe-reminder-overrides';
   const enabled = { tasks: {}, habits: {}, rewriteTime: '22:00' };

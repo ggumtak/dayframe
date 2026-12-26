@@ -1,8 +1,8 @@
 import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
-import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { feedbackDomain, mergeFeedback, parseFeedback } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
-import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
+import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo } from '../diary/weeklyMemo.ts';
 import { keepBothTexts } from './bothTexts.ts';
 
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
@@ -60,12 +60,9 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
 export class DamagedRecord extends Error {}
 
 /** Like `unpack`, but `undefined` when the stored text can't be read, which is not the same as a cleared record. */
-export function readRecords(key: string, raw: string | null): Record<string, Json> | undefined {
+export function readRecords(key: string, raw: string | null, keepDamagedDays = false): Record<string, Json> | undefined {
   if (raw === null) return {};
   if (plain.has(key)) return { [key]: raw };
-  if (key === weeklyMemoKey) {
-    return Object.fromEntries(Object.entries(parseWeeklyMemos(raw)).map(([week, entry]) => [key + '/' + week, entry]));
-  }
   let value: Json;
   try {
     value = JSON.parse(raw) as Json;
@@ -80,16 +77,28 @@ export function readRecords(key: string, raw: string | null): Record<string, Jso
     console.warn(`[records] Ignoring non-object diary payload for ${key}`);
     return undefined;
   }
+  if (key === weeklyMemoKey || key === feedbackDomain) {
+    const parse = key === weeklyMemoKey ? parseWeeklyMemo : parseFeedback;
+    return Object.fromEntries(Object.entries(value).flatMap(([date, item]) => {
+      const entry = parse(date, item);
+      if (entry) return [[key + '/' + date, entry]];
+      // The mirror needs the original for recovery. An invalid calendar key is still ignored.
+      return keepDamagedDays && item != null && parse(date, { content: '' }) ? [[key + '/' + date, item]] : [];
+    }));
+  }
   return Object.fromEntries(
-    Object.entries(key === feedbackDomain ? parseFeedbacks(value) : value)
+    Object.entries(value)
       .filter(([date]) => ISO_DATE_RE.test(date))
       .map(([date, entry]) => [key + '/' + date, entry]),
   );
 }
 
 /** A stored diary day that is not a diary entry. Kept as it is, never sent, never taken for a deletion. */
-export const brokenDay = (key: string, value: Json | undefined) => key.startsWith(diaryKey + '/') && value != null
-  && !(obj(value) && typeof value.content === 'string');
+export function brokenDay(key: string, value: Json | undefined) {
+  if (value == null) return false;
+  if (key.startsWith(rewriteKey + '/')) return !parseRewriteDay(key.slice(rewriteKey.length + 1), value);
+  return isDailyRecord(domainOf(key)) && !(obj(value) && typeof value.content === 'string');
+}
 
 export function pack(key: string, records: Record<string, Json>): string | null {
   if (isDailyRecord(key)) {
@@ -311,8 +320,13 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
   }
   if (key.startsWith(diaryKey + '/') && obj(local) && obj(remote)) {
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;
-    const versions = new Set([...(Array.isArray(remote.otherTexts) ? remote.otherTexts : []),
-      ...(Array.isArray(local.otherTexts) ? local.otherTexts : [])]);
+    const here = new Set(Array.isArray(local.otherTexts) ? local.otherTexts : []);
+    const there = new Set(Array.isArray(remote.otherTexts) ? remote.otherTexts : []);
+    const versions = new Set([...there, ...here]);
+    // A copy both devices knew can be moved or dismissed on either one.
+    if (obj(base) && Array.isArray(base.otherTexts)) {
+      for (const text of base.otherTexts) if (!here.has(text) || !there.has(text)) versions.delete(text);
+    }
     if (typeof remote.content !== 'string') merged.content = local.content;
     else if (local.content !== remote.content && (!obj(base) || (local.content !== base.content && remote.content !== base.content))) {
       versions.add(remote.content);
@@ -323,8 +337,10 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     return merged;
   }
   if ((key === 'dayframe-daily-focus-v1' || key === 'dayframe-today-folded') && obj(local) && obj(remote)
-    && typeof local.date === 'string' && typeof remote.date === 'string' && local.date !== remote.date) {
-    return local.date > remote.date ? local : remote;
+    && typeof local.date === 'string' && typeof remote.date === 'string') {
+    if (local.date !== remote.date) return local.date > remote.date ? local : remote;
+    // Both phones started this date empty, even when a choice repeats yesterday's.
+    if (obj(base) && base.date !== local.date) return mergeValue(undefined, local, remote) ?? local;
   }
   if (key === 'dayframe-ai-review-v1' && obj(local) && obj(remote)) {
     const localTs = reviewTimestamp(local);

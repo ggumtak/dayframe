@@ -1,8 +1,9 @@
 import { meditationPages } from '../meditation/state.ts';
 import {
-  feedbackDomain, importedFeedback, parseFeedback, receiveFeedback, type SentFeedback,
+  feedbackDomain, importedFeedback, parseFeedback, receiveFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
+import { importRewriteDay, parseRewriteDay, rewriteEntries, rewriteId } from '../diary/rewrite.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
@@ -16,7 +17,7 @@ import { planningPages } from '../planning/state.ts';
 import { stepPages } from '../habitSteps/state.ts';
 import { notePages, purgeExpired, type TrashSeen, trashSeen } from '../notes/state.ts';
 import { ebookPages, type EbookReplica } from '../reading/ebook.ts';
-import { readingPages, type ReadingReplica } from '../reading/state.ts';
+import { ReadingChanged, readingPages, type ReadingReplica } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
 import { programDraft } from '../workout/program/state.ts';
@@ -28,7 +29,7 @@ import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
 import { lastServerTime } from './serverTime.ts';
 import {
-  brokenDay, DamagedRecord, diaryKey, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
+  brokenDay, DamagedRecord, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
   pack, readRecords, recordKeys, rewriteKey, same, taskAppsKey, taskPomosKey, unpack, weeklyMemoKey,
 } from './records.ts';
 
@@ -39,6 +40,7 @@ const CHANGE_WEIGHT = 400_000;
 
 interface Row { record_key: string; revision: number; payload: Json }
 interface Change { key: string; revision: number; value: Json }
+type Submission = Pick<Change, 'revision' | 'value'> & { fileDeletes?: string[] };
 interface Replica {
   id: string;
   bucket?: BucketState;
@@ -52,7 +54,10 @@ interface Replica {
   changed: Set<string>;
   dirtyDomains: Set<string>;
   dirtyRecords: Set<string>;
-  pendingDisk: Set<string>;
+  /** Only the latest write may clear a pending save, even if an undo repeated an earlier value. */
+  pendingDisk: Map<string, symbol>;
+  /** Retry a refused download with its base revisions before saving edits built on it. */
+  retryDownload?: () => Promise<void>;
   /** Raw values still exactly as read from disk at bind, not yet checked for readability. */
   fromDisk: Set<string>;
   /**
@@ -61,8 +66,10 @@ interface Replica {
    * Kept on disk until a pull has delivered everything, so an edit made meanwhile cannot hide the damage.
    */
   unreadable: Set<string>;
-  /** Schedule feedback submitted without a reply yet, by record key. Kept on disk across a restart. */
-  sent: Map<string, SentFeedback>;
+  /** Original text whose quarantine copy or unreadable marker has not reached disk yet. */
+  unprotected: Map<string, string | null>;
+  /** Daily writing submitted without a reply yet, by record key. Kept on disk across a restart. */
+  sent: Map<string, Submission>;
   /** Changes sent since the last complete answer. The server may hold one of them although no reply said so. */
   unanswered: Map<string, Change[]>;
   /** Unreadable domains whose acknowledged revisions were dropped, so the next complete pull restores them. */
@@ -72,7 +79,7 @@ interface Replica {
   /** Broken days written over here: their next exchange merges with the server as if from a new device. */
   rewritten: Set<string>;
   /** Diary text to copy to quarantine, with the base rows to drop: both must reach the disk before the diary row does. */
-  owed: Map<string, string[]>;
+  owed: Set<{ domain: string; raw: string; keys: string[] }>;
 }
 
 const allowed = new Set(recordKeys);
@@ -102,10 +109,12 @@ function ordered<T>(op: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export function onRecordChange(key: string, fn: (raw: string | null) => void) {
+export function onRecordChange(key: string, fn: (raw: string | null) => void, includeCurrent = false) {
   const set = listeners.get(key) ?? new Set();
   listeners.set(key, set);
   set.add(fn);
+  // Stores first loaded after the account opened need the same starting value as earlier subscribers.
+  if (includeCurrent && replica?.raw.has(key)) fn(replica.raw.get(key) ?? null);
   return () => { set.delete(fn); if (!set.size) listeners.delete(key); };
 }
 /** `slow`: an edit that will be followed by more within seconds, such as a long text being typed. */
@@ -159,12 +168,20 @@ async function quarantine(id: string, key: string, raw: string) {
   await recordDisk.setItem(prefix + at, raw);
 }
 
-/** Runs before every write of the diary row. While it fails, so does that write, and both are tried again later. */
-async function payOwed(r: Replica) {
-  for (const [raw, keys] of [...r.owed]) {
-    await quarantine(r.id, diaryKey, raw);
+/** A replacement must wait for the original and its recovery marker, including on a disk retry. */
+async function payOwed(r: Replica, key?: string) {
+  for (const [domain, raw] of r.unprotected) {
+    if (key && domain !== key) continue;
+    if (raw) await quarantine(r.id, domain, raw);
+    await saveUnreadable(r.id, r.unreadable);
+    r.unprotected.delete(domain);
+  }
+  for (const copy of r.owed) {
+    const { domain, raw, keys } = copy;
+    if (key && domain !== key) continue;
+    await quarantine(r.id, domain, raw);
     if (keys.length) await recordDisk.multiRemove(keys);
-    r.owed.delete(raw);
+    r.owed.delete(copy);
   }
 }
 
@@ -175,20 +192,21 @@ async function saveUnreadable(id: string, domains: ReadonlySet<string>) {
 
 // Copy what could not be read, and remember the domain on disk, before any later write can replace it.
 function markUnreadable(r: Replica, key: string, raw: string | null) {
-  if (r.unreadable.has(key)) return;
+  if (r.unprotected.has(key)) return;
   r.unreadable.add(key);
-  void ordered(async () => {
-    if (raw) await quarantine(r.id, key, raw);
-    await saveUnreadable(r.id, r.unreadable);
-  }).catch(() => { /* The mark in memory still protects this session. */ });
+  r.unprotected.set(key, raw);
+  void ordered(() => payOwed(r, key)).catch(() => { /* Retried before any replacement. */ });
 }
 
-function noteBroken(r: Replica, records: Record<string, Json>) {
-  r.broken = new Map(Object.entries(records).filter(([key, value]) => brokenDay(key, value)));
+function noteBroken(r: Replica, domain: string, records: Record<string, Json>) {
+  for (const key of r.broken.keys()) if (domainOf(key) === domain) r.broken.delete(key);
+  for (const [key, value] of Object.entries(records)) {
+    if (key.startsWith(domain + '/') && brokenDay(key, value)) r.broken.set(key, value);
+  }
 }
 /** Every diary write passes here first. A day she writes over keeps a copy, and its next exchange has no base to trust. */
-function keepBroken(r: Replica, raw: string) {
-  const days = readRecords(diaryKey, raw);
+function keepBroken(r: Replica, domain: string, raw: string) {
+  const days = readRecords(domain, raw, true);
   if (!days) return raw;
   // A restored backup can bring its own version of a day that still can't be read.
   for (const [key] of r.broken) if (brokenDay(key, days[key])) r.broken.set(key, days[key]);
@@ -199,9 +217,9 @@ function keepBroken(r: Replica, raw: string) {
   }
   if (over.length) {
     // After a restart the missing base row says the same as `rewritten`.
-    r.owed.set(pack(diaryKey, Object.fromEntries(over))!, over.map(([key]) => basePrefix(r.id) + key));
+    r.owed.add({ domain, raw: pack(domain, Object.fromEntries(over))!, keys: over.map(([key]) => basePrefix(r.id) + key) });
   }
-  return pack(diaryKey, { ...Object.fromEntries(r.broken), ...days });
+  return pack(domain, { ...Object.fromEntries(r.broken), ...days });
 }
 
 /** What the disk refused and nothing tries again: rows of this phone alone, such as a draft. Stored later, it is off this list. */
@@ -209,6 +227,7 @@ const refused = new Set<string>();
 
 function write(key: string, raw: string | null) {
   const r = replica;
+  const ticket = Symbol();
   // Account store resets run after detach and must leave offline choices intact.
   if (ownerKeys.has(key) && !r) return Promise.resolve();
   if (r && allowed.has(key)) {
@@ -216,18 +235,19 @@ function write(key: string, raw: string | null) {
     if (raw === before && !r.pendingDisk.has(key)) return Promise.resolve();
     // A store that could not parse its row saves its empty state over it. Check the row first.
     if (r.fromDisk.delete(key) && before !== null) {
-      const entries = readRecords(key, before);
+      const entries = readRecords(key, before, true);
       if (!entries) markUnreadable(r, key, before);
-      else if (key === diaryKey) noteBroken(r, entries);
+      else if (isDailyRecord(key)) noteBroken(r, key, entries);
     }
-    if (key === diaryKey && raw !== null && r.broken.size) raw = keepBroken(r, raw);
+    if (isDailyRecord(key) && raw !== null && r.broken.size) raw = keepBroken(r, key, raw);
     remember(r, key, raw);
-    r.pendingDisk.add(key);
+    r.pendingDisk.set(key, ticket);
     edits.forEach(fn => fn());
   }
   const target = r ? diskKey(r.id, key) : key;
   const persisted = ordered(async () => {
-    if (r && key === diaryKey) await payOwed(r);
+    if (r?.retryDownload && allowed.has(key)) await r.retryDownload();
+    if (r && (r.owed.size || r.unprotected.has(key))) await payOwed(r, key);
     await (raw === null ? recordDisk.removeItem(target) : recordDisk.setItem(target, raw));
   });
   if (!r || !allowed.has(key)) return persisted.then(() => { refused.delete(target); }, (error) => {
@@ -235,7 +255,7 @@ function write(key: string, raw: string | null) {
     throw error;
   });
   return persisted.then(() => {
-    if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
+    if (r.pendingDisk.get(key) === ticket) r.pendingDisk.delete(key);
   });
 }
 
@@ -244,8 +264,8 @@ export async function restoreRecord(owner: string, key: string, expected: string
   const r = replica;
   const unchanged = () => replica === r && r?.id === owner && allowed.has(key) && (r.raw.get(key) ?? null) === expected;
   if (!r || !unchanged()) throw new Error('changed');
-  if (key === feedbackDomain) {
-    await markImported(r, raw);
+  if (isDailyRecord(key)) {
+    await markImported(r, key, raw);
     if (!unchanged()) throw new Error('changed');
   }
   const written = write(key, raw), kept = r.raw.get(key) ?? null;
@@ -257,6 +277,8 @@ export const recordStorage = {
   getItem: (key: string) => ordered(async () => {
     const r = replica;
     if (ownerKeys.has(key) && !r) return null;
+    // A store reload must build its next edit on the pending value, even when the old disk row reads fine.
+    if (r?.pendingDisk.has(key)) return r.raw.get(key) ?? null;
     try {
       return await recordDisk.getItem(r ? diskKey(r.id, key) : key);
     } catch (error) {
@@ -318,12 +340,13 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
     /** Edited since the last exchange began. */
     fresh: Set<string>;
     sent: Map<string, PageChange<P>>;
+    checking: Set<string>;
   };
   const states = new WeakMap<Replica, State>();
   function get(r: Replica): State {
     let state = states.get(r);
     if (!state) {
-      state = { sent: new Map(), fresh: new Set() };
+      state = { sent: new Map(), fresh: new Set(), checking: new Set() };
       states.set(r, state);
     }
     return state;
@@ -434,12 +457,18 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
   function collect(r: Replica, changes: Change[], known: Record<string, number>) {
     const state = get(r);
     state.sent.clear();
+    state.checking.clear();
     state.fresh.clear();
     let room = CHANGE_WEIGHT;
-    for (const [key, { revision, pending }] of state.book ?? []) {
+    for (const [key, { revision, pending, unconfirmed }] of state.book ?? []) {
       if (key === deviceOnly) continue;
       if (revision && !state.blocked?.has(key)) known[key] = revision;
       if (!pending || changes.length >= CHANGE_BATCH || !sendable(state, key)) continue;
+      // The disk envelope remembers one possible parent. Resolve it before risking a second lost reply.
+      if (unconfirmed && !same(unconfirmed, pending)) {
+        state.checking.add(key);
+        continue;
+      }
       if (weight) {
         const size = weight(pending);
         if (size > room && state.sent.size) continue;
@@ -461,7 +490,8 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
   async function receive(r: Replica, rows: Row[]) {
     const state = get(r);
     const incoming = rows.filter(row => row.record_key !== deviceOnly && matches(row.record_key));
-    if (replica === r && !state.erased && !state.needsRead && incoming.length) {
+    const checked = rows.length < PAGE_LIMIT && state.checking.size > 0;
+    if (replica === r && !state.erased && !state.needsRead && (incoming.length || checked)) {
       const valid: Row[] = [];
       // Quarantine incompatible revisions for this exchange session. Still advance past
       // a full page of them, and try a replacement as soon as its revision changes.
@@ -482,7 +512,28 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
         }
       }
       if (state.book) {
-        const next = receivePages(state.book, valid, state.sent, blocked);
+        let current = state.book;
+        const retire = new Set<string>();
+        if (checked) {
+          // Absent from a complete answer: the earlier submission did not land. Clear the hint on disk
+          // before sending the correction, even when the answer contained no other pages.
+          for (const key of state.checking) {
+            if (current.get(key)?.unconfirmed && !incoming.some(item => item.record_key === key)) retire.add(key);
+          }
+        }
+        // A compare-and-set can only produce the next revision. The same value later belongs to a peer.
+        for (const { record_key: key, revision, payload } of valid) {
+          const prior = current.get(key);
+          if (revision <= (prior?.revision ?? 0) + 1) continue;
+          state.sent.delete(key);
+          if (prior?.unconfirmed && same(prior.unconfirmed, payload)) retire.add(key);
+        }
+        if (retire.size) {
+          const confirmed = new Map(current);
+          for (const key of retire) confirmed.set(key, { ...current.get(key)!, unconfirmed: undefined });
+          current = confirmed;
+        }
+        const next = receivePages(current, valid, state.sent, blocked);
         const changed = blocked.size !== state.blocked?.size || [...blocked].some(key => !state.blocked?.has(key));
         await persist(r, state.book, next, changed ? blocked : undefined);
         if (replica === r && !state.erased) {
@@ -569,7 +620,7 @@ export async function accessReadingWithEbooks(owner: string, change: (current: R
       noted = ebookPages.duringExchange(prior, annotate(prior), notes.sent);
       for (const key of notes.blocked ?? []) if (prior.get(key) !== noted.get(key)) throw new Error('Record unavailable');
     } catch (error) {
-      if (next === before) throw error;
+      if (next === before || error instanceof ReadingChanged) throw error;
       noted = prior;
     }
     const pairs = prior && noted ? ebookPages.writes(owner, prior, noted) : [];
@@ -842,15 +893,17 @@ export async function bindRecords(id: string, previous: string | null) {
       changed: new Set(recordKeys),
       dirtyDomains: new Set(recordKeys),
       dirtyRecords: new Set(),
-      pendingDisk: new Set(),
-      fromDisk: new Set([...raw].filter(([key, value]) => value !== null && !unreadable.has(key)).map(([key]) => key)),
+      pendingDisk: new Map(),
+      // Another row may have saved the recovery marker before this row's own copy succeeded.
+      fromDisk: new Set([...raw].filter(([, value]) => value !== null).map(([key]) => key)),
       unreadable,
+      unprotected: new Map(),
       sent: new Map(),
       unanswered: new Map(),
       requested: new Set(),
       broken: new Map(),
       rewritten: new Set(),
-      owed: new Map(),
+      owed: new Set(),
     };
     raw.forEach((value, key) => publish(key, value));
   });
@@ -939,14 +992,14 @@ export function recoveryRow(owner: string, key: string) {
 function refreshRecords(r: Replica) {
   for (const key of r.changed) {
     const raw = r.raw.get(key) ?? null;
-    const entries = readRecords(key, raw);
+    const entries = readRecords(key, raw, true);
     r.fromDisk.delete(key);
     if (!entries) markUnreadable(r, key, raw);
     // Only a daily domain holds more than one record. Looking through years of days for each of the others is slow.
     if (!isDailyRecord(key)) delete r.records[key];
     else for (const k of Object.keys(r.records)) if (domainOf(k) === key) delete r.records[k];
     Object.assign(r.records, entries);
-    if (key === diaryKey && entries) noteBroken(r, entries);
+    if (isDailyRecord(key) && entries) noteBroken(r, key, entries);
     r.changed.delete(key);
   }
 }
@@ -969,6 +1022,7 @@ function collectCandidateKeys(r: Replica): Set<string> {
 // A short page means the server sent every row this device didn't know, including the dropped revisions
 // of each requested unreadable domain. Those domains are whole again; rescan them to send merged edits.
 async function settleUnreadable(r: Replica): Promise<boolean> {
+  if (r.unprotected.size) await ordered(() => payOwed(r));
   const done = [...r.requested].filter(key => r.unreadable.has(key));
   r.requested.clear();
   if (!done.length || replica !== r) return false;
@@ -980,20 +1034,34 @@ async function settleUnreadable(r: Replica): Promise<boolean> {
   return true;
 }
 
-// A lost reply leaves two possible server versions. Without the submitted text, her next edit on this device
-// would look like a second device's and come back as a copy. The memo-like merge is in receiveFeedback.
+// An undo can restore the exact previous value. Remember the interrupted write across a restart
+// so its acknowledgement doesn't look like a newer edit from another phone.
+const undoRecords = new Set([
+  'dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-today-order-v1', 'dayframe-habit-order-v1',
+  'dayframe-task-links-v1', 'dayframe-day-type-v1', taskAppsKey, 'dayframe-dismissed-completions-v1',
+  'dayframe-saved-filters-v1', 'dayframe-project-meta-v1',
+]);
+const rememberSubmission = (key: string) => undoRecords.has(key) || (domainOf(key) !== key && isDailyRecord(domainOf(key)));
 async function loadSent(r: Replica) {
   const raw = await ordered(() => recordDisk.getItem(sentKey(r.id)));
   try {
-    for (const [key, item] of Object.entries(JSON.parse(raw ?? '{}') as Record<string, SentFeedback>)) {
-      const value = parseFeedback(key.slice(feedbackDomain.length + 1), item?.value);
-      if (domainOf(key) === feedbackDomain && value && Number.isSafeInteger(item.revision)) r.sent.set(key, { revision: item.revision, value });
+    for (const [key, item] of Object.entries(JSON.parse(raw ?? '{}') as Record<string, Submission>)) {
+      const domain = domainOf(key);
+      if (!rememberSubmission(key) || !Number.isSafeInteger(item?.revision)) continue;
+      if (domain === feedbackDomain) {
+        const value = parseFeedback(key.slice(feedbackDomain.length + 1), item.value);
+        if (value) r.sent.set(key, { revision: item.revision, value });
+      } else if ((item.revision === (r.base.get(key)?.revision ?? 0) ||
+          (item.revision === importedFeedback && isDailyRecord(domain) && (domain === rewriteKey || !r.base.has(key)))) && item.value !== undefined) {
+        r.sent.set(key, item);
+      }
     }
   } catch { /* Only the hint is lost. The merge then keeps both texts. */ }
 }
-const packSent = (r: Replica, sent: ReadonlyMap<string, SentFeedback>): [string, string] =>
+const packSent = (r: Replica, sent: ReadonlyMap<string, Submission>): [string, string] =>
   [sentKey(r.id), JSON.stringify(Object.fromEntries(sent))];
-const rememberSent = (r: Replica, added: ReadonlyMap<string, SentFeedback>) => ordered(async () => {
+const rememberSent = (r: Replica, added: ReadonlyMap<string, Submission>) => ordered(async () => {
+  if (r.retryDownload) await r.retryDownload();
   const sent = new Map([...r.sent, ...added]);
   await recordDisk.multiSet([packSent(r, sent)]);
   r.sent = sent;
@@ -1006,34 +1074,71 @@ async function commitSettled(r: Replica, settled: ReadonlySet<string>, pairs: [s
   r.sent = left;
 }
 
-function mergeUnsettled(key: string, base: Json, local: Json, row: Row, sent?: SentFeedback): Json | undefined {
-  if (!sent || domainOf(key) !== feedbackDomain) return;
-  const date = key.slice(feedbackDomain.length + 1);
+function mergeUnsettled(key: string, base: Json, local: Json, row: Row, sent?: Submission): Json | undefined {
+  if (!sent || !isDailyRecord(domainOf(key))) return;
+  const domain = domainOf(key), date = key.slice(domain.length + 1);
+  if (domain !== feedbackDomain) {
+    if (!row.payload || brokenDay(key, row.payload)) return;
+    const untouched = sent.revision === importedFeedback && same(local, sent.value);
+    if (domain === rewriteKey) {
+      if (!untouched && !Array.isArray(sent.fileDeletes)) return;
+      const here = parseRewriteDay(date, local), there = parseRewriteDay(date, row.payload);
+      if (!here || !there) return;
+      if (untouched) return importRewriteDay(there, here);
+      // Another entry may have been written locally since import. Only a
+      // deletion from the file must stand aside for unseen account writing.
+      const deleted = new Set(sent.fileDeletes);
+      const saved = new Set(rewriteEntries(there).map(rewriteId));
+      const deletedIds = here.deletedIds?.filter(id => !deleted.has(id) || !saved.has(id));
+      if (deletedIds && deletedIds.length !== here.deletedIds?.length) {
+        return mergeRecord(key, base, { ...here, deletedIds }, row.payload);
+      }
+    } else if (untouched) return mergeRecord(key, base, row.payload, local);
+    return;
+  }
   const here = parseFeedback(date, local), value = parseFeedback(date, row.payload);
-  return here && value ? receiveFeedback(here, { revision: row.revision, value }, parseFeedback(date, base), sent) : undefined;
+  const earlier = parseFeedback(date, sent.value);
+  return here && value && earlier ? receiveFeedback(here, { revision: row.revision, value }, parseFeedback(date, base),
+    { revision: sent.revision, value: earlier }) : undefined;
 }
 
 // A backup can be opened before the server's row for a day has been downloaded. That row stays the main text.
-async function markImported(r: Replica, raw: string) {
+async function markImported(r: Replica, domain: string, raw: string) {
   await ensureBaseLoaded(r);
-  const before = unpack(feedbackDomain, r.raw.get(feedbackDomain) ?? null);
-  const added = new Map<string, SentFeedback>();
-  for (const [key, value] of Object.entries(unpack(feedbackDomain, raw))) {
-    const entry = parseFeedback(key.slice(feedbackDomain.length + 1), value);
-    if (entry && !before[key] && !r.base.has(key)) added.set(key, { revision: importedFeedback, value: entry });
+  const before = unpack(domain, r.raw.get(domain) ?? null);
+  const added = new Map<string, Submission>();
+  for (const [key, value] of Object.entries(unpack(domain, raw))) {
+    if (!value || same(value, before[key]) || brokenDay(key, value)) continue;
+    let prior = r.sent.get(key);
+    if (!before[key] && !r.base.has(key) && !prior) {
+      prior = { revision: importedFeedback, value };
+      added.set(key, prior);
+    }
+    if (domain === rewriteKey) {
+      const date = key.slice(domain.length + 1);
+      const existing = new Set(parseRewriteDay(date, before[key])?.deletedIds);
+      const ids = parseRewriteDay(date, value)?.deletedIds?.filter(id => !existing.has(id));
+      if (ids?.length) {
+        // Keep a real submission intact when the import follows an interrupted upload.
+        const receipt = prior ?? { revision: importedFeedback, value: null };
+        added.set(key, { ...receipt, fileDeletes: [...new Set([...(prior?.fileDeletes ?? []), ...ids])] });
+      }
+    }
   }
   if (added.size) await rememberSent(r, added);
 }
 
 function savePending(r: Replica) {
-  const pending = [...r.pendingDisk].map(key => [key,r.raw.get(key) ?? null] as const);
+  const pending = [...r.pendingDisk];
   return ordered(async () => {
-    for (const [key,raw] of pending) {
-      if (r.raw.get(key) !== raw) continue;
-      if (key === diaryKey) await payOwed(r);
+    if (r.retryDownload) await r.retryDownload();
+    for (const [key, ticket] of pending) {
+      if (r.pendingDisk.get(key) !== ticket) continue;
+      const raw = r.raw.get(key) ?? null;
+      if (r.owed.size || r.unprotected.has(key)) await payOwed(r, key);
       if (raw === null) await recordDisk.removeItem(diskKey(r.id, key));
       else await recordDisk.setItem(diskKey(r.id, key),raw);
-      if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
+      if (r.pendingDisk.get(key) === ticket) r.pendingDisk.delete(key);
     }
   });
 }
@@ -1048,7 +1153,7 @@ export async function saveRecordEdits(owner: string): Promise<[string, string | 
   flushRecordEditors();
   await queued;
   if (r.pendingDisk.size) await savePending(r).catch(() => {});
-  return [...r.pendingDisk].map(key => [key, r.raw.get(key) ?? null]);
+  return [...r.pendingDisk.keys()].map(key => [key, r.raw.get(key) ?? null]);
 }
 
 /** Lets a restart come: saves what the editors still hold back and waits for the disk. */
@@ -1107,7 +1212,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
 
   const changes: Change[] = [];
   const bucket = r.bucket;
-  if (bucket?.pending) {
+  const checkingBucket = bucket?.unconfirmed && !same(bucket.pending, bucket.unconfirmed);
+  if (bucket?.pending && !checkingBucket) {
     bucket.unconfirmed ??= bucket.pending;
     changes.push({ key: bucketRecord, revision: bucket.revision, value: bucket.pending });
   }
@@ -1130,7 +1236,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
         continue;
       }
       // Never send what this device can't read. Pull the server's copy if that one is whole.
-      if (brokenDay(key, value)) {
+      if (r.broken.has(key)) {
         if (row && !brokenDay(key, row.payload)) delete r.known[key];
         continue;
       }
@@ -1164,15 +1270,14 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     for (const key of [...remainingDirty, ...asked]) r.dirtyRecords.add(key);
   };
   const unsettled = new Map(r.sent);
-  const feedback = changes.filter(change => domainOf(change.key) === feedbackDomain);
-  if (feedback.length) {
-    const sending = new Map<string, SentFeedback>();
-    for (const change of feedback) {
+  const tracked = changes.filter(change => rememberSubmission(change.key));
+  if (tracked.length) {
+    const sending = new Map<string, Submission>();
+    for (const change of tracked) {
       const earlier = r.sent.get(change.key);
       if (!earlier) {
-        const value = parseFeedback(change.key.slice(feedbackDomain.length + 1), change.value);
-        if (value) sending.set(change.key, { revision: change.revision, value });
-      } else if (!same(earlier.value, change.value)) {
+        sending.set(change.key, { revision: change.revision, value: change.value });
+      } else if (!same(earlier.value, change.value) || (earlier.revision === importedFeedback && domainOf(change.key) !== feedbackDomain)) {
         asked.push(change.key);
         changes.splice(changes.indexOf(change), 1);
       }
@@ -1198,20 +1303,28 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     if (bucket?.revision) known[bucketRecord] = bucket.revision;
     sending = changes.length > 0;
     rows = await exchange(known, changes);
+    if (replica === r && checkingBucket && rows.length < PAGE_LIMIT && !rows.some(row => row.record_key === bucketRecord)) {
+      // No previous upload arrived. Retire its hint on disk before risking another lost reply.
+      await accessBucket(id, current => ({ ...current, unconfirmed: undefined }));
+    }
   } catch (error) {
     restoreDirty();
     throw error;
   }
   if (replica !== r) return false;
-  // A short page without the asked row means the server never took that submission.
-  const settledSent = new Set(rows.length < PAGE_LIMIT ? asked : []);
+  // A short page settles even an edit undone back to the base, for which there was nothing new to send.
+  const settledSent = new Set(rows.length < PAGE_LIMIT ? unsettled.keys() : []);
   if (!rows.length) {
     r.unanswered.clear();
     restoreDirty();
-    if (asked.length) await ordered(() => commitSettled(r, settledSent, []));
+    if (settledSent.size) await ordered(() => commitSettled(r, settledSent, []));
+    const checking = books.filter(book => book.get(r).checking.size);
+    if (checking.length) await ordered(async () => {
+      for (const book of checking) await book.receive(r, rows);
+    });
     const settled = await settleUnreadable(r);
     if (bucketError) throw bucketError;
-    return settled || asked.length > 0;
+    return settled || asked.length > 0 || checking.length > 0 || !!checkingBucket;
   }
 
   for (const key of [...remainingDirty, ...asked]) r.dirtyRecords.add(key);
@@ -1229,13 +1342,15 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     returnedKeys.add(key);
     const domain = domainOf(key);
     if (!allowed.has(domain) || isDailyRecord(key)) continue;
-    const broken = brokenDay(key, nextRecords[key]);
+    const broken = r.broken.has(key);
     const current = broken ? null : nextRecords[key] ?? null;
     // Written over while this exchange was on its way: the row merges now, without the old base.
     const lost = r.rewritten.delete(key) || broken;
     // What this device sent itself is common to both sides, even when the reply was lost and it was edited since. The
     // same value at any other revision was written elsewhere.
-    const ours = r.unanswered.get(key)?.some(c => row.revision === c.revision + 1 && same(c.value,row.payload));
+    const earlier = unsettled.get(key);
+    const ours = (earlier && row.revision === earlier.revision + 1 && same(earlier.value, row.payload))
+      || r.unanswered.get(key)?.some(c => row.revision === c.revision + 1 && same(c.value,row.payload));
     // An unreadable domain has no trustworthy base. Merge as with an unknown device: absence takes the server's copy.
     const base = lost || r.unreadable.has(domain) ? null
       : ours ? row.payload : (r.base.get(key)?.payload ?? null);
@@ -1254,7 +1369,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     else if (current !== null && brokenDay(key, row.payload)) {
       // The server's row is the one that can't be read. Merging can drop parts of either side.
       replaced[key] = current;
-      r.owed.set(pack(diaryKey, { [key]: row.payload })!, []);
+      r.owed.add({ domain, raw: pack(domain, { [key]: row.payload })!, keys: [] });
     }
     if (broken || !same(merged,current)) {
       nextRecords[key] = merged;
@@ -1275,8 +1390,11 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   const updates = [...touched].map(k => [k, pack(k,nextRecords)] as const);
   const incomingBucket = rows.find(row => row.record_key === bucketRecord);
   const mirrorRows = rows.filter(row => row !== incomingBucket && !privateKey(row.record_key));
-  if (Object.keys(replaced).length) r.owed.set(pack(diaryKey, replaced)!, []);
-  const persisted = ordered(async () => {
+  for (const domain of new Set(Object.keys(replaced).map(domainOf))) {
+    r.owed.add({ domain, raw: pack(domain, replaced)!, keys: [] });
+  }
+  const ticket = Symbol();
+  const saveDownload = async () => {
     await payOwed(r);
     const pairs: [string,string][] = [];
     const removes: string[] = [];
@@ -1293,6 +1411,18 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       JSON.stringify(needsAppliedMarker(row.record_key) ? { ...row, applied: true } : row),
     ]);
     await commitSettled(r, settledSent, pairs);
+    r.retryDownload = undefined;
+    for (const [key] of updates) if (r.pendingDisk.get(key) === ticket) r.pendingDisk.delete(key);
+    for (const row of mirrorRows) {
+      r.base.set(row.record_key,row);
+      r.known[row.record_key] = row.revision;
+      r.unanswered.delete(row.record_key);
+      if (replica === r && row.record_key.endsWith('-previous-v1')) publish(row.record_key, null);
+    }
+  };
+  const persisted = ordered(async () => {
+    if (updates.length) r.retryDownload = saveDownload;
+    await saveDownload();
     for (const book of books) await book.receive(r, rows);
     if (replica === r && r.bucket && incomingBucket) {
       try {
@@ -1309,21 +1439,14 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     }
   });
   r.records = nextRecords;
-  if (touched.has(diaryKey)) noteBroken(r, nextRecords);
+  for (const domain of touched) if (isDailyRecord(domain)) noteBroken(r, domain, nextRecords);
   for (const [key,raw] of updates) {
     r.raw.set(key,raw);
-    r.pendingDisk.add(key);
+    r.pendingDisk.set(key, ticket);
     publish(key,raw);
   }
   await persisted;
   if (replica !== r) return false;
-  for (const [key,raw] of updates) if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
-  for (const row of mirrorRows) {
-    r.base.set(row.record_key,row);
-    r.known[row.record_key] = row.revision;
-    r.unanswered.delete(row.record_key);
-    if (row.record_key.endsWith('-previous-v1')) publish(row.record_key, null);
-  }
   // After a complete answer, whatever did not come back never reached the server.
   if (rows.length < PAGE_LIMIT) r.unanswered.clear();
   const settled = rows.length < PAGE_LIMIT && await settleUnreadable(r);

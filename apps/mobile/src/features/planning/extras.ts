@@ -63,9 +63,15 @@ function receive(book: PlanningExtrasBook, rows: Incoming[], sent: Map<string, C
     const accepted = same(sent.get(key)?.value, base) || same(prior?.unconfirmed, base);
     let value = local;
     if (local && !accepted) {
-      const found = bindingConflicts(prior?.base, local, base);
+      // Only edits since the file was opened, including an explicit unbind, are local changes.
+      const before: PlanningBindings | undefined = prior?.imported ? {
+        version: 1,
+        morningHabitId: prior.imported.find(id => id.startsWith('morning/'))?.slice('morning/'.length) || null,
+        eveningHabitId: prior.imported.find(id => id.startsWith('evening/'))?.slice('evening/'.length) || null,
+      } : prior?.base;
+      const found = bindingConflicts(before, local, base);
       if (found.length) noteConflict(found);
-      value = mergeBindings(prior?.base, local, base);
+      value = mergeBindings(before, local, base);
     }
     next.set(key, { revision, base, pending: same(value, base) ? undefined : value });
   }
@@ -107,5 +113,6 @@ export function importPlanningExtras(book: PlanningExtrasBook, key: string, raw:
   if (current(book, key)) return book;
   const { writeId: _drop, ...fresh } = value;
   void _drop;
-  return put(book, key, fresh);
+  const imported = ['morning/' + (fresh.morningHabitId ?? ''), 'evening/' + (fresh.eveningHabitId ?? '')];
+  return new Map(book).set(key, { revision: 0, ...book.get(key), pending: fresh, imported });
 }

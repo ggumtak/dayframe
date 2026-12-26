@@ -148,10 +148,12 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
         const reads = JSON.parse(await disk.getItem(readsKey) ?? 'null') as PersistedClient | null;
         if (reads?.buster === reuse.stamp) {
           const hashes = new Set(reuse.hashes);
-          client.clientState.queries.push(...reads.clientState.queries.filter(q => hashes.has(q.queryHash)));
+          // Invalid optional reads must not reach history restoration or prevent hydrating the outbox.
+          const valid = reads.clientState.queries.filter(q => Array.isArray(q?.queryKey) && q.state);
+          client.clientState.queries.push(...valid.filter(q => hashes.has(q.queryHash)));
           const tasks = reuse.tasks;
-          const before = reads.clientState.queries.find(q => q.queryHash === tasks?.queryHash)?.state.data;
-          if (tasks && Array.isArray(before) && Array.isArray(tasks.state.data)) {
+          const before = valid.find(q => q.queryHash === tasks?.queryHash)?.state.data;
+          if (tasks && Array.isArray(tasks.queryKey) && Array.isArray(before) && Array.isArray(tasks.state?.data)) {
             const data = tasks.state.data.map(row => typeof row === 'number' ? before[row] : row);
             if (data.every(row => row && typeof row === 'object')) {
               client.clientState.queries.push({ ...tasks, state: { ...tasks.state, data } });

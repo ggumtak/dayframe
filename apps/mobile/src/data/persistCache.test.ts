@@ -103,6 +103,35 @@ test('interrupted writes and missing, corrupt or foreign read caches cannot disc
   assert.equal(mem.size, 0);
 });
 
+test('a damaged query in the optional reads row cannot prevent restoring offline writes', async () => {
+  const { cache, mem } = setup();
+  const list = tasks(all);
+  await cache.write(snapshot([list], 1), day);
+  await cache.write(snapshot([list, rejected], 2), day);
+  const primary = mem.get(key);
+  const reads = mem.get(aux)!;
+  for (const field of ['queryKey', 'state']) {
+    const broken = JSON.parse(reads);
+    delete broken.clientState.queries[0][field];
+    mem.set(aux, JSON.stringify(broken));
+    const restored = await cache.restoreClient();
+    assert.deepEqual(restored?.clientState, snapshot([rejected], 2).clientState);
+    assert.equal(mem.get(key), primary);
+    assert.equal(mem.get(aux), JSON.stringify(broken));
+  }
+});
+
+test('a damaged optional task index leaves the outbox readable', async () => {
+  const { cache, mem } = setup();
+  await cache.write(snapshot([tasks(all)], 1), day);
+  await cache.write(snapshot([tasks(all.slice(1)), copied], 2), day);
+  const broken = JSON.parse(mem.get(key)!);
+  delete broken.reuse.tasks.queryKey;
+  mem.set(key, JSON.stringify(broken));
+  assert.deepEqual((await cache.restoreClient())?.clientState, snapshot([copied], 2).clientState);
+  assert.equal(mem.get(key), JSON.stringify(broken));
+});
+
 test('a queue too large to read back cannot replace an already acknowledged queue', async () => {
   const { cache, restore } = setup();
   await cache.write(snapshot([], 1), day);

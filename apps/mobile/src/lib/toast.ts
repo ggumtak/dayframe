@@ -271,6 +271,12 @@ export function endUndo(): void {
   if (hasAction(snapshot.toast)) close(true, true);
 }
 
+/** The account owning this action has closed. Neither callback belongs to the next account. */
+export function discardUndo(): void {
+  heldUndo = null;
+  if (hasAction(snapshot.toast)) close(false, true);
+}
+
 export function getToastSnapshot(): ToastSnapshot {
   return snapshot;
 }

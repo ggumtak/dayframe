@@ -6,6 +6,9 @@ import { Temporal } from '@js-temporal/polyfill';
 import { logicalDayStart, logicalToday } from '../../lib/dayMath.ts';
 import { mergeDevice, sanitizeDevice, transferableDeviceKey } from '../backup/device.ts';
 import {
+  bindRole, importPlanningExtras, planningBindings, planningBindingsKey, planningExtrasPages, unboundPlanning,
+} from './extras.ts';
+import {
   changePlanning, defaultPlanning, exportPlanning, importPlanning, planningDay, planningDayKey, planningKey, planningPages,
   planningSettings, planningWindow, recordPlanningDay, type PlanningDay,
 } from './state.ts';
@@ -14,6 +17,42 @@ const date = '2026-12-19';
 const dayKey = planningDayKey(date);
 const done: PlanningDay = { version: 1, date, status: 'done', at: '2026-12-19T01:30:00.000Z' };
 const skipped: PlanningDay = { ...done, status: 'skipped' };
+
+test('restoring before the first download preserves an explicit skip, disabled planning and cleared bindings', async t => {
+  for (const [key, file, account] of [
+    [planningKey, { ...defaultPlanning, enabled: true, openOnBoot: true }, defaultPlanning],
+    [dayKey, done, skipped],
+  ] as const) await t.test(key, () => {
+    const imported = importPlanning(new Map(), key, JSON.stringify(file));
+    const row = { record_key: key, revision: 2, payload: account };
+    const after = planningPages.receivePages(imported, [row], new Map());
+    assert.equal(after.get(key)?.pending, undefined);
+    assert.deepEqual(after.get(key)?.base, account);
+  });
+  await t.test('an explicit cutoff change after import', () => {
+    const imported = importPlanning(new Map(), planningKey, JSON.stringify({ ...defaultPlanning, enabled: true }));
+    const edited = changePlanning(imported, { cutoffMinutes: 600 });
+    const row = { record_key: planningKey, revision: 2, payload: defaultPlanning };
+    const merged = planningPages.receivePages(edited, [row], new Map());
+    assert.deepEqual(planningSettings(merged), { ...defaultPlanning, cutoffMinutes: 600 });
+  });
+  await t.test('binding', () => {
+    const key = planningBindingsKey;
+    const morning = '11111111-1111-4111-8111-111111111111';
+    const imported = importPlanningExtras(new Map(), key, JSON.stringify({ ...unboundPlanning, morningHabitId: morning }));
+    const row = { record_key: key, revision: 2, payload: unboundPlanning };
+    const after = planningExtrasPages.receivePages(imported, [row], new Map());
+    const evening = '22222222-2222-4222-8222-222222222222';
+    const edited = bindRole(imported, 'evening', evening);
+    assert.deepEqual(planningBindings(planningExtrasPages.receivePages(edited, [row], new Map())),
+      { ...unboundPlanning, eveningHabitId: evening });
+    assert.deepEqual(planningBindings(after), unboundPlanning);
+    assert.equal(after.get(key)?.pending, undefined);
+    const cleared = bindRole(imported, 'morning', null);
+    const active = { ...row, payload: { ...unboundPlanning, morningHabitId: morning } };
+    assert.deepEqual(planningBindings(planningExtrasPages.receivePages(cleared, [active], new Map())), unboundPlanning);
+  });
+});
 
 test('the planning clock agrees with Today across local dates, offsets and DST', () => {
   for (const zone of ['Asia/Seoul', 'America/New_York', 'Australia/Lord_Howe']) {

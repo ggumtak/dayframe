@@ -339,7 +339,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const [syncedNotes, setSyncedNotes] = useState(task.notes ?? '');
   // What the text in the box was made from, or last saved as. Another device's text may arrive meanwhile; that is not it.
   const [notesFrom, setNotesFrom] = useState(task.notes ?? '');
-  const titleDirty = title !== syncedTitle;
+  const titleDirty = title.trim() !== syncedTitle.trim();
   const [notesFocused, setNotesFocused] = useState(false);
   const notesDirty = (notes.trim() ? notes : '') !== notesFrom;
   if (task.title !== syncedTitle) {
@@ -362,7 +362,8 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [editingSubTitle, setEditingSubTitle] = useState('');
   // The subtask being edited and its draft, read by blur/submit handlers that may run after the next edit started.
-  const editingSubRef = useRef<{ id: string; draft: string } | null>(null);
+  type SubtaskEdit = { id: string; from: string; draft: string };
+  const editingSubRef = useRef<SubtaskEdit | null>(null);
   const [newTag, setNewTag] = useState('');
   const [sheet, setSheet] = useState<ModalKind>(null);
   const [completedSubsOverride, setCompletedSubsOverride] = useState<boolean | null>(null);
@@ -459,7 +460,16 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     }
   };
 
-  const saveText = useCallback((patch: TaskPatch) => {
+  // Blur, background and unmount can all run before the optimistic task update arrives.
+  type TextEdit = Partial<Pick<Task, 'title' | 'notes'>>;
+  const submitted = useRef<TextEdit>({});
+  useEffect(() => { submitted.current = {}; }, [task.id, task.title, task.notes, title, notes]);
+  const saveText = useCallback((edit: TextEdit) => {
+    const patch = { ...edit };
+    if (patch.title === submitted.current.title) delete patch.title;
+    if (patch.notes === submitted.current.notes) delete patch.notes;
+    if (!Object.keys(patch).length) return;
+    submitted.current = { ...submitted.current, ...patch };
     if (!('notes' in patch) || patch.notes === undefined) {
       flow.update(task.id, patch);
       return;
@@ -488,7 +498,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     cancelDebounce();
     if (skipSave.current) return;
     const next = title.trim();
-    if (next && next !== task.title) flow.update(task.id, { title: next });
+    if (next && next !== task.title) saveText({ title: next });
     else setTitle(task.title);
   };
   const saveNotes = () => {
@@ -535,8 +545,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       const edit = editingSubRef.current;
       const trimmed = edit?.draft.trim();
       const original = edit && latestById.get(edit.id);
-      const renamed = !!original && !!trimmed && trimmed !== original.title;
+      const renamed = !!edit && !!original && !!trimmed && trimmed !== edit.from && trimmed !== original.title;
       if (renamed) update(original.id, { title: trimmed });
+      if (edit && original && trimmed) edit.from = trimmed;
       return renamed || Object.keys(patch).length > 0;
     };
     const app = AppState.addEventListener('change', (state) => {
@@ -636,17 +647,17 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     if (!next) setSubtaskParse(false);
   };
 
-  const saveSubDraft = (edit: { id: string; draft: string }) => {
+  const saveSubDraft = (edit: SubtaskEdit) => {
     const trimmed = edit.draft.trim();
     const original = byId.get(edit.id);
-    if (original && trimmed && trimmed !== original.title) flow.update(edit.id, { title: trimmed });
+    if (original && trimmed && trimmed !== edit.from && trimmed !== original.title) flow.update(edit.id, { title: trimmed });
   };
 
   const startInlineSubtaskEdit = (sub: Task) => {
     haptic.tap();
     const previous = editingSubRef.current;
     if (previous && previous.id !== sub.id) saveSubDraft(previous);
-    editingSubRef.current = { id: sub.id, draft: sub.title };
+    editingSubRef.current = { id: sub.id, from: sub.title.trim(), draft: sub.title };
     setEditingSubId(sub.id);
     setEditingSubTitle(sub.title);
   };

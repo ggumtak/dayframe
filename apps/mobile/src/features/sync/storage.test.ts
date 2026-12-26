@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { dayKeys, dayTransaction } from '../../../../../packages/shared/dayChanges.ts';
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { setSessionMemo } from '../../../../../packages/shared/workoutWriting.ts';
 import {
   type DayRef, indexKey, logKey, maxKey, type ProgramDraft, type ProgramTemplate, readinessKey, templateKey,
@@ -24,6 +25,7 @@ import { parseDayTypeState } from '../dayType/model.ts';
 import { activeResolutionKey, type Insight } from '../insights/model.ts';
 import { saveInsightDraft } from '../insights/resolutionDraft.ts';
 import { addMistakeEntry, type MistakeField, mistakeFieldEntry, mistakeFieldText, type MistakeStoreState, parseMistakeStoreState, saveMistakeEdit, saveMistakeField } from '../diary/model.ts';
+import { importRewriteDay, parseRewriteMap, rewriteEntries, writeRewrite } from '../diary/rewrite.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import {
   changePlanning, defaultPlanning, exportPlanning, planningDay, planningDayKey, planningKey, planningPrefix,
@@ -120,6 +122,7 @@ function memoryDevices() {
       const refuse = (what, keys) => {
         if (keys.some(k => k.includes('simulate-disk-fault'))) return;
         const fault = data.get('simulate-disk-fault');
+        if (keys.some(k => k.startsWith('account-sync/quarantine/owner/' + fault + '/'))) throw Error('disk refused');
         if (fault === 'all' || fault === what || (fault === 'copy' && keys.some(k => k.startsWith('account-sync/quarantine/')))) throw Error('disk refused');
       };
       const unread = keys => { if (keys.includes(data.get('simulate-unreadable'))) throw Error('read refused'); };
@@ -239,6 +242,73 @@ function resolutionServer() {
   };
   return { seed, sync, sent, checkPeer };
 }
+
+test('a file deletion added beside a local rewrite must not erase writing on another phone', async t => {
+  const hooks = memoryDevices();
+  t.after(() => hooks.deregister());
+  const date = '2026-12-19';
+  for (const state of ['new', 'known', 'interrupted']) await t.test(state, async () => {
+    const { sync } = resolutionServer();
+    const source = await loadStorage('device=mixed-rewrite-source-' + state);
+    const target = 'device=mixed-rewrite-' + state;
+    const phone = await loadStorage(target);
+    await source.bindRecords('A', null);
+    await phone.bindRecords('A', null);
+    const here = writeRewrite({}, date, 'cover', 'local', date, null, 'local');
+    await phone.recordStorage.setItem(rewriteKey, JSON.stringify(here));
+    if (state === 'known') await sync(phone, 'A');
+    if (state === 'interrupted') await assert.rejects(phone.exchangeRecords('A', async () => { throw Error('offline'); }));
+    const there = writeRewrite(state === 'known' ? here : {}, date, 'cover', 'account', date, null, 'account');
+    await source.recordStorage.setItem(rewriteKey, JSON.stringify(there));
+    await sync(source, 'A');
+    const combined = importRewriteDay(here[date], { date, deletedIds: ['account'] });
+    await phone.restoreRecord('A', rewriteKey, JSON.stringify(here), JSON.stringify({ [date]: combined }));
+    const restart = await loadStorage(target + '&restart');
+    await restart.bindRecords('A', 'A');
+    await sync(restart, 'A');
+    const stored = parseRewriteMap((await restart.recordStorage.getItem(rewriteKey))!);
+    assert.deepEqual(rewriteEntries(stored[date]).map(entry => entry.original).sort(), ['account', 'local']);
+  });
+});
+
+test('restoring an offline file before the first pull keeps unseen writing as if it was already on the device', async t => {
+  const hooks = memoryDevices();
+  t.after(() => hooks.deregister());
+  const date = '2026-12-19';
+  for (const edited of [false, true]) for (const key of [diaryKey, weeklyMemoKey, rewriteKey]) await t.test(key + (edited ? ' edited' : ''), async () => {
+    const { sync } = resolutionServer();
+    const source = await loadStorage('device=source-' + key + edited);
+    const target = 'device=restore-' + key + edited;
+    const offline = await loadStorage(target);
+    await source.bindRecords('A', null);
+    await offline.bindRecords('A', null);
+    const account = key === rewriteKey
+      ? writeRewrite({}, date, 'cover', 'account', date, null, 'one')[date]
+      : { content: 'account' };
+    const file = key === rewriteKey ? { date, deletedIds: ['one'] } : { content: 'file' };
+    await source.recordStorage.setItem(key, JSON.stringify({ [date]: account }));
+    await sync(source, 'A');
+    await offline.restoreRecord('A', key, null, JSON.stringify({ [date]: file }));
+    if (edited) {
+      const value = key === rewriteKey
+        ? writeRewrite(parseRewriteMap(JSON.stringify({ [date]: file })), date, 'cover', 'typed', date, null, 'two')[date]
+        : { content: 'typed' };
+      await offline.recordStorage.setItem(key, JSON.stringify({ [date]: value }));
+    }
+    const restart = await loadStorage(target + '&restart');
+    await restart.bindRecords('A', 'A');
+    await sync(restart, 'A');
+    await sync(source, 'A');
+    for (const phone of [source, restart]) {
+      const result = JSON.parse(await phone.recordStorage.getItem(key) ?? '{}')[date];
+      if (key === rewriteKey && edited) {
+        assert.deepEqual([result.original, result.more?.[0].original].sort(), ['account', 'typed']);
+      } else if (key === rewriteKey) assert.deepEqual(result, account);
+      else assert.deepEqual(result, edited
+        ? { content: 'typed', otherTexts: ['account'] } : { content: 'account', otherTexts: ['file'] });
+    }
+  });
+});
 
 test('insights · a legacy switch from A to B cannot transfer a selection or dated clear, even offline', async () => {
   const hooks = memoryDevices();
@@ -1014,6 +1084,158 @@ test('unreadable records · a missing part or corrupt row sends no deletion, kee
   } finally { hooks.deregister(); }
 });
 
+test('saving a different rewrite offline cannot delete an unreadable day after restart', async () => {
+  const hooks = memoryDevices();
+  try {
+    const date = '2026-12-21', key = rewriteKey + '/' + date, today = '2026-12-23';
+    const now = '2026-12-23T11:00:00.000Z';
+    const good = writeRewrite({}, date, 'cover', 'saved', now)[date];
+    const row = { record_key: key, revision: 1, payload: good };
+    const start = async (n: number) => {
+      const phone = await loadStorage('device=rewrite-damage&run=' + n);
+      await phone.bindRecords('owner', 'owner');
+      return phone;
+    };
+    await (await start(1)).exchangeRecords('owner', async () => [row]);
+    const disk = (await import('./disk.ts?device=rewrite-damage' as './disk.ts')).recordDisk;
+    const broken = JSON.stringify({ [date]: { original: 7, rewrite: 'partial' } });
+    await disk.setItem(rewriteKey, broken);
+    const next = await start(2);
+    const edited = writeRewrite(parseRewriteMap((await next.recordStorage.getItem(rewriteKey))!), today, 'draft', 'new', now);
+    await next.recordStorage.setItem(rewriteKey, JSON.stringify(edited));
+    const restarted = await start(3);
+    await restarted.exchangeRecords('owner', async (known, changes) => {
+      assert.deepEqual(changes.filter(c => c.key === key), []);
+      assert.equal(known[key], undefined);
+      return [row];
+    });
+    assert.deepEqual(parseRewriteMap((await disk.getItem(rewriteKey))!), { [date]: good, ...edited });
+    const copy = (await disk.getAllKeys()).find((k: string) => k.startsWith('account-sync/quarantine/owner/' + rewriteKey));
+    assert.ok(copy);
+    assert.equal(await disk.getItem(copy), broken);
+  } finally { hooks.deregister(); }
+});
+
+test('an unreadable weekly memo cannot authorize replacing a week the editor never saw', async () => {
+  const hooks = memoryDevices();
+  try {
+    const date = '2026-12-26', key = weeklyMemoKey + '/' + date;
+    const original = { record_key: key, revision: 1, payload: { content: 'saved' } };
+    const phone = await loadStorage('device=week-damage');
+    await phone.bindRecords('owner', 'owner');
+    await phone.exchangeRecords('owner', async () => [original]);
+    const disk = (await import('./disk.ts?device=week-damage' as './disk.ts')).recordDisk;
+    const broken = '{"2026-12-26":{"content":"partial';
+    await disk.setItem(weeklyMemoKey, broken);
+    const next = await loadStorage('device=week-damage&restart');
+    await next.bindRecords('owner', 'owner');
+    await next.recordStorage.setItem(weeklyMemoKey, JSON.stringify({ [date]: { content: 'offline' } }));
+    await next.exchangeRecords('owner', async (known, changes) => {
+      assert.deepEqual(changes, []);
+      assert.equal(known[key], undefined);
+      return [original];
+    });
+    assert.deepEqual(JSON.parse((await disk.getItem(weeklyMemoKey))!), { [date]: { content: 'offline', otherTexts: ['saved'] } });
+    const copy = (await disk.getAllKeys()).find((k: string) => k.startsWith('account-sync/quarantine/owner/' + weeklyMemoKey));
+    assert.ok(copy);
+    assert.equal(await disk.getItem(copy), broken);
+  } finally { hooks.deregister(); }
+});
+
+test('an unreadable day beside a valid memo cannot authorize an unseen overwrite', async t => {
+  const hooks = memoryDevices();
+  t.after(() => hooks.deregister());
+  for (const domain of [weeklyMemoKey, feedbackDomain]) await t.test(domain, async () => {
+    const id = 'device=damaged-' + domain;
+    const date = '2026-12-26', other = '2026-12-19', key = domain + '/' + date;
+    const row = { record_key: key, revision: 1, payload: { content: 'saved' } };
+    const diskKey = domain === feedbackDomain ? 'account-sync/local/owner/' + domain : domain;
+    const phone = await loadStorage(id);
+    await phone.bindRecords('owner', 'owner');
+    await phone.exchangeRecords('owner', async () => [row]);
+    const disk = (await import('./disk.ts?' + id) as typeof import('./disk.ts')).recordDisk;
+    const broken = { content: 7, otherTexts: ['partial'] };
+    const sibling = { content: 'another' };
+    await disk.setItem(diskKey, JSON.stringify({ [date]: broken, [other]: sibling }));
+    const next = await loadStorage(id + '&restart');
+    await next.bindRecords('owner', 'owner');
+    await next.recordStorage.setItem(domain, JSON.stringify({ [date]: { content: 'offline' }, [other]: sibling }));
+    await next.exchangeRecords('owner', async (known, changes) => {
+      // Revision zero can only create a missing day. It cannot replace the existing revision one.
+      assert.deepEqual(changes.filter(c => c.key === key), [{ key, revision: 0, value: { content: 'offline' } }]);
+      assert.equal(known[key], undefined);
+      return [row];
+    });
+    assert.deepEqual(JSON.parse((await disk.getItem(diskKey))!), {
+      [date]: { content: 'offline', otherTexts: ['saved'] }, [other]: sibling,
+    });
+    const copy = (await disk.getAllKeys()).find(k => k.startsWith('account-sync/quarantine/owner/' + domain));
+    assert.ok(copy);
+    assert.deepEqual(JSON.parse((await disk.getItem(copy))!), { [date]: broken });
+  });
+});
+
+test('a successful quarantine for another record cannot stand in for a failed one after restart', async () => {
+  const hooks = memoryDevices();
+  try {
+    const id = 'device=separate-recovery';
+    const disk = (await import('./disk.ts?' + id) as typeof import('./disk.ts')).recordDisk;
+    const broken = '{"2026-12-01":{"content":"partial';
+    await disk.multiSet([[diaryKey, broken], [weeklyMemoKey, '{"week":'], ['simulate-disk-fault', diaryKey]]);
+    const phone = await loadStorage(id);
+    await phone.bindRecords('owner', 'owner');
+    await Promise.all([
+      assert.rejects(phone.recordStorage.setItem(diaryKey, '{}'), /disk refused/),
+      phone.recordStorage.setItem(weeklyMemoKey, '{}'),
+    ]);
+    await disk.removeItem('simulate-disk-fault');
+    const restarted = await loadStorage(id + '&restart');
+    await restarted.bindRecords('owner', 'owner');
+    await restarted.recordStorage.setItem(diaryKey, JSON.stringify({ '2026-12-02': { content: 'new' } }));
+    const copy = (await disk.getAllKeys()).find(k => k.startsWith('account-sync/quarantine/owner/' + diaryKey));
+    assert.ok(copy);
+    assert.equal(await disk.getItem(copy), broken);
+  } finally { hooks.deregister(); }
+});
+
+test('a failed quarantine cannot turn an offline edit of a damaged diary into deletions after restart', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'owner', id = 'device=quarantine-write', old = '2026-12-01', today = '2026-12-02';
+    const key = diaryKey + '/' + old, day = { content: 'before' }, added = { content: 'new' };
+    const row = { record_key: key, revision: 1, payload: day };
+    const start = async (n: number) => {
+      const phone = await loadStorage(id + '&run=' + n);
+      await phone.bindRecords(owner, owner);
+      return phone;
+    };
+    const disk = (await import('./disk.ts?' + id) as typeof import('./disk.ts')).recordDisk;
+    await (await start(1)).exchangeRecords(owner, async () => [row]);
+    const broken = '{"2026-12-01":{"content":"unfinished';
+    await disk.setItem(diaryKey, broken);
+    const phone = await start(2);
+    await disk.setItem('simulate-disk-fault', 'copy');
+    const changed = JSON.stringify({ [today]: added });
+    await phone.recordStorage.setItem(diaryKey, changed).catch(() => {});
+    await phone.retryFailedSaves(owner);
+    const during = await disk.getItem(diaryKey);
+    await disk.removeItem('simulate-disk-fault');
+    await phone.retryFailedSaves(owner);
+    const restarted = await start(3);
+    const sent: Json[] = [];
+    await restarted.exchangeRecords(owner, async (known, changes) => {
+      for (const change of changes) if (change.key === key) sent.push(change.value);
+      return known[key] ? [] : [row];
+    });
+    assert.deepEqual(sent, []);
+    assert.equal(during, broken);
+    assert.deepEqual(JSON.parse((await disk.getItem(diaryKey))!), { [old]: day, [today]: added });
+    const copy = (await disk.getAllKeys()).find(k => k.startsWith('account-sync/quarantine/owner/' + diaryKey));
+    assert.ok(copy);
+    assert.equal(await disk.getItem(copy), broken);
+  } finally { hooks.deregister(); }
+});
+
 test('workout · MCP recovery row is only mirrored, never applied, quarantined or uploaded', async () => {
   const hooks = memoryDevices();
   try {
@@ -1395,6 +1617,94 @@ test('program · private restart, concurrent offline finishes, CAS, opaque downg
     assert.equal(await upgrade.recordStorage.getItem(programDiskPrefix(owner) + templateKey('o')), null);
     assert.equal(await upgrade.recordStorage.getItem('account-sync/base/' + owner + '/' + indexKey), null);
   } finally { hooks.deregister(); }
+});
+
+test('a second interrupted upload after an offline restart keeps one routine and the latest program value', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'owner';
+    const boot = async (n: number) => {
+      const device = await loadStorage('device=repeated-loss&run=' + n);
+      await device.bindRecords(owner, owner);
+      return device;
+    };
+    const rows = new Map<string, { record_key: string; revision: number; payload: Json }>();
+    const sync = async (phone: Awaited<ReturnType<typeof boot>>, lose = false) => {
+      for (let i = 0; i < 6; i++) if (!await phone.exchangeRecords(owner, async (known, changes) => {
+        for (const { key, revision, value } of changes) {
+          if ((rows.get(key)?.revision ?? 0) === revision) rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+        }
+        if (lose && changes.length) throw Error('lost');
+        return [...rows.values()].filter(row => known[row.record_key] !== row.revision);
+      })) return;
+      assert.fail('did not settle');
+    };
+    const plan = (name: string): Entry => ({ id: 'plan', name, start: 0, end: 0, blocks: [[['squat', [['5', '4', 30, false]]]]] });
+    const max = (benchKg: number) => ({ id: 'max', date: '2026-12-01', benchKg });
+    const first = await boot(1);
+    await first.accessWorkouts(owner, book => saveEntry(book, plan('first')));
+    await first.accessPrograms(owner, book => saveMax(book, max(30)));
+    const next = await boot(2);
+    await next.accessWorkouts(owner, book => saveEntry(book, plan('sent'), plan('first')));
+    await next.accessPrograms(owner, book => saveMax(book, max(60), max(30)));
+    await assert.rejects(sync(next, true), /lost/);
+    const correct = await boot(3);
+    await correct.accessWorkouts(owner, book => saveEntry(book, plan('latest'), plan('sent')));
+    await correct.accessPrograms(owner, book => saveMax(book, max(55), max(60)));
+    await sync(correct);
+    assert.deepEqual([routines(await correct.accessWorkouts(owner)), maximaOf(await correct.accessPrograms(owner))],
+      [[plan('latest')], [max(55)]]);
+  } finally { hooks.deregister(); }
+});
+
+test('a later revision with the same values is a peer edit, even after an offline undo', async t => {
+  const hooks = memoryDevices();
+  t.after(() => hooks.deregister());
+  for (const restart of [false, true]) await t.test(restart ? 'after restart' : 'while sending', async () => {
+    const boot = async (name: string) => {
+      const phone = await loadStorage('device=revision-' + restart + name);
+      await phone.bindRecords('owner', 'owner');
+      return phone;
+    };
+    type Phone = Awaited<ReturnType<typeof boot>>;
+    const rows = new Map<string, { record_key: string; revision: number; payload: Json }>();
+    const exchange: Parameters<Phone['exchangeRecords']>[1] = async (known, changes) => {
+      for (const { key, revision, value } of changes) if ((rows.get(key)?.revision ?? 0) === revision) {
+        rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+      }
+      return [...rows.values()].filter(row => known[row.record_key] !== row.revision);
+    };
+    const plan = (n: number): Entry => ({ id: 'plan', name: String(n), start: 0, end: 0, blocks: [[['squat', [['5', '4', 30, false]]]]] });
+    const max = (benchKg: number) => ({ id: 'max', date: '2026-12-01', benchKg });
+    const write = async (phone: Phone, value: number, before?: number) => {
+      await phone.accessWorkouts('owner', book => saveEntry(book, plan(value), before ? plan(before) : undefined));
+      await phone.accessPrograms('owner', book => saveMax(book, max(value), before ? max(before) : undefined));
+      await phone.accessPlanning('owner', book => changePlanning(book, { cutoffMinutes: value * 10 }));
+    };
+    let first = await boot('a');
+    const peer = await boot('b');
+    await write(first, 60);
+    await first.exchangeRecords('owner', exchange);
+    await peer.exchangeRecords('owner', exchange);
+    await write(first, 50, 60);
+    await write(peer, 40, 60);
+    await peer.exchangeRecords('owner', exchange);
+    await write(peer, 50, 40);
+    await peer.exchangeRecords('owner', exchange);
+    assert.deepEqual([...rows.values()].map(row => row.revision), [3, 3, 3]);
+    if (restart) {
+      first = await boot('a&restart');
+      await write(first, 60, 50);
+      await first.exchangeRecords('owner', exchange);
+    } else await first.exchangeRecords('owner', async (known, changes) => {
+      await write(first, 60, 50);
+      return exchange(known, changes);
+    });
+    assert.deepEqual([
+      routines(await first.accessWorkouts('owner')), maximaOf(await first.accessPrograms('owner')),
+      planningSettings(await first.accessPlanning('owner')).cutoffMinutes,
+    ], [[plan(50)], [max(50)], 500]);
+  });
 });
 
 test('program · lost ACK, edit during exchange, future page isolation and resuming protected revisions', async () => {
@@ -1906,6 +2216,107 @@ test('a save the disk refused is tried again without an exchange, so a restart o
   } finally { hooks.deregister(); }
 });
 
+test('retrying a refused download keeps the revision with the writing across a stop', async t => {
+  const hooks = memoryDevices();
+  t.after(() => hooks.deregister());
+  for (const edit of [false, true]) await t.test(edit ? 'save another date' : 'retry in background', async () => {
+    const name = 'device=receive-failed-' + edit;
+    const phone = await loadStorage(name);
+    const date = '2026-12-23', other = '2026-12-24', key = diaryKey + '/' + date;
+    const row = (revision: number) => ({ record_key: key, revision, payload: { date, content: 'version ' + revision } });
+    await phone.bindRecords('owner', 'owner');
+    await phone.exchangeRecords('owner', async () => [row(1)]);
+    await phone.recordStorage.setItem('simulate-disk-fault', 'set');
+    await assert.rejects(phone.exchangeRecords('owner', async () => [row(2)]), /disk refused/);
+    await phone.recordStorage.removeItem('simulate-disk-fault');
+    const extra = edit ? { [other]: { date: other, content: 'local' } } : {};
+    if (edit) {
+      const visible = JSON.parse((await phone.recordStorage.getItem(diaryKey))!);
+      await phone.recordStorage.setItem(diaryKey, JSON.stringify({ ...visible, ...extra }));
+    } else await phone.retryFailedSaves('owner');
+    const next = await loadStorage(name + '&restart');
+    await next.bindRecords('owner', 'owner');
+    const submitted: string[] = [];
+    await next.exchangeRecords('owner', async (_, changes) => {
+      submitted.push(...changes.map(c => c.key));
+      return [row(3)];
+    });
+    assert.deepEqual(JSON.parse((await next.recordStorage.getItem(diaryKey))!), { [date]: row(3).payload, ...extra });
+    assert.deepEqual(submitted, edit ? [diaryKey + '/' + other] : []);
+  });
+});
+
+test('a first task mark after opening the account adds to the existing priorities', async t => {
+  const name = 'device=late-marks';
+  const hooks = memoryDevices();
+  const alias = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '@/features/sync/storage') return next(new URL('./storage.ts?' + name, import.meta.url).href, context);
+    if (specifier === '@/lib/localStore') return next(new URL('../../lib/localStore.ts?marks', import.meta.url).href, context);
+    if (specifier === './mit') return next('./mit.ts', context);
+    return next(specifier, context);
+  } });
+  t.after(() => { alias.deregister(); hooks.deregister(); });
+  const phone = await loadStorage(name);
+  const date = '2026-12-23', key = 'dayframe-daily-focus-v1';
+  const saved = { date, mitIds: ['one'], eveningIds: ['two'] };
+  await phone.bindRecords('owner', 'owner');
+  await phone.exchangeRecords('owner', async () => [{ record_key: key, revision: 1, payload: saved }]);
+  const { toggleMitTask } = await import('../tasks/mitStore.ts');
+  toggleMitTask(date, 'three');
+  await phone.settleRecords();
+  assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(key))!), { ...saved, mitIds: ['one', 'three'] });
+});
+
+test('reloading stores after an import cannot roll back writing that is still waiting for disk', async t => {
+  const name = 'device=reload-pending';
+  const hooks = memoryDevices();
+  const alias = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '@/features/sync/storage') return next(new URL('./storage.ts?' + name, import.meta.url).href, context);
+    return next(specifier, context);
+  } });
+  t.after(() => { alias.deregister(); hooks.deregister(); });
+  const phone = await loadStorage(name);
+  const { createLocalStore, reloadAccountLocalStores } = await import('../../lib/localStore.ts');
+  const store = createLocalStore<Record<string, { content: string }>>({
+    key: diaryKey, initial: {}, parse: JSON.parse, accountScoped: true,
+  });
+  await phone.bindRecords('owner', 'owner');
+  const day = '2026-12-23', next = '2026-12-24';
+  await store.commit({ [day]: { content: 'old' } });
+  await phone.recordStorage.setItem('simulate-disk-fault', 'set');
+  store.set({ [day]: { content: 'edited' } });
+  await phone.settleRecords();
+  await reloadAccountLocalStores();
+  await phone.recordStorage.setItem('simulate-disk-fault', '');
+  store.set(map => ({ ...map, [next]: { content: 'next' } }));
+  await phone.settleRecords();
+  const restart = await loadStorage(name + '&restart');
+  await restart.bindRecords('owner', 'owner');
+  assert.deepEqual(JSON.parse((await restart.recordStorage.getItem(diaryKey))!),
+    { [day]: { content: 'edited' }, [next]: { content: 'next' } });
+});
+
+test('an earlier successful save of the same text cannot acknowledge a failed undo behind it', async () => {
+  const hooks = memoryDevices();
+  try {
+    const phone = await loadStorage('device=failed-undo');
+    await phone.bindRecords('owner', 'owner');
+    const before = JSON.stringify({ '2026-12-24': { content: 'keep' } });
+    const write = (raw: string) => phone.recordStorage.setItem(diaryKey, raw);
+    const fault = (mode: string) => phone.recordStorage.setItem('simulate-disk-fault', mode);
+    // All three edits are made before the first write returns. The last alone fails.
+    await Promise.all([write(before), write('{}'), fault('set'), assert.rejects(write(before), /disk refused/)]);
+    assert.equal(phone.recordsAtRisk(), true);
+    assert.deepEqual(await phone.saveRecordEdits('owner'), [[diaryKey, before]]);
+    await fault('');
+    await phone.retryFailedSaves('owner');
+    const next = await loadStorage('device=failed-undo&restart');
+    await next.bindRecords('owner', 'owner');
+    assert.equal(await next.recordStorage.getItem(diaryKey), before);
+    assert.equal(phone.recordsAtRisk(), false);
+  } finally { hooks.deregister(); }
+});
+
 test('a reply that never came · what was written, undone or deleted since stands, and the text sent before is no other version', async () => {
   const hooks = memoryDevices();
   try {
@@ -1940,6 +2351,71 @@ test('a reply that never came · what was written, undone or deleted since stand
     await sync();
     assert.deepEqual(stored(), [{ date, content: 'A B C' }, { content: 'A' }, []]);
     assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(diaryKey))!), { [date]: { date, content: 'A B C' } });
+  } finally { hooks.deregister(); }
+});
+
+test('a restart after a lost reply keeps a diary correction, an undone week and a removed new day', async () => {
+  const hooks = memoryDevices();
+  try {
+    const date = '2026-12-22', other = '2026-12-23', week = '2026-12-26';
+    const rewrite = (text: string) => ({ date, id: 'entry', original: 'original', rewrite: text, createdAt: date, updatedAt: date });
+    const rows = new Map<string, { record_key: string; revision: number; payload: Json }>();
+    let phone = await loadStorage('device=lost-restart');
+    await phone.bindRecords('owner', null);
+    const sync = async (lose = false) => {
+      for (let i = 0; i < 6; i++) if (!await phone.exchangeRecords('owner', async (known, changes) => {
+        for (const { key, revision, value } of changes) {
+          if ((rows.get(key)?.revision ?? 0) === revision) rows.set(key, { record_key: key, revision: revision + 1, payload: value });
+        }
+        if (lose) throw Error('lost');
+        return [...rows.values()].filter(row => known[row.record_key] !== row.revision);
+      })) return;
+      assert.fail('did not settle');
+    };
+    const settings = (changed: boolean): Record<string, Json> => {
+      const ids = changed ? ['two', 'one'] : ['one', 'two'];
+      return {
+        'dayframe-daily-focus-v1': { date, mitIds: changed ? [] : ['one'], eveningIds: [] },
+        'dayframe-today-folded': { date, keys: changed ? ['list'] : [] },
+        'dayframe-today-order-v1': ids,
+        'dayframe-habit-order-v1': ids,
+        'dayframe-task-links-v1': changed ? {} : { two: { kind: 'task', id: 'one' } },
+        'dayframe-day-type-v1': { kinds: { [date]: changed ? 'rest' : 'work' }, auto: [], week: {}, custom: [] },
+        [taskAppsKey]: changed ? {} : { one: { app: 'book' } },
+        'dayframe-dismissed-completions-v1': changed ? ['one|' + date + 'T12:00:00Z'] : [],
+        'dayframe-saved-filters-v1': [{ id: 'filter', name: 'tasks', icon: 'flag', query: '', quickFilters: ['p1'], includeCompleted: false, pinned: changed }],
+        'dayframe-project-meta-v1': { list: { color: '#3b82f6', icon: 'list', pinned: changed } },
+      };
+    };
+    const write = (content: string, memo: string, extra = false) => Promise.all([
+      phone.recordStorage.setItem(diaryKey, JSON.stringify({ [date]: { date, content }, ...(extra && { [other]: { date: other, content } }) })),
+      phone.recordStorage.setItem(rewriteKey, JSON.stringify({ [date]: rewrite(content) })),
+      phone.recordStorage.setItem(weeklyMemoKey, JSON.stringify({ [week]: { content: memo } })),
+      ...Object.entries(settings(extra)).map(([key, value]) => phone.recordStorage.setItem(key, JSON.stringify(value))),
+    ]);
+    await write('first', 'start');
+    await sync();
+    await write('draft', 'changed', true);
+    await assert.rejects(sync(true), /lost/);
+    const receivedSettings = () => Object.fromEntries(Object.keys(settings(false)).map(key => [key, rows.get(key)?.payload]));
+    assert.deepEqual(receivedSettings(), settings(true));
+    await write('finished', 'start');
+    phone = await loadStorage('device=lost-restart&restart');
+    await phone.bindRecords('owner', 'owner');
+    await sync();
+    assert.deepEqual([diaryKey + '/' + date, weeklyMemoKey + '/' + week, diaryKey + '/' + other, rewriteKey + '/' + date].map(k => rows.get(k)?.payload),
+      [{ date, content: 'finished' }, { content: 'start' }, null, rewrite('finished')]);
+    assert.deepEqual(JSON.parse((await phone.recordStorage.getItem(diaryKey))!), { [date]: { date, content: 'finished' } });
+    assert.deepEqual(receivedSettings(), settings(false));
+
+    // The lost answer can also be the acknowledgement of a deletion. Undo restores the exact old entry.
+    await phone.recordStorage.setItem(diaryKey, '{}');
+    await assert.rejects(sync(true), /lost/);
+    phone = await loadStorage('device=lost-restart&again');
+    await phone.bindRecords('owner', 'owner');
+    await write('finished', 'start');
+    await sync();
+    assert.deepEqual(rows.get(diaryKey + '/' + date)?.payload, { date, content: 'finished' });
   } finally { hooks.deregister(); }
 });
 

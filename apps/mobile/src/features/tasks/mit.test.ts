@@ -142,6 +142,9 @@ test('undo of a daily mark puts back what was there, whatever happened since, an
   assert.deepEqual(restoreDailyMarks(day(['b', 'c'], ['e']), date, 'mitIds', ['a'], ['a', 'b']), day(['a', 'b', 'c'], ['e']));
   // Never more than three, and picks made since are not pushed out.
   assert.deepEqual(restoreDailyMarks(day(['b', 'c', 'd']), date, 'mitIds', ['a'], ['a', 'b']).mitIds.toSorted(), ['b', 'c', 'd']);
+  const reordered = day(['c', 'b', 'd']);
+  assert.equal(restoreDailyMarks(reordered, date, 'mitIds', ['a'], ['a', 'b', 'c']), reordered);
+  assert.deepEqual(restoreDailyMarks(day(['c', 'b']), date, 'mitIds', ['a'], ['a', 'b', 'c']), day(['a', 'c', 'b']));
   assert.deepEqual(restoreDailyMarks(day([], ['x']), date, 'eveningIds', ['x', 'y'], ['y']), day([], ['y']));
   // After the day has changed, yesterday's undo leaves the new day's picks alone.
   const next = { date: '2026-12-25', mitIds: ['n'], eveningIds: [] };

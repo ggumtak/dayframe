@@ -10,6 +10,7 @@ import { type BoxDrafts, mergeBoxDrafts, parseBoxDrafts } from './boxDraftsModel
 /** Typed in the 실수노트 or 깨달음 box and not saved yet. On this phone only: never synced, never in a backup. */
 const boxDrafts = createLocalStore<BoxDrafts>({
   key: 'dayframe-box-drafts-v1', initial: {}, accountScoped: true, parse: parseBoxDrafts, onError: warnLocalWrite,
+  mergeOnHydrate: mergeBoxDrafts,
 });
 
 const SAVE_DELAY = 1000;
@@ -23,6 +24,7 @@ export function useBoxDraft(current: () => BoxDrafts, restore: (drafts: BoxDraft
   const [owner] = useState(claimedAccountId);
   const hydrated = boxDrafts.useHydrated();
   const ready = useRef(false);
+  const touched = useRef(false);
   const box = useRef({ current, restore });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => { box.current = { current, restore }; });
@@ -30,10 +32,11 @@ export function useBoxDraft(current: () => BoxDrafts, restore: (drafts: BoxDraft
   const keep = useCallback(() => {
     clearTimeout(timer.current);
     // Before the stored draft is back an empty box means nothing, and another account must never get this text.
-    if (!ready.current || !owner || claimedAccountId() !== owner) return;
+    if ((!ready.current && !touched.current) || !owner || claimedAccountId() !== owner) return;
     boxDrafts.set((drafts) => mergeBoxDrafts(drafts, box.current.current()));
   }, [owner]);
   const typed = useCallback(() => {
+    touched.current = true;
     clearTimeout(timer.current);
     timer.current = setTimeout(keep, SAVE_DELAY);
   }, [keep]);

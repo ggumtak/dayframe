@@ -140,16 +140,18 @@ export async function readyDiary(): Promise<ReadyDiary> {
   return { map, unreadable: raw ? unreadableDays(JSON.parse(raw)).filter(date => !map[date]) : [] };
 }
 
-export function saveDiaryContent(date: string, content: string, promptUsed?: string | null, initialText?: string): void {
+export function saveDiaryContent(date: string, content: string, promptUsed?: string | null, initialText?: string, movedText?: string): void {
   const nowIso = new Date().toISOString();
   diaryStore.set(prev => {
     const prior = prev[date];
+    let next = upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
     if (prior && initialText !== undefined && prior.content !== initialText && prior.content !== content) {
       if (!content.trim()) return prev;
-      const next = upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
-      return { ...next, [date]: { ...next[date], otherTexts: [...new Set([...(prior.otherTexts ?? []), prior.content])] } };
+      next = { ...next, [date]: { ...next[date], otherTexts: [...new Set([...(prior.otherTexts ?? []), prior.content])] } };
     }
-    return upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
+    // Store the append and release its copy in the same disk write, even from an open editor.
+    const index = movedText !== undefined && next[date]?.content === content ? next[date].otherTexts?.indexOf(movedText) : undefined;
+    return index !== undefined && index >= 0 ? clearDiaryOtherTextsInMap(next, date, index) : next;
   });
 }
 
@@ -201,16 +203,10 @@ export function restoreMistakeChange(before: MistakeStoreState, after: MistakeSt
 export function moveOtherTextIntoDiary(date: string, text: string, append?: ((text: string) => boolean) | null): boolean {
   // Already moved: a second tap came before the list was redrawn.
   if (!getDiaryMap()[date]?.otherTexts?.includes(text)) return true;
-  if (append) {
-    if (!append(text)) return false;
-  } else {
-    const next = joinDiaryText(getDiaryMap()[date]?.content ?? '', text);
-    if (next === null) return false;
-    saveDiaryContent(date, next);
-  }
-  // By its text: a sync may have moved the list since it was drawn.
-  const index = getDiaryMap()[date]?.otherTexts?.indexOf(text) ?? -1;
-  if (index >= 0) clearDiaryOtherTexts(date, index);
+  if (append) return append(text);
+  const next = joinDiaryText(getDiaryMap()[date]?.content ?? '', text);
+  if (next === null) return false;
+  saveDiaryContent(date, next, undefined, undefined, text);
   return true;
 }
 

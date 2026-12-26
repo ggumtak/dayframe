@@ -187,7 +187,7 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
 export async function checkpointWrites() {
   persister.persistClient({ timestamp: Date.now(), buster: persistOptions.buster ?? '',
     clientState: dehydrate(queryClient, persistOptions.dehydrateOptions) });
-  await flushPersistedClient();
+  return flushPersistedClient();
 }
 
 type Key = readonly unknown[];

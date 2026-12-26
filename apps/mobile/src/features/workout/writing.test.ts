@@ -163,6 +163,35 @@ test('tips follow normalized names, survive deleted routines and merge distinct 
   assert.deepEqual(setTip(page, name, '').orders, rotations);
 });
 
+test('a deletion in an offline backup cannot displace a workout that has not downloaded yet', () => {
+  const log = past(), key = monthKey(log.start);
+  const original = saveEntry(new Map(), log);
+  const backup = exportWorkouts(saveEntry(original, null, log));
+  const imported = importWorkout(new Map(), key, backup[key]);
+  const row = { record_key: key, revision: 1, payload: original.get(key)!.pending };
+  const merged = workoutPages.receivePages(imported, [row], new Map());
+  assert.deepEqual(history(merged), [log]);
+  assert.equal(merged.get(key)?.pending, undefined);
+});
+
+test('a file deletion and a local deletion stay distinct across a restart', async () => {
+  const a = past('a'.repeat(160)), b = past('b'), key = monthKey(start);
+  const here = saveEntry(new Map(), b);
+  const remote = saveEntry(here, a);
+  const backup = exportWorkouts(saveEntry(remote, null, a));
+  const restored = importWorkout(here, key, backup[key]);
+  const edited = saveEntry(restored, null, b);
+  const pairs = workoutPages.writes('local', new Map(), edited);
+  const book = await workoutPages.loadBook('local', {
+    getAllKeys: async () => pairs.map(([k]) => k), multiGet: async () => pairs,
+  } as unknown as Parameters<typeof workoutPages.loadBook>[1]);
+  const merged = workoutPages.receivePages(book, [
+    { record_key: key, revision: 1, payload: remote.get(key)!.pending },
+  ], new Map());
+  assert.deepEqual(history(merged).find(row => row.id === a.id), a);
+  assert.equal(history(merged).some(row => row.id === b.id), false);
+});
+
 test('v1 JSON backup restores both kinds of writing, keeps conflicts once and honors deletions', () => {
   const log = past(), key = monthKey(log.start);
   const source = saveLive(saveTip(saveEntry(new Map(), log), name, tip), openDraft(plan, true, [], start + 5), undefined);

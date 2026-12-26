@@ -1,6 +1,8 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
+import { discardUndo } from './toast.ts';
+
 export interface LocalStoreOptions<T> {
   key: string;
   initial: T;
@@ -64,6 +66,7 @@ export function registerAccountStoreReload(fn: () => void | Promise<void>): () =
 
 /** Clears every account-scoped local store's in-memory cache and persisted AsyncStorage entry. */
 export async function resetAccountLocalStores(): Promise<void> {
+  discardUndo();
   await Promise.all([...accountResetters].map((fn) => Promise.resolve().then(fn).catch(() => {})));
 }
 
@@ -88,6 +91,8 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   let hydrated = false;
   let changedBeforeLoad = false;
   let readFailed = false;
+  // A received sync can satisfy a pending read. An explicit reset must cancel the old account's callers.
+  let resetCount = 0;
   let resetGeneration = 0;
   let reloadGeneration = 0;
   const listeners = new Set<() => void>();
@@ -230,31 +235,38 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     }
   });
 
+  // Overlapping commits share the last successful value. A set, reload or reset starts a new sequence.
+  let rollback: { value: T; raw: string | null | undefined; last: number } | undefined;
   const commit = async (next: T | ((prev: T) => T)): Promise<void> => {
+    const started = resetCount;
     await whenHydrated();
+    if (started !== resetCount) throw new Error('Store reset');
     if (readFailed) throw new Error('Stored value unreadable');
     const gen = resetGeneration;
-    const before = value;
-    const beforeRaw = lastRaw;
     const resolved = typeof next === 'function' ? (next as (prev: T) => T)(value) : next;
-    const changed = !Object.is(resolved, before);
-    if (changed) {
-      reloadGeneration += 1;
+    const serialized = serialize(resolved);
+    if (rollback?.last !== reloadGeneration) rollback = { value, raw: lastRaw, last: reloadGeneration };
+    const saved = rollback;
+    const write = ++reloadGeneration;
+    saved.last = write;
+    if (!Object.is(resolved, value)) {
       value = resolved;
       notify();
     }
-    const serialized = serialize(resolved);
     lastRaw = serialized;
     try {
       await recordStorage.setItem(key, serialized);
+      saved.value = resolved;
+      saved.raw = serialized;
     } catch (error) {
       // The value never reached the disk: unless something replaced it meanwhile, show what is stored again, so a
       // retry never mistakes an unsaved value in memory for a saved one.
-      if (gen === resetGeneration && Object.is(value, resolved) && lastRaw === serialized) {
+      if (write === reloadGeneration) {
+        const beforeRaw = saved.raw;
         lastRaw = beforeRaw;
-        if (changed) {
+        if (!Object.is(value, saved.value)) {
           reloadGeneration += 1;
-          value = before;
+          value = saved.value;
           notify();
         }
         // The record replica holds the rejected value and would write and upload it later. Give it the old one back.
@@ -263,6 +275,8 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
         }
       }
       throw error;
+    } finally {
+      if (rollback === saved && saved.last === write) rollback = undefined;
     }
     if (gen !== resetGeneration) throw new Error('Store reset');
   };
@@ -273,14 +287,16 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const reset = async (): Promise<void> => {
+    const wasHydrated = hydrated;
     waiting = undefined;
+    resetCount += 1;
     resetGeneration += 1;
     reloadGeneration += 1;
     loaded = true;
     hydrated = true;
     changedBeforeLoad = false;
     lastRaw = null;
-    if (!Object.is(value, initial)) {
+    if (!wasHydrated || !Object.is(value, initial)) {
       value = initial;
       notify();
     }
@@ -300,6 +316,13 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   const reload = async (): Promise<void> => {
     // Shown until the new read is back, so that a write meanwhile builds on it.
     if (waiting) receive(waiting.raw);
+    if (!hydrated) {
+      // Let the initial read merge early edits. A second read could race that write.
+      if (!loaded || changedBeforeLoad) return whenHydrated();
+      const started = reloadGeneration;
+      await whenHydrated();
+      if (started !== reloadGeneration) return;
+    }
     resetGeneration += 1;
     reloadGeneration += 1;
     const gen = reloadGeneration;
@@ -329,7 +352,9 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const getWhenReady = async () => {
+    const started = resetCount;
     await whenHydrated();
+    if (started !== resetCount) throw new Error('Store reset');
     if (readFailed) throw new Error('Stored value unreadable');
     return value;
   };
@@ -339,7 +364,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     onRecordChange(key, (raw) => {
       if (loaded) receive(raw);
       else waiting = { raw };
-    });
+    }, true);
     registerAccountStoreReset(() => store.reset());
     registerAccountStoreReload(() => store.reload());
   }
