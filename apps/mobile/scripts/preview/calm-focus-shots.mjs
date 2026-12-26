@@ -239,7 +239,8 @@ const flows = [
     await press(page, '초기화');
     await rest(600);
     assert.equal(await page.getByText('타이머 설정', { exact: true }).filter({ visible: true }).count(), 0, 'No length to choose for a stopwatch');
-    assert.equal(await page.getByRole('tab', { name: '스톱워치', exact: true }).last().getAttribute('aria-selected'), 'true');
+    await gone(page, '25분');
+    await gone(page, '시간 설정');
     // Kept as a timer it starts one, with the length chosen in the sheet.
     await press(page, '발표 연습하기, 집중 대상 변경');
     await page.getByText('발표 연습하기', { exact: true }).filter({ visible: true }).last().click({ timeout: 4000 });
@@ -249,7 +250,16 @@ const flows = [
     await visible(page, '완료').last().click({ timeout: 4000 });
     await rest(700);
     await press(page, '집중 시작');
-  }), check(() => assert.deepEqual(rows().map(row => row.slice(1)), [[30, 'running']]))] },
+  }), check(() => assert.deepEqual(rows().map(row => row.slice(1)), [[30, 'running']])), tap('일시정지'), tap('취소'), check(async page => {
+    // And after a reset, what starts is the stopwatch that shows.
+    await press(page, '발표 연습하기, 집중 대상 변경');
+    await page.getByText('발표 연습하기', { exact: true }).filter({ visible: true }).last().click({ timeout: 4000 });
+    await rest(700);
+    await press(page, '타이머 70:00');
+    await press(page, '초기화');
+    await press(page, '집중 시작');
+    assert.deepEqual(rows()[0].slice(1), [480, 'running']);
+  })] },
   // The end cannot be sent but reads work. Opening the records after the minute they stay fresh must not bring the timer back.
   { ...empty, name: 'records-waiting-end', steps: [tap('집중 시작'), check(async page => {
     await pass(page, 15);

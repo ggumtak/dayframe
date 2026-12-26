@@ -183,7 +183,7 @@ function OutlineButton({ label, icon, onPress, style, accessibilityLabel }: {
 function RoomyCheckbox(props: ComponentProps<typeof Checkbox>) {
   const side = (48 - (props.size ?? 20)) / 2;
   return (
-    <Pressable accessible={false} focusable={false} onPress={() => { (props.checked ? haptic.light : haptic.success)(); props.onPress(); }} style={[styles.roomy, { margin: -side }]}>
+    <Pressable accessible={false} tabIndex={-1} onPress={() => { (props.checked ? haptic.light : haptic.success)(); props.onPress(); }} style={[styles.roomy, { margin: -side }]}>
       <Checkbox {...props} />
     </Pressable>
   );
