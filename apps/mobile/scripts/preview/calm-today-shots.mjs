@@ -158,7 +158,7 @@ const day = [
   { name: 'calm-run-waiting', storage: {
     ...base.storage,
     'dayframe-task-links-v1': JSON.stringify({ [open[1].id]: { kind: 'task', id: open[0].id } }),
-    'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date: today, index: 1, session: null,
+    'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date: new Date(MORNING).toISOString().slice(0, 10), index: 1, session: null,
       steps: open.slice(0, 3).map(task => ({ id: task.id, due: task.due_at })) }),
   }, steps: run([
     async page => {
