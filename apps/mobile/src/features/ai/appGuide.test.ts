@@ -38,3 +38,11 @@ test('the suggestions and the daily goal still lead to 집중', () => {
     assert.ok(guideMatches(guide, query).some(entry => entry.id === 'focus'), query);
   }
 });
+
+test('names that left the 할 일 screen still lead to where the thing is now', () => {
+  const ids = (query: string) => guideMatches(guide, query).map(entry => entry.id);
+  assert.ok(ids('진행률').includes('index') && ids('진행률').includes('overview'));
+  assert.equal(ids('타임라인')[0], 'timeline');
+  assert.deepEqual(found('타임라인', true), ['시간표']);
+  assert.deepEqual(found('시간표', true), ['시간표']);
+});

@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { Icon, SectionCard, Txt } from '@/components/ui';
@@ -45,11 +45,12 @@ interface DoneRow {
 }
 
 /**
- * What was finished on the day shown, under the open tasks: one faint "완료 N" line, folded by default. Unfolded, the
+ * What was finished on the day shown, under the open tasks: one faint "완료한 일 N개" line, folded by default. Unfolded, the
  * rows are the shared 완료한 일 rows: the check (or a left-to-right swipe) takes a completion back, a tap shows the
  * record, a long press selects (Android back ends it), and right-to-left reveals [삭제]. Nothing is deleted without undo.
  */
-export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
+export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', isToday = true, style }: {
+  style?: StyleProp<ViewStyle>;
   items: Done[];
   /** The day shown, as a word (오늘, 어제, 12월 3일), for screen-reader labels. */
   dayLabel?: string;
@@ -203,7 +204,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 setSelectedKeys(allSelected ? new Set() : new Set(rows.map((row) => row.entry.key)));
               }}
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '해제' : '전체'}</Txt>
+              <Txt variant="smallStrong" tone="muted" style={styles.strong}>{allSelected ? '해제' : '전체'}</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 다시 열기`}
@@ -217,7 +218,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 styles.actionPill,
                 { backgroundColor: colors.surfaceMuted, opacity: reopenableSelected.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
               ]}>
-              <Txt variant="caption" tone="default" style={styles.strong}>다시 열기</Txt>
+              <Txt variant="smallStrong" tone="default" style={styles.strong}>다시 열기</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${selectedEntries.length}개 삭제`}
@@ -231,7 +232,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 styles.actionPill,
                 { backgroundColor: colors.dangerSoft, opacity: selectedEntries.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
               ]}>
-              <Txt variant="caption" tone="danger" style={styles.strong}>삭제</Txt>
+              <Txt variant="smallStrong" tone="danger" style={styles.strong}>삭제</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel="선택 끝내기" hitSlop={8}
@@ -240,7 +241,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 setSelectedKeys(null);
               }}
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="caption" tone="muted" style={styles.strong}>닫기</Txt>
+              <Txt variant="smallStrong" tone="muted" style={styles.strong}>닫기</Txt>
             </Pressable>
           </View>
         </>
@@ -255,11 +256,9 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
               setFold(open ? 'closed' : 'open');
             }}
             style={({ pressed }) => [styles.fold, { opacity: pressed ? 0.6 : 1 }]}>
-            <Icon name="check-circle" size={16} color={colors.textMuted} />
-            <Txt variant="smallStrong" tone="muted" tabular>완료한 일 {rows.length}개</Txt>
-            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={colors.textFaint} />
+            <Txt variant="smallStrong" tabular style={{ flex: 1 }}>완료한 일 {rows.length}개</Txt>
+            <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
           </Pressable>
-          <View style={{ flex: 1 }} />
           {open ? (
             <Pressable
               accessibilityRole="button" accessibilityLabel="완료 기록 여러 개 선택" hitSlop={8}
@@ -268,7 +267,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 setSelectedKeys(new Set());
               }}
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="caption" tone="faint" style={styles.strong}>선택</Txt>
+              <Txt variant="smallStrong" tone="muted" style={styles.strong}>선택</Txt>
             </Pressable>
           ) : null}
         </>
@@ -277,7 +276,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
   );
 
   return (
-    <SectionCard header={headerLine} folded={!open}>
+    <SectionCard style={[style, !open && styles.folded]} header={headerLine} folded={!open}>
       {/* Fades in when unfolded, not when the screen mounts already unfolded. */}
       <LayoutAnimationConfig skipEntering>
         {open ? (
@@ -301,12 +300,12 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                           hitSlop={6}
                           onPress={() => toggleSubs(task.id)}
                           style={({ pressed }) => [styles.subBadge, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 }]}>
-                          <Txt variant="meta" tone="muted" tabular>{subs.length}</Txt>
+                          <Txt variant="small" tone="muted" tabular>{subs.length}</Txt>
                           <Icon name={subsOpen ? 'chevron-up' : 'chevron-down'} size={11} color={colors.textFaint} />
                         </Pressable>
                       ) : null}
                       {entry.isRecurring ? <Icon name="repeat" size={12} color={colors.textFaint} /> : null}
-                      <Txt variant="meta" tone="faint" tabular>{timeOf(entry)}</Txt>
+                      <Txt variant="small" tone="muted" tabular>{timeOf(entry)}</Txt>
                     </View>
                   )}
                   onPress={setInspecting}
@@ -342,8 +341,10 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
 });
 
 const styles = StyleSheet.create({
-  foldRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 34 },
-  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 44 },
+  foldRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 48 },
+  // Folded it is one more quiet line under the list.
+  folded: { backgroundColor: 'transparent' },
+  fold: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, minHeight: 48 },
   selectedLead: { flex: 1, paddingLeft: space.lg, minWidth: 0 },
   selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
   foldBtn: { paddingHorizontal: 4, paddingVertical: 6 },

@@ -89,7 +89,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'today', label: '하루 유형 관리', keywords: ['카테고리', '출근', '쉬는 날', '근무', '교대', '비번', '주간', '야간', '유형 추가', '유형 삭제'] },
   { screen: 'today', label: '출근하는 요일', keywords: ['출근', '쉬는 날', '근무', '휴일', '주말', '요일', 'work day'] },
   { screen: 'today', label: '날짜별 출근 · 쉬는 날', at: '날짜별', keywords: ['출근', '쉬는 날', '휴가', '연차', '근무표', '달력', '미리', '하루 유형'] },
-  { screen: 'today', label: '할 일 화면 습관 표시', at: '습관 표시', keywords: ['습관 위치', '동그라미', '습관 숨기기'] },
+  { screen: 'today', label: '할 일 화면 습관 표시', at: '습관 표시', keywords: ['습관 위치', '한 줄', '동그라미', '습관 숨기기'] },
   { screen: 'today', label: '할 일 탭 빨간 점', keywords: ['배지', '뱃지', '지난 일', '기한 지남', 'badge'] },
 
   { screen: 'gestures', label: '빠른 추가 기본 마감일', at: '기본 마감일', keywords: ['새 할 일', '기본 날짜', '오늘로 추가'] },

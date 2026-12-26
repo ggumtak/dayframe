@@ -177,7 +177,7 @@ const HabitCircle = memo(function HabitCircle({ priority, habit, emoji, ratio, s
         ) : null}
       </View>
       <Txt variant="smallStrong" numberOfLines={2} style={styles.habitName}><PriorityMark priority={priority} />{habit.name}</Txt>
-      {weeklyGoalMet ? <Txt variant="caption" tone="muted">주간 달성</Txt> : null}
+      {weeklyGoalMet ? <Txt variant="small" tone="muted">주간 달성</Txt> : null}
     </Pressable>
   );
 });
@@ -556,8 +556,8 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
               ) : null}
             </View>
             {cue || metaLabel ? (
-              <Txt variant="meta" tone={compact ? 'muted' : 'faint'} numberOfLines={1}>
-                {cue ? <Txt variant="metaStrong" tone="accent">{cue}</Txt> : null}
+              <Txt variant="small" tone="muted" numberOfLines={1}>
+                {cue ? <Txt variant="smallStrong" tone="accent">{cue}</Txt> : null}
                 {cue && metaLabel ? ' · ' : ''}
                 {metaLabel}
               </Txt>
@@ -724,7 +724,7 @@ export const TodayHabits = memo(function TodayHabits({ dated, habits, details, d
           accessibilityLabel={expanded ? '습관 접기' : `습관 ${hidden}개 더 보기`}
           onPress={() => { haptic.tap(); setExpanded((open) => !open); }}
           style={({ pressed }) => [styles.expand, pressed && { opacity: 0.6 }]}>
-          <Txt variant="metaStrong" tone="accent">{expanded ? '접기' : `${hidden}개 더 보기`}</Txt>
+          <Txt variant="smallStrong" tone="accent">{expanded ? '접기' : `${hidden}개 더 보기`}</Txt>
           <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.accentText} />
         </Pressable>
       ) : undefined}>
@@ -763,7 +763,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   listBody: {
-    flex: 1, minHeight: 46, justifyContent: 'center', paddingVertical: 10, paddingRight: space.xs,
+    flex: 1, minHeight: 56, justifyContent: 'center', paddingVertical: 10, paddingRight: space.xs,
     minWidth: 0,
   },
   singleStartBtn: {

@@ -6,9 +6,9 @@ import { type QuickAddDefaults, useQuickAdd } from '@/features/quick-add/QuickAd
 /** While this screen is focused, the floating add button creates tasks with these defaults. */
 export function useScreenDefaults(defaults: QuickAddDefaults) {
   const { setScreenDefaults } = useQuickAdd();
-  const { dueToday, dueDate, projectId, sectionId, initialText } = defaults;
+  const { dueToday, dueDate, projectId, sectionId, initialText, shownDay } = defaults;
   useFocusEffect(useCallback(() => {
-    setScreenDefaults({ dueToday, dueDate, projectId, sectionId, initialText });
+    setScreenDefaults({ dueToday, dueDate, projectId, sectionId, initialText, shownDay });
     return () => setScreenDefaults(null);
-  }, [dueToday, dueDate, projectId, sectionId, initialText, setScreenDefaults]));
+  }, [dueToday, dueDate, projectId, sectionId, initialText, shownDay, setScreenDefaults]));
 }

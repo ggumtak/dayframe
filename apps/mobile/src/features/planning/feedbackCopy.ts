@@ -1,4 +1,5 @@
 export const title = '스케줄 피드백';
+export const todayTitle = '오늘 피드백';
 export const hint = '오늘 일정은 어땠나요? 한 줄로 남겨 보세요';
 export const pastHint = '그날 일정은 어땠나요? 한 줄로 남겨 보세요';
 export const shortHint = (past?: boolean) => past ? '그날 일정은 어땠나요?' : '오늘 일정은 어땠나요?';

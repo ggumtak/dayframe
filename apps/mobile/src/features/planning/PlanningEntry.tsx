@@ -49,13 +49,13 @@ export const PlanningEntry = memo(function PlanningEntry({ today, focused }: { t
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'center', gap: space.md, marginHorizontal: space.md,
         backgroundColor: day ? colors.surface : colors.accentSoft, opacity: pressed ? 0.65 : 1,
-        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44, paddingVertical: space.sm,
+        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 48, paddingVertical: space.sm,
       })}>
       <Icon name={error ? 'alert-circle' : !day ? 'sunrise' : day.status === 'done' ? 'check-circle' : 'skip-forward'}
         size={day ? 16 : 21} color={colors.accentText} />
       <View style={{ flex: 1, gap: 2 }}>
         <Txt variant={day ? 'smallStrong' : 'bodyStrong'} tone={day ? 'muted' : 'accent'}>{title}</Txt>
-        {!day && !error ? <Txt variant="caption" tone="muted">{copy.planningHint}</Txt> : null}
+        {!day && !error ? <Txt variant="small" tone="muted">{copy.planningHint}</Txt> : null}
       </View>
       <Icon name="chevron-right" size={17} color={colors.textMuted} />
     </Pressable>
@@ -84,12 +84,12 @@ export const EveningPlanEntry = memo(function EveningPlanEntry() {
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'center', gap: space.md, marginHorizontal: space.md, marginTop: space.xs,
         backgroundColor: colors.surface, opacity: pressed ? 0.65 : 1,
-        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44, paddingVertical: space.sm,
+        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 48, paddingVertical: space.sm,
       })}>
       <Icon name="moon" size={19} color={colors.accentText} />
       <View style={{ flex: 1, gap: 2 }}>
         <Txt variant="bodyStrong">{copy.eveningTitle}</Txt>
-        <Txt variant="caption" tone="muted">{copy.planningEveningHint}</Txt>
+        <Txt variant="small" tone="muted">{copy.planningEveningHint}</Txt>
       </View>
       <Icon name="chevron-right" size={17} color={colors.textMuted} />
     </Pressable>
@@ -104,7 +104,7 @@ function RepairRow() {
       onPress={() => router.push('/settings/planning')}
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'center', gap: space.md, marginHorizontal: space.md, opacity: pressed ? 0.65 : 1,
-        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44, paddingVertical: space.sm,
+        paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 48, paddingVertical: space.sm,
         backgroundColor: colors.surface,
       })}>
       <Icon name="alert-circle" size={16} color={colors.textMuted} />
@@ -155,7 +155,7 @@ function RoleEntry({ role, date }: { role: RoleState; date: string }) {
         <View style={{ flex: 1, gap: 2 }}>
           <Txt variant={settledLook ? 'smallStrong' : 'bodyStrong'} tone={settledLook ? 'muted' : morning ? 'accent' : undefined}
             numberOfLines={2}>{name}</Txt>
-          <Txt variant="caption" tone="muted" numberOfLines={1}>{detail}</Txt>
+          <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt>
         </View>
         <Icon name="chevron-right" size={17} color={colors.textMuted} />
       </Pressable>

@@ -21,8 +21,8 @@ export const START_OF_WEEK_LABELS: Record<StartOfWeek, string> = { monday: '월�
 export const TIME_FORMAT_LABELS: Record<TimeFormat, string> = { '12h': '12시간', '24h': '24시간' };
 
 export const TODAY_HABITS_OPTIONS: Options<TodayHabitsPosition> = [
-  { value: 'top', label: '동그라미 · 위' },
-  { value: 'bottom', label: '동그라미 · 아래' },
+  { value: 'top', label: '한 줄 · 위' },
+  { value: 'bottom', label: '한 줄 · 아래' },
   { value: 'list', label: '할 일 목록' },
   { value: 'hidden', label: '숨김' },
 ];
@@ -88,7 +88,7 @@ export const FOCUS_SOUND_OPTIONS: Options<FocusSound> = [
 ];
 
 // The view choices, by the words of the screens that offer them.
-export const TODAY_VIEW_LABELS = { list: '목록', timeline: '타임라인', matrix: '매트릭스' };
+export const TODAY_VIEW_LABELS = { list: '목록', timeline: '시간표', matrix: '매트릭스' };
 export const TODAY_SORT_LABELS = { schedule: '일정순', smart: '추천순', priority: '우선순위순', manual: '직접 정렬' };
 export const TODAY_GROUP_LABELS = { none: '그룹 없음', project: '목록별', time: '시간대별', priority: '우선순위별' };
 export const LIST_SORT_LABELS = { manual: '직접 정렬', smart: '추천순', schedule: '일정순', priority: '우선순위순', title: '이름순' };
