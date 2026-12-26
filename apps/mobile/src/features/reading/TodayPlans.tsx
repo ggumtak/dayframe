@@ -4,6 +4,7 @@ import { Pressable, View } from 'react-native';
 
 import { Icon, ProgressBar, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
+import { QuietLine } from '@/features/today/QuietLine';
 import { onRecordChange, readingSnapshot, recordStorage } from '@/features/sync/storage';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
@@ -13,12 +14,13 @@ import { type DailyStrip, offlineStrip, todaySelector } from './today';
 
 const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayReadingSheet })));
 
-export const TodayPlans = memo(function TodayPlans({ day }: { day: string }) {
+/** `quiet`: one line of 할 일, there only while today's reading is still open. */
+export const TodayPlans = memo(function TodayPlans({ day, quiet }: { day: string; quiet?: boolean }) {
   const { account } = useSession();
-  return account ? <ReadingStrip key={account.id + day} owner={account.id} day={day} /> : null;
+  return account ? <ReadingStrip key={account.id + day} owner={account.id} day={day} quiet={quiet} /> : null;
 });
 
-function ReadingStrip({ owner, day }: { owner: string; day: string }) {
+function ReadingStrip({ owner, day, quiet }: { owner: string; day: string; quiet?: boolean }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState<DailyStrip | null>(null);
@@ -37,8 +39,12 @@ function ReadingStrip({ owner, day }: { owner: string; day: string }) {
   if (!row && !open) return null;
   const next = !row?.title ? c.firstBook : row.finish ? c.status.confirmFinish
     : row.read >= row.target ? c.todayDoneShort : row.through !== null ? c.pageTo(row.through) : c.todayReview;
+  const settled = !!row?.title && !row.finish && row.read >= row.target;
   return <>
-    {row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
+    {row && quiet ? settled ? null : (
+      <QuietLine title={row.title ? c.quietTitle + ' ' + next : next} label={c.todayOpen}
+        hint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')} onPress={() => setOpen(true)} />
+    ) : row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
       accessibilityHint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')}
       onPress={() => setOpen(true)} style={({ pressed }) => ({
         marginHorizontal: CARD_INSET, paddingHorizontal: space.md, height: 46, borderRadius: radius.md,

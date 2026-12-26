@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { Chip, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
+import { Chip, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { ResolutionPicker, ResolutionRow } from '@/features/insights/TodayResolution';
 import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
 import { TODAY_GROUP_LABELS, TODAY_SORT_LABELS, TODAY_VIEW_LABELS } from '@/features/settings/labels';
-import type { TodayGrouping } from '@/features/tasks/todayList';
+import type { TodayGrouping, TodayTimeSlot } from '@/features/tasks/todayList';
 import type { Task } from '@/lib/shared';
 import { formatDurationMinutes } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -25,11 +25,14 @@ const sortLabels: Record<TodaySort, string> = TODAY_SORT_LABELS;
 const groupLabels: Record<TodayGrouping, string> = TODAY_GROUP_LABELS;
 
 const habitPositionLabels: Record<TodayHabitsPosition, string> = {
-  top: '동그라미 위',
-  bottom: '동그라미 아래',
+  top: '한 줄 · 위',
+  bottom: '한 줄 · 아래',
   list: '할 일 목록',
   hidden: '숨김',
 };
+
+const SLOTS: readonly TodayTimeSlot[] = ['all', 'morning', 'afternoon', 'evening'];
+export const SLOT_LABELS: Record<TodayTimeSlot, string> = { all: '전체', morning: '오전', afternoon: '오후', evening: '저녁' };
 
 const groupIcons: Record<TodayGrouping, IconName> = { none: 'list', project: 'hash', time: 'clock', priority: 'flag' };
 const sortIcons: Record<TodaySort, IconName> = { schedule: 'calendar', smart: 'zap', priority: 'flag', manual: 'menu' };
@@ -44,7 +47,7 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 }) {
   return (
     <View style={styles.chipGroup}>
-      <Txt variant="caption" tone="muted">{title}</Txt>
+      <Txt variant="small" tone="muted">{title}</Txt>
       <View style={styles.chips}>
         {options.map((option) => (
           <Chip
@@ -57,12 +60,12 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 }
 
 /**
- * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 오늘 정리,
- * 하루의 다짐 정하기 (today's list, while none is shown), 남은 일 내일로 (anytime while open tasks remain on today), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유.
- * 설정 is the header's own icon; it is listed here only while the header hides it. Each action closes the sheet first.
+ * Everything of 할 일 that finishing one task does not need, by name (DESIGN.md → 할 일): 하루 한눈에, the other view, 시간대,
+ * 검색, 루틴 시작, 오늘 정리, 피드백, 하루의 다짐 정하기 (today's list, while none is shown), 남은 일 내일로 (while open tasks remain on
+ * today), 그룹·정렬 (folded), 여러 개 선택, 공유, 설정. Each action closes the sheet first.
  */
 export function TodayMenu({
-  visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
+  visible, onClose, view, views, onView, onOverview, slot, slotCounts, onSlot, onRoutine, feedback, onFeedback, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
   onSearch, onPlan, deferChoices, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
   pasteLabel, pasteDetail, onPaste, onSettings, showsResolution = false,
 }: {
@@ -73,8 +76,19 @@ export function TodayMenu({
   visible: boolean;
   onClose: () => void;
   view: TodayView;
+  /** The views to offer: neither the one shown nor the one its own button already opens. */
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
+  onOverview?: () => void;
+  /** 시간대: which part of the day the list shows. Only the list view has it. */
+  slot: TodayTimeSlot;
+  slotCounts: Record<TodayTimeSlot, number>;
+  onSlot: (slot: TodayTimeSlot) => void;
+  /** Opens the routine chooser, while there is a routine to start. */
+  onRoutine?: () => void;
+  /** The feedback field of the day shown, by the name its line uses. */
+  feedback: string;
+  onFeedback?: () => void;
   grouping: TodayGrouping;
   onGrouping: (grouping: TodayGrouping) => void;
   sort: TodaySort;
@@ -97,13 +111,13 @@ export function TodayMenu({
   pasteLabel?: string;
   pasteDetail?: string;
   onPaste?: () => void;
-  /** 설정: given only while the header's 설정 gear is hidden for width. */
-  onSettings?: () => void;
+  onSettings: () => void;
   /** Today's list is in front, where the 하루의 다짐 card appears. */
   showsResolution?: boolean;
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
+  const [slotsOpen, setSlotsOpen] = useState(false);
   const [choosingScope, setChoosingScope] = useState(false);
   const [pickingResolution, setPickingResolution] = useState(false);
   const [wasVisible, setWasVisible] = useState(visible);
@@ -111,6 +125,7 @@ export function TodayMenu({
     setWasVisible(visible);
     if (visible) {
       setArrangeOpen(false);
+      setSlotsOpen(false);
       setChoosingScope(false);
     }
   }
@@ -126,28 +141,43 @@ export function TodayMenu({
     <>
     <Sheet visible={visible} onClose={onClose}>
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-        <View style={styles.view}>
-          <Segmented<TodayView>
-            value={view}
-            onChange={(next) => {
-              onView(next);
-              onClose();
-            }}
-            options={views.map((value) => ({ value, ...VIEW_LABELS[value] }))} />
-        </View>
         {estimatedMinutes > 0 ? (
           <View style={[styles.durationBar, { backgroundColor: colors.surfaceMuted }]}>
             <Icon name="clock" size={13} color={colors.textFaint} />
-            <Txt variant="caption" tone="muted" tabular>
+            <Txt variant="small" tone="muted" tabular>
               {`${dayLabel} 예정 ${formatDurationMinutes(estimatedMinutes)}`}
             </Txt>
           </View>
         ) : null}
+        {onOverview ? <Row icon="pie-chart" label="하루 한눈에" onPress={run(onOverview)} /> : null}
+        {views.map((next) => (
+          <Row key={next} icon={VIEW_LABELS[next].icon} label={VIEW_LABELS[next].label} onPress={run(() => onView(next))} />
+        ))}
+        {view === 'list' ? (
+          <>
+            <Row icon="sun" label="시간대" detail={slotsOpen ? undefined : SLOT_LABELS[slot]}
+              trailing={<Icon name={slotsOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textFaint} />}
+              onPress={() => {
+                haptic.tap();
+                setSlotsOpen((open) => !open);
+              }} />
+            {slotsOpen ? (
+              <View style={[styles.arrange, styles.chips]}>
+                {SLOTS.map((next) => (
+                  <Chip key={next} label={slotCounts[next] ? SLOT_LABELS[next] + ' ' + slotCounts[next] : SLOT_LABELS[next]}
+                    selected={slot === next} onPress={run(() => onSlot(next))} />
+                ))}
+              </View>
+            ) : null}
+          </>
+        ) : null}
         <Row icon="search" label="검색" onPress={run(onSearch)} />
+        {onRoutine ? <Row icon="play" label="루틴 시작" onPress={run(onRoutine)} /> : null}
         {onPaste && pasteLabel ? (
           <Row icon="clipboard" label={pasteLabel} detail={pasteDetail} onPress={run(onPaste)} />
         ) : null}
         <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
+        {onFeedback ? <Row icon="edit-3" label={feedback} onPress={run(onFeedback)} /> : null}
         {showsResolution ? <ResolutionRow onPress={run(() => setPickingResolution(true))} /> : null}
         {deferChoices.length > 1 && !choosingScope ? (
           <Row icon="moon" label="남은 일 내일로" onPress={() => setChoosingScope(true)}
@@ -190,7 +220,7 @@ export function TodayMenu({
         ) : null}
         {onSelect ? <Row icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'} onPress={run(onSelect)} /> : null}
         <Row icon="share-2" label={`${dayLabel} 공유`} onPress={run(onShare)} />
-        {onSettings ? <Row icon="settings" label="설정" onPress={run(onSettings)} /> : null}
+        <Row icon="settings" label="설정" onPress={run(onSettings)} />
       </ScrollView>
     </Sheet>
     {pickingResolution ? <ResolutionPicker onExited={() => setPickingResolution(false)} /> : null}
@@ -200,7 +230,6 @@ export function TodayMenu({
 
 const styles = StyleSheet.create({
   scroll: { flexShrink: 1 },
-  view: { marginBottom: space.sm },
   durationBar: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
     paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, marginBottom: space.xs,

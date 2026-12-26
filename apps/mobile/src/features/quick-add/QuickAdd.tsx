@@ -144,8 +144,8 @@ interface QuickAddValue {
   openDeferred: (defaults?: QuickAddDefaults, delayMs?: number) => void;
   setScreenDefaults: (defaults: QuickAddDefaults | null) => void;
   openQuickMenu: () => void;
-  /** Only the matrix needs the floating button on the Today tab. */
-  setMatrixFabVisible: (visible: boolean) => void;
+  /** The Today tab says when its view uses the floating button (its timeline has a + of its own). */
+  setTodayFabVisible: (visible: boolean) => void;
   batchBarVisible: boolean;
   setFabHidden: (hidden: boolean) => void;
   fabHidden: boolean;
@@ -156,7 +156,7 @@ const QuickAddContext = createContext<QuickAddValue>({
   openDeferred: () => {},
   setScreenDefaults: () => {},
   openQuickMenu: () => {},
-  setMatrixFabVisible: () => {},
+  setTodayFabVisible: () => {},
   batchBarVisible: false,
   setFabHidden: () => {},
   fabHidden: false,
@@ -2181,9 +2181,9 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
   const [fabHideCount, setFabHideCount] = useState(0);
   // Keep the floating button off while Today mounts and restores the saved view.
-  const [matrixFabVisible, setMatrixFabVisible] = useState(false);
+  const [todayFabVisible, setTodayFabVisible] = useState(false);
   const batchBarVisible = fabHideCount > 0;
-  const fabHidden = (onToday && !matrixFabVisible) || batchBarVisible;
+  const fabHidden = (onToday && !todayFabVisible) || batchBarVisible;
   const setFabHidden = useCallback((hidden: boolean) => {
     setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
   }, []);
@@ -2235,7 +2235,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     openDeferred,
     setScreenDefaults,
     openQuickMenu: () => setFabMenuOpen(true),
-    setMatrixFabVisible,
+    setTodayFabVisible,
     batchBarVisible,
     setFabHidden,
     fabHidden,

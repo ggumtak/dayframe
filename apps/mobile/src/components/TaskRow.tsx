@@ -45,11 +45,16 @@ const RIGHT_THRESHOLD = 40;
  */
 const SWIPE_ACTIVE_OFFSET = 14;
 
+/** 48 dp from an 18 dp line at the foot of the row, leaving the title above it to open the task. */
+const SUBTASK_HIT = { top: 14, bottom: 16, left: 6, right: 12 } as const;
+
 const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
   compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },
   default: { paddingVertical: 11, minHeight: 46, checkTop: 11 },
   comfortable: { paddingVertical: 14, minHeight: 52, checkTop: 14 },
 };
+/** The 오늘 row: a title and at most one grey line, never lower than 56 dp. */
+const TODAY_PADDING: Record<Density, number> = { compact: 7, default: 11, comfortable: 15 };
 
 export interface TaskRowProps {
   task: Task;
@@ -71,8 +76,12 @@ export interface TaskRowProps {
   isMit?: boolean;
   /** Marked for "오늘 저녁". */
   isEvening?: boolean;
+  /** The row stands under a 저녁 heading, so it does not repeat the mark. */
+  underEvening?: boolean;
   /** The highlighted task stays a normal, actionable row. */
   badge?: '지금' | '다음' | '추천';
+  /** Its start button says 시작 where the other rows show ▶. Both start that one task. */
+  namedStart?: boolean;
   /** Selection mode for batch operations. */
   selectable?: boolean;
   selected?: boolean;
@@ -97,8 +106,8 @@ export interface TaskRowProps {
   /** Highlighted by keyboard list navigation. */
   focused?: boolean;
   /**
-   * `today`: the 오늘 row (DESIGN.md rule 19): ring, priority mark, title and, on the right, the time (or the overdue
-   * date in red). No note, tags, list, duration, repeat or reminder; only a faint subtask count when it has subtasks.
+   * `today`: the 오늘 row (DESIGN.md rule 19): check, title and one grey line (time or the overdue date in red, 반복,
+   * subtasks), with its start button at the right. Its date and everything else live in the task itself and in the swipes.
    */
   variant?: 'default' | 'today' | 'matrix';
 }
@@ -180,7 +189,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 
 export const TaskRow = memo(function TaskRow({
   task, elapsed, waitLabel, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate, hideStart,
-  isLast, isMit, isEvening, badge, selectable, selected, onToggleSelect,
+  isLast, isMit, isEvening, underEvening, badge, namedStart, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
   variant = 'default', isSubtask = !!task.parent_task_id, inlineSubtask,
 }: TaskRowProps) {
@@ -398,75 +407,51 @@ export const TaskRow = memo(function TaskRow({
   // The mark wears the priority's colour until the task is checked, then fades with the title.
   const markColor = checked ? null : { color: priorityTone(colors, task.priority).text };
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
-  const { column, widthClass } = useLayout();
-  const phoneToday = today && widthClass === 'compact';
-  // Keep a whole title line on small screens when the trailing controls would take most of it.
-  const cue = phoneToday && !!badge;
-  const lead = today && !phoneToday && !!badge;
-  const showStart = !hideStart && today && !selectable && !isSubtask && !task.completed_at;
+  const { column } = useLayout();
+  const cue = today && !!badge;
   const linked = useTaskApp(task.id);
   const pomo = useTaskPomo(task.id);
   const app = appLinksAvailable && today && !selectable && !inlineSubtask && !task.completed_at ? linked : undefined;
+  const showStart = !hideStart && today && !selectable && !isSubtask && !task.completed_at;
   const side = showStart || !!app;
-  // Selecting takes the buttons away but keeps the row's lines, so the rows below do not move.
-  const keepsLines = side || (!!selectable && today && !hideStart && !isSubtask && !task.completed_at);
   // Two buttons side by side leave a small screen or large text too little room for the title.
-  const stackSide = showStart && !!app && column.width / Math.max(1, PixelRatio.getFontScale()) < 340;
-  const stackDetails = today && ((keepsLines && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
+  const stackSide = showStart && !!app && column.width / Math.max(1, PixelRatio.getFontScale()) < 400;
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
-  // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
+  // 오늘's grey line. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".
-  const todayTrail: { text: string; color: string; canSchedule: boolean } | null = !today ? null
-    : waitLabel ? { text: waitLabel, color: colors.textFaint, canSchedule: false }
+  const todayTime = !today ? null
+    : waitLabel ? { text: waitLabel, color: colors.textMuted }
       : hideDate ? (minutes !== null
-        ? { text: formatTime(minutes, prefs.timeFormat), color: overdue ? colors.danger : colors.textMuted, canSchedule: true }
+        ? { text: formatTime(minutes, prefs.timeFormat), color: overdue ? colors.danger : colors.textMuted }
         : null)
-        : overdue && due ? { text: withoutWeekday(due), color: colors.danger, canSchedule: true }
+        : overdue && due ? { text: withoutWeekday(due), color: colors.danger }
           : bucket === 'today' && minutes !== null
-            ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted, canSchedule: true }
-            : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted, canSchedule: true } : null;
-
-  const hasTodayEnd = badge || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
-  const duration = !(lead || cue) ? null : showStart && pomo ? pomoCopy.short(pomo)
+            ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted }
+            : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted } : null;
+  const planned = !cue ? null : !hideStart && pomo ? pomoCopy.short(pomo)
     : task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
-  const trail = todayTrail && (elapsed ? '시간 지남 · ' + todayTrail.text
-    : duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
-  // Without a time to tap, a small calendar opens the same sheet: on the details line, or before ▶ when there is none.
-  const pickDate = today && !!onSchedule && !selectable && !inlineSubtask && !checked && !todayTrail?.canSchedule;
-  const pickBeside = pickDate && !hasTodayEnd;
-  // Move 2 dp from each outer inset between the title and its controls. This keeps the row
-  // height while preventing a tap on the title's lower edge from hitting progress or time.
-  const stackedControls = phoneToday && stackDetails && !inlineSubtask
-    && (subtaskCount > 0 || !!todayTrail?.canSchedule || (pickDate && !pickBeside));
-  const trimRow = (phoneToday && prefs.density === 'default' ? 3 : 0) + (stackedControls ? 2 : 0);
-  const alignTime = lead || stackedControls;
-  const openSchedule = (event: { stopPropagation: () => void }) => {
-    event.stopPropagation();
-    if (sortable.pressBlocked() || finishing.current || checked) return;
-    haptic.tap();
-    onSchedule?.(task);
-  };
-  const details = today && hasTodayEnd ? (
-    <View style={[styles.todayEnd, stackDetails && styles.stackedEnd, alignTime && styles.leadEnd]}>
-      {badge || isMit || isEvening ? (
-        <View style={styles.todayBadges}>
-          {badge ? (
-            <Text style={[(cue ? type.metaStrong : type.smallStrong) as TextStyle, styles.nowText, { color: colors.accentText }]}>
-              {cue ? badge : badge + ' 할 일'}
-            </Text>
-          ) : null}
-          {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
-          {isEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
-        </View>
-      ) : null}
-      {task.recurrence_rule ? (
-        <Feather name="repeat" size={11} color={colors.textFaint} />
-      ) : null}
+  const facts = !today ? [] : [
+    ...(cue ? [{ key: 'badge', text: badge, color: colors.accentText, strong: true }] : []),
+    ...(todayTime ? [{ key: 'time', text: (elapsed ? '시간 지남 · ' : '') + todayTime.text, color: todayTime.color, strong: false }] : []),
+    ...(planned ? [{ key: 'planned', text: planned, color: colors.textMuted, strong: false }] : []),
+    ...(task.recurrence_rule ? [{ key: 'repeat', text: '반복', color: colors.textMuted, strong: false }] : []),
+  ];
+  const showEvening = !!isEvening && !underEvening;
+  const subtaskText = `하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}`;
+  const details = facts.length || isMit || showEvening || subtaskCount ? (
+    <View style={styles.todayLine}>
+      {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
+      {showEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
+      {facts.map((fact, index) => (
+        <Text key={fact.key} style={[(fact.strong ? type.smallStrong : type.small) as TextStyle, styles.tabular, { color: fact.color }]}>
+          {fact.text}{index < facts.length - 1 || subtaskCount ? ' ·' : ''}
+        </Text>
+      ))}
       {subtaskCount ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}${onToggleSubtasks ? (subtasksExpanded ? ' 접기' : ' 펼치기') : ''}`}
-          disabled={!onToggleSubtasks} hitSlop={{ top: 9, bottom: 9, left: 6, right: 3 }}
+          accessibilityLabel={subtaskText + (onToggleSubtasks ? (subtasksExpanded ? ' 접기' : ' 펼치기') : '')}
+          disabled={!onToggleSubtasks} hitSlop={SUBTASK_HIT}
           style={styles.todaySubtaskBtn}
           onPress={(event) => {
             event.stopPropagation();
@@ -474,79 +459,40 @@ export const TaskRow = memo(function TaskRow({
             haptic.tap();
             onToggleSubtasks?.(task);
           }}>
-          <Text style={[type.meta as TextStyle, styles.tabular, { color: subtaskTone }]}>
-            {`${subtaskProgress?.completed ?? 0}/${subtaskCount}`}
-          </Text>
+          <Text style={[type.small as TextStyle, styles.tabular, { color: colors.textMuted }]}>{subtaskText}</Text>
           {onToggleSubtasks ? (
-            <Feather name={subtasksExpanded ? 'chevron-up' : 'chevron-down'} size={11} color={subtaskTone} />
+            <Feather name={subtasksExpanded ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} />
           ) : null}
-        </Pressable>
-      ) : null}
-      {todayTrail ? (
-        todayTrail.canSchedule && onSchedule && !selectable && !inlineSubtask ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="일정 변경"
-            hitSlop={{ top: 9, bottom: 9, left: 3, right: 8 }}
-            onPress={openSchedule}
-            style={({ pressed }) => [styles.todayTrailPress, alignTime && styles.leadTime, { opacity: pressed ? 0.6 : 1 }]}>
-            <Text numberOfLines={1} style={[(lead ? type.smallStrong : type.small) as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
-              {trail}
-            </Text>
-          </Pressable>
-        ) : (
-          <Text numberOfLines={1} style={[(lead ? type.smallStrong : type.small) as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
-            {trail}
-          </Text>
-        )
-      ) : null}
-      {duration && !todayTrail ? (
-        <Text style={[type.meta as TextStyle, styles.tabular, { color: colors.textMuted }]}>
-          {duration}
-        </Text>
-      ) : null}
-      {pickDate ? (
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="일정 변경" hitSlop={{ top: 11, bottom: 11, left: 16, right: 6 }}
-          onPress={openSchedule} style={({ pressed }) => [alignTime && styles.leadTime, side && styles.pickInline, { opacity: pressed ? 0.6 : 1 }]}>
-          <Feather name="calendar" size={14} color={colors.textFaint} />
         </Pressable>
       ) : null}
     </View>
   ) : null;
 
+  const todayPadding = inlineSubtask ? 7 : TODAY_PADDING[prefs.density];
   const todayBody = today && (
     <View
       style={[
-        styles.body,
-        stackDetails ? styles.todayStack : styles.todayBody,
-        stackedControls && styles.phoneControlStack,
-        lead && styles.lead,
-        phoneToday && styles.phoneTodayBody,
-        side && { paddingRight: 8 },
-        pickBeside && (!side ? styles.besidePick : column.width / Math.max(1, PixelRatio.getFontScale()) >= 340 && styles.besideStart),
+        styles.body, styles.todayBody, side && { paddingRight: space.sm },
         {
-          paddingVertical: metrics.paddingVertical + (lead ? 4 : 1) - trimRow,
-          minHeight: Math.max(metrics.minHeight + 2 - trimRow, stackSide ? 96 : app ? 48 : 0),
+          paddingVertical: todayPadding,
+          // Selecting takes the button away but keeps the row's height, so the rows below do not move.
+          minHeight: inlineSubtask ? 48 : cue ? 64 : 56,
           borderBottomColor: colors.border,
-          borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
+          borderBottomWidth: isLast || cue ? 0 : StyleSheet.hairlineWidth,
         },
       ]}>
-      {lead ? details : null}
       <Text
-        numberOfLines={lead ? 6 : stackDetails ? 5 : 2}
+        numberOfLines={5}
         textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word"
         style={[
-          lead ? type.nowTitle as TextStyle : type.taskTitle as TextStyle, taskTitleFace,
-          titleWrap, (lead || cue) && styles.leadTitle,
-          stackDetails ? (phoneToday && styles.phoneStackTitle) : styles.titleText,
-          { color: checked ? colors.textFaint : colors.text },
+          type.taskTitle as TextStyle, taskTitleFace, titleWrap,
+          { color: checked ? colors.textMuted : colors.text },
           checked && { textDecorationLine: 'line-through' },
         ]}>
-        {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
+        {mark ? <Text style={[styles.mark, { color: colors.textMuted }]}>{mark + ' '}</Text> : null}
         {task.title}
       </Text>
-      {!lead ? details : null}
+      {details}
     </View>
   );
 
@@ -598,15 +544,14 @@ export const TaskRow = memo(function TaskRow({
   const rowStyle = ({ pressed }: { pressed: boolean }) => [
     styles.row,
     matrix && styles.matrixRow,
-    phoneToday && styles.phoneTodayRow,
+    today && !details && styles.todayPlain,
     { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused || cue ? colors.accentSoft : onCard ? colors.surface : colors.background },
   ];
   const content = (
     <>
-      {lead ? <View pointerEvents="none" style={[styles.leadPanel, { backgroundColor: colors.accentSoft }]} /> : null}
-      {cue || (focused && !phoneToday) ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
-      {phoneToday && focused ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderColor: colors.accent, borderWidth: 2 }]} /> : null}
-      <View style={[styles.check, phoneToday && styles.phoneTodayCheck, matrix ? styles.matrixCheck : lead ? styles.leadCheck : { paddingTop: metrics.checkTop + (today ? 1 : 0) - trimRow }]}>
+      {focused && !today ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
+      {today && focused ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderColor: colors.accent, borderWidth: 2 }]} /> : null}
+      <View style={[styles.check, matrix ? styles.matrixCheck : today ? details ? { paddingTop: todayPadding } : styles.todayCheckAlone : { paddingTop: metrics.checkTop }]}>
         {/* One 22dp slot (18dp in matrix), so swapping the square check for the round select mark never shifts the title. */}
         <View style={matrix ? styles.matrixCheckSlot : styles.checkSlot}>
           {selectable ? (
@@ -615,7 +560,7 @@ export const TaskRow = memo(function TaskRow({
             <CheckMark checked={checked} priority={task.priority} />
           ) : (
             <Checkbox
-              checked={checked} size={matrix ? 17 : lead ? 22 : 20} priority={task.priority} label={task.title + ' 완료'}
+              checked={checked} size={matrix ? 17 : 20} priority={task.priority} label={task.title + ' 완료'} hitSlop={today ? 14 : undefined}
               canPress={canCheckPress}
               onPress={handleCheckPress} />
           )}
@@ -698,7 +643,7 @@ export const TaskRow = memo(function TaskRow({
   );
   const sideStyle = {
     backgroundColor: focused || cue ? colors.accentSoft : onCard ? colors.surface : colors.background,
-    borderBottomColor: colors.border, borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border, borderBottomWidth: isLast || cue ? 0 : StyleSheet.hairlineWidth,
   };
   const row = (
     <Animated.View style={[settleStyle, side && styles.withStart]}>
@@ -749,15 +694,6 @@ export const TaskRow = memo(function TaskRow({
           {content}
         </Pressable>
       )}
-      {pickBeside ? (
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="일정 변경"
-          onPressIn={() => closeOtherOpenSwipe(swipeToken)}
-          onPress={(event) => { if (!swipeActionLock.current) openSchedule(event); }}
-          style={({ pressed }) => [styles.pick, { right: !side ? 0 : app && !stackSide ? 82 : 34, opacity: pressed ? 0.6 : 1 }]}>
-          <Feather name="calendar" size={14} color={colors.textFaint} />
-        </Pressable>
-      ) : null}
       {side ? (
         <View style={[stackSide ? styles.stackedSide : styles.side, sideStyle]}>
           {app ? (
@@ -773,8 +709,12 @@ export const TaskRow = memo(function TaskRow({
               onPress={() => {
                 if (!pressBlocked() && !finishing.current && !checked && !swipeActionLock.current) runFocus();
               }}
-              style={({ pressed }) => [styles.start, app && styles.startBesideApp, pressed && { backgroundColor: colors.surfaceMuted }]}>
-              <Feather name="play" size={17} color={colors.accentText} />
+              style={({ pressed }) => [styles.start, { opacity: pressed ? 0.5 : 1 }]}>
+              {namedStart ? (
+                <View style={[styles.namedStart, { borderColor: colors.accent }]}>
+                  <Text style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>{runCopy.startShort}</Text>
+                </View>
+              ) : <Feather name="play" size={17} color={colors.textMuted} />}
             </Pressable>
           ) : null}
         </View>
@@ -852,12 +792,12 @@ function sameRow(a: TaskRowProps, b: TaskRowProps) {
 
 const styles = StyleSheet.create({
   withStart: { flexDirection: 'row', minHeight: 44 },
-  side: { flexDirection: 'row' },
+  side: { flexDirection: 'row', alignItems: 'center' },
   stackedSide: { justifyContent: 'center' },
   openApp: { borderRadius: 0 },
-  start: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  // The same distance from the edge as ▶ on a row without an app.
-  startBesideApp: { width: 48, minHeight: 48, paddingLeft: 4 },
+  // ▶ stands on one line down the list, under the middle of 시작.
+  start: { width: 76, minHeight: 56, paddingRight: 12, alignItems: 'center', justifyContent: 'center' },
+  namedStart: { minHeight: 36, minWidth: 56, paddingHorizontal: space.sm, borderRadius: 999, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   check: { paddingTop: 11, paddingRight: space.md },
@@ -876,35 +816,12 @@ const styles = StyleSheet.create({
   action: { width: 76, alignItems: 'center', justifyContent: 'center', gap: 4 },
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: priorityMarkStyle,
-  phoneTodayRow: { paddingLeft: 12 },
-  phoneTodayCheck: { paddingRight: 8 },
-  phoneTodayBody: { paddingRight: 12 },
-  phoneStackTitle: { width: '100%' },
-  // The calendar stands in the gap before ▶, so a short row keeps its one line and the title its width.
-  pick: { position: 'absolute', top: 0, bottom: 0, width: 34, paddingRight: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
-  // In line with the calendar of the rows without details.
-  pickInline: { marginRight: -7 },
-  besideStart: { paddingRight: 13 },
-  besidePick: { paddingRight: 34 },
-  todayBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  todayStack: { gap: 4, alignItems: 'flex-start' },
-  phoneControlStack: { gap: 8 },
-  lead: { gap: 5, paddingRight: space.xl },
-  leadPanel: { position: 'absolute', left: 6, right: 6, top: 0, bottom: 0, borderRadius: 12 },
-  leadTime: { marginLeft: 'auto' },
-  leadTitle: { fontWeight: '700', width: '100%' },
-  leadCheck: { alignSelf: 'center', paddingTop: 0 },
-  leadEnd: { width: '100%', columnGap: space.sm, rowGap: 3 },
-  stackedEnd: { maxWidth: '100%', justifyContent: 'flex-start', gap: 10 },
-  todayEnd: {
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end',
-    gap: 6, minHeight: 22, maxWidth: '55%',
-  },
-  todaySubtaskBtn: { flexDirection: 'row', alignItems: 'center', gap: 1 },
-  todayTrailPress: { flexShrink: 0, maxWidth: '100%' },
-  todayTrail: { flexShrink: 1, textAlign: 'right' },
-  todayBadges: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
-  nowText: { fontWeight: '700' },
+  // A title alone stands in the middle of its row.
+  todayPlain: { alignItems: 'center' },
+  todayCheckAlone: { paddingTop: 0 },
+  todayBody: { gap: 2, justifyContent: 'center' },
+  todayLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 4, rowGap: 2 },
+  todaySubtaskBtn: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   matrixRow: { paddingLeft: 10 },
   matrixCheck: { paddingTop: 9, paddingRight: 8 },
   matrixCheckSlot: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },

@@ -43,19 +43,17 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
   };
   const panel = [styles.panel, { backgroundColor: colors.accentSoft }];
   const summary = [preview.appointment, preview.errands ? kindCopy.errands(preview.errands) : null].filter(Boolean).join(' · ');
-  const caption = summary ? <Txt variant="meta" tone="muted" numberOfLines={2}>{summary}</Txt> : null;
+  const caption = summary ? <Txt variant="small" tone="muted" numberOfLines={2}>{summary}</Txt> : null;
   if (!run) {
-    if (!preview.count) return caption && <View style={[panel, styles.running]}>{caption}</View>;
+    // One quiet line, and only while it would start something: the rows below start one task each.
+    if (!preview.count || blocked === 'busy' || blocked === 'routine') return null;
     return (
-      <>
-        {caption && <View style={styles.caption}>{caption}</View>}
-        <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
-          style={({ pressed }) => [panel, styles.line, { opacity: pressed ? 0.65 : 1 }]}>
-          <Icon name="play-circle" size={19} color={colors.accentText} />
-          <Txt variant="smallStrong" tone="accent" style={styles.title}>{copy.start}</Txt>
-          <Txt variant="meta" tone="muted">{copy.count(preview.count)}</Txt>
-        </Pressable>
-      </>
+      <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
+        style={({ pressed }) => [styles.startLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
+        <View style={styles.startIcon}><Icon name="play" size={16} color={colors.accentText} /></View>
+        <Txt variant="smallStrong" tone="accent">{copy.start}</Txt>
+        <Txt variant="small" tone="muted" tabular>{copy.count(preview.count)}</Txt>
+      </Pressable>
     );
   }
   if (!preview.active) return (
@@ -109,7 +107,7 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
         <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(run.index + 1, run.steps.length)}</Txt>
         <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName ?? state}</Txt>
       </View>
-      {sets ? <Txt variant="meta" tone="muted" tabular>{sets}</Txt> : null}
+      {sets ? <Txt variant="small" tone="muted" tabular>{sets}</Txt> : null}
       {caption}
       <View style={styles.actions} pointerEvents={pending ? 'none' : 'auto'}>
         {resting ? <>
@@ -128,7 +126,9 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
 }
 
 const styles = StyleSheet.create({
-  caption: { paddingHorizontal: space.lg, paddingVertical: space.xs },
+  startLine: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingHorizontal: space.lg },
+  // The width of the checkboxes below, so the words line up with the titles.
+  startIcon: { width: 22, alignItems: 'center' },
   panel: { marginHorizontal: space.md, marginVertical: 3, paddingHorizontal: space.md, borderRadius: radius.md, minHeight: 44 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   title: { flex: 1, minWidth: 0 },

@@ -120,7 +120,7 @@ export function Header({ title, wrapTitle, titlePrefix, subtitle, left, right, m
         )}
         {subtitle && onSubtitlePress ? (
           <Pressable
-            accessibilityRole="button" accessibilityLabel={subtitleLabel} hitSlop={8} onPress={onSubtitlePress}
+            accessibilityRole="button" accessibilityLabel={subtitleLabel} hitSlop={{ top: 14, bottom: 14, left: 8, right: 4 }} onPress={onSubtitlePress}
             style={({ pressed }) => [styles.headerSubButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
             <Txt variant="smallStrong" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>{subtitle}</Txt>
             <Icon name="chevron-down" size={14} color={colors.textMuted} />

@@ -39,7 +39,7 @@ const shots = [
   { name: 'today', path: '/' },
   { name: 'today-bottom', path: '/', steps: [{ scroll: 900 }, { wait: 300 }] },
   { name: 'today-all-done', path: '/', steps: allDone },
-  { name: 'today-timeline', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '타임라인' } }, { wait: 500 }] },
+  { name: 'today-timeline', path: '/', steps: [{ click: { label: '시간표 보기' } }, { wait: 500 }] },
   { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '매트릭스' } }, { wait: 500 }] },
   { name: 'plan-day', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'quick-add', path: '/', steps: [
