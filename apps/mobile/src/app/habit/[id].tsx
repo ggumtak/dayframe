@@ -30,6 +30,7 @@ import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/H
 import { getHabitMetaMap, HABIT_TIME_GROUPS, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap } from '@/features/habits/Heatmap';
 import { habitPriority } from '@/features/habits/priority';
+import { mergeQuotes } from '@/features/sync/bothTexts';
 import { priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
@@ -149,7 +150,7 @@ export default function HabitDetail() {
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   // The look being edited in the sheet; null while the sheet is closed.
-  const [editing, setEditing] = useState<(HabitLook & { quote: string }) | null>(null);
+  const [editing, setEditing] = useState<(HabitLook & { quote: string; from: string }) | null>(null);
   const [daySheetDate, setDaySheetDate] = useState<PlainDate | null>(null);
   const [shownMonth, setShownMonth] = useState<Temporal.PlainYearMonth | null>(null);
   const goalKey = habit ? `${habit.id}:${habit.cadence}:${habit.target_count}` : '';
@@ -292,7 +293,9 @@ export default function HabitDetail() {
 
   const saveLook = () => {
     if (!habit || !editing) return;
-    setHabitMeta(habit.id, { emoji: editing.emoji, color: editing.color, quote: editing.quote.trim() || undefined });
+    // The 응원 문구 another device wrote while this sheet was open stays beside this one.
+    const quote = mergeQuotes(editing.from.trim(), editing.quote.trim(), getHabitMetaMap()[habit.id]?.quote?.trim() ?? '');
+    setHabitMeta(habit.id, { emoji: editing.emoji, color: editing.color, quote: quote || undefined });
     haptic.success();
     setEditing(null);
   };
@@ -489,7 +492,7 @@ export default function HabitDetail() {
   const meta = habitMeta[habit.id];
   const priority = habitPriority(meta);
   const look = habitLook(habit.name, meta);
-  const openLook = () => setEditing({ emoji: meta?.emoji, color: meta?.color, quote: meta?.quote ?? '' });
+  const openLook = () => setEditing({ emoji: meta?.emoji, color: meta?.color, quote: meta?.quote ?? '', from: meta?.quote ?? '' });
   const daySheetLog = daySheetDate ? byDate.get(daySheetDate.toString()) : undefined;
   const daySheetCount = daySheetLog?.status === 'completed' ? daySheetLog.count : 0;
   const daySheetExcused = daySheetLog?.status === 'skipped' || daySheetLog?.status === 'frozen';

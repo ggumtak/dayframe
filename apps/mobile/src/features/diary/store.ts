@@ -30,6 +30,7 @@ import {
   setWeeklyCommitment,
   toggleMistakeReviewed,
   saveMistakeEdit,
+  saveMistakeField,
   updateMistakeFixPlan,
   updateMistakeRawText,
   upsertDiaryEntry,
@@ -258,9 +259,11 @@ export function saveMistakeTask(id: string, taskId: string | undefined, expected
   mistakeStore.set(prev => linkMistakeTask(prev, id, taskId, expected, nowIso));
 }
 
-export function saveMistakeFixPlan(id: string, fixPlan: string): void {
+/** `from`: the text the change was typed on, for the field that saves itself. Without it the plan is replaced. */
+export function saveMistakeFixPlan(id: string, fixPlan: string, from?: string): void {
   const nowIso = new Date().toISOString();
-  mistakeStore.set((prev) => updateMistakeFixPlan(prev, id, fixPlan, nowIso));
+  mistakeStore.set((prev) => from === undefined ? updateMistakeFixPlan(prev, id, fixPlan, nowIso)
+    : saveMistakeField(prev, { id }, fixPlan, from, nowIso));
 }
 
 export function toggleMistakeDone(id: string): void {
@@ -272,9 +275,10 @@ export function removeMistake(id: string): void {
   mistakeStore.set((prev) => deleteMistakeEntry(prev, id));
 }
 
-export function saveWeeklyCommitment(weekSaturday: string, weeklyCommitment: string): void {
+export function saveWeeklyCommitment(weekSaturday: string, weeklyCommitment: string, from?: string): void {
   const nowIso = new Date().toISOString();
-  mistakeStore.set((prev) => setWeeklyCommitment(prev, weekSaturday, weeklyCommitment, nowIso));
+  mistakeStore.set((prev) => from === undefined ? setWeeklyCommitment(prev, weekSaturday, weeklyCommitment, nowIso)
+    : saveMistakeField(prev, { week: weekSaturday }, weeklyCommitment, from, nowIso));
 }
 
 export function setWeekOrganizing(weekSaturday: string): void {

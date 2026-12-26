@@ -1081,7 +1081,7 @@ export function MistakeNoteView({
                             leadingIcon="corner-down-right"
                             autoFocus={autoFocusFixId === entry.id}
                             maxEditHeight={Math.max(120, Math.round(windowHeight * 0.28))}
-                            onSave={(next) => saveMistakeFixPlan(entry.id, next)}
+                            onSave={(next, from) => saveMistakeFixPlan(entry.id, next, from)}
                             registerFlusher={registerFlusher}
                           />
                           {hasFixPlan ? (
@@ -1266,7 +1266,7 @@ export function MistakeNoteView({
               maxLength={MAX_COMMITMENT_CHARS}
               leadingIcon="compass"
               maxEditHeight={Math.max(120, Math.round(windowHeight * 0.28))}
-              onSave={(next) => saveWeeklyCommitment(selectedSaturdayIso, next)}
+              onSave={(next, from) => saveWeeklyCommitment(selectedSaturdayIso, next, from)}
               registerFlusher={registerFlusher}
             />
           </View>

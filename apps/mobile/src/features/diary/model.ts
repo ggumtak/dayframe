@@ -3,10 +3,13 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import {
-  addMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, updateMistakeRawText,
+  addMistakeEntry, joinDiaryText, MAX_DIARY_CHARS, MAX_MISTAKE_RAW_CHARS, setWeeklyCommitment, updateMistakeFixPlan,
+  updateMistakeRawText,
   type DiaryEntry, type DiaryMap, type MistakeEntry, type MistakeStoreState, type SaturdayReviewMeta,
 } from '../../../../../packages/shared/diary.ts';
 import { daysUntilSaturday } from '../../../../../packages/shared/recordDate.ts';
+
+import { keepMistakeTexts } from '../sync/bothTexts.ts';
 
 export * from '../../../../../packages/shared/diary.ts';
 
@@ -618,6 +621,19 @@ export function saveMistakeEdit(state: MistakeStoreState, opened: MistakeEntry, 
   return current === opened.rawText
     ? updateMistakeRawText(state, opened.id, text, nowIso)
     : addMistakeEntry(state, { id: newId, date: opened.date, rawText: text, nowIso });
+}
+
+/**
+ * Saves a field that saves itself while it is typed in, an entry's 개선 방법 or a week's promise. `from` is what this text
+ * was typed on: what another device wrote there since stays too.
+ */
+export function saveMistakeField(
+  state: MistakeStoreState, field: { id: string } | { week: string }, text: string, from: string, nowIso: string,
+): MistakeStoreState {
+  const write = (value: string) => 'id' in field ? updateMistakeFixPlan(state, field.id, value, nowIso)
+    : setWeeklyCommitment(state, field.week, value, nowIso);
+  const mine = write(text);
+  return keepMistakeTexts(write(from), mine, state, mine);
 }
 
 export function markWeekOrganizing(state: MistakeStoreState, weekSaturday: string): MistakeStoreState {
