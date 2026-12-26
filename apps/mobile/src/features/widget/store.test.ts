@@ -4,6 +4,7 @@ import { before, beforeEach, test } from 'node:test';
 
 import { drainCaptures } from './capture.ts';
 import { sendSavedFirst } from './items.ts';
+import type { PendingQuickAdd } from './store.ts';
 
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const disk = { raw: null, aside: null, reads: () => {}, writes: () => {} };
@@ -33,6 +34,37 @@ const saved = () => JSON.parse(disk.raw ?? '[]') as ReturnType<typeof owned>[];
 const failOnce = () => { disk.reads = () => { disk.reads = () => {}; throw new Error('SQLITE_BUSY'); }; };
 const remove = (owner: string, ids: Set<string>) =>
   store.changePendingAdds(items => items.filter(item => item.owner !== owner || !ids.has(item.id)));
+
+test('a missing task in a snapshot leaves the neighboring tasks and signed-in state intact', async () => {
+  const first = { id: 'first' }, last = { id: 'last' };
+  disk.raw = JSON.stringify({ signedIn: true, tasks: [first, null, last] });
+  assert.deepEqual(await store.readSnapshot(), { signedIn: true, tasks: [first, last] });
+});
+
+test('an unreadable task list does not hide a saved habit', async () => {
+  const habits = [{ id: 'read' }];
+  disk.raw = JSON.stringify({ signedIn: true, tasks: null, habits });
+  assert.deepEqual(await store.readSnapshot(), { signedIn: true, tasks: [], habits });
+});
+
+test('settling a valid add keeps an incomplete row on disk without blocking new adds', async () => {
+  const broken = { id: 'second', owner: 'A', text: 'recover me', defaultDate: 'today' };
+  disk.raw = JSON.stringify([owned('first'), broken]);
+  await remove('A', new Set(['first']));
+  assert.deepEqual(saved(), [broken]);
+  await store.changePendingAdds(items => [...items, owned('third')], true);
+  assert.deepEqual(await store.readPendingAdds(), [owned('third')]);
+  assert.deepEqual(saved().find(item => item.id === 'second'), broken);
+});
+
+test('sign-out counts an incomplete owned task and leaves an incomplete unclaimed draft on disk', async () => {
+  const mine = { ...owned('mine'), at: undefined };
+  const legacy = { id: 'legacy', text: 'draft', defaultDate: 'today' };
+  disk.raw = JSON.stringify([mine, legacy, owned('valid')]);
+  assert.deepEqual(await store.unsentAdds('A'), ['mine', 'valid']);
+  await store.clearPendingQuickAdds();
+  assert.deepEqual(saved(), [legacy]);
+});
 
 test('one failed read while an answered add is removed cannot erase the others', async () => {
   disk.raw = JSON.stringify([owned('first'), owned('second')]);
@@ -85,7 +117,7 @@ test('an add that cannot be saved is still sent once and never replaces the stor
   disk.raw = JSON.stringify([owned('older')]);
   failOnce();
   const seen: boolean[] = [];
-  await sendSavedFirst(owned('new'), edit => store.changePendingAdds(edit, true), async isSaved => {
+  await sendSavedFirst<PendingQuickAdd>(owned('new'), edit => store.changePendingAdds(edit, true), async isSaved => {
     seen.push(isSaved);
     failOnce(); // and the removal after the answer fails too
     return 'done';

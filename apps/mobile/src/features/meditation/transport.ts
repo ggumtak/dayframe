@@ -11,7 +11,7 @@ export { audio, type Live, type Snapshot };
 type Current = Snapshot & { readAt: number };
 let current: Current | undefined;
 let attached = '';
-let locked = false;
+let reservation: { owner: string; token: string } | undefined;
 let failed = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(fn => fn());
@@ -21,9 +21,9 @@ export const useMeditation = () => useSyncExternalStore(listen, snapshot, snapsh
 /** A meditation is on right now. Unlike `occupied`, false while the journal is still opening. */
 export const meditating = () => !!current?.live;
 // Unknown until the first snapshot. A failed attach must not keep every other timer locked.
-export const occupied = () => locked || !!current?.live || (!!attached && audio.available && !current && !failed);
+export const occupied = () => !!reservation || !!current?.live || (!!attached && audio.available && !current && !failed);
 // Primitive selectors keep the app shell and Today from rendering on every snapshot.
-const busyNow = () => locked || !!current?.live;
+const busyNow = () => !!reservation || !!current?.live;
 export const useOccupied = () => useSyncExternalStore(listen, busyNow, busyNow);
 const liveId = () => current?.live?.id;
 export const useLiveId = () => useSyncExternalStore(listen, liveId, liveId);
@@ -46,6 +46,7 @@ export async function invoke(owner: string, op: Parameters<typeof audio.call>[1]
 
 export async function attach(owner: string) {
   if (owner !== attached) {
+    if (reservation?.owner !== owner) reservation = undefined;
     current = undefined;
     attached = owner;
     failed = false;
@@ -58,12 +59,13 @@ export async function attach(owner: string) {
   }
 }
 export async function detachMeditation(owner: string, erase: boolean) {
+  const reserved = reservation?.owner === owner;
+  if (reserved) reservation = undefined;
   if (attached === owner) {
     attached = '';
     current = undefined;
-    locked = false;
     notify();
-  }
+  } else if (reserved) notify();
   if (!owner || !audio.available) return;
   // Native silences playback before anything can fail. Signing out or switching accounts must still finish.
   try { await audio.call(owner, 'detach', { erase }); }
@@ -76,16 +78,20 @@ export async function command(live: Live, op: 'pause' | 'resume' | 'stop' | 'ext
 export async function reserve<T>(owner: string, work: (token: string) => Promise<T>, widget = false) {
   if (!audio.available) return work('');
   if (occupied() || (!widget && AppState.currentState !== 'active')) throw Error('Busy');
-  locked = true;
+  const mine = { owner, token: uuid() };
+  reservation = mine;
   notify();
-  const token = uuid();
+  const { token } = mine;
   try {
     await audio.call(owner, 'reserve', { token });
+    if (reservation !== mine) throw Error('Detached');
     return await work(token);
   } finally {
     await audio.call(owner, 'release', { token }).catch(() => {});
-    locked = false;
-    notify();
+    if (reservation === mine) {
+      reservation = undefined;
+      notify();
+    }
   }
 }
 /** Starts a timer from the home-screen widget. Returns why it could not begin, or undefined once `start` has run. */

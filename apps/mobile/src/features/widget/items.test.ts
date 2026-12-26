@@ -36,9 +36,27 @@ const nextOccurrence = (rule: string, timezone: string, _anchor: string, after: 
 
 const now = Date.parse('2026-11-21T09:00:00Z'); // Saturday 18:00 in Seoul
 let next = 0;
-const task = (title: string, due_at: string | null, extra: Partial<WidgetTask> = {}) => ({
+const task = (title: string, due_at: string | null, extra: Partial<WidgetTask> & { completed_at?: string } = {}) => ({
   id: String(++next), title, due_at, all_day: false, timezone: 'Asia/Seoul', priority: 4 as const,
   updated_at: '2026-11-20T00:00:00Z', recurrence_rule: null, completed_at: null, ...extra,
+});
+
+test('one unreadable deadline leaves healthy today, upcoming and calendar rows usable', () => {
+  const today = task('today', '2026-11-21T12:00:00Z');
+  const tomorrow = task('tomorrow', '2026-11-22T09:00:00Z');
+  const bad = task('broken', today.due_at, { timezone: 'Invalid/Zone' });
+  const rows = [bad, today, task('incomplete', 'invalid'), tomorrow];
+  assert.deepEqual(widgetRows(rows, now).map(r => r.id), [today.id]);
+  assert.deepEqual(upcomingRows(rows, now, 'Asia/Seoul').flatMap(r => r.kind === 'task' ? [r.id] : []), [tomorrow.id]);
+  assert.deepEqual(calendarDateRows(rows, '2026-11-21', now).map(r => r.id), [today.id]);
+  assert.deepEqual(adjustCalendar({}, bad, today), { '2026-11-21': 1 });
+});
+
+test('a cached timer outside the supported date range leaves the recorded minutes visible', () => {
+  const running = { id: 'bad', startedAt: new Date(now).toISOString(), plannedSeconds: 1e14 };
+  const focus = { running, date: '2026-11-21', count: 2, seconds: 300 };
+  const result = focusState(focus, now, 'Asia/Seoul');
+  assert.deepEqual([result.running, result.endsAt, result.minutes], [null, null, 5]);
 });
 
 test('the widget lists what is overdue and due today, oldest first', () => {
