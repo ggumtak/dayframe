@@ -6,6 +6,7 @@ export const back = '뒤로';
 export const open = '독서 계획 열기';
 export const todayOpen = '오늘 독서 기록하기';
 export const quietTitle = '읽을 책';
+export const quietPage = (n: number) => quietTitle + ' ' + n + '쪽까지';
 export const todayPages = '오늘 읽을 쪽수';
 export const todayDone = '오늘 분량을 다 읽었어요';
 export const todayComplete = (n: number) => '오늘 분량, ' + n + '쪽까지 다 읽었어요';

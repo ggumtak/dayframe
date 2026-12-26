@@ -165,7 +165,7 @@ export function TodayMenu({
               <View style={[styles.arrange, styles.chips]}>
                 {SLOTS.map((next) => (
                   <Chip key={next} label={slotCounts[next] ? SLOT_LABELS[next] + ' ' + slotCounts[next] : SLOT_LABELS[next]}
-                    selected={slot === next} onPress={run(() => onSlot(next))} />
+                    selected={slot === next} style={styles.slot} onPress={run(() => onSlot(next))} />
                 ))}
               </View>
             ) : null}
@@ -229,6 +229,7 @@ export function TodayMenu({
 }
 
 const styles = StyleSheet.create({
+  slot: { minHeight: 48, minWidth: 48 },
   scroll: { flexShrink: 1 },
   durationBar: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',

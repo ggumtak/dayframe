@@ -51,6 +51,14 @@ export function canStartTask(
   return window === 'active' || window === 'untimed';
 }
 
+/** The row marked 지금: the first one on screen that 집중 can work on and that waits for nothing. */
+export function leadTask(
+  rows: readonly Task[], focusable: ReadonlySet<string>, chain: ReadonlyMap<string, ChainStatus>,
+): string | undefined {
+  return rows.find(task => focusable.has(task.id) && chain.get(task.id) !== 'waiting'
+    && !!task.due_at && !task.completed_at && !task.parent_task_id)?.id;
+}
+
 /** A single startable queue for 할 일, 하루 한눈에 and 집중. No time filter, screen width or grouping
  * can change its first task. Leave the source list and the owner's explicit order untouched. */
 export function nextTasks(

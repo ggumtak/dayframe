@@ -3,14 +3,13 @@ import type { TaskLinks } from '../tasks/taskChain.ts';
 type Entry = { kind: 'task'; key: string; task: { id: string } } | { kind: 'habit'; key: string; habit: { id: string } };
 
 /**
- * The tasks of the evening: marked 오늘 저녁 or falling in the evening slot, and whatever follows one of them (so a
- * follower never moves ahead of the task it waits for).
+ * The tasks of the evening: marked 오늘 저녁 or falling in the evening slot, and whatever follows one of them or an
+ * evening habit, whatever its own time (so a follower never moves ahead of what it waits for).
  */
 export function eveningTasks<T extends { id: string }>(
-  tasks: readonly T[], links: TaskLinks, inEvening: (task: T) => boolean,
+  tasks: readonly T[], links: TaskLinks, inEvening: (task: T) => boolean, eveningHabit: (id: string) => boolean = () => false,
 ): string[] {
   const own = new Set(tasks.filter(inEvening).map((task) => task.id));
-  if (!own.size) return [];
   const listed = new Set(tasks.map((task) => task.id));
   return tasks.filter(({ id }) => {
     const seen = new Set<string>();
@@ -18,7 +17,8 @@ export function eveningTasks<T extends { id: string }>(
       if (own.has(at)) return true;
       seen.add(at);
       const link: TaskLinks[string] | undefined = links[at];
-      at = link?.kind === 'task' ? link.id : undefined;
+      if (link?.kind === 'habit') return eveningHabit(link.id);
+      at = link?.id;
     }
     return false;
   }).map((task) => task.id);

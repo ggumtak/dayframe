@@ -65,15 +65,15 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Layout: app bars, cards, drawer (화면 구조)
 
 - **App bar** (`Header` in `components/ui.tsx`) uses one 52 dp line with a 20 dp bold title and optional date and
-  day type. The right side holds screen actions and ends with 설정 when space allows. 할 일 · 목록 · 예정 start with
+  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일 it is a row in ⋯). 할 일 · 목록 · 예정 start with
   ☰ to open the drawer. Pushed screens start with a back arrow. On 할 일 the date opens the picker and `오늘`
   shows only on another day. The day type opens its picker and a long press opens the calendar of days.
-  A sideways swipe on the bar moves one day and a swipe on the week strip moves one week. ← / → moves a day and T returns to today.
-  할 일 and 예정 share the week strip. The selected date has a filled circle, today has an outline when unselected, and
+  A sideways swipe on the bar moves one day and a swipe on 예정's week strip moves one week. ← / → moves a day and T returns to today.
+  The week strip is on 예정. The selected date has a filled circle, today has an outline when unselected, and
   solid, hollow and red dots indicate open tasks, repeat previews and overdue tasks. The month picker uses the same dots.
-  Below the dates, the ring and counters cover the whole day, including habits shown as list rows. The time filter below
-  changes the list and quick-add time. 목록 · 타임라인 · 매트릭스 are directly accessible beside the summary. On wide
-  tablets the timeline already sits beside the list. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter.
+  Below 할 일's bar one line says how much of the whole day is done, habits shown as list rows included (`3/10 완료`),
+  `지난 일 2` while there is any, and has one named button for the other view (`시간표`, there `목록`). On wide tablets the
+  timeline already sits beside the list and the button is gone. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter.
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
   of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 집중 and 예정
@@ -87,12 +87,15 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
-- **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): (today, when open)
-  phone list mode reduces calendar and card spacing, trims the nested-list indent, and gives long titles more width without
-  reducing title type or removing controls. Wider tablet panes, the timeline, and the matrix keep their own layouts.
-  The list starts with the routine bar · (today only) 지난 일 card (a 40 dp folding header with 일정 분산 and 모두 오늘로) · one
-  sortable list card (habit rows share the same drag order) · 습관 card (above or
-  below, by setting) · 스케줄 피드백 card (today and past days, autosaves) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
+- **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
+  next thing. Under the summary line: `위에서부터 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
+  list from edge to edge (habit rows share the same drag order) · then one quiet 48 dp line each, only while true:
+  `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지`, `오늘 피드백` (in the evening, once written, on past
+  days, or asked for in ⋯; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
+  56 dp, and the + at the bottom right is the one filled button. Every open row has its check, its title and one grey line, and
+  its own start button in one column at the right: ▶, or the word 시작 on the first row that can be started, which is marked 지금.
+  Evening rows close the day under `저녁` in 일정순. ⋯ names the rest: 하루 한눈에, 매트릭스, 시간대, 검색, 루틴 시작, 오늘 정리,
+  오늘 피드백, 그룹·정렬, 여러 개 선택, 공유, 설정. A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
@@ -213,7 +216,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## 완료 효과와 하루 동선
 
 - 체크 시 반짝임은 225ms, 실행 취소 안내 안의 에일리는 24프레임을 1초 동안 한 번 표시한다. 안내의 문구와 취소 버튼을 우선하며, 효과가 끝나기 전에도 다음 동작을 받는다. 동작 줄이기와 완료 효과 설정을 따른다. 완료 후 다른 시트를 열면 실행 취소를 시트 위에 표시하고 응원을 다시 재생하지 않는다.
-- 할 일의 진행률에서 하루 한눈에를 연다. 작은 화면과 큰 글자에서는 다음 할 일 아래에 집중 시작을 배치한다. 지난 날과 앞날에는 오늘의 타이머나 남은 습관을 제안하지 않는다.
+- 할 일의 ⋯에서 하루 한눈에를 연다. 작은 화면과 큰 글자에서는 다음 할 일 아래에 집중 시작을 배치한다. 지난 날과 앞날에는 오늘의 타이머나 남은 습관을 제안하지 않는다.
 - 목록과 예정은 날짜별 막대와 예상 시간 표기를 공유한다. 빈 날, 시간 미입력, 반복 예정을 구분한다. 관찰일기의 하루 돌아보기에서는 선택 전까지 본문을 유지한다.
 
 ## Locked in code (코드로 잠금)

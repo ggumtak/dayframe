@@ -2122,6 +2122,7 @@ export function QuickAddFab({
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
+  const held = useRef(false);
   return (
     <Animated.View
       entering={reduced ? undefined : ZoomIn.duration(160)} pointerEvents="box-none"
@@ -2129,8 +2130,12 @@ export function QuickAddFab({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
+        // A new touch may start before the browser's next click. A previous hold only suppresses its own click.
+        onTouchStart={Platform.OS === 'web' ? () => { held.current = false; } : undefined}
         onPress={onPress}
-        onLongPress={onLongPress}
+        onLongPress={onLongPress && (() => { held.current = true; onLongPress(); })}
+        // Touch browsers otherwise send a click to the newly opened sheet on release.
+        onTouchEnd={Platform.OS === 'web' ? (event) => { if (held.current && event.cancelable) event.preventDefault(); } : undefined}
         delayLongPress={320}
         style={({ pressed }) => [
           styles.fab,

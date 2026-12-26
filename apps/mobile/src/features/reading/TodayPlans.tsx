@@ -42,7 +42,8 @@ function ReadingStrip({ owner, day, quiet }: { owner: string; day: string; quiet
   const settled = !!row?.title && !row.finish && row.read >= row.target;
   return <>
     {row && quiet ? settled ? null : (
-      <QuietLine title={row.title ? c.quietTitle + ' ' + next : next} label={c.todayOpen}
+      <QuietLine title={row.title && !row.finish && row.through !== null ? c.quietPage(row.through) : row.title ? c.quietTitle : next}
+        detail={row.title && (row.finish || row.through === null) ? next : undefined} label={c.todayOpen}
         hint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')} onPress={() => setOpen(true)} />
     ) : row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
       accessibilityHint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')}

@@ -45,8 +45,8 @@ const RIGHT_THRESHOLD = 40;
  */
 const SWIPE_ACTIVE_OFFSET = 14;
 
-/** 48 dp from an 18 dp line at the foot of the row, leaving the title above it to open the task. */
-const SUBTASK_HIT = { top: 14, bottom: 16, left: 6, right: 12 } as const;
+/** Down to the foot of the row but not up: the middle of the row opens the task. */
+const SUBTASK_HIT = { top: 1, bottom: 16, left: 6, right: 16 } as const;
 
 const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
   compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },
@@ -712,7 +712,7 @@ export const TaskRow = memo(function TaskRow({
               style={({ pressed }) => [styles.start, { opacity: pressed ? 0.5 : 1 }]}>
               {namedStart ? (
                 <View style={[styles.namedStart, { borderColor: colors.accent }]}>
-                  <Text style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>{runCopy.startShort}</Text>
+                  <Text numberOfLines={1} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>{runCopy.startShort}</Text>
                 </View>
               ) : <Feather name="play" size={17} color={colors.textMuted} />}
             </Pressable>
@@ -796,7 +796,7 @@ const styles = StyleSheet.create({
   stackedSide: { justifyContent: 'center' },
   openApp: { borderRadius: 0 },
   // ▶ stands on one line down the list, under the middle of 시작.
-  start: { width: 76, minHeight: 56, paddingRight: 12, alignItems: 'center', justifyContent: 'center' },
+  start: { minWidth: 76, minHeight: 56, paddingRight: 12, alignItems: 'center', justifyContent: 'center' },
   namedStart: { minHeight: 36, minWidth: 56, paddingHorizontal: space.sm, borderRadius: 999, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },

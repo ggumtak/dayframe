@@ -56,7 +56,7 @@ export function DaySummary({ view, other, onView, dayLabel, remaining, done, est
 }
 
 const styles = StyleSheet.create({
-  line: { flexDirection: 'row', alignItems: 'center', columnGap: space.lg, minHeight: 48, paddingHorizontal: space.lg, paddingBottom: space.xs },
+  line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.lg, minHeight: 48, paddingHorizontal: space.lg, paddingBottom: space.xs },
   past: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48 },
   gap: { flex: 1 },
   view: { minHeight: 36, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

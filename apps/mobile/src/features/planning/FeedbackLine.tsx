@@ -1,4 +1,4 @@
-import { memo, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { useSession } from '@/data/session';
 import { QuietLine } from '@/features/today/QuietLine';
@@ -15,6 +15,8 @@ type Props = {
   due: boolean;
   /** Asked for by name in the ⋯ menu: opens at once. */
   asked: boolean;
+  /** Takes the request back once it is open, so coming back to the list never takes the keyboard again. */
+  onAsked: () => void;
   onEditingDay: (day?: string) => void;
 };
 
@@ -24,11 +26,13 @@ export const FeedbackLine = memo(function FeedbackLine(props: Props) {
   return owner ? <Line key={owner + '/' + props.date} {...props} /> : null;
 });
 
-function Line({ date, past, today, due, asked, onEditingDay }: Props) {
-  const [opened, setOpened] = useState(false);
+function Line({ date, past, today, due, asked, onAsked, onEditingDay }: Props) {
+  const [opened, setOpened] = useState(asked);
+  if (asked && !opened) setOpened(true);
+  useEffect(() => { if (asked) onAsked(); }, [asked, onAsked]);
   const read = () => feedbackStore.get()[date];
   const entry = useSyncExternalStore(feedbackStore.subscribe, read, read);
-  if (opened || asked) return <ScheduleFeedbackCard date={date} past={past} inset today={today} onEditingDay={onEditingDay} autoFocus />;
+  if (opened) return <ScheduleFeedbackCard date={date} past={past} inset today={today} onEditingDay={onEditingDay} autoFocus />;
   const written = entry?.content.trim() ?? '';
   if (!due && !written && !entry?.otherTexts?.length) return null;
   const name = past ? title : todayTitle;

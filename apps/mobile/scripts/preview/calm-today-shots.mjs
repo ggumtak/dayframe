@@ -13,12 +13,15 @@ const base = {
   storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
 };
 const FIRST = '팀 스탠드업', OTHER = '우유랑 계란 사기';
-const open = createFixtures().tasks.slice(2, 7);
+const open = createFixtures().tasks.filter((_, i) => [2, 3, 4, 5, 7].includes(i));
+const EVENING_HABIT = createFixtures().habits.find(habit => habit.name === '독서 20분').id;
 const FIXED = ['서랍 열기', '더 보기', '할 일 빠른 추가', '시간표 보기', runCopy.start];
 
 const named = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
 const press = async (page, label) => { await named(page, label).click({ timeout: 4000 }); await page.waitForTimeout(450); };
 const says = (page, text) => page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 4000 });
+/** An open task in the list. Its checkbox names it whatever priority mark stands before the title. */
+const row = (page, title) => named(page, title + ' 완료').waitFor({ timeout: 4000 });
 const gone = async (page, label) => assert.equal(await page.getByLabel(label, { exact: true }).filter({ visible: true }).count(), 0, label + ' is still there');
 const menu = async (page, label) => {
   await press(page, '더 보기');
@@ -95,10 +98,13 @@ const day = [
   ] },
   // Each row starts itself and nothing after it.
   ...[FIRST, OTHER].map((title, i) => ({ name: 'calm-start-' + i, steps: run([
-    page => press(page, title + ' 집중 시작'),
     async page => {
-      await page.getByText(title, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 4000 });
-      await page.getByText('일시정지', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 4000 });
+      const [post] = await Promise.all([
+        page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/focus-sessions'), { timeout: 5000 }),
+        press(page, title + ' 집중 시작'),
+      ]);
+      assert.equal(post.postDataJSON().task_id, open.find(task => task.title === title).id);
+      await page.waitForTimeout(500);
       assert.equal(await savedRun(page), null);
     },
   ]) })),
@@ -116,7 +122,7 @@ const day = [
     { click: { label: '기한 지난 할 일 2개 펼치기' } }, { wait: 500 }, { snap: 'open' },
     { click: { label: '2개 모두 오늘로 옮기기' } }, { wait: 900 },
     ...run([page => gone(page, '기한 지난 할 일 2개 접기'), page => gone(page, '기한 지난 할 일 2개 펼치기'),
-      page => page.getByText('분기 보고서 초안 제출', { exact: true }).first().waitFor({ timeout: 3000 })]),
+      page => row(page, '분기 보고서 초안 제출'), page => row(page, '치과 예약 전화하기')]),
   ] },
   { name: 'calm-timetable', steps: [
     { click: { label: '시간표 보기' } }, { wait: 600 }, { snap: 'open' },
@@ -133,6 +139,36 @@ const day = [
     page => named(page, runCopy.start).waitFor({ timeout: 4000 }),
   ])) },
   { name: 'calm-habits', steps: run([page => press(page, '습관 5개 남음'), page => at(page, '/habits')]) },
+  // A filter left on 습관 must not hide what the line promises.
+  { name: 'calm-habits-filter', steps: run([
+    page => tab(page, '습관'),
+    page => page.getByText('출근하는 날', { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 }),
+    page => tab(page, '할 일'), page => press(page, '습관 5개 남음'), page => at(page, '/habits'),
+    async page => assert.equal(await page.locator('[aria-label*="물 8잔 마시기"]').filter({ visible: true }).count() > 0, true),
+  ]) },
+  // Asked for once, focused once: coming back from the timetable leaves the keyboard alone.
+  { name: 'calm-feedback-focus', steps: run([
+    page => menu(page, todayTitle),
+    page => page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA', undefined, { timeout: 4000 }),
+    page => page.evaluate(() => document.activeElement.blur()),
+    page => press(page, '시간표 보기'), page => press(page, '목록 보기'), page => page.waitForTimeout(700),
+    async page => assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA'),
+  ]) },
+  // The first task waits for a habit of the evening: it stands after it, the next one is 지금, and 저녁 shows it.
+  { name: 'calm-waiting', storage: {
+    ...base.storage, 'dayframe-personal-prefs-v1': JSON.stringify({ todayHabitsPosition: 'list' }),
+    'dayframe-habit-meta-v1': JSON.stringify({ [EVENING_HABIT]: { timeOfDay: 'evening' } }),
+    'dayframe-task-links-v1': JSON.stringify({ [open[0].id]: { kind: 'habit', id: EVENING_HABIT } }),
+  }, steps: run([
+    async page => {
+      const lead = page.locator('[aria-label*="지금 할 일"]').filter({ visible: true });
+      assert.equal(await lead.count(), 1);
+      assert.doesNotMatch(await lead.getAttribute('aria-label'), new RegExp(FIRST));
+      const y = async locator => (await locator.filter({ visible: true }).first().boundingBox()).y;
+      assert.ok(await y(page.getByLabel(FIRST + ' 완료', { exact: true })) > await y(page.getByText('독서 20분')), 'the task stands before its habit');
+    },
+    page => pickSlot('저녁')(page), page => row(page, FIRST), page => row(page, '저녁 운동 30분'),
+  ]) },
   { name: 'calm-feedback', steps: run([
     page => gone(page, todayTitle),
     page => menu(page, todayTitle),
@@ -155,10 +191,10 @@ const day = [
   { name: 'calm-menu', steps: [{ click: { label: '더 보기' } }, { wait: 500 }, { snap: 'open' }, { press: 'Escape' }, { wait: 400 }, ...run([
     page => menu(page, /^매트릭스/), page => says(page, '나중에'), page => press(page, '목록 보기'),
     page => menu(page, /^하루 한눈에/), page => says(page, '하루 한눈에'), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
-    page => pickSlot('저녁')(page), page => says(page, '저녁 운동 30분'),
-    async page => assert.equal(await page.getByText(FIRST, { exact: true }).filter({ visible: true }).count(), 0),
+    page => pickSlot('저녁')(page), page => row(page, '저녁 운동 30분'),
+    page => gone(page, FIRST + ' 완료'),
   ]), { snap: 'evening' }, ...run([
-    page => page.getByText('전체 보기', { exact: true }).filter({ visible: true }).first().click(), page => says(page, FIRST),
+    page => page.getByText('전체 보기', { exact: true }).filter({ visible: true }).first().click(), page => row(page, FIRST),
     page => menu(page, /^검색/), page => at(page, '/search'),
     page => page.goBack(), page => at(page, '/'), page => page.waitForTimeout(500),
     page => menu(page, /^설정/), page => at(page, '/settings'),
@@ -167,24 +203,36 @@ const day = [
   { name: 'calm-offline', steps: run([
     async page => {
       const cut = route => route.abort('internetdisconnected');
+      await page.addInitScript(() => {
+        if (localStorage.getItem('preview-offline')) Object.defineProperty(navigator, 'onLine', { get: () => false });
+      });
       await page.route('**/preview-backend.invalid/**', cut);
+      await page.evaluate(() => {
+        localStorage.setItem('preview-offline', '1');
+        Object.defineProperty(navigator, 'onLine', { get: () => false });
+        window.dispatchEvent(new Event('offline'));
+      });
       await press(page, OTHER + ' 완료');
       await says(page, '4/10 완료');
-      await page.waitForTimeout(800);
+      await page.waitForTimeout(1200);
       await page.reload();
-      await says(page, '4/10 완료');
+      // Finished tasks are not kept on the device, so without a connection only the queue tells of the check.
+      await page.getByText('대기 1').filter({ visible: true }).first().waitFor({ timeout: 6000 });
+      await row(page, FIRST);
       await gone(page, OTHER + ' 완료');
-      const sent = page.waitForRequest(request => request.method() !== 'GET' && request.method() !== 'OPTIONS' && request.url().includes('/tasks'), { timeout: 15_000 });
       await page.unroute('**/preview-backend.invalid/**', cut);
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await page.evaluate(() => localStorage.removeItem('preview-offline'));
+      const sent = page.waitForRequest(request => request.method() !== 'GET' && request.url().includes(open.find(task => task.title === OTHER).id), { timeout: 15_000 });
       await page.reload();
       await sent;
+      await page.waitForTimeout(1500);
       await says(page, '4/10 완료');
+      await gone(page, OTHER + ' 완료');
     },
   ]) },
 ];
 
-const dayOnly = db => { db.tasks = db.tasks.slice(7); db.completions = []; db.habits = []; };
+const dayOnly = db => { db.tasks = db.tasks.slice(8); db.completions = []; db.habits = []; };
 export default [
   ...day.map(shot => ({ ...base, ...shot })),
   { ...base, name: 'calm-empty', prepare: dayOnly, steps: run([page => says(page, '오늘 할 일 없음'), page => gone(page, runCopy.start), calm]) },

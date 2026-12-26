@@ -15,6 +15,16 @@ test('a follower of an evening task belongs to the evening, its parent does not'
   assert.deepEqual(eveningTasks(rows, links, () => false), []);
 });
 
+test('a follower of an evening habit belongs to the evening whatever its own time', () => {
+  const rows = ['a', 'b', 'c'].map((id) => ({ id }));
+  const links = { a: { kind: 'habit' as const, id: 'h' }, b: { kind: 'task' as const, id: 'a' }, c: { kind: 'habit' as const, id: 'm' } };
+  const late = eveningTasks(rows, links, () => false, (id) => id === 'h');
+  assert.deepEqual(late, ['a', 'b']);
+  // So the habit, once moved to the end, still stands before what waits for it.
+  assert.deepEqual(keys(eveningLast([habit('h'), task('a'), task('b'), task('c')], new Set(late), new Map([['h', 'evening']]))),
+    ['c', 'habit:h', 'a', 'b']);
+});
+
 test('links that point at each other or at a hidden task end', () => {
   const rows = ['a', 'b', 'c'].map((id) => ({ id }));
   const links = { a: { kind: 'task' as const, id: 'b' }, b: { kind: 'task' as const, id: 'a' }, c: { kind: 'task' as const, id: 'gone' } };

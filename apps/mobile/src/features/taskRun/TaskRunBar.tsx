@@ -45,8 +45,8 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
   const summary = [preview.appointment, preview.errands ? kindCopy.errands(preview.errands) : null].filter(Boolean).join(' · ');
   const caption = summary ? <Txt variant="small" tone="muted" numberOfLines={2}>{summary}</Txt> : null;
   if (!run) {
-    // One quiet line, and only while it would start something: the rows below start one task each.
-    if (!preview.count || blocked === 'busy' || blocked === 'routine') return null;
+    // One quiet line for the whole list; the rows below start one task each.
+    if (!preview.count) return null;
     return (
       <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
         style={({ pressed }) => [styles.startLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
