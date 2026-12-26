@@ -18,6 +18,7 @@ import { historyEntry } from '@/features/workout/program/live';
 import { PlanRow, ProgramHome, RoutineToggle } from '@/features/workout/program/ProgramHome';
 import { usePrograms } from '@/features/workout/program/usePrograms';
 import { WorkoutEditor } from '@/features/workout/program/WorkoutEditor';
+import { MissingRoutineDrafts } from '@/features/workout/RoutineEditor';
 import { type Draft, type Entry, exerciseInfo, nextRoutine, openDraft, uid } from '@/features/workout/model';
 import {
   createHistorySelector, createWorkoutSelector, liveOf, orderRoutines, otherOrders, restoreEntry, routines,
@@ -233,6 +234,7 @@ function Workout({ owner }: { owner: string }) {
           expanded={menu === item.id} open={editEntry} {...{ past, today, dayStart, start, remove, change, expand }} />;
       }}
       ListFooterComponent={<View style={styles.stack}>
+      {showRoutines && <MissingRoutineDrafts owner={owner} plans={plans} programs={view.readable} focused={focused} open={editEntry} />}
       {showRoutines && <RestoreRotation owner={owner} book={book} />}
       {showRoutines && otherOrders(book).map((order, i) =>
         <Option key={i} label={'보관한 순서 · ' + order.map(e => e.name).join(' → ')}

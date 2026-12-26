@@ -58,8 +58,11 @@ export function saveHappiness(date: string, text: string) {
     actionLabel: '실행 취소',
     onAction: () => {
       if (owner !== claimedAccountId()) return;
-      rewrites.set(map => map[date]?.happiness === after
-        ? writeHappiness(map, date, before.text, new Date().toISOString()) : map);
+      rewrites.set(map => {
+        const line = map[date]?.happiness;
+        return line?.text === after.text && line.updatedAt === after.updatedAt
+          ? writeHappiness(map, date, before.text, new Date().toISOString()) : map;
+      });
     },
   });
 }

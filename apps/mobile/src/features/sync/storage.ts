@@ -102,10 +102,12 @@ function ordered<T>(op: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export function onRecordChange(key: string, fn: (raw: string | null) => void) {
+export function onRecordChange(key: string, fn: (raw: string | null) => void, includeCurrent = false) {
   const set = listeners.get(key) ?? new Set();
   listeners.set(key, set);
   set.add(fn);
+  // Stores first loaded after the account opened need the same starting value as earlier subscribers.
+  if (includeCurrent && replica?.raw.has(key)) fn(replica.raw.get(key) ?? null);
   return () => { set.delete(fn); if (!set.size) listeners.delete(key); };
 }
 /** `slow`: an edit that will be followed by more within seconds, such as a long text being typed. */

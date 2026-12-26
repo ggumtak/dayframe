@@ -8,6 +8,7 @@ import { dayKey, indexKey, ProgramError, type Readiness, type SessionLog } from 
 import type { Tips } from '../../../../../../packages/shared/workoutWriting';
 import { Link, styles } from '../Controls';
 import { Editor } from '../Editor';
+import { RoutineEditor } from '../RoutineEditor';
 import { archive, type Draft, type Entry } from '../model';
 import {
   type DefaultUndo, finish, liveOf, saveDefault, saveEntry, saveLive, saveProgress, saveTip, undoDefault, type WorkoutBook,
@@ -16,7 +17,7 @@ import { copy } from './copy';
 import { historyEntry, historyIds, initialGroups, supportsGroups } from './live';
 import { ReadinessSheet } from './Measures';
 import { finishRegular, rateProgram, rateRegular, rebindDefault, regularDraft, saveRegularDraft, saveRegularEntry } from './regular';
-import { extraFor, finishProgram, groupsFor, logFromDraft, programDraft, programTemplate, readinessOf, saveProgramDraft, saveSession } from './state';
+import { extraFor, finishProgram, logFromDraft, programDraft, programTemplate, readinessOf, saveProgramDraft, saveSession } from './state';
 import type { ProgramBook } from './replica';
 import type { usePrograms } from './usePrograms';
 
@@ -26,10 +27,17 @@ const rated = (book: ProgramBook) => {
   return readinessId ? { readinessId } : {};
 };
 
-export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close }: {
+export type WorkoutEditorProps = {
   draft: Draft; live: boolean; owner: string; focused: boolean; logs: Entry[]; plans: Entry[]; tips: Tips;
   record?: SessionLog; programs: ReturnType<typeof usePrograms>; close: () => void;
-}) {
+};
+
+export function WorkoutEditor(props: WorkoutEditorProps) {
+  if (!props.live && !props.draft.start) return <RoutineEditor {...props} />;
+  return <SessionEditor {...props} />;
+}
+
+function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close }: WorkoutEditorProps) {
   const { date, view, legacy, weeks } = programs;
   // Freeze the exact basis the user opened. External updates can never
   // silently move an RPE to a different set while an editor is open.
@@ -38,11 +46,10 @@ export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, 
     const origin = session?.program ?? record?.program;
     const source = draft.source;
     const extra = !live && source?.start && !record ? extraFor(view.readable, source) : undefined;
-    const routine = !live && source && !source.start ? groupsFor(view.readable, source) : undefined;
     const initial = historyIds(draft, record ?? extra);
     const details = session?.exercises ?? ((!legacy || record) && supportsGroups(initial) && (!live || !view.current) ?
-      initialGroups(initial, routine, record ?? extra) : undefined);
-    return { initial, details, origin, session, record, basis: routine ?? extra, date };
+      initialGroups(initial, undefined, record ?? extra) : undefined);
+    return { initial, details, origin, session, record, basis: extra, date };
   });
   const { details, origin, session, basis } = opened;
   const day = useMemo(() => {

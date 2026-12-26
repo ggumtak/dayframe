@@ -106,9 +106,10 @@ export default [{ ...base, name: 'workout-render-probe',
     }, 2),
     measure('controls', async page => {
       const before = await seconds(page);
-      await toggle(page, '휴식 15초 늘리기');
-      assert.ok(await seconds(page) - before >= 14);
-      await toggle(page, '휴식 15초 줄이기');
+      await toggle(page, '휴식 5초 늘리기');
+      const added = await seconds(page) - before;
+      assert.ok(added >= 4 && added <= 5);
+      await toggle(page, '휴식 5초 줄이기');
       assert.ok(Math.abs(before - await seconds(page)) <= 1);
     }),
     tap(field), delay(480),

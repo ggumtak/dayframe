@@ -97,7 +97,8 @@ export function otherOrders(book: WorkoutBook) {
   ]).filter(order => !same(order, list));
 }
 const keyOf = (entry: Entry) => entry.start ? monthKey(entry.start) : routinesKey;
-const copy = (entry: Entry): Entry => ({ ...entry, id: uid(), name: entry.name + ' · 보관본' });
+const copy = (entry: Entry, id = uid()): Entry => ({ ...entry, id, name: entry.name + ' · 보관본' });
+export { copy as conflictCopy };
 
 // A draft can outlive the version that was on screen. Preserve both edits. A
 // stale delete must never remove a newer version the owner hasn't seen.
