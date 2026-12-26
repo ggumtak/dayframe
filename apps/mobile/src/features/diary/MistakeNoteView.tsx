@@ -126,7 +126,7 @@ function AutoSaveField({
   editing: controlledEditing,
   onEditingChange,
   onSave,
-  isSplit,
+  findOwn,
   registerFlusher,
 }: {
   value: string;
@@ -139,10 +139,10 @@ function AutoSaveField({
   disabled?: boolean;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
-  /** Returns what is stored now, with what another device wrote. */
-  onSave: (next: string, expected: string) => string | undefined;
-  /** Whether this text was stored apart, for want of room beside another device's. */
-  isSplit?: (text: string) => boolean;
+  /** `own`: the entry this text got for want of room beside another device's. Returns it, and what the field holds now. */
+  onSave: (next: string, expected: string, own?: string) => { stored?: string; own?: string };
+  /** That entry, when a sync made it. */
+  findOwn?: (text: string) => string | undefined;
   registerFlusher: (fn: () => void) => () => void;
 }) {
   const { colors } = useTheme();
@@ -153,7 +153,8 @@ function AutoSaveField({
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSaveRef = useRef(onSave);
-  const isSplitRef = useRef(isSplit);
+  const findOwnRef = useRef(findOwn);
+  const ownRef = useRef<string | undefined>(undefined);
   const [shownText, setShownText] = useState(value);
   const [internalEditing, setInternalEditing] = useState(Boolean(autoFocus));
   const isEditing = !disabled && (controlledEditing ?? internalEditing);
@@ -165,7 +166,7 @@ function AutoSaveField({
 
   useEffect(() => {
     onSaveRef.current = onSave;
-    isSplitRef.current = isSplit;
+    findOwnRef.current = findOwn;
     isEditingRef.current = isEditing;
   });
 
@@ -174,13 +175,15 @@ function AutoSaveField({
     else setInternalEditing(next);
   }, [onEditingChange]);
 
-  /** Shows the stored text. While a text stored apart is still being typed it stays in the box, and is saved there. */
+  /** Shows the stored text. One with an entry of its own stays in the box while it is typed, and is saved there. */
   const adopt = useCallback((stored: string) => {
-    if (stored === draftRef.current) return;
-    if (isSplitRef.current?.(draftRef.current)) {
+    const own = ownRef.current;
+    if (own !== undefined) {
       if (isEditingRef.current) return;
-      showToast('작성한 글을 실수노트에 따로 저장했어요.', { why: 'unseen' });
+      ownRef.current = undefined;
+      if (getMistakeStore().entries.some(entry => entry.id === own)) showToast('작성한 글을 실수노트에 따로 저장했어요.', { why: 'unseen' });
     }
+    if (stored === draftRef.current) return;
     baseRef.current = stored;
     draftRef.current = stored;
     replaceText(stored);
@@ -195,9 +198,10 @@ function AutoSaveField({
     if (!dirtyRef.current) return;
     dirtyRef.current = false;
     setShownText(draftRef.current);
-    const stored = onSaveRef.current(draftRef.current, baseRef.current);
+    const saved = onSaveRef.current(draftRef.current, baseRef.current, ownRef.current);
     baseRef.current = draftRef.current;
-    if (stored !== undefined) adopt(stored);
+    ownRef.current = saved.own;
+    if (saved.stored !== undefined) adopt(saved.stored);
   }, [adopt]);
 
   const finishEditing = useCallback(() => {
@@ -220,6 +224,8 @@ function AutoSaveField({
   }, [isEditing]));
 
   useEffect(() => {
+    // Remembered from here on: another device may change that entry too.
+    ownRef.current ??= findOwnRef.current?.(baseRef.current);
     if (!dirtyRef.current) adopt(value);
   }, [value, isEditing, adopt]);
 
@@ -1098,8 +1104,8 @@ export function MistakeNoteView({
                             leadingIcon="corner-down-right"
                             autoFocus={autoFocusFixId === entry.id}
                             maxEditHeight={Math.max(120, Math.round(windowHeight * 0.28))}
-                            onSave={(next, from) => autoSaveMistakeField({ id: entry.id }, next, from)}
-                            isSplit={text => mistakeFieldSplit({ id: entry.id }, text)}
+                            onSave={(next, from, own) => autoSaveMistakeField({ id: entry.id }, next, from, own)}
+                            findOwn={text => mistakeFieldSplit({ id: entry.id }, text)}
                             registerFlusher={registerFlusher}
                           />
                           {hasFixPlan ? (
@@ -1249,7 +1255,7 @@ export function MistakeNoteView({
                   },
                 });
               }
-              return getWeeklyMemo(selectedSaturdayIso);
+              return { stored: getWeeklyMemo(selectedSaturdayIso) };
             }}
             registerFlusher={registerFlusher}
           />
@@ -1285,8 +1291,8 @@ export function MistakeNoteView({
               maxLength={MAX_COMMITMENT_CHARS}
               leadingIcon="compass"
               maxEditHeight={Math.max(120, Math.round(windowHeight * 0.28))}
-              onSave={(next, from) => autoSaveMistakeField({ week: selectedSaturdayIso }, next, from)}
-              isSplit={text => mistakeFieldSplit({ week: selectedSaturdayIso }, text)}
+              onSave={(next, from, own) => autoSaveMistakeField({ week: selectedSaturdayIso }, next, from, own)}
+              findOwn={text => mistakeFieldSplit({ week: selectedSaturdayIso }, text)}
               registerFlusher={registerFlusher}
             />
           </View>

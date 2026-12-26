@@ -267,16 +267,16 @@ export function saveMistakeFixPlan(id: string, fixPlan: string): void {
   mistakeStore.set((prev) => updateMistakeFixPlan(prev, id, fixPlan, nowIso));
 }
 
-/** For a field that saves itself: `from` is the text the change was typed on. Returns what the field holds now. */
-export function autoSaveMistakeField(field: MistakeField, text: string, from: string): string | undefined {
-  const nowIso = new Date().toISOString();
-  mistakeStore.set((prev) => saveMistakeField(prev, field, text, from, nowIso));
-  return mistakeFieldText(mistakeStore.get(), field);
+/** For a field that saves itself, see `saveMistakeField`. Returns what the field holds now, and the text's own entry. */
+export function autoSaveMistakeField(field: MistakeField, text: string, from: string, own?: string) {
+  const saved = saveMistakeField(mistakeStore.get(), field, text, from, new Date().toISOString(), own);
+  mistakeStore.set(saved.state);
+  return { stored: mistakeFieldText(saved.state, field), own: saved.own };
 }
 
-/** Whether `text`, typed into the field, is kept in an entry of its own. */
-export function mistakeFieldSplit(field: MistakeField, text: string): boolean {
-  return mistakeFieldEntry(mistakeStore.get(), field, text) !== undefined;
+/** The entry of its own that `text`, typed into the field, was given by a sync. */
+export function mistakeFieldSplit(field: MistakeField, text: string): string | undefined {
+  return mistakeFieldEntry(mistakeStore.get(), field, text);
 }
 
 export function toggleMistakeDone(id: string): void {

@@ -135,8 +135,8 @@ test('texts too long together are not cut: the synced one stays and the other ge
 test('a field that saves itself keeps what another device wrote while it was typed in', () => {
   const start = mistakes(entry({ fixPlan: '알람' }), '일찍') as unknown as MistakeStoreState;
   const elsewhere = mistakes(entry({ fixPlan: lines('알람', '물') }), lines('일찍', '산책')) as unknown as MistakeStoreState;
-  const plan = (state: MistakeStoreState, text: string, from: string) => saveMistakeField(state, { id: 'm' }, text, from, LATER);
-  const promise = (state: MistakeStoreState, text: string, from: string) => saveMistakeField(state, { week: '2026-12-26' }, text, from, LATER);
+  const plan = (state: MistakeStoreState, text: string, from: string) => saveMistakeField(state, { id: 'm' }, text, from, LATER).state;
+  const promise = (state: MistakeStoreState, text: string, from: string) => saveMistakeField(state, { week: '2026-12-26' }, text, from, LATER).state;
   assert.equal(plan(start, '알람 두 개\n', '알람').entries[0].fixPlan, '알람 두 개\n', 'nothing came: as it was typed');
   assert.equal(plan(start, '', '알람').entries[0].fixPlan, '');
   let state = plan(elsewhere, '알람 두 개', '알람');
@@ -166,7 +166,7 @@ test('typing on in a field without room for both texts leaves one more entry, ho
     const synced = mergeRecord(mistakesKey, put(''), put(mine), put(theirs)) as unknown as Store;
     for (const [start, begun] of [[synced, mine], [put(theirs) as unknown as Store, '']] as const) {
       let state = start, from = begun;
-      const type = (text: string) => { state = saveMistakeField(state, field, text, from, LATER); from = text; };
+      const type = (text: string) => { state = saveMistakeField(state, field, text, from, LATER).state; from = text; };
       for (let i = 0; i < 7; i++) type(mine + ' ' + '다'.repeat(i));
       assert.equal(stored(state), theirs);
       assert.deepEqual(own(state), [from]);
@@ -179,20 +179,83 @@ test('typing on in a field without room for both texts leaves one more entry, ho
       assert.equal(stored(state), again);
       assert.deepEqual(own(state), [mine + ' 끝']);
       // The same words, too long once more: the entry above says something else by now, so they get one too.
-      const more = saveMistakeField(state, field, mine, '', LATER);
-      assert.deepEqual(own(saveMistakeField(more, field, mine + '.', mine, LATER)), [mine + ' 끝', mine + '.']);
-      // All of it taken out again: nothing is left of it, and typing goes on beside the other text.
+      const more = saveMistakeField(state, field, mine, '', LATER).state;
+      assert.deepEqual(own(saveMistakeField(more, field, mine + '.', mine, LATER).state), [mine + ' 끝', mine + '.']);
+      // The box emptied: the entry stays, and typing goes on in the field, beside the other text.
       type('');
-      assert.deepEqual(own(state), []);
+      assert.deepEqual(own(state), [mine + ' 끝']);
       type('짧게');
       assert.equal(stored(state), lines('짧게', again));
+      assert.deepEqual(own(state), [mine + ' 끝']);
     }
   }
 });
 
+test('an entry of its own that another device deleted or wrote on while its text is typed', () => {
+  type Store = MistakeStoreState;
+  const saturday = '2026-12-26', theirs = '나'.repeat(1100), mine = lines('첫 줄', '가'.repeat(1000));
+  for (const field of [{ id: 'm' }, { week: saturday }]) {
+    const plan = 'id' in field, item = plan ? 'fixPlan' as const : 'rawText' as const;
+    const start = (plan ? mistakes(entry({ fixPlan: theirs })) : mistakes(entry(), theirs)) as unknown as Store;
+    const stored = (state: Store) => plan ? state.entries[0].fixPlan : state.reviews[saturday].weeklyCommitment;
+    const first = saveMistakeField(start, field, mine, '', LATER);
+    assert.ok(first.own);
+    const change = (more: Partial<Store['entries'][number]>) =>
+      ({ ...first.state, entries: first.state.entries.map(row => row.id === first.own ? { ...row, ...more } : row) });
+    const text = (state: Store, id = first.own) => state.entries.find(row => row.id === id)?.[item];
+
+    // Emptying the box leaves the entry as the other device made it.
+    const done = change(plan ? { rawText: '다른 폰에서 고친 글', reviewed: true } : { fixPlan: '일찍 자기', taskId: 't', reviewed: true });
+    assert.deepEqual(saveMistakeField(done, field, '', mine, LATER, first.own), { state: done });
+    assert.deepEqual(saveMistakeField(done, field, '', mine, LATER), { state: done });
+
+    // Written on there: both stay in it, and so does what is typed next.
+    let next = saveMistakeField(change({ [item]: mine + '\n다른 폰' }), field, mine + '\n둘째 줄', mine, LATER, first.own);
+    assert.equal(next.own, first.own);
+    next = saveMistakeField(next.state, field, mine + '\n둘째 줄\n셋째 줄', mine + '\n둘째 줄', LATER, next.own);
+    assert.equal(text(next.state), lines(mine, '둘째 줄', '셋째 줄', '다른 폰'));
+    assert.equal(next.state.entries.length, first.state.entries.length);
+    assert.equal(stored(next.state), theirs);
+
+    // Too much for that one too: this device's text moves to one more, and stays there.
+    next = saveMistakeField(change({ [item]: '라'.repeat(1500) }), field, mine + '!', mine, LATER, first.own);
+    assert.equal(text(next.state), '라'.repeat(1500));
+    next = saveMistakeField(next.state, field, mine + '!!', mine + '!', LATER, next.own);
+    assert.equal(text(next.state, next.own), mine + '!!');
+    assert.equal(next.state.entries.length, first.state.entries.length + 1);
+
+    // Deleted there: the whole text gets one again, or its place beside a text that is short by now.
+    const gone = { ...first.state, entries: first.state.entries.filter(row => row.id !== first.own) };
+    next = saveMistakeField(gone, field, mine + '\n둘째 줄', mine, LATER, first.own);
+    assert.equal(text(next.state, next.own), mine + '\n둘째 줄');
+    assert.equal(stored(next.state), theirs);
+    const short = (plan ? mistakes(entry({ fixPlan: '짧은 글' })) : mistakes(entry(), '짧은 글')) as unknown as Store;
+    next = saveMistakeField(short, field, mine + '\n둘째 줄', mine, LATER, first.own);
+    assert.equal(stored(next.state), lines(mine, '둘째 줄', '짧은 글'));
+    assert.equal(next.own, undefined);
+  }
+});
+
+test('an emptied box keeps an entry that holds this device\'s only copy of more than its text', () => {
+  const a = '가'.repeat(1500), b = '나'.repeat(1500);
+  const state = mergeRecord(mistakesKey, mistakes(entry()), mistakes(entry({ rawText: a, fixPlan: a })), mistakes(entry({ rawText: b, fixPlan: b }))) as unknown as MistakeStoreState;
+  assert.equal(saveMistakeField(state, { id: 'm' }, '', a, LATER).state, state);
+});
+
+test('damaged rows beside a promise too long for both', () => {
+  const a = '가'.repeat(1500), b = '나'.repeat(1500);
+  const state = (promise: string, saturday = '2026-12-26'): Json => ({ entries: [null, 3, entry()], reviews: { [saturday]: week(promise), x: null } });
+  const merged = mergeRecord(mistakesKey, state(''), state(a), state(b)) as State;
+  assert.deepEqual(merged.entries.slice(0, 3), [null, 3, entry()]);
+  assert.equal(merged.entries[3].rawText, a);
+  assert.equal(merged.reviews['2026-12-26'].weeklyCommitment, b);
+  // No entry can be dated so. This device's text stays.
+  assert.equal((mergeRecord(mistakesKey, state('', '언젠가'), state(a, '언젠가'), state(b, '언젠가')) as State).reviews['언젠가'].weeklyCommitment, a);
+});
+
 test('an entry the AI split off is not taken for the one a long text got', () => {
   const state = { entries: [entry({ fixPlan: '다른 글' }), entry({ id: 'm~2', fixPlan: '알람' })], reviews: {} } as unknown as MistakeStoreState;
-  assert.deepEqual(saveMistakeField(state, { id: 'm' }, '알람 두 개', '알람', LATER).entries.map(({ fixPlan }) => fixPlan),
+  assert.deepEqual(saveMistakeField(state, { id: 'm' }, '알람 두 개', '알람', LATER).state.entries.map(({ fixPlan }) => fixPlan),
     [lines('알람 두 개', '다른 글'), '알람']);
 });
 

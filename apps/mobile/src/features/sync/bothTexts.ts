@@ -138,8 +138,15 @@ export function keepMistakeTexts(base: unknown, mine: MistakeStoreState, theirs:
     if (!found) continue;
     const { text, over } = found;
     if (over !== undefined) {
-      const id = ownId(week, over, own => state.entries.some(entry => entry.id === own && entry.rawText !== over.trim()));
-      if (!state.entries.some(entry => entry.id === id)) state = addMistakeEntry(state, { id, date: week, rawText: over, nowIso: review.updatedAt });
+      // As it was stored: a damaged row may be nothing at all.
+      const rows = (state.entries as unknown[]).filter(isRow);
+      const id = ownId(week, over, own => rows.some(row => row.id === own && row.rawText !== over.trim()));
+      if (!rows.some(row => row.id === id)) {
+        const next = addMistakeEntry(state, { id, date: week, rawText: over, nowIso: review.updatedAt });
+        // Not a date: no entry can hold it, so this device's text stays where it is.
+        if (next === state) continue;
+        state = next;
+      }
     }
     if (text !== review.weeklyCommitment) state = { ...state, reviews: { ...state.reviews, [week]: { ...review, weeklyCommitment: text } } };
   }
