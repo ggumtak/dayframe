@@ -3,6 +3,7 @@ import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '..
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
+import { keepBothTexts } from './bothTexts.ts';
 
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
 // habits and sessions, and preferences use their existing account synchronization.
@@ -334,5 +335,5 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     return local;
   }
   if (key.startsWith('dayframe-focus-') && key !== 'dayframe-focus-meta-v1') return local;
-  return mergeValue(base ?? undefined,local,remote) ?? null;
+  return keepBothTexts(key,base,local,remote,mergeValue(base ?? undefined,local,remote) ?? null);
 }

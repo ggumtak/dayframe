@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { IconButton, Txt } from '@/components/ui';
@@ -64,11 +64,13 @@ export function HabitLookPicker({ name, look, onChange }: { name: string; look: 
 /** The 응원 문구 field: free text, with clear and suggestion buttons. */
 export function QuoteField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { colors } = useTheme();
+  // Two devices' texts together may be longer than one can be typed. Android would cut what is over the limit.
+  const [maxLength] = useState(() => Math.max(40, value.length));
   return (
     <View style={[styles.quote, { borderColor: colors.border, backgroundColor: colors.surface }]}>
       <TextInput
         value={value} onChangeText={onChange} placeholder="나에게 건넬 한마디" placeholderTextColor={colors.textFaint}
-        maxLength={40} accessibilityLabel="응원 문구" returnKeyType="done"
+        maxLength={maxLength} accessibilityLabel="응원 문구" returnKeyType="done"
         style={[type.body, { flex: 1, color: colors.text, minHeight: 48 }]} />
       {value.trim() ? (
         <IconButton
