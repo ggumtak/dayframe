@@ -23,6 +23,8 @@ type Props = {
   /** The logical day on screen. It is held while the field has focus, so midnight can't move the text to another day. */
   today: string;
   onEditingDay: (day?: string) => void;
+  /** Opened on purpose: the cursor is already in the field. */
+  autoFocus?: boolean;
 };
 
 /** One line or more about how a day's schedule went. Typing renders this card only, never the screen around it. */
@@ -31,7 +33,7 @@ export const ScheduleFeedbackCard = memo(function ScheduleFeedbackCard(props: Pr
   return owner ? <Editor key={owner + '/' + props.date} owner={owner} {...props} /> : null;
 });
 
-function Editor({ owner, date, past, inset, today, onEditingDay }: Props & { owner: string }) {
+function Editor({ owner, date, past, inset, today, onEditingDay, autoFocus }: Props & { owner: string }) {
   const { colors } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const ready = feedbackStore.useHydrated();
@@ -85,7 +87,7 @@ function Editor({ owner, date, past, inset, today, onEditingDay }: Props & { own
     </View>
     <TextInput ref={input} accessibilityLabel={copy.title} multiline textAlignVertical="top" {...inputProps}
       editable={ready} placeholder={width / fontScale < 350 ? copy.shortHint(past) : past ? copy.pastHint : copy.hint}
-      placeholderTextColor={colors.textMuted} underlineColorAndroid="transparent"
+      autoFocus={autoFocus} placeholderTextColor={colors.textMuted} underlineColorAndroid="transparent"
       onFocus={() => { hold(today); setFocused(true); }}
       onBlur={() => { editor.flush(); setFocused(false); hold(); }}
       onChangeText={next => { hold(today); editor.type(next); typedText(next); }}

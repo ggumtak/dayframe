@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { saveKey } from './ai-shots.mjs';
 import { USER_ID } from './fixtures.mjs';
-import { largeText, releases, rpc } from './record-preview.mjs';
-import { discard, restore, show, title } from '../../src/features/planning/feedbackCopy.ts';
+import { largeText, pickSlot, releases, rpc } from './record-preview.mjs';
+import { discard, restore, show, title, todayTitle } from '../../src/features/planning/feedbackCopy.ts';
 import { planningOpen } from '../../src/features/planning/copy.ts';
 import { feedbackDomain } from '../../../../packages/shared/scheduleFeedback.ts';
 
@@ -48,12 +48,20 @@ function instrument() {
 }
 
 const field = page => page.getByLabel(title, { exact: true }).last();
+/** Unfolds the field: from its line under the list once the day is over or something is written, else from ⋯. */
+const openField = async page => {
+  if (await page.locator('textarea[aria-label="' + title + '"]').count()) return;
+  const line = page.getByRole('button', { name: new RegExp('^(' + title + '|' + todayTitle + ')$') });
+  if (!await line.count()) await page.getByLabel('더 보기', { exact: true }).last().click({ timeout: 3000 });
+  await line.last().click({ timeout: 3000 });
+  await page.locator('textarea[aria-label="' + title + '"]').waitFor({ timeout: 3000 });
+};
 const reveal = page => field(page).evaluate(el => el.scrollIntoView({ block: 'center' }));
 
 const long = '오전에 중요한 일을 먼저 끝내니 마음이 가벼웠어요. 오후엔 회의가 길어져 산책을 못 했어요.\n내일은 약속 사이에 20분씩 여유를 두고 싶어요. '.repeat(5);
 const checkFilters = async page => {
   for (const name of ['오전', '오후', '저녁', '전체']) {
-    await page.locator('[aria-label^="' + name + ', 할 일"]').first().click({ timeout: 3000 });
+    await pickSlot(name)(page);
     assert.equal(await field(page).count(), 1);
   }
   await reveal(page);
@@ -81,7 +89,7 @@ const cards = [360, 320].map(width => ({
   prepare(db) { db.habits.find(h => h.id === id).name = evening; },
   initScript: rpc + releases + (width === 320 ? largeText : '') + ';(' + instrument.toString() + ')();',
   steps: [
-    { measure: checkFilters }, { snap: 'empty' }, { measure: type }, { snap: 'editing' },
+    { measure: openField }, { measure: checkFilters }, { snap: 'empty' }, { measure: type }, { snap: 'editing' },
     { measure: async page => {
       await field(page).fill(long);
       await field(page).blur();
@@ -164,6 +172,7 @@ const rollover = [false, true].map(past => ({
       await page.keyboard.press('ArrowLeft');
       await page.getByLabel('오늘로 돌아가기').first().waitFor({ timeout: 3000 });
     }
+    await openField(page);
     await input.fill('ㅎ');
     await input.evaluate(el => {
       window.composing = el;
@@ -176,6 +185,9 @@ const rollover = [false, true].map(past => ({
     await input.fill('한글');
     await input.blur();
     await page.waitForFunction(() => !window.composing.isConnected, undefined, { timeout: 3000 });
+    // The new day starts folded, and its field is empty.
+    await page.waitForTimeout(400);
+    await openField(page);
     assert.equal(await input.inputValue(), '');
     assert.deepEqual(await readSaved(page), ['한글']);
   } }],
@@ -187,6 +199,7 @@ export default [...cards, ...rollover, {
   steps: [{ measure: async page => {
     await page.keyboard.press('ArrowLeft');
     await page.getByLabel('오늘로 돌아가기').first().waitFor({ timeout: 3000 });
+    await openField(page);
     await page.getByText(show(1), { exact: true }).last().click();
     await reveal(page);
   } }, { snap: 'open' }, { click: { label: restore } }, { measure: async page => {
@@ -199,6 +212,7 @@ export default [...cards, ...rollover, {
 }, {
   name: 'feedback-unicode', path: '/', storage, initScript: rpc + releases,
   steps: [{ measure: async page => {
+    await openField(page);
     const input = field(page);
     assert.equal(await input.getAttribute('maxlength'), null);
     const full = '🌙'.repeat(2000);
@@ -219,6 +233,8 @@ export default [...cards, ...rollover, {
     assert.equal(await input.inputValue(), 'ab' + original.slice(2));
     assert.deepEqual(await readSaved(page), ['ab' + original.slice(2)]);
     await page.reload();
+    await page.getByRole('button', { name: todayTitle, exact: true }).waitFor({ timeout: 10000 });
+    await openField(page);
     await field(page).waitFor({ timeout: 10000 });
     await page.waitForFunction(start => document.activeElement && [...document.querySelectorAll('textarea')].some(el => el.value.startsWith(start)), 'ab한');
     assert.equal(await field(page).inputValue(), 'ab' + original.slice(2));
@@ -263,6 +279,7 @@ export default [...cards, ...rollover, {
   name: 'feedback-task-retry', path: '/', storage, viewport: { width: 360, height: 800 }, deviceScaleFactor: 1,
   initScript: rpc + releases + ';(' + holdTasks.toString() + ')();',
   steps: [{ measure: async page => {
+    await openField(page);
     const input = field(page);
     await input.fill('ㅎ');
     await input.evaluate(el => {
@@ -288,6 +305,7 @@ export default [...cards, ...rollover, {
   name: 'feedback-recovery', path: '/', storage, viewport: { width: 360, height: 800 }, deviceScaleFactor: 1,
   initScript: rpc + releases,
   steps: [
+    { measure: openField },
     { measure: async page => {
       await page.evaluate(() => {
         const set = Storage.prototype.setItem;

@@ -40,7 +40,7 @@ export const TodayResolution = memo(function TodayResolution() {
           onPress={() => setPanel({ mode: 'actions', target: { item, selection } })}
           style={({ pressed }) => [styles.card, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
           <View style={styles.heading}>
-            <Txt variant="caption" tone="muted">하루의 다짐</Txt>
+            <Txt variant="small" tone="muted">하루의 다짐</Txt>
             <Icon name="edit-2" size={14} color={colors.textMuted} />
           </View>
           <Txt variant="taskTitle" numberOfLines={3}>{item.text}</Txt>

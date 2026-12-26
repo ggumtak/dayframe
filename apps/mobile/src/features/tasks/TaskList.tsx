@@ -290,8 +290,8 @@ export interface TaskRowsProps {
   focusedTaskId?: string | null;
   /** `today`: the quiet 오늘 row (title + time); see `TaskRow`. */
   variant?: 'default' | 'today' | 'matrix';
-  /** 오늘's 지금 task: its row carries the `지금` badge. */
-  badge?: import('@/features/tasks/todayList').TodayBadge | null;
+  /** 오늘's 지금 task: its row carries the `지금` badge, and the word 시작 unless it is being worked on. */
+  badge?: (import('@/features/tasks/todayList').TodayBadge & { working?: boolean }) | null;
 }
 
 type TaskRowRendererProps = Pick<TaskRowsProps,
@@ -312,7 +312,8 @@ export function useTaskRowRenderers({
   const { colors, taskTitleFace } = useTheme();
   const { widthClass } = useLayout();
   const { focusable } = useTaskKinds();
-  const phoneToday = variant === 'today' && widthClass === 'compact';
+  const today = variant === 'today';
+  const phoneToday = today && widthClass === 'compact';
   const selection = useContext(TaskSelectionContext);
   // Read the maps once per list so an updated chain or clock only invalidates the affected rows.
   const elapsed = useContext(TaskElapsedContext);
@@ -361,6 +362,7 @@ export function useTaskRowRenderers({
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
         badge={!nested && badge?.id === task.id ? badge.label : undefined}
+        namedStart={!nested && badge?.id === task.id && !badge.working}
         projectName={projectId ? projectNames.get(projectId) : undefined}
         subtaskProgress={progress.get(task.id)}
         subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
@@ -380,7 +382,7 @@ export function useTaskRowRenderers({
     const doneSubtasks = completedChildren.get(task.id) ?? [];
     const collapseDone = doneSubtasks.length > 2 && !expandedDone.has(task.id);
     return (
-      <View style={{ marginLeft: phoneToday ? 20 : 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
+      <View style={{ marginLeft: phoneToday ? 24 : 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
         {openSubtasks.map((child) => (
           <View key={child.id}>{renderRow(child, false, true)}</View>
         ))}
@@ -390,7 +392,7 @@ export function useTaskRowRenderers({
             onPress={() => toggleDoneSubtasks(task.id)}
             style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
             <Feather name="chevron-down" size={14} color={colors.textFaint} />
-            <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 보기</Text>
+            <Text style={[type.metaStrong as TextStyle, today && (type.smallStrong as TextStyle), { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 보기</Text>
           </Pressable>
         ) : (
           <>
@@ -411,7 +413,7 @@ export function useTaskRowRenderers({
                 onPress={() => toggleDoneSubtasks(task.id)}
                 style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                 <Feather name="chevron-up" size={14} color={colors.textFaint} />
-                <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 접기</Text>
+                <Text style={[type.metaStrong as TextStyle, today && (type.smallStrong as TextStyle), { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 접기</Text>
               </Pressable>
             ) : null}
           </>
@@ -466,7 +468,7 @@ export const TaskRows = memo(function TaskRows({
     <Pressable
       accessibilityRole="button" onPress={() => setLimit(shown.length + ROWS_SHOWN)}
       style={({ pressed }) => [styles.more, { opacity: pressed ? 0.6 : 1 }]}>
-      <Text style={[type.metaStrong as TextStyle, { color: colors.accentText }]}>더 보기</Text>
+      <Text style={[(variant === 'today' ? type.smallStrong : type.metaStrong) as TextStyle, { color: colors.accentText }]}>더 보기</Text>
     </Pressable>
   ) : null;
 

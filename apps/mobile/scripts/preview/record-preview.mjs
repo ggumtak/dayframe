@@ -56,3 +56,11 @@ export const record = { measure: async page => {
   await page.waitForTimeout(420);
   await page.locator('[aria-label*="세트 완료하기"]:visible').click({ timeout: 5000 });
 }, noSettle: true };
+
+/** 할 일 → 더 보기 → 시간대: shows only the rows of that part of the day (전체, 오전, 오후, 저녁). */
+export const pickSlot = name => async page => {
+  await page.getByLabel('더 보기', { exact: true }).last().click({ timeout: 3000 });
+  await page.getByLabel(/^시간대/).last().click({ timeout: 3000 });
+  await page.getByRole('button', { name: new RegExp('^' + name + '( \\d+)?$') }).last().click({ timeout: 3000 });
+  await page.waitForTimeout(450);
+};
