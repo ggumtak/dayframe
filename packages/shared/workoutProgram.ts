@@ -60,7 +60,7 @@ export type ProgramRows<T extends Item = Item> = { version: 1; rows: (T | Tombst
 export type ProgramPage = ProgramTemplate | ProgramIndex | ProgramRows;
 
 export const programLimits = {
-  templates: 40, added: 8, pages: 1024, templateBytes: 512 * 1024, pageBytes: 256 * 1024, accountBytes: 16 * 1024 * 1024,
+  added: 8, templates: 40, pages: 1024, templateBytes: 512 * 1024, pageBytes: 256 * 1024, accountBytes: 16 * 1024 * 1024,
   exercises: 24, sets: 100, items: 100, text: 4096, name: 160, rows: 1500,
 } as const;
 export const programPrefix = 'dayframe-wp-v1-';
@@ -93,14 +93,18 @@ export class ProgramError extends Error {
     this.code = code;
   }
 }
+function invalid(): never { throw new ProgramError(); }
 function check(value: unknown): asserts value {
-  if (!value) throw new ProgramError();
+  if (!value) invalid();
+}
+const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+function only(value: Record<string, unknown>, keys: string) {
+  const allowed = keys.split(' ');
+  return Object.keys(value).every(k => k && allowed.includes(k) && value[k] !== undefined);
 }
 function fields(value: unknown, required: string, optional = ''): asserts value is Record<string, unknown> {
-  check(value && typeof value === 'object' && !Array.isArray(value));
-  const allowed = (required + ' ' + optional).split(' ');
-  check((!required || required.split(' ').every(k => Object.hasOwn(value, k)))
-    && Object.keys(value).every(k => k && allowed.includes(k) && (value as Record<string, unknown>)[k] !== undefined));
+  check(record(value) && (!required || required.split(' ').every(k => Object.hasOwn(value, k)))
+    && only(value, required + ' ' + optional));
 }
 const integer = (n: unknown, max: number, min = 1): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max;
@@ -108,7 +112,7 @@ const text = (s: unknown, max: number): s is string =>
   typeof s === 'string' && s.length <= max && !!s.trim() && !/[\0\uD800-\uDFFF]/u.test(s);
 const id = (s: unknown): s is string => text(s, 512) && !/[\s\u0000-\u001f]/u.test(s);
 const programId = (s: unknown): s is string => typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s);
-const name = (s: unknown) => text(s, programLimits.name) && !/[\r\n\u2028\u2029]/.test(s);
+const name = (s: unknown): s is string => text(s, programLimits.name) && !/[\r\n\u2028\u2029]/.test(s);
 function list(v: unknown, max: number, min = 0): asserts v is unknown[] {
   check(Array.isArray(v) && v.length >= min && v.length <= max);
 }
@@ -131,72 +135,139 @@ function day(v: unknown) {
   fields(v, 'block week day');
   check(validDay(v));
 }
-function groups(value: unknown) {
-  list(value, programLimits.sets, 1);
+// Page readers fail fast. An import preview can collect errors from the same
+// checks. Paths contain only schema fields and array positions, never cell text.
+type Refuse = (path: string, message: string) => void;
+const results = new Set(['readiness', 'maxima', 'oneRM', 'bodyweightKg', 'benchKg', 'squatKg', 'deadliftKg',
+  'sessions', 'logs', 'load', 'kg', 'actualReps', 'actualRpe', 'actualSeconds', 'done', 'memo']);
+function planObject(value: unknown, path: string, keys: string, refuse: Refuse): value is Record<string, unknown> {
+  if (!record(value)) {
+    refuse(path, 'Expected an object.');
+    return false;
+  }
+  const allowed = keys.split(' ');
+  for (const [i, key] of Object.keys(value).entries()) {
+    if (allowed.includes(key) && value[key] !== undefined) continue;
+    if (results.has(key)) refuse(path + '.' + key, 'Exclude measurements and session results from a plan.');
+    else refuse(path, 'Unexpected field at position ' + (i + 1) + '. Allowed fields are ' + keys + '.');
+  }
+  for (const key of allowed) {
+    if (key in value && !Object.hasOwn(value, key)) refuse(path + '.' + key, 'Supply this field directly.');
+  }
+  return true;
+}
+function planList(value: unknown, path: string, max: number, refuse: Refuse, message?: string) {
+  if (Array.isArray(value) && value.length && value.length <= max) return value as unknown[];
+  refuse(path, message ?? 'Expected an array of 1–' + max + ' entries.');
+  return [];
+}
+const badText = 'Use nonblank text up to ' + programLimits.text + ' characters without NUL or unpaired surrogates.';
+const badName = 'Use a nonblank single line up to ' + programLimits.name + ' characters.';
+const badId = 'Use a unique ID of 1–512 characters without whitespace or control characters.';
+function groups(value: unknown, path = 'groups', refuse: Refuse = invalid, allowRawRest = false) {
   const ids = new Map<string, RepTarget | null>();
+  const raw = allowRawRest ? ['rawReps', 'rawRpe', 'rawLabel', 'rawRest'] : ['rawReps', 'rawRpe', 'rawLabel'];
   let count = 0;
-  for (const group of value) {
-    fields(group, 'id kind sets reps targetRpe', 'restSeconds amrap perSide targetRir rawReps rawRpe rawLabel');
-    for (const raw of [group.rawReps, group.rawRpe, group.rawLabel]) {
-      if (raw !== undefined) check(text(raw, programLimits.text));
+  for (const [i, group] of planList(value, path, programLimits.sets, refuse).entries()) {
+    const at = path + '[' + i + ']';
+    if (!planObject(group, at, 'id kind sets reps targetRpe restSeconds amrap perSide targetRir ' + raw.join(' '), refuse)) continue;
+    for (const k of raw) {
+      if (group[k] !== undefined && !text(group[k], programLimits.text)) refuse(at + '.' + k, badText + ' Or omit the raw field.');
     }
-    if (group.amrap !== undefined) check(group.amrap === true && group.reps === null);
-    if (group.perSide !== undefined) check(group.perSide === true && typeof group.reps === 'number');
-    if (group.targetRir !== undefined) check(group.targetRpe === null && typeof group.targetRir === 'number'
-      && integer(group.targetRir * 2, 20, 0));
-    check(id(group.id) && !ids.has(group.id) && ['work','top','backoff','warmup'].includes(group.kind as string)
-      && integer(group.sets, programLimits.sets) && (group.targetRpe === null || validRpe(group.targetRpe))
-      && (group.restSeconds === undefined || integer(group.restSeconds, 86400, 0)));
+    if (group.amrap !== undefined && !(group.amrap === true && group.reps === null))
+      refuse(at + '.amrap', 'AMRAP requires true and reps null.');
+    if (group.perSide !== undefined && !(group.perSide === true && typeof group.reps === 'number'))
+      refuse(at + '.perSide', 'Per side requires true and a numeric rep count.');
+    if (group.targetRir !== undefined && !(group.targetRpe === null && typeof group.targetRir === 'number'
+      && integer(group.targetRir * 2, 20, 0))) refuse(at + '.targetRir', 'Use 0–10 in half steps with targetRpe null.');
+    if (!['work','top','backoff','warmup'].includes(group.kind as string)) refuse(at + '.kind', 'Use work, top, backoff or warmup.');
+    if (integer(group.sets, programLimits.sets)) count += group.sets;
+    else refuse(at + '.sets', 'Use an integer from 1 to ' + programLimits.sets + '.');
+    if (group.targetRpe !== null && !validRpe(group.targetRpe)) refuse(at + '.targetRpe', 'Use null or 1–10 in half steps.');
+    if (group.restSeconds !== undefined && !integer(group.restSeconds, 86400, 0))
+      refuse(at + '.restSeconds', 'Use 0–86400 whole seconds.');
     const reps = group.reps;
     if (reps !== null && !integer(reps, 9999)) {
-      if (reps && typeof reps === 'object' && 'seconds' in reps) {
-        fields(reps, 'seconds');
-        check(integer(reps.seconds, 86400));
-      } else {
-        fields(reps, 'min max');
-        check(integer(reps.min, 9999) && integer(reps.max, 9999, reps.min));
-      }
+      if (!record(reps)) refuse(at + '.reps', 'Use null, 1–9999 whole reps, {min,max} or {seconds}.');
+      else if ('seconds' in reps) {
+        if (!only(reps, 'seconds') || !Object.hasOwn(reps, 'seconds') || !integer(reps.seconds, 86400))
+          refuse(at + '.reps.seconds', 'Use only seconds, an integer from 1 to 86400.');
+      } else if (!only(reps, 'min max') || !Object.hasOwn(reps, 'min') || !Object.hasOwn(reps, 'max')
+        || !integer(reps.min, 9999) || !integer(reps.max, 9999, reps.min))
+        refuse(at + '.reps', 'Use only min and max, whole reps with 1 ≤ min ≤ max ≤ 9999.');
     }
-    ids.set(group.id, reps as RepTarget | null);
-    count += group.sets;
+    if (!id(group.id) || ids.has(group.id)) refuse(at + '.id', badId + ' Group IDs are unique within an exercise.');
+    else ids.set(group.id, reps as RepTarget | null);
   }
-  check(count <= programLimits.sets);
+  if (count > programLimits.sets) refuse(path, 'At most ' + programLimits.sets + ' sets per exercise.');
   return { count, ids };
 }
 
-function template(v: unknown, key: string) {
-  fields(v, 'version id name importedAt days', 'home');
-  check(v.version === 1 && programId(v.id) && key === templateKey(v.id) && name(v.name) && validTime(v.importedAt));
-  if (v.home !== undefined) {
-    fields(v.home, '', 'goals nutritionTargets');
-    check(Object.values(v.home).every(s => text(s, programLimits.text)));
+export type PlanCounts = DayRef & { exercises: number; sets: number; notes: number; guidance: number; choices: number };
+// rawRest is an import hint only. Stored v1 groups have just restSeconds.
+export function inspectTemplate(v: unknown, refuse: Refuse, counts?: PlanCounts[], allowRawRest = false) {
+  if (!planObject(v, 'template', 'version id name importedAt days home', refuse)) return;
+  if (v.version !== 1) refuse('template.version', 'Use version 1.');
+  if (!programId(v.id)) refuse('template.id', 'Use 1–64 lowercase letters, digits or hyphens, starting with a letter or digit.');
+  if (!name(v.name)) refuse('template.name', badName);
+  if (!validTime(v.importedAt)) refuse('template.importedAt', 'Use a nonnegative integer timestamp in milliseconds through year 9999.');
+  if (v.home !== undefined && planObject(v.home, 'template.home', 'goals nutritionTargets', refuse)) {
+    for (const k of ['goals', 'nutritionTargets']) {
+      if (v.home[k] !== undefined && !text(v.home[k], programLimits.text)) refuse('template.home.' + k, badText);
+    }
   }
-  list(v.days, 72, 48);
-  const days = unique(), items = unique();
-  let required = 0;
-  for (const d of v.days) {
-    fields(d, 'block week day optional items');
-    check(validDay(d) && (d as ProgramDay).optional === (d.day >= 5));
-    const plan = d as ProgramDay;
-    days(dayKey(plan));
-    if (!plan.optional) required++;
-    list(plan.items, programLimits.items, 1);
-    let exercises = 0, sets = 0;
-    for (const item of plan.items) {
-      if (item && typeof item === 'object' && 'type' in item && item.type === 'exercise') {
-        fields(item, 'id type name groups', 'note');
-        check(name(item.name) && (item.note === undefined || text(item.note, programLimits.text)));
-        sets += groups(item.groups).count;
+  const days = new Set<string>(), items = new Set<string>();
+  const plans = planList(v.days, 'template.days', 72, refuse, 'Expected 48–72 days in the supported layout.');
+  for (const [i, d] of plans.entries()) {
+    const path = 'template.days[' + i + ']';
+    if (!planObject(d, path, 'block week day optional items', refuse)) continue;
+    const { optional, items: entries } = d;
+    if (!validDay(d)) {
+      if (!integer(d.block, 3)) refuse(path + '.block', 'Use block 1–3.');
+      if (!integer(d.week, 4)) refuse(path + '.week', 'Use week 1–4.');
+      if (!integer(d.day, 6)) refuse(path + '.day', 'Use day 1–6.');
+    } else {
+      if (days.has(dayKey(d))) refuse(path, 'Duplicate block, week and day.');
+      days.add(dayKey(d));
+      if (optional !== (d.day >= 5)) refuse(path + '.optional', 'Use false for days 1–4 and true for days 5–6.');
+    }
+    let exercises = 0, sets = 0, notes = 0, guidance = 0, choices = 0;
+    const empty = validDay(d) && Array.isArray(entries) && !entries.length
+      ? d.day >= 5 ? 'Omit a blank optional day.' : 'A required day has no working set.' : undefined;
+    for (const [j, item] of planList(entries, path + '.items', programLimits.items, refuse, empty).entries()) {
+      const at = path + '.items[' + j + ']';
+      const exercise = record(item) && item.type === 'exercise';
+      if (!planObject(item, at, exercise ? 'id type name groups note' : 'type id text', refuse)) continue;
+      if (!id(item.id) || items.has(item.id)) refuse(at + '.id', badId + ' Item IDs are unique across the whole program.');
+      else items.add(item.id);
+      if (exercise) {
+        if (!name(item.name)) refuse(at + '.name', badName);
+        if (item.note !== undefined && !text(item.note, programLimits.text)) refuse(at + '.note', badText);
+        if (item.note !== undefined) notes++;
+        sets += groups(item.groups, at + '.groups', refuse, allowRawRest).count;
         exercises++;
       } else {
-        fields(item, 'type id text');
-        check(['choice','guidance','note'].includes(item.type as string) && text(item.text, programLimits.text));
+        if (!['choice','guidance','note'].includes(item.type as string)) refuse(at + '.type', 'Use exercise, choice, guidance or note.');
+        if (!text(item.text, programLimits.text)) refuse(at + '.text', badText);
+        if (item.type === 'note') notes++;
+        if (item.type === 'guidance') guidance++;
+        if (item.type === 'choice') choices++;
       }
-      items(item.id);
     }
-    check(sets <= programLimits.sets && exercises <= programLimits.exercises);
+    if (sets > programLimits.sets) refuse(path + '.items', 'At most ' + programLimits.sets + ' sets per day.');
+    if (exercises > programLimits.exercises) refuse(path + '.items', 'At most ' + programLimits.exercises + ' exercises per day.');
+    if (counts && validDay(d)) {
+      counts.push({ block: d.block, week: d.week, day: d.day, exercises, sets, notes, guidance, choices });
+    }
   }
-  check(required === 48);
+  if (plans.length && days.size < 72) {
+    const missing = [];
+    for (let b = 1; b <= 3; b++) for (let w = 1; w <= 4; w++) for (let d = 1; d <= 4; d++) {
+      const key = [b, w, d].join('-');
+      if (!days.has(key)) missing.push(key);
+    }
+    if (missing.length) refuse('template.days', 'Missing required block-week-day ' + missing.join(', ') + '.');
+  }
 }
 
 function index(v: unknown) {
@@ -320,7 +391,11 @@ function measurements(v: unknown, key: string) {
 function validatePage(key: string, value: unknown): asserts value is ProgramPage {
   const kind = programKeyKind(key);
   check(kind);
-  if (kind === 'template') return template(value, key);
+  if (kind === 'template') {
+    inspectTemplate(value, invalid);
+    check(key === templateKey((value as ProgramTemplate).id));
+    return;
+  }
   if (kind === 'index') return index(value);
   fields(value, 'version rows', 'conflicts');
   check(value.version === 1);

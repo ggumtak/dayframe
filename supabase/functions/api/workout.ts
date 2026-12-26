@@ -44,6 +44,9 @@ const input = z.strictObject({
   tip: tip.optional(),
   program: programInput.optional(),
 });
+// Reject unrelated fields without traversing a second, possibly malformed,
+// routine tree. Only the fixed envelope is inspected here.
+const programOnly = input.pick({ revision: true, program: true });
 const { $schema: _dialect, ...schema } = z.toJSONSchema(input, { io: "input" });
 const choices = ["routines", "restore_previous", "memo", "tip", "program"] as const;
 export const workoutSchema = { ...schema, oneOf: choices.map(key => ({ required: [key] })) };
@@ -177,10 +180,26 @@ async function saveWriting(db: Supabase, { revision, memo, tip }: z.infer<typeof
   return { revision: saved.revision };
 }
 
-export async function setWorkoutRoutines(db: Supabase, args: unknown, zone?: string) {
-  const parsed = input.safeParse(args);
+export async function setWorkoutRoutines(db: Supabase, args: unknown, timezone?: string | (() => Promise<string>)) {
+  const program = args && typeof args === "object" && "program" in args ? args.program : undefined;
+  const importing = program && typeof program === "object" && "action" in program && program.action === "import";
+  const parsed: ReturnType<typeof input.safeParse> = (importing ? programOnly : input).safeParse(args);
   if (!parsed.success) {
-    if (args && typeof args === "object" && "program" in args) throw new ProgramFailure();
+    if (args && typeof args === "object" && "program" in args) {
+      if (importing) {
+        // Zod messages can include unknown field names from the workbook.
+        const hints: Record<string, string> = {
+          revision: "Supply the nonnegative index revision from view programs.",
+          activate: "Use true or false.", preview_only: "Use true or false.",
+          template: "Supply the whole ProgramTemplate in one request.",
+        };
+        throw new ProgramFailure(JSON.stringify({ refused_total: parsed.error.issues.length, refused: parsed.error.issues.slice(0, 50).map(issue => ({
+          path: issue.path.join(".") || "arguments", message: issue.code === "unrecognized_keys"
+            ? "Unexpected field. Use only the fields for this action." : hints[String(issue.path.at(-1))] ?? "Invalid import argument.",
+        })) }));
+      }
+      throw new ProgramFailure();
+    }
     const issue = parsed.error.issues[0];
     throw new InvalidWorkout([issue.path.join("."), issue.message].filter(Boolean).join(" — "));
   }
@@ -189,8 +208,8 @@ export async function setWorkoutRoutines(db: Supabase, args: unknown, zone?: str
     throw new InvalidWorkout("Supply revision and exactly one of routines, restore_previous, memo, tip or program.");
   }
   if (parsed.data.program) {
-    if (!zone) throw new ProgramFailure();
-    return writeProgram(db, revision, parsed.data.program, zone);
+    if (!timezone) throw new ProgramFailure();
+    return writeProgram(db, revision, parsed.data.program, timezone);
   }
   if (parsed.data.memo || parsed.data.tip) return saveWriting(db, parsed.data);
   const current = await load(db);

@@ -1,7 +1,8 @@
 import { equalData } from './dayChanges.ts';
 import { type Entry, exerciseInfo, exerciseLabel, uid, validKg, validReps, validWriting } from './workout.ts';
+import { groupKind } from './workoutPlan.ts';
 import {
-  dayKey, type DayRef, type LoggedExercise, ProgramError, type ProgramIndex, type ProgramTemplate, type Rpe,
+  dayKey, type DayRef, type LoggedExercise, type ProgramDay, ProgramError, type ProgramIndex, type ProgramOrigin, type ProgramTemplate, type Rpe,
   type SessionExtra, type SessionLog, type SetKind, validRpe,
 } from './workoutProgram.ts';
 import { activateProgram, afterFinish, jumpTo } from './workoutProgress.ts';
@@ -40,6 +41,10 @@ export function moveProgram(index: ProgramIndex, template: ProgramTemplate, move
 export function startProgramLog(index: ProgramIndex, template: ProgramTemplate, date: string, now: number, name: string): SessionLog {
   const { cursor, day } = programPosition(index, template);
   if (!day || !cursor.next || template.id !== index.activeId) throw new ProgramError('changed');
+  return plannedLog(day, { id: template.id, day: cursor.next, expectedCursorId: cursor.cursorId }, date, now, name);
+}
+
+export function plannedLog(day: ProgramDay, program: ProgramOrigin, date: string, now: number, name: string): SessionLog {
   const blocks: LoggedExercise[][] = [];
   for (const item of day.items) {
     if (item.type !== 'exercise') continue;
@@ -50,8 +55,7 @@ export function startProgramLog(index: ProgramIndex, template: ProgramTemplate, 
       }))),
     }]);
   }
-  return { id: uid(), name, start: now, end: now, date, blocks,
-    program: { id: template.id, day: cursor.next, expectedCursorId: cursor.cursorId } };
+  return { id: uid(), name, start: now, end: now, date, blocks, program };
 }
 
 export function regularLog(basis: Entry, date: string): SessionExtra {
@@ -126,6 +130,7 @@ export function editExercise(ex: LoggedExercise, patch: SetPatch): LoggedExercis
       rows.forEach(s => ids.set(s.id, id));
       return [{ ...group, id, sets: rows.length, kind: i === 1 ? kind : group.kind }];
     });
+    if (group.rawLabel && groupKind(group.rawLabel)) delete split.find(g => g.kind === kind)!.rawLabel;
     groups = groups.flatMap(g => g === group ? split : [g]);
     sets = sets.map(s => ids.has(s.id) ? { ...s, groupId: ids.get(s.id)! } : s);
   }

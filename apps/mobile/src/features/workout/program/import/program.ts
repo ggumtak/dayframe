@@ -1,51 +1,14 @@
 import {
-  dayKey, type DayRef, type PlanExercise, type ProgramDay, programLimits, type RepTarget, type SetGroup, validRpe,
+  dayKey, type DayRef, type PlanExercise, type ProgramDay, programLimits, type SetGroup,
 } from '../../../../../../../packages/shared/workoutProgram.ts';
+import { compact, groupKind, prescription } from '../../../../../../../packages/shared/workoutPlan.ts';
 import { ensure, type Yield } from './limits.ts';
 import type { Cells, Sheet } from './sheet.ts';
 
-const compact = (s = '') => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+export { prescription, repTarget } from '../../../../../../../packages/shared/workoutPlan.ts';
+
 const isNote = (s: string) => /^(?:notes?|비고|노트|참고사항)[:：]?$/.test(compact(s));
-const number = (text: string, max: number) => {
-  const n = Number(text);
-  return /^\d+(?:\.0+)?$/.test(text) && n > 0 && n <= max ? n : undefined;
-};
-export function repTarget(input: string): RepTarget | null {
-  const value = compact(input);
-  const count = number(value, 9999);
-  if (count) return count;
-  const duration = /^(\d{1,5})(s|sec|초)$/.exec(value);
-  if (duration && +duration[1] > 0 && +duration[1] <= 86400) return { seconds: +duration[1] };
-  const range = /^(\d{1,4})[~∼–—-](\d{1,4})$/.exec(value);
-  return range && +range[1] > 0 && +range[2] >= +range[1] ? { min: +range[1], max: +range[2] } : null;
-}
-
 export type UnreadRow = Pick<DayRef, 'block'|'week'> & { day?: number; row: number; text: string };
-
-// RIR and RPE have different scales. Never infer an RPE from a reserve
-// value, or multiply a sets column by an embedded set count a second time.
-export function prescription(sets: string, reps: string, rpe: string) {
-  const value = compact(reps);
-  const side = /^(?:(\d{1,3})[x×])?(\d{1,4})\/side$/.exec(value);
-  const embedded = side?.[1] && number(side[1], programLimits.sets);
-  const count = number(compact(sets), programLimits.sets) ?? (!sets && embedded);
-  if (!count) return;
-  const each = side && number(side[2], 9999);
-  const target = each || repTarget(reps);
-  const effort = compact(rpe);
-  const reserve = /^rir(\d{1,2}(?:\.[05])?)$/.exec(effort);
-  const rating = /^@?(?:rpe)?(\d{1,2}(?:\.[05])?)$/.exec(effort);
-  const n = rating ? Number(rating[1]) : null;
-  const result: Omit<SetGroup, 'id'|'kind'> = {
-    sets: count, reps: target, targetRpe: validRpe(n) ? n : null,
-  };
-  if (each) result.perSide = true;
-  if (value === 'amrap') result.amrap = true;
-  else if (reps && (!target || (side?.[1] && count !== embedded))) result.rawReps = reps;
-  if (reserve && +reserve[1] <= 10) result.targetRir = +reserve[1];
-  else if (rpe && result.targetRpe === null) result.rawRpe = rpe;
-  return result;
-}
 
 function bands(sheet: Sheet) {
   for (const [row, cells] of sheet.rows.slice(0, 32)) {
@@ -137,10 +100,7 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
         exercise = undefined;
         continue;
       }
-      const type = compact(heading);
-      const kind = /^(?:warm-?up|워밍업|웜업|준비)(?:세트|set)?$/.test(type) ? 'warmup' :
-        /^(?:top|탑|톱)(?:세트|set)?$/.test(type) ? 'top' :
-        /^(?:back-?off|백오프)(?:세트|set)?$/.test(type) ? 'backoff' : 'work';
+      const kind = groupKind(heading) ?? 'work';
       const group: SetGroup = { id: 'g' + n, kind, ...target };
       if (kind === 'work' && heading) group.rawLabel = heading;
       if (title) {
