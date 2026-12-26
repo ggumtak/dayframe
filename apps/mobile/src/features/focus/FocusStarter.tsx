@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Card, Chip, Icon, Txt } from '@/components/ui';
+import { Chip, Icon, Txt } from '@/components/ui';
 import { useHabitLogsMap } from '@/data/habits';
 import { useDoneOn } from '@/data/tasks';
 import { dayTypes, kindOfDate, useDayKinds } from '@/features/dayType/store';
@@ -19,10 +19,12 @@ import { radius, space, useTheme } from '@/theme';
 import { useFocusStatus } from './runtime';
 import { focusSuggestions } from './suggestions';
 
-export function FocusStarter({ tasks, habits, onLink }: {
+export function FocusStarter({ tasks, habits, onLink, onStart }: {
   tasks: Task[]; habits: Habit[];
   /** Puts it on the timer above without starting anything. */
   onLink: (kind: 'task' | 'habit', id: string) => void;
+  /** Its few minutes were started. */
+  onStart: () => void;
 }) {
   const { colors } = useTheme();
   const { day, start } = useFocusStatus();
@@ -50,9 +52,9 @@ export function FocusStarter({ tasks, habits, onLink }: {
   const item = suggestions[index];
   if (!item || run.active) return null;
   return (
-    <Card style={styles.card}>
+    <View style={[styles.card, { borderColor: colors.border }]}>
       <View style={styles.head}>
-        <Txt variant="section" accessibilityRole="header">오늘의 추천</Txt>
+        <Txt variant="smallStrong" tone="muted" accessibilityRole="header">오늘의 추천</Txt>
         {suggestions.length > 1 ? (
           <Chip label="다른 추천" icon="refresh-cw" onPress={() => setChosen(suggestions[(index + 1) % suggestions.length].id)} />
         ) : null}
@@ -60,7 +62,7 @@ export function FocusStarter({ tasks, habits, onLink }: {
       <View style={styles.item} accessibilityLiveRegion="polite">
         <View style={styles.kind}>
           <Icon name={item.kind === 'habit' ? 'repeat' : 'check-square'} size={13} color={colors.textMuted} />
-          <Txt variant="meta" tone="muted">{item.label}</Txt>
+          <Txt variant="small" tone="muted">{item.label}</Txt>
         </View>
         <Txt variant="bodyStrong" numberOfLines={2}>{item.title}</Txt>
       </View>
@@ -76,24 +78,27 @@ export function FocusStarter({ tasks, habits, onLink }: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${item.title}, ${item.minutes}분 집중 시작`}
-          onPress={() => start({ target: { kind: item.kind, id: item.id }, mode: 'timer', minutes: item.minutes })}
+          onPress={() => {
+            start({ target: { kind: item.kind, id: item.id }, mode: 'timer', minutes: item.minutes });
+            onStart();
+          }}
           style={({ pressed }) => [styles.action, { borderColor: colors.accent, backgroundColor: pressed ? colors.accentSoft : colors.surface }]}>
           <Icon name="play" size={14} color={colors.accentText} />
           <Txt variant="smallStrong" tone="accent">{item.minutes}분만 시작</Txt>
         </Pressable>
       </View>
-    </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { alignSelf: 'stretch', gap: space.sm, paddingVertical: space.md },
+  card: { gap: space.sm, paddingBottom: space.md, marginBottom: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.xs },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap' },
   item: { gap: space.xs },
   kind: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   action: {
     flexDirection: 'row', alignItems: 'center', gap: space.xs, borderWidth: 1, borderRadius: radius.pill,
-    paddingHorizontal: space.md, minHeight: 42,
+    paddingHorizontal: space.md, minHeight: 48,
   },
 });

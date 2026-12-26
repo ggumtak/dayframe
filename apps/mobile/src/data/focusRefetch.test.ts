@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+
+import { mayRereadFocus } from './focusRefetch.ts';
+import { keys, writes } from './keys.ts';
+
+const later = () => new Promise(done => setTimeout(done, 20));
+
+for (const [name, key] of [['start', writes.startFocus], ['finish', writes.finishFocus], ['delete', writes.deleteFocus]] as const) {
+  test(`a screen that opens does not read old focus records over a waiting ${name}`, async () => {
+    const client = new QueryClient();
+    // Read more than the 60 seconds ago after which a screen that opens reads again.
+    client.setQueryData(keys.focus, [{ id: 'a', status: 'completed' }], { updatedAt: Date.now() - 61_000 });
+    let reads = 0;
+    const open = () => new QueryObserver(client, {
+      queryKey: keys.focus, staleTime: 60_000, refetchOnMount: () => mayRereadFocus(client),
+      queryFn: () => { reads += 1; return [{ id: 'a', status: 'running' }]; },
+    }).subscribe(() => {});
+
+    let land!: () => void;
+    const write = client.getMutationCache().build(client, { mutationKey: key, mutationFn: () => new Promise<void>(done => { land = done; }) }).execute(undefined);
+    await later();
+    const close = open();
+    await later();
+    assert.equal(reads, 0);
+    assert.deepEqual(client.getQueryData(keys.focus), [{ id: 'a', status: 'completed' }]);
+    close();
+
+    land();
+    await write;
+    const closeAgain = open();
+    await later();
+    assert.equal(reads, 1, 'With nothing waiting it reads as before');
+    closeAgain();
+    client.clear();
+  });
+}
+
+test('the first read is made even while a write waits', async () => {
+  const client = new QueryClient();
+  void client.getMutationCache().build(client, { mutationKey: writes.finishFocus, mutationFn: () => new Promise<void>(() => {}) }).execute(undefined);
+  await later();
+  let reads = 0;
+  const close = new QueryObserver(client, { queryKey: keys.focus, refetchOnMount: () => mayRereadFocus(client), queryFn: () => { reads += 1; return []; } }).subscribe(() => {});
+  await later();
+  assert.equal(reads, 1);
+  close();
+  client.clear();
+});
