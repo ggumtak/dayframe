@@ -149,7 +149,7 @@ export default [
       const bar = page.getByLabel(new RegExp('^' + d.month + '월 ' + d.day + '일 \\(')).first();
       if (await bar.count()) await bar.click();
     }), { snap: 'day' }]),
-  // Offline: the tap shows, survives a reload that is still offline, and reaches the server once.
+  // Offline: nothing is sent, the taps survive the page being torn down, and each reaches the server once.
   shot('offline', [check(async (page) => {
     await page.context().setOffline(true);
     await settle(300);

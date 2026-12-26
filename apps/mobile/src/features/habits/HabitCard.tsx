@@ -675,7 +675,8 @@ export const HabitCard = memo(function HabitCard({
     <Pressable
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
-      accessibilityLabel={taskA11yLabel(selectable ? habit.name : [habit.name + ' 자세히 보기', line].filter(Boolean).join(', '), priority)}
+      accessibilityLabel={taskA11yLabel(selectable ? habit.name : habit.name + ' 자세히 보기', priority)}
+      accessibilityValue={line ? { text: line } : undefined}
       onPress={open}
       style={[
         styles.row,
