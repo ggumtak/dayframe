@@ -4,6 +4,7 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, Segmented, Sheet, Txt } from '@/components/ui';
+import { useTaskActions } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -13,7 +14,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, type Task } from '@/lib/shared';
 import { type BalancedProposal, planBalancedReschedule, type SubtaskProgress, suggestForToday } from '@/lib/smart';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { DeleteOverdueList } from './DeleteOverdueSheet';
@@ -21,7 +22,7 @@ import { OverdueDeleteActions } from './OverdueBar';
 import { overdueDeleteCopy } from './overdueDeleteCopy';
 import { placementClock, placementFits, redistributionDate } from './placement';
 import { PriorityMark } from './PriorityMark';
-import { deleteAllOverdue } from './taskRemoval';
+import { prepareOverdueDelete } from './taskRemoval';
 import { planAutoTimeSlots } from './todayList';
 import { usePlacementGuard } from './usePlacementGuard';
 import { useTaskFlow } from './useTaskFlow';
@@ -77,6 +78,7 @@ function PlanDaySheetInner({
 }: PlanDaySheetProps & { onPickDelete: () => void }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
+  const actions = useTaskActions();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const nowMs = useMinute() * 60_000;
@@ -218,6 +220,7 @@ function PlanDaySheetInner({
   const applyAllToday = () => {
     if (!overdue.length) return;
     haptic.success();
+    endUndo();
     const undo = flow.moveOverdueToday(overdue);
     showToast(`기한이 지난 할 일 ${overdue.length}개를 모두 오늘로 옮겼습니다.`, {
       actionLabel: '실행 취소',
@@ -227,8 +230,8 @@ function PlanDaySheetInner({
   };
 
   const deleteAll = () => {
-    deleteAllOverdue(overdue.map((task) => task.id));
-    onClose();
+    const run = prepareOverdueDelete(actions, overdue.map(task => task.id));
+    return () => { run(); onClose(); };
   };
 
   const applyAutoSlots = () => {

@@ -1,4 +1,3 @@
-import { knownById, type OverdueChange, overduePlan, taskVersion, unchanged } from '@/features/tasks/overdueDelete';
 import { saveNote, wroteLines } from '@/features/tasks/noteSave';
 import { type ListLook, listChecks, patchProjectMeta, projectMetaReady, resolvedListChecks } from '@/features/tasks/projectMeta';
 import { forgetTaskApps } from '@/features/appLink/taskApps';
@@ -27,7 +26,7 @@ import { createOnce, finishTags, initialKind, resolveNamedList, type TagProgress
 import { checkpointWrites, claimedAccountId, flushPersistedClient, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 import {
-  applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, mutationTargetsTask, nextDueAfterCompleteWith,
+  applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterCompleteWith,
 } from './optimistic';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from './overdue';
 import { type BatchLine, rejectedLine, type RejectedLine, rejectedNote, withRejectedNote } from './quickBatch';
@@ -500,24 +499,17 @@ function keepNote(error: unknown, id: string, from: string, notes: string, title
 
 queryClient.setMutationDefaults(writes.updateTask, {
   scope,
-  mutationFn: async (vars: UpdateTaskVars, { meta }) => {
-    if (meta?.overdue && !await verified(meta)) return null;
-    return sendTaskUpdate(vars);
-  },
-  onMutate: async (vars: UpdateTaskVars, { meta }) => {
-    if (meta?.overdue) return;
+  mutationFn: sendTaskUpdate,
+  onMutate: async (vars: UpdateTaskVars) => {
     await hold(keys.tasks);
     // Mirrors the server: a one-time move remembers the slot it left; any other schedule edit starts afresh.
     editTasks((tasks) => tasks.map((task) => (task.id === vars.id ? applyOptimisticTaskPatch(task, vars.patch, movedOccurrenceSlot) : task)));
   },
-  onSuccess: (task: Task | null) => {
-    if (!task || hasPendingTaskWrite(task.id)) return;
+  onSuccess: (task: Task) => {
+    if (hasPendingTaskWrite(task.id)) return;
     editTasks((tasks) => tasks.map((item) => (item.id === task.id ? { ...task, kind: item.kind } : item)));
   },
-  onSettled: (_data, _error, _vars, _before, { meta }) => {
-    if (meta?.overdue) previewOverdue([meta.overdue as OverdueChange], false);
-    return settle(keys.tasks);
-  },
+  onSettled: () => settle(keys.tasks),
 });
 
 export interface CompleteTaskVars {
@@ -656,84 +648,6 @@ const subscribeHidden = (listener: () => void) => {
   return () => { hiddenListeners.delete(listener); };
 };
 
-// Preview skips without editing the cache. Remember exactly which open tasks each delete hid.
-const previews = new Map<string, { change: OverdueChange; hidden: Iterable<string> }>();
-export const previewingOverdue = (change: OverdueChange) => previews.get(change.id)?.change === change;
-
-export function previewOverdue(changes: readonly OverdueChange[], show: boolean) {
-  const ids: string[] = [];
-  for (const change of changes) {
-    if (show) previews.set(change.id, { change, hidden: change.next ? [] : openFamily(change.id) });
-    const preview = previews.get(change.id);
-    if (preview?.change !== change) continue;
-    ids.push(...preview.hidden);
-    if (!show) previews.delete(change.id);
-  }
-  setHidden(ids, show);
-}
-
-function previewTask(task: Task) {
-  const change = previews.get(task.id)?.change;
-  return change?.next && taskVersion(task) === change.family[task.id]
-    ? { ...task, due_at: change.next, occurrence_at: movedOccurrenceSlot(task, change.next) } : task;
-}
-
-// A save stays pending while queued, sending or waiting for a retry. A new child may not be in the list yet.
-const relatedIds = (change: OverdueChange) => [...change.above, ...Object.keys(change.family)];
-function savingTree(change: OverdueChange, pending: readonly Mutation[], batch?: unknown) {
-  const ids = relatedIds(change);
-  return pending.some(({ options: { mutationKey, meta }, state }) => {
-    if (batch && meta?.overdueBatch === batch) return false;
-    if (mutationKey?.[1] === 'task') {
-      const v = state.variables as Partial<CreateTaskVars & SetTaskTagsVars> | undefined;
-      if ([v?.taskId, v?.copyOf, v?.notesOf, v?.input?.parent_task_id].some(id => id && ids.includes(id))) return true;
-    }
-    return ids.some(id => mutationTargetsTask({ mutationKey, status: state.status, variables: state.variables }, id));
-  });
-}
-
-const pendingWrites = () => queryClient.getMutationCache().findAll({ mutationKey: ['write'], status: 'pending' });
-
-/** A retry (including a restored write) must still match the selected tree on the server. */
-async function verified(meta: Record<string, unknown>) {
-  const change = meta.overdue as OverdueChange;
-  const write = accountWrite();
-  const there = await familyThere(change.id, write);
-  write.current();
-  return unchanged(change, there, 'server') && unchanged(change, knownById(taskLists()), 'cache')
-    && !savingTree(change, pendingWrites(), meta.overdueBatch);
-}
-
-const taskLists = () => ({ open: queryClient.getQueryData<Task[]>(keys.tasks) ?? [], completed: completedRows(queryClient) });
-
-export function selectOverdue(listed: readonly string[], ticked: ReadonlySet<string>) {
-  const plan = overduePlan(listed, ticked, { ...taskLists(), now: Temporal.Now.instant(), dayStartHour: dayStartHour() });
-  const pending = pendingWrites();
-  const selected = [...plan.skip, ...plan.remove];
-  const changes = selected.filter(change => !relatedIds(change).some(id => isTaskHidden(id) || previews.has(id)) && !savingTree(change, pending));
-  return { changes, left: plan.left + selected.length - changes.length };
-}
-
-/** Queue only unchanged trees. The same check runs after a restart, then against fresh rows on every send. */
-export function finishOverdue(changes: readonly OverdueChange[]) {
-  if (!changes.length) return;
-  const known = knownById(taskLists()), overdueBatch = uuid();
-  const pending = pendingWrites();
-  const cache = queryClient.getMutationCache();
-  // A selected parent repeat must advance before its selected children change.
-  for (const change of [...changes].sort((a, b) => a.above.length - b.above.length)) {
-    if (!unchanged(change, known, 'cache') || savingTree(change, pending)) {
-      previewOverdue([change], false);
-      continue;
-    }
-    const { id, due, next } = change;
-    const mutationKey = next ? writes.updateTask : writes.deleteTask;
-    const vars = next ? { id, patch: { due_at: next, expected_due_at: due, preserve_recurrence: true } } : id;
-    const write = cache.build(queryClient, { mutationKey, meta: { overdue: change, overdueBatch } });
-    void write.execute(vars).catch(() => {}); // shared write error UI
-  }
-}
-
 /** `withOpenDescendants` on the lists as they are now. */
 export const openFamily = (id: string) =>
   withOpenDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks), id);
@@ -741,50 +655,41 @@ export const openFamily = (id: string) =>
 /** A delete that ended without deleting: the task shows again with the next look at the server. */
 const KEPT = 'kept';
 
-function removeCached(removed: Set<string>) {
-  editTasks((tasks) => tasks.filter((task) => !removed.has(task.id)));
-  // A deleted completed task (and any completed descendants) leaves both completedTasks and done caches immediately.
-  queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((task) => !removed.has(task.id)));
-  queryClient.setQueriesData<TaskCompletion[]>(
-    { queryKey: keys.done },
-    (list) => list?.filter((item) => !removed.has(item.task.id)),
-  );
-}
-
 queryClient.setMutationDefaults(writes.deleteTask, {
   scope,
-  mutationFn: async (id: string, { meta }) => {
+  mutationFn: async (id: string) => {
     if (!await readyToDelete(id)) return KEPT;
-    if (meta?.overdue && !await verified(meta)) return KEPT;
     return api.deleteTask(id);
   },
-  onMutate: async (id: string, { meta }) => {
-    if (meta?.overdue) return Object.keys((meta.overdue as OverdueChange).family);
+  onMutate: async (id: string) => {
     await hold(keys.tasks, keys.completedTasks, keys.done);
     const pool = [
       ...(queryClient.getQueryData<Task[]>(keys.tasks) ?? []),
       ...(queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []),
     ];
     const removed = withDescendants(pool, id);
-    removeCached(removed);
+    editTasks((tasks) => tasks.filter((task) => !removed.has(task.id)));
+    // A deleted completed task (and any completed descendants) leaves both completedTasks and done caches immediately.
+    queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((task) => !removed.has(task.id)));
+    queryClient.setQueriesData<TaskCompletion[]>(
+      { queryKey: keys.done },
+      (list) => list?.filter((item) => !removed.has(item.task.id)),
+    );
     // From here the cache itself no longer holds them; if the delete fails they come back visibly.
     unhideTasks(removed);
     return [...removed];
   },
-  onSuccess: (result, id: string, removed, { meta }) => {
+  onSuccess: (result, id: string, removed?: string[]) => {
     if (result === KEPT) {
-      if (meta?.overdue) return;
       showToast('원래 항목이 다른 기기에서 바뀌어 함께 남겨 뒀어요.', { why: 'background' });
       return;
     }
-    const gone = removed ?? (meta?.overdue ? Object.keys((meta.overdue as OverdueChange).family) : [id]);
-    if (meta?.overdue) removeCached(new Set(gone));
+    const gone = removed ?? [id];
     forgetTaskApps(gone);
     const copies = copiesOf(id);
-    if (copies.size || meta?.overdue) copyListener.replaced([...new Set([...gone, ...copies.keys()])], copies);
+    if (copies.size) copyListener.replaced([...new Set([...gone, ...copies.keys()])], copies);
   },
-  onSettled: (_result, _error, id: string, removed, { meta }) => {
-    if (meta?.overdue) previewOverdue([meta.overdue as OverdueChange], false);
+  onSettled: (_result, _error, id: string, removed?: string[]) => {
     // A copy taken back leaves its original as it was. A list read since may have dropped those beneath it from `removed`.
     const gone = new Set([id, ...(removed ?? []), ...copiesUnder(id).map(row => row.copy)]);
     forgetCopies(row => gone.has(row.root) || gone.has(row.copy));
@@ -1186,10 +1091,7 @@ export function useTasks() {
   const query = useQuery({ queryKey: keys.tasks, queryFn: api.openTasks });
   const all = query.data;
   // `version` changes whenever the hidden set does.
-  const data = useMemo(() => {
-    const visible = version >= 0 ? all?.filter(task => !hiddenIds.has(task.id)) : all;
-    return previews.size ? visible?.map(previewTask) : visible;
-  }, [all, version]);
+  const data = useMemo(() => (version >= 0 ? all?.filter((task) => !hiddenIds.has(task.id)) : all), [all, version]);
   return { ...query, data };
 }
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: api.projects });

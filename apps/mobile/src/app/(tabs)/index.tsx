@@ -101,7 +101,7 @@ import { say } from '@/lib/say';
 import { type Habit, nextOccurrence, type Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { CARD_GAP, space, useMotion, useTheme } from '@/theme';
 
 // Keep the alternative views out of the initial list render. Metro bundles them locally in native release builds.
@@ -168,7 +168,7 @@ export default function Today() {
   const [overview, setOverview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
-  const overdueDelete = useOverdueDelete();
+  const overdueDelete = useOverdueDelete(taskActions);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
   const selection = useTaskSelection();
   const { selectedIds, selecting } = selection;
@@ -609,6 +609,7 @@ export default function Today() {
   const moveOverdue = useCallback(() => {
     if (!overdue.length) return;
     haptic.success();
+    endUndo();
     const undo = flow.moveOverdueToday(overdue);
     showToast(kindCopy.moved(moveCount.total), { actionLabel: '실행 취소', onAction: undo });
   }, [flow, overdue, moveCount.total]);

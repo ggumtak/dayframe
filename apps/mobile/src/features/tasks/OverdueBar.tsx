@@ -6,8 +6,8 @@ import { Icon, Txt, useOnCard } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
-import { heldPress } from './overdueDelete';
 import { overdueDeleteCopy } from './overdueDeleteCopy';
+import { heldPress } from './taskRemoval';
 
 /**
  * The one look for overdue tasks above a day's list (오늘, Timeline, Upcoming), usually the header line of its card: a 44 px row, "지난 일 N" in red
@@ -31,7 +31,7 @@ export function OverdueBar({
   /** The caller owns the haptic and the toast: moving is a success, not a tap. */
   onMoveToday?: () => void;
   /** Shown together: 모두 삭제 acts at once, 선택 삭제 opens 지난 할 일 삭제. */
-  onDeleteAll?: () => void;
+  onDeleteAll?: () => () => void;
   onPickDelete?: () => void;
   spreadLabel?: string;
   moveTodayLabel?: string;
@@ -115,13 +115,12 @@ export function OverdueBar({
  */
 export function OverdueDeleteActions({ plain = false, count, onDeleteAll, onPick, style }: {
   plain?: boolean; count: number;
-  /** The caller owns the haptic and the toast, as for 모두 오늘로. */
-  onDeleteAll: () => void;
+  /** Prepare on press-down and run only when the press succeeds. */
+  onDeleteAll: () => () => void;
   onPick: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
-  // `onDeleteAll` holds the list it was drawn with: the one the finger came down on counts, not one that grew meanwhile.
   const [held] = useState(heldPress);
   return (
     <View style={[styles.deleteLine, style]}>

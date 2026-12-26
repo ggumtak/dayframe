@@ -153,7 +153,7 @@ const list = [
       await named(page, ARRIVED + ' 완료').waitFor({ timeout: 6000 });
       await page.mouse.up();
     },
-    page => says(page, copy.doneAll(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
+    page => says(page, copy.doneAll(1) + ' · ' + copy.kept(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
   )] },
   // The same in the sheet: a row that could not go when the finger came down stays, though it could by the time it lifts.
   { name: 'od-pick-held', prepare: db => {
@@ -174,7 +174,7 @@ const list = [
       await page.getByText('실행 취소', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: 8000 });
       await page.mouse.up();
     },
-    page => says(page, copy.done(1, 0)), page => shows(page, REPORT, false), page => shows(page, NOTES, true),
+    page => says(page, copy.done(1, 0) + ' · ' + copy.kept(2)), page => shows(page, REPORT, false), page => shows(page, NOTES, true),
   )] },
   // Once the sheet starts to close, by Escape or the scrim, its keys and its button do nothing more.
   ...['Escape', 'scrim'].map(way => ({ name: 'od-pick-closing-' + way.toLowerCase(), steps: [...run(watch), unfold(2), { wait: 400 }, ...run(

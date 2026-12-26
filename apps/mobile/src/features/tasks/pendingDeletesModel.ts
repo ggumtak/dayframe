@@ -1,34 +1,24 @@
 // The ids of deletes still waiting behind an undo toast, kept free of React Native so node:test can check them.
 
-import type { OverdueChange } from './overdueDelete.ts';
 import type { TaskLink } from './taskChain.ts';
 
-export type PendingDelete = string | OverdueChange;
-const idOf = (item: PendingDelete) => typeof item === 'string' ? item : item.id;
-
 /** `pending` with `ids` added once each, in order. */
-export function withPending(pending: readonly PendingDelete[], ids: readonly string[]): PendingDelete[] {
+export function withPending(pending: readonly string[], ids: readonly string[]): string[] {
   const next = [...pending];
   for (const id of ids) if (!next.includes(id)) next.push(id);
   return next;
 }
 
 /** `pending` without `ids`. */
-export function withoutPending(pending: readonly PendingDelete[], ids: readonly string[]): PendingDelete[] {
+export function withoutPending(pending: readonly string[], ids: readonly string[]): string[] {
   const gone = new Set(ids);
-  return pending.filter(item => typeof item !== 'string' || !gone.has(item));
+  return pending.filter((id) => !gone.has(id));
 }
 
-/** Old entries are ids. An overdue entry always needs its selection, even after a restart. */
-export function readPending(raw: string): PendingDelete[] {
-  const value: unknown = JSON.parse(raw);
-  return Array.isArray(value) ? value.filter(item => typeof item === 'string' || (typeof item?.id === 'string'
-    && typeof item.family?.[item.id] === 'string' && Array.isArray(item.above) && typeof item.due === 'string'
-    && (item.next === null || typeof item.next === 'string'))) : [];
-}
-
+/** Reads a stored list, keeping strings only. */
 export function parsePending(raw: string): string[] {
-  return readPending(raw).map(idOf);
+  const value: unknown = JSON.parse(raw);
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 }
 
 /**

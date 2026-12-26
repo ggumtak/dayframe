@@ -49,7 +49,7 @@ import { usePersistentState } from '@/lib/persist';
 import { say } from '@/lib/say';
 import { nextOccurrence, type Task } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { showToast } from '@/lib/toast';
+import { endUndo, showToast } from '@/lib/toast';
 import { yearCounts } from '@/lib/yearView';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
@@ -93,7 +93,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const [showPlanDay, setShowPlanDay] = useState(false);
-  const overdueDelete = useOverdueDelete();
+  const overdueDelete = useOverdueDelete(taskActions);
   const [comparing, setComparing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const clearSelection = selection.clear;
@@ -645,6 +645,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                       onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
                       onMoveToday={() => {
                         haptic.success();
+                        endUndo();
                         const undo = flow.moveOverdueToday(overdue);
                         showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                       }}

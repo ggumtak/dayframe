@@ -1,13 +1,11 @@
 import { useIsRestoring } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
-import { finishOverdue, hideTasks, previewingOverdue, previewOverdue, useTaskActions, whenCopied } from '@/data/tasks';
+import { hideTasks, useTaskActions, whenCopied } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { createLocalStore } from '@/lib/localStore';
 
-import { withoutLinks } from '../../../../../packages/shared/recordCleanup';
-import type { OverdueChange } from './overdueDelete';
-import { linksAfterCopy, type PendingDelete, readPending, withoutPending, withPending } from './pendingDeletesModel';
+import { linksAfterCopy, parsePending, withoutPending, withPending } from './pendingDeletesModel';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 
@@ -16,8 +14,8 @@ import { taskLinks } from './taskLinks';
  * is closed or killed first, the toast never closes, so the ids are kept here and the delete is finished on the next
  * start (useFinishPendingDeletes) instead of the task coming back.
  */
-const pendingDeletes = createLocalStore<PendingDelete[]>({
-  key: 'dayframe-pending-deletes-v1', initial: [], accountScoped: true, parse: readPending,
+const pendingDeletes = createLocalStore<string[]>({
+  key: 'dayframe-pending-deletes-v1', initial: [], accountScoped: true, parse: parsePending,
 });
 
 const editLinks = (edit: (links: Record<string, TaskLink>) => Record<string, TaskLink>) =>
@@ -33,7 +31,7 @@ whenCopied({
   },
   replaced: (gone, copies) => {
     for (const id of gone) setTaskReminder(id, null);
-    editLinks(links => copies.size ? linksAfterCopy(links, gone, new Set(), copies) : withoutLinks(links, 'task', new Set(gone)));
+    editLinks((links) => linksAfterCopy(links, gone, new Set(), copies));
   },
 });
 
@@ -61,18 +59,6 @@ export function deferDelete(rootIds: readonly string[], remove: (id: string) => 
   };
 }
 
-/** One persistent write per toast in either direction, regardless of how many roots were selected. */
-export function deferOverdue(changes: OverdueChange[]) {
-  pendingDeletes.set(current => [...current, ...changes]);
-  previewOverdue(changes, true);
-  const batch = new Set<PendingDelete>(changes);
-  const clear = () => pendingDeletes.set(current => current.filter(item => !batch.has(item)));
-  return {
-    undo: () => { clear(); previewOverdue(changes, false); },
-    commit: () => { finishOverdue(changes); clear(); },
-  };
-}
-
 /**
  * Finishes the deletes an earlier run left waiting (signed in, once the saved list and the write queue are back:
  * the copies of a 분리 go out first).
@@ -84,12 +70,10 @@ export function useFinishPendingDeletes(): void {
   const { remove } = useTaskActions();
   useEffect(() => {
     if (!ready) return;
-    const pending = pendingDeletes.get().filter(item => typeof item === 'string' || !previewingOverdue(item));
+    const pending = pendingDeletes.get();
     if (!pending.length) return;
-    const ids = pending.filter(item => typeof item === 'string');
-    hideTasks(ids);
-    for (const id of ids) remove(id);
-    finishOverdue(pending.filter(item => typeof item !== 'string'));
-    pendingDeletes.set(current => current.filter(item => !pending.includes(item)));
+    hideTasks(pending);
+    for (const id of pending) remove(id);
+    pendingDeletes.set((current) => withoutPending(current, pending));
   }, [ready, remove]);
 }
