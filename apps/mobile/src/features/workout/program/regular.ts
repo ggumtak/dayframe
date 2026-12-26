@@ -93,10 +93,14 @@ export function finishRegular(pair: WorkoutPair, expectedId: string, updateRouti
   return { workouts, programs };
 }
 
-function writeRoutine(book: ProgramBook, basis: Entry, meta: ExerciseGroups[], before?: RoutineGroups) {
+export function routineSlots(basis: Entry, meta: ExerciseGroups[]) {
   let n = 0;
-  const slots = basis.blocks.flatMap((block, i) => block.map((_, j) =>
+  return basis.blocks.flatMap((block, i) => block.map((_, j) =>
     ({ block: i, exercise: j, groups: meta[n++].groups })));
+}
+
+function writeRoutine(book: ProgramBook, basis: Entry, meta: ExerciseGroups[], before?: RoutineGroups) {
+  const slots = routineSlots(basis, meta);
   if (!before && !slots.some(s => s.groups.some(g => g.kind !== 'work' || g.targetRpe || g.reps))) return book;
   return saveGroups(book, { id: basis.id, basis, slots }, before);
 }

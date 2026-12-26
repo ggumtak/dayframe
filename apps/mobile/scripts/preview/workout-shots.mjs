@@ -60,6 +60,14 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
 }
 
 const fill = (label, value) => ({ fill: { label, value } });
+shots.push({
+  name: 'workout-routine-draft', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
+  initScript: rpc + releases, storage, steps: [
+    tap('새벽별 A 편집'), fill('루틴 이름', '새벽별 B'), fill('별 접기 비고', '세 번씩 천천히'),
+    tap('취소'), tap('새벽별 A 편집'), { expectText: '작성 중이던 기록을 불러왔어요.' }, snap('resumed'),
+    tap('지우기'), snap('confirm'), tap('삭제'), tap('새벽별 A 편집'), { rejectText: '작성 중이던 기록을 불러왔어요.' },
+  ],
+});
 const moon = { id: 'moon', name: '별빛 코스', start: 0, end: 0, blocks: [[
   ['달빛 모으기\n비고\u2063 · 세 번씩 천천히\n대체: 구름 펴기, 별빛 감기, 은하수 건너기',
     [['12', '9', 60, false], ['14', '7', 60, false]]],

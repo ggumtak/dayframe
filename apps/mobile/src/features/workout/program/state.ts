@@ -39,10 +39,15 @@ export const readinessOf = (book: ProgramBook, date: string) =>
   visible(records<Readiness>(book, readinessKey(date))).filter(row => row.date === date);
 export const maximaOf = (book: ProgramBook) => visible(records<OneRM>(book, maxKey));
 const originalGroups = new WeakMap<RoutineGroups, RoutineGroups>();
+/** A local routine edit needs the actual row for the next save, even when the editor shows a remapped view. */
+export const storedGroups = (book: ProgramBook, id: string) => visible(records<RoutineGroups>(book, groupsKey)).find(r => r.id === id);
+export function groupsFor(book: ProgramBook, routine: Entry): RoutineGroups | undefined {
+  return matchGroups(storedGroups(book, routine.id), routine);
+}
+
 // An assistant, a restore or an older app writes only the routine. An exercise that still has its name and its number of
 // sets keeps its groups. Any other has none here and starts as plain work sets, so groups never move to different sets.
-export function groupsFor(book: ProgramBook, routine: Entry): RoutineGroups | undefined {
-  const row = visible(records<RoutineGroups>(book, groupsKey)).find(r => r.id === routine.id);
+export function matchGroups(row: RoutineGroups | undefined, routine: Entry): RoutineGroups | undefined {
   if (!row || equalData(row.basis, routine)) return row;
   const places = (entry: Entry) => {
     const all = new Map<string, { block: number; exercise: number }[]>();
