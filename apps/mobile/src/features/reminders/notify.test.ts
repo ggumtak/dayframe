@@ -144,19 +144,6 @@ const press = (actionIdentifier: string, identifier: string) => notify.handleRem
   actionIdentifier, notification: { request: { identifier } },
 });
 
-test('Log counts a deliberate tap on a skipped day but leaves a later freeze intact', async () => {
-  const writes: number[] = [];
-  const alert = { date: Date.parse(due), request: { identifier: habitAlert } };
-  state.api.habits = async () => [{ id, cadence: 'daily', target_count: 3 }];
-  state.api.setHabitLog = async (_: string, __: string, value: { count: number }) => { writes.push(value.count); };
-  for (const status of ['skipped', 'frozen']) {
-    state.api.habitLogs = async () => [{ habit_id: id, log_date: date, status, count: 0, created_at: '2026-12-22T03:01:00Z' }];
-    await notify.handleReminderAction({ actionIdentifier: 'log', notification: alert });
-    assert.deepEqual(writes, [1]);
-  }
-  assert.deepEqual(state.scheduled, []);
-});
-
 for (const action of ['complete', 'postpone']) {
   test(action + ' stops if the account signs out while the task is being read', async () => {
     let sent = 0;

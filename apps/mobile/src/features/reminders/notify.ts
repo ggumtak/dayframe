@@ -557,7 +557,7 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const habit = habits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
     const todayLog = logs.find((log) => log.log_date === date);
-    if (todayLog?.status === 'frozen' || dayMet(habit, todayLog)) return;
+    if (dayMet(habit, todayLog)) return;
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
     const progress = periodProgress(habit, logs, date);
     const next = nextCheckIn(habit, todayCount, progress);
