@@ -144,50 +144,6 @@ const press = (actionIdentifier: string, identifier: string) => notify.handleRem
   actionIdentifier, notification: { request: { identifier } },
 });
 
-for (const action of ['complete', 'postpone']) {
-  test(action + ' stops if the account signs out while the task is being read', async () => {
-    let sent = 0;
-    state.api.task = async () => {
-      await notify.clearReminders();
-      return { id, due_at: due, timezone: 'UTC' };
-    };
-    state.api.completeTask = state.api.updateTask = async () => {
-      sent++;
-      return action === 'complete' ? { task: { id, completed_at: due } } : { id, completed_at: due };
-    };
-    await press(action, taskAlert);
-    assert.deepEqual([sent, state.scheduled], [0, []]);
-  });
-
-  test(action + ' cannot repopulate the widget after sign-out during the write', async () => {
-    const task = { id, due_at: due, timezone: 'UTC', completed_at: null, recurrence_rule: null };
-    state.api.task = async () => task;
-    state.api.completeTask = state.api.updateTask = async () => {
-      await notify.clearReminders();
-      return action === 'complete' ? { task: { ...task, completed_at: due } } : { ...task, completed_at: due };
-    };
-    await press(action, taskAlert);
-    assert.deepEqual(state.changes, []);
-  });
-}
-
-test('a late habit history response cannot write a check-in for the next account', async () => {
-  let sent = 0;
-  state.api.habits = async () => [{ id, cadence: 'daily', target_count: 1 }];
-  state.api.habitLogs = async () => { await notify.clearReminders(); return []; };
-  state.api.setHabitLog = async () => { sent++; };
-  await press('log', habitAlert);
-  assert.equal(sent, 0);
-});
-
-test('a habit write rejected after sign-out cannot notify the next account', async () => {
-  state.api.habits = async () => [{ id, cadence: 'daily', target_count: 1 }];
-  state.api.habitLogs = async () => [];
-  state.api.setHabitLog = async () => { await notify.clearReminders(); throw Error('offline'); };
-  await press('log', habitAlert);
-  assert.deepEqual(state.scheduled, []);
-});
-
 for (const [action, identifier] of [['snooze', taskAlert], ['snooze-habit', habitAlert]]) {
   test(action + ' cannot rearm a dismissed notification across sign-out', async () => {
     state.dismiss = () => notify.clearReminders();

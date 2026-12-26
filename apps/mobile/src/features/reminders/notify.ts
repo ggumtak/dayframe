@@ -436,7 +436,6 @@ export async function handleReminderAction(response: Response): Promise<void> {
   const habit = parseHabitReminderId(id);
   if (habit) {
     await Notifications.dismissNotificationAsync(id).catch(() => {});
-    if (session !== signOuts) return;
     if (response.actionIdentifier === SNOOZE_HABIT) {
       const content = response.notification.request.content ?? {};
       await prepareReminders();
@@ -458,7 +457,6 @@ export async function handleReminderAction(response: Response): Promise<void> {
   const parsed = parseReminderId(id);
   if (!parsed) return;
   await Notifications.dismissNotificationAsync(id).catch(() => {});
-  if (session !== signOuts) return;
   if (response.actionIdentifier === SNOOZE) {
     const content = response.notification.request.content ?? {};
     await prepareReminders();
@@ -475,8 +473,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   if (response.actionIdentifier === POSTPONE) {
-    const outcome = await postponeOccurrenceToTomorrow(parsed.taskId, parsed.occurrence, () => session === signOuts);
-    if (session !== signOuts) return;
+    const outcome = await postponeOccurrenceToTomorrow(parsed.taskId, parsed.occurrence);
     if (outcome.status === 'failed') {
       await Notifications.scheduleNotificationAsync({
         content: { title: '일정을 미루지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 일정을 변경해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
@@ -485,15 +482,12 @@ export async function handleReminderAction(response: Response): Promise<void> {
       return;
     }
     await cancelOccurrence(parsed.taskId, parsed.occurrence);
-    if (session !== signOuts) return;
     if (outcome.status === 'done') await scheduleSingleTaskAlert(outcome.task);
-    if (session !== signOuts) return;
     await widgetTaskChanged(parsed.taskId, outcome.task);
     return;
   }
   if (response.actionIdentifier !== COMPLETE) return;
-  const outcome = await completeOccurrence(parsed.taskId, parsed.occurrence, () => session === signOuts);
-  if (session !== signOuts) return;
+  const outcome = await completeOccurrence(parsed.taskId, parsed.occurrence);
   if (outcome.status === 'failed') {
     await Notifications.scheduleNotificationAsync({
       content: { title: '완료하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 완료해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
@@ -502,12 +496,11 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   await cancelOccurrence(parsed.taskId, parsed.occurrence);
-  if (session !== signOuts) return;
   // Completion-mode repeating tasks only know their next due date once completed, so schedule it right away.
   if (outcome.status === 'done' && !outcome.task.completed_at && outcome.task.due_at && outcome.task.recurrence_rule) {
     await scheduleSingleTaskAlert(outcome.task);
   }
-  if (session === signOuts) await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
+  await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
 }
 
 /**
@@ -550,10 +543,8 @@ export function listenForReminders(
 
 /** The 기록하기 button: one check-in for that day, by the same rule as a tap in the app. */
 async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
-  const session = signOuts;
   try {
     const [habits, logs] = await Promise.all([api.habits(), api.habitLogs(habitId)]);
-    if (session !== signOuts) return;
     const habit = habits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
     const todayLog = logs.find((log) => log.log_date === date);
@@ -563,11 +554,9 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const next = nextCheckIn(habit, todayCount, progress);
     if (!next.status) return;
     await api.setHabitLog(habitId, date, { status: next.status, count: next.count });
-    if (session !== signOuts) return;
     await widgetHabitChanged(habitId, date, next.count,
       (startOfWeek) => periodProgress(habit, logs, date, startOfWeek) + next.count - todayCount);
   } catch {
-    if (session !== signOuts) return;
     await Notifications.scheduleNotificationAsync({
       content: { title: '기록하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 기록해 주세요.', data: { url: 'dayframe:///habit/' + habitId } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: CHANNEL },

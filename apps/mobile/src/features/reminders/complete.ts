@@ -21,10 +21,9 @@ export type Completion =
  * The task is read first so a stale alert never completes a later occurrence of a repeating task,
  * and the request id is derived from the occurrence so a second tap changes nothing.
  */
-export async function completeOccurrence(taskId: string, occurrence: string, current: () => boolean = () => true): Promise<Completion> {
+export async function completeOccurrence(taskId: string, occurrence: string): Promise<Completion> {
   try {
     const task = await api.task(taskId);
-    if (!current()) return { status: 'failed' };
     if (task.completed_at || !task.due_at || Date.parse(task.due_at) !== Date.parse(occurrence)) return { status: 'gone', task };
     const result = await api.completeTask(taskId, {
       // Same tap, same id; a reopen changes `updated_at`, so completing again later is a new request.
@@ -41,13 +40,12 @@ export async function completeOccurrence(taskId: string, occurrence: string, cur
  * Postpones one occurrence to tomorrow in the task's own time zone, respecting `dayStartHour`, keeping its
  * wall time (or all-day status) and preserving a repeating series's anchor via `preserve_recurrence: true`.
  */
-export async function postponeOccurrenceToTomorrow(taskId: string, occurrence: string, current: () => boolean = () => true): Promise<Completion> {
+export async function postponeOccurrenceToTomorrow(taskId: string, occurrence: string): Promise<Completion> {
   try {
     const [task, rawPrefs] = await Promise.all([
       api.task(taskId),
       readPreference(PERSONAL_PREFS_KEY).catch(() => null),
     ]);
-    if (!current()) return { status: 'failed' };
     if (task.completed_at || !task.due_at || Date.parse(task.due_at) !== Date.parse(occurrence)) return { status: 'gone', task };
     const zone = task.timezone;
     const { dayStartHour } = parsePersonalPrefs(rawPrefs);
