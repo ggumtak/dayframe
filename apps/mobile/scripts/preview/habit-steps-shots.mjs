@@ -194,5 +194,7 @@ export default [
   shot('delete', '/habit/' + ids.detailHabit, [tap('물 채우기 항목 메뉴'), { click: { text: '항목 삭제' } }], 3),
   shot('detail', '/habit/' + ids.detailHabit, [], 3),
   shot('large', '/habits', [center(start(3)), tap(start(3))], 3, 1, 'list', 320, true),
-  ...['list', 'top', 'bottom'].map(pos => shot(pos, '/', [center(fold)], 4, 1, pos)),
+  shot('list', '/', [center(fold)], 4, 1, 'list'),
+  // Above or below the to-dos the habits are one line that opens the 습관 tab, where the steps are.
+  ...['top', 'bottom'].map(pos => shot(pos, '/', [{ expectText: '습관 5개 남음' }, { click: { text: '습관 5개 남음' } }, center(start(4))], 4, 1, pos)),
 ];

@@ -16,6 +16,14 @@ const task = (id: string, extra: Partial<ReminderTask>): ReminderTask => ({
 const daily = (_task: ReminderTask, after: string) => new Date(Date.parse(after) + 86_400_000).toISOString();
 const kst = (at: number) => new Date(at).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
 
+for (const [parse, identifier] of [
+  [parseReminderId, 'task-11111111-1111-4111-8111-111111111111-999999999999999999'],
+  [parseHabitReminderId, 'habit-snooze-11111111-1111-4111-8111-111111111111-2026-02-29'],
+  [parseBriefingReminderId, 'briefing-2026-13-01'],
+] as const) {
+  test('ignore the invalid notification date in ' + identifier, () => assert.equal(parse(identifier), null));
+}
+
 test('opt-in rewrite cue uses the habit horizon, opens its logical day, skips saved days and cannot check in a habit', () => {
   const plan = (time?: string | null, done: string | null = null) => planRewriteReminders(time, done, 'Asia/Seoul', 3, now);
   for (const off of [undefined, null, '', '25:01', '03:61']) assert.deepEqual(plan(off), []);

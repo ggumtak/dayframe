@@ -4,6 +4,7 @@ import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useW
 import { Button, Chip, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
 import { useSubmitShortcut } from '@/features/keyboard';
+import { onRecordFlush, recordOwner } from '@/features/sync/storage';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -53,7 +54,8 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   const commit = useCallback((action: RewriteAction) => {
     if (action === 'draft' && timer.current === null) return;
     discard();
-    if (claimedAccountId() !== owner) return;
+    // Sign-out drops the claim before the outgoing record store asks the editor to save.
+    if ((recordOwner() ?? null) !== owner) return;
     const clearing = action === 'draft' && !base.current?.original && !draft.current.trim();
     const saved = saveRewrite(date, action, draft.current, base.current);
     // Clearing may have brought a different draft forward. Let the idle effect load it.
@@ -61,6 +63,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   }, [date, discard, owner]);
 
   const flush = useCallback(() => commit('draft'), [commit]);
+  useEffect(() => onRecordFlush(flush), [flush]);
   useImperativeHandle(actions, () => ({ flush, discard }), [discard, flush]);
   useEffect(() => flush, [flush]);
 

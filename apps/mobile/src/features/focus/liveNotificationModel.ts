@@ -175,6 +175,7 @@ export function liveNotificationSyncKey(spec: FocusLiveNotificationSpec | null):
   const progressBucket = spec.phase === 'focus' && !spec.isCountdown ? 'sw' : String(Math.floor(spec.progress / 50));
   const roundedTarget = Math.round(spec.targetEpochMs / 1000);
   return [
+    spec.session,
     spec.phase,
     spec.isCountdown ? '1' : '0',
     spec.phase === 'paused' ? spec.pausedText : String(roundedTarget),

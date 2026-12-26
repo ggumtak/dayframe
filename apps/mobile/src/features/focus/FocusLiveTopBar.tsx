@@ -252,7 +252,7 @@ function FocusLiveNotificationBridgeInner() {
       check();
     });
     restStore.getWhenReady().then(() => { restReady = true; check(); }, () => {});
-    return () => off();
+    return () => { answered = false; off(); };
   }, []);
 
   // Only for a sign-out: the session goes on when the app is swiped away, and so does its notification.
