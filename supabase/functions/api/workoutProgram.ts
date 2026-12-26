@@ -9,12 +9,13 @@ import {
   readinessKey, readProgramPage, type SessionExtra, type SessionLog, templateKey,
 } from "../../../packages/shared/workoutProgram.ts";
 import { emptyIndex } from "../../../packages/shared/workoutProgress.ts";
+import { importProgram } from "./workoutImport.ts";
 import type { Supabase } from "./http.ts";
 
 // All requests, including reads, go through requirePersonal in mcp.ts. Never
 // interpolate user input, validator issues or a storage exception into errors.
 export class ProgramFailure extends Error {
-  constructor() { super("Invalid, conflicting or changed workout data. Read the program and record revisions again."); }
+  constructor(message = "Invalid, conflicting or changed workout data. Read the program and record revisions again.") { super(message); }
 }
 function check(ok: unknown): asserts ok {
   if (!ok) throw new ProgramFailure();
@@ -23,7 +24,7 @@ const id = z.string().min(1).max(512);
 const program_id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 const block = z.int().min(1).max(3);
 const day = z.strictObject({ block, week: z.int().min(1).max(4), day: z.int().min(1).max(6) });
-const name = z.string().min(1).max(160);
+const name = z.string().min(1).max(programLimits.name);
 const date = z.iso.date();
 const revision = z.int().nonnegative().lt(Number.MAX_SAFE_INTEGER);
 const score = z.int().min(1).max(10).optional();
@@ -31,11 +32,40 @@ const kg = z.number().positive().max(2000).optional();
 const slot = { block: z.int().nonnegative(), exercise: z.int().nonnegative(), name };
 const kind = z.enum(["work", "top", "backoff", "warmup"]).optional();
 const rpe = z.number().min(1).max(10).multipleOf(0.5).nullable().optional();
-const set = { set: z.int().positive().max(100), rpe, kind };
+const set = { set: z.int().positive().max(programLimits.sets), rpe, kind };
 const result = { ...set, kg: z.string().max(16).optional(), reps: z.string().max(9).optional(),
   seconds: z.int().positive().max(86400).optional() };
 const cursor = { program_id, cursor_id: id };
+// Publish the shape in tools/list, but inspect the original template with
+// the shared page validator so a bad item doesn't hide the other days.
+const text = z.string().min(1).max(programLimits.text);
+const count = z.int().min(1).max(9999);
+const group = z.strictObject({
+  id, kind: kind.unwrap(), sets: set.set,
+  reps: z.union([count, z.strictObject({ min: count, max: count }), z.strictObject({ seconds: result.seconds.unwrap() })]).nullable(),
+  targetRpe: rpe.unwrap(), restSeconds: z.int().min(0).max(86400).optional(),
+  amrap: z.literal(true).optional(), perSide: z.literal(true).optional(), targetRir: z.number().min(0).max(10).multipleOf(0.5).optional(),
+  rawReps: text.optional(), rawRpe: text.optional(), rawLabel: text.optional(),
+});
+const { $schema: _dialect, ...shape } = z.toJSONSchema(z.strictObject({
+  version: z.literal(1), id: program_id, name, importedAt: z.int().nonnegative().describe("Unix milliseconds"),
+  home: z.strictObject({ goals: text.optional(), nutritionTargets: text.optional() }).optional(),
+  days: z.array(day.extend({
+    optional: z.boolean(),
+    items: z.array(z.union([
+      z.strictObject({ id, type: z.literal("exercise"), name, groups: z.array(group).min(1).max(programLimits.sets), note: text.optional() }),
+      z.strictObject({ id, type: z.enum(["note", "guidance", "choice"]), text }),
+    ])).min(1).max(programLimits.items),
+  })).min(1).max(72),
+}), { io: "input" });
+const template = z.unknown().meta(shape);
+const upload_revision = revision.positive().optional();
+const preview_only = z.boolean().optional();
 export const programInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("import"), template: template.optional(), activate: z.boolean().optional(), preview_only,
+    program_id: program_id.optional(), upload_revision }),
+  z.strictObject({ action: z.literal("import_part"), template, offset: z.int().min(0).max(71),
+    total_days: z.int().min(48).max(72), upload_revision, preview_only }),
   z.strictObject({ action: z.literal("activate"), program_id }),
   z.strictObject({ action: z.literal("jump"), ...cursor, day }),
   z.strictObject({ action: z.literal("advance"), ...cursor, session_id: id, log_revision: revision }),
@@ -47,6 +77,7 @@ export const programInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("memo"), program_id, session_id: id, ...slot, memo: z.string().min(1).max(200) }),
   z.strictObject({ action: z.literal("routine_set"), date, session_id: id, month_revision: revision, ...slot, ...set }),
 ]);
+export type ImportInput = Extract<z.infer<typeof programInput>, { action: "import" | "import_part" }>;
 
 const view = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("programs") }),
@@ -89,10 +120,11 @@ async function pages(db: Supabase, prefix = programPrefix): Promise<Book> {
       check(key.startsWith(prefix) && programKeyKind(key) && !book.has(key) &&
         Number.isSafeInteger(row.revision) && row.revision > 0 && typeof row.payload === "string");
       total += bytesOf(row.payload);
-      check(total <= programLimits.accountBytes && book.size < programLimits.pages);
+      if (total > programLimits.accountBytes) throw new ProgramFailure("Workout account byte limit exceeded.");
+      if (book.size >= programLimits.pages) throw new ProgramFailure("Workout page limit exceeded.");
       book.set(key, row);
     }
-    if (rows.length < 32) return book;
+    if (!rows.length) return book;
   }
 }
 
@@ -219,17 +251,21 @@ export async function readProgramRecord(db: Supabase, args: unknown) {
     value: value.slice(offset, offset + 12), next_offset: value.length > offset + 12 ? offset + 12 : null };
 }
 
+async function exchange(db: Supabase, key: string, expected: number, raw: string | null) {
+  const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
+    { known: {}, changes: [{ key, revision: expected, value: raw }] });
+  const saved = rows[0] ?? await one(db, key);
+  return saved?.revision === expected + 1 && saved.payload === raw;
+}
+
 async function write(db: Supabase, book: Book, key: string, expected: number, value: ProgramIndex | ProgramRows) {
   check(expected === rev(book, key));
   const raw = encodeProgramPage(key, value);
   let total = bytesOf(raw);
   for (const [k, row] of book) if (k !== key) total += bytesOf(row.payload as string);
   check(total <= programLimits.accountBytes && (book.has(key) || book.size < programLimits.pages));
-  const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
-    { known: {}, changes: [{ key, revision: expected, value: raw }] });
-  const saved = rows[0] ?? await one(db, key);
-  check(saved?.revision === expected + 1 && saved.payload === raw);
-  return { revision: saved.revision };
+  check(await exchange(db, key, expected, raw));
+  return { revision: expected + 1 };
 }
 
 async function put(db: Supabase, book: Book, key: string, expected: number, item: Item, create: boolean) {
@@ -250,6 +286,13 @@ async function localDate(db: Supabase, zone: string) {
 
 export async function writeProgram(db: Supabase, expected: number, input: z.infer<typeof programInput>, zone: string) {
   const book = await pages(db);
+  if (input.action === "import" || input.action === "import_part") {
+    return importProgram(expected, input, book, {
+      read: key => one(db, key),
+      save: (key, revision, raw) => exchange(db, key, revision, raw),
+      fail: message => { throw new ProgramFailure(message); },
+    });
+  }
   if (input.action === "readiness" || input.action === "max") {
     const { action, ...values } = input;
     const key = action === "max" ? maxKey : readinessKey(values.date);

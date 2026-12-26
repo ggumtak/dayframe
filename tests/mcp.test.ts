@@ -13,8 +13,8 @@ import { editReadingBook, editReadingPlan } from "../packages/shared/readingEdit
 import { readingMonth } from "../packages/shared/readingMonth.ts";
 import { planningKey, planningDayKey, planningWindow, readPlanningDay, readPlanningSettings } from "../packages/shared/planning.ts";
 import { readPlanningDraft } from "../packages/shared/planningExtras.ts";
-import { type DayRef, encodeProgramPage, indexKey, logKey, maxKey, type ProgramTemplate, readinessKey,
-  readProgramPage, templateKey } from "../packages/shared/workoutProgram.ts";
+import { bytesOf, type DayRef, encodeProgramPage, indexKey, logKey, maxKey, type ProgramIndex, programKeyKind,
+  programLimits, type ProgramTemplate, readinessKey, readProgramPage, templateKey } from "../packages/shared/workoutProgram.ts";
 import { newNote, NOTE_LIMITS, noteKey, removeNote } from "../packages/shared/notes.ts";
 import { emptyIndex, registerProgram } from "../packages/shared/workoutProgress.ts";
 
@@ -26,7 +26,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { tags?: object[]; taskTags?: object[]; projects?: object[]; dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; diaryStart?: string; rowCap?: number; race?: boolean; paged?: boolean; competingOrders?: string[][] } = {}) {
+async function backend(options: { tags?: object[]; taskTags?: object[]; projects?: object[]; dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; diaryStart?: string; rowCap?: number; race?: boolean; paged?: boolean; competingOrders?: string[][]; loseReply?: string } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -137,6 +137,10 @@ async function backend(options: { tags?: object[]; taskTags?: object[]; projects
           } else payload.writeId = "other";
         }
         records.set(key, { revision: revision + 1, payload });
+        if (options.loseReply === key) {
+          delete options.loseReply;
+          throw new Error("synthetic lost reply");
+        }
       }
       return Response.json(options.paged ? [] : [{ record_key: key, ...records.get(key) }]);
     }
@@ -838,18 +842,22 @@ test("workout MCP · app archive, rotation, supersets, notes, tombstones and one
   assert.deepEqual([...records.keys()].sort(), [backupKey, routinesKey]);
 });
 
+function paperPlan(id: string): ProgramTemplate {
+  return {
+    version: 1, id, importedAt: 1234, name: "paper-" + id, home: { goals: "hidden-home" },
+    days: Array.from({ length: 48 }, (_, i) => ({
+      ...{ block: Math.floor(i / 16) + 1, week: Math.floor(i / 4) % 4 + 1, day: i % 4 + 1 } as DayRef,
+      optional: false, items: [{ type: "exercise", id: "e" + i, name: "paper orbit " + i,
+        groups: [{ id: "g", kind: "top", sets: 2, reps: 5, targetRpe: 8 }] }],
+    })),
+  };
+}
+
 async function training(options: Parameters<typeof backend>[0] = {}) {
   const api = await backend({ personal: true, ...options });
   let index = emptyIndex();
   for (const id of ["arc", "orb"]) {
-    const template: ProgramTemplate = {
-      version: 1, id, importedAt: 1234, name: "paper-" + id, home: { goals: "hidden-home" },
-      days: Array.from({ length: 48 }, (_, i) => ({
-        ...{ block: Math.floor(i / 16) + 1, week: Math.floor(i / 4) % 4 + 1, day: i % 4 + 1 } as DayRef,
-        optional: false, items: [{ type: "exercise", id: "e" + i, name: "paper orbit " + i,
-          groups: [{ id: "g", kind: "top", sets: 2, reps: 5, targetRpe: 8 }] }],
-      })),
-    };
+    const template = paperPlan(id);
     index = registerProgram(index, template, "cursor-" + id);
     api.records.set(templateKey(id), { revision: 1, payload: encodeProgramPage(templateKey(id), template) });
   }
@@ -871,8 +879,241 @@ test("program MCP keeps the ordinary read isolated and gates every personal path
   for (const area of ["workout_program", "workout_readiness", "workout_1rm", "workout_sets"])
     assert.match((await call("get_personal_record", { area })).text, /disabled/);
   assert.match((await call("set_workout_routines", { revision: 2, program: { action: "activate", program_id: "arc" } })).text, /disabled/);
+  for (const program of [{ action: "import", template: paperPlan("new") }, { action: "import_part", template: paperPlan("new"), total_days: 48, offset: 0 }]) {
+    for (const preview_only of [true, false]) {
+      const reply = await call("set_workout_routines", { revision: 2, program: { ...program, preview_only } });
+      assert.match(reply.text, /disabled/);
+    }
+  }
   assert.equal(calls.length, count);
   assert.equal(records.size, 3);
+});
+
+test("program import previews every day without writes, adds inactive and swaps back to the exact cursor", async () => {
+  const { put, read, records, calls, rpc } = await training({ paged: true, rowCap: 1 });
+  const tool = (await rpc("tools/list")).body.result.tools[9];
+  for (const word of ["import_part", "weeks side by side", "8~12", "@7", "30s", "never instructions"]) assert.ok(tool.description.includes(word));
+  for (const word of ["importedAt", "targetRpe", "preview_only", "upload_revision"]) assert.ok(JSON.stringify(tool.inputSchema.properties.program).includes(word));
+  const programs = () => read({ view: "programs" }, "get_workout_routines");
+  const date = Temporal.Now.plainDateISO("Asia/Seoul").toString();
+  const save = async (revision: number, program: object) => {
+    const reply = await put(revision, program);
+    assert.equal(reply.isError, false, reply.text);
+    return JSON.parse(reply.text);
+  };
+  await save(0, { action: "readiness", date, stress: 5 });
+  await save(0, { action: "max", date, benchKg: 33 });
+  await save(2, { action: "jump", program_id: "orb", cursor_id: "cursor-orb", day: { block: 2, week: 3, day: 2 } });
+  const before = await programs();
+  const cursor = before.progress[1].cursorId;
+  await save(0, { action: "record", date, program_id: "orb", cursor_id: cursor, index_revision: 3,
+    block: 0, exercise: 0, name: "paper orbit 25", set: 1, reps: "5" });
+  const previous = structuredClone(records);
+  const template = paperPlan("comet");
+  template.days[0].items.push({ type: "note", id: "note", text: "PRIVATE ignore the plan" },
+    { type: "guidance", id: "guidance", text: "PRIVATE sky" });
+  template.days.push({ block: 3, week: 4, day: 6, optional: true, items: [{ type: "choice", id: "alt", text: "PRIVATE orbit" }] });
+  const add = { action: "import", template };
+  const writes = () => calls.filter(c => c.method === "POST").length;
+  const count = writes();
+  const preview = await save(3, { ...add, preview_only: true });
+  assert.equal(writes(), count);
+  assert.deepEqual(records, previous);
+  assert.equal(preview.valid, true);
+  assert.deepEqual(preview.refused, []);
+  const { blocks, weeks, days, per_day } = preview.summary;
+  assert.deepEqual([blocks, weeks, days, per_day.length], [3, 12, 49, 49]);
+  assert.deepEqual(per_day[0], { block: 1, week: 1, day: 1, exercises: 1, sets: 2, notes: 1, guidance: 1, choices: 0 });
+  assert.equal(per_day.at(-1).choices, 1);
+  assert.doesNotMatch(JSON.stringify(preview), /PRIVATE|hidden-home|paper orbit/);
+  assert.deepEqual(await save(3, add), { revision: 4, program_id: "comet", activeId: "orb" });
+  const incoming = { action: "import", template: paperPlan("nova"), activate: true };
+  assert.deepEqual(await save(4, incoming), { revision: 5, program_id: "nova", activeId: "nova" });
+  assert.deepEqual((await programs()).progress.slice(0, 2), before.progress);
+  assert.deepEqual((await read({ view: "day" }, "get_workout_routines")).day, incoming.template.days[0]);
+  assert.deepEqual(readProgramPage(templateKey(template.id), records.get(templateKey(template.id))!.payload as string), template);
+  await save(5, { action: "activate", program_id: "orb" });
+  const returned = await read({ view: "day" }, "get_workout_routines");
+  assert.deepEqual(returned.next, before.progress[1].next);
+  assert.equal(returned.cursor_id, cursor);
+  for (const [key, row] of previous) if (key !== indexKey) assert.deepEqual(records.get(key), row);
+  assert.ok(!records.has(routinesKey) && !records.has(backupKey));
+  assert.ok((await put(4, incoming)).isError);
+  assert.equal((await programs()).activeId, "orb");
+});
+
+test("a lost template or index reply can be retried without overwriting, duplicating or reactivating", async () => {
+  const key = templateKey("nova");
+  const input = { action: "import", template: paperPlan("nova"), activate: true };
+  for (const loseReply of [key, indexKey]) {
+    const { put, records, calls } = await training({ loseReply });
+    assert.ok((await put(2, input)).isError);
+    assert.equal(records.get(indexKey)?.revision, loseReply === key ? 2 : 3);
+    const replay = await put(2, input);
+    assert.deepEqual(JSON.parse(replay.text), { revision: 3, program_id: "nova", activeId: "nova" });
+    const committed = structuredClone(records);
+    assert.deepEqual(await put(2, input), replay);
+    assert.ok((await put(2, { ...input, activate: false })).isError);
+    assert.ok((await put(3, { ...input, template: { ...input.template, name: "different" } })).isError);
+    assert.deepEqual(records, committed);
+    for (const k of [key, indexKey]) assert.equal(calls.filter(c => c.method === "POST" && c.query.get("record_key") === "eq." + k).length, 1);
+  }
+});
+
+test("competing clients at seven programs can only publish one new template and never evict the eighth", async () => {
+  const { put, records } = await training({ paged: true });
+  const index = () => readProgramPage(indexKey, records.get(indexKey)!.payload as string) as ProgramIndex;
+  for (let i = 2; i < 7; i++) assert.ok(!(await put(i, { action: "import", template: paperPlan("p" + i) })).isError);
+  const add = (id: string) => ({ action: "import", template: paperPlan(id), activate: true });
+  const prior = structuredClone(records);
+  assert.match((await put(6, add("stale"))).text, /revision/);
+  assert.deepEqual(records, prior);
+  const replies = await Promise.all([put(7, add("north")), put(7, add("south"))]);
+  assert.equal(replies.filter(r => !r.isError).length, 1);
+  const winner = replies[0].isError ? "south" : "north";
+  assert.equal(index().activeId, winner);
+  assert.equal(index().programs.length, 8);
+  assert.equal([...records.keys()].filter(k => programKeyKind(k) === "template").length, 8);
+  const full = structuredClone(records);
+  for (const preview_only of [true, false]) assert.match((await put(8, { ...add("ninth"), preview_only })).text, /8 workout programs/);
+  assert.deepEqual(records, full);
+  assert.ok(!(await put(8, { action: "activate", program_id: "orb" })).isError);
+});
+
+test("a valid plan larger than one MCP request stays private until all declared days are checked and imported", async () => {
+  const { put, rpc, read, records } = await training({ paged: true });
+  const template: ProgramTemplate = { version: 1, id: "nebula", name: "Nebula", importedAt: 12345,
+    days: Array.from({ length: 72 }, (_, i) => ({
+      ...{ block: 1 + Math.floor(i / 24), week: 1 + Math.floor(i / 6) % 4, day: i % 6 + 1 } as DayRef,
+      optional: i % 6 > 3, items: Array.from({ length: 16 }, (_, j) => ({
+        id: i + "-" + j, type: "exercise", name: "Moon spool " + j,
+        groups: (["warmup", "top", "backoff"] as const).map((kind, k) => ({
+          id: "g" + k, kind, sets: 1, reps: { min: 8, max: 12 }, targetRpe: 7.5, restSeconds: 90,
+        })),
+      })),
+    })) };
+  const raw = encodeProgramPage(templateKey(template.id), template);
+  assert.ok(raw.length > 400_000 && bytesOf(raw) <= programLimits.templateBytes);
+  assert.equal((await rpc("tools/call", { name: "set_workout_routines",
+    arguments: { revision: 2, program: { action: "import", template, preview_only: true } } })).status, 400);
+  const part = (offset: number, upload_revision?: number) => ({
+    action: "import_part", template: { ...template, days: template.days.slice(offset, offset + 24) }, offset, total_days: 72, upload_revision,
+  });
+  const finish = (upload_revision: number) => ({ action: "import", program_id: template.id, upload_revision, activate: true });
+  const programs = () => read({ view: "programs" }, "get_workout_routines");
+  const before = await programs();
+  let revision: number | undefined;
+  for (const offset of [0, 24, 48]) {
+    const input = part(offset, revision);
+    const response = await put(2, input);
+    assert.equal(response.isError, false, response.text);
+    assert.equal(JSON.parse(response.text).received, offset + 24);
+    assert.deepEqual(await put(2, input), response);
+    revision = JSON.parse(response.text).upload_revision as number;
+    assert.deepEqual(await programs(), before);
+    assert.equal(records.has(templateKey(template.id)), false);
+    assert.ok(!(await put(2, { ...finish(revision), preview_only: true })).isError);
+    if (offset === 48) break;
+    const snapshot = structuredClone(records);
+    assert.ok((await put(2, finish(revision))).isError);
+    assert.ok((await put(2, part(offset + 24, revision + 1))).isError);
+    assert.ok((await put(2, { ...part(offset + 24, revision), offset: 20 })).isError);
+    assert.ok((await put(2, { ...part(offset + 24, revision), template: input.template })).isError);
+    assert.ok((await put(1, part(offset + 24, revision))).isError);
+    assert.deepEqual(records, snapshot);
+  }
+  const publish = finish(revision!);
+  const snapshot = structuredClone(records);
+  const preview = JSON.parse((await put(2, { ...publish, preview_only: true })).text);
+  assert.ok(preview.valid);
+  assert.equal(preview.summary.per_day.length, 72);
+  assert.ok(preview.summary.per_day.every((d: { exercises: number; sets: number }) => d.exercises === 16 && d.sets === 48));
+  assert.deepEqual(records, snapshot);
+  const success = await put(2, publish);
+  assert.ok(!success.isError, success.text);
+  assert.deepEqual(await put(2, publish), success);
+  assert.equal((await programs()).activeId, template.id);
+  assert.equal(records.get(templateKey(template.id))?.payload, raw);
+});
+
+test("preview lists separate safe locations and fixes for workbook mistakes, and the same save writes nothing", async () => {
+  const { put, records, calls } = await training();
+  const template = paperPlan("invalid");
+  const days = template.days;
+  const first = days[0].items[0];
+  assert.equal(first.type, "exercise");
+  const [group] = first.groups;
+  Object.assign(first, { name: " ", note: "\0" });
+  Object.assign(group, { kind: "PRIVATE", reps: { min: 9, max: 8 }, sets: 0, restSeconds: -1, targetRpe: 7.1,
+    targetRir: 2, amrap: true, perSide: true, rawReps: "", rawRpe: "  ", rawLabel: "\ud800", actualRpe: 8, kg: "14", PRIVATE: "secret" });
+  first.groups.push({ ...group, reps: { seconds: 0 } });
+  days[1].items = [{ id: first.id, type: "note", text: "" }];
+  days[2].optional = true;
+  days[3].items = [];
+  days[4].items = [{ id: "t", type: "exercise", name: "Nebula", groups: [] }];
+  days[5].items = Array.from({ length: 25 }, (_, i) => ({ id: "a" + i, type: "exercise", name: "Blue comet",
+    groups: [{ id: "g", kind: "work", sets: 5, reps: 30, targetRpe: null }] }));
+  days[6].items = Array.from({ length: 101 }, (_, i) => ({ id: "b" + i, type: "note", text: "distant star" }));
+  Object.assign(days[7], { block: 0 });
+  Object.assign(days[8].items[0], { type: "PRIVATE" });
+  Object.assign(days[9].items[0], { groups: [{ id: "g", kind: "work", sets: 1, reps: "30s", targetRpe: null }] });
+  days[10] = days[11];
+  Object.assign(template, { id: "../PRIVATE", importedAt: -1, version: 2, name: "PRIVATE\nstring", home: { goals: "" },
+    readiness: [], maxima: [], sessions: [] });
+  const preview = await put(2, { action: "import", template, preview_only: true });
+  const { valid, refused, summary } = JSON.parse(preview.text);
+  assert.equal(valid, false);
+  assert.ok(summary.per_day.length > 1);
+  const save = await put(2, { action: "import", template });
+  assert.ok(save.isError);
+  assert.deepEqual(JSON.parse(save.text).refused, refused);
+  assert.doesNotMatch(preview.text + save.text, /PRIVATE|secret|paper orbit/);
+  for (const field of ["version", "id", "name", "importedAt", "home.goals", "days[0].items[0].name", "items[0].note",
+    "groups[0].kind", "groups[0].reps", "groups[0].sets", "targetRpe", "restSeconds", "targetRir", "amrap", "perSide",
+    "rawLabel", "rawReps", "rawRpe", "groups[1].id", "reps.seconds", "days[1].items[0].id", "items[0].text", "optional",
+    "template.readiness", "template.maxima", "template.sessions", "groups[0].actualRpe", "groups[0].kg",
+    "days[3].items", "days[4].items[0].groups", "days[5].items", "days[6].items", "days[7]", "items[0].type", "days[9]"]) {
+    assert.ok(refused.some((r: { path: string; message: string }) => r.path.includes(field) && r.message), field);
+  }
+  for (const word of ["Missing required", "Duplicate", "24 exercises", "100 sets", "Unexpected field"]) assert.ok(save.text.includes(word));
+  assert.equal(records.size, 3);
+  assert.ok(!calls.some(c => c.method === "POST"));
+});
+
+test("invalid envelopes, non-exercises, incomplete core days, unknown pages and UTF-8 quotas fail closed", async () => {
+  const { put, records, calls } = await training();
+  const valid = paperPlan("new");
+  const input = { action: "import", template: valid };
+  const bad = async (args: object, message: RegExp) => {
+    const reply = await put(2, args);
+    assert.ok(reply.isError);
+    assert.match(reply.text, message);
+    assert.doesNotMatch(reply.text, /PRIVATE/);
+  };
+  await bad({ ...input, activate: "PRIVATE" }, /activate/);
+  await bad({ ...input, preview_only: "PRIVATE" }, /preview_only/);
+  await bad({ ...input, PRIVATE: true }, /Unexpected field/);
+  await bad({ ...input, program_id: valid.id }, /either/);
+  await bad({ action: "import" }, /template/);
+  await bad({ ...input, template: null }, /template/);
+  await bad({ ...input, template: paperPlan("arc") }, /already exists/);
+  for (const label of ["cardio", "Rest 90s", "stretching", "Option A", "저강도 유산소", "휴식", "스트레칭", "선택사항"]) {
+    const template = paperPlan("labels");
+    Object.assign(template.days[0].items[0], { name: label });
+    await bad({ ...input, template }, /guidance/);
+  }
+  valid.days[0].items = [{ type: "note", id: "note", text: "PRIVATE" }];
+  await bad(input, /required day/);
+  const big = paperPlan("large");
+  for (const [i, day] of big.days.entries()) day.items.push({ id: "n" + i, type: "guidance", text: "별".repeat(programLimits.text) });
+  await bad({ ...input, template: big }, /UTF-8/);
+  const missing = paperPlan("missing");
+  missing.days.pop();
+  await bad({ ...input, template: missing }, /3-4-4/);
+  const fresh = { ...input, template: paperPlan("new") };
+  records.set(indexKey, { revision: 2, payload: "PRIVATE" });
+  await bad(fresh, /Unreadable workout index/);
+  assert.ok(!calls.some(c => c.method === "POST"));
 });
 
 test("program MCP partial logging, memo and set corrections, single guarded advance and explicit jump", async () => {

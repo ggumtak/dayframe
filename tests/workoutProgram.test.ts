@@ -3,11 +3,13 @@ import test from 'node:test';
 import { archive, isWorkoutKey, lift, openDraft, readWorkoutPage, liveKey } from '../packages/shared/workout.ts';
 import {
   type DayRef, dayKey, encodeProgramDraft, encodeProgramPage, groupsKey, indexKey, isProgramKey, logKey, maxKey,
-  type ProgramDay, type ProgramDraft, ProgramError, type ProgramIndex, programLimits, type ProgramRows, type ProgramTemplate,
+  type ProgramDay, type ProgramDraft, ProgramError, type ProgramIndex, programLimits, type ProgramPage, type ProgramRows, type ProgramTemplate,
   type Readiness, readinessKey, readProgramDraft, readProgramPage, type SessionLog, type SetGroup, templateKey, validRpe,
 } from '../packages/shared/workoutProgram.ts';
 import { mergeProgramPages, resolveRow } from '../packages/shared/workoutProgramMerge.ts';
 import { activateProgram, afterFinish, emptyIndex, firstDay, jumpTo, nextDay, registerProgram } from '../packages/shared/workoutProgress.ts';
+import { importProgram } from '../supabase/functions/api/workoutImport.ts';
+import type { ImportInput } from '../supabase/functions/api/workoutProgram.ts';
 
 const start = Date.UTC(2026, 3, 2), date = '2026-04-02';
 const group: SetGroup = { id: 'g', kind: 'top', sets: 1, reps: { min: 3, max: 6 }, targetRpe: 7.5 };
@@ -30,6 +32,144 @@ const log: SessionLog = {
   ] }]],
 };
 const rows = <T extends SessionLog|Readiness>(...values: T[]): ProgramRows<T> => ({ version: 1, rows: values });
+
+// Each request sees a snapshot, the exchange compares revisions per key.
+function transfers() {
+  const records = new Map<string, { revision: number; payload: string | null }>();
+  const db = {
+    read: async (key: string) => records.get(key),
+    save: async (key: string, revision: number, payload: string | null) => {
+      if ((records.get(key)?.revision ?? 0) !== revision) return false;
+      records.set(key, { revision: revision + 1, payload });
+      return true;
+    },
+    fail: (message: string): never => { throw new Error(message); },
+  };
+  const put = (revision: number, input: ImportInput) => importProgram(revision, input,
+    new Map([...records].filter(([key]) => isProgramKey(key))), db);
+  const index = () => readProgramPage(indexKey, records.get(indexKey)!.payload!) as ProgramIndex;
+  return { records, db, put, index };
+}
+
+test('a phone edit during publication wins, and a retry can reuse only the identical unlisted template', async () => {
+  const { put, records, db, index } = transfers();
+  const add = { action: 'import', template, activate: true } as const;
+  await put(0, add);
+  const other = { ...add, template: makeTemplate('other') };
+  const save = db.save;
+  db.save = async (key, revision, payload) => {
+    const saved = await save(key, revision, payload);
+    if (key === templateKey('other')) {
+      const edit = jumpTo(index(), template, { block: 3, week: 2, day: 1 }, index().progress[0].cursorId, 'phone');
+      assert.ok(await save(indexKey, 1, encodeProgramPage(indexKey, edit)));
+    }
+    return saved;
+  };
+  await assert.rejects(put(1, other), /revision/);
+  assert.equal(index().programs.length, 1);
+  const prior = structuredClone(records);
+  await assert.rejects(put(2, { ...other, template: { ...other.template, name: 'Different' } }), /already exists/);
+  assert.deepEqual(records, prior);
+  const saved = await put(2, other);
+  assert.deepEqual(await put(2, other), saved);
+  assert.equal(records.get(templateKey('other'))?.revision, 1);
+  assert.equal(index().activeId, 'other');
+  assert.equal(index().progress[0].cursorId, 'phone');
+  assert.deepEqual(activateProgram(index(), 'x').progress[0].next, { block: 3, week: 2, day: 1 });
+});
+
+test('two clients cannot mix slices, overwrite a newer upload or publish a partial program', async () => {
+  const { put, records } = transfers();
+  const startPart = (id: string) => {
+    const plan = makeTemplate(id);
+    return { action: 'import_part', offset: 0, total_days: 72, template: { ...plan, days: plan.days.slice(0, 24) } } as const;
+  };
+  const a = startPart('luna'), b = startPart('solar');
+  const preview = await put(0, { ...a, preview_only: true });
+  assert.ok('valid' in preview && preview.valid && preview.summary.days === 24);
+  await assert.rejects(put(0, { ...a, total_days: 48 }), /optional days/);
+  assert.equal(records.size, 0);
+  const race = await Promise.allSettled([put(0, a), put(0, b)]);
+  assert.equal(race.filter(r => r.status === 'fulfilled').length, 1);
+  const [winner, other] = race[0].status === 'fulfilled' ? [a, b] : [b, a];
+  const receipt = await put(0, winner);
+  assert.ok('upload_revision' in receipt);
+  const upload_revision = receipt.upload_revision;
+  const before = structuredClone(records);
+  await assert.rejects(put(0, other), /upload_revision/);
+  await assert.rejects(put(0, { ...other, upload_revision, offset: 24 }), /header/);
+  await assert.rejects(put(0, { ...winner, upload_revision, offset: 25 }), /offset/);
+  await assert.rejects(put(0, { ...winner, upload_revision, offset: 24, total_days: 70 }), /total_days/);
+  await assert.rejects(put(1, { ...other, upload_revision }), /revision/);
+  assert.deepEqual(records, before);
+  const restarted = await put(0, { ...other, upload_revision });
+  assert.ok('upload_revision' in restarted && restarted.upload_revision > upload_revision);
+  await assert.rejects(put(0, { ...winner, upload_revision, offset: 24 }), /upload_revision/);
+  assert.ok(![...records.keys()].some(isProgramKey));
+});
+
+test('an upload never publishes core days alone, and a lost final reply preserves finished history', async () => {
+  const { records, put, db, index } = transfers();
+  const advanced = afterFinish(initial, template, log);
+  const seed: [string, ProgramPage][] = [
+    [indexKey, advanced], [templateKey('x'), template], [logKey(start), rows(log)],
+    [readinessKey(date), rows<Readiness>({ id: 'ready', date, sleep: 7 })],
+    [maxKey, { version: 1, rows: [{ id: 'max', date, benchKg: 25 }] }],
+  ];
+  for (const [key, page] of seed) records.set(key, { revision: 1, payload: encodeProgramPage(key, page) });
+  const before = structuredClone(records);
+  const plan = makeTemplate('new');
+  const part = { action: 'import_part', offset: 0, total_days: 72,
+    template: { ...plan, days: plan.days.filter(d => !d.optional) } } as const;
+  const result = await put(1, part);
+  assert.ok('upload_revision' in result);
+  assert.deepEqual(await put(1, part), result);
+  const publish = { action: 'import', program_id: 'new', activate: true, upload_revision: result.upload_revision } as const;
+  await assert.rejects(put(1, publish), /all declared days/);
+  const rest = { ...part, offset: 48, upload_revision: result.upload_revision, template: { ...plan, days: plan.days.filter(d => d.optional) } };
+  await assert.rejects(put(1, { ...rest, template: { ...rest.template, id: 'wrong' } }), /Upload changed/);
+  const complete = await put(1, rest);
+  assert.ok('upload_revision' in complete);
+  await assert.rejects(put(1, publish), /upload_revision/);
+  const input = { ...publish, upload_revision: complete.upload_revision };
+  const preview = await put(1, { ...input, preview_only: true });
+  assert.ok('valid' in preview && preview.valid && preview.summary.days === 72 && preview.summary.optional_days === 24);
+  assert.deepEqual(index(), advanced);
+  assert.ok(!records.has(templateKey('new')));
+  const save = db.save;
+  db.save = async (key, rev, raw) => {
+    const saved = await save(key, rev, raw);
+    if (key === indexKey) throw new Error('lost reply');
+    return saved;
+  };
+  await assert.rejects(put(1, input), /lost reply/);
+  assert.deepEqual(await put(1, input), { revision: 2, program_id: 'new', activeId: 'new' });
+  assert.deepEqual(index().progress[0], advanced.progress[0]);
+  for (const [key, row] of before) if (key !== indexKey) assert.deepEqual(records.get(key), row);
+});
+
+test('unlisted templates, total pages and UTF-8 bytes are included before publishing any import', async () => {
+  const { put, records } = transfers();
+  const input = { action: 'import', template } as const;
+  for (let i = 0; i < programLimits.templates; i++) {
+    const key = templateKey('p' + i);
+    records.set(key, { revision: 1, payload: encodeProgramPage(key, makeTemplate('p' + i)) });
+  }
+  await assert.rejects(put(0, input), /8 workout programs/);
+  records.clear();
+  for (let i = 0; i < programLimits.pages - 1; i++)
+    records.set(logKey(start, i), { revision: 1, payload: '{"version":1,"rows":[]}' });
+  await assert.rejects(put(0, input), /page limit/);
+  records.clear();
+  const payload = '{"version":1,"rows":[]}'.padEnd(programLimits.pageBytes);
+  for (let i = 0; i < programLimits.accountBytes / programLimits.pageBytes; i++)
+    records.set(logKey(start, i), { revision: 1, payload });
+  await assert.rejects(put(0, input), /account byte/);
+  records.clear();
+  records.set(maxKey, { revision: 1, payload: payload + ' ' });
+  await assert.rejects(put(0, input), /page exceeds/);
+  assert.equal(records.size, 1);
+});
 
 test('new records have disjoint, RPC-compatible keys and versioned payloads', () => {
   for (const key of [indexKey, templateKey('a-1'), maxKey, readinessKey(date), logKey(start), logKey(start, 1, true), groupsKey]) {

@@ -83,6 +83,7 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |X1 workout routines|Workout tab|workout book|`edit_workout_routine`, `add_workout_routine`, `delete_workout_routine`, `reorder_workout_routines`, `restore_workout_routines`, `delete_workout_record`|`get_workout_routines`, `set_workout_routines`, `delete_task` area `workouts`|routines none; a workout record personal|yes|deletes confirm; MCP exact name + token|app toast; previous copy|record sync; restoring online only|mcp.test, record-deletes.test, routineEdits.test, recordCommands.test|implemented|
 |X2 workout memos and tips|Workout session|workout book|`set_workout_memo`, `set_workout_tip`|`get_personal_record` workout_month, workout_memos, workout_tips, `set_workout_routines` memo, tip|personal|yes|no|older text kept|record sync|workspaceCommands.test, mcp.test|implemented|
 |X3 workout program|Program screen|program pages|`set_workout_program`|`get_personal_record` workout_program, workout_readiness, workout_1rm, workout_sets, `set_workout_routines` program|personal|yes|no|revision guard|online only|workspaceCommands.test, mcp.test|implemented|
+|X4 import or switch workout program|Program → 엑셀 가져오기|new template and index|에일리 has no workbook input. Use the phone importer or an external assistant.|`get_workout_routines` view programs, `set_workout_routines` program import (preview_only, activate), import_part for large plans|personal|yes|phone save tap, MCP explicit request|activate earlier program at its saved position|phone record sync, MCP online|workbook.test, mcp.test|implemented|
 |A1 navigation|Every screen|router|`open_screen`, `open_task`, `open_list`, `open_habit`|none|—|yes|no|—|local|workspaceCommands.test|phone-only|
 |A2 tab bar|Settings → 탭|settings synced per field with the account (`dayframe-last-tab-v1` stays on the device)|`hide_tab`, `show_tab`, `reorder_tabs`|`edit_item` settings `tab_order`, `hidden_tabs`|personal|yes|no|app toast|settings sync|workspaceCommands.test, settings.test|implemented|
 |A3 app settings, views and sorts|Settings, screen menus|settings synced per field with the account, `new_task_date` on the profile|`update_setting`|`get_personal_record` settings, `edit_item` settings with its version; the day start and the focus guard are read-only there|personal|yes|no|app toast|settings sync, checked by a read after the write|ai.test, moreSettings.test, settings.test|implemented|
@@ -162,7 +163,7 @@ params or new `area` values.
 |`get_day_types`|D2, D3, H7|
 |`merge_day_type`, `delete_day_type`|D2|
 |`get_skincare_routine`, `set_skincare_routine`|K1|
-|`get_workout_routines`, `set_workout_routines`|X1|
+|`get_workout_routines`, `set_workout_routines`|X1–X4|
 |`list_tasks`|T15|
 |`add_task`|T1, T6, T11, T12, T19|
 |`update_task`|T2, T3, T5, T11, T12, T19|
@@ -185,7 +186,9 @@ Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, 
 ## Synced record inventory
 
 Every generic mirrored record key (`recordKeys`) and the row that covers it. Planning, drafts, bindings and program
-pages live in their own books and are covered by rows P1–P6 and X3.
+pages live in their own books and are covered by rows P1–P6 and X3–X4. X4 also uses two private account
+records outside the program book. `dayframe-mcp-workout-upload-v1` holds the unfinished transfer and
+`dayframe-mcp-workout-save-v1` identifies the most recent import for retries.
 
 |Record|Row|
 |---|---|

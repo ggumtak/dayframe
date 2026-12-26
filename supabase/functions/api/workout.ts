@@ -180,7 +180,25 @@ async function saveWriting(db: Supabase, { revision, memo, tip }: z.infer<typeof
 export async function setWorkoutRoutines(db: Supabase, args: unknown, zone?: string) {
   const parsed = input.safeParse(args);
   if (!parsed.success) {
-    if (args && typeof args === "object" && "program" in args) throw new ProgramFailure();
+    if (args && typeof args === "object" && "program" in args) {
+      const program = args.program;
+      if (program && typeof program === "object" && "action" in program &&
+        (program.action === "import" || program.action === "import_part")) {
+        // Zod messages can include unknown field names from the workbook.
+        const hints: Record<string, string> = {
+          revision: "Supply the nonnegative index revision from view programs.",
+          activate: "Use true or false.", preview_only: "Use true or false.",
+          total_days: "Use an integer from 48 to 72.", offset: "Use a day offset from 0 to 71.",
+          upload_revision: "Use the positive revision returned by import_part.",
+          program_id: "Use the uploaded template ID.", template: "Supply a ProgramTemplate object.",
+        };
+        throw new ProgramFailure(JSON.stringify({ refused: parsed.error.issues.map(issue => ({
+          path: issue.path.join(".") || "arguments", message: issue.code === "unrecognized_keys"
+            ? "Unexpected field. Use only the fields for this action." : hints[String(issue.path.at(-1))] ?? "Invalid import argument.",
+        })) }));
+      }
+      throw new ProgramFailure();
+    }
     const issue = parsed.error.issues[0];
     throw new InvalidWorkout([issue.path.join("."), issue.message].filter(Boolean).join(" — "));
   }
