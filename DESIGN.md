@@ -73,7 +73,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   solid, hollow and red dots indicate open tasks, repeat previews and overdue tasks. The month picker uses the same dots.
   Below the dates, the ring and counters cover the whole day, including habits shown as list rows. The time filter below
   changes the list and quick-add time. 목록 · 타임라인 · 매트릭스 are directly accessible beside the summary. On wide
-  tablets the timeline already sits beside the list. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter.
+  tablets the timeline already sits beside the list. 습관 has `전체 · 출근하는 날 · 쉬는 날` under ⋯ → 보기, a view filter
+  that says so in one line above the list while it is on.
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
   of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 예정
@@ -97,7 +98,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
   the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
-  expand or collapse button. 습관 shows achieved counts above the daily bars. 
+  expand or collapse button. 기록 한눈에 보기 shows achieved counts above the daily bars.
 - **집중** does one thing: one session. Before a start it holds the four named modes, the clock (its one sheet has the
   length, the sets and the breaks), a grey line that says what the next press runs, the last three lengths used, one line for
   what it is for, 집중 시작, and today's time. While it runs there is ⋯, what it is for, 일시정지, `+5분` and 완료; 취소 takes the
@@ -108,7 +109,12 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
   uses the title 이번 주 연습. Wishes stay in 기록 with a link in each direction.
-- **습관** opens on the habit list. A single slim 습관 · 피부 strip sits under the header. Keep the list mounted
+- **습관** is for recording today. Under the header and the 습관 · 피부 strip: `기록 보기` with this week's %, `어제 빠진
+  습관 n개` only when a daily habit was due yesterday and has nothing recorded, then today's habits by time of day. A row
+  is the name (opens the habit), one grey line (streak, week count, sets or steps) and one ring that records a unit; a
+  habit with steps adds `n단계 시작`. Settled rows stay in place in quiet ink. Habits that are off today fold into one line
+  at the bottom. The week squares, timer, amount and steps live on the habit's page, the day bars in 기록 한눈에 보기, and
+  the view filter, 오늘 남은 습관, 순서 바꾸기, 보관한 습관 and routine runs under ⋯. Text here is 20, 16 and 13 only. Keep the list mounted
   during a switch so the scroll position, filter, selection and active routine survive. Load skincare only on demand.
   The 피부 section opens on today's logical weekday and shows morning and evening products together. The current
   period uses the accent. Whole rows toggle today's checks. Other weekdays and the week overview are read-only.
@@ -180,10 +186,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 2. **Sortable lists** (할 일, 목록 in 직접 정렬, 습관, 버킷리스트): hold and drag to reorder; on task rows, release in place enters
    multi-select with that row selected and the BatchBar shown. On 할 일 the habit rows (습관 표시 = 할 일 목록) share the
    same rounded-square checkbox and swipe gestures as tasks, open `/habit/[id]` on body tap, and drag-reorder only on
-   long press (no adjust sheet or multi-select on release). On 습관, long-pressing a habit card header drags across
-   `아침 · 오후 · 저녁 · 언제든` groups (automatically updating its `timeOfDay`). A tap on a 7-day strip square ticks that
+   long press (no adjust sheet or multi-select on release). On 습관, long-pressing a habit row drags across
+   `아침 · 오후 · 저녁 · 언제든` groups that hold a habit (automatically updating its `timeOfDay`; 순서 바꾸기 also shows the empty ones). On the habit's
+   page, a tap on a week square ticks that
    day (today or before) with undo, or opens that day's amount for a habit with a number to reach; a hold on the square
-   ticks it too. The name and the rest of the card open `/habit/[id]`. A drop switches 할 일 to 직접 정렬 (one order for every day: rows not on the day shown are
+   ticks it too. The name and the rest of a 습관 row open `/habit/[id]`. A drop switches 할 일 to 직접 정렬 (one order for every day: rows not on the day shown are
    skipped). Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
 3. **A subtask is never deleted or given the parent's `TaskMenu` by a long press.** It opens `SubtaskMenu`: 이름 수정,
    상위 할 일로 분리, 세부 설정 열기, divider, 삭제 (danger, with undo).

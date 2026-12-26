@@ -24,7 +24,7 @@ import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from '@/fea
 import { habitLook, startDateLabel } from '@/features/habits/display';
 import { dayMet, dayTarget, logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
-import { showHabitUndoToast } from '@/features/habits/HabitCard';
+import { HabitWeek, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { changeHabitGoal } from '@/features/habits/habitGoalChange';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { getHabitMetaMap, HABIT_TIME_GROUPS, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
@@ -36,6 +36,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdaysLabel } from '@/features/habits/schedule';
+import { maxDayCount } from '@/features/habits/todayList';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -53,7 +54,7 @@ import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
-import type { HabitCadence, HabitLogStatus, Priority } from '@/lib/shared';
+import type { HabitCadence, HabitLog, HabitLogStatus, Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
@@ -129,6 +130,8 @@ function DetailCheckInRing({
     </Pressable>
   );
 }
+
+const NO_LOGS: HabitLog[] = [];
 
 export default function HabitDetail() {
   const { colors } = useTheme();
@@ -234,9 +237,10 @@ export default function HabitDetail() {
     const prev = latest.todayLog;
     const prevStatus = prev?.status ?? null;
     const prevCount = prev?.count ?? 0;
-    actions.setLog({ habitId: habit.id, date: key, status: nextStatus, count: nextCount });
+    const written = { habitId: habit.id, date: key, status: nextStatus, count: nextCount };
+    actions.setLog(written);
     showHabitUndoToast(message, () => {
-      actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+      actions.undoLog(written, { habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
   };
 
@@ -468,9 +472,10 @@ export default function HabitDetail() {
     const next = nextCheckIn(habit, todayCount, todayProgress);
     if (next.reaches) haptic.success();
     else haptic.light();
-    actions.setLog({ habitId: habit.id, date: todayIso, status: next.status, count: next.count });
+    const written = { habitId: habit.id, date: todayIso, status: next.status, count: next.count };
+    actions.setLog(written);
     showHabitUndoToast(checkInMessage(habit, todayProgress, next.count), () => {
-      actions.setLog({ habitId: habit.id, date: todayIso, status: prevStatus, count: prevCount });
+      actions.undoLog(written, { habitId: habit.id, date: todayIso, status: prevStatus, count: prevCount });
     });
   };
 
@@ -505,7 +510,7 @@ export default function HabitDetail() {
     const daySheetCount = latest.todayCount;
     // Protect 'skipped'/'frozen' from being accidentally cleared by tapping `-` at 0.
     if (delta < 0 && daySheetCount <= 0) return;
-    const maxCount = Math.max(habit.target_count * 2, 99);
+    const maxCount = maxDayCount(habit.target_count);
     const nextCount = Math.max(0, Math.min(maxCount, daySheetCount + delta));
     if (nextCount === daySheetCount) return;
     const prefix = daySheetLabel === '오늘' ? '' : `${daySheetLabel} `;
@@ -606,6 +611,26 @@ export default function HabitDetail() {
                       setDaySheetDate(day);
                     }}
                   />
+                </View>
+                {singleDetails.get(habit.id)?.logsMissing ? null : (
+                  <HabitWeek
+                    habit={habit} logs={logs ?? NO_LOGS} day={day} weekdays={meta?.weekdays} startOfWeek={prefs.startOfWeek}
+                    onAdjustDay={(date) => setDaySheetDate(Temporal.PlainDate.from(date))} />
+                )}
+                <View style={styles.heroActions}>
+                  <Pressable accessibilityRole="button" onPress={openFocus} style={({ pressed }) => [
+                    styles.heroAction, { borderColor: colors.control }, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                    <Txt variant="smallStrong" tone="accent">집중 시작</Txt>
+                  </Pressable>
+                  <Pressable accessibilityRole="button"
+                    onPress={() => {
+                      haptic.tap();
+                      setDaySheetDate(day);
+                    }}
+                    style={({ pressed }) => [
+                      styles.heroAction, { borderColor: colors.control }, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                    <Txt variant="smallStrong" tone="accent">오늘 기록 바꾸기</Txt>
+                  </Pressable>
                 </View>
                 <Divider />
               </>
@@ -867,17 +892,7 @@ export default function HabitDetail() {
                         });
                         safeBack();
                       }} />
-                  ) : (
-                    <>
-                      <Row icon="clock" label="집중 시작" onPress={openFocus} />
-                      <Row
-                        icon="pause-circle" label="오늘 기록 바꾸기" detail="쉬어가기 · 건너뛰기"
-                        onPress={() => {
-                          haptic.tap();
-                          setDaySheetDate(day);
-                        }} />
-                    </>
-                  )}
+                  ) : null}
                   <HabitAppRows habitId={habit.id} />
                   <Row icon="smile" label="아이콘과 응원 문구" onPress={openLook} />
                   <Row
@@ -1087,6 +1102,11 @@ export default function HabitDetail() {
 }
 
 const styles = StyleSheet.create({
+  heroActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  heroAction: {
+    minHeight: 48, flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.md,
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill,
+  },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   heroText: { flex: 1, minWidth: 0, gap: 2 },
   ringBtn: { width: RING_SIZE, height: RING_SIZE, alignItems: 'center', justifyContent: 'center' },

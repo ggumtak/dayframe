@@ -6,9 +6,11 @@ export function showHabitUndoToast(
   message: string,
   restore: () => void,
   cheer = false,
+  extra?: { label: string; onPress: () => void },
 ) {
   showToast(message, {
     cheer,
+    extra,
     actionLabel: '실행 취소',
     onAction: () => {
       haptic.light();

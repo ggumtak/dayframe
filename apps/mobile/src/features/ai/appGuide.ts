@@ -38,7 +38,7 @@ const guides: Record<TabName, string> = {
   index: '상단 주간 달력에서 날짜를 고르고, 진행률 옆에서 목록·타임라인·매트릭스를 바꿔요. 시간대 옆 +로 할 일을 추가해요. 진행률을 누르면 하루 한눈에가 열려요. ' + runCopy.guide,
   inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
-  habits: '하루 유형 관리에서 기본·추가 유형을 보고 비서가 합치거나 삭제한 유형과 연결을 되돌려요. 주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
+  habits: '하루 유형 관리에서 기본·추가 유형을 보고 비서가 합치거나 삭제한 유형과 연결을 되돌려요. 오른쪽 위 더 보기에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 뽀모도로·타이머·스톱워치·명상을 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 기록을 봐요.',
   workout: '운동 루틴 · 세트 · 휴식 · 슈퍼세트. 한 줄 메모는 운동 기록에서 고쳐요. 종목 메뉴에서 메모 기록과 루틴 공통 팁을 열어요. 비서에게는 자료 → 운동을 첨부해요. 대체 운동은 비고 마지막 줄에 “대체: 가짜 운동 A, 가짜 운동 B”처럼 쉼표로 구분해요. ' + programGuide,
   growth: '연습 기록 · 이번 주 한 가지 · 처음과 지금 · 자기계발 · 목표',
@@ -56,10 +56,10 @@ const other: GuideEntry[] = [
   { id: 'routines', title: '루틴', icon: 'play', location: '습관', description: '습관을 정해 둔 순서로 실행해요.', route: '/routines' },
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
-  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 더 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
+  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
   { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
-  { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 이번 주 달성률 옆', description: '미완료 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
+  { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', description: '미완료 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
   { id: 'handoff', title: 'AI랑 읽기', icon: 'share', location: '기록 → 관찰일기', description: '기간을 골라 일기를 복사하거나 파일로 저장해서 원하는 AI에게 건넬 수 있어요.', route: '/diary?section=thought&handoff=1' },
   { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
@@ -85,6 +85,8 @@ export function appGuide(config: TabBarConfig, android: boolean, width = Infinit
     id, title: TAB_LABELS[id], icon: TAB_ICONS[id], description: guides[id],
     location: index < bar.length ? '하단 ' + (index + 1) + '번째' : index < shown.length ? '하단 더' : '숨긴 탭 · 설정에서 열기',
     route: id === 'index' ? '/' : '/' + id,
+    // Not named on the page any more, but still what people type to find it.
+    ...(id === 'focus' ? { search: '하루 목표 오늘의 추천 집중 추천' } : {}),
   }));
   return [...tabs, ...other, ...availableScreens(android).map(screen => {
     const domain = SETTINGS_DOMAINS.find(d => d.id === screen.domain);

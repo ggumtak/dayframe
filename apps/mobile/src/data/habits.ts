@@ -17,6 +17,7 @@ import { availableHistory, historyFrom, inheritHistory, markHistory } from './ha
 import { replaceHabit, type ReplaceHabitVars } from './habitReplace';
 import { keys, writes } from './keys';
 import { applyOptimisticHabitLog, applyOptimisticHabitStats } from './optimistic';
+import { takeBackWrite } from './takeBack';
 
 const scope = { id: 'dayframe-writes' };
 const EMPTY_LOGS: HabitLog[] = [];
@@ -105,31 +106,34 @@ queryClient.setMutationDefaults(writes.replaceHabit, {
 /** Sets one day's total. A null status clears the day. */
 export interface SetHabitLogVars { habitId: string; date: string; status: HabitLogStatus | null; count: number }
 
+/** Shows a day's record before the server has it. */
+async function showLog(vars: SetHabitLogVars) {
+  // Update optimistic logs and stats synchronously BEFORE yielding to `hold(...)`, so rapid taps on multi-count
+  // habits always read the already-incremented cache instead of dropping increments.
+  const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find((item) => item.id === vars.habitId);
+  // Cancellation reverts a fetching query synchronously. Cancel before writing, so that
+  // the revert cannot erase the tap or its coverage while an offline refetch is paused.
+  const held = hold(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId));
+  const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId));
+  if (!before) return held;
+  const after = applyOptimisticHabitLog(before, vars);
+  const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.habitId), after);
+  if (stored) inheritHistory(before, stored);
+  if (habit) {
+    const logicalDate = logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString();
+    // Nudge the streak right away across any dated stats query; the server's figures replace this once the write lands.
+    queryClient.setQueriesData<HabitStats>({ queryKey: keys.habitStats(vars.habitId) }, (stats) =>
+      applyOptimisticHabitStats(stats, habit, before, after, vars.date, logicalDate));
+  }
+  await held;
+}
+
 queryClient.setMutationDefaults(writes.setHabitLog, {
   scope,
   mutationFn: (vars: SetHabitLogVars) => (vars.status === null
     ? api.deleteHabitLog(vars.habitId, vars.date)
     : api.setHabitLog(vars.habitId, vars.date, { status: vars.status, count: vars.count })),
-  onMutate: async (vars: SetHabitLogVars) => {
-    // Update optimistic logs and stats synchronously BEFORE yielding to `hold(...)`, so rapid taps on multi-count
-    // habits always read the already-incremented cache instead of dropping increments.
-    const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find((item) => item.id === vars.habitId);
-    // Cancellation reverts a fetching query synchronously. Cancel before writing, so that
-    // the revert cannot erase the tap or its coverage while an offline refetch is paused.
-    const held = hold(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId));
-    const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId));
-    if (!before) return held;
-    const after = applyOptimisticHabitLog(before, vars);
-    const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.habitId), after);
-    if (stored) inheritHistory(before, stored);
-    if (habit) {
-      const logicalDate = logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString();
-      // Nudge the streak right away across any dated stats query; the server's figures replace this once the write lands.
-      queryClient.setQueriesData<HabitStats>({ queryKey: keys.habitStats(vars.habitId) }, (stats) =>
-        applyOptimisticHabitStats(stats, habit, before, after, vars.date, logicalDate));
-    }
-    await held;
-  },
+  onMutate: showLog,
   onSettled: (_data: unknown, _error: unknown, vars: SetHabitLogVars) =>
     settle(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId)),
 });
@@ -316,6 +320,17 @@ export function useHabitActions() {
       if (!requireHabitHistory(vars.habitId, vars.date)) return false;
       setLog(vars);
       return true;
+    },
+    /** Undo of `written` (the object given to setLog): back to `before`. Nothing is sent when `written` never was. */
+    undoLog: (written: SetHabitLogVars, before: SetHabitLogVars) => {
+      if (!requireHabitHistory(before.habitId, before.date)) return;
+      const sameDay = (vars: SetHabitLogVars) => vars.habitId === before.habitId && vars.date === before.date;
+      if (!takeBackWrite(queryClient, writes.setHabitLog, written, sameDay)) return setLog(before);
+      void showLog(before);
+      // Read again on reconnect: another device may have recorded that day.
+      for (const queryKey of [keys.habitLogs(before.habitId), keys.habitStats(before.habitId)]) {
+        void queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+      }
     },
   }), [create, update, remove, setLog]);
 }
