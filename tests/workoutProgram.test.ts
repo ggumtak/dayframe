@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archive, isWorkoutKey, lift, openDraft, readWorkoutPage, liveKey } from '../packages/shared/workout.ts';
 import {
-  type DayRef, dayKey, encodeProgramDraft, encodeProgramPage, groupsKey, indexKey, isProgramKey, logKey, maxKey,
+  bytesOf, type DayRef, dayKey, encodeProgramDraft, encodeProgramPage, groupsKey, indexKey, isProgramKey, logKey, maxKey,
   type ProgramDay, type ProgramDraft, ProgramError, type ProgramIndex, programLimits, type ProgramPage, type ProgramRows, type ProgramTemplate,
   type Readiness, readinessKey, readProgramDraft, readProgramPage, type SessionLog, type SetGroup, templateKey, validRpe,
 } from '../packages/shared/workoutProgram.ts';
@@ -69,10 +69,10 @@ test('a phone edit during publication wins, and a retry can reuse only the ident
   assert.equal(index().programs.length, 1);
   const prior = structuredClone(records);
   await assert.rejects(put(2, { ...other, template: { ...other.template, name: 'Different' } }),
-    /unlisted.*resend.*unchanged.*new ID/i);
+    /use a new ID/i);
   assert.deepEqual(records, prior);
-  const saved = await put(2, other);
-  assert.deepEqual(await put(2, other), saved);
+  assert.deepEqual(await put(2, other), { revision: 3, program_id: 'other', activeId: 'other', previousActiveId: 'x' });
+  assert.deepEqual(await put(2, other), { revision: 3, program_id: 'other', activeId: 'other' });
   assert.equal(records.get(templateKey('other'))?.revision, 1);
   assert.equal(index().activeId, 'other');
   assert.equal(index().progress[0].cursorId, 'phone');
@@ -83,68 +83,85 @@ test('a phone edit during publication wins, and a retry can reuse only the ident
   assert.equal(records.get(templateKey('other'))?.revision, 1);
 });
 
-test('an unreadable save record never gets carried into the next import', async () => {
-  const { put, records } = transfers();
-  await put(0, { action: 'import', template });
-  const key = [...records.keys()].find(k => !isProgramKey(k))!;
-  const row = records.get(key)!;
-  const receipt = JSON.parse(row.payload)[0];
-  row.payload = JSON.stringify([{ ...receipt, extra: 'unexpected' }]);
-  const before = structuredClone(records);
-  await assert.rejects(put(1, { action: 'import', template: makeTemplate('other') }), /unreadable.*save/i);
-  assert.deepEqual(records, before);
-});
-
-test('an interrupted reservation never expires into a competing write and can be completed with the original ID', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: start });
+test('cutting the first write leaves only a readable plan and never holds up a different ID', async () => {
   const { db, records, put, index } = transfers();
   const input = { action: 'import', template } as const;
   const save = db.save;
   db.save = async (key, revision, raw) => {
     await save(key, revision, raw);
-    throw new Error('lost reservation reply');
+    throw new Error('lost reply');
   };
-  await assert.rejects(put(0, input), /lost reservation/);
+  await assert.rejects(put(0, input), /lost reply/);
   db.save = save;
-  t.mock.timers.tick(600_000);
-  await assert.rejects(put(0, { ...input, template: makeTemplate('other') }), /unfinished.*resend/i);
-  assert.ok(![...records.keys()].some(isProgramKey));
-  await put(0, input);
-  assert.deepEqual(index().programs.map(p => p.id), ['x']);
+  assert.deepEqual([...records.keys()], [templateKey('x')]);
+  assert.deepEqual(readProgramPage(templateKey('x'), records.get(templateKey('x'))!.payload), template);
+  await assert.rejects(put(0, { ...input, template: { ...template, name: 'Another' } }), /use a new ID/i);
+  await put(0, { ...input, template: makeTemplate('other') });
+  await put(1, input);
+  assert.deepEqual(index().programs.map(p => p.id), ['other', 'x']);
+  assert.equal(records.size, 3);
+  assert.equal(records.get(templateKey('x'))?.revision, 1);
 });
 
-test('a stalled import holds its slot across a phone jump, a different import and a lost reply', async () => {
+test('one simultaneous import per connection can take 23 stored plans to 28 without losing a listing', async () => {
+  const { records, put, index } = transfers();
+  let before = emptyIndex();
+  for (let i = 0; i < 23; i++) {
+    const plan = makeTemplate('p' + i), key = templateKey(plan.id);
+    records.set(key, { revision: 1, payload: encodeProgramPage(key, plan) });
+    before = registerProgram(before, plan, 'cursor-' + i);
+  }
+  records.set(indexKey, { revision: 23, payload: encodeProgramPage(indexKey, before) });
+  const plans = Array.from({ length: 5 }, (_, i) => ({ action: 'import', template: makeTemplate('r' + i) } as const));
+  const results = await Promise.allSettled(plans.map(input => put(23, input)));
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(index().programs.length, 24);
+  assert.equal(records.size, 28 + 1);
+  for (const input of plans) await put(records.get(indexKey)!.revision, input);
+  assert.deepEqual(index().programs.slice(0, 23), before.programs);
+  assert.deepEqual(index().progress.slice(0, 23), before.progress);
+  assert.deepEqual(index().programs.slice(23).map(p => p.id).sort(), plans.map(p => p.template.id));
+  assert.equal(records.get(indexKey)!.revision, 28);
+  for (const [key, row] of records) if (key !== indexKey) assert.equal(row.revision, 1);
+});
+
+test('the reserve is for new templates only. A retry can list at the hard page and byte limits', async () => {
   const { records, db, put, index } = transfers();
-  const add = (id: string) => ({ action: 'import', template: makeTemplate(id), activate: true } as const);
-  await put(0, add('x'));
-  const save = db.save;
-  let competing: PromiseSettledResult<unknown>[] = [];
-  db.save = async (key, rev, raw) => {
-    if (key === templateKey('north')) {
-      const moved = jumpTo(index(), template, { block: 2, week: 1, day: 3 }, index().progress[0].cursorId, 'phone');
-      assert.ok(await save(indexKey, 1, encodeProgramPage(indexKey, moved)));
-      competing = await Promise.allSettled([put(2, add('south'))]);
-      await save(key, rev, raw);
-      throw new Error('cut off');
-    }
-    return save(key, rev, raw);
+  const input = { action: 'import', template } as const;
+  const raw = encodeProgramPage(templateKey('x'), template);
+  const listing = encodeProgramPage(indexKey, registerProgram(emptyIndex(), template, 'x'.repeat(36), false));
+  const payload = '{"version":1,"rows":[]}';
+  let bytes = programLimits.accountBytes - bytesOf(raw) - bytesOf(listing);
+  for (let i = 0; i < programLimits.pages - 2; i++) {
+    const length = Math.min(programLimits.pageBytes, bytes - (programLimits.pages - 3 - i) * payload.length);
+    records.set(logKey(start, i), { revision: 1, payload: payload.padEnd(length) });
+    bytes -= length;
+  }
+  await assert.rejects(put(0, input), /page limit/);
+  records.set(templateKey('x'), { revision: 1, payload: raw });
+  const last = records.get(logKey(start, programLimits.pages - 3))!;
+  last.payload += ' ';
+  await assert.rejects(put(0, input), /account.*16 MiB/i);
+  last.payload = payload;
+  const reads = db.read;
+  let writes = 0;
+  db.read = keys => {
+    assert.equal(writes, 0);
+    assert.ok(keys.length <= 32);
+    return reads(keys);
   };
-  await assert.rejects(put(1, add('north')), /cut off/);
-  assert.equal(competing[0].status, 'rejected');
-  assert.equal(index().progress[0].cursorId, 'phone');
-  await assert.rejects(put(2, add('east')), /resend/i);
-  assert.deepEqual([...records.keys()].filter(isProgramKey).sort(), [indexKey, templateKey('north'), templateKey('x')]);
-  await assert.rejects(put(0, add('north')), /revision/);
-  await put(1, add('north'));
-  assert.equal(index().progress[0].cursorId, 'phone');
-  const advanced = jumpTo(index(), makeTemplate('north'), { block: 1, week: 1, day: 2 }, index().progress[1].cursorId, 'later');
-  assert.ok(await save(indexKey, 3, encodeProgramPage(indexKey, advanced)));
-  await put(4, add('south'));
-  const snapshot = structuredClone(records);
-  assert.deepEqual(await put(1, add('north')),
-    { revision: 5, program_id: 'north', previousActiveId: 'x', activeId: 'south' });
-  assert.deepEqual(records, snapshot);
-  assert.equal(index().progress[1].cursorId, 'later');
+  const save = db.save;
+  db.save = (key, rev, value) => {
+    assert.equal(key, indexKey);
+    writes++;
+    return save(key, rev, value);
+  };
+  const preview = await put(0, { ...input, preview_only: true });
+  assert.ok('valid' in preview && preview.valid);
+  await put(0, input);
+  assert.equal(writes, 1);
+  assert.equal(records.size, programLimits.pages);
+  assert.equal(index().programs[0].id, 'x');
 });
 
 test('an interrupted switch cannot override a subsequent phone selection with a stale revision', async () => {
@@ -161,12 +178,18 @@ test('an interrupted switch cannot override a subsequent phone selection with a 
   db.save = save;
   assert.ok(await save(indexKey, 1, encodeProgramPage(indexKey, activateProgram(index(), null))));
   const before = structuredClone(records);
-  await assert.rejects(put(1, add), /revision/);
+  await assert.rejects(put(1, add), (error: Error) => {
+    const failure = JSON.parse(error.message);
+    assert.equal(failure.revision, 2);
+    assert.equal(failure.activeId, null);
+    assert.ok(!('previousActiveId' in failure));
+    return true;
+  });
   assert.deepEqual(records, before);
   assert.deepEqual(await put(2, add), { revision: 3, program_id: 'other', activeId: 'other', previousActiveId: null });
 });
 
-test('a lost final reply followed by progress preserves finished history and the original previous selection', async () => {
+test('a lost final reply followed by progress reports only the current selection and preserves finished history', async () => {
   const { records, put, db, index } = transfers();
   const advanced = afterFinish(initial, template, log);
   const seed: [string, ProgramPage][] = [
@@ -187,11 +210,11 @@ test('a lost final reply followed by progress preserves finished history and the
   await assert.rejects(put(1, input), /lost reply/);
   const moved = jumpTo(index(), plan, { block: 2, week: 1, day: 1 }, index().progress[1].cursorId, 'later');
   assert.ok(await save(indexKey, 2, encodeProgramPage(indexKey, moved)));
-  assert.deepEqual(await put(1, input), { revision: 3, program_id: 'new', activeId: 'new', previousActiveId: 'x' });
+  assert.deepEqual(await put(1, input), { revision: 3, program_id: 'new', activeId: 'new' });
   assert.deepEqual(index(), moved);
   assert.deepEqual(index().progress[0], advanced.progress[0]);
   for (const [key, row] of before) if (key !== indexKey) assert.deepEqual(records.get(key), row);
-  for (const [key, row] of records) if (!isProgramKey(key)) assert.doesNotMatch(String(row.payload), /Orbit|Moon spool|groups|days/);
+  assert.ok([...records.keys()].every(isProgramKey));
 });
 
 test('unlisted templates, total pages and UTF-8 bytes are included before publishing any import', async () => {
@@ -201,7 +224,7 @@ test('unlisted templates, total pages and UTF-8 bytes are included before publis
     const key = templateKey('p' + i);
     records.set(key, { revision: 1, payload: encodeProgramPage(key, makeTemplate('p' + i)) });
   }
-  await assert.rejects(put(0, input), /8 .*templates/);
+  await assert.rejects(put(0, input), /40 .*templates/);
   records.clear();
   for (let i = 0; i < programLimits.pages - 1; i++)
     records.set(logKey(start, i), { revision: 1, payload: '{"version":1,"rows":[]}' });
@@ -235,6 +258,19 @@ test('the import measures only enough pages to prove the quota, without rejectin
   assert.ok('valid' in preview && preview.valid);
   assert.equal(measured.length, 1);
   assert.equal(records.size, 48);
+});
+
+test('listing an existing template uses its actual bytes and skips history well below the hard cap', async () => {
+  const { put, records, db } = transfers();
+  const key = templateKey('x');
+  records.set(key, { revision: 1, payload: encodeProgramPage(key, template) });
+  for (let i = 0; i < 63; i++) records.set(logKey(start, i), { revision: 1, payload: '{"version":1,"rows":[]}' });
+  const read = db.read;
+  const requested: string[][] = [];
+  db.read = keys => { requested.push(keys); return read(keys); };
+  await put(0, { action: 'import', template });
+  assert.deepEqual(requested, [[indexKey, key]]);
+  assert.equal(records.get(key)?.revision, 1);
 });
 
 test('new records have disjoint, RPC-compatible keys and versioned payloads', () => {

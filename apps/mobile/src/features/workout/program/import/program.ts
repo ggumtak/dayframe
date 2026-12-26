@@ -1,7 +1,7 @@
 import {
   dayKey, type DayRef, type PlanExercise, type ProgramDay, programLimits, type SetGroup,
 } from '../../../../../../../packages/shared/workoutProgram.ts';
-import { compact, prescription } from '../../../../../../../packages/shared/workoutPlan.ts';
+import { compact, groupKind, prescription } from '../../../../../../../packages/shared/workoutPlan.ts';
 import { ensure, type Yield } from './limits.ts';
 import type { Cells, Sheet } from './sheet.ts';
 
@@ -100,10 +100,7 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
         exercise = undefined;
         continue;
       }
-      const type = compact(heading);
-      const kind = /^(?:warm-?up|워밍업|웜업|준비)(?:세트|set)?$/.test(type) ? 'warmup' :
-        /^(?:top|탑|톱)(?:세트|set)?$/.test(type) ? 'top' :
-        /^(?:back-?off|백오프)(?:세트|set)?$/.test(type) ? 'backoff' : 'work';
+      const kind = groupKind(heading) ?? 'work';
       const group: SetGroup = { id: 'g' + n, kind, ...target };
       if (kind === 'work' && heading) group.rawLabel = heading;
       if (title) {

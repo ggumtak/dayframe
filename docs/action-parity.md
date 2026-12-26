@@ -186,9 +186,8 @@ Areas: `thought`, `mistakes`, `weekly_memo`, `insights`, `bucket`, `practices`, 
 ## Synced record inventory
 
 Every generic mirrored record key (`recordKeys`) and the row that covers it. Planning, drafts, bindings and program
-pages live in their own books and are covered by rows P1–P6 and X3–X4. X4 uses one private account record,
-`dayframe-mcp-workout-save-v1`, to serialize template creation and remember the previous selection for retries.
-It stores only program IDs, activation flags and the index revisions used for those saves.
+pages live in their own books and are covered by rows P1–P6 and X3–X4. X4 writes the immutable program template
+and then its index entry. A retry can finish listing the same plan or report the current selection.
 
 |Record|Row|
 |---|---|

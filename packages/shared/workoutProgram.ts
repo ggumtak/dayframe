@@ -60,7 +60,7 @@ export type ProgramRows<T extends Item = Item> = { version: 1; rows: (T | Tombst
 export type ProgramPage = ProgramTemplate | ProgramIndex | ProgramRows;
 
 export const programLimits = {
-  templates: 8, pages: 1024, templateBytes: 512 * 1024, pageBytes: 256 * 1024, accountBytes: 16 * 1024 * 1024,
+  templates: 40, pages: 1024, templateBytes: 512 * 1024, pageBytes: 256 * 1024, accountBytes: 16 * 1024 * 1024,
   exercises: 24, sets: 100, items: 100, text: 4096, name: 160, rows: 1500,
 } as const;
 export const programPrefix = 'dayframe-wp-v1-';
@@ -164,14 +164,15 @@ function planList(value: unknown, path: string, max: number, refuse: Refuse, mes
 const badText = 'Use nonblank text up to ' + programLimits.text + ' characters without NUL or unpaired surrogates.';
 const badName = 'Use a nonblank single line up to ' + programLimits.name + ' characters.';
 const badId = 'Use a unique ID of 1–512 characters without whitespace or control characters.';
-function groups(value: unknown, path = 'groups', refuse: Refuse = invalid) {
+function groups(value: unknown, path = 'groups', refuse: Refuse = invalid, allowRawRest = false) {
   const ids = new Map<string, RepTarget | null>();
+  const raw = allowRawRest ? ['rawReps', 'rawRpe', 'rawLabel', 'rawRest'] : ['rawReps', 'rawRpe', 'rawLabel'];
   let count = 0;
   for (const [i, group] of planList(value, path, programLimits.sets, refuse).entries()) {
     const at = path + '[' + i + ']';
-    if (!planObject(group, at, 'id kind sets reps targetRpe restSeconds amrap perSide targetRir rawReps rawRpe rawLabel', refuse)) continue;
-    for (const k of ['rawReps', 'rawRpe', 'rawLabel']) {
-      if (group[k] !== undefined && !text(group[k], programLimits.text)) refuse(at + '.' + k, badText);
+    if (!planObject(group, at, 'id kind sets reps targetRpe restSeconds amrap perSide targetRir ' + raw.join(' '), refuse)) continue;
+    for (const k of raw) {
+      if (group[k] !== undefined && !text(group[k], programLimits.text)) refuse(at + '.' + k, badText + ' Or omit the raw field.');
     }
     if (group.amrap !== undefined && !(group.amrap === true && group.reps === null))
       refuse(at + '.amrap', 'AMRAP requires true and reps null.');
@@ -203,7 +204,8 @@ function groups(value: unknown, path = 'groups', refuse: Refuse = invalid) {
 }
 
 export type PlanCounts = DayRef & { exercises: number; sets: number; notes: number; guidance: number; choices: number };
-export function inspectTemplate(v: unknown, refuse: Refuse, counts?: PlanCounts[]) {
+// rawRest is an import hint only. Stored v1 groups have just restSeconds.
+export function inspectTemplate(v: unknown, refuse: Refuse, counts?: PlanCounts[], allowRawRest = false) {
   if (!planObject(v, 'template', 'version id name importedAt days home', refuse)) return;
   if (v.version !== 1) refuse('template.version', 'Use version 1.');
   if (!programId(v.id)) refuse('template.id', 'Use 1–64 lowercase letters, digits or hyphens, starting with a letter or digit.');
@@ -242,7 +244,7 @@ export function inspectTemplate(v: unknown, refuse: Refuse, counts?: PlanCounts[
         if (!name(item.name)) refuse(at + '.name', badName);
         if (item.note !== undefined && !text(item.note, programLimits.text)) refuse(at + '.note', badText);
         if (item.note !== undefined) notes++;
-        sets += groups(item.groups, at + '.groups', refuse).count;
+        sets += groups(item.groups, at + '.groups', refuse, allowRawRest).count;
         exercises++;
       } else {
         if (!['choice','guidance','note'].includes(item.type as string)) refuse(at + '.type', 'Use exercise, choice, guidance or note.');

@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lift, openDraft } from '../../../../../../packages/shared/workout.ts';
 import {
-  type DayRef, groupsKey, indexKey, logKey, maxKey, type ProgramDraft, programLimits, type ProgramTemplate,
+  bytesOf, type DayRef, encodeProgramPage, groupsKey, indexKey, logKey, maxKey, type ProgramDraft, programLimits, type ProgramTemplate,
   readinessKey, type SetGroup, templateKey,
 } from '../../../../../../packages/shared/workoutProgram.ts';
-import { firstDay, jumpTo } from '../../../../../../packages/shared/workoutProgress.ts';
+import { activateProgram, firstDay, jumpTo } from '../../../../../../packages/shared/workoutProgress.ts';
+import { importProgram } from '../../../../../../supabase/functions/api/workoutImport.ts';
 import { mergeDevice, sanitizeDevice } from '../../backup/device.ts';
 import { buildBackup, isDeviceStoreKey } from '../../backup/format.ts';
 import { decodeBackup, encodeBackup } from '../../backup/streamFormat.ts';
 import { recordKeys } from '../../sync/records.ts';
 import { exportPrograms, importPrograms } from './backup.ts';
 import { canSendProgramPage, checkQuota, pageOf, type ProgramBook, programLiveKey, programPages } from './replica.ts';
+import { createProgramView } from './view.ts';
 import {
   addProgram, createProgramHistorySelector, extraFor, finishProgram, groupsFor, logFromDraft, maximaOf, programDraft,
   programIndex, programTemplate, readinessOf, saveGroups, saveIndex, saveMax, saveProgramDraft, saveReadiness, saveSession,
@@ -59,6 +61,57 @@ test('account import is atomic and bounded, with independent active program and 
   assert.throws(() => saveIndex(book, index, index), /changed/);
 });
 
+test('a 40-program library merges, streams, restores and opens the final card within both page and account limits', async t => {
+  assert.equal(programLimits.templates, 40);
+  function library(from: number, to: number) {
+    let book: ProgramBook = new Map();
+    for (let i = from; i < to; i++) {
+      const plan = data(String(i).padStart(64, 'p'));
+      plan.template.name = '별'.repeat(programLimits.name);
+      book = addProgram(book, plan, String(i).padStart(36, 'c'));
+    }
+    return book;
+  }
+  const local = library(0, 20), remote = exportPrograms(library(20, 40));
+  const merged = programPages.receivePages(local, Object.entries(remote).map(([record_key, payload]) =>
+    ({ record_key, revision: 1, payload })), new Map());
+  checkQuota(merged);
+  const index = programIndex(merged);
+  assert.deepEqual(index, programIndex(importPrograms(library(20, 40), exportPrograms(local))));
+  assert.equal(index.programs.length, 40);
+  assert.equal(index.progress.length, 40);
+  const progress = index.progress.map(p => ({ ...p, fromCursorId: p.cursorId, lastSessionId: p.cursorId }));
+  const full = encodeProgramPage(indexKey, { ...index, progress, otherActiveIds: [null, ...index.programs.slice(0, 39).map(p => p.id)],
+    otherProgress: Array.from({ length: 100 }, (_, i) => ({ ...progress[i % 40], cursorId: String(i).padStart(36, 'a') })) });
+  assert.ok(bytesOf(full) <= programLimits.pageBytes);
+  const cursor = '별'.repeat(512);
+  const longest = encodeProgramPage(indexKey, { ...index,
+    programs: index.programs.map(p => ({ ...p, name: '\u0001'.repeat(programLimits.name) })),
+    progress: progress.map(p => ({ ...p, cursorId: cursor, fromCursorId: cursor, lastSessionId: cursor })) });
+  assert.ok(bytesOf(longest) <= programLimits.pageBytes);
+  const file = exportPrograms(merged);
+  t.diagnostic('Index with conflict alternatives: ' + bytesOf(full) + ' bytes. Account: ' +
+    Object.values(file).reduce((n, s) => n + bytesOf(s), 0) + ' bytes.');
+  const backup = buildBackup({
+    profile: null, projects: [], sections: [], tags: [], tasks: [], task_tags: [], task_completions: [],
+    habits: [], habit_logs: [], focus_sessions: [],
+  }, file, { version: 'synthetic', update: '' }, new Date(start), { owner: 'fiction', bucket: [], deletedIds: [], partial: true });
+  const stream = encodeBackup(backup);
+  const decoded = await decodeBackup(async () => stream.next().value ?? new Uint8Array());
+  const restored = importPrograms(new Map(), decoded.device);
+  assert.deepEqual(exportPrograms(restored), file);
+  const last = index.programs.at(-1)!.id;
+  const selected = saveIndex(restored, index, { ...index, activeId: last, otherActiveIds: [] });
+  const view = createProgramView()(selected, undefined, date);
+  assert.equal(view.protected, false);
+  assert.equal(view.index.programs.length, 40);
+  assert.equal(view.active?.template.id, last);
+  assert.equal(view.active?.progress.next?.day, 1);
+  assert.throws(() => addProgram(restored, data('extra'), 'extra'), /limit/);
+  assert.throws(() => importPrograms(restored, exportPrograms(library(40, 41))), /limit/);
+  assert.deepEqual(exportPrograms(restored), file);
+});
+
 test('recover the exact draft, then save results and clear only the expected draft', () => {
   const select = createProgramHistorySelector(), session = live();
   const initial = addProgram(new Map(), data(), 'p');
@@ -81,6 +134,102 @@ test('recover the exact draft, then save results and clear only the expected dra
   const later = finishProgram(saveIndex(active, programIndex(active), jump), session.draft.id, start + 200);
   assert.deepEqual(programIndex(later), jump);
   assert.deepEqual(select(later), [log]);
+});
+
+test('seeded phone edits and cuts before and after every import step leave all plans, progress and records recoverable', async () => {
+  let seed = 76381;
+  function pick(n: number) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor(seed / 2 ** 32 * n);
+  }
+  const plan = (id: string) => {
+    const { template } = structuredClone(data(id));
+    for (const day of template.days) {
+      const ex = day.items[0];
+      if (ex.type === 'exercise') ex.groups[0].kind = 'work';
+    }
+    return template;
+  };
+  for (let round = 0; round < 4; round++) {
+    const rows = new Map<string, { revision: number; payload: string }>();
+    const phone = () => programPages.receivePages(new Map(), [...rows].map(([record_key, row]) => ({ record_key, ...row })), new Map());
+    const index = () => programIndex(phone());
+    const revision = () => rows.get(indexKey)?.revision ?? 0;
+    const publish = (book: ProgramBook) => {
+      for (const [key, payload] of Object.entries(exportPrograms(book))) {
+        if (payload !== rows.get(key)?.payload) rows.set(key, { revision: (rows.get(key)?.revision ?? 0) + 1, payload });
+      }
+    };
+    publish(addProgram(new Map(), data(), 'p'));
+    // Interrupt on either side of read, keys, template insert and index update.
+    const cuts = Array.from({ length: 8 }, (_, i) => i);
+    let step = 0, cut = -1;
+    function interrupt() {
+      if (step++ === cut) throw Error('cut');
+    }
+    const db = {
+      read: async (keys: string[]) => {
+        interrupt();
+        const snapshot = new Map([...rows].filter(([key]) => keys.includes(key)));
+        interrupt();
+        return snapshot;
+      },
+      keys: async () => { interrupt(); const keys = new Set(rows.keys()); interrupt(); return keys; },
+      save: async (key: string, rev: number, payload: string) => {
+        interrupt();
+        assert.ok(programPages.matches(key));
+        if (rev !== (rows.get(key)?.revision ?? 0)) return false;
+        rows.set(key, { revision: rev + 1, payload });
+        interrupt();
+        return true;
+      },
+      fail: (message: string): never => assert.fail(message),
+    };
+    const attempt = async (template: ProgramTemplate, activate: boolean, at = -1) => {
+      const before = index(), records = new Map(rows);
+      cut = at;
+      step = 0;
+      const request = importProgram(revision(), { action: 'import', template, activate }, db);
+      if (cut < 0) await request;
+      else await assert.rejects(request, /cut/);
+      const book = phone(), after = programIndex(book);
+      checkQuota(book);
+      assert.equal(createProgramView()(book, undefined, date).protected, false);
+      for (const [key, record] of records) if (key !== indexKey) assert.deepEqual(rows.get(key), record);
+      assert.deepEqual(after.progress.slice(0, before.progress.length), before.progress);
+      assert.deepEqual(after.programs.slice(0, before.programs.length), before.programs);
+      if (cut >= 5 || cut < 0) assert.deepEqual(programTemplate(book, template.id), template);
+      const added = after.programs.length > before.programs.length;
+      assert.equal(after.activeId, added && activate ? template.id : before.activeId);
+      if (cut < 0) assert.equal(after.programs.filter(c => c.id === template.id).length, 1);
+    };
+    while (cuts.length) {
+      const n = cuts.splice(pick(cuts.length), 1)[0];
+      const interrupted = plan('cut-' + n), activate = !!pick(2);
+      await attempt(interrupted, activate, n);
+      const book = phone(), current = programIndex(book);
+      const cursor = current.progress[pick(current.progress.length)];
+      switch ((n + round) % 4) {
+        case 0: publish(addProgram(book, data('local-' + n), 'local-' + n, !!pick(2))); break;
+        case 1: publish(saveIndex(book, current, activateProgram(current, pick(2) ? cursor.id : null))); break;
+        case 2: publish(saveIndex(book, current, jumpTo(current, programTemplate(book, cursor.id),
+          { ...firstDay(), day: 3 }, cursor.cursorId, 'jump-' + n))); break;
+        case 3: {
+          const draft = live();
+          draft.draft.id = 'log-' + n;
+          draft.program = { id: cursor.id, expectedCursorId: cursor.cursorId, day: cursor.next! };
+          publish(finishProgram(saveProgramDraft(book, draft), draft.draft.id, start + n + 1));
+        }
+      }
+      await attempt(plan('other-' + n), !!pick(2));
+      await attempt(interrupted, activate);
+      await attempt(interrupted, activate);
+    }
+    assert.equal(index().programs.length, 19);
+    assert.equal(createProgramHistorySelector()(phone()).length, 2);
+    const backup = exportPrograms(phone());
+    assert.deepEqual(exportPrograms(importPrograms(new Map(), backup)), backup);
+  }
 });
 
 test('manual backup streams templates, progress, sets, max, readiness, ordinary annotations and draft', async () => {

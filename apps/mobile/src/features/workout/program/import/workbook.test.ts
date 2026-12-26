@@ -4,12 +4,12 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { strToU8, Zip, ZipDeflate, zipSync } from 'fflate';
 import { archive, makeParts, options, type Parts, sheetBuilder } from '../../../../../scripts/preview/workout-synthetic.ts';
-import { bytesOf, encodeProgramDraft, encodeProgramPage, indexKey, programLimits, type ProgramTemplate, readProgramPage, templateKey } from '../../../../../../../packages/shared/workoutProgram.ts';
+import { bytesOf, encodeProgramDraft, encodeProgramPage, indexKey, logKey, programLimits, type ProgramTemplate, readProgramPage, templateKey } from '../../../../../../../packages/shared/workoutProgram.ts';
 import { firstDay } from '../../../../../../../packages/shared/workoutProgress.ts';
 import { importProgram } from '../../../../../../../supabase/functions/api/workoutImport.ts';
 import { materialiseDay } from '../live.ts';
 import { programPages, programLiveKey } from '../replica.ts';
-import { addProgram, finishProgram, maximaOf, programDraft, programIndex, programTemplate, readinessOf, saveProgramDraft } from '../state.ts';
+import { addProgram, finishProgram, logFromDraft, maximaOf, programDraft, programIndex, programTemplate, readinessOf, saveProgramDraft } from '../state.ts';
 import { excelDate } from './home.ts';
 import { WorkbookError, type ImportCode, xlsxLimits } from './limits.ts';
 import { parseWorkbook } from './workbook.ts';
@@ -17,27 +17,34 @@ import { parseWorkbook } from './workbook.ts';
 const alpha = 'xl/worksheets/alpha.xml', home = 'xl/worksheets/info.xml';
 const sample = makeParts();
 
-test('a template can fit its page but overflow a running workout on the phone', async () => {
-  const { template } = await parseWorkbook(archive(sample), options);
-  const day = template.days[0];
-  day.items = [{ type: 'exercise', id: 'ribbon', name: 'Lunar ribbon', groups: Array.from({ length: 100 }, (_, i) =>
-    ({ id: '별'.repeat(510) + i, kind: 'work', sets: 1, reps: 4, targetRpe: null })) }];
-  const raw = encodeProgramPage(templateKey(template.id), template);
-  assert.ok(bytesOf(raw) < programLimits.templateBytes && raw.length < 400_000);
-  const origin = { id: template.id, expectedCursorId: 'first', day: firstDay() };
-  const live = materialiseDay(day, origin, options.date, [], options.importedAt);
-  assert.throws(() => encodeProgramDraft(live), /limit/);
-  const db = {
-    read: async () => assert.fail('oversized day caused a read'),
-    keys: async () => assert.fail('oversized day caused a scan'),
-    save: async () => assert.fail('oversized day was saved'),
-    fail: (message: string): never => { throw new Error(message); },
-  };
-  const preview = await importProgram(0, { action: 'import', template, preview_only: true }, db);
-  assert.ok('valid' in preview && !preview.valid);
-  assert.ok(preview.refused.some(r => r.path === 'template.days[0]' && /running workout/.test(r.message)));
-  await assert.rejects(importProgram(0, { action: 'import', template }, db), /running workout/);
-});
+for (const [length, problem] of [[300, 'log page'], [510, 'running workout']] as const) {
+  test('a template fits its page but long group IDs overflow the ' + problem, async () => {
+    const { template } = await parseWorkbook(archive(sample), options);
+    const day = template.days[0];
+    day.items = [{ type: 'exercise', id: 'ribbon', name: 'Lunar ribbon', groups: Array.from({ length: 100 }, (_, i) =>
+      ({ id: '별'.repeat(length) + i, kind: 'work', sets: 1, reps: 4, targetRpe: null })) }];
+    const raw = encodeProgramPage(templateKey(template.id), template);
+    assert.ok(bytesOf(raw) < programLimits.templateBytes && raw.length < 400_000);
+    const origin = { id: template.id, expectedCursorId: 'first', day: firstDay() };
+    const live = materialiseDay(day, origin, options.date, [], options.importedAt);
+    if (problem === 'log page') {
+      assert.ok(bytesOf(encodeProgramDraft(live)) < programLimits.pageBytes - 16 * 1024);
+      const log = logFromDraft(live, options.importedAt + 1);
+      const page = encodeProgramPage(logKey(log.start), { version: 1, rows: [log] });
+      assert.ok(bytesOf(page) > programLimits.pageBytes / 2);
+    } else assert.throws(() => encodeProgramDraft(live), /limit/);
+    const db = {
+      read: async () => assert.fail('oversized day caused a read'),
+      keys: async () => assert.fail('oversized day caused a scan'),
+      save: async () => assert.fail('oversized day was saved'),
+      fail: (message: string): never => { throw new Error(message); },
+    };
+    const preview = await importProgram(0, { action: 'import', template, preview_only: true }, db);
+    assert.ok('valid' in preview && !preview.valid);
+    assert.ok(preview.refused.some(r => r.path === 'template.days[0]' && r.message.includes(problem)));
+    await assert.rejects(importProgram(0, { action: 'import', template }, db), new RegExp(problem));
+  });
+}
 
 // Send the file importer's exact plan through the server writer, then read its
 // opaque pages with the phone's normal sync and run the same layout checks.
@@ -167,7 +174,7 @@ test('data descriptors, inline-only strings, large UTF-8 boundaries and ignoring
 });
 
 test('ranges, duration, reserve, max effort and unilateral prescriptions stay distinct', async () => {
-  for (const [value, max] of [['8-9', 9], ['8–12', 12], ['8~12', 12]] as const) {
+  for (const [value, max] of [['8-9', 9], ['8–12', 12], ['8~12', 12], ['8-12회', 12]] as const) {
     assert.deepEqual(prescription('1', value, 'RPE 8'), { sets: 1, reps: { min: 8, max }, targetRpe: 8 });
   }
   for (const value of ['30s', '30초']) {
@@ -178,6 +185,8 @@ test('ranges, duration, reserve, max effort and unilateral prescriptions stay di
   });
   assert.deepEqual(prescription('', '3x8/side', '@7'), { sets: 3, reps: 8, perSide: true, targetRpe: 7 });
   assert.deepEqual(prescription('3', '3×8/side', '@7.5'), { sets: 3, reps: 8, perSide: true, targetRpe: 7.5 });
+  assert.deepEqual(prescription('3', '8 each', ''), { sets: 3, reps: 8, perSide: true, targetRpe: null });
+  assert.deepEqual(prescription('3', '1분', ''), { sets: 3, reps: { seconds: 60 }, targetRpe: null });
   assert.equal(prescription('1', '3x8/side', 'RIR ?')?.rawReps, '3x8/side');
   const parts = makeParts();
   parts[alpha] = parts[alpha].replaceAll('8~12', 'AMRAP').replaceAll('@7.5', 'RIR 2');

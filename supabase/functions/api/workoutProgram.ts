@@ -46,6 +46,7 @@ const group = z.strictObject({
   targetRpe: rpe.unwrap(), restSeconds: z.int().min(0).max(86400).optional(),
   amrap: z.literal(true).optional(), perSide: z.literal(true).optional(), targetRir: z.number().min(0).max(10).multipleOf(0.5).optional(),
   rawReps: text.optional(), rawRpe: text.optional(), rawLabel: text.optional(),
+  rawRest: text.optional().describe("Checked against restSeconds. Only the seconds are stored."),
 });
 const { $schema: _dialect, ...shape } = z.toJSONSchema(z.strictObject({
   version: z.literal(1), id: program_id, name, importedAt: z.int().nonnegative().describe("Unix milliseconds"),
@@ -333,14 +334,17 @@ export async function writeProgram(db: Supabase, expected: number, input: z.infe
   }
   if (input.action === "activate") {
     const index = page<ProgramIndex>(book, indexKey) ?? emptyIndex();
+    const revision = rev(book, indexKey);
+    if (input.program_id === index.activeId && expected <= revision && !index.otherActiveIds?.length)
+      return { revision, activeId: index.activeId };
+    if (expected !== revision) throw new ProgramFailure(JSON.stringify({
+      revision, activeId: index.activeId, message: "Selection may have changed. Check view programs and let the owner choose.",
+    }));
     const next = input.program_id === null
       ? activateProgram(index, null)
       : moveProgram(index, selection(book, input.program_id).template, { action: "activate" });
-    if (equalData(index, next)) {
-      check(expected === rev(book, indexKey));
-      return { revision: expected, previousActiveId: index.activeId, activeId: next.activeId };
-    }
-    return { ...await write(db, book, indexKey, expected, next), previousActiveId: index.activeId, activeId: next.activeId };
+    return { ...await write(db, book, indexKey, expected, next), activeId: next.activeId,
+      ...(next.activeId !== index.activeId && { previousActiveId: index.activeId }) };
   }
   const { template, index, cursor } = selection(book, input.program_id);
   check(input.cursor_id === cursor.cursorId);
