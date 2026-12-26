@@ -53,7 +53,7 @@ export function MissedSheet({ visible, items, logsOf, onClose, onAdjust }: {
                 priority={priority} progress={log?.status === 'completed' ? log.count : 0} target={dayTarget(habit)}
                 done={done} excused={excused}
                 label={taskA11yLabel(`어제 ${excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 지우기` : checkInLabel(habit, done)}${began && `, ${began}`}`, priority)}
-                onPress={() => checkInDay(habit, date, '어제', actions, (typing) => onAdjust(habit, date, typing))}
+                onPress={() => checkInDay(habit, date, '어제', actions.setLog, (typing) => onAdjust(habit, date, typing))}
                 onLongPress={() => onAdjust(habit, date, false)} />
             </View>
           );

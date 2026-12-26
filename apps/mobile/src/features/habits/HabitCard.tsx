@@ -118,7 +118,7 @@ function HabitAdjustSheetBody({
     const written = { habitId: habit.id, date, status: nextStatus, count: nextCount };
     actions.setLog(written);
     showHabitUndoToast(message, () => {
-      actions.undoLog(written, { habitId: habit.id, date, status: prevStatus, count: prevCount });
+      actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
     }, nextStatus === 'completed' && nextCount > todayCount && nextCount >= habit.target_count);
   };
 
@@ -520,7 +520,7 @@ export const HabitWeek = memo(function HabitWeek({ habit, logs, day, weekdays, s
   /** The amount sheet of one day, for a habit with a number to reach. */
   onAdjustDay: (date: string) => void;
 }) {
-  const { setLog, undoLog } = useHabitActions();
+  const { setLog } = useHabitActions();
   const byDate = useMemo(() => logsByDate(logs), [logs]);
   const { colors } = useTheme();
   const weekly = habit.cadence === 'weekly';
@@ -572,7 +572,7 @@ export const HabitWeek = memo(function HabitWeek({ habit, logs, day, weekdays, s
           setLog(written);
           const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
           showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
-            undoLog(written, { habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+            setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
           }, !met);
         };
         // A tap (or a hold) ticks a day up to today, with undo; a number to reach opens that day's amount instead.
@@ -713,7 +713,7 @@ export const HabitCard = memo(function HabitCard({
       {selectable ? null : (
         <CheckIn
           priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} excused={excused}
-          onPress={() => { if (!pressBlocked()) checkInDay(habit, date, '오늘', actions, adjust); }}
+          onPress={() => { if (!pressBlocked()) checkInDay(habit, date, '오늘', actions.setLog, adjust); }}
           onLongPress={() => {
             if (pressBlocked()) return;
             haptic.tap();

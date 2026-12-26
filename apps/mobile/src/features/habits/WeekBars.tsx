@@ -15,7 +15,7 @@ import type { WeekBar } from './weekSummary';
 /** A week as seven bars, one per day, with the week's %. A bar opens that day's habits to record or clear them. */
 export function WeekBars({ bars, pct, today }: { bars: WeekBar<Habit>[]; pct: number | null; today: PlainDate }) {
   const { colors } = useTheme();
-  const { setLog, undoLog } = useHabitActions();
+  const { setLog } = useHabitActions();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = useMemo(() => bars.find((bar) => bar.key === selectedKey && !bar.future) ?? null, [bars, selectedKey]);
   return (
@@ -97,17 +97,16 @@ export function WeekBars({ bars, pct, today }: { bars: WeekBar<Habit>[]; pct: nu
                     const prevStatus = log?.status ?? null;
                     const prevCount = log?.count ?? 0;
                     const weekly = habit.cadence === 'weekly';
-                    const written = {
+                    setLog({
                       habitId: habit.id,
                       date: selected.key,
-                      status: met ? null : 'completed' as const,
+                      status: met ? null : 'completed',
                       count: met ? 0 : weekly ? 1 : habit.target_count,
-                    };
-                    setLog(written);
+                    });
                     showHabitUndoToast(
                       `${selected.date.month}월 ${selected.date.day}일 ‘${habit.name}’ 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`,
                       () => {
-                        undoLog(written, { habitId: habit.id, date: selected.key, status: prevStatus, count: prevCount });
+                        setLog({ habitId: habit.id, date: selected.key, status: prevStatus, count: prevCount });
                       },
                     );
                   }}

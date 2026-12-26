@@ -240,7 +240,7 @@ export default function HabitDetail() {
     const written = { habitId: habit.id, date: key, status: nextStatus, count: nextCount };
     actions.setLog(written);
     showHabitUndoToast(message, () => {
-      actions.undoLog(written, { habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+      actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
   };
 
@@ -475,7 +475,7 @@ export default function HabitDetail() {
     const written = { habitId: habit.id, date: todayIso, status: next.status, count: next.count };
     actions.setLog(written);
     showHabitUndoToast(checkInMessage(habit, todayProgress, next.count), () => {
-      actions.undoLog(written, { habitId: habit.id, date: todayIso, status: prevStatus, count: prevCount });
+      actions.setLog({ habitId: habit.id, date: todayIso, status: prevStatus, count: prevCount });
     });
   };
 
