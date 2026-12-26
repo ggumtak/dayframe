@@ -5,7 +5,6 @@ import {
 import { mergeProgramPages } from '../../../../../../packages/shared/workoutProgramMerge.ts';
 import { type Book, type Change, type Incoming, pageStore, type ReplicaPage } from '../../sync/pages.ts';
 import { resumeMemos, writingPrefix } from '../memoDraft.ts';
-import { importedDeletions, keepAccountRows } from '../restore.ts';
 
 export type ProgramBook = Book<string>;
 export const programLiveKey = '.active';
@@ -60,17 +59,14 @@ export function checkQuota(book: ProgramBook) {
   }
 }
 
-export function writePage(book: ProgramBook, key: string, page: ProgramPage, restoring = false): ProgramBook {
+export function writePage(book: ProgramBook, key: string, page: ProgramPage): ProgramBook {
   // The previous format must be understood before it can be replaced.
   const prior = book.get(key);
-  const before = pageOf(book, key);
+  if (prior) pageOf(book, key);
   const pending = encodeProgramPage(key, page);
   if (prior && latest(prior) === pending) return book;
   if (prior && programKeyKind(key) === 'template') throw new ProgramError('conflict');
-  const imported = 'rows' in page
-    ? importedDeletions(before && 'rows' in before ? before.rows : [], page.rows, prior?.imported, restoring)
-    : key === indexKey && restoring && (!prior || prior.imported?.includes(key)) ? [key] : undefined;
-  const row = { revision: 0, ...prior, pending, imported };
+  const row = { revision: 0, ...prior, pending };
   const next = new Map(book).set(key, row);
   checkQuota(next);
   return next;
@@ -108,10 +104,7 @@ function receive(book: ProgramBook, incoming: Incoming[], sent: Map<string, Chan
       } else if (pending && pending !== base && !accepted) {
         const ancestor = prior?.base ? readProgramPage(key, prior.base) : undefined;
         const remote = readProgramPage(key, base);
-        const local = pageOf(next, key)!;
-        const value = prior?.imported && 'rows' in local && 'rows' in remote
-          ? { ...local, rows: keepAccountRows(local.rows, remote.rows, prior.imported) } : local;
-        const merged = mergeProgramPages(ancestor, value, remote, prior?.imported?.includes(key));
+        const merged = mergeProgramPages(ancestor, pageOf(next, key)!, remote);
         pending = merged === remote ? base : encodeProgramPage(key, merged);
       }
       next.set(key, pending && pending !== base ? { revision, base, pending } : { revision, base });

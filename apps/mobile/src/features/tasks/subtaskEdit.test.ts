@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-test('leaving an untouched rename never submits an older subtask title', () => {
+test('the task screen submits each edit once', async t => {
   const sub = { id: 'sub', title: 'first' };
   const byId = new Map([[sub.id, sub]]);
   const writes: string[] = [];
@@ -57,41 +57,50 @@ test('leaving an untouched rename never submits an older subtask title', () => {
     slot = 0;
     exports.TaskEditor({ task: { id: 'parent', title: text }, onExiting: noop });
   };
-  render('parent');
-  rename!(sub);
-  byId.set(sub.id, { ...sub, title: 'newer' });
-  background!('background');
-  blur!();
-  rename!(byId.get(sub.id)!);
-  change!('saved');
-  background!('background');
-  byId.set(sub.id, { ...sub, title: 'later' });
-  blur!();
-  rename!(byId.get(sub.id)!);
-  change!('typed');
-  blur!();
-  assert.deepEqual(writes, ['sub/saved', 'sub/typed']);
+  t.beforeEach(() => { slots.clear(); writes.length = 0; });
+  await t.test('leaving an untouched rename never resubmits a stale subtask title after a peer edit', () => {
+    render('parent');
+    rename!(sub);
+    byId.set(sub.id, { ...sub, title: 'newer' });
+    background!('background');
+    blur!();
+    rename!(byId.get(sub.id)!);
+    change!('saved');
+    background!('background');
+    byId.set(sub.id, { ...sub, title: 'later' });
+    blur!();
+    rename!(byId.get(sub.id)!);
+    change!('typed');
+    blur!();
+    assert.deepEqual(writes, ['sub/saved', 'sub/typed']);
+  });
 
-  // A trailing space isn't another edit after the trimmed title was acknowledged.
-  title!.onChangeText('saved ');
-  render('parent');
-  title!.onBlur();
-  render('saved');
-  render('saved');
-  render('peer');
-  render('peer');
-  background!('background');
-  assert.deepEqual(writes, ['sub/saved', 'sub/typed', 'parent/saved']);
+  await t.test('acknowledging a trimmed title lets the next peer rename stand', () => {
+    render('parent');
+    // A trailing space isn't another edit after the trimmed title was acknowledged.
+    title!.onChangeText('saved ');
+    render('parent');
+    title!.onBlur();
+    render('saved');
+    render('saved');
+    render('peer');
+    render('peer');
+    background!('background');
+    assert.deepEqual(writes, ['parent/saved']);
+  });
 
-  // The cache update is asynchronous. Backgrounding and blur can happen before it lands.
-  title!.onChangeText('renamed');
-  render('peer');
-  title!.onBlur();
-  background!('background');
-  render('renamed');
-  note!.onChangeText('memo');
-  render('renamed');
-  background!('background');
-  note!.onBlur();
-  assert.deepEqual(writes.slice(3), ['parent/renamed', 'parent/memo']);
+  await t.test('backgrounding and blur before acknowledgement queue a title and a memo just once', () => {
+    render('peer');
+    // The cache update is asynchronous. Backgrounding and blur can happen before it lands.
+    title!.onChangeText('renamed');
+    render('peer');
+    title!.onBlur();
+    background!('background');
+    render('renamed');
+    note!.onChangeText('memo');
+    render('renamed');
+    background!('background');
+    note!.onBlur();
+    assert.deepEqual(writes, ['parent/renamed', 'parent/memo']);
+  });
 });

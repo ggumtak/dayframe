@@ -10,7 +10,6 @@ import { type EditDraftKey, type EditDrafts, parseEditDrafts, putEditDraft, star
 /** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. On this phone only: never synced, never in a backup. */
 const editDrafts = createLocalStore<EditDrafts>({
   key: 'dayframe-edit-drafts-v1', initial: {}, accountScoped: true, parse: parseEditDrafts, onError: warnLocalWrite,
-  mergeOnHydrate: (stored, typed) => ({ ...stored, ...typed }),
 });
 
 const SAVE_DELAY = 1000;
@@ -46,7 +45,8 @@ export function useEditDraft(show: (text: string) => void) {
   const keep = useCallback(() => {
     clearTimeout(timer.current);
     const edit = live.current;
-    if (!edit?.touched || !owner || claimedAccountId() !== owner) return;
+    // Before the stored drafts are read a write would replace them, and another account must never get this text.
+    if (!edit?.touched || !ready.current || !owner || claimedAccountId() !== owner) return;
     editDrafts.set((drafts) => putEditDraft(drafts, edit.key, edit));
   }, [owner]);
   const load = useCallback((key: EditDraftKey, saved: string) => {
@@ -74,9 +74,7 @@ export function useEditDraft(show: (text: string) => void) {
     clearTimeout(timer.current);
     const edit = live.current;
     live.current = null;
-    if (edit && (ready.current || edit.touched) && owner && claimedAccountId() === owner) {
-      editDrafts.set((drafts) => putEditDraft(drafts, edit.key, null));
-    }
+    if (edit && ready.current && owner && claimedAccountId() === owner) editDrafts.set((drafts) => putEditDraft(drafts, edit.key, null));
   }, [owner]);
   /** For saving: the text the change began from. Null once finished, so a second press has nothing left to save. */
   const from = useCallback(() => live.current?.from ?? null, []);

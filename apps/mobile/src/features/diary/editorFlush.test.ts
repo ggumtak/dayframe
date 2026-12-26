@@ -85,7 +85,7 @@ test('an immediate backup and an account change save all three open diary fields
   await storage.detachRecords('first');
   await storage.bindRecords('second', 'first');
   client.change('second');
-  fields[0]('late input');
+  fields.forEach(type => type('late input'));
   for (const off of cleanup) off();
   const second = await saved();
   await storage.detachRecords('second');

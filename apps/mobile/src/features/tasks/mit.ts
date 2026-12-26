@@ -122,8 +122,9 @@ export function restoreDailyMarks(
   const kept = state[list].filter((id) => !ids.includes(id) || before.includes(id));
   const back = before.filter((id) => ids.includes(id) && !kept.includes(id));
   const room = list === 'mitIds' ? Math.max(0, MAX_MIT_COUNT - kept.length) : back.length;
-  for (const id of back.slice(0, room)) kept.splice(before.indexOf(id), 0, id);
-  return kept.join('\n') === state[list].join('\n') ? state : { ...state, [list]: kept };
+  const listed = new Set([...kept, ...back.slice(0, room)]);
+  const next = back.length ? [...new Set([...before, ...kept])].filter((id) => listed.has(id)) : kept;
+  return next.join('\n') === state[list].join('\n') ? state : { ...state, [list]: next };
 }
 
 /** Removes task IDs that are no longer valid (e.g. completed or deleted), and auto-resets stale dates. */

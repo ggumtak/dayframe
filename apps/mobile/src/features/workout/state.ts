@@ -7,7 +7,6 @@ import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.
 import { same } from '../sync/records.ts';
 import { parseAlternatives, sourceSlot } from './alternatives.ts';
 import { resumeMemos, writingPrefix } from './memoDraft.ts';
-import { importedDeletions, keepAccountRows } from './restore.ts';
 import { archiveBlocks, performed } from './rounds.ts';
 
 export { isWorkoutKey, liveKey, monthKey, readWorkout, routinesKey } from '../../../../../packages/shared/workout.ts';
@@ -57,11 +56,9 @@ export function liveOf(book: WorkoutBook) {
   }))) };
 }
 
-function write(book: WorkoutBook, key: string, pending: Page, restoring = false): WorkoutBook {
+function write(book: WorkoutBook, key: string, pending: Page): WorkoutBook {
   if (same(page(book, key), pending)) return book;
-  const prior = book.get(key);
-  const imported = 'rows' in pending ? importedDeletions(rows(book, key), pending.rows, prior?.imported, restoring) : undefined;
-  return new Map(book).set(key, { revision: 0, ...prior, pending, imported });
+  return new Map(book).set(key, { revision: 0, ...book.get(key), pending });
 }
 
 export function saveLive(book: WorkoutBook, live: Draft | null, expected: string | undefined) {
@@ -199,11 +196,11 @@ export function finish(book: WorkoutBook, d: Draft, update: boolean, end: number
   return saveLive(next, null, d.id);
 }
 
-function merge(key: string, local: File, remote: File, base?: File, imported?: string[]): File {
+function merge(key: string, local: File, remote: File, base?: File): File {
   const prior = new Map(base?.rows.map(v => [v.id, v]));
   const result = new Map(remote.rows.map(v => [v.id, v]));
   const copies: Entry[] = [];
-  for (const v of keepAccountRows(local.rows, remote.rows, imported)) {
+  for (const v of local.rows) {
     const here = result.get(v.id);
     const original = prior.get(v.id);
     if (same(v, original) || same(v, here)) continue;
@@ -238,7 +235,7 @@ function receive(book: WorkoutBook, incoming: Incoming[], sent: Map<string, Chan
     const base = readWorkout(key, payload);
     const local = prior?.pending as File | undefined;
     const accepted = same(sent.get(key)?.value, base) || same(prior?.unconfirmed, base);
-    const value = local && !accepted ? merge(key, local, base, prior?.base as File | undefined, prior?.imported) : local;
+    const value = local && !accepted ? merge(key, local, base, prior?.base as File | undefined) : local;
     next.set(key, { revision, base, pending: same(value, base) ? undefined : value });
   }
   return next;
@@ -295,7 +292,7 @@ export function importWorkout(book: WorkoutBook, key: string, raw: string): Work
     if (missing && !list.some(r => active(r) && r.start === row.start && same(r.blocks, row.blocks))) additions.push(copy(row));
   }
   return write(book, key, file([...list, ...additions],
-    key === routinesKey ? [...savedOrders(book), ...value.orders ?? []] : []), true);
+    key === routinesKey ? [...savedOrders(book), ...value.orders ?? []] : []));
 }
 
 // While the editor owns a live draft, its disk acknowledgements do not

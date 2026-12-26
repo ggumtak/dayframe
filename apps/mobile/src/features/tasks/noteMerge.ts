@@ -25,18 +25,6 @@ function matched(a: readonly string[], b: readonly string[]): number[] {
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((line, i) => line === b[i]);
 
-/** Each occurrence in the earlier text can account for only one in the new text. */
-export function unmatchedLines(before: readonly string[], next: readonly string[]): string[] {
-  const left = new Map<string, number>();
-  for (const line of before) left.set(line, (left.get(line) ?? 0) + 1);
-  return next.filter(line => {
-    const count = left.get(line);
-    if (!count) return true;
-    left.set(line, count - 1);
-    return false;
-  });
-}
-
 /** What was written before each line that stayed, by its place in the text before. The last one is what follows them all. */
 function added(now: readonly string[], kept: readonly number[]): string[][] {
   const before: string[][] = [];
@@ -52,27 +40,22 @@ function added(now: readonly string[], kept: readonly number[]): string[][] {
  * A note changed here from `base` to `mine`, while another device made `theirs` of the same `base`. What either wrote is
  * in the result, this device's first where both wrote in one place, and a line of before stays only where both left it.
  */
-export function mergeNotes(base: string, mine: string, theirs: string, countRepeats = false): string {
+export function mergeNotes(base: string, mine: string, theirs: string): string {
   if (theirs === base || theirs === mine) return mine;
   if (mine === base) return theirs;
   const [from, here, there] = [base, mine, theirs].map(text => (text ? text.split(/\r?\n/) : []));
   const inHere = matched(from, here), inThere = matched(from, there);
   const newHere = added(here, inHere), newThere = added(there, inThere);
   // Sent again after its answer was lost: all of it is in the other text already, though perhaps in another place.
-  const written = (lines: string[][]) => lines.flat().filter(line => line.trim());
-  const own = written(newHere), other = written(newThere);
-  const mineNow = new Set(own), theirsNow = new Set(other);
-  // A task note can use the same line several times. If it already landed, keep every occurrence in place.
-  const repeated = countRepeats && (own.length !== mineNow.size || other.length !== theirsNow.size);
-  const alreadyThere = repeated && own.length > 0 && !unmatchedLines(other, own).length;
-  const landed = !repeated && [...mineNow].every(line => theirsNow.has(line));
+  const written = (lines: string[][]) => new Set(lines.flat().filter(line => line.trim()));
+  const mineNow = written(newHere), theirsNow = written(newThere);
+  const landed = [...mineNow].every(line => theirsNow.has(line));
   const merged: string[] = [];
   for (let i = 0; i <= from.length; i++) {
-    const a = alreadyThere ? [] : newHere[i];
-    const b = landed && !same(a, newThere[i]) ? newThere[i].filter(line => !mineNow.has(line)) : newThere[i];
+    const a = newHere[i], b = landed && !same(newHere[i], newThere[i]) ? newThere[i].filter(line => !mineNow.has(line)) : newThere[i];
     merged.push(...a);
     if (!a.length) merged.push(...b);
-    else if (!same(a, b)) merged.push(...(repeated ? unmatchedLines(a, b) : b.filter(line => !a.includes(line))).filter(line => line.trim()));
+    else if (!same(a, b)) merged.push(...b.filter(line => line.trim() && !a.includes(line)));
     if (i < from.length && inHere[i] >= 0 && inThere[i] >= 0) merged.push(from[i]);
   }
   return merged.join('\n');

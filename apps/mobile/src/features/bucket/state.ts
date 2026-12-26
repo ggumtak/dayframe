@@ -75,7 +75,7 @@ export function receiveBucket(state: BucketState, revision: number, payload: Jso
   const base = new Map(state.base.wishes.map(w => [w.id, w]));
   const byId = new Map(local.wishes.map(w => [w.id, w]));
   const deleted = new Set([...remote.deletedIds, ...local.deletedIds]);
-  const accepted = revision === state.revision + 1 && (same(submitted, payload) || same(state.unconfirmed, payload));
+  const accepted = same(submitted, payload) || same(state.unconfirmed, payload);
   const imported = new Set(state.imported);
   const shared = remote.wishes.map(row => {
     const ours = byId.get(row.id);

@@ -69,63 +69,50 @@ test('버킷리스트 계정 저장', async (t) => {
   } });
   t.after(() => hooks.deregister());
 
-  await t.test('a failed bucket retry does not strand later batches of offline diary days', async () => {
-    const { rows, exchange } = account();
-    await (await device('later')).list.add('one', 'first');
-    const a = await device('later', 'A', true);
-    await a.list.rename('one', 'next');
-    const days = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [
-      new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), { content: 'day ' + i },
-    ]));
-    await a.recordStorage.setItem(diaryKey, JSON.stringify(days));
-    await a.recordStorage.setItem('fail', 'true');
-    await assert.rejects(a.sync(exchange), /disk full/);
-    await a.recordStorage.removeItem('fail');
-    await a.sync(exchange);
-    assert.equal(rows.size, 71);
-    const b = await device('later-reader');
-    await b.sync(exchange);
-    assert.deepEqual(JSON.parse(await b.recordStorage.getItem(diaryKey) ?? '{}'), days);
+  await t.test('an offline add renamed after restart needs just one request and schedules no follow-up', async () => {
+    const { exchange } = account();
+    await (await device('offline-add')).list.add('one', 'draft');
+    const a = await device('offline-add', 'A', true);
+    await a.list.rename('one', 'final');
+    const requests: number[] = [];
+    let edits = 0;
+    const stop = a.onRecordEdit(() => edits++);
+    await a.sync((known, changes) => { requests.push(changes.length); return exchange(known, changes); });
+    stop();
+    assert.deepEqual({ requests, edits }, { requests: [1], edits: 0 });
   });
 
-  for (const gap of [false, true]) await t.test('an undone rename does not revert a later matching rename ' + (gap ? 'two revisions later' : 'after a full pull'), async () => {
+  for (const erase of [false, true]) await t.test('a delayed upload cannot undo a bucket change or a diary ' +
+    (erase ? 'deletion' : 'correction'), async () => {
     const { exchange } = account();
-    const a = await device('undone' + gap), b = await device('later-rename' + gap);
+    const a = await device('delayed-' + erase), b = await device('peer-' + erase);
+    const diary = (content: string) => JSON.stringify(content ? { '2026-12-24': { content } } : {});
     await a.list.add('one', 'first');
+    await a.recordStorage.setItem(diaryKey, diary('first'));
     await a.sync(exchange);
-    await b.sync(exchange);
-    await a.list.rename('one', 'second');
-    await assert.rejects(a.sync(async () => { throw new Error('offline'); }), /offline/);
+    await a.list.rename('one', 'sent');
+    await a.list.toggle('one');
+    await a.recordStorage.setItem(diaryKey, diary('sent'));
+    let delayed: Parameters<Exchange>;
+    await assert.rejects(a.sync(async (...request) => {
+      delayed = structuredClone(request);
+      throw Error('timeout');
+    }), /timeout/);
     await a.list.rename('one', 'first');
-    if (gap) {
-      await b.list.rename('one', 'other');
-      await b.sync(exchange);
-    } else await a.sync(exchange);
-    await b.list.rename('one', 'second');
-    await b.sync(exchange);
-    await a.sync(exchange);
-    assert.deepEqual(await a.list.read(), [{ id: 'one', title: 'second', done: false }]);
-  });
-
-  await t.test('offline restart then a lost reply cannot reverse a rename or an uncheck', async () => {
-    const { exchange } = account();
-    await (await device('unanswered')).list.add('one', 'draft');
-    const a = await device('unanswered', 'A', true);
-    await a.list.rename('one', 'earlier');
     await a.list.toggle('one');
-    await assert.rejects(a.sync(async (known, changes) => {
-      const result = await exchange(known, changes);
-      if (changes.some(change => change.key === bucketRecord)) throw new Error('lost');
-      return result;
-    }), /lost/);
-    await a.list.rename('one', 'latest');
-    await a.list.toggle('one');
-    const b = await device('unanswered-reader');
+    const corrected = diary(erase ? '' : 'corrected');
+    await a.recordStorage.setItem(diaryKey, corrected);
+    await a.exchangeRecords('A', async (...request) => {
+      const reply = await exchange(...request);
+      await exchange(...delayed);
+      return reply;
+    });
     await a.sync(exchange);
     await b.sync(exchange);
-    const expected = [{ id: 'one', title: 'latest', done: false }];
-    assert.deepEqual(await b.list.read(), expected);
-    assert.deepEqual(await a.list.read(), expected);
+    for (const phone of [a, b]) {
+      assert.deepEqual({ diary: await phone.recordStorage.getItem(diaryKey) ?? '{}', wishes: await phone.list.read() },
+        { diary: corrected, wishes: [{ id: 'one', title: 'first', done: false }] });
+    }
   });
 
   await t.test('빈 계정과 빈 제목을 막고, 연속 변경은 호출한 순서대로 저장한다', async () => {

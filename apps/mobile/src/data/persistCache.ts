@@ -149,7 +149,8 @@ export function createCacheStorage(disk: Disk, key: string, newStamp: () => stri
         if (reads?.buster === reuse.stamp) {
           const hashes = new Set(reuse.hashes);
           // Invalid optional reads must not reach history restoration or prevent hydrating the outbox.
-          const valid = reads.clientState.queries.filter(q => Array.isArray(q?.queryKey) && q.state);
+          const valid = reads.clientState.queries.filter(q => Array.isArray(q?.queryKey)
+            && q.state && typeof q.state === 'object' && !Array.isArray(q.state));
           client.clientState.queries.push(...valid.filter(q => hashes.has(q.queryHash)));
           const tasks = reuse.tasks;
           const before = valid.find(q => q.queryHash === tasks?.queryHash)?.state.data;

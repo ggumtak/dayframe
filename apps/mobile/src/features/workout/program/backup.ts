@@ -1,6 +1,6 @@
 import { equalData } from '../../../../../../packages/shared/dayChanges.ts';
 import {
-  indexKey, isProgramKey, logKey, ProgramError, programKeyKind, programLimits, type ProgramPage, programPrefix, type ProgramRows,
+  indexKey, isProgramKey, logKey, ProgramError, programKeyKind, programLimits, programPrefix,
   readProgramDraft, readProgramPage, templateKey,
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import { mergeProgramPages } from '../../../../../../packages/shared/workoutProgramMerge.ts';
@@ -56,47 +56,15 @@ export function checkedProgramBackup(file: FileValues) {
   return exportPrograms(fileBook(file));
 }
 
-// Two devices can fill the same month's pages in a different order. Send
-// each restored session and its alternatives to the page that owns its ID.
-function* restorePages(book: ProgramBook, incoming: ProgramBook): Generator<[string, ProgramPage]> {
-  const months = new Map<string, Map<string, string>>();
-  for (const key of incoming.keys()) {
-    if (!isProgramKey(key)) continue;
-    const page = pageOf(incoming, key)!;
-    const kind = programKeyKind(key);
-    if ((kind !== 'log' && kind !== 'extra') || !('rows' in page)) {
-      yield [key, page];
-      continue;
-    }
-    const prefix = key.slice(0, key.lastIndexOf('-') + 1);
-    let owners = months.get(prefix);
-    if (!owners) {
-      months.set(prefix, owners = new Map());
-      for (const part of book.keys()) if (part.startsWith(prefix)) {
-        const prior = pageOf(book, part);
-        if (prior && 'rows' in prior) for (const row of prior.rows) owners.set(row.id, part);
-      }
-    }
-    const parts = new Map<string, ProgramRows>();
-    for (const row of page.rows) {
-      const part = owners.get(row.id) ?? key;
-      owners.set(row.id, part);
-      if (!parts.has(part)) parts.set(part, { version: 1, rows: [] });
-      parts.get(part)!.rows.push(row);
-    }
-    for (const row of page.conflicts ?? []) (parts.get(owners.get(row.id)!)!.conflicts ??= []).push(row);
-    if (!parts.size || (parts.size === 1 && parts.has(key))) yield [key, page];
-    else yield* parts;
-  }
-}
-
 export function importPrograms(book: ProgramBook, file: FileValues): ProgramBook {
   const incoming = fileBook(file);
   let next = book;
-  for (const [key, saved] of restorePages(book, incoming)) {
+  for (const key of incoming.keys()) {
+    if (!isProgramKey(key)) continue;
     const prior = pageOf(next, key);
+    const saved = pageOf(incoming, key)!;
     const value = prior ? mergeProgramPages(undefined, saved, prior, true) : saved;
-    if (!equalData(prior, value)) next = writePage(next, key, value, true);
+    if (!equalData(prior, value)) next = writePage(next, key, value);
   }
   const draft = programDraft(incoming);
   if (!draft || programDraft(book)) return next;

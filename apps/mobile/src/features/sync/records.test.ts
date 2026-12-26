@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { editDayTypes, type DayTypeEdit } from '../../../../../packages/shared/dayTypeEdits.ts';
 import { MAX_CUSTOM_DAY_KINDS, MAX_DAY_KIND_LABEL_CHARS, mergeDayTypeStates, parseDayTypeState } from '../../../../../packages/shared/dayTypes.ts';
 
+import { parseDiaryMap, serializeDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
 import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, readRecords, recordKeys, retiredRecordKeys, rewriteKey, same, unpack, weeklyMemoKey } from './records.ts';
 
 const date = '2026-11-30';
@@ -11,28 +12,30 @@ const key = diaryKey + '/' + date;
 const entry = (content: string) => ({ date, content, promptUsed: null });
 
 test('two phones repeating yesterday’s choices on a new day keep both new selections', () => {
-  const last = '2026-11-29', focus = 'dayframe-daily-focus-v1', folded = 'dayframe-today-folded';
+  const last = '2026-11-29', focus = 'dayframe-daily-focus-v1';
   const before = { date: last, mitIds: ['one'], eveningIds: ['two'] };
   const a = { date, mitIds: ['one'], eveningIds: [] };
   const b = { date, mitIds: [], eveningIds: ['two'] };
   for (const [here, there] of [[a, b], [b, a]]) {
     assert.deepEqual(mergeRecord(focus, before, here, there), { ...before, date });
   }
-  const prior = { date: last, keys: ['one', 'two'] };
+});
+
+test('yesterday’s folded groups do not cancel the same choices made again today', () => {
+  const folded = 'dayframe-today-folded';
+  const prior = { date: '2026-11-29', keys: ['one', 'two'] };
   assert.deepEqual(mergeRecord(folded, prior, { date, keys: ['one'] }, { date, keys: ['two'] }), { ...prior, date });
 });
 
-test('a diary copy moved or dismissed on one phone stays resolved across a concurrent edit', () => {
-  const before = { ...entry('main'), otherTexts: ['second', 'third'] };
-  const edited = { ...entry('updated'), otherTexts: ['second', 'third', 'new'] };
-  for (const resolved of [{ ...entry('main\n\nsecond'), otherTexts: ['third'] }, entry('main')]) {
-    for (const [a, b] of [[resolved, edited], [edited, resolved]]) {
-      const day = mergeRecord(key, before, a, b) as { content: string; otherTexts: string[] };
-      assert.equal(day.otherTexts.includes('second'), false);
-      assert.equal(day.otherTexts.includes('third'), 'otherTexts' in resolved);
-      assert.ok(day.otherTexts.includes('new'));
-      assert.ok([day.content, ...day.otherTexts].includes('updated'));
-    }
+test('using a diary alternative as the body does not dismiss it on the other phone', () => {
+  const before = { ...entry('first'), createdAt: date, updatedAt: date, otherTexts: ['alternative'] };
+  const typed = upsertDiaryEntry({ [date]: before }, date, 'alternative', date);
+  const reopened = parseDiaryMap(serializeDiaryMap(typed));
+  const here = { ...upsertDiaryEntry(reopened, date, 'new body', date)[date] };
+  const there = { ...before, content: 'peer edit' };
+  for (const [a, b] of [[here, there], [there, here]]) {
+    const day = mergeRecord(key, before, a, b) as { content: string; otherTexts: string[] };
+    assert.deepEqual([day.content, ...day.otherTexts].sort(), ['alternative', 'new body', 'peer edit']);
   }
 });
 

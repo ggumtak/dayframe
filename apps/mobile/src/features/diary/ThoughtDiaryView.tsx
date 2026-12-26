@@ -405,7 +405,7 @@ function DiaryEditor({
     growRoom,
   );
 
-  const flush = useCallback((movedText?: string) => {
+  const flush = useCallback(() => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -415,7 +415,7 @@ function DiaryEditor({
     const promptUsed = pendingPromptRef.current;
     dirtyRef.current = false;
     pendingPromptRef.current = undefined;
-    saveDiaryContent(dateIso, contentToSave, promptUsed, initialText.current, movedText);
+    saveDiaryContent(dateIso, contentToSave, promptUsed, initialText.current);
     initialText.current = contentToSave;
   }, [dateIso, owner]);
 
@@ -477,7 +477,7 @@ function DiaryEditor({
     if (nextText === null) return false;
     handleChangeText(nextText);
     replaceText(nextText);
-    flush(text);
+    flush();
     return true;
   }, [flush, handleChangeText, replaceText]);
 

@@ -65,9 +65,6 @@ queryClient.setMutationDefaults(writes.createHabit, {
     if (logs) markHistory(logs, startDate); // A locally created habit may be checked before going online.
   },
   onSuccess: (habit: Habit) => {
-    // An offline update has already changed the cached habit while creation was waiting.
-    if (queryClient.getMutationCache().findAll({ mutationKey: writes.updateHabit, status: 'pending' })
-      .some(mutation => (mutation.state.variables as UpdateHabitVars).id === habit.id)) return;
     queryClient.setQueryData<Habit[]>(keys.habits, (habits) => habits?.map((item) => (item.id === habit.id ? habit : item)));
   },
   onSettled: () => settle(keys.habits),

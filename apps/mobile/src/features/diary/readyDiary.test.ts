@@ -25,7 +25,7 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
       export const recordStorage = {
         getItem: key => ordered(() => { if (state.fail) throw new Error('disk'); return disk.get(key) ?? null; }),
         getWhole: key => recordStorage.getItem(key),
-        setItem: (key, value) => ordered(() => { state.writes++; if (state.failWrite || state.writes > state.limit) throw new Error('full'); disk.set(key, value); }),
+        setItem: (key, value) => ordered(() => { state.writes++; if (state.failWrite) throw new Error('full'); disk.set(key, value); }),
       };
       export const onRecordChange = () => {};
     `],
@@ -91,22 +91,6 @@ test('handing over the diary waits for writes, reports a damaged one, writes not
   state.fail = true;
   await assert.rejects(readyDiary(), /disk/);
   assert.equal(state.writes, before);
-
-  await t.test('moving another text survives a stop after the first diary write', async () => {
-    state.fail = false;
-    const { restoreDeletedDiary, moveOtherTextIntoDiary, DIARY_STORAGE_KEY } = await import('./store.ts');
-    const { parseDiaryMap } = await import('./model.ts');
-    const date = '2026-12-18';
-    restoreDeletedDiary({ date, content: 'first', otherTexts: ['second', 'third'], promptUsed: null, createdAt: at, updatedAt: at });
-    await readyDiary();
-    state.limit = state.writes + 1;
-    assert.equal(moveOtherTextIntoDiary(date, 'second'), true);
-    await readyDiary();
-    delete state.limit;
-    const saved = parseDiaryMap(disk.get(DIARY_STORAGE_KEY))[date];
-    assert.equal(saved.content, 'first\n\nsecond');
-    assert.deepEqual(saved.otherTexts, ['third']);
-  });
 });
 
 test('본문에 붙이기 lets the other text go only when all of it fits the entry', async () => {

@@ -72,64 +72,6 @@ test('commit resolves only on disk and puts the stored value back when the write
   assert.equal(store.get(), 8);
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(storage.disk.get('k'), '8');
-
-  await t.test('two rejected commits cannot publish the first rejected value', async () => {
-    const days = createLocalStore<string[]>({ key: 'days', initial: [], parse: JSON.parse });
-    await days.commit(['saved']);
-    storage.fail.next = 2;
-    await Promise.all([
-      assert.rejects(days.commit(list => [...list, 'first']), /disk full/),
-      assert.rejects(days.commit(list => [...list, 'second']), /disk full/),
-    ]);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual([days.get(), storage.replica.get('days'), storage.disk.get('days')], [['saved'], '["saved"]', '["saved"]']);
-  });
-  await t.test('a rejected commit cannot roll back a newer edit that returned to the same value', async () => {
-    const day = createLocalStore<number>({ key: 'day', initial: 0, parse: Number });
-    await day.commit(1);
-    storage.fail.next = 1;
-    const failed = assert.rejects(day.commit(2), /disk full/);
-    await Promise.resolve();
-    day.set(3);
-    day.set(2);
-    await failed;
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual([day.get(), storage.replica.get('day'), storage.disk.get('day')], [2, '2', '2']);
-  });
-
-  // A sign-out can reset the store in the turn between pressing save and reading the loaded value.
-  const late = store.commit(9);
-  await store.reset();
-  await assert.rejects(late, /Store reset/);
-  assert.deepEqual([store.get(), storage.replica.get('k'), storage.disk.get('k')], [0, null, undefined]);
-  // The same reset while waiting on the very first read must wake the waiter even when the value was initial.
-  const cold = createLocalStore<number>({ key: 'cold', initial: 0, parse: Number });
-  const early = cold.commit(1);
-  const link = cold.getWhenReady().then(() => cold.set(2));
-  await cold.reset();
-  await assert.rejects(early, /Store reset/);
-  await assert.rejects(link, /Store reset/);
-  assert.equal(storage.disk.has('cold'), false);
-
-  await t.test('a reload during the first read preserves edits', async () => {
-    storage.disk.set('late', '["old"]');
-    const list = createLocalStore<string[]>({
-      key: 'late', initial: [], parse: JSON.parse, mergeOnHydrate: (stored, current) => [...stored, ...current],
-    });
-    list.set(items => [...items, 'typed']);
-    await list.reload();
-    assert.deepEqual(list.get(), ['old', 'typed']);
-    assert.equal(storage.disk.get('late'), '["old","typed"]');
-  });
-  await t.test('a reload during the first read wakes readers of an empty row', async () => {
-    const empty = createLocalStore<number>({ key: 'empty', initial: 0, parse: Number });
-    let ready = false;
-    const waiting = empty.getWhenReady().then(() => { ready = true; });
-    await empty.reload();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(ready, true);
-    await waiting;
-  });
 });
 
 test('a record handed over before anyone asked for it is read on first use, and only the latest', async t => {

@@ -83,7 +83,7 @@ export function readRecords(key: string, raw: string | null, keepDamagedDays = f
       const entry = parse(date, item);
       if (entry) return [[key + '/' + date, entry]];
       // The mirror needs the original for recovery. An invalid calendar key is still ignored.
-      return keepDamagedDays && item != null && parse(date, { content: '' }) ? [[key + '/' + date, item]] : [];
+      return keepDamagedDays && parse(date, { content: '' }) ? [[key + '/' + date, item]] : [];
     }));
   }
   return Object.fromEntries(
@@ -100,10 +100,10 @@ export function brokenDay(key: string, value: Json | undefined) {
   return isDailyRecord(domainOf(key)) && !(obj(value) && typeof value.content === 'string');
 }
 
-export function pack(key: string, records: Record<string, Json>): string | null {
+export function pack(key: string, records: Record<string, Json>, keepDamagedDays = false): string | null {
   if (isDailyRecord(key)) {
     const dayPrefix = key + '/';
-    return JSON.stringify(Object.fromEntries(Object.entries(records).filter(([k,v]) => k.startsWith(dayPrefix) && v !== null)
+    return JSON.stringify(Object.fromEntries(Object.entries(records).filter(([k,v]) => k.startsWith(dayPrefix) && (v !== null || keepDamagedDays))
       .map(([k,v]) => [k.slice(dayPrefix.length),v])));
   }
   const v = records[key];
@@ -320,13 +320,8 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
   }
   if (key.startsWith(diaryKey + '/') && obj(local) && obj(remote)) {
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;
-    const here = new Set(Array.isArray(local.otherTexts) ? local.otherTexts : []);
-    const there = new Set(Array.isArray(remote.otherTexts) ? remote.otherTexts : []);
-    const versions = new Set([...there, ...here]);
-    // A copy both devices knew can be moved or dismissed on either one.
-    if (obj(base) && Array.isArray(base.otherTexts)) {
-      for (const text of base.otherTexts) if (!here.has(text) || !there.has(text)) versions.delete(text);
-    }
+    const versions = new Set([...(Array.isArray(remote.otherTexts) ? remote.otherTexts : []),
+      ...(Array.isArray(local.otherTexts) ? local.otherTexts : [])]);
     if (typeof remote.content !== 'string') merged.content = local.content;
     else if (local.content !== remote.content && (!obj(base) || (local.content !== base.content && remote.content !== base.content))) {
       versions.add(remote.content);

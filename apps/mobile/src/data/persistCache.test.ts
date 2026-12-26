@@ -121,6 +121,21 @@ test('a damaged query in the optional reads row cannot prevent restoring offline
   }
 });
 
+test('an invalid optional habit history state cannot drop the queue', async () => {
+  const { cache, mem, restore } = setup();
+  const history: HabitLog[] = [];
+  markHistory(history, day);
+  const queries = [tasks(all), query(['habit-logs', 'h'], history)];
+  await cache.write(snapshot(queries, 1), day);
+  await cache.write(snapshot([...queries, copied], 2), day);
+  const broken = JSON.parse(mem.get(aux)!);
+  broken.clientState.queries[1].state = true;
+  mem.set(aux, JSON.stringify(broken));
+  const restored = await restore();
+  assert.deepEqual(restored.mutations, snapshot([], 2).clientState.mutations);
+  assert.deepEqual(restored.queries, [copied, queries[0]]);
+});
+
 test('a damaged optional task index leaves the outbox readable', async () => {
   const { cache, mem } = setup();
   await cache.write(snapshot([tasks(all)], 1), day);
