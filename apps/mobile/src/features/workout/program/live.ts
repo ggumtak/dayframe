@@ -1,24 +1,14 @@
 import {
-  type DayRef, type ExerciseGroups, type LoggedExercise, type OneRM, type PlanExercise, type ProgramDay,
+  type ExerciseGroups, type OneRM, type ProgramDay,
   type ProgramDraft, type ProgramOrigin, programLimits, type RoutineGroups, type Rpe, type SessionLog,
   type SetGroup, type SetKind, type SetResult,
 } from '../../../../../../packages/shared/workoutProgram.ts';
+import { plannedDay, targetReps, timed } from '../../../../../../packages/shared/workoutPlan.ts';
 import type { Following } from '../carry.ts';
-import { clean, type Draft, type Entry, type Exercise, exerciseLabel, type Lift, lift, openDraft, uid } from '../model.ts';
+import { clean, type Draft, type Entry, type Exercise, exerciseLabel, type Lift, uid } from '../model.ts';
 import { copy } from './copy.ts';
 
-export const dayRef = ({ block, week, day }: DayRef): DayRef => ({ block, week, day });
-export function timed(group?: SetGroup) {
-  const target = group?.reps;
-  return target && typeof target === 'object' && 'seconds' in target ? target.seconds : undefined;
-}
-function targetReps(group: SetGroup, last?: string) {
-  const { reps } = group;
-  if (typeof reps === 'number') return String(reps);
-  if (!reps) return group.amrap || group.rawReps ? '' : last || '';
-  if ('seconds' in reps) return String(reps.seconds);
-  return last && +last >= reps.min && +last <= reps.max ? last : String(reps.min);
-}
+export { dayRef, timed } from '../../../../../../packages/shared/workoutPlan.ts';
 
 // A swap clears weights by default, but does not erase the prescription.
 // A time target always stays in seconds, even for a substitute with a
@@ -39,50 +29,8 @@ export function prescribedSwap(next: Draft, prior: ExerciseGroups) {
   }) };
 }
 
-function planned(item: PlanExercise, prior?: LoggedExercise) {
-  const id = uid();
-  const info: ExerciseGroups = { id, plannedExerciseId: item.id, groups: item.groups, sets: [] };
-  const counts = new Map<SetKind, number>();
-  const sets = item.groups.flatMap(group => {
-    const matches = prior?.sets.filter(s => prior.groups.find(g => g.id === s.groupId)?.kind === group.kind &&
-      !!timed(prior.groups.find(g => g.id === s.groupId)) === !!timed(group));
-    const start = counts.get(group.kind) ?? 0;
-    counts.set(group.kind, start + group.sets);
-    return Array.from({ length: group.sets }, (_, i) => {
-      const old = matches?.[start + i];
-      const last = old?.done ? old : undefined;
-      const reps = targetReps(group, last?.reps);
-      const set = lift({ kg: '', reps, seconds: group.restSeconds ?? 90 },
-        last && [last.kg, last.actualSeconds != null ? String(last.actualSeconds) : last.reps, last.restSeconds, true]);
-      // Last time is a hint. Keep the current week's rep/time prescription.
-      set.reps = reps;
-      info.sets.push({ id: set.id, groupId: group.id, actualRpe: null });
-      return set;
-    });
-  });
-  return { exercise: { id, name: item.name, sets }, info };
-}
-
-// Materialize only one selected day. Never put a program label in a v1
-// source, a routine, a sync journal for v1, or an automatic AI attachment.
 export function materialiseDay(day: ProgramDay, origin: ProgramOrigin, date: string, logs: SessionLog[], now = Date.now()): ProgramDraft {
-  const draft = openDraft(null, true, [], now);
-  draft.name = copy.when(day);
-  const exercises: ExerciseGroups[] = [];
-  for (const item of day.items) {
-    if (item.type !== 'exercise') continue;
-    const name = clean(item.name);
-    let previous: LoggedExercise | undefined;
-    for (const log of logs) {
-      if (log.program?.id !== origin.id || log.start >= now) continue;
-      previous = log.blocks.flat().find(e => clean(e.name) === name && e.sets.some(s => s.done));
-      if (previous) break;
-    }
-    const { exercise, info } = planned(item, previous);
-    draft.blocks.push([exercise]);
-    exercises.push(info);
-  }
-  return { version: 1, draft, date, program: { ...origin, day: dayRef(day) }, exercises };
+  return plannedDay(day, origin, date, logs, copy.when(day), now);
 }
 
 // An in-memory view for previous values and the existing archive editor.

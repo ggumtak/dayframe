@@ -35,18 +35,18 @@ const rows = <T extends SessionLog|Readiness>(...values: T[]): ProgramRows<T> =>
 
 // Each request sees a snapshot, the exchange compares revisions per key.
 function transfers() {
-  const records = new Map<string, { revision: number; payload: string | null }>();
+  const records = new Map<string, { revision: number; payload: string }>();
   const db = {
-    read: async (key: string) => records.get(key),
-    save: async (key: string, revision: number, payload: string | null) => {
+    read: async (keys: string[]) => new Map([...records].filter(([key]) => keys.includes(key))),
+    keys: async () => new Set([...records.keys()].filter(isProgramKey)),
+    save: async (key: string, revision: number, payload: string) => {
       if ((records.get(key)?.revision ?? 0) !== revision) return false;
       records.set(key, { revision: revision + 1, payload });
       return true;
     },
     fail: (message: string): never => { throw new Error(message); },
   };
-  const put = (revision: number, input: ImportInput) => importProgram(revision, input,
-    new Map([...records].filter(([key]) => isProgramKey(key))), db);
+  const put = (revision: number, input: ImportInput) => importProgram(revision, input, db);
   const index = () => readProgramPage(indexKey, records.get(indexKey)!.payload!) as ProgramIndex;
   return { records, db, put, index };
 }
@@ -68,7 +68,8 @@ test('a phone edit during publication wins, and a retry can reuse only the ident
   await assert.rejects(put(1, other), /revision/);
   assert.equal(index().programs.length, 1);
   const prior = structuredClone(records);
-  await assert.rejects(put(2, { ...other, template: { ...other.template, name: 'Different' } }), /already exists/);
+  await assert.rejects(put(2, { ...other, template: { ...other.template, name: 'Different' } }),
+    /unlisted.*resend.*unchanged.*new ID/i);
   assert.deepEqual(records, prior);
   const saved = await put(2, other);
   assert.deepEqual(await put(2, other), saved);
@@ -76,39 +77,96 @@ test('a phone edit during publication wins, and a retry can reuse only the ident
   assert.equal(index().activeId, 'other');
   assert.equal(index().progress[0].cursorId, 'phone');
   assert.deepEqual(activateProgram(index(), 'x').progress[0].next, { block: 3, week: 2, day: 1 });
+  const corrected = { ...other, template: { ...makeTemplate('corrected'), name: 'Different' } };
+  await put(3, corrected);
+  assert.equal(index().activeId, 'corrected');
+  assert.equal(records.get(templateKey('other'))?.revision, 1);
 });
 
-test('two clients cannot mix slices, overwrite a newer upload or publish a partial program', async () => {
+test('an unreadable save record never gets carried into the next import', async () => {
   const { put, records } = transfers();
-  const startPart = (id: string) => {
-    const plan = makeTemplate(id);
-    return { action: 'import_part', offset: 0, total_days: 72, template: { ...plan, days: plan.days.slice(0, 24) } } as const;
-  };
-  const a = startPart('luna'), b = startPart('solar');
-  const preview = await put(0, { ...a, preview_only: true });
-  assert.ok('valid' in preview && preview.valid && preview.summary.days === 24);
-  await assert.rejects(put(0, { ...a, total_days: 48 }), /optional days/);
-  assert.equal(records.size, 0);
-  const race = await Promise.allSettled([put(0, a), put(0, b)]);
-  assert.equal(race.filter(r => r.status === 'fulfilled').length, 1);
-  const [winner, other] = race[0].status === 'fulfilled' ? [a, b] : [b, a];
-  const receipt = await put(0, winner);
-  assert.ok('upload_revision' in receipt);
-  const upload_revision = receipt.upload_revision;
+  await put(0, { action: 'import', template });
+  const key = [...records.keys()].find(k => !isProgramKey(k))!;
+  const row = records.get(key)!;
+  const receipt = JSON.parse(row.payload)[0];
+  row.payload = JSON.stringify([{ ...receipt, extra: 'unexpected' }]);
   const before = structuredClone(records);
-  await assert.rejects(put(0, other), /upload_revision/);
-  await assert.rejects(put(0, { ...other, upload_revision, offset: 24 }), /header/);
-  await assert.rejects(put(0, { ...winner, upload_revision, offset: 25 }), /offset/);
-  await assert.rejects(put(0, { ...winner, upload_revision, offset: 24, total_days: 70 }), /total_days/);
-  await assert.rejects(put(1, { ...other, upload_revision }), /revision/);
+  await assert.rejects(put(1, { action: 'import', template: makeTemplate('other') }), /unreadable.*save/i);
   assert.deepEqual(records, before);
-  const restarted = await put(0, { ...other, upload_revision });
-  assert.ok('upload_revision' in restarted && restarted.upload_revision > upload_revision);
-  await assert.rejects(put(0, { ...winner, upload_revision, offset: 24 }), /upload_revision/);
-  assert.ok(![...records.keys()].some(isProgramKey));
 });
 
-test('an upload never publishes core days alone, and a lost final reply preserves finished history', async () => {
+test('an interrupted reservation never expires into a competing write and can be completed with the original ID', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const { db, records, put, index } = transfers();
+  const input = { action: 'import', template } as const;
+  const save = db.save;
+  db.save = async (key, revision, raw) => {
+    await save(key, revision, raw);
+    throw new Error('lost reservation reply');
+  };
+  await assert.rejects(put(0, input), /lost reservation/);
+  db.save = save;
+  t.mock.timers.tick(600_000);
+  await assert.rejects(put(0, { ...input, template: makeTemplate('other') }), /unfinished.*resend/i);
+  assert.ok(![...records.keys()].some(isProgramKey));
+  await put(0, input);
+  assert.deepEqual(index().programs.map(p => p.id), ['x']);
+});
+
+test('a stalled import holds its slot across a phone jump, a different import and a lost reply', async () => {
+  const { records, db, put, index } = transfers();
+  const add = (id: string) => ({ action: 'import', template: makeTemplate(id), activate: true } as const);
+  await put(0, add('x'));
+  const save = db.save;
+  let competing: PromiseSettledResult<unknown>[] = [];
+  db.save = async (key, rev, raw) => {
+    if (key === templateKey('north')) {
+      const moved = jumpTo(index(), template, { block: 2, week: 1, day: 3 }, index().progress[0].cursorId, 'phone');
+      assert.ok(await save(indexKey, 1, encodeProgramPage(indexKey, moved)));
+      competing = await Promise.allSettled([put(2, add('south'))]);
+      await save(key, rev, raw);
+      throw new Error('cut off');
+    }
+    return save(key, rev, raw);
+  };
+  await assert.rejects(put(1, add('north')), /cut off/);
+  assert.equal(competing[0].status, 'rejected');
+  assert.equal(index().progress[0].cursorId, 'phone');
+  await assert.rejects(put(2, add('east')), /resend/i);
+  assert.deepEqual([...records.keys()].filter(isProgramKey).sort(), [indexKey, templateKey('north'), templateKey('x')]);
+  await assert.rejects(put(0, add('north')), /revision/);
+  await put(1, add('north'));
+  assert.equal(index().progress[0].cursorId, 'phone');
+  const advanced = jumpTo(index(), makeTemplate('north'), { block: 1, week: 1, day: 2 }, index().progress[1].cursorId, 'later');
+  assert.ok(await save(indexKey, 3, encodeProgramPage(indexKey, advanced)));
+  await put(4, add('south'));
+  const snapshot = structuredClone(records);
+  assert.deepEqual(await put(1, add('north')),
+    { revision: 5, program_id: 'north', previousActiveId: 'x', activeId: 'south' });
+  assert.deepEqual(records, snapshot);
+  assert.equal(index().progress[1].cursorId, 'later');
+});
+
+test('an interrupted switch cannot override a subsequent phone selection with a stale revision', async () => {
+  const { put, db, records, index } = transfers();
+  await put(0, { action: 'import', template, activate: true });
+  const add = { action: 'import', template: makeTemplate('other'), activate: true } as const;
+  const save = db.save;
+  db.save = async (key, revision, raw) => {
+    const ok = await save(key, revision, raw);
+    if (key === templateKey('other')) throw new Error('lost reply');
+    return ok;
+  };
+  await assert.rejects(put(1, add), /lost reply/);
+  db.save = save;
+  assert.ok(await save(indexKey, 1, encodeProgramPage(indexKey, activateProgram(index(), null))));
+  const before = structuredClone(records);
+  await assert.rejects(put(1, add), /revision/);
+  assert.deepEqual(records, before);
+  assert.deepEqual(await put(2, add), { revision: 3, program_id: 'other', activeId: 'other', previousActiveId: null });
+});
+
+test('a lost final reply followed by progress preserves finished history and the original previous selection', async () => {
   const { records, put, db, index } = transfers();
   const advanced = afterFinish(initial, template, log);
   const seed: [string, ProgramPage][] = [
@@ -119,23 +177,7 @@ test('an upload never publishes core days alone, and a lost final reply preserve
   for (const [key, page] of seed) records.set(key, { revision: 1, payload: encodeProgramPage(key, page) });
   const before = structuredClone(records);
   const plan = makeTemplate('new');
-  const part = { action: 'import_part', offset: 0, total_days: 72,
-    template: { ...plan, days: plan.days.filter(d => !d.optional) } } as const;
-  const result = await put(1, part);
-  assert.ok('upload_revision' in result);
-  assert.deepEqual(await put(1, part), result);
-  const publish = { action: 'import', program_id: 'new', activate: true, upload_revision: result.upload_revision } as const;
-  await assert.rejects(put(1, publish), /all declared days/);
-  const rest = { ...part, offset: 48, upload_revision: result.upload_revision, template: { ...plan, days: plan.days.filter(d => d.optional) } };
-  await assert.rejects(put(1, { ...rest, template: { ...rest.template, id: 'wrong' } }), /Upload changed/);
-  const complete = await put(1, rest);
-  assert.ok('upload_revision' in complete);
-  await assert.rejects(put(1, publish), /upload_revision/);
-  const input = { ...publish, upload_revision: complete.upload_revision };
-  const preview = await put(1, { ...input, preview_only: true });
-  assert.ok('valid' in preview && preview.valid && preview.summary.days === 72 && preview.summary.optional_days === 24);
-  assert.deepEqual(index(), advanced);
-  assert.ok(!records.has(templateKey('new')));
+  const input = { action: 'import', template: plan, activate: true } as const;
   const save = db.save;
   db.save = async (key, rev, raw) => {
     const saved = await save(key, rev, raw);
@@ -143,9 +185,13 @@ test('an upload never publishes core days alone, and a lost final reply preserve
     return saved;
   };
   await assert.rejects(put(1, input), /lost reply/);
-  assert.deepEqual(await put(1, input), { revision: 2, program_id: 'new', activeId: 'new' });
+  const moved = jumpTo(index(), plan, { block: 2, week: 1, day: 1 }, index().progress[1].cursorId, 'later');
+  assert.ok(await save(indexKey, 2, encodeProgramPage(indexKey, moved)));
+  assert.deepEqual(await put(1, input), { revision: 3, program_id: 'new', activeId: 'new', previousActiveId: 'x' });
+  assert.deepEqual(index(), moved);
   assert.deepEqual(index().progress[0], advanced.progress[0]);
   for (const [key, row] of before) if (key !== indexKey) assert.deepEqual(records.get(key), row);
+  for (const [key, row] of records) if (!isProgramKey(key)) assert.doesNotMatch(String(row.payload), /Orbit|Moon spool|groups|days/);
 });
 
 test('unlisted templates, total pages and UTF-8 bytes are included before publishing any import', async () => {
@@ -155,20 +201,40 @@ test('unlisted templates, total pages and UTF-8 bytes are included before publis
     const key = templateKey('p' + i);
     records.set(key, { revision: 1, payload: encodeProgramPage(key, makeTemplate('p' + i)) });
   }
-  await assert.rejects(put(0, input), /8 workout programs/);
+  await assert.rejects(put(0, input), /8 .*templates/);
   records.clear();
   for (let i = 0; i < programLimits.pages - 1; i++)
     records.set(logKey(start, i), { revision: 1, payload: '{"version":1,"rows":[]}' });
   await assert.rejects(put(0, input), /page limit/);
   records.clear();
   const payload = '{"version":1,"rows":[]}'.padEnd(programLimits.pageBytes);
-  for (let i = 0; i < programLimits.accountBytes / programLimits.pageBytes; i++)
+  for (let i = 0; i < (programLimits.accountBytes - 1024 * 1024) / programLimits.pageBytes; i++)
     records.set(logKey(start, i), { revision: 1, payload });
-  await assert.rejects(put(0, input), /account byte/);
+  const before = structuredClone(records);
+  const preview = await put(0, { ...input, preview_only: true });
+  assert.ok('valid' in preview && !preview.valid);
+  await assert.rejects(put(0, input), /account.*room/i);
+  assert.deepEqual(records, before);
   records.clear();
   records.set(maxKey, { revision: 1, payload: payload + ' ' });
+  for (let i = 0; i < 48; i++) records.set(logKey(start, i), { revision: 1, payload: '{"version":1,"rows":[]}' });
   await assert.rejects(put(0, input), /page exceeds/);
-  assert.equal(records.size, 1);
+  assert.equal(records.size, 49);
+});
+
+test('the import measures only enough pages to prove the quota, without rejecting a long but small history', async () => {
+  const { put, records, db } = transfers();
+  for (let i = 0; i < 48; i++) records.set(logKey(start, i), { revision: 1, payload: '{"version":1,"rows":[]}' });
+  const read = db.read;
+  const measured: string[] = [];
+  db.read = keys => {
+    measured.push(...keys.filter(k => k.startsWith(logKey(start).slice(0, -1))));
+    return read(keys);
+  };
+  const preview = await put(0, { action: 'import', template, preview_only: true });
+  assert.ok('valid' in preview && preview.valid);
+  assert.equal(measured.length, 1);
+  assert.equal(records.size, 48);
 });
 
 test('new records have disjoint, RPC-compatible keys and versioned payloads', () => {

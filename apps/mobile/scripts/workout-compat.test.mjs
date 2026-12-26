@@ -11,6 +11,10 @@ import { previousByExercise } from '../src/features/workout/previous.ts';
 import { logFromDraft, saveGroups, saveSession, extraFor, groupsFor } from '../src/features/workout/program/state.ts';
 import { exportPrograms } from '../src/features/workout/program/backup.ts';
 import { indexKey, logKey, maxKey, readinessKey, templateKey } from '../../../packages/shared/workoutProgram.ts';
+import { OPERATIONS } from '../../../packages/shared/operations.ts';
+import { importProgram } from '../../../supabase/functions/api/workoutImport.ts';
+import { programInput } from '../../../supabase/functions/api/workoutProgram.ts';
+import { archive as workbook, makeParts, options } from './preview/workout-synthetic.ts';
 import {
   exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, routinesKey, saveEntry,
   saveLive, saveTip, tipsOf,
@@ -42,6 +46,60 @@ async function fromGit(revision, path) {
   });
   try { return await import(base + path); } finally { hooks.deregister(); }
 }
+
+test('one import action preserves the installed workout operations and in-app commands', async () => {
+  const before = await fromGit('551c722e', 'packages/shared/operations.ts');
+  const workout = op => op.id.startsWith('workout.');
+  const current = OPERATIONS.filter(workout);
+  const commands = ({ id, ai, mcp }) => ({ id, ai, mcp });
+  assert.deepEqual(current.filter(op => op.id !== 'workout.import_program').map(commands), before.OPERATIONS.filter(workout).map(commands));
+  assert.ok('none' in current.find(op => op.id === 'workout.import_program').ai);
+  const oldApi = await fromGit('551c722e', 'supabase/functions/api/workoutProgram.ts');
+  const actions = input => input.options.map(option => option.shape.action.value);
+  assert.deepEqual(actions(programInput).sort(), [...actions(oldApi.programInput), 'import'].sort());
+});
+
+test('the installed phone reads an MCP switch and can sync two offline additions, start and finish', async () => {
+  const phone = path => fromGit('551c722e', old + 'program/' + path + '.ts');
+  const { parseWorkbook } = await phone('import/workbook');
+  const { checkQuota, programPages } = await phone('replica');
+  const { materialiseDay } = await phone('live');
+  const state = await phone('state');
+  const { template } = await parseWorkbook(workbook(makeParts()), options);
+  const add = (book, id) => state.addProgram(book, { template: { ...template, id }, readiness: [], maxima: [] }, id, false);
+  const base = ['p1', 'p2', 'p3', 'p4', 'p5'].reduce(add, new Map());
+  const rows = new Map([...base].map(([key, page]) => [key, { revision: 1, payload: page.pending }]));
+  const sync = book => programPages.receivePages(book, [...rows]
+    .filter(([k, row]) => programPages.matches(k) && row.revision > (book.get(k)?.revision ?? 0))
+    .map(([record_key, row]) => ({ record_key, ...row })), new Map());
+  const offline = add(add(sync(new Map()), 'local1'), 'local2');
+  const db = {
+    read: async keys => new Map([...rows].filter(([k]) => keys.includes(k))),
+    keys: async () => new Set([...rows.keys()].filter(k => programPages.matches(k))),
+    save: async (key, revision, payload) => {
+      assert.equal(rows.get(key)?.revision ?? 0, revision);
+      rows.set(key, { revision: revision + 1, payload });
+      return true;
+    },
+    fail: message => assert.fail(message),
+  };
+  const saved = await importProgram(1, { action: 'import', template, activate: true }, db);
+  assert.equal(saved.previousActiveId, null);
+  const merged = sync(offline);
+  checkQuota(merged);
+  const index = state.programIndex(merged);
+  assert.equal(index.programs.length, 8);
+  assert.equal(index.activeId, template.id);
+  for (const { id } of index.programs) assert.deepEqual(state.programTemplate(merged, id), { ...template, id });
+  const cursor = index.progress.find(p => p.id === template.id);
+  const origin = { id: template.id, day: cursor.next, expectedCursorId: cursor.cursorId };
+  const live = materialiseDay(template.days[0], origin, options.date, [], options.importedAt);
+  live.draft.blocks[0][0].sets[0].done = true;
+  const running = state.saveProgramDraft(merged, live);
+  const finished = state.finishProgram(running, live.draft.id, options.importedAt + 100);
+  assert.equal(state.programIndex(finished).progress.find(p => p.id === template.id).next.day, 2);
+  checkQuota(finished);
+});
 
 test('v3.5.0 and #114 read all v1 pages alongside groups and RPE, without seeing the new namespace', async () => {
   const start = Date.UTC(2026, 2, 5), end = start + 45000;

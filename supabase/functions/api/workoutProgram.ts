@@ -8,7 +8,7 @@ import {
   programKeyKind, programLimits, programPrefix, type ProgramRows, type ProgramTemplate, type Readiness,
   readinessKey, readProgramPage, type SessionExtra, type SessionLog, templateKey,
 } from "../../../packages/shared/workoutProgram.ts";
-import { emptyIndex } from "../../../packages/shared/workoutProgress.ts";
+import { activateProgram, emptyIndex } from "../../../packages/shared/workoutProgress.ts";
 import { importProgram } from "./workoutImport.ts";
 import type { Supabase } from "./http.ts";
 
@@ -56,17 +56,12 @@ const { $schema: _dialect, ...shape } = z.toJSONSchema(z.strictObject({
       z.strictObject({ id, type: z.literal("exercise"), name, groups: z.array(group).min(1).max(programLimits.sets), note: text.optional() }),
       z.strictObject({ id, type: z.enum(["note", "guidance", "choice"]), text }),
     ])).min(1).max(programLimits.items),
-  })).min(1).max(72),
+  })).min(48).max(72),
 }), { io: "input" });
 const template = z.unknown().meta(shape);
-const upload_revision = revision.positive().optional();
-const preview_only = z.boolean().optional();
 export const programInput = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("import"), template: template.optional(), activate: z.boolean().optional(), preview_only,
-    program_id: program_id.optional(), upload_revision }),
-  z.strictObject({ action: z.literal("import_part"), template, offset: z.int().min(0).max(71),
-    total_days: z.int().min(48).max(72), upload_revision, preview_only }),
-  z.strictObject({ action: z.literal("activate"), program_id }),
+  z.strictObject({ action: z.literal("import"), template, activate: z.boolean().optional(), preview_only: z.boolean().optional() }),
+  z.strictObject({ action: z.literal("activate"), program_id: program_id.nullable().describe("null returns to split routines") }),
   z.strictObject({ action: z.literal("jump"), ...cursor, day }),
   z.strictObject({ action: z.literal("advance"), ...cursor, session_id: id, log_revision: revision }),
   z.strictObject({ action: z.literal("readiness"), date, bodyweightKg: kg, overall: score, sleep: score,
@@ -77,7 +72,7 @@ export const programInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("memo"), program_id, session_id: id, ...slot, memo: z.string().min(1).max(200) }),
   z.strictObject({ action: z.literal("routine_set"), date, session_id: id, month_revision: revision, ...slot, ...set }),
 ]);
-export type ImportInput = Extract<z.infer<typeof programInput>, { action: "import" | "import_part" }>;
+export type ImportInput = Extract<z.infer<typeof programInput>, { action: "import" }>;
 
 const view = z.discriminatedUnion("view", [
   z.strictObject({ view: z.literal("programs") }),
@@ -97,12 +92,6 @@ export const programViewSchema = z.toJSONSchema(z.strictObject({
 type Row = { revision: number; payload: unknown };
 type Book = Map<string, Row>;
 function rev(book: Book, key: string) { return book.get(key)?.revision ?? 0; }
-
-async function one(db: Supabase, key: string) {
-  const rows = await db.rest<Row[]>("dayframe_account_records", { select: "revision,payload", record_key: "eq." + key });
-  check(rows.length <= 1 && (!rows.length || (Number.isSafeInteger(rows[0].revision) && rows[0].revision > 0)));
-  return rows[0] as Row | undefined;
-}
 
 // Only explicit program requests enumerate shards. Page the opaque values in
 // key order so PostgREST's row cap cannot silently omit the last log page.
@@ -124,8 +113,42 @@ async function pages(db: Supabase, prefix = programPrefix): Promise<Book> {
       if (book.size >= programLimits.pages) throw new ProgramFailure("Workout page limit exceeded.");
       book.set(key, row);
     }
-    if (!rows.length) return book;
+    if (rows.length < 32) return book;
   }
+}
+
+// Imports count every key, including templates the phone hasn't listed yet.
+// The service may cap a page below the requested size. Don't fetch history
+// just to discover how many pages exist.
+async function programKeys(db: Supabase) {
+  const keys = new Set<string>();
+  for (;;) {
+    const rows = await db.rest<{ record_key: string }[]>("dayframe_account_records", {
+      select: "record_key", record_key: "like." + programPrefix + "*",
+      order: "record_key.asc", offset: String(keys.size), limit: "256",
+    });
+    if (!rows.length) return keys;
+    for (const { record_key } of rows) {
+      check(programKeyKind(record_key) && !keys.has(record_key));
+      keys.add(record_key);
+      if (keys.size > programLimits.pages) throw new ProgramFailure("Workout page limit exceeded.");
+    }
+  }
+}
+
+async function load(db: Supabase, ...keys: string[]): Promise<Book> {
+  const rows = await db.rest<(Row & { record_key: string })[]>("dayframe_account_records", {
+    select: "record_key,revision,payload", record_key: keys.length === 1 ? "eq." + keys[0] : "in.(" + keys.join(",") + ")",
+  });
+  const book: Book = new Map();
+  for (const row of rows) {
+    check(keys.includes(row.record_key) && !book.has(row.record_key) && Number.isSafeInteger(row.revision) && row.revision > 0);
+    book.set(row.record_key, row);
+  }
+  return book;
+}
+async function one(db: Supabase, key: string) {
+  return (await load(db, key)).get(key);
 }
 
 function page<T>(book: Book, key: string): T | undefined {
@@ -157,14 +180,6 @@ function destination(book: Book, time: number, regular = false) {
         records(book, key).length < programLimits.rows) return key;
   }
   throw new ProgramFailure();
-}
-async function load(db: Supabase, ...keys: string[]) {
-  const book: Book = new Map();
-  for (const key of keys) {
-    const row = await one(db, key);
-    if (row) book.set(key, row);
-  }
-  return book;
 }
 function selection(book: Book, id?: string) {
   const index = page<ProgramIndex>(book, indexKey) ?? emptyIndex();
@@ -251,7 +266,7 @@ export async function readProgramRecord(db: Supabase, args: unknown) {
     value: value.slice(offset, offset + 12), next_offset: value.length > offset + 12 ? offset + 12 : null };
 }
 
-async function exchange(db: Supabase, key: string, expected: number, raw: string | null) {
+async function exchange(db: Supabase, key: string, expected: number, raw: string) {
   const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
     { known: {}, changes: [{ key, revision: expected, value: raw }] });
   const saved = rows[0] ?? await one(db, key);
@@ -275,7 +290,9 @@ async function put(db: Supabase, book: Book, key: string, expected: number, item
   return { ...await write(db, book, key, expected, { ...pageData, rows }), id: item.id };
 }
 
-async function localDate(db: Supabase, zone: string) {
+type Timezone = string | (() => Promise<string>);
+async function localDate(db: Supabase, timezone: Timezone) {
+  const zone = typeof timezone === "string" ? timezone : await timezone();
   const pref = (await db.user()).user_metadata?.df1_personal_prefs_v1_dayStartHour;
   const hour = typeof pref === "string" && /^[0-9a-f]{8}:[0-9a-f]{8}\|[0-5]$/.test(pref) ? Number(pref.slice(-1)) : 0;
   return (ms: number) => {
@@ -284,15 +301,16 @@ async function localDate(db: Supabase, zone: string) {
   };
 }
 
-export async function writeProgram(db: Supabase, expected: number, input: z.infer<typeof programInput>, zone: string) {
-  const book = await pages(db);
-  if (input.action === "import" || input.action === "import_part") {
-    return importProgram(expected, input, book, {
-      read: key => one(db, key),
+export async function writeProgram(db: Supabase, expected: number, input: z.infer<typeof programInput>, zone: Timezone) {
+  if (input.action === "import") {
+    return importProgram(expected, input, {
+      read: keys => load(db, ...keys),
+      keys: () => programKeys(db),
       save: (key, revision, raw) => exchange(db, key, revision, raw),
       fail: message => { throw new ProgramFailure(message); },
     });
   }
+  const book = await pages(db);
   if (input.action === "readiness" || input.action === "max") {
     const { action, ...values } = input;
     const key = action === "max" ? maxKey : readinessKey(values.date);
@@ -313,8 +331,19 @@ export async function writeProgram(db: Supabase, expected: number, input: z.infe
     const next = editLog(log, input.block, input.exercise, input.name, input as SetPatch);
     return put(db, book, key, expected, next, false);
   }
+  if (input.action === "activate") {
+    const index = page<ProgramIndex>(book, indexKey) ?? emptyIndex();
+    const next = input.program_id === null
+      ? activateProgram(index, null)
+      : moveProgram(index, selection(book, input.program_id).template, { action: "activate" });
+    if (equalData(index, next)) {
+      check(expected === rev(book, indexKey));
+      return { revision: expected, previousActiveId: index.activeId, activeId: next.activeId };
+    }
+    return { ...await write(db, book, indexKey, expected, next), previousActiveId: index.activeId, activeId: next.activeId };
+  }
   const { template, index, cursor } = selection(book, input.program_id);
-  if (input.action !== "activate") check(input.cursor_id === cursor.cursorId);
+  check(input.cursor_id === cursor.cursorId);
   if (input.action === "record") {
     const dateOf = await localDate(db, zone);
     const now = Date.now();
@@ -336,8 +365,7 @@ export async function writeProgram(db: Supabase, expected: number, input: z.infe
     check(row.revision === input.log_revision);
     next = moveProgram(index, template, { action: "advance", log: row.log });
   } else {
-    next = moveProgram(index, template, input.action === "jump"
-      ? { action: "jump", day: input.day as DayRef } : { action: "activate" });
+    next = moveProgram(index, template, { action: "jump", day: input.day as DayRef });
   }
   return write(db, book, indexKey, expected, next);
 }

@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { strToU8, Zip, ZipDeflate, zipSync } from 'fflate';
 import { archive, makeParts, options, type Parts, sheetBuilder } from '../../../../../scripts/preview/workout-synthetic.ts';
-import { indexKey, type ProgramTemplate, readProgramPage, templateKey } from '../../../../../../../packages/shared/workoutProgram.ts';
+import { bytesOf, encodeProgramDraft, encodeProgramPage, indexKey, programLimits, type ProgramTemplate, readProgramPage, templateKey } from '../../../../../../../packages/shared/workoutProgram.ts';
 import { firstDay } from '../../../../../../../packages/shared/workoutProgress.ts';
 import { importProgram } from '../../../../../../../supabase/functions/api/workoutImport.ts';
 import { materialiseDay } from '../live.ts';
@@ -17,13 +17,36 @@ import { parseWorkbook } from './workbook.ts';
 const alpha = 'xl/worksheets/alpha.xml', home = 'xl/worksheets/info.xml';
 const sample = makeParts();
 
+test('a template can fit its page but overflow a running workout on the phone', async () => {
+  const { template } = await parseWorkbook(archive(sample), options);
+  const day = template.days[0];
+  day.items = [{ type: 'exercise', id: 'ribbon', name: 'Lunar ribbon', groups: Array.from({ length: 100 }, (_, i) =>
+    ({ id: '별'.repeat(510) + i, kind: 'work', sets: 1, reps: 4, targetRpe: null })) }];
+  const raw = encodeProgramPage(templateKey(template.id), template);
+  assert.ok(bytesOf(raw) < programLimits.templateBytes && raw.length < 400_000);
+  const origin = { id: template.id, expectedCursorId: 'first', day: firstDay() };
+  const live = materialiseDay(day, origin, options.date, [], options.importedAt);
+  assert.throws(() => encodeProgramDraft(live), /limit/);
+  const db = {
+    read: async () => assert.fail('oversized day caused a read'),
+    keys: async () => assert.fail('oversized day caused a scan'),
+    save: async () => assert.fail('oversized day was saved'),
+    fail: (message: string): never => { throw new Error(message); },
+  };
+  const preview = await importProgram(0, { action: 'import', template, preview_only: true }, db);
+  assert.ok('valid' in preview && !preview.valid);
+  assert.ok(preview.refused.some(r => r.path === 'template.days[0]' && /running workout/.test(r.message)));
+  await assert.rejects(importProgram(0, { action: 'import', template }, db), /running workout/);
+});
+
 // Send the file importer's exact plan through the server writer, then read its
 // opaque pages with the phone's normal sync and run the same layout checks.
 async function fromServer(template: ProgramTemplate) {
-  const rows = new Map<string, { revision: number; payload: string | null }>();
+  const rows = new Map<string, { revision: number; payload: string }>();
   const db = {
-    read: async (key: string) => rows.get(key),
-    save: async (key: string, revision: number, payload: string | null) => {
+    read: async (keys: string[]) => new Map([...rows].filter(([key]) => keys.includes(key))),
+    keys: async () => new Set([...rows.keys()].filter(key => programPages.matches(key))),
+    save: async (key: string, revision: number, payload: string) => {
       if ((rows.get(key)?.revision ?? 0) !== revision) return false;
       rows.set(key, { revision: revision + 1, payload });
       return true;
@@ -31,13 +54,14 @@ async function fromServer(template: ProgramTemplate) {
     fail: (message: string): never => assert.fail(message),
   };
   const old = { ...template, id: 'old' };
-  await importProgram(0, { action: 'import', template: old, activate: true }, new Map(), db);
+  await importProgram(0, { action: 'import', template: old, activate: true }, db);
   const pages = () => [...rows].filter(([key]) => programPages.matches(key)).map(([record_key, row]) => ({ record_key, ...row }));
   const before = programPages.receivePages(new Map(), pages(), new Map());
   const origin = { id: old.id, expectedCursorId: programIndex(before).progress[0].cursorId, day: firstDay() };
   const live = materialiseDay(old.days[0], origin, options.date, [], options.importedAt);
+  live.draft.blocks[0][0].sets[0].done = true;
   const running = saveProgramDraft(before, live);
-  await importProgram(1, { action: 'import', template, activate: true }, new Map(pages().map(r => [r.record_key, r])), db);
+  await importProgram(1, { action: 'import', template, activate: true }, db);
   const changes = pages().filter(r => r.revision > (running.get(r.record_key)?.revision ?? 0));
   assert.deepEqual(changes.map(r => r.record_key).sort(), [indexKey, templateKey(template.id)]);
   for (const row of changes) readProgramPage(row.record_key, row.payload!);

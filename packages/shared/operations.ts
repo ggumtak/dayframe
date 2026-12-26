@@ -243,7 +243,7 @@ export const OPERATIONS: readonly Operation[] = [
   read('workout.read_1rm', INCLUDED, at('get_personal_record', 'workout_1rm'), personal),
   read('workout.read_sets', INCLUDED, at('get_personal_record', 'workout_sets'), personal),
   write('workout.program', ai('set_workout_program'), by('set_workout_routines', 'program'), personal),
-  write('workout.import_program', none('에일리 has no workbook input. The phone imports files in 엑셀 가져오기.'),
+  write('workout.import_program', none('The in-app assistant has no workbook input. The phone imports files in 엑셀 가져오기.'),
     by('set_workout_routines', 'revision', 'program'), personal),
   remove('workout.delete_record', ai('delete_workout_record'), at('delete_task', 'workouts', undefined, 'date', 'preview_only', 'expected', 'confirm_token', 'confirm_delete'), personal),
   device('workout.live', SCREEN, PHONE),

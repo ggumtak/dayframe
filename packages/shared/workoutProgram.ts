@@ -156,9 +156,9 @@ function planObject(value: unknown, path: string, keys: string, refuse: Refuse):
   }
   return true;
 }
-function planList(value: unknown, path: string, max: number, refuse: Refuse) {
+function planList(value: unknown, path: string, max: number, refuse: Refuse, message?: string) {
   if (Array.isArray(value) && value.length && value.length <= max) return value as unknown[];
-  refuse(path, 'Supply an array of 1–' + max + ' entries.');
+  refuse(path, message ?? 'Expected an array of 1–' + max + ' entries.');
   return [];
 }
 const badText = 'Use nonblank text up to ' + programLimits.text + ' characters without NUL or unpaired surrogates.';
@@ -203,10 +203,7 @@ function groups(value: unknown, path = 'groups', refuse: Refuse = invalid) {
 }
 
 export type PlanCounts = DayRef & { exercises: number; sets: number; notes: number; guidance: number; choices: number };
-// Extra workbook rules apply only at import. A stored v1 page must remain
-// readable even if its author used a guidance label as an exercise name.
-type WorkbookReview = { days: PlanCounts[]; isGuidance(name: string): boolean };
-export function inspectTemplate(v: unknown, refuse: Refuse, partial = false, review?: WorkbookReview) {
+export function inspectTemplate(v: unknown, refuse: Refuse, counts?: PlanCounts[]) {
   if (!planObject(v, 'template', 'version id name importedAt days home', refuse)) return;
   if (v.version !== 1) refuse('template.version', 'Use version 1.');
   if (!programId(v.id)) refuse('template.id', 'Use 1–64 lowercase letters, digits or hyphens, starting with a letter or digit.');
@@ -218,7 +215,7 @@ export function inspectTemplate(v: unknown, refuse: Refuse, partial = false, rev
     }
   }
   const days = new Set<string>(), items = new Set<string>();
-  const plans = planList(v.days, 'template.days', 72, refuse);
+  const plans = planList(v.days, 'template.days', 72, refuse, 'Expected 48–72 days in the supported layout.');
   for (const [i, d] of plans.entries()) {
     const path = 'template.days[' + i + ']';
     if (!planObject(d, path, 'block week day optional items', refuse)) continue;
@@ -233,7 +230,9 @@ export function inspectTemplate(v: unknown, refuse: Refuse, partial = false, rev
       if (optional !== (d.day >= 5)) refuse(path + '.optional', 'Use false for days 1–4 and true for days 5–6.');
     }
     let exercises = 0, sets = 0, notes = 0, guidance = 0, choices = 0;
-    for (const [j, item] of planList(entries, path + '.items', programLimits.items, refuse).entries()) {
+    const empty = validDay(d) && Array.isArray(entries) && !entries.length
+      ? d.day >= 5 ? 'Omit a blank optional day.' : 'A required day has no working set.' : undefined;
+    for (const [j, item] of planList(entries, path + '.items', programLimits.items, refuse, empty).entries()) {
       const at = path + '.items[' + j + ']';
       const exercise = record(item) && item.type === 'exercise';
       if (!planObject(item, at, exercise ? 'id type name groups note' : 'type id text', refuse)) continue;
@@ -241,8 +240,6 @@ export function inspectTemplate(v: unknown, refuse: Refuse, partial = false, rev
       else items.add(item.id);
       if (exercise) {
         if (!name(item.name)) refuse(at + '.name', badName);
-        else if (review?.isGuidance(item.name))
-          refuse(at + '.name', 'Keep cardio, rest, stretching and option text as note, guidance or choice.');
         if (item.note !== undefined && !text(item.note, programLimits.text)) refuse(at + '.note', badText);
         if (item.note !== undefined) notes++;
         sets += groups(item.groups, at + '.groups', refuse).count;
@@ -257,16 +254,17 @@ export function inspectTemplate(v: unknown, refuse: Refuse, partial = false, rev
     }
     if (sets > programLimits.sets) refuse(path + '.items', 'At most ' + programLimits.sets + ' sets per day.');
     if (exercises > programLimits.exercises) refuse(path + '.items', 'At most ' + programLimits.exercises + ' exercises per day.');
-    if (review && validDay(d)) {
-      if (d.day <= 4 && !exercises) refuse(path + '.items', 'A required day needs at least one exercise.');
-      review.days.push({ block: d.block, week: d.week, day: d.day, exercises, sets, notes, guidance, choices });
+    if (counts && validDay(d)) {
+      counts.push({ block: d.block, week: d.week, day: d.day, exercises, sets, notes, guidance, choices });
     }
   }
-  if (!partial && plans.length && days.size < 72) {
+  if (plans.length && days.size < 72) {
+    const missing = [];
     for (let b = 1; b <= 3; b++) for (let w = 1; w <= 4; w++) for (let d = 1; d <= 4; d++) {
       const key = [b, w, d].join('-');
-      if (!days.has(key)) refuse('template.days', 'Missing required block-week-day ' + key + '.');
+      if (!days.has(key)) missing.push(key);
     }
+    if (missing.length) refuse('template.days', 'Missing required block-week-day ' + missing.join(', ') + '.');
   }
 }
 
