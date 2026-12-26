@@ -10,8 +10,12 @@ import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { habitPriority } from '@/features/habits/priority';
 import { taskA11yLabel } from '@/features/tasks/priority';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { dayTypes, kindOfDate, useDayKinds } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
+import { scheduledOn } from '@/features/habits/schedule';
+import { WeekBars } from '@/features/habits/WeekBars';
+import { weekHabitSummary } from '@/features/habits/weekSummary';
 import type { StartOfWeek } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -224,6 +228,17 @@ export default function HabitOverview() {
   const [monthOffset, setMonthOffset] = useState(0);
   const firstDay = useMemo(() => weekStart(now, prefs.startOfWeek).subtract({ weeks: weekOffset }), [now, weekOffset, prefs.startOfWeek]);
   const days = useMemo(() => weekDates(firstDay), [firstDay]);
+  const dayTypeState = dayTypes.useValue();
+  const dayKinds = useDayKinds();
+  const missingHistory = habits.some((habit) => details.get(habit.id)?.logsMissing);
+  // The same count as the 습관 tab's line: each day asks only for the habits that were for it.
+  const summary = useMemo(() => {
+    const kindOf = kindOfDate(dayTypeState), kinds = dayKinds.map((kind) => kind.id);
+    return weekHabitSummary(
+      habits, (habit) => details.get(habit.id)?.logs ?? NO_LOGS, firstDay, now,
+      (habit, date) => scheduledOn(habit, meta[habit.id], date, kindOf(date), kinds), prefs.startOfWeek,
+    );
+  }, [habits, details, firstDay, now, meta, dayTypeState, dayKinds, prefs.startOfWeek]);
   const month = useMemo(() => now.toPlainYearMonth().subtract({ months: monthOffset }), [now, monthOffset]);
   const cells = useMemo(() => overviewMonthCells(month, prefs.startOfWeek), [month, prefs.startOfWeek]);
   const weekdays = useMemo(() => weekdayLabels(prefs.startOfWeek), [prefs.startOfWeek]);
@@ -271,6 +286,8 @@ export default function HabitOverview() {
             label={weekLabel} canPrev={canPrevWeek} canNext={weekOffset > 0}
             onPrev={() => setWeekOffset((value) => value + 1)} onNext={() => setWeekOffset((value) => Math.max(0, value - 1))}
             prevLabel="이전 주" nextLabel="다음 주" />
+          {/* The % is this week's (weekly habits are scored by the week today is in), so an earlier week shows its bars only. */}
+          {missingHistory ? null : <WeekBars key={weekOffset} bars={summary.bars} pct={weekOffset ? null : summary.pct} today={now} />}
           <Card style={{ paddingVertical: space.sm, paddingHorizontal: space.md }}>
             <View style={styles.weekRow}>
               <View style={styles.weekName} />

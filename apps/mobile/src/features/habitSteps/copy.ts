@@ -2,6 +2,9 @@ export const stepCopy = {
   list: '하위 목록',
   count: (done: number, total: number) => `하위 목록 ${done}/${total}`,
   fold: (habit: string, open: boolean) => `${habit} 하위 목록 ${open ? '접기' : '펼치기'}`,
+  /** The named button on a habit's row; it opens the list there. */
+  start: (n: number) => `${n}단계 시작`,
+  close: '접기',
   more: (n: number) => `${n}개 더 보기`,
   add: '+ 항목 추가',
   /** The same button on a habit's row, after a plus sign. */

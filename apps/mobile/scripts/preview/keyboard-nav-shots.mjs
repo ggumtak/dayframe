@@ -113,8 +113,8 @@ export default [
   { ...base, name: 'keys-add-skin', path: '/habits?section=skin', steps: [text('아직 피부 루틴이 없어요'), press('Control+n'),
     { rejectText: '아직 피부 루틴이 없어요' }, at('/habits')] },
   // Leaving for 새 습관 would cover the half-typed item, so nothing happens; over 할 일 the item waits under quick add.
-  { ...base, name: 'keys-add-typing', path: '/habits', steps: [tap('물 8잔 마시기 하위 목록에 항목 추가'), fill('항목 이름', '컵 씻기'),
-    press('Control+n'), still('/habits'), holds('항목 이름', '컵 씻기'), { snap: 'draft' }] },
+  { ...base, name: 'keys-add-typing', path: '/habit/' + ids.detailHabit, steps: [{ click: { text: '+ 항목 추가' } }, fill('항목 이름', '컵 씻기'),
+    press('Control+n'), still('/habit/' + ids.detailHabit), holds('항목 이름', '컵 씻기'), { snap: 'draft' }] },
   { ...base, name: 'keys-detail', path: '/habit/' + ids.weeklyHabit, steps: [{ wait: 500 }, press('Control+n'), press('Tab'), still('/habit/' + ids.weeklyHabit)] },
   { ...base, name: 'keys-add-routines', path: '/routines', steps: [press('Control+n'), at('/habit/new')] },
   { ...base, name: 'keys-add-reading', path: '/reading', steps: [{ wait: 500 }, press('Control+n'), { measure: async page => {

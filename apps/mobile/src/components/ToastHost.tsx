@@ -12,6 +12,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { getSpoken, subscribeSpoken } from '@/lib/say';
 import {
   dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, toastLinesFor, triggerActiveToastAction,
+  triggerActiveToastExtra,
 } from '@/lib/toast';
 import { radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
 
@@ -42,7 +43,9 @@ function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void
 
 type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
 
-function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: boolean; narrow: boolean }) {
+function ToastCard({ toast, carried, narrow, stacked }: {
+  toast: ActiveToast; carried?: boolean; narrow: boolean; stacked: boolean;
+}) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const { fontScale } = useWindowDimensions();
@@ -97,7 +100,7 @@ function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: b
       <Text
         numberOfLines={lines}
         ellipsizeMode={lines === 1 ? 'middle' : 'tail'}
-        style={[type.small as TextStyle, styles.message, !passThrough && styles.messageInset, { color: colors.text }]}>
+        style={[type.small as TextStyle, styles.message, !passThrough && styles.messageInset, stacked && styles.stackedMessage, { color: colors.text }]}>
         {toast.message}
       </Text>
     </>
@@ -113,7 +116,7 @@ function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: b
         <Animated.View
           accessibilityLiveRegion="polite"
           accessibilityRole="alert"
-          style={[styles.toast, !passThrough && styles.touchable, dragStyle]}>
+          style={[styles.toast, !passThrough && styles.touchable, stacked && styles.stacked, dragStyle]}>
           {/* The pill is drawn shorter than the 48 dp the undo button and an error can be tapped in. */}
           <View pointerEvents="none" style={[styles.pill, !passThrough && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
           {cheer ? <AileyCheer size={narrow ? 32 : 38} /> : null}
@@ -128,9 +131,20 @@ function ToastCard({ toast, carried, narrow }: { toast: ActiveToast; carried?: b
               accessibilityRole="button"
               accessibilityLabel={toast.actionLabel}
               onPress={() => { triggerActiveToastAction(); }}
-              style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+              style={({ pressed }) => [styles.action, !!toast.extra && styles.actionBeside, pressed && styles.pressed]}>
               <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
                 {toast.actionLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+          {hasAction && toast.extra ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={toast.extra.label}
+              onPress={() => { triggerActiveToastExtra(); }}
+              style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+              <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
+                {toast.extra.label}
               </Text>
             </Pressable>
           ) : null}
@@ -161,7 +175,7 @@ export function ToastHost({
   leftInset?: number;
 }) {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const [hostId] = useState(newToastHostId);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const snapshot = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
@@ -193,7 +207,8 @@ export function ToastHost({
         <>
           {!inline ? <ToastKeyboardTracker onHeight={setKeyboardHeight} /> : null}
           <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried}
-            narrow={width - left - right < 226} />
+            narrow={width - left - right < 226}
+            stacked={!!toast.extra && width - left - right < 300 * Math.min(1.35, fontScale)} />
         </>
       ) : null}
     </View>
@@ -216,5 +231,10 @@ const styles = StyleSheet.create({
     minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center',
     paddingHorizontal: PILL_INSET, marginLeft: -space.xs, marginRight: -PILL_INSET,
   },
+  // Two choices on a narrow screen go below the message, which keeps the full width.
+  stacked: { flexWrap: 'wrap', justifyContent: 'flex-end' },
+  stackedMessage: { flexBasis: '100%', marginBottom: 0 },
+  // Two choices: the first gives its outer inset back to the second.
+  actionBeside: { marginRight: 0, paddingHorizontal: space.sm },
   pressed: { opacity: 0.6 },
 });
