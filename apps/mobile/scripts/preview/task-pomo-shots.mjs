@@ -41,7 +41,7 @@ const pass = async (page, minutes) => {
   await rest(1500);
 };
 const link = check(async page => {
-  await press(page, '할 일이나 습관 연결');
+  await press(page, '무엇에 집중할까요?, 정하지 않음');
   await page.getByText(titles[0]).filter({ visible: true }).last().click({ timeout: 4000 });
   await see(page, copy.note);
 });
@@ -289,7 +289,7 @@ const choose = text => check(async page => {
   await rest(500);
 });
 const join = check(async (page, title = titles[0]) => {
-  await press(page, '할 일이나 습관 연결');
+  await press(page, '무엇에 집중할까요?, 정하지 않음');
   await page.getByText(title).filter({ visible: true }).last().click({ timeout: 4000 });
   await rest(500);
 });
@@ -298,7 +298,8 @@ const begin = check(async page => {
   await rest(1500);
 });
 const unlink = check(async page => {
-  await press(page, '해제');
+  await page.locator('[aria-label$=", 집중 대상 변경"]').filter({ visible: true }).first().click({ timeout: 4000 });
+  await press(page, '대상 연결 해제');
   await rest(500);
 });
 /** Two breaks and two rounds with nothing touched: anything endless shows itself. */

@@ -49,15 +49,13 @@ const simple = [{ expectText: '솜별 워터', noSettle: true }, { expectText: '
   { rejectText: '둥근 거품으로', noSettle: true }, { rejectText: '보라색 병부터', noSettle: true }];
 const bottomTab = name => ({ measure: page => page.getByRole('tab', { name, exact: true }).last().click({ timeout: 4000 }) });
 const verifyReturn = { measure: async page => {
-  const filter = page.getByLabel('출근하는 날 습관 보기', { exact: true });
-  // React Native Web omits aria-selected on the chip's button role.
-  if (await filter.evaluate(el => el.style.backgroundColor === 'transparent')) throw Error('Day filter reset');
+  if (await page.getByText("'출근하는 날' 습관을 보고 있어요", { exact: true }).count() !== 1) throw Error('Day filter reset');
   if (!await page.evaluate(() => window.habitList?.isConnected && window.habitList.scrollTop === window.habitOffset)) {
     throw Error('Habit scroll position changed');
   }
 } };
 const roundTrip = [
-  tap('출근하는 날 습관 보기'), { scroll: 160 }, { measure: async page => {
+  tap('습관 메뉴'), { wait: 450 }, tap('출근하는 날 습관 보기'), { wait: 450 }, { scroll: 160 }, { measure: async page => {
     await page.evaluate(() => {
       window.habitList = [...document.querySelectorAll('*')].find(el => el.scrollTop > 0);
       if (!window.habitList) throw Error('Expected a scrolled list');

@@ -6,6 +6,8 @@ export interface Toast {
   tone?: 'default' | 'error';
   actionLabel?: string;
   onAction?: () => void;
+  /** A second choice beside the action, such as typing the amount instead. Taking it ends the undo. */
+  extra?: { label: string; onPress: () => void };
   /** Milliseconds on screen, when the usual time does not fit. */
   duration?: number;
   /** Runs when the toast goes away without its action being used. */
@@ -254,6 +256,15 @@ export function triggerActiveToastAction(): boolean {
   const { toast } = heldUndo;
   heldUndo = null;
   toast.onAction?.();
+  return true;
+}
+
+/** Runs the second choice of the toast on screen, which then goes away like one that was replaced. */
+export function triggerActiveToastExtra(): boolean {
+  const extra = snapshot.toast?.extra;
+  if (!extra) return false;
+  close(true, true);
+  extra.onPress();
   return true;
 }
 

@@ -79,7 +79,7 @@ export default [
   { name: 'toast-list-offline', path: '/inbox', initScript: offline,
     steps: [...newList(says('인터넷에 연결되면 #여행 목록이 표시됩니다.')), ...shown] },
   { name: 'toast-reset', path: '/habits', storage: rotation, initScript: rpc + releases,
-    steps: [resetCount(1), resetSets, says('초기화했어요', true), resetCount(0), undo, resetCount(1), resetSets, { wait: 350, noSettle: true }] },
+    steps: [{ click: { label: '번갈아 뽀모도로 1개' } }, { wait: 300 }, resetCount(1), resetSets, says('초기화했어요', true), resetCount(0), undo, resetCount(1), resetSets, { wait: 350, noSettle: true }] },
   { name: 'toast-diary-copy', path: '/diary?section=thought', storage: copies, initScript: rpc + releases, steps: [openCopies, { click: { text: '모두 지우기' }, noSettle: true },
     says('다른 기록을 모두 지웠습니다.', true), undo, { expectText: '이 날짜의 다른 기록 · 2개' }] },
   { name: 'toast-undo', path: '/', storage: spark, steps: [complete, ...shown] },

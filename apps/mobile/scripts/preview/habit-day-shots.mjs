@@ -79,7 +79,8 @@ export default [
   { name: 'today-weekday-on', path: '/', storage: storage(onToday), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }] },
   { name: 'today-weekday-off', path: '/', storage: storage(offToday), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }] },
   { name: 'habits-weekday-on', path: '/habits', storage: storage(onToday), viewport: SMALL },
-  { name: 'habits-weekday-off', path: '/habits', storage: storage(offToday), steps: [{ scroll: 1400 }, { wait: 300 }] },
+  { name: 'habits-weekday-off', path: '/habits', storage: storage(offToday),
+    steps: [{ click: { text: '오늘 쉬는 습관 1개' } }, { wait: 300 }, { expectText: '이불 빨래' }, { scroll: 1400 }, { wait: 300 }] },
   { name: 'habit-new-weekdays', path: '/habit/new', viewport: SMALL, steps: [{ scroll: 500 }, { wait: 300 }] },
   { name: 'habit-edit-weekdays', path: '/habit/' + ids.weeklyHabit, storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), viewport: SMALL, steps: [{ scroll: 700 }, { wait: 300 }] },
 ];
