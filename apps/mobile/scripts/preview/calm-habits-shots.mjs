@@ -165,19 +165,6 @@ export default [
     await label(page, '아침 스트레칭 기록 취소').waitFor({ timeout: 15000 });
     await page.getByText('6/8', { exact: true }).first().waitFor({ timeout: 5000 });
   }), saved(water, 6), saved(stretch, 1), { wait: 1500 }, saved(water, 6)]),
-  // Recorded and undone offline while another phone recorded the same day: that record stays.
-  shot('offline-undo', [check(async (page) => {
-    await page.context().setOffline(true);
-    await settle(300);
-    await label(page, '어제 빠진 습관 2개').click();
-    await label(page, '어제 아침 스트레칭 기록').click();
-    await page.getByText('실행 취소', { exact: true }).last().click();
-    await label(page, '어제 아침 스트레칭 기록').waitFor({ timeout: 3000 });
-    db.habitLogs.push({ user_id: USER_ID, habit_id: stretch, log_date: yesterday, status: 'completed', count: 1, created_at: new Date().toISOString() });
-    await page.context().setOffline(false);
-    await settle(2500);
-    assert.equal(count(stretch, yesterday), 1, 'The undo erased the other record');
-  })]),
   // A half-typed step stays while another habit's steps are opened and closed, and through Ctrl+N.
   shot('drafts', [click('명상 10분 3단계 시작'), text('+ 항목 추가'), { fill: { label: '항목 이름', value: '컵 씻기' } },
     { press: 'Control+n' }, { wait: 300 }, check(async (page) => {

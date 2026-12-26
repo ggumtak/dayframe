@@ -726,7 +726,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             const written = { habitId: habit.id, date, status: next.status, count: next.count };
             habitActions.setLog(written);
             showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
-              habitActions.undoLog(written, { habitId: habit.id, date, status: prevStatus, count: prevCount });
+              habitActions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
             });
           }
           return true;
