@@ -36,6 +36,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdaysLabel } from '@/features/habits/schedule';
+import { maxDayCount } from '@/features/habits/todayList';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -236,9 +237,10 @@ export default function HabitDetail() {
     const prev = latest.todayLog;
     const prevStatus = prev?.status ?? null;
     const prevCount = prev?.count ?? 0;
-    actions.setLog({ habitId: habit.id, date: key, status: nextStatus, count: nextCount });
+    const written = { habitId: habit.id, date: key, status: nextStatus, count: nextCount };
+    actions.setLog(written);
     showHabitUndoToast(message, () => {
-      actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+      actions.undoLog(written, { habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
   };
 
@@ -470,9 +472,10 @@ export default function HabitDetail() {
     const next = nextCheckIn(habit, todayCount, todayProgress);
     if (next.reaches) haptic.success();
     else haptic.light();
-    actions.setLog({ habitId: habit.id, date: todayIso, status: next.status, count: next.count });
+    const written = { habitId: habit.id, date: todayIso, status: next.status, count: next.count };
+    actions.setLog(written);
     showHabitUndoToast(checkInMessage(habit, todayProgress, next.count), () => {
-      actions.setLog({ habitId: habit.id, date: todayIso, status: prevStatus, count: prevCount });
+      actions.undoLog(written, { habitId: habit.id, date: todayIso, status: prevStatus, count: prevCount });
     });
   };
 
@@ -507,7 +510,7 @@ export default function HabitDetail() {
     const daySheetCount = latest.todayCount;
     // Protect 'skipped'/'frozen' from being accidentally cleared by tapping `-` at 0.
     if (delta < 0 && daySheetCount <= 0) return;
-    const maxCount = Math.max(habit.target_count * 2, 99);
+    const maxCount = maxDayCount(habit.target_count);
     const nextCount = Math.max(0, Math.min(maxCount, daySheetCount + delta));
     if (nextCount === daySheetCount) return;
     const prefix = daySheetLabel === '오늘' ? '' : `${daySheetLabel} `;

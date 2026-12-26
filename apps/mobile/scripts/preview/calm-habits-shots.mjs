@@ -29,6 +29,9 @@ const storage = {
   ['local/habit-steps-v1/' + USER_ID + '/' + catalogKey]: page1(catalog),
   ['local/habit-steps-v1/' + USER_ID + '/' + checksKey(day)]: page1(checks),
 };
+// 아침 스트레칭 with a step of its own, for the two drafts.
+const twoCatalog = appendStep(catalog, checks, id(2), day, { kind: 'add', name: '아침 스트레칭', title: '목 돌리기', step: stepId(5) }, stepId(25)).page;
+const twoSteps = { ...storage, ['local/habit-steps-v1/' + USER_ID + '/' + catalogKey]: page1(twoCatalog) };
 // Every request that writes a habit's day, in order, and today's records as the server holds them.
 let db;
 const prepare = (next) => {
@@ -162,6 +165,40 @@ export default [
     await label(page, '아침 스트레칭 기록 취소').waitFor({ timeout: 15000 });
     await page.getByText('6/8', { exact: true }).first().waitFor({ timeout: 5000 });
   }), saved(water, 6), saved(stretch, 1), { wait: 1500 }, saved(water, 6)]),
+  // Recorded and undone offline while another phone recorded the same day: that record stays.
+  shot('offline-undo', [check(async (page) => {
+    await page.context().setOffline(true);
+    await settle(300);
+    await label(page, '어제 빠진 습관 2개').click();
+    await label(page, '어제 아침 스트레칭 기록').click();
+    await page.getByText('실행 취소', { exact: true }).last().click();
+    await label(page, '어제 아침 스트레칭 기록').waitFor({ timeout: 3000 });
+    db.habitLogs.push({ user_id: USER_ID, habit_id: stretch, log_date: yesterday, status: 'completed', count: 1, created_at: new Date().toISOString() });
+    await page.context().setOffline(false);
+    await settle(2500);
+    assert.equal(count(stretch, yesterday), 1, 'The undo erased the other record');
+  })]),
+  // A half-typed step stays while another habit's steps are opened and closed, and through Ctrl+N.
+  shot('drafts', [click('명상 10분 3단계 시작'), text('+ 항목 추가'), { fill: { label: '항목 이름', value: '컵 씻기' } },
+    { press: 'Control+n' }, { wait: 300 }, check(async (page) => {
+      assert.equal(new URL(page.url()).pathname, '/habits');
+      assert.equal(await label(page, '항목 이름').inputValue(), '컵 씻기');
+      await label(page, '아침 스트레칭 1단계 시작').click();
+      await label(page, '아침 스트레칭 하위 목록 접기').click();
+      assert.equal(await label(page, '항목 이름').inputValue(), '컵 씻기');
+    })], { storage: twoSteps }),
+  // On a low screen the menu scrolls to its last row.
+  shot('menu-low', [click('습관 메뉴'), { wait: 400 }, check(async (page) => {
+    const last = page.getByText('저녁 루틴', { exact: true }).or(page.getByText('오후 루틴', { exact: true })).last();
+    await last.scrollIntoViewIfNeeded();
+    const box = await last.boundingBox();
+    assert.ok(box && box.y > 0 && box.y + box.height <= 560, 'The last routine is out of reach');
+  }), { snap: 'end' }], { viewport: { width: 320, height: 560 } }),
+  shot('detail-320', [fits, check(async (page) => {
+    const boxes = await page.getByLabel(/^물 8잔 마시기 \d+월 \d+일 /).evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map((r) => [r.width, r.height]));
+    console.log('  week squares at 320: ' + JSON.stringify(boxes.slice(0, 7)));
+    assert.ok(boxes.length >= 7 && boxes.slice(0, 7).every(([w, h]) => h >= 48 && w >= 36));
+  })], { viewport: { width: 320, height: 700 }, path: '/habit/' + ids.detailHabit }),
   shot('320-large', [fits, { scroll: 300 }, { snap: 'lower' }], { viewport: { width: 320, height: 700 }, initScript: rpc + releases + largeText }),
   shot('320', [fits, click('물 8잔 마시기 기록'), { snap: 'toast' }], { viewport: { width: 320, height: 700 } }),
   shot('360', [measure(), fits], { viewport: { width: 360, height: 780 } }),

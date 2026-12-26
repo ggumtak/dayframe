@@ -215,7 +215,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   const [refreshing, setRefreshing] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; typing: boolean } | null>(null);
-  const [stepsOpenFor, setStepsOpenFor] = useState<string | null>(null);
+  // More than one can be open: closing one for another would drop what is being typed in it.
+  const [stepsOpenFor, setStepsOpenFor] = useState<readonly string[]>([]);
   const [restingOpen, setRestingOpen] = useState(false);
   const [rotationsOpen, setRotationsOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -338,7 +339,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   }, [navigation]);
   const closeAdjust = useCallback(() => setAdjusting(null), []);
   const toggleSteps = useCallback((habit: Habit) => {
-    setStepsOpenFor((current) => (current === habit.id ? null : habit.id));
+    setStepsOpenFor((current) => (current.includes(habit.id) ? current.filter((id) => id !== habit.id) : [...current, habit.id]));
   }, []);
 
   const runRemaining = () => {
@@ -722,9 +723,10 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             const next = nextCheckIn(habit, todayCount, progress);
             if (next.reaches) haptic.success();
             else haptic.light();
-            habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
+            const written = { habitId: habit.id, date, status: next.status, count: next.count };
+            habitActions.setLog(written);
             showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
-              habitActions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+              habitActions.undoLog(written, { habitId: habit.id, date, status: prevStatus, count: prevCount });
             });
           }
           return true;
@@ -879,8 +881,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                         <HabitCard habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)} first={!index}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)} planningRole={planningRoleOf(habit.id)}
-                          stepsOpen={stepsOpenFor === habit.id} onToggleSteps={toggleSteps} onAdjust={openAdjust} />
-                        <HabitRowSteps habit={habit} date={habitDateFor(habit)} open={stepsOpenFor === habit.id} />
+                          stepsOpen={stepsOpenFor.includes(habit.id)} onToggleSteps={toggleSteps} onAdjust={openAdjust} />
+                        <HabitRowSteps habit={habit} date={habitDateFor(habit)} open={stepsOpenFor.includes(habit.id)} />
                       </Fragment>
                     ))}
                   </SectionCard>
@@ -937,7 +939,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                             first={index === 0 || dragRows[index - 1]?.kind === 'header'}
                             sharedName={sharedNames.has(habit.id)}
                             planningRole={planningRoleOf(habit.id)}
-                            stepsOpen={stepsOpenFor === habit.id}
+                            stepsOpen={stepsOpenFor.includes(habit.id)}
                             onToggleSteps={toggleSteps}
                             onAdjust={openAdjust}
                           />
@@ -946,7 +948,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                       renderDetail={(row) => {
                         if (row.kind === 'header') return null;
                         const habit = row.entry.habit;
-                        return <HabitRowSteps habit={habit} date={habitDateFor(habit)} open={stepsOpenFor === habit.id} />;
+                        return <HabitRowSteps habit={habit} date={habitDateFor(habit)} open={stepsOpenFor.includes(habit.id)} />;
                       }}
                     />
                   </SectionCard>
@@ -1266,7 +1268,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {menuOpen ? (
-          <>
+          <ScrollView style={{ flexGrow: 0 }}>
             {clipboard?.kind === 'habits' ? (
               <Row
                 icon="clipboard"
@@ -1358,7 +1360,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                   setRunnerGroup(group.key);
                 })} />
             ))}
-          </>
+          </ScrollView>
         ) : null}
       </Sheet>
 

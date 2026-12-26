@@ -40,7 +40,7 @@ import { habitLook, startDateLabel } from './display';
 import { DAY_STATE_LABEL, dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
 import { getHabitMetaMap, type HabitMeta, setHabitMeta, useHabitMetaMap } from './habitMeta';
 import { habitPriority } from './priority';
-import { habitLine, habitSettled, typedCount } from './todayList';
+import { habitLine, habitSettled, maxDayCount, typedCount } from './todayList';
 
 export { showHabitUndoToast } from './undo';
 
@@ -115,9 +115,10 @@ function HabitAdjustSheetBody({
     const prevStatus = todayLog?.status ?? null;
     const prevCount = todayLog?.count ?? 0;
     if (closeAfter) onClose();
-    actions.setLog({ habitId: habit.id, date, status: nextStatus, count: nextCount });
+    const written = { habitId: habit.id, date, status: nextStatus, count: nextCount };
+    actions.setLog(written);
     showHabitUndoToast(message, () => {
-      actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+      actions.undoLog(written, { habitId: habit.id, date, status: prevStatus, count: prevCount });
     }, nextStatus === 'completed' && nextCount > todayCount && nextCount >= habit.target_count);
   };
 
@@ -127,7 +128,7 @@ function HabitAdjustSheetBody({
     const { todayCount } = latest;
     // Never let `-` at 0 accidentally clear a 'skipped' or 'frozen' status; those are changed explicitly.
     if (delta < 0 && todayCount <= 0) return;
-    const maxCount = Math.max(habit.target_count * 2, 99);
+    const maxCount = maxDayCount(habit.target_count);
     const nextCount = Math.max(0, Math.min(maxCount, todayCount + delta));
     if (nextCount === todayCount) return;
     if (nextCount === 0) {
@@ -519,7 +520,7 @@ export const HabitWeek = memo(function HabitWeek({ habit, logs, day, weekdays, s
   /** The amount sheet of one day, for a habit with a number to reach. */
   onAdjustDay: (date: string) => void;
 }) {
-  const { setLog: onSetLog } = useHabitActions();
+  const { setLog, undoLog } = useHabitActions();
   const byDate = useMemo(() => logsByDate(logs), [logs]);
   const { colors } = useTheme();
   const weekly = habit.cadence === 'weekly';
@@ -565,12 +566,13 @@ export const HabitWeek = memo(function HabitWeek({ habit, logs, day, weekdays, s
           haptic.medium();
           const prevStatus = log?.status ?? null;
           const prevCount = log?.count ?? 0;
-          onSetLog({
-            habitId: habit.id, date: key, status: met ? null : 'completed', count: met ? 0 : weekly ? 1 : habit.target_count,
-          });
+          const written = {
+            habitId: habit.id, date: key, status: met ? null : 'completed' as const, count: met ? 0 : weekly ? 1 : habit.target_count,
+          };
+          setLog(written);
           const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
           showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
-            onSetLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+            undoLog(written, { habitId: habit.id, date: key, status: prevStatus, count: prevCount });
           }, !met);
         };
         // A tap (or a hold) ticks a day up to today, with undo; a number to reach opens that day's amount instead.
@@ -711,7 +713,7 @@ export const HabitCard = memo(function HabitCard({
       {selectable ? null : (
         <CheckIn
           priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} excused={excused}
-          onPress={() => { if (!pressBlocked()) checkInDay(habit, date, '오늘', actions.setLog, adjust); }}
+          onPress={() => { if (!pressBlocked()) checkInDay(habit, date, '오늘', actions, adjust); }}
           onLongPress={() => {
             if (pressBlocked()) return;
             haptic.tap();
@@ -735,8 +737,9 @@ const styles = StyleSheet.create({
   },
   typed: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   typedInput: { flex: 1, minHeight: 48, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: space.md },
-  weekStrip: { flexDirection: 'row', gap: 4 },
-  dayCell: { flex: 1, alignItems: 'center', gap: 4 },
+  // The seven days share the full width, a little into the card's padding: on a 320 dp screen that is all there is.
+  weekStrip: { flexDirection: 'row', marginHorizontal: -space.sm },
+  dayCell: { flex: 1, minHeight: 56, alignItems: 'center', gap: 4 },
   dot: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   stepperBox: {
     flexDirection: 'row', alignItems: 'center', gap: space.md,

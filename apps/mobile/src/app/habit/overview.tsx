@@ -259,15 +259,16 @@ export default function HabitOverview() {
     const weekly = habit.cadence === 'weekly';
     if (met) haptic.light();
     else haptic.success();
-    actions.setLog({
+    const written = {
       habitId: habit.id,
       date: key,
-      status: met ? null : 'completed',
+      status: met ? null : 'completed' as const,
       count: met ? 0 : weekly ? 1 : habit.target_count,
-    });
+    };
+    actions.setLog(written);
     const dateText = key === todayKey ? '오늘' : `${date.month}월 ${date.day}일`;
     showHabitUndoToast(`‘${habit.name}’ ${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
-      actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
+      actions.undoLog(written, { habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
   }, [actions, todayKey]);
 

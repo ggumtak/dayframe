@@ -7,6 +7,7 @@ import { parsePastSchedules } from '../dayType/model.ts';
 import { stepCopy } from '../habitSteps/copy.ts';
 import { DAY_STATE_LABEL, dayMet, dayState } from './goal.ts';
 import type { HabitDragRow } from './habitDrag.ts';
+import { DAILY_MAX_TARGET } from './habitGoalChangeModel.ts';
 import { type HabitSchedule, scheduledOn } from './schedule.ts';
 
 /** What the 습관 tab says and lists for today. Free of React Native so it can be tested on its own. */
@@ -70,5 +71,8 @@ export function habitSettled(
 export function typedCount(text: string, target: number): number | null {
   if (!/^\d{1,4}$/.test(text.trim())) return null;
   const count = Number(text.trim());
-  return count <= Math.max(target * 2, 99) ? count : null;
+  return count <= maxDayCount(target) ? count : null;
 }
+
+/** The most one day can hold: twice the goal or 99, and never more than the server takes. */
+export const maxDayCount = (target: number): number => Math.min(DAILY_MAX_TARGET, Math.max(target * 2, 99));

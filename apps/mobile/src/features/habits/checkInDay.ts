@@ -1,6 +1,6 @@
 import { requireHabitDay, type useHabitActions } from '@/data/habits';
 import { haptic } from '@/lib/haptics';
-import type { Habit } from '@/lib/shared';
+import type { Habit, HabitLogStatus } from '@/lib/shared';
 
 import { checkInMessage, nextCheckIn } from './checkIn';
 import { dayMet } from './goal';
@@ -11,7 +11,7 @@ import { showHabitUndoToast } from './undo';
  * quick taps on a counted habit are two units. `adjust` opens that day's amount.
  */
 export function checkInDay(
-  habit: Habit, date: string, dateLabel: string, setLog: ReturnType<typeof useHabitActions>['setLog'],
+  habit: Habit, date: string, dateLabel: string, { setLog, undoLog }: Pick<ReturnType<typeof useHabitActions>, 'setLog' | 'undoLog'>,
   adjust: (typing: boolean) => void,
 ): void {
   const latest = requireHabitDay(habit, date);
@@ -26,20 +26,20 @@ export function checkInDay(
   }
   const prevStatus = todayLog?.status ?? null;
   const prevCount = todayLog?.count ?? 0;
-  const restore = () => {
-    setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+  const record = (status: HabitLogStatus | null, count: number) => {
+    const written = { habitId: habit.id, date, status, count };
+    setLog(written);
+    return () => undoLog(written, { habitId: habit.id, date, status: prevStatus, count: prevCount });
   };
   // 건너뜀 and 쉬어감 come off where they show: the ring goes back to open, and the next tap ticks it.
   if (prevStatus === 'skipped' || prevStatus === 'frozen') {
     haptic.light();
-    setLog({ habitId: habit.id, date, status: null, count: 0 });
-    showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 기록을 초기화했습니다.`, restore);
+    showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 기록을 초기화했습니다.`, record(null, 0));
     return;
   }
   const next = nextCheckIn(habit, todayCount, progress);
   if (next.reaches) haptic.success();
   else haptic.light();
-  setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-  showHabitUndoToast(checkInMessage(habit, progress, next.count, dateLabel), restore, next.reaches,
+  showHabitUndoToast(checkInMessage(habit, progress, next.count, dateLabel), record(next.status, next.count), next.reaches,
     counted ? { label: '직접 입력', onPress: () => adjust(true) } : undefined);
 }

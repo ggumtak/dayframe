@@ -8,7 +8,7 @@ import type { HabitLog } from '@/lib/shared';
 import { logicalToday } from '../../lib/dayMath.ts';
 import { buildSortableHabitRows } from './habitDrag.ts';
 import { habitsTabView } from './schedule.ts';
-import { dayBefore, habitLine, habitSettled, missedOn, typedCount, withoutEmptyGroups } from './todayList.ts';
+import { dayBefore, habitLine, habitSettled, maxDayCount, missedOn, typedCount, withoutEmptyGroups } from './todayList.ts';
 
 const daily = { start_date: '2026-01-01', cadence: 'daily' as const, target_count: 1, archived_at: null };
 const cups = { ...daily, target_count: 8 };
@@ -105,6 +105,9 @@ test('a typed amount is a whole number the stepper could reach', () => {
   assert.equal(typedCount(' 6 ', 8), 6);
   assert.equal(typedCount('0', 8), 0);
   assert.equal(typedCount('99', 8), 99);
-  assert.equal(typedCount('250', 200), 250);
+  assert.equal(typedCount('100', 60), 100);
+  assert.equal(typedCount('101', 60), null, 'the server takes 100 a day at most');
+  assert.equal(maxDayCount(60), 100);
+  assert.equal(maxDayCount(8), 99);
   for (const text of ['', '-1', '1.5', 'abc', '100', '99999']) assert.equal(typedCount(text, 8), null);
 });
