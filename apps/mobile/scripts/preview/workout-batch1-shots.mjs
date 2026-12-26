@@ -45,7 +45,7 @@ const checkField = (label, focused = true) => ({ measure: async page => {
   assert.ok(visible, label + ' must be fully visible' + (focused ? ' and focused' : ''));
 }, noSettle: true });
 const input = choice + ' 1세트 무게 kg', memo = choice + ' 한 줄 메모';
-const adjust = [tap('휴식 15초 늘리기'), tap('휴식 15초 줄이기')];
+const adjust = [tap('휴식 5초 늘리기'), tap('휴식 5초 줄이기')];
 const steps = (width, height) => [
   tap(plan.name + ' 시작'), wait(), shot('card'),
   { measure: async page => {

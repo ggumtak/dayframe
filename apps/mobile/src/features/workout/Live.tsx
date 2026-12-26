@@ -75,12 +75,12 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
         {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초'}
       </Txt>}
     </View>
-    {(rest.left === null ? [15] : [-15, 15]).map(delta =>
-      <Pressable key={delta} accessibilityRole="button" accessibilityLabel={'휴식 15초 ' + (delta > 0 ? '늘리기' : '줄이기')}
+    {(rest.left === null ? [5] : [-5, 5]).map(delta =>
+      <Pressable key={delta} accessibilityRole="button" accessibilityLabel={'휴식 5초 ' + (delta > 0 ? '늘리기' : '줄이기')}
         onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
         onPress={() => change(adjust(timer, delta, Date.now()))}
         style={({ pressed }) => [styles.action, { minWidth: 50, backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
-        <Txt variant="bodyStrong" tabular style={limit(17, 18)}>{delta > 0 ? '+15' : '−15'}</Txt>
+        <Txt variant="bodyStrong" tabular style={limit(17, 18)}>{delta > 0 ? '+5' : '−5'}</Txt>
       </Pressable>)}
     <Pressable accessibilityRole="button" accessibilityLabel="건너뛰기"
       onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
