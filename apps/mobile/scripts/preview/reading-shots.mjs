@@ -166,7 +166,7 @@ export default [
   shot('today', 'active', '/', [text(c.quietPage(145)), checkStrip]),
   shot('progress', 'active', '/', [tap(c.todayOpen), text(c.todayComplete(145))]),
   // More pages can still be recorded from 할 일 once today's are read.
-  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), recorded(145), text(c.todayDoneShort), tap(c.todayOpen), text(c.todayPages)]),
+  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), recorded(145), text(c.todayDoneShort)]),
   shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.todayPages)]),
   // Leaving would drop a typed page, so the way out waits until it is saved or undone.
   shot('typed-page', 'active', '/', [tap(c.todayOpen), text(c.open), fill(c.inputPage, '130'), { rejectText: c.open }, { snap: 'typed' },
