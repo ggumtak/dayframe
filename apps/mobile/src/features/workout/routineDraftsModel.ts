@@ -73,13 +73,13 @@ export function resumeRoutine({ source, before, edited, slots, links, copyId }: 
   if (details && row && source) {
     // Bind the recovered groups to editor IDs in saved order only for a unique, exact permutation. The groups must
     // still belong to the sets this edit began with: a later save during the recovery leaves them behind.
-    const begun = source.blocks.flat();
-    const prior = row.basis.blocks.flat().filter(old => begun.some(now => equalData(now, old)));
     for (const [i, [label, sets]] of edited.blocks.flat().entries()) {
       const info = details[i];
       if (info.groups.length < 2) continue;
-      const matches = prior.filter(([name, old]) => old.length === sets.length && exerciseInfo(name).name === exerciseInfo(label).name);
-      if (matches.length !== 1) continue;
+      const same = (entry: Entry) => entry.blocks.flat().filter(([name, old]) =>
+        old.length === sets.length && exerciseInfo(name).name === exerciseInfo(label).name);
+      const matches = same(row.basis), begun = same(source);
+      if (matches.length !== 1 || begun.length !== 1 || !equalData(matches[0][1], begun[0][1])) continue;
       const order = matches[0][1].map(set => sets.findIndex(s => equalData(s, set)));
       if (order.includes(-1) || new Set(order).size !== sets.length) continue;
       info.sets = info.sets.map((s, j) => ({ ...s, id: info.sets[order[j]].id }));

@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { groupsKey, programLimits, type SessionLog } from '../../../../../packages/shared/workoutProgram.ts';
 import { transferableDeviceKey } from '../backup/device.ts';
 import { recordKeys } from '../sync/records.ts';
-import { type Entry, openDraft } from './model.ts';
+import { archive, type Entry, openDraft } from './model.ts';
 import { initialGroups, reconcile, updateResult } from './program/live.ts';
 import { saveRegularDraft, type WorkoutPair } from './program/regular.ts';
 import { programDiskPrefix } from './program/replica.ts';
@@ -65,6 +65,36 @@ test('groups left behind by a save during recovery are not bound by a reorder', 
   const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
   assert.deepEqual(details?.[0].groups, groups);
   assert.deepEqual(details?.[0].sets.map(s => s.id), initial.blocks[0][0].sets.map(s => s.id));
+});
+
+test('a note saved during recovery does not hide a reorder', () => {
+  const start = openDraft(original, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[0][0].sets[0].id, null, 'warmup')[0].groups;
+  const row = { id: original.id, basis: original, slots: [{ block: 0, exercise: 0, groups }] };
+  const noted = openDraft(original, false, []);
+  noted.blocks[0][0].note = 'slow';
+  const source = archive(noted, true, 0);
+  assert.notDeepEqual(source.blocks, original.blocks);
+  const draft = openDraft(source, false, []);
+  draft.blocks[0][0].sets.reverse();
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  const warmup = details![0].groups.find(g => g.kind === 'warmup')!.id;
+  const id = details![0].sets.find(s => s.groupId === warmup)!.id;
+  assert.equal(initial.blocks[0][0].sets.find(s => s.id === id)?.kg, '12');
+});
+
+test('an exercise used twice is never bound by the order of the other one', () => {
+  const lifts = (second: [string, string]): Entry => ({ ...original, blocks: [['5', '8'], second].map(reps =>
+    [['Lift', reps.map(r => ['15', r, 60, false])]]) as Entry['blocks'] });
+  const basis = lifts(['8', '10']);
+  const start = openDraft(basis, false, []);
+  const groups = updateResult(initialGroups(start), start.blocks[1][0].sets[0].id, null, 'warmup')[1].groups;
+  const row = { id: basis.id, basis, slots: [{ block: 1, exercise: 0, groups }] };
+  const draft = openDraft(lifts(['8', '8']), false, []);
+  draft.blocks[1][0].sets[1].reps = '5';
+  const { initial, details } = resumeRoutine(snapshotRoutine(draft, undefined), row);
+  assert.deepEqual(details?.[1].groups, groups);
+  assert.deepEqual(details?.[1].sets.map(s => s.id), initial.blocks[1][0].sets.map(s => s.id));
 });
 
 test('identical sets in different groups leave the saved group order intact', () => {
