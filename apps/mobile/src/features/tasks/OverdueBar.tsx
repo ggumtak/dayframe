@@ -31,7 +31,7 @@ export function OverdueBar({
   /** The caller owns the haptic and the toast: moving is a success, not a tap. */
   onMoveToday?: () => void;
   /** Shown together: 모두 삭제 acts at once, 선택 삭제 opens 지난 할 일 삭제. */
-  onDeleteAll?: () => () => void;
+  onDeleteAll?: () => void;
   onPickDelete?: () => void;
   spreadLabel?: string;
   moveTodayLabel?: string;
@@ -115,8 +115,7 @@ export function OverdueBar({
  */
 export function OverdueDeleteActions({ plain = false, count, onDeleteAll, onPick, style }: {
   plain?: boolean; count: number;
-  /** Prepare on press-down and run only when the press succeeds. */
-  onDeleteAll: () => () => void;
+  onDeleteAll: () => void;
   onPick: () => void;
   style?: StyleProp<ViewStyle>;
 }) {

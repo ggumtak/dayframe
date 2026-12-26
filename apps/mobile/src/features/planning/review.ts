@@ -13,7 +13,7 @@ import { splitToday } from '../tasks/todayList.ts';
  */
 export function buildPlanningReview(tasks: readonly Task[], compare: (a: Task, b: Task) => number, nowMs: number, hour: number,
   offset: 0 | 1, selectedIds: readonly string[], projection?: { date: string; next: NextOccurrence }) {
-  const { overdue, due } = splitToday(tasks, compare, nowMs, hour, offset);
+  const { overdue, allOverdue, due } = splitToday(tasks, compare, nowMs, hour, offset);
   const now = Temporal.Instant.fromEpochMilliseconds(nowMs);
   const yesterday = overdue.filter(task =>
     dueDate(task)?.equals(logicalToday(task.timezone, hour, now).subtract({ days: 1 }))).length;
@@ -25,11 +25,11 @@ export function buildPlanningReview(tasks: readonly Task[], compare: (a: Task, b
     ? repeatsOn(tasks.filter(task => !task.parent_task_id && !dueIds.has(task.id)), Temporal.PlainDate.from(projection.date),
       projection.next).sort(compare)
     : [];
-  return { overdue, yesterday, timed, untimed: due.length - timed.length, due, choices: [...extra, ...due], projected };
+  return { overdue, allOverdue, yesterday, timed, untimed: due.length - timed.length, due, choices: [...extra, ...due], projected };
 }
 
 /** Share Today's parent/subtask and timezone rules. Yesterday belongs to the overdue set exactly once. */
 export function reviewTasks(tasks: Task[], compare: (a: Task, b: Task) => number, nowMs: number, hour: number, ids: readonly string[]) {
-  const { overdue, yesterday, timed, untimed, choices } = buildPlanningReview(tasks, compare, nowMs, hour, 0, ids);
-  return { overdue, yesterday, timed, untimed, choices };
+  const { overdue, allOverdue, yesterday, timed, untimed, choices } = buildPlanningReview(tasks, compare, nowMs, hour, 0, ids);
+  return { overdue, allOverdue, yesterday, timed, untimed, choices };
 }

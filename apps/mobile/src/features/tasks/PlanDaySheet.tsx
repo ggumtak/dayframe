@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
@@ -17,12 +17,12 @@ import { type BalancedProposal, planBalancedReschedule, type SubtaskProgress, su
 import { endUndo, showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
-import { DeleteOverdueList } from './DeleteOverdueSheet';
+import { DeleteOverdueList, useOverduePlan } from './DeleteOverdueSheet';
 import { OverdueDeleteActions } from './OverdueBar';
 import { overdueDeleteCopy } from './overdueDeleteCopy';
 import { placementClock, placementFits, redistributionDate } from './placement';
 import { PriorityMark } from './PriorityMark';
-import { prepareOverdueDelete } from './taskRemoval';
+import { deleteOverdue } from './taskRemoval';
 import { planAutoTimeSlots } from './todayList';
 import { usePlacementGuard } from './usePlacementGuard';
 import { useTaskFlow } from './useTaskFlow';
@@ -52,6 +52,7 @@ export function PlanDaySheet(props: PlanDaySheetProps) {
   // 지난 할 일 삭제 is a page of this sheet: Back returns to the plan, deleting closes both.
   const [picking, setPicking] = useState(false);
   const closing = useRef(false);
+  useLayoutEffect(() => { closing.current = !props.visible; }, [props.visible, picking]);
   const leave = () => {
     closing.current = true;
     setPicking(false);
@@ -60,25 +61,24 @@ export function PlanDaySheet(props: PlanDaySheetProps) {
     leave();
     props.onClose();
   };
-  const pick = () => {
-    closing.current = false;
-    setPicking(true);
-  };
+  const pick = () => { if (!closing.current) setPicking(true); };
   return (
     <Sheet visible={props.visible} onClose={close} onBack={picking ? leave : undefined}
       title={picking ? overdueDeleteCopy.title : props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
-      {!props.visible ? null : picking ? <DeleteOverdueList overdue={props.overdue} closing={closing} onClose={close} />
-        : <PlanDaySheetInner {...props} onPickDelete={pick} />}
+      {!props.visible ? null : picking ? <DeleteOverdueList overdue={props.overdue} open={props.allOpen} closing={closing} onClose={close} />
+        : <PlanDaySheetInner {...props} closing={closing} onClose={close} onPickDelete={pick} />}
     </Sheet>
   );
 }
 
 function PlanDaySheetInner({
-  visible, onClose, onPickDelete, overdue, allOpen, openRoots, subtaskProgress, initialTab,
-}: PlanDaySheetProps & { onPickDelete: () => void }) {
+  visible, onClose, onPickDelete, closing, overdue: listed, allOpen, openRoots, subtaskProgress, initialTab,
+}: PlanDaySheetProps & { onPickDelete: () => void; closing: RefObject<boolean> }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const actions = useTaskActions();
+  const plan = useOverduePlan(listed, allOpen);
+  const overdue = plan.tasks;
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const nowMs = useMinute() * 60_000;
@@ -230,8 +230,9 @@ function PlanDaySheetInner({
   };
 
   const deleteAll = () => {
-    const run = prepareOverdueDelete(actions, overdue.map(task => task.id));
-    return () => { run(); onClose(); };
+    if (closing.current) return;
+    deleteOverdue(actions, plan, true);
+    onClose();
   };
 
   const applyAutoSlots = () => {
@@ -272,6 +273,7 @@ function PlanDaySheetInner({
 
   useKeyHandler(
     (event) => {
+      if (closing.current) return false;
       if (matchesCombo(event, 'escape')) {
         onClose();
         return true;

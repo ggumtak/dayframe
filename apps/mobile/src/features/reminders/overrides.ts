@@ -142,7 +142,7 @@ const subscribe = (listener: () => void) => {
   return () => { listeners.delete(listener); };
 };
 const getReadySnapshot = () => ready;
-export const getOverridesSnapshot = () => current;
+const getOverridesSnapshot = () => current;
 
 /** Whether the saved alert timing has been read: until then nothing may be planned from the empty default. */
 export function useReminderOverridesReady(): boolean {
