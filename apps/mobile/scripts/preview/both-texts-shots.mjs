@@ -103,6 +103,36 @@ const long = ({ label, stored, own, change }, { again = false, closed = false } 
   await page.getByText(typed).filter({ visible: true }).first().waitFor({ timeout: 3000 });
   await box().scrollIntoViewIfNeeded();
 };
+/** The entry a long text got is written on, then deleted on the other phone, while typing goes on. Then the box is emptied. */
+const shared = ({ label, stored, own, change }, item) => async page => {
+  let typed = '가방은 전날 밤에 싸 두기. '.repeat(75).trim();
+  const box = () => last(page, label);
+  const type = async text => { typed += text; await page.keyboard.type(text, { delay: 15 }); };
+  const holds = text => settled(page, mistakes, value => own(value).join('|'), text);
+  await box().click();
+  await box().fill(typed);
+  await settled(page, mistakes, stored, typed);
+  await page.keyboard.press('Control+End');
+  await type(' 하나');
+  await elsewhere(page, mistakes, change(theirs));
+  await settled(page, mistakes, stored, theirs);
+  await holds(typed);
+  await elsewhere(page, mistakes, `value.entries[1].${item} += '\\n다른 폰에서 쓴 줄'; value.entries[1].reviewed = true; return value;`);
+  await holds(typed + '\n다른 폰에서 쓴 줄');
+  await type(' 둘');
+  await holds(typed + '\n다른 폰에서 쓴 줄');
+  assert.equal(await box().inputValue(), typed);
+  await elsewhere(page, mistakes, 'value.entries.splice(1); return value;');
+  await holds('');
+  await type(' 셋');
+  await holds(typed);
+  assert.equal(await box().inputValue(), typed);
+  await box().fill('');
+  await page.waitForTimeout(700);
+  await holds(typed);
+  assert.equal(await box().inputValue(), theirs);
+  await settled(page, mistakes, stored, theirs);
+};
 /** Typed, taken back, and another text came in between: the box shows what is stored. */
 const undone = async page => {
   const { label, stored } = fields.plan, joined = '전날 보내기\n받는 사람 확인하기';
@@ -140,13 +170,17 @@ const quote = (mine, theirs) => async page => {
 const habit = '/habit/' + ids.weeklyHabit;
 const longQuote = quote('하루에 한 번이면 충분하고 못 한 날은 그냥 내일 하면 된다', '이불이 보송보송하면 잠도 잘 온다는 것을 꼭 기억하기로 하자');
 
+const promised = { ...storage, [mistakes]: JSON.stringify({ entries: [note], reviews: {
+  [saturday]: { weekSaturday: saturday, weeklyInsight: null, weeklyCommitment: '', organizedAt: null, updatedAt: createdAt } } }) };
+
 export default [
   shot('plan', '/diary?section=mistake', plan),
   shot('plan-long', '/diary?section=mistake', long(fields.plan)),
   shot('plan-again', '/diary?section=mistake', long(fields.plan, { again: true })),
   shot('plan-closed', '/diary?section=mistake', long(fields.plan, { closed: true })),
-  shot('promise-long', '/diary?section=mistake', long(fields.promise, { again: true }), { storage: { ...storage,
-    [mistakes]: JSON.stringify({ entries: [note], reviews: { [saturday]: { weekSaturday: saturday, weeklyInsight: null, weeklyCommitment: '', organizedAt: null, updatedAt: createdAt } } }) } }),
+  shot('promise-long', '/diary?section=mistake', long(fields.promise, { again: true }), { storage: promised }),
+  shot('plan-shared', '/diary?section=mistake', shared(fields.plan, 'fixPlan')),
+  shot('promise-shared', '/diary?section=mistake', shared(fields.promise, 'rawText'), { storage: promised }),
   shot('undone', '/diary?section=mistake', undone),
   shot('insight', '/diary?section=insight', insight),
   shot('quote', habit, quote('조금씩', '꾸준히')),
