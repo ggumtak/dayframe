@@ -37,13 +37,13 @@ const checkStrip = { measure: async page => {
   if (!strip || strip.height < 48 || strip.height > 52 || !task || task.y + task.height > strip.y
     || task.y + task.height > viewport.height) throw Error('Reading line displaced the first task');
 } };
-/** Today's page as the device keeps it. A finished quota takes its line off 할 일. */
-const recorded = (page, done) => ({ measure: async view => {
+/** Today's page as the device keeps it. 할 일 keeps its line, also once the quota is read. */
+const recorded = page => ({ measure: async view => {
   await view.waitForFunction(value => Object.keys(localStorage).some(key => key.includes('reading-v1')
     && localStorage.getItem(key).includes('"value":' + value)), page, { timeout: 4000 });
   await view.waitForTimeout(400);
   const lines = await view.getByLabel(c.todayOpen, { exact: true }).filter({ visible: true }).count();
-  if (lines !== (done ? 0 : 1)) throw Error('Reading lines: ' + lines);
+  if (lines !== 1) throw Error('Reading lines: ' + lines);
 } });
 // Holds every load of the tasks, then lets them all fail.
 const heldTasks = `(() => {
@@ -166,7 +166,7 @@ export default [
   shot('today', 'active', '/', [text(c.quietPage(145)), checkStrip]),
   shot('progress', 'active', '/', [tap(c.todayOpen), text(c.todayComplete(145))]),
   // More pages can still be recorded from 할 일 once today's are read.
-  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), recorded(145, true), text(c.todayDoneShort), tap(c.todayOpen), text(c.todayPages)]),
+  shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), recorded(145), text(c.todayDoneShort), tap(c.todayOpen), text(c.todayPages)]),
   shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.todayPages)]),
   // Leaving would drop a typed page, so the way out waits until it is saved or undone.
   shot('typed-page', 'active', '/', [tap(c.todayOpen), text(c.open), fill(c.inputPage, '130'), { rejectText: c.open }, { snap: 'typed' },

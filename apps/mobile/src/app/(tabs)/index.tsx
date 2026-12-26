@@ -848,7 +848,7 @@ export default function Today() {
     <TodayHabits dated habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} />
   ) : !openHabits.length || openHabits.some(habit => habitDetails.get(habit.id)?.logsPending) ? null : (
     <QuietLine title={openHabits.some(habit => habitDetails.get(habit.id)?.logsMissing) ? '습관' : `습관 ${openHabits.length}개 남음`}
-      onPress={() => router.navigate({ pathname: '/habits', params: { remaining: '0', at: String(Date.now()) } })} />
+      onPress={() => router.navigate('/habits')} />
   );
 
   const slotTitle = timeTab === 'all' ? undefined : SLOT_LABELS[timeTab];

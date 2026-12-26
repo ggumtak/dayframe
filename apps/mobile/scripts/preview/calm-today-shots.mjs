@@ -143,20 +143,9 @@ const day = [
     page => press(page, '오늘로 돌아가기'),
     page => named(page, runCopy.start).waitFor({ timeout: 4000 }),
   ])) },
-  // The whole 습관 tab, finished habits too: a list of only the open ones would drop a step name being typed.
+  // The whole 습관 tab, finished habits too.
   { name: 'calm-habits', steps: run([page => press(page, '습관 5개 남음'), page => at(page, '/habits'),
     allHabits,
-    // Also when that list was left showing only the open ones.
-    async page => {
-      await press(page, '습관 메뉴');
-      await page.getByText(/^오늘 남은 습관 \d+개$/).click({ timeout: 4000 });
-      await page.getByText(doneHabits[0].name, { exact: true }).filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: 4000 });
-      await page.keyboard.press('Shift+Tab');
-      await at(page, '/upcoming');
-      await page.getByRole('tab', { name: '할 일' }).first().click({ timeout: 4000 });
-    },
-    page => at(page, '/'),
-    page => press(page, '습관 5개 남음'), page => at(page, '/habits'), allHabits,
   ]) },
   // Asked for once, focused once: coming back from the timetable leaves the keyboard alone.
   { name: 'calm-feedback-focus', steps: run([

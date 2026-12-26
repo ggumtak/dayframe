@@ -258,15 +258,14 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>('all');
   // The timestamp distinguishes a new request from returning to the same tab after clearing its filter.
-  // `remaining=0` comes from 할 일: the whole list, so a habit being edited stays on it when it completes.
-  const remainingLink = remainingParam === '1' ? (at ?? 'remaining') : remainingParam === '0' ? `all:${at}` : null;
+  const remainingLink = remainingParam === '1' ? (at ?? 'remaining') : null;
   const [appliedRemainingLink, setAppliedRemainingLink] = useState<string | null>(null);
   if (isFocused && remainingLink !== appliedRemainingLink) {
     setAppliedRemainingLink(remainingLink);
     if (remainingLink) {
       setKindFilter('all');
       setSelectedHabitIds(null);
-      setRemainingDay(remainingParam === '1' ? todayKey : null);
+      setRemainingDay(todayKey);
     }
   }
   useEffect(() => {
@@ -320,6 +319,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     return habitRemaining(habit, habitMeta[habit.id], details.get(habit.id)?.logs ?? NO_LOGS,
       date, kindOf(date), activeDayKindIds, prefs.startOfWeek);
   }), [habits, habitMeta, details, habitDateFor, kindOf, activeDayKindIds, prefs.startOfWeek]);
+  // A row with its steps open stays when the habit completes: a step name being typed lives in it.
+  const remainingRows = useMemo(() => habits.filter(habit => remaining.includes(habit) || stepsOpenFor.includes(habit.id)), [habits, remaining, stepsOpenFor]);
 
   // Only what is known: a habit whose records, settings or day types are still being read is not called missed.
   const metaHydrated = useHabitMetaHydrated();
@@ -634,7 +635,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     setSelectedHabitIds((prev) => toggleSelectAll(prev, visibleSelectableHabits.map((habit) => habit.id)));
   }, [visibleSelectableHabits]);
 
-  const cursor = useListCursor(remainingOnly ? remaining : orderedHabits, habitId, {
+  const cursor = useListCursor(remainingOnly ? remainingRows : orderedHabits, habitId, {
     enabled: isFocused && !selecting,
     scrollRef,
     estimatedRowHeight: 72,
@@ -875,9 +876,9 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
               )}
 
               {remainingOnly && !missingHistory ? (
-                logsPending ? <Loading /> : remaining.length ? (
+                logsPending ? <Loading /> : remainingRows.length ? (
                   <SectionCard flush>
-                    {remaining.map((habit, index) => (
+                    {remainingRows.map((habit, index) => (
                       <Fragment key={habit.id}>
                         <HabitCard habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)} first={!index}
