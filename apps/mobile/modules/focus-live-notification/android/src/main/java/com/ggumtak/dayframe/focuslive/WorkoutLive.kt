@@ -85,8 +85,7 @@ internal object WorkoutLive {
     // Home right after checking a set: the rest is saved a moment after the app was left.
     if (justLeft(leftAt, SystemClock.elapsedRealtime())) startCounting(app, next)
     val wait = if (same) burstWait(drawnAt, SystemClock.elapsedRealtime()) else 0L
-    // Never drawn right here: JavaScript would wait for it, and with it the alert at the end of the rest.
-    if (FocusLiveRenderer.canShow(app)) {
+    if (wait > 0L && FocusLiveRenderer.canShow(app)) {
       schedule(app, burstAlarm(next, System.currentTimeMillis(), wait, minutes = FocusLiveRenderer.chipNeedsText))
       again(app, wait)
       return true
