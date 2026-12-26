@@ -33,11 +33,7 @@ export async function beforeFetch(): Promise<((fetched: FetchedTasks) => Promise
   const before = await unsentEdits();
   return async ({ tasks, projects, current }) => {
     // This can wait for the network, which must not hold up the app's own plan or a sign-out.
-    let timer: ReturnType<typeof setTimeout>;
-    const session = await Promise.race([
-      auth.getSession(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5000); }),
-    ]).finally(() => clearTimeout(timer));
-    if (session?.data.session?.user.id !== account) return;
+    if ((await auth.getSession()).data.session?.user.id !== account) return;
     await syncFetchedReminders(async () => {
       const valid = () => request >= newest && undisturbed() && current();
       if (!valid()) return null;

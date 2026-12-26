@@ -96,10 +96,8 @@ export async function waitingAlerts(): Promise<Partial<Record<AlertKey, { at: nu
   const waiting: Partial<Record<AlertKey, { at: number; title: string; body: string }>> = {};
   for (const key of ['focus', 'rest'] as const) {
     const request = requests.find(item => item?.identifier === 'dayframe-' + key);
-    if (!request) continue;
     const at = (request?.trigger as { value?: unknown } | null | undefined)?.value;
-    if (typeof at !== 'number' || !Number.isFinite(new Date(at).getTime())) throw new Error('Timer deadline unavailable');
-    waiting[key] = { at, title: request.content?.title ?? '', body: request.content?.body ?? '' };
+    if (request && typeof at === 'number') waiting[key] = { at, title: request.content?.title ?? '', body: request.content?.body ?? '' };
   }
   return waiting;
 }

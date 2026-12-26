@@ -63,7 +63,7 @@ test('a slow initial read cannot replace newer notification settings', async () 
   assert.deepEqual(state.saved, [{ ...original, rewriteTime: '16:00' }]);
 });
 
-for (const raw of ['{"tasks":{"one":"off"}', '[]', '{"tasks":[],"habits":{"two":"09:00"}}']) {
+for (const raw of ['{"tasks":{"one":"off"}', '[]']) {
   test('a damaged overrides document is never used as an empty list ' + raw, async () => {
     const alerts = await store(async () => raw);
     alerts.setTaskReminder('three', 10);

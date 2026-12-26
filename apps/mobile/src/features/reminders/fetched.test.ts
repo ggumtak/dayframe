@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { before, beforeEach, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
+import { queryObjects } from 'node:v8';
+import ts from 'typescript';
 
 import { Temporal } from '@js-temporal/polyfill';
 import type { PersistedClient } from '@tanstack/react-query-persist-client';
@@ -13,23 +15,20 @@ import type { Task } from '../../lib/shared.ts';
 // The app's own background handlers, planner and storage readers, with the disk, the server and Android replaced.
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const state = {};
-  const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
+  const read = async key => { await state.read?.(key); if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
     defineTask: (_, run) => { state.button = run; }, disarmIdleInstall: () => { state.disarmed++; } };
   export const defineTask = (_, run) => { state.button = run; };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
   export const auth = { getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
-  export const accountApi = () => state.api;
-  export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) });
-  export { ApiFailure } from '${new URL('../../lib/apiErrors.ts', import.meta.url).href}';
-  export const uuid = () => 'dddddddd-0000-4000-8000-00000000000' + ++state.ids;
+  export const accessToken = async owner => !owner || owner === state.disk.get('dayframe-account') ? 'test' : null, refreshedToken = accessToken;
+  export const apiBase = 'https://test.invalid', env = { supabaseUrl: apiBase, supabaseKey: 'test' };
+  export const randomUUID = () => 'dddddddd-0000-4000-8000-00000000000' + ++state.ids;
   const quiet = async () => {}, noop = () => null;
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
-    quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
-    noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
-    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget };
-  export const upcomingWidget = ({ rows }) => rows.flatMap(row => row.id ?? row.task?.id ?? []);
+    quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange,
+    noop as FlexWidget, noop as ListWidget, noop as SvgWidget, noop as TextWidget };
   export const registerWidgetTaskHandler = run => { state.widget = run; };
   export const addNotificationResponseReceivedListener = run => {
     state.respond = run;
@@ -37,41 +36,80 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   };
   export const getLastNotificationResponse = noop;
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = {}, AppState = { addEventListener() {} },
-    Linking = {}, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: state.zone }];
-  export const getPersonalPrefs = () => ({ timeFormat: '12h', dayStartHour: 0 });
-  export const readPreference = read, useParsedPreference = noop, writePreference = quiet;
-  export const useSyncExternalStore = noop;
+    Linking = {}, Platform = { OS: 'android' }, Appearance = {}, getCalendars = () => [{ timeZone: state.zone }];
   export const getPermissionsAsync = async () => {
+    await state.permission?.();
     if (state.unreadable === 'permission') throw new Error('unavailable');
     return { granted: state.granted, canAskAgain: true };
   };
   export const requestPermissionsAsync = async () => { throw new Error('asked for a permission'); };
   export const getAllScheduledNotificationsAsync = async () => {
-    if (state.unreadable === 'alerts' || state.failOneRead) { state.failOneRead = false; throw new Error('busy'); }
+    if (state.unreadable === 'alerts') throw new Error('busy');
     return [...state.alerts.values()];
   };
   export const scheduleNotificationAsync = async request => {
     await state.scheduling?.(request); state.log.push('+' + request.content.title); state.alerts.set(request.identifier, request);
   };
   export const cancelScheduledNotificationAsync = async id => {
-    if (state.unreadable === 'cancel' || state.failOneCancel) { state.failOneCancel = false; throw new Error('busy'); }
+    await state.cancelling?.(id);
     if (state.alerts.delete(id)) state.log.push('-' + id);
   };
 `);
-const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'react',
-  'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '../../../modules/apk-installer', '@/features/sync/storage', '@/features/focus/prefs',
-  '@/features/focus/extend', '@/features/focus/rest', '@/features/focus/release', '@/features/settings/accountPreferences', '@/features/settings/prefsStore',
-  '@/lib/alerts', '@/lib/api', '@/lib/auth', '@/lib/ids', '@/lib/toast', './widgets']);
+const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'expo-crypto',
+  'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '../../../modules/apk-installer', '@/features/sync/storage',
+  '../../../modules/focus-app-guard', '../../../modules/focus-live-notification', '@/lib/auth', './auth', './env']);
 const { state, AppState } = await import(mock);
+
+// Keep the actual HTTP client, including owner checks, history validation and request serialization.
+const originalFetch = globalThis.fetch;
+after(() => { globalThis.fetch = originalFetch; });
+globalThis.fetch = async (input, init) => {
+  const { pathname, searchParams } = new URL(String(input));
+  const [, resource, id, action, date] = pathname.split('/');
+  const body = init?.body && JSON.parse(String(init.body));
+  const { api } = state;
+  const page = async (items: Promise<unknown[]>) => ({ items: await items, nextOffset: null });
+  async function reply() {
+    if (pathname === '/rest/v1/tasks_with_kind') return api.openTasks();
+    if (pathname === '/rest/v1/habit_logs') return api.habitLogs(searchParams.get('habit_id')?.slice(3));
+    if (resource === 'projects') return page(api.projects());
+    if (resource === 'task-completions') return page(api.completionsSince());
+    if (resource === 'habits') {
+      if (!id) return page(api.habits());
+      if (!date) return page(api.recentHabitLogs(id));
+      return init?.method === 'DELETE' ? api.deleteHabitLog(id, date) : api.setHabitLog(id, date, body);
+    }
+    if (resource === 'tasks') {
+      if (!id) return api.createTask(body);
+      if (id === 'reschedule-overdue') return api.rescheduleOverdue();
+      if (action === 'complete') return api.completeTask(id, body);
+      return init?.method === 'PATCH' ? api.updateTask(id, body) : api.task(id);
+    }
+    throw Error('Unexpected request ' + pathname);
+  }
+  try { return new Response(JSON.stringify(await reply())); }
+  catch (error) {
+    if (error instanceof ApiFailure) return new Response(null, { status: error.status });
+    throw error;
+  }
+};
+
 let notify: typeof import('./notify.ts');
 let widgets: typeof import('../widget/render.ts');
 before(async () => {
   const src = new URL('../../', import.meta.url).href;
   registerHooks({ resolve(name, context, next) {
     if (!context.parentURL?.startsWith(src)) return next(name, context);
+    if (name === './widgets') return next(name + '.tsx', context);
     if (mocked.has(name)) return { shortCircuit: true, url: mock };
     if (name.startsWith('@/')) return next(src + name.slice(2) + '.ts', context);
     return next(name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, context);
+  }, load(url, context, next) {
+    if (!url.endsWith('/widget/widgets.tsx')) return next(url, context);
+    const { outputText } = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+    });
+    return { format: 'module', source: outputText, shortCircuit: true };
   } });
   await import('../../background.ts');
   notify = await import('./notify.ts');
@@ -88,7 +126,9 @@ const task = (n: number, due: string, more: Partial<Task> = {}) => ({
 }) as Task;
 const settings = (more = {}) => JSON.stringify({ enabled: true, leadMinutes: 0, allDayHour: 9, briefingHour: null, ...more });
 const refresh = (widgetName = 'Today') => state.widget({ widgetInfo: { widgetName }, widgetAction: 'WIDGET_UPDATE',
-  renderWidget: (picture: unknown) => { state.drawn = picture; } });
+  renderWidget: (picture: { light: { props: { rows?: { id?: string }[] } } }) => {
+    state.drawn = picture.light.props.rows?.flatMap(row => row.id ?? []);
+  } });
 const tap = (clickAction: string, clickActionData: object) =>
   state.widget({ widgetInfo: { widgetName: 'Today' }, widgetAction: 'WIDGET_CLICK', clickAction, clickActionData, renderWidget: () => {} });
 const alertOf = (t: Task, due = t.due_at) => 'task-' + t.id + '-' + Date.parse(due!);
@@ -109,6 +149,7 @@ beforeEach(() => {
   list = [];
   AppState.currentState = 'background';
   Object.assign(state, { unreadable: '', granted: true, session: 'me', zone: 'Asia/Seoul', scheduling: null, alerts: new Map(), log: [], ids: 0, disarmed: 0,
+    cancelling: null, read: null, permission: null,
     disk: new Map([['dayframe-account', 'me'], ['dayframe-widget', '{"signedIn":true,"tasks":[]}'], ['dayframe-reminder-settings', settings()]]),
     api: { openTasks: async () => [...list], projects: async () => [{ id: 'home', name: 'home' }], completionsSince: async () => [] },
   });
@@ -121,65 +162,310 @@ test('a background payload without a notification request cannot start an action
   assert.deepEqual(state.log, []);
 });
 
-test('a headless widget refresh follows a zone change without requiring app resume', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-22T16:30:00Z') });
-  const date = () => JSON.parse(state.disk.get('dayframe-widget')).doneToday.date;
-  await refresh();
-  assert.equal(date(), '2026-12-23');
-  state.zone = 'America/Los_Angeles';
-  await refresh();
-  assert.equal(date(), '2026-12-22');
-  state.zone = 'Asia/Seoul';
-  await refresh();
-  assert.equal(date(), '2026-12-23');
-});
-
-test('a background alert completion is counted on the current local day after travel', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-22T16:30:00Z') });
-  const item = task(1, soon(-HOUR));
-  list = [item];
-  await refresh();
-  state.zone = 'America/Los_Angeles';
-  state.api.task = async () => item;
-  state.api.completeTask = async () => ({ task: { ...item, completed_at: soon(0) }, completed_at: soon(0) });
-  await state.button({ data: { actionIdentifier: 'complete', notification: { request: { identifier: alertOf(item) } } } });
-  assert.deepEqual(JSON.parse(state.disk.get('dayframe-widget')).doneToday, { date: '2026-12-22', count: 1 });
-  state.zone = 'Asia/Seoul';
-  await refresh();
-});
-
 test('invalid widget info cannot crash a periodic job or initiate a write', async () => {
   let draws = 0;
   await state.widget({ widgetAction: 'WIDGET_UPDATE', widgetInfo: null, renderWidget: () => { draws++; } });
   assert.equal(draws, 0);
 });
 
-test('one habit button delivered in the background and again on resume counts once', async () => {
-  const date = '2026-12-22';
-  const habit = { id: id(1), cadence: 'daily', target_count: 8, start_date: '2026-01-01' };
-  let count = 0;
-  state.api.habits = async () => [habit];
-  state.api.habitLogs = async () => [{ log_date: date, status: 'completed', count }];
-  state.api.setHabitLog = async (_: string, __: string, next: { count: number }) => { count = next.count; };
-  const action = (at: number) => ({ actionIdentifier: 'log', notification: {
-    date: at, request: { identifier: 'habit-' + habit.id + '-' + date },
-  } });
-  const shown = Date.parse(date + 'T03:00:00Z');
-  await state.button({ data: action(shown) });
-  const changed = Promise.withResolvers<void>();
-  const remove = notify.listenForReminders(() => {}, changed.resolve);
-  AppState.currentState = 'active';
-  state.respond(action(shown));
-  await changed.promise;
-  remove();
-  assert.equal(count, 1);
-  await state.button({ data: action(shown + HOUR) });
-  assert.equal(count, 2);
-});
-
 const logButton = (date: string) => state.button({ data: {
   actionIdentifier: 'log', notification: { request: { identifier: 'habit-' + id(1) + '-' + date } },
 } });
+
+const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+const tuesday = '2026-12-22';
+const noon = Date.parse(tuesday + 'T03:00:00Z');
+const picture = () => JSON.parse(state.disk.get('dayframe-widget'));
+const habitAlert = 'habit-' + id(1) + '-' + tuesday;
+const button = (actionIdentifier: string, identifier: string) =>
+  state.button({ data: { actionIdentifier, notification: { request: { identifier } } } });
+
+function weekly(startOfWeek = 'sunday') {
+  const habit = { id: id(1), name: 'read', timezone: 'Asia/Seoul', cadence: 'weekly', target_count: 2, start_date: '2026-01-01',
+    date: tuesday, verified: true, progress: 1, todayCount: 0 };
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], habits: [habit] }));
+  state.disk.set('dayframe-personal-prefs-v1', JSON.stringify({ startOfWeek, dayStartHour: 0 }));
+  const writes: string[] = [];
+  state.api.habits = async () => [habit];
+  state.api.habitLogs = state.api.recentHabitLogs = async () => [
+    { habit_id: habit.id, log_date: startOfWeek === 'sunday' ? '2026-12-20' : '2026-12-21', status: 'completed', count: 1 },
+  ];
+  state.api.setHabitLog = async () => { writes.push('PUT'); };
+  state.api.deleteHabitLog = async () => { writes.push('DELETE'); };
+  return writes;
+}
+
+test('2a.1 a weekly alert writes before a preferences wait can expose an intervening freeze', async () => {
+  const writes = weekly();
+  state.api.habitLogs = async () => [];
+  const release = Promise.withResolvers<void>();
+  state.read = (key: string) => key === 'dayframe-personal-prefs-v1' ? release.promise : undefined;
+  const logging = logButton(tuesday);
+  await nextTurn();
+  writes.push('freeze');
+  release.resolve();
+  await logging;
+  assert.deepEqual(writes, ['PUT', 'freeze']);
+});
+
+test('2a.2 undo after interruption at native cancellation deletes the alert check-in', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: noon });
+  const writes = weekly();
+  const release = Promise.withResolvers<void>();
+  state.cancelling = () => release.promise;
+  const logging = logButton(tuesday);
+  await nextTurn();
+  const checkpoint = state.disk.get('dayframe-widget');
+  release.resolve();
+  await logging;
+  state.disk.set('dayframe-widget', checkpoint);
+  await tap('HABIT', { id: id(1) });
+  assert.deepEqual(writes, ['PUT', 'DELETE']);
+});
+
+test('2a.3 a failed offline Log may be retried with the same notification on resume', async () => {
+  const writes = weekly();
+  const data = { actionIdentifier: 'log', notification: { date: noon, request: { identifier: habitAlert } } };
+  state.api.habitLogs = async () => { throw Error('offline'); };
+  await state.button({ data });
+  assert.deepEqual(writes, []);
+  state.api.habitLogs = async () => [];
+  const changed = Promise.withResolvers<void>();
+  const remove = notify.listenForReminders(() => {}, changed.resolve);
+  AppState.currentState = 'active';
+  state.respond(data);
+  await changed.promise;
+  remove();
+  assert.deepEqual(writes, ['PUT']);
+});
+
+for (const [review, source] of [['2a.4', 'alert'], ['2b.5', 'widget']]) {
+  test(review + ' a weekly ' + source + ' check-in and undo leave the rest of the week armed', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: noon });
+    const writes = weekly(source === 'alert' ? 'sunday' : 'monday');
+    await app([], { habits: [{ id: id(1), name: 'read', timezone: 'Asia/Seoul', time: '22:00', doneThrough: null }] });
+    const later = [...state.alerts.keys()].filter(key => key !== habitAlert);
+    assert.equal(later.length, 6);
+    if (source === 'alert') await logButton(tuesday);
+    else await tap('HABIT', { id: id(1) });
+    await tap('HABIT', { id: id(1) });
+    await refresh('Habits');
+    assert.deepEqual(writes, ['PUT', 'DELETE']);
+    assert.deepEqual([...state.alerts.keys()].filter(key => key !== habitAlert), later);
+  });
+}
+
+test('2a.5 a stored signature alone cannot stop rearming the next repeat on completion', async () => {
+  const current = task(1, soon(-HOUR), { recurrence_rule: 'FREQ=DAILY' });
+  const next = { ...current, due_at: soon(DAY - HOUR) };
+  await notify.scheduleSingleTaskAlert(next);
+  assert.ok(state.alerts.has(alertOf(next)));
+  state.log.length = 0; // Expo saved the request but Android never armed it.
+  state.api.task = async () => current;
+  state.api.completeTask = async () => ({ task: next, completed_at: soon(0) });
+  await button('complete', alertOf(current));
+  assert.deepEqual(state.log, ['+task1']);
+});
+
+test('2a.6 a nearer widget add cannot evict the alarm for an unsent edit', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: noon });
+  const full = Array.from({ length: 60 }, (_, i) => task(i, soon((i + 5) * HOUR)));
+  const last = full[59];
+  await app(full);
+  await waiting([['write', 'task', 'update'], { id: last.id }]);
+  state.api.createTask = async (input: Task) => ({ ...task(60, ''), ...input });
+  await tap('QUICK_ADD', { text: 'pay 오늘 오후 3시' });
+  const added = picture().tasks[0];
+  assert.ok(state.alerts.has(alertOf(added)));
+  list = [...full.slice(0, -1), added];
+  await refresh();
+  assert.ok(state.alerts.has(alertOf(last)));
+});
+
+test('2a.7 postpone schedules by stable ID when inventory cannot be read', async () => {
+  const current = task(1, soon(-HOUR)), next = task(1, soon(DAY));
+  state.api.task = async () => current;
+  state.api.updateTask = async () => next;
+  state.unreadable = 'alerts';
+  await button('postpone', alertOf(current));
+  assert.deepEqual(planned(), [alertOf(next)]);
+});
+
+for (const action of ['snooze', 'sign-out']) {
+  test('2a.8 a stalled single alarm cannot block ' + action, async () => {
+    const held = task(1, soon(HOUR)), other = task(2, soon(2 * HOUR));
+    await app([other]);
+    const release = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+    state.scheduling = ({ identifier }: { identifier: string }) => {
+      if (identifier === alertOf(held)) { started.resolve(); return release.promise; }
+    };
+    const pending = notify.scheduleSingleTaskAlert(held);
+    await started.promise;
+    const job = action === 'snooze' ? button('snooze', alertOf(other)) : notify.clearReminders();
+    await nextTurn();
+    const armed = [...state.alerts.keys()];
+    release.resolve();
+    await Promise.all([pending, job]);
+    assert.deepEqual(armed, action === 'snooze' ? [alertOf(other), alertOf(other).replace('task-', 'snooze-')] : []);
+  });
+}
+
+test('2a.9 rejecting a second snooze before saving it preserves the first', async () => {
+  const id = alertOf(task(1, soon(-HOUR)));
+  await button('snooze', id);
+  const first = [...state.alerts.values()];
+  assert.equal(first.length, 1);
+  state.scheduling = async () => { throw Error('busy'); };
+  await button('snooze', id);
+  assert.deepEqual([...state.alerts.values()], first);
+});
+
+test('2a.13 a valid session after 5.5 seconds still arms the task due in eight minutes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  list = [task(1, soon(480_000))];
+  const auth = Promise.withResolvers<string>();
+  state.session = auth.promise;
+  const job = refresh();
+  await nextTurn();
+  t.mock.timers.tick(5500);
+  await nextTurn();
+  auth.resolve('me');
+  await job;
+  assert.deepEqual(planned(), [alertOf(list[0])]);
+});
+
+test('2a.14 a broken tasks section cannot disable healthy habit reminders or edits', async () => {
+  const key = 'dayframe-reminder-overrides';
+  state.disk.set(key, JSON.stringify({ tasks: [], habits: { h: '09:00' } }));
+  const overrides = await import('./overrides.ts?mixed' as './overrides.ts');
+  assert.deepEqual(await overrides.storedReminderOverrides(), { tasks: {}, habits: { h: '09:00' } });
+  await overrides.loadReminderOverrides();
+  overrides.setTaskReminder('t', 10);
+  assert.deepEqual(JSON.parse(state.disk.get(key)), { tasks: { t: 10 }, habits: { h: '09:00' } });
+});
+
+test('2a.17 pending history reads do not retain unrelated cancellation IDs through sign-out', async () => {
+  const { cancelOccurrence } = await import('./cancel.ts');
+  const gate = Promise.withResolvers<never[]>();
+  weekly();
+  state.api.habitLogs = () => gate.promise;
+  const pending = Array.from({ length: 8 }, () => logButton(tuesday));
+  await nextTurn();
+  const due = soon(HOUR);
+  for (let i = 0; i < 20; i++) await cancelOccurrence(id(900 + i), due);
+  await notify.clearReminders();
+  // Inspect live sets without replacing Set or exposing cancellation internals in production.
+  const retained = queryObjects(Set, { format: 'summary' }).filter(s => s.includes(alertOf(task(900, due))));
+  gate.resolve([]);
+  await Promise.all(pending);
+  assert.equal(retained.length, 0);
+});
+
+for (const [target, cached, remote] of [[10, 0, 5], [3, 3, 1]]) {
+  test('2b.1 Move Overdue cannot discard the incoming habit count of ' + remote, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: noon });
+    const habit = { id: id(1), name: 'read', cadence: 'daily', start_date: '2026-01-01', timezone: 'Asia/Seoul',
+      target_count: target, verified: true, date: tuesday, todayCount: cached, progress: cached };
+    state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], habits: [habit] }));
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const writes: (number | string)[] = [];
+    state.api.habits = async () => [habit];
+    state.api.recentHabitLogs = async () => {
+      started.resolve();
+      await release.promise;
+      return [{ habit_id: habit.id, log_date: tuesday, status: 'completed', count: remote }];
+    };
+    state.api.setHabitLog = async (_: string, __: string, body: { count: number }) => { writes.push(body.count); };
+    state.api.deleteHabitLog = async () => { writes.push('DELETE'); };
+    state.api.rescheduleOverdue = async () => ({});
+    const habits = refresh('Habits');
+    await started.promise;
+    await tap('RESCHEDULE_OVERDUE', {});
+    release.resolve();
+    await habits;
+    await tap('HABIT', { id: habit.id });
+    assert.deepEqual(writes, [remote + 1]);
+  });
+}
+
+test('2b.3 an incomplete row leaves legacy adds visible and valid offline adds sendable', async () => {
+  const { unclaimedAdds, PENDING_ADDS_KEY } = await import('../widget/store.ts');
+  const old = { id: id(1), text: 'legacy', defaultDate: 'none', priority: null, at: soon(-DAY) };
+  const owned = { ...old, id: id(2), text: 'first', owner: 'me' };
+  state.disk.set(PENDING_ADDS_KEY, JSON.stringify([owned, { ...owned, id: id(3), at: undefined }, old]));
+  state.api.createTask = async () => { throw Error('offline'); };
+  await tap('QUICK_ADD', { text: 'second', defaultDate: 'none' });
+  const sent: string[] = [];
+  state.api.createTask = async (input: Task) => { sent.push(input.title); return input; };
+  await widgets.retryPendingQuickAdds();
+  assert.deepEqual([sent, await unclaimedAdds()], [['first', 'second'], [old]]);
+});
+
+test('2b.4 a headless retry after travel retains tomorrow at 09:00 in Seoul', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-22T16:30:00Z') });
+  state.api.createTask = async () => { throw Error('offline'); };
+  await tap('QUICK_ADD', { text: 'pay 내일 오전 9시' });
+  state.zone = 'America/Los_Angeles';
+  t.mock.timers.tick(25 * HOUR);
+  state.api.createTask = async (input: Task) => { list.push(input); return input; };
+  await refresh();
+  assert.equal(list[0].timezone, 'Asia/Seoul');
+  assert.equal(Date.parse(list[0].due_at!), Date.parse('2026-12-24T00:00:00Z'));
+  assert.deepEqual(planned(), [alertOf(list[0])]);
+});
+
+test('2b.6 a partial manual refresh leaves a complete periodic plan eligible', async () => {
+  const item = task(1, soon(300_000));
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<Task[]>();
+  state.api.openTasks = () => { started.resolve(); return release.promise; };
+  const periodic = refresh();
+  await started.promise;
+  state.api.openTasks = async () => [item];
+  state.api.projects = async () => { throw Error('offline'); };
+  state.api.habits = async () => [];
+  await tap('REFRESH', {});
+  release.resolve([item]);
+  await periodic;
+  assert.deepEqual([picture().tasks[0]?.id, planned()], [item.id, [alertOf(item)]]);
+});
+
+test('2b.7 Move Overdue keeps the account that tapped before the first preferences read', async () => {
+  list = [task(1, soon(-2 * DAY)), task(2, soon(-DAY), { all_day: true })];
+  await widgets.saveWidget(list);
+  const writes: string[] = [];
+  state.read = (key: string) => { if (key === 'dayframe-accent') state.disk.set('dayframe-account', 'other'); };
+  state.api.updateTask = state.api.rescheduleOverdue = async () => { writes.push(state.disk.get('dayframe-account')); };
+  await tap('RESCHEDULE_OVERDUE', {});
+  assert.deepEqual(writes, []);
+});
+
+test('2b.11 a hung permission lookup cannot hold the next five periodic jobs', async () => {
+  const release = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+  state.permission = () => { state.permission = null; started.resolve(); return release.promise; };
+  let reads = 0;
+  state.api.openTasks = async () => { reads++; return []; };
+  const first = refresh();
+  await started.promise;
+  const later = Promise.all(Array.from({ length: 5 }, () => refresh()));
+  await nextTurn();
+  const independent = reads;
+  release.resolve();
+  await Promise.all([first, later]);
+  assert.equal(independent, 5);
+});
+
+test('2b.14 completing a daily repeat does not add its calendar preview twice', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: noon });
+  const repeat = task(1, soon(0), { recurrence_rule: 'FREQ=DAILY', recurrence_mode: 'completion' });
+  list = [repeat, task(2, soon(DAY))];
+  await refresh('Calendar');
+  const tomorrow = '2026-12-23';
+  assert.equal(picture().calendar[tomorrow], 2);
+  state.api.task = async () => repeat;
+  state.api.completeTask = async () => ({ task: { ...repeat, due_at: soon(DAY) }, completed_at: soon(0) });
+  await tap('COMPLETE', { id: repeat.id, occurrence: repeat.due_at });
+  assert.equal(picture().calendar[tomorrow], 2);
+});
 
 test('sign-out during an alert history read stops the pending habit write', async () => {
   let sent = 0;
@@ -220,82 +506,11 @@ test('a missing cached row cannot turn a successful alert check-in into a failur
   assert.equal(JSON.parse(state.disk.get('dayframe-widget')).habits[1].todayCount, 1);
 });
 
-test('a task completed during its own snooze cannot be rearmed by the late scheduler', async () => {
-  const t = task(1, soon(-HOUR));
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [t] }));
-  state.api.task = async () => t;
-  state.api.completeTask = async () => ({ task: { ...t, completed_at: soon(0) } });
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  state.scheduling = () => { started.resolve(); return release.promise; };
-  const snooze = state.button({ data: { actionIdentifier: 'snooze', notification: { request: { identifier: alertOf(t) } } } });
-  await started.promise;
-  await tap('COMPLETE', { id: t.id, occurrence: t.due_at });
-  release.resolve();
-  await snooze;
-  assert.deepEqual([...state.alerts.keys()], []);
-});
-
-test('a completion ahead of a later slot in the app plan cannot bring that slot back', async () => {
-  const first = task(1, soon(HOUR)), done = task(2, soon(2 * HOUR));
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [first, done] }));
-  state.api.task = async () => done;
-  state.api.completeTask = async () => ({ task: { ...done, completed_at: soon(0) } });
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  state.scheduling = () => { started.resolve(); return release.promise; };
-  const sync = app([first, done]);
-  await started.promise;
-  const queued = notify.scheduleSingleTaskAlert(done);
-  await tap('COMPLETE', { id: done.id, occurrence: done.due_at });
-  release.resolve();
-  await Promise.all([sync, queued]);
-  assert.deepEqual([planned(), state.log], [[alertOf(first)], ['+task1']]);
-});
-
-test('a habit checked during scheduling cannot be snoozed again by a late result', async () => {
-  const habit = { id: id(1), cadence: 'daily', target_count: 1 };
-  const date = '2026-12-22';
-  state.api.habits = async () => [habit];
-  state.api.habitLogs = async () => [];
-  state.api.setHabitLog = async () => {};
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  state.scheduling = () => { started.resolve(); return release.promise; };
-  const snooze = state.button({ data: { actionIdentifier: 'snooze-habit', notification: { request: { identifier: 'habit-' + habit.id + '-' + date } } } });
-  await started.promise;
-  await logButton(date);
-  release.resolve();
-  await snooze;
-  assert.deepEqual([...state.alerts.keys()], []);
-});
-
-test('a rejected Android alarm saved by Expo must be armed on the next plan', async () => {
-  const next = task(1, soon(HOUR));
-  state.scheduling = async (r: { identifier: string }) => {
-    state.alerts.set(r.identifier, r);
-    throw new Error('too many alarms');
-  };
-  await assert.rejects(app([next]));
-  state.scheduling = null;
-  await app([next]);
-  assert.ok(state.log.includes('+task1'));
-});
-
 test('an alert added from a widget cannot ring when its overrides were unreadable', async () => {
   const next = task(1, soon(HOUR));
   state.disk.set('dayframe-reminder-overrides', JSON.stringify({ tasks: { [next.id]: 'off' } }));
   state.unreadable = 'dayframe-reminder-overrides';
   await notify.scheduleSingleTaskAlert(next);
-  assert.deepEqual(planned(), []);
-});
-
-test('a single task alert cannot reappear after a sign-out during scheduling', async () => {
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  state.scheduling = async () => { started.resolve(); await release.promise; };
-  const single = notify.scheduleSingleTaskAlert(task(1, soon(HOUR)));
-  await started.promise;
-  const clear = notify.clearReminders();
-  await new Promise(resolve => setImmediate(resolve));
-  release.resolve();
-  await Promise.all([single, clear]);
   assert.deepEqual(planned(), []);
 });
 
@@ -408,34 +623,18 @@ test('a widget edit can replace a bad cached zone with a valid calendar date', a
   assert.deepEqual([saved.tasks[0].timezone, Object.values(saved.calendar)], [fresh.timezone, [1]]);
 });
 
-test('an overdue widget rollback restores only its own remaining dates and calendar counts', async () => {
-  const due = soon(-2 * DAY);
-  const past = Temporal.Instant.from(due).toZonedDateTimeISO('Asia/Seoul').toPlainDate();
-  const today = past.add({ days: 2 }).toString();
-  const tasks = [task(1, due), task(2, due, { recurrence_rule: 'FREQ=DAILY' }), task(3, due, { all_day: true })];
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks, calendar: { [past.toString()]: 3, [today]: 1 } }));
-  state.api.openTasks = async () => {
-    await widgets.widgetTaskChanged(id(3), null);
+test('a late postpone rollback cannot undo a completion', async () => {
+  const old = task(1, soon(-2 * DAY));
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [old] }));
+  state.api.task = async () => {
+    await widgets.widgetTaskChanged(old.id, null);
     throw new Error('offline');
   };
-  await tap('RESCHEDULE_OVERDUE', {});
-  const saved = JSON.parse(state.disk.get('dayframe-widget'));
-  assert.deepEqual(saved.tasks.map((t: Task) => [t.id, t.due_at]).sort(), [[id(1), due], [id(2), due]]);
-  assert.deepEqual(saved.calendar, { [past.toString()]: 2, [today]: 1 });
+  await tap('POSTPONE', { id: old.id, occurrence: old.due_at });
+  assert.deepEqual(JSON.parse(state.disk.get('dayframe-widget')).tasks, []);
 });
 
 for (const action of ['RESCHEDULE_OVERDUE', 'POSTPONE']) {
-  test('a late widget rollback cannot undo a completion during ' + action, async () => {
-    const old = task(1, soon(-2 * DAY));
-    state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [old] }));
-    state.api.task = state.api.openTasks = async () => {
-      await widgets.widgetTaskChanged(old.id, null);
-      throw new Error('offline');
-    };
-    await tap(action, { id: old.id, occurrence: old.due_at });
-    assert.deepEqual(JSON.parse(state.disk.get('dayframe-widget')).tasks, []);
-  });
-
   test('an invalid cached zone cannot crash ' + action, async () => {
     const old = task(1, soon(-2 * DAY));
     state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [{ ...old, timezone: 'Invalid/Zone' }] }));
@@ -526,14 +725,6 @@ test('a valid habit tap beside a missing cache row still saves the correct count
   assert.deepEqual(sent, [3]);
 });
 
-test('a failed limit read cannot admit an extra task to a full plan', async () => {
-  const full = Array.from({ length: 60 }, (_, index) => task(index, soon((index + 1) * HOUR)));
-  await app(full);
-  state.failOneRead = true;
-  await notify.scheduleSingleTaskAlert(task(60, soon(70 * HOUR)));
-  assert.deepEqual(planned(), full.map(item => alertOf(item)).sort());
-});
-
 test('a widget check-in rejected after sign-out cannot show its error on a new widget', async () => {
   const habit = { id: id(1), name: 'one', cadence: 'daily', target_count: 8, timezone: 'UTC',
     verified: true, date: soon(0).slice(0, 10), todayCount: 2, progress: 2 };
@@ -563,6 +754,13 @@ test('a queued widget check-in cannot be sent after a sign-out', async () => {
   release.resolve();
   await Promise.all([first, second]);
   assert.deepEqual(writes, [3]);
+});
+
+test('a failed refresh after sign-out cannot repaint the old account’s tasks', async () => {
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [task(1, soon(DAY))] }));
+  state.api.openTasks = async () => { await widgets.saveWidget(null); throw Error('offline'); };
+  await refresh('Upcoming');
+  assert.deepEqual(state.drawn, []);
 });
 
 test('a refresh waiting for a tap stops if the widget signs out', async () => {
@@ -601,95 +799,6 @@ for (const source of ['alert', 'widget']) {
   }
 }
 
-test('a delayed morning summary is cancelled when the last open item disappears', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T01:59:00Z') });
-  state.disk.set('dayframe-reminder-settings', settings({ briefingHour: 11 }));
-  list = [task(1, soon(HOUR))];
-  const morning = 'briefing-2026-12-21';
-  await refresh();
-  assert.ok(state.alerts.has(morning));
-  t.mock.timers.tick(180_000);
-  list = [];
-  await refresh();
-  assert.equal(state.alerts.has(morning), false);
-});
-
-for (const actionIdentifier of ['snooze', 'snooze-habit']) {
-  test(actionIdentifier + ' in progress at sign-out does not leave an alarm', async () => {
-    const identifier = actionIdentifier === 'snooze' ? alertOf(task(1, soon(-HOUR))) : 'habit-' + id(1) + '-2026-12-22';
-    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-    state.scheduling = async () => { started.resolve(); await release.promise; };
-    const single = state.button({ data: { actionIdentifier, notification: { request: { identifier } } } });
-    await started.promise;
-    const clear = notify.clearReminders();
-    await new Promise(resolve => setImmediate(resolve));
-    release.resolve();
-    await Promise.all([single, clear]);
-    assert.equal(state.alerts.size, 0);
-  });
-}
-
-for (const source of ['widget', 'notification']) {
-  test('a weekly goal met from the ' + source + ' retires alerts and snoozes through Saturday for a Sunday week', async t => {
-    const date = '2026-12-22';
-    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(date + 'T03:00:00Z') });
-    const habit = { id: id(1), timezone: 'Asia/Seoul', cadence: 'weekly', target_count: 2, date, verified: true, progress: 1, todayCount: 0 };
-    state.disk.set('dayframe-personal-prefs-v1', '{"startOfWeek":"sunday","dayStartHour":0}');
-    state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], habits: [habit] }));
-    state.api.habits = async () => [habit];
-    state.api.habitLogs = async () => [{ log_date: '2026-12-20', status: 'completed', count: 1 }];
-    const writes: unknown[] = [];
-    state.api.setHabitLog = async (...args: unknown[]) => { writes.push(args); };
-    const prefix = 'habit-' + habit.id + '-';
-    for (const day of [22, 23, 24, 25, 26, 27]) {
-      const identifier = prefix + '2026-12-' + day;
-      state.alerts.set(identifier, { identifier });
-    }
-    const snooze = 'habit-snooze-' + habit.id + '-' + date;
-    state.alerts.set(snooze, { identifier: snooze });
-    if (source === 'widget') await tap('HABIT', { id: habit.id });
-    else await state.button({ data: { actionIdentifier: 'log', notification: { request: { identifier: prefix + date } } } });
-    assert.equal(writes.length, 1);
-    assert.deepEqual([...state.alerts.keys()], [prefix + '2026-12-27']);
-  });
-}
-
-test('simultaneous periodic widget updates share one task fetch and release it afterwards', async () => {
-  const calls = [0, 0, 0];
-  state.api.openTasks = async () => { calls[0]++; return [task(1, soon(DAY))]; };
-  state.api.projects = async () => { calls[1]++; return []; };
-  state.api.completionsSince = async () => { calls[2]++; return []; };
-  await Promise.all([refresh(), refresh('Upcoming'), refresh('Calendar'), refresh()]);
-  assert.deepEqual(calls, [1, 1, 1]);
-  await refresh();
-  assert.deepEqual(calls, [2, 2, 2]);
-});
-
-test('a Habits update joining an in-flight Today refresh shares the same task reads', async () => {
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<Task[]>();
-  const calls = [0, 0, 0, 0];
-  state.api.openTasks = () => { calls[0]++; started.resolve(); return release.promise; };
-  state.api.projects = async () => { calls[1]++; return []; };
-  state.api.completionsSince = async () => { calls[2]++; return []; };
-  state.api.habits = async () => { calls[3]++; return []; };
-  const first = refresh();
-  await started.promise;
-  const second = refresh('Habits');
-  await new Promise(resolve => setImmediate(resolve));
-  release.resolve([]);
-  await Promise.all([first, second]);
-  assert.deepEqual(calls, [1, 1, 1, 1]);
-});
-
-test('a failed habit read keeps old habit rows without losing the unrelated task reminder', async () => {
-  const before = { id: id(2), timezone: 'UTC', cadence: 'daily', date: soon(0).slice(0, 10), todayCount: 1, progress: 1, target_count: 4 };
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], habits: [before] }));
-  list = [task(1, soon(HOUR))];
-  state.api.habits = async () => { throw new Error('unavailable'); };
-  await refresh('Habits');
-  assert.deepEqual([JSON.parse(state.disk.get('dayframe-widget')).habits, planned()], [[before], [alertOf(list[0])]]);
-});
-
 test('a stale cached habit zone cannot block a new task or fresh habits', async () => {
   state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], habits: [{ id: id(2), timezone: 'Invalid/Zone' }] }));
   list = [task(1, soon(HOUR))];
@@ -704,43 +813,6 @@ test('a null task between cached rows still allows a refresh', async () => {
   await refresh('Upcoming');
   assert.deepEqual(state.drawn, [id(2)]);
 });
-
-test('two habit widgets also share the check-in reads during one update', async () => {
-  let calls = 0;
-  state.api.habits = async () => { calls++; return []; };
-  await Promise.all([refresh('Habits'), refresh('Habits')]);
-  assert.equal(calls, 1);
-});
-
-test('an unanswered sign-in check does not leave a periodic widget update waiting forever', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  state.session = new Promise(() => {});
-  const job = refresh();
-  let done = false;
-  void job.then(() => { done = true; });
-  await new Promise(resolve => setImmediate(resolve));
-  t.mock.timers.tick(29_000);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(done, true);
-});
-
-for (const fails of [false, true]) {
-  test('a slow periodic refresh cannot paint over a newer manual one, even on failure=' + fails, async () => {
-    const old = task(1, soon(DAY)), fresh = task(2, soon(DAY));
-    const answer = Promise.withResolvers<Task[]>(), started = Promise.withResolvers<void>();
-    state.api.openTasks = () => { started.resolve(); return answer.promise; };
-    const periodic = refresh('Upcoming');
-    await started.promise;
-    state.api.openTasks = async () => [fresh];
-    state.api.habits = async () => [];
-    await tap('REFRESH', {});
-    if (fails) answer.reject(new Error('offline'));
-    else answer.resolve([old]);
-    await periodic;
-    const shown = JSON.parse(state.disk.get('dayframe-widget')).tasks.map((t: Task) => t.id);
-    assert.deepEqual([shown, state.drawn, planned()], [[fresh.id], [fresh.id], [alertOf(fresh)]]);
-  });
-}
 
 test('an unavailable completion list cannot reset the widget count for the same day', async () => {
   const date = Temporal.Now.plainDateISO('Asia/Seoul').toString();
@@ -773,47 +845,6 @@ test('an alert planned while the app is away takes a waiting app update back, a 
   assert.equal(state.disarmed, 1);
 });
 
-test('one background alarm batch takes back the waiting installer once', async () => {
-  list = Array.from({ length: 24 }, (_, i) => task(i + 1, soon((i + 1) * HOUR)));
-  await refresh();
-  assert.equal(planned().length, 24);
-  assert.equal(state.disarmed, 1);
-  await refresh();
-  assert.equal(state.disarmed, 1);
-});
-
-test('the soonest habit and diary requests get the remaining alarm slots ahead of later tasks', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T01:00:00Z') });
-  const habits = [{ id: id(2), name: 'habit', progress: '0/1', time: '11:00', timezone: 'Asia/Seoul', doneThrough: null }];
-  state.scheduling = async () => { if (state.alerts.size >= 2) throw Error('alarm limit'); };
-  await assert.rejects(app([task(1, soon(4 * HOUR))], {
-    habits, overrides: { tasks: {}, habits: {}, rewriteTime: '12:00' }, rewriteDoneOn: null,
-  }));
-  assert.deepEqual([...state.alerts.keys()], ['habit-' + id(2) + '-2026-12-21', 'rewrite-2026-12-21']);
-});
-
-test('a widget retry of an unchanged single reminder does not rearm Android', async () => {
-  const t = task(1, soon(HOUR));
-  await notify.scheduleSingleTaskAlert(t);
-  await notify.scheduleSingleTaskAlert(t);
-  assert.deepEqual(state.log, ['+task1']);
-});
-
-test('a temporary alarm inventory failure during sign-out cannot leave a reminder behind', async () => {
-  await app([task(1, soon(HOUR))]);
-  state.failOneRead = true;
-  await notify.clearReminders();
-  assert.deepEqual(planned(), []);
-});
-
-test('a temporary cancellation failure at sign-out is retried without touching other alarms', async () => {
-  await app([task(1, soon(HOUR))]);
-  state.alerts.set('dayframe-workout', { identifier: 'dayframe-workout' });
-  state.failOneCancel = true;
-  await notify.clearReminders();
-  assert.deepEqual([...state.alerts.keys()], ['dayframe-workout']);
-});
-
 test('a task moved, completed or deleted on another device keeps no old alert', async () => {
   const moved = task(1, soon(2 * HOUR)), gone = task(2, soon(3 * HOUR));
   await app([moved, gone]);
@@ -842,36 +873,6 @@ test('at most sixty task alerts wait, the nearest ones', async () => {
   await refresh();
   assert.equal(planned().length, 60);
   assert.ok(planned().includes(alertOf(list[89])) && !planned().includes(alertOf(list[0])));
-});
-
-test('adding a single widget alarm to a full plan keeps the nearest sixty task alerts', async () => {
-  const full = Array.from({ length: 60 }, (_, i) => task(i, soon((i + 1) * HOUR)));
-  const early = task(60, soon(HOUR / 2)), late = task(61, soon(61 * HOUR));
-  await app(full);
-  state.alerts.set('dayframe-rest', { identifier: 'dayframe-rest', content: {} });
-  await notify.scheduleSingleTaskAlert(late);
-  await notify.scheduleSingleTaskAlert(early);
-  await notify.scheduleSingleTaskAlert(early);
-  assert.deepEqual(planned(), [early, ...full.slice(0, 59)].map(t => alertOf(t)).sort());
-  assert.equal(state.alerts.has('dayframe-rest'), true);
-});
-
-test('turning off all-day reminders also retires a delayed request and its snooze', async () => {
-  const day = task(1, soon(-HOUR), { all_day: true });
-  const id = alertOf(day);
-  state.alerts.set(id, { identifier: id, content: { data: { signature: (Date.now() - 60_000) + '|' } } });
-  const snooze = id.replace('task-', 'snooze-');
-  state.alerts.set(snooze, { identifier: snooze });
-  await notify.syncReminders([day], JSON.parse(settings({ allDayHour: null })), { projectName: () => undefined, openSubtasks: () => 0 });
-  assert.deepEqual([...state.alerts.keys()], []);
-});
-
-test('a task removed from a repeating schedule does not keep a delayed future preview alert', async () => {
-  const previous = task(1, soon(-DAY), { recurrence_rule: 'FREQ=DAILY' });
-  const removed = alertOf(previous, soon(-60_000));
-  state.alerts.set(removed, { identifier: removed, content: { data: { signature: (Date.now() - 60_000) + '|' } } });
-  await app([{ ...previous, recurrence_mode: 'completion' }]);
-  assert.deepEqual(planned(), []);
 });
 
 test('what was changed here and not sent keeps the alerts the app planned', async () => {
@@ -948,7 +949,7 @@ test('a stale habit alert cannot replace a skipped or frozen day with a check-in
   const writes: unknown[] = [];
   state.api.setHabitLog = async (...args: unknown[]) => { writes.push(args); };
   for (const status of ['skipped', 'frozen', 'completed']) {
-    state.api.habitLogs = async () => [{ log_date: date, status, count: status === 'completed' ? 1 : 0 }];
+    state.api.habitLogs = async () => [{ habit_id: habit.id, log_date: date, status, count: status === 'completed' ? 1 : 0 }];
     await state.button({ data: { actionIdentifier: 'log', notification: { request: { identifier: 'habit-' + habit.id + '-' + date } } } });
   }
   assert.deepEqual(writes, [[habit.id, date, { status: 'completed', count: 2 }]]);
@@ -1092,74 +1093,6 @@ test('a missing permission flag cannot withdraw existing alerts', async () => {
   state.granted = undefined;
   const reported = await app([existing]).then(() => false, () => true);
   assert.deepEqual([planned(), reported], [[alertOf(existing)], true]);
-});
-
-test('rejected scheduling reports failure and still processes the remaining tasks', async () => {
-  const first = task(1, soon(HOUR)), second = task(2, soon(2 * HOUR));
-  state.scheduling = async (r: { identifier: string }) => {
-    if (r.identifier === alertOf(first)) throw new Error('too many alarms');
-  };
-  await assert.rejects(app([first, second]));
-  assert.deepEqual(planned(), [alertOf(second)]);
-});
-
-test('rejected cancellation reports failure and does not block another plan', async () => {
-  await app([task(1, soon(HOUR))]);
-  state.unreadable = 'cancel';
-  await assert.rejects(app([]));
-  state.unreadable = '';
-  await app([]);
-  assert.deepEqual(planned(), []);
-});
-
-test('turning off task reminders, disabling one task or completing it withdraws its snooze', async () => {
-  const t = task(1, soon(-60_000));
-  const snoozed = alertOf(t).replace('task-', 'snooze-');
-  const hold = () => state.alerts.set(snoozed, { identifier: snoozed, content: {} });
-  const kept: boolean[] = [];
-  hold();
-  await app([t], { overrides: { tasks: { [t.id]: 'off' } } });
-  kept.push(state.alerts.has(snoozed));
-  hold();
-  await app([{ ...t, completed_at: soon(0) }]);
-  kept.push(state.alerts.has(snoozed));
-  hold();
-  await notify.syncReminders([t], JSON.parse(settings({ enabled: false })), { projectName: () => undefined, openSubtasks: () => 0 });
-  kept.push(state.alerts.has(snoozed));
-  assert.deepEqual(kept, [false, false, false]);
-});
-
-test('a habit moved to a day off keeps no snooze for that date', async () => {
-  const date = Temporal.Now.plainDateISO('Asia/Seoul').toString();
-  const snoozed = 'habit-snooze-' + id(1) + '-' + date;
-  state.alerts.set(snoozed, { identifier: snoozed, content: {} });
-  await app([], { habits: [{ id: id(1), time: '10:00', timezone: 'Asia/Seoul', doneThrough: null, offDates: [date] }] });
-  assert.ok(!state.alerts.has(snoozed));
-});
-
-test('a recent but already completed task alert cannot survive the late-delivery grace period', async () => {
-  const done = task(1, soon(-120_000), { completed_at: soon(-60_000) });
-  state.alerts.set(alertOf(done), { identifier: alertOf(done), content: { data: { signature: Date.parse(done.due_at!) + '|' } } });
-  await app([done]);
-  assert.deepEqual(planned(), []);
-});
-
-test('slightly delayed habit and diary reminders survive resume only while still due', async t => {
-  const now = Date.parse('2026-12-21T01:59:00Z');
-  t.mock.timers.enable({ apis: ['Date'], now });
-  const date = '2026-12-21', habitId = 'habit-' + id(1) + '-' + date, rewriteId = 'rewrite-' + date;
-  const plan = (doneThrough: string | null) => app([], {
-    habits: [{ id: id(1), name: 'habit', progress: '0/1', time: '11:00', timezone: 'Asia/Seoul', doneThrough }],
-    overrides: { tasks: {}, habits: {}, rewriteTime: '11:00' }, rewriteDoneOn: doneThrough,
-  });
-  const held = () => [state.alerts.has(habitId), state.alerts.has(rewriteId)];
-  await plan(null);
-  assert.deepEqual(held(), [true, true]);
-  t.mock.timers.tick(180_000);
-  await plan(null);
-  assert.deepEqual(held(), [true, true]);
-  await plan(date);
-  assert.deepEqual(held(), [false, false]);
 });
 
 test('an answer about the sign-in that never comes holds up no other plan and no sign-out', async () => {

@@ -10,8 +10,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export default { getItem: async () => null, setItem: async () => {} };
   const quiet = async () => {}, noop = () => null;
   export { quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as cancelScheduledNotificationAsync,
-    quiet as readPreference, quiet as widgetHabitChanged, quiet as widgetTaskChanged, quiet as cancelOccurrence, quiet as cancelHabitAlert, quiet as completeOccurrence,
-    quiet as postponeOccurrenceToTomorrow, quiet as storedReminderOverrides, quiet as loadReminderSettings, noop as nextOccurrence, noop as occurrenceFloor };
+    quiet as readPreference, quiet as widgetHabitChanged, quiet as widgetTaskChanged, quiet as cancelOccurrence, quiet as completeOccurrence,
+    quiet as postponeOccurrenceToTomorrow, quiet as loadReminderOverrides, quiet as storedReminderOverrides, quiet as loadReminderSettings, noop as nextOccurrence, noop as occurrenceFloor };
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = {}, AppState = {}, Linking = {}, api = {};
   export const getPersonalPrefs = () => ({ timeFormat: '12h', dayStartHour: 0 });
   export const getPermissionsAsync = async () => ({ granted: state.granted, canAskAgain: true });

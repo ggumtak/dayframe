@@ -17,26 +17,19 @@ function check() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (!appState) {
-    // A headless widget job can run JavaScript timers while the screens are hidden.
-    const update = (state: string) => {
-      if (state === 'active') {
-        timer ??= setInterval(check, 15_000);
-        check();
-      } else if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-    appState = AppState.addEventListener('change', update);
-    update(AppState.currentState ?? 'active');
-  } else if (timer !== null) {
-    check();
+  if (!timer) {
+    timer = setInterval(check, 15_000);
+    // Timers do not run while the app is in the background, so catch up the moment it returns.
+    appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') check();
+    });
   }
+  // Catch up immediately on mount or resubscribe after all listeners unsubscribed.
+  check();
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) {
-      if (timer !== null) clearInterval(timer);
+    if (listeners.size === 0 && timer) {
+      clearInterval(timer);
       appState?.remove();
       timer = null;
       appState = null;

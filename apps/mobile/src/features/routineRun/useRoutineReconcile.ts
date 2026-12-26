@@ -30,14 +30,8 @@ export const ROUTINE_PENDING_KEY = 'dayframe-routine-pending-v1';
 // What was not yet recorded belongs to the account that ran it.
 registerAccountStoreReset(() => recordStorage.removeItem(ROUTINE_PENDING_KEY));
 
-async function readQueue(): Promise<PendingDone[] | null> {
-  const raw = await recordStorage.getItem(ROUTINE_PENDING_KEY);
-  if (raw == null) return [];
-  // Never replace a stored queue if only part of it could be read.
-  const items: unknown = JSON.parse(raw);
-  const queue = parsePending(raw);
-  return Array.isArray(items) && items.length === queue.length ? queue : null;
-}
+const readQueue = async (): Promise<PendingDone[]> =>
+  parsePending(await recordStorage.getItem(ROUTINE_PENDING_KEY));
 const writeQueue = (queue: PendingDone[]): Promise<void> =>
   queue.length ? recordStorage.setItem(ROUTINE_PENDING_KEY, JSON.stringify(queue)) : recordStorage.removeItem(ROUTINE_PENDING_KEY);
 
@@ -50,11 +44,13 @@ async function takeFromEngine(queue: PendingDone[], cancelled: () => boolean): P
   if (guard?.routinePending && guard.routineAck) {
     const raw = guard.routinePending();
     const done = parseDone(raw);
-    // The engine acknowledges a prefix of the original array, including any unreadable slots.
-    if (!done.length || done.length !== JSON.parse(raw).length || done.some(step => !Number.isFinite(step.seconds))) return queue;
+    if (!done.length) return queue;
+    // A missing planned duration falls back to elapsed time in plannedSeconds.
+    for (const step of done) if (!Number.isFinite(step.seconds)) step.seconds = 0;
     const next = addDone(queue, done, uuid);
     await writeQueue(next);
-    if (!cancelled()) guard.routineAck(done.length);
+    // The native prefix includes skipped slots. A shorter ack would replay a saved finish.
+    if (!cancelled()) guard.routineAck(JSON.parse(raw).length);
     return next;
   }
   const done = parseDone(guard?.routineDrain?.());
@@ -134,7 +130,8 @@ export function useRoutineReconcile(): void {
       busy = true;
       try {
         refreshRun();
-        const queue = await readQueue().catch(() => null);
+        // Retry a transient read while this account still owns the native results.
+        const queue = await readQueue().catch(readQueue).catch(() => null);
         if (cancelled || !queue) return;
         const initialQueue = await takeFromEngine(queue, isCancelled).catch(() => null);
         if (cancelled || !initialQueue) return;
@@ -177,8 +174,7 @@ export function useRoutineReconcile(): void {
               setDate = logicalToday(deviceTimeZone(), dayStartHour, ended).toString();
             } catch (error) {
               if (!(error instanceof RangeError)) throw error;
-              processed.push(entry);
-              continue;
+              return; // Retry in order, before consuming run metadata or pruning this finish.
             }
             let matchedStep: ActiveRunStepMeta | undefined;
             if (activeMeta && !entry.counted) {
@@ -232,7 +228,7 @@ export function useRoutineReconcile(): void {
                 if (cancelled) return;
                 if (logs) {
                   const log = logs.find((item) => item.log_date === date);
-                  if (log?.status !== 'skipped' && log?.status !== 'frozen' && !dayMet(habit, log)) {
+                  if (!dayMet(habit, log)) {
                     const count = (log?.status === 'completed' ? log.count : 0) + 1;
                     // Queued with the app's other writes, which go out when the phone is back online.
                     tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);

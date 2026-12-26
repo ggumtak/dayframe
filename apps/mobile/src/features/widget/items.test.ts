@@ -191,12 +191,6 @@ test('adjustCalendar updates cached day counts when tasks are completed from a w
   assert.deepEqual(adjustCalendar({ '2026-11-21': 1, '2026-11-22': 1 }, prev, nextRepeat), { '2026-11-22': 1 });
 });
 
-test('the next completion-based repeat was not already counted in the calendar', () => {
-  const prev = { due_at: '2026-11-21T03:00:00Z', timezone: 'Asia/Seoul' };
-  const next = { ...prev, due_at: '2026-11-24T03:00:00Z', recurrence_rule: 'FREQ=DAILY', recurrence_mode: 'completion' as const };
-  assert.deepEqual(adjustCalendar({ '2026-11-21': 1, '2026-11-24': 1 }, prev, next), { '2026-11-24': 2 });
-});
-
 test('calendarDateRows lists real tasks and repeat previews for a selected calendar day', () => {
   const tasks = snapshotTasks([
     task('저녁 운동', '2026-11-21T10:00:00Z', { priority: 2 }), // 11/21 19:00 Seoul

@@ -36,7 +36,7 @@ export function blockMeditation() {
 export async function invoke(owner: string, op: Parameters<typeof audio.call>[1], data: object = {}) {
   if (owner !== attached) throw Error('Detached');
   const value = await audio.call(owner, op, data);
-  if (owner !== attached || value?.owner !== owner || value.version !== 1 || !Number.isFinite(value.sequence)) throw Error('Detached');
+  if (owner !== attached || value.owner !== owner || value.version !== 1) throw Error('Detached');
   if (!current || current.sequence <= value.sequence) {
     current = { ...value, readAt: performance.now() };
     notify();

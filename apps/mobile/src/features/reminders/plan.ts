@@ -39,7 +39,6 @@ export function parseReminderId(id: string): { taskId: string; occurrence: strin
 }
 
 const MAX_REPEAT_STEPS = 400;
-export const TASK_ALERT_LIMIT = 60;
 
 /**
  * The alerts the device should hold: each open task's coming occurrences inside the horizon, earliest
@@ -77,7 +76,7 @@ export function planReminders(
       occurrence = next;
     }
   }
-  return planned.sort((a, b) => a.at - b.at).slice(0, options.limit ?? TASK_ALERT_LIMIT);
+  return planned.sort((a, b) => a.at - b.at).slice(0, options.limit ?? 60);
 }
 
 function safely<T>(run: () => T): T | null {

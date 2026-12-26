@@ -24,19 +24,20 @@ export interface PendingQuickAdd extends Capture {
   at: string;
 }
 
+type StoredAdd = Partial<PendingQuickAdd> | null;
+const usable = (item: StoredAdd): item is PendingQuickAdd => !!item && typeof item.id === 'string'
+  && typeof item.text === 'string' && typeof item.defaultDate === 'string' && typeof item.at === 'string';
+
 /** Rejects when the queue cannot be read. Only an absent key means it is empty. */
-async function storedAdds(): Promise<PendingQuickAdd[]> {
+async function storedAdds(): Promise<StoredAdd[]> {
   const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY);
   if (raw === null) return [];
   const items: unknown = JSON.parse(raw);
   if (!Array.isArray(items)) throw new SyntaxError('Unreadable widget queue');
-  // A partial read must not leave an unrecognised task out of the next write.
-  if (!items.every(item => !!item && typeof item.id === 'string' && typeof item.text === 'string'
-    && typeof item.defaultDate === 'string' && typeof item.at === 'string')) throw new Error('Incomplete widget queue');
   return items;
 }
 
-async function storeAdds(items: PendingQuickAdd[]): Promise<void> {
+async function storeAdds(items: StoredAdd[]): Promise<void> {
   if (items.length) await AsyncStorage.setItem(PENDING_ADDS_KEY, JSON.stringify(items));
   else await AsyncStorage.removeItem(PENDING_ADDS_KEY);
 }
@@ -49,7 +50,7 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** Moves text that cannot be parsed aside, and only then starts an empty queue. */
-async function startOver(error: unknown): Promise<PendingQuickAdd[]> {
+async function startOver(error: unknown): Promise<StoredAdd[]> {
   if (!(error instanceof SyntaxError)) throw error;
   const older = await AsyncStorage.getItem(UNREADABLE_ADDS_KEY);
   await AsyncStorage.setItem(UNREADABLE_ADDS_KEY, (older === null ? '' : older + '\n') + await AsyncStorage.getItem(PENDING_ADDS_KEY));
@@ -61,13 +62,17 @@ async function startOver(error: unknown): Promise<PendingQuickAdd[]> {
  * does not have yet: a strict edit rejects, any other is skipped and done by the next retry.
  */
 export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[], strict = false): Promise<void> {
-  const run = queued(async () => storeAdds(change(await storedAdds().catch(strict ? startOver : undefined))));
+  const run = queued(async () => {
+    // Keep unreadable rows on disk without passing them to the sender or blocking other adds.
+    const items = await storedAdds().catch(strict ? startOver : undefined);
+    await storeAdds([...change(items.filter(usable)), ...items.filter(item => !usable(item))]);
+  });
   return strict ? run : run.catch(() => {});
 }
 
 export async function readPendingAdds(): Promise<PendingQuickAdd[]> {
   await pendingAddsQueue;
-  return storedAdds().catch(() => []);
+  return storedAdds().then(items => items.filter(usable)).catch(() => []);
 }
 
 /**
@@ -77,8 +82,11 @@ export async function readPendingAdds(): Promise<PendingQuickAdd[]> {
 export function unsentAdds(owner: string): Promise<string[]> {
   return queued(async () => {
     if (await AsyncStorage.getItem(UNREADABLE_ADDS_KEY) !== null) throw new SyntaxError('Unreadable widget queue');
-    return (await storedAdds()).filter((item) => item.owner === owner && !(item.created && !item.remainingTags?.length))
-      .map((item) => item.id);
+    return (await storedAdds()).filter((item) => item?.owner === owner && !(item.created && !item.remainingTags?.length))
+      .map((item) => {
+        if (typeof item?.id !== 'string') throw new SyntaxError('Unreadable widget queue');
+        return item.id;
+      });
   });
 }
 
@@ -93,7 +101,7 @@ export function clearPendingQuickAdds(): Promise<void> {
       if (error instanceof SyntaxError) return [];
       throw error;
     });
-    await storeAdds(items.filter((item) => !item.owner));
+    await storeAdds(items.filter((item) => !item?.owner));
     await AsyncStorage.removeItem(UNREADABLE_ADDS_KEY);
   }).catch(() => {});
 }

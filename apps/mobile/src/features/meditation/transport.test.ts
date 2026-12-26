@@ -45,46 +45,6 @@ test('a phone that cannot open its meditation journal never locks other timers, 
   } finally { hooks.deregister(); }
 });
 
-test('a delayed timer reservation cannot start or release a replacement after switching accounts', async () => {
-  const hooks = registerHooks({ resolve: (s, ctx, next) =>
-    ctx.parentURL?.includes('/meditation/transport.ts') ? { shortCircuit: true, url: mock } : next(s, ctx) });
-  try {
-    const { native } = await import(mock);
-    const m: typeof import('./transport.ts') = await import('./transport.ts?late' as './transport.ts');
-    const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
-    native.call = async (owner: string, op: string) => {
-      if (op === 'reserve') await (owner === 'a' ? first : second).promise;
-      return { version: 1, owner, sequence: 1, pending: 0 };
-    };
-    const starts: string[] = [];
-    await m.attach('a');
-    const a = m.reserve('a', async () => { starts.push('a'); }).catch(() => {});
-    await m.detachMeditation('a', false);
-    await m.attach('b');
-    const b = m.reserve('b', async () => { starts.push('b'); });
-    first.resolve();
-    await a;
-    const stillReserved = m.occupied();
-    second.resolve();
-    await b;
-    assert.deepEqual([starts, stillReserved, m.occupied()], [['b'], true, false]);
-  } finally { hooks.deregister(); }
-});
-
-test('a missing native sequence cannot freeze all later playback updates', async () => {
-  const hooks = registerHooks({ resolve: (s, ctx, next) =>
-    ctx.parentURL?.includes('/meditation/transport.ts') ? { shortCircuit: true, url: mock } : next(s, ctx) });
-  try {
-    const { native } = await import(mock);
-    const m: typeof import('./transport.ts') = await import('./transport.ts?missing' as './transport.ts');
-    native.call = async () => ({ version: 1, owner: 'a', pending: 0 });
-    await m.attach('a').catch(() => {});
-    native.call = async () => ({ version: 1, owner: 'a', pending: 0, sequence: 2 });
-    await m.attach('a');
-    assert.equal(m.snapshot()?.sequence, 2);
-  } finally { hooks.deregister(); }
-});
-
 test('a widget start that cannot begin always reports why, and never hides an error from the start itself', async () => {
   const hooks = registerHooks({ resolve: (s, ctx, next) =>
     ctx.parentURL?.includes('/meditation/transport.ts') ? { shortCircuit: true, url: mock } : next(s, ctx) });

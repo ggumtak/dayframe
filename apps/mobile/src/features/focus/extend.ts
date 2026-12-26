@@ -6,7 +6,7 @@ import { quietDeadline } from '@/features/focusGuard/quietDeadline';
 import { accentPalette, parseAccent, parseThemeMode } from '@/features/settings/palettes';
 import { guardSettings } from '@/features/focusGuard/settings';
 import { parsePersonalPrefs, type PersonalPrefs } from '@/features/settings/prefs';
-import { appIsOpen, externalChange } from '@/features/widget/events';
+import { appIsOpen } from '@/features/widget/events';
 import { cancelAlert, scheduleAlert, setQuietAlerts, waitingAlerts } from '@/lib/alerts';
 
 import guard from '../../../modules/focus-app-guard';
@@ -93,38 +93,35 @@ export async function startClosedFocus(session: { id: string; startedAt: string;
 }
 
 let moving: Promise<void> = Promise.resolve();
-type Extend = (matches: (end: number) => boolean) => Promise<ExtendedFocus | null>;
 
 /**
  * After a widget's +5분: the alerts, and what the timer handed to Android, move with the session's end. While the app is
  * open its runtime does the second part (focus/runtime.tsx), by the same rules. Every instant is a fixed one no later
  * than the new end and its break, so nothing outlasts the session although no JavaScript runs at that time.
  */
-export function moveFocusEnd(extend: Extend): Promise<void> {
+export function moveFocusEnd(session: ExtendedFocus): Promise<void> {
   // In turn: a second quick tap starts from what the first one set.
-  const run = moving.then(() => move(extend));
+  const run = moving.then(() => move(session));
   moving = run.catch(() => {});
   return run;
 }
 
-async function move(extend: Extend): Promise<void> {
+async function move({ id, startedAt, plannedSeconds, mod, addedMs, linked, nameOf, going }: ExtendedFocus): Promise<void> {
+  const end = Date.parse(startedAt) + mod.pausedMs + plannedSeconds * 1000, oldEnd = end - addedMs;
   const [alerts, meta, stored] = await Promise.all([
     waitingAlerts().catch(() => null), metaStore.getWhenReady().catch(() => null), readSettings(),
   ]);
-  // Check the old deadline before changing the stored duration, including on a second quick tap.
-  if (!alerts) return;
-  const session = await extend(end => !alerts.focus || near(alerts.focus.at, end));
-  if (!session?.going()) return;
-  const { id, startedAt, plannedSeconds, mod, addedMs, linked, nameOf } = session;
-  const end = Date.parse(startedAt) + mod.pausedMs + plannedSeconds * 1000, oldEnd = end - addedMs;
+  if (!going()) return;
   const personal = stored && parsePersonalPrefs(stored['dayframe-personal-prefs-v1']);
   if (personal) setQuietAlerts(personal.focusSound !== 'alert');
   // The app sets the end of the break together with the round's, knowing whether one is due. It moves along.
-  const waiting = alerts.rest;
+  const waiting = alerts?.rest;
   const rest = waiting && waiting.at - oldEnd > SAME_MS ? waiting : null;
 
   const active = meta?.active;
-  if (!appIsOpen() && personal && active?.id === id && end > Date.now()) {
+  // An alert for another moment means that the widget has not seen the session's newest length.
+  const known = alerts && (!alerts.focus || near(alerts.focus.at, oldEnd));
+  if (!appIsOpen() && known && personal && active?.id === id && end > Date.now()) {
     const long = !!rest?.title.startsWith('긴 ');
     const minutes = long ? active.prefs.longBreakMinutes : active.prefs.shortBreakMinutes;
     const earned = rest && near(rest.at - oldEnd, minutes * 60_000) ? { minutes, seconds: minutes * 60, long } : null;
@@ -140,5 +137,4 @@ async function move(extend: Extend): Promise<void> {
     set ? scheduleAlert('focus', end, `집중 ${minutes}분 완료`, `${minutes >= 50 ? 10 : 5}분 쉬어 가세요.`) : undefined,
     set && rest ? scheduleAlert('rest', rest.at + addedMs, rest.title, rest.body) : cancelAlert('rest'),
   ]);
-  externalChange();
 }

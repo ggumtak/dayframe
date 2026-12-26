@@ -33,8 +33,7 @@ export interface WidgetHabit {
 }
 
 export interface WidgetFocus {
-  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null; habitId?: string | null;
-    paused?: boolean; pausedMs?: number } | null;
+  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null; habitId?: string | null } | null;
   /** The local day the totals belong to. */
   date: string;
   count: number;
@@ -307,11 +306,9 @@ export function habitToday(
 /** The focus timer as the widget shows it: a session past its end counts as finished. */
 export function focusState(focus: WidgetFocus | null | undefined, now: number, timeZone: string, dayStartHour = 0) {
   const today = logicalToday(timeZone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
-  const session = focus?.running;
-  const end = session ? Date.parse(session.startedAt) + session.plannedSeconds * 1000 + (session.pausedMs ?? 0) : 0;
-  const running = session && Number.isSafeInteger(end) && Number.isFinite(new Date(end).getTime())
-    && (session.paused || end > now) ? session : null;
-  const endsAt = running && !running.paused ? Temporal.Instant.fromEpochMilliseconds(end)
+  const end = focus?.running ? Date.parse(focus.running.startedAt) + focus.running.plannedSeconds * 1000 : 0;
+  const running = focus?.running && Number.isSafeInteger(end) && Number.isFinite(new Date(end).getTime()) && end > now ? focus.running : null;
+  const endsAt = running ? Temporal.Instant.fromEpochMilliseconds(end)
     .toZonedDateTimeISO(timeZone) : null;
   const sameDay = focus?.date === today;
   return {
@@ -382,13 +379,13 @@ export function stopFocusFinish(
 export function adjustCalendar(
   calendar: Record<string, number> | undefined,
   previous: Pick<WidgetTask, 'due_at' | 'timezone'> | undefined,
-  next: Pick<WidgetTask, 'due_at' | 'timezone' | 'recurrence_rule' | 'recurrence_mode'> | null,
+  next: Pick<WidgetTask, 'due_at' | 'timezone' | 'recurrence_rule'> | null,
 ): Record<string, number> | undefined {
   if (!calendar) return calendar;
   const oldDay = previous?.due_at ? widgetDue(previous.due_at, previous.timezone)?.toPlainDate().toString() : null;
   const newDay = next?.due_at ? widgetDue(next.due_at, next.timezone)?.toPlainDate().toString() : null;
-  // Only schedule-based repeats already have their future occurrences counted.
-  const addNew = newDay && newDay !== oldDay && (!next?.recurrence_rule || next.recurrence_mode === 'completion');
+  // A repeating task's future occurrences were already counted in `calendar`; only its finished day leaves.
+  const addNew = newDay && newDay !== oldDay && !next?.recurrence_rule;
   if (!oldDay && !addNew) return calendar;
   const updated = { ...calendar };
   if (oldDay && oldDay !== newDay && (updated[oldDay] ?? 0) > 0) {

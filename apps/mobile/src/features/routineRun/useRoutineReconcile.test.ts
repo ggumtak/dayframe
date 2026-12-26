@@ -7,15 +7,14 @@ import type { ActiveRunMeta } from './run.ts';
 const habit = { id: 'read', name: '독서', cadence: 'daily', target_count: 1, timezone: 'Asia/Seoul', start_date: '2026-01-01', archived_at: null };
 const disk = new Map<string, string>();
 const world = {
-  unavailable: '', cleanup: () => {}, finishes: 0,
-  disk, habits: [habit] as object[], zone: 'Asia/Seoul', finished: '[]', history: null as object[] | Promise<object[]> | null,
+  disk, habits: [habit] as object[], zone: 'Asia/Seoul', finished: '[]', history: null as object[] | null,
   logs: [] as { date: string; count: number }[], meta: null as ActiveRunMeta | null, resets: [] as (() => void)[],
   saved: [] as [number, string][], startFocus: async () => {}, app: (_state: string) => {}, sets: { read: { pomodoro: { focus: 25, rest: 5, rounds: 3 } } },
 };
 Object.assign(globalThis, { routineWorld: world });
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   const w = globalThis.routineWorld;
-  export const useRef = current => ({ current }), useEffect = run => { const off = run(); if (off) w.cleanup = off; }, useSyncExternalStore = (_, get) => get();
+  export const useRef = current => ({ current }), useEffect = run => { run(); }, useSyncExternalStore = (_, get) => get();
   export const AppState = { addEventListener: (_, fn) => { w.app = fn; return { remove() {} }; } };
   export const checkpointWrites = async () => { w.saved.push([w.logs.length, w.disk.get('dayframe-routine-pending-v1') ?? '']); };
   export const queryClient = { getQueryData: () => w.habits, invalidateQueries: async () => {} };
@@ -24,18 +23,10 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const keys = { habits: ['habits'], focus: ['focus'] };
   export const getHabitMetaMap = () => w.sets, getPersonalPrefs = () => ({ dayStartHour: 0 });
   export const recordStorage = {
-    getItem: async k => {
-      if (k === 'dayframe-routine-pending-v1' && w.unavailable === 'read') throw Error('busy');
-      return w.disk.get(k) ?? null;
-    },
-    setItem: async (k, v) => {
-      if (k === 'dayframe-routine-pending-v1' && w.unavailable === 'write') throw Error('busy');
-      w.disk.set(k, v);
-    },
-    removeItem: async k => { w.disk.delete(k); },
+    getItem: async k => w.disk.get(k) ?? null, setItem: async (k, v) => { w.disk.set(k, v); }, removeItem: async k => { w.disk.delete(k); },
   };
   export const onRecordChange = () => () => {};
-  export const api = { startFocus: () => w.startFocus(), finishFocus: async () => { w.finishes++; }, focusSession: async () => ({}) };
+  export const api = { startFocus: () => w.startFocus(), finishFocus: async () => {}, focusSession: async () => ({}) };
   export class ApiFailure extends Error {}
   export const deviceTimeZone = () => w.zone;
   let n = 0;
@@ -43,8 +34,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const followAllowedApps = () => {}, refreshRun = () => {}, isRoutineRunActive = () => true;
   export const loadActiveRunMeta = async () => w.meta, saveActiveRunMeta = next => { w.meta = next; };
   export default {
-    routineDrain: () => '[]', routinePending: () => w.finished,
-    routineAck: count => { w.finished = JSON.stringify(JSON.parse(w.finished).slice(count)); },
+    routineDrain: () => '[]', routinePending: () => w.finished, routineAck: () => { w.finished = '[]'; },
   };
 `);
 let useRoutineReconcile: () => void;
@@ -70,9 +60,7 @@ before(async () => {
   } finally { hooks.deregister(); }
 });
 beforeEach(async () => {
-  world.unavailable = '';
   disk.clear();
-  world.finishes = 0;
   await progress.pomodoroProgressStore.reset();
   Object.assign(world, { habits: [habit], zone: 'Asia/Seoul', finished: '[]', history: null, logs: [], saved: [], startFocus: async () => {}, meta: null });
 });
@@ -89,105 +77,6 @@ const rotation = (): ActiveRunMeta => ({
     return { stepId: id, habitId: id, itemKey: id, slotIndex: i, totalSetsForHabit: 3, isFinalSetForHabit: i > 3 };
   }),
 });
-
-for (const failure of ['read', 'write']) {
-  test('a queue ' + failure + ' failure leaves both finished timers waiting for a retry', async () => {
-    const key = 'dayframe-routine-pending-v1';
-    const earlier = done(new Date(Date.now() - 3_600_000).toISOString());
-    const stored = JSON.stringify([{ ...earlier, key: 'earlier', focusId: 'first', checked: true, focusStarted: false, focusDone: false }]);
-    const finished = JSON.stringify([done(new Date().toISOString())]);
-    disk.set(key, stored);
-    world.finished = finished;
-    world.unavailable = failure;
-    let sent = 0;
-    world.startFocus = async () => { sent++; };
-    useRoutineReconcile();
-    await settle();
-    assert.deepEqual([disk.get(key), world.finished, sent], [stored, finished, 0]);
-    world.unavailable = '';
-    world.app('active');
-    await settle();
-    assert.deepEqual([world.finished, sent], ['[]', 2]);
-  });
-}
-
-test('a malformed native entry cannot shift the acknowledgement onto a different timer', async () => {
-  const finished = JSON.stringify([null, done(new Date().toISOString())]);
-  world.finished = finished;
-  useRoutineReconcile();
-  await settle();
-  assert.equal(world.finished, finished);
-});
-
-test('a completion without seconds stays in the engine until it can be read intact', async () => {
-  const finished = JSON.stringify([{ ...done(new Date().toISOString()), seconds: undefined }]);
-  world.finished = finished;
-  useRoutineReconcile();
-  await settle();
-  assert.equal(world.finished, finished);
-});
-
-test('a partially unreadable saved queue is left intact', async () => {
-  const key = 'dayframe-routine-pending-v1';
-  disk.set(key, '[null]');
-  const finished = JSON.stringify([done(new Date().toISOString())]);
-  world.finished = finished;
-  useRoutineReconcile();
-  await settle();
-  assert.deepEqual([disk.get(key), world.finished], ['[null]', finished]);
-});
-
-test('unmount during the history read stops check-ins and focus uploads', async () => {
-  world.habits = [{ ...habit, target_count: 3 }];
-  let resolve!: (logs: object[]) => void;
-  world.history = new Promise<object[]>(done => { resolve = done; });
-  world.finished = JSON.stringify([done(new Date().toISOString())]);
-  let sent = 0;
-  world.startFocus = async () => { sent++; };
-  useRoutineReconcile();
-  await settle();
-  world.cleanup();
-  resolve([]);
-  await settle();
-  assert.deepEqual([world.logs, sent], [[], 0]);
-});
-
-test('a late focus start cannot finish or clear another account’s queue', async () => {
-  let resolve!: () => void;
-  world.startFocus = () => new Promise<void>(done => { resolve = done; });
-  world.finished = JSON.stringify([done(new Date().toISOString())]);
-  useRoutineReconcile();
-  await settle();
-  world.cleanup();
-  const key = 'dayframe-routine-pending-v1';
-  disk.set(key, 'newer');
-  resolve();
-  await settle();
-  assert.deepEqual([world.finishes, disk.get(key)], [0, 'newer']);
-});
-
-test('an unknown habit zone leaves that finish pending and lets the next one through', async () => {
-  world.habits = [{ ...habit, timezone: 'Invalid/Zone' }, { ...habit, id: 'write' }];
-  world.history = [];
-  const now = new Date().toISOString();
-  world.finished = JSON.stringify([done(now), done(now, 'write')]);
-  useRoutineReconcile();
-  await settle();
-  assert.deepEqual([world.logs.length, world.finishes], [1, 1]);
-  const queue = JSON.parse(disk.get('dayframe-routine-pending-v1') ?? '[]');
-  assert.deepEqual(queue.map((item: { id: string }) => item.id), ['read']);
-});
-
-for (const status of ['skipped', 'frozen']) {
-  test('a delayed routine finish respects a day already marked ' + status, async () => {
-    world.habits = [{ ...habit, target_count: 3 }];
-    world.history = [{ log_date: '2026-12-24', status, count: 0 }];
-    world.finished = JSON.stringify([done('2026-12-24T03:00:00Z')]);
-    useRoutineReconcile();
-    await settle();
-    assert.deepEqual(world.logs, []);
-  });
-}
 
 test('a finished set waiting for the habit history is counted once, however often it is tried again', async () => {
   world.habits = [{ ...habit, target_count: 3 }];

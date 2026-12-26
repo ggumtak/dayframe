@@ -6,7 +6,7 @@ import { meditating, useLiveId, useMeditation } from '@/features/meditation/tran
 import { taskRun } from '@/features/taskRun/store';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation, FadeIn, FadeInUp, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat,
@@ -142,8 +142,6 @@ function FocusLiveNotificationBridgeInner() {
   // Only countdowns and breaks show a percentage progress bar in the notification; refresh on coarse ~5% buckets
   // (15–60s) without subscribing to the 1-second UI clock. Stopwatch and paused states need zero periodic updates.
   const countdownProgressIntervalMs = useMemo(() => {
-    // Android 16+ uses the system clock layout. Only the legacy RemoteViews has a progress bar.
-    if (Platform.OS === 'android' && Platform.Version >= 36) return null;
     if (running && !isPaused && !isRunningStopwatch) {
       const plannedMs = Math.max(60, running.planned_seconds + activeMod.extraSeconds) * 1000;
       return Math.max(15_000, Math.min(60_000, Math.floor(plannedMs / 20)));

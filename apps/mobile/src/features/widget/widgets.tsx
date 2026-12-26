@@ -1,5 +1,4 @@
 import { kindCopy } from '../tasks/taskKindCopy';
-import { runCopy } from '../taskRun/copy';
 import { FlexWidget, ListWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 
 import { type AccentId, accentPalette, DEFAULT_ACCENT } from '../settings/palettes';
@@ -366,7 +365,7 @@ export const habitsWidget = (props: HabitsWidgetProps) => both(Habits, props);
 
 export interface FocusWidgetProps {
   signedIn: boolean;
-  running: { id: string; paused?: boolean } | null;
+  running: { id: string } | null;
   endsAt: string | null;
   plannedMinutes: number | null;
   count: number;
@@ -409,8 +408,8 @@ function Focus({ signedIn, running, endsAt, plannedMinutes, count, minutes, noti
           <FlexWidget clickAction="OPEN_URI" clickActionData={{ uri: 'dayframe:///focus' }} style={{ width: 'match_parent', flex: 1, justifyContent: 'center' }}>
             {running ? (
               <FlexWidget>
-                <TextWidget text={running.paused ? runCopy.pause : isStopwatch ? '측정 중' : endsAt + '까지'} style={{ fontSize: 22, fontWeight: '700', color: palette.text }} />
-                <TextWidget text={running.paused ? (isStopwatch ? '' : runCopy.minutes(plannedMinutes!)) : isStopwatch ? '스톱워치 실행 중' : plannedMinutes + '분 집중 중'} style={{ fontSize: 12, color: palette.muted, marginTop: 2 }} />
+                <TextWidget text={isStopwatch ? '측정 중' : endsAt + '까지'} style={{ fontSize: 22, fontWeight: '700', color: palette.text }} />
+                <TextWidget text={isStopwatch ? '스톱워치 실행 중' : plannedMinutes + '분 집중 중'} style={{ fontSize: 12, color: palette.muted, marginTop: 2 }} />
               </FlexWidget>
             ) : (
               <TextWidget text="뽀모도로" style={{ fontSize: 19, fontWeight: '700', color: palette.text }} />

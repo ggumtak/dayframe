@@ -34,14 +34,23 @@ const failOnce = () => { disk.reads = () => { disk.reads = () => {}; throw new E
 const remove = (owner: string, ids: Set<string>) =>
   store.changePendingAdds(items => items.filter(item => item.owner !== owner || !ids.has(item.id)));
 
-test('an incomplete queued task is never filtered out when a different add settles', async () => {
-  const before = JSON.stringify([owned('first'), { ...owned('second'), at: undefined }]);
-  disk.raw = before;
+test('settling a valid add keeps an incomplete row on disk without blocking new adds', async () => {
+  const broken = { id: 'second', owner: 'A', text: 'recover me', defaultDate: 'today' };
+  disk.raw = JSON.stringify([owned('first'), broken]);
   await remove('A', new Set(['first']));
-  assert.equal(disk.raw, before);
-  await assert.rejects(store.unsentAdds('A'));
-  await assert.rejects(store.changePendingAdds(items => [...items, owned('third')], true));
-  assert.equal(disk.raw, before);
+  assert.deepEqual(saved(), [broken]);
+  await store.changePendingAdds(items => [...items, owned('third')], true);
+  assert.deepEqual(await store.readPendingAdds(), [owned('third')]);
+  assert.deepEqual(saved().find(item => item.id === 'second'), broken);
+});
+
+test('sign-out counts an incomplete owned task and leaves an incomplete unclaimed draft on disk', async () => {
+  const mine = { ...owned('mine'), at: undefined };
+  const legacy = { id: 'legacy', text: 'draft', defaultDate: 'today' };
+  disk.raw = JSON.stringify([mine, legacy, owned('valid')]);
+  assert.deepEqual(await store.unsentAdds('A'), ['mine', 'valid']);
+  await store.clearPendingQuickAdds();
+  assert.deepEqual(saved(), [legacy]);
 });
 
 test('a bad timestamp cannot discard a queued task or prevent sending the next one', async () => {

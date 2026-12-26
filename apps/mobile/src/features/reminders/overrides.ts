@@ -30,19 +30,20 @@ const notify = () => listeners.forEach((listener) => listener());
 function normalizeOverrides(raw: string | null): ReminderOverrides {
   if (raw === null) return { tasks: {}, habits: {} };
   const parsed = JSON.parse(raw) as Partial<ReminderOverrides> | null;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
-    || [parsed.tasks, parsed.habits].some(value => value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value)))) {
-    throw new SyntaxError('Unreadable reminder overrides');
-  }
-  // Older versions saved 0, 5, 10, 30, 60 or 'off'.
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError('Unreadable reminder overrides');
+  // Values saved by older versions (0, 5, 10, 30, 60 or 'off') read back unchanged; anything unreadable is dropped.
   const tasks: Record<string, TaskReminder> = {};
-  for (const [id, value] of Object.entries(parsed.tasks ?? {})) {
-    const clean = cleanReminder(value);
-    if (clean !== undefined) tasks[id] = clean;
+  if (parsed.tasks && typeof parsed.tasks === 'object' && !Array.isArray(parsed.tasks)) {
+    for (const [id, value] of Object.entries(parsed.tasks)) {
+      const clean = cleanReminder(value);
+      if (clean !== undefined) tasks[id] = clean;
+    }
   }
   const habits: Record<string, string> = {};
-  for (const [id, value] of Object.entries(parsed.habits ?? {})) {
-    if (isReminderTime(value)) habits[id] = value;
+  if (parsed.habits && typeof parsed.habits === 'object' && !Array.isArray(parsed.habits)) {
+    for (const [id, value] of Object.entries(parsed.habits)) {
+      if (isReminderTime(value)) habits[id] = value;
+    }
   }
   const { rewriteTime } = parsed;
   return { tasks, habits, ...(rewriteTime === null || isReminderTime(rewriteTime) ? { rewriteTime } : {}) };
