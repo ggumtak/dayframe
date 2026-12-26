@@ -694,7 +694,7 @@ export const HabitCard = memo(function HabitCard({
           </Txt>
           {line ? <Txt variant="small" tone="muted" tabular numberOfLines={2}>{line}</Txt> : null}
         </View>
-        {!selectable && steps.total > 0 && (!settled || stepsOpen) ? (
+        {!selectable && (stepsOpen || (steps.total > 0 && !settled)) ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={stepsOpen ? stepCopy.fold(habit.name, true) : `${habit.name} ${stepCopy.start(steps.total)}`}
