@@ -47,7 +47,7 @@ export function runSelfCheck(): void {
       && typeof ApkInstaller.canInstallPackages() === 'boolean' && ApkInstaller.inspect('file:///missing.apk') === null),
     hardwareKeys: () => Platform.OS !== 'android' || (!!HardwareKeys && HardwareKeys.isAvailable() === true),
     focusLiveNotification: () => Platform.OS !== 'android' || (!!FocusLiveNotification && FocusLiveNotification.isAvailable() === true
-      && typeof FocusLiveNotification.chipStatus?.().sdk === 'number'),
+      && typeof FocusLiveNotification.chipStatus?.().sdk === 'number' && typeof FocusLiveNotification.showWorkout === 'function'),
     // The emulator has no earphones: the chime must be scheduled and then refuse to play, never crash.
     focusChime: () => {
       if (Platform.OS !== 'android') return true;

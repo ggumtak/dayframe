@@ -12,6 +12,7 @@ import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
+import { useWorkoutPill } from '@/features/workout/useWorkoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
@@ -76,6 +77,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   usePreferenceSync(account?.id);
   useRecordSync(account?.id);
   useFilterNames(account?.id);
+  useWorkoutPill(account?.id, isLoading);
 
   const owner = account?.id;
   // Planning's foreground observer, clock and device sync live in PlanningBridge (one per signed-in shell).

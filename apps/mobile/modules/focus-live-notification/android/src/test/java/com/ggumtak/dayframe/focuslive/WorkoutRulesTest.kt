@@ -1,0 +1,99 @@
+package com.ggumtak.dayframe.focuslive
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class WorkoutRulesTest {
+  private val min = 60_000L
+  private val start = 1_000_000_000_000L
+  private fun workout(restEnd: Long = 0L) = Workout("w1", "Legs", start, restEnd, until = start + 360 * min)
+
+  @Test fun aRestCountsDownAndTheWorkoutUpAgainAfterIt() {
+    val now = start + 5 * min
+    val resting = workout(restEnd = now + 90_000)
+    val rest = workoutFace(resting, now)!!
+    assertTrue(rest.isCountdown && rest.isBreak)
+    assertEquals(now + 90_000, rest.targetEpochMs)
+    assertEquals("휴식", rest.badgeText)
+    val after = workoutFace(resting, now + 90_000)!!
+    assertFalse(after.isCountdown || after.isBreak)
+    assertEquals(start, after.targetEpochMs)
+    assertEquals("운동", after.badgeText)
+  }
+
+  @Test fun itIsNeitherAFocusTimerNorARoutineRun() {
+    val face = workoutFace(workout(), start)!!
+    assertTrue(face.workout)
+    assertFalse(face.routine || face.isPaused || face.canExtend)
+    assertEquals("", face.session)
+  }
+
+  @Test fun aForgottenWorkoutLeavesByItself() {
+    assertNotNull(workoutFace(workout(), start + 360 * min - 1))
+    assertNull(workoutFace(workout(), start + 360 * min))
+    assertEquals(start + 360 * min, nextWorkoutDraw(workout(), start + 359 * min, minutes = true))
+    assertEquals(start + 360 * min, nextWorkoutDraw(workout(), start, minutes = false))
+  }
+
+  @Test fun theChipCountsARestInSecondsOrSaysItsMinutes() {
+    val rest = workout(restEnd = start + 90_000)
+    assertEquals("1:30", workoutChip(rest, start, seconds = true))
+    assertEquals("1:30", workoutChip(rest, start + 1, seconds = true))
+    assertEquals("0:01", workoutChip(rest, start + 89_999, seconds = true))
+    assertEquals("휴식 2분", workoutChip(rest, start, seconds = false))
+    assertEquals("휴식 1분", workoutChip(rest, start + 30_000, seconds = false))
+    assertEquals("1분", workoutChip(rest, start + 90_000, seconds = true))
+    assertEquals("0분", workoutChip(workout(), start, seconds = true))
+    assertEquals("1시간 5분", workoutChip(workout(), start + 65 * min, seconds = false))
+  }
+
+  @Test fun everyTextFitsAChip() {
+    for (left in 1L..WORKOUT_SECONDS_MS step 997) {
+      val rest = workout(restEnd = start + left)
+      assertTrue(workoutChip(rest, start, seconds = true).length < 7)
+      assertTrue(workoutChip(rest, start, seconds = false).length < 7)
+    }
+  }
+
+  @Test fun secondsAreCountedOnlyInARestThatEndsSoon() {
+    assertFalse(workoutCountsSeconds(workout(), start))
+    val long = workout(restEnd = start + 12 * min)
+    assertFalse(workoutCountsSeconds(long, start))
+    assertTrue(workoutCountsSeconds(long, start + 2 * min))
+    assertFalse(workoutCountsSeconds(long, start + 12 * min))
+  }
+
+  @Test fun eachSecondIsDrawnOnceAndTheLastDrawFindsTheRestOver() {
+    var now = start + 250
+    val rest = workout(restEnd = start + 90_000)
+    val seen = mutableListOf<String>()
+    while (rest.rests(now)) {
+      seen += workoutChip(rest, now, seconds = true)
+      now += nextRestSecond(rest, now)
+    }
+    assertEquals(90, seen.size)
+    assertEquals(90, seen.toSet().size)
+    assertEquals(rest.restEnd, now)
+  }
+
+  @Test fun theAlarmComesWhenTheMinutesChangeAndWhenTheRestEnds() {
+    val rest = workout(restEnd = start + 90_000)
+    val first = nextWorkoutDraw(rest, start, minutes = true)
+    assertEquals("휴식 2분", workoutChip(rest, first - 1, seconds = false))
+    assertEquals("휴식 1분", workoutChip(rest, first, seconds = false))
+    assertEquals(rest.restEnd, nextWorkoutDraw(rest, first, minutes = true))
+    // Then the workout time goes on by its own minutes.
+    assertEquals(start + 2 * min, nextWorkoutDraw(rest, rest.restEnd, minutes = true))
+    // A chip that counts by itself needs only the end.
+    assertEquals(rest.restEnd, nextWorkoutDraw(rest, start, minutes = false))
+  }
+
+  @Test fun theAlarmIsAlwaysLater() {
+    for (at in 0L..200_000L step 7) {
+      val rest = workout(restEnd = start + 90_000)
+      for (minutes in listOf(true, false)) assertTrue(nextWorkoutDraw(rest, start + at, minutes) > start + at)
+    }
+    // The clock was set back since the workout began.
+    assertTrue(nextWorkoutDraw(workout(), start - 5 * min, minutes = true) > start - 5 * min)
+  }
+}

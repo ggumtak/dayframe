@@ -43,6 +43,8 @@ internal data class LiveState(
   val session: String = "",
   /** When this was asked for: `progress` was true then. */
   val savedAt: Long = 0L,
+  /** The workout (WorkoutLive), which has its own saved state. Never saved or loaded here. */
+  val workout: Boolean = false,
 ) {
   val isPaused get() = phase == "paused"
   val isBreak get() = phase == "break"
@@ -92,6 +94,7 @@ internal data class LiveState(
  * - Android 16, not Samsung: a promoted ongoing notification whose chronometer the chip counts down by itself.
  * - Android 16 on a Galaxy (One UI 8.5): the chip shows the notification's short text rather than its
  *   chronometer, so the minutes left are written there and redrawn by an alarm each time the minute changes.
+ *   A workout's rest is counted in seconds there (WorkoutLive).
  * - Before Android 16 nothing can put text in the status bar; the timer counts in the notification shade only.
  *
  * One UI shows a status-bar chip only for apps on Samsung's own list unless the notification carries the
@@ -103,6 +106,7 @@ internal object FocusLiveRenderer {
   private const val CATEGORY_STOPWATCH = "stopwatch"
   private const val NOTIFICATION_ID = 42077
   private const val ROUTINE_NOTIFICATION_ID = 42078
+  const val WORKOUT_NOTIFICATION_ID = 42079
   private const val REQ_OPEN_FOCUS = 42100
   private const val REQ_ACTION_TOGGLE = 42101
   private const val REQ_ACTION_EXTEND = 42102
@@ -141,7 +145,7 @@ internal object FocusLiveRenderer {
   }.getOrDefault(-2)
 
   /** A Galaxy on Android 16 draws the short text in its chip, never the chronometer. */
-  private val chipNeedsText: Boolean
+  val chipNeedsText: Boolean
     get() = isSamsung && Build.VERSION.SDK_INT == Build.VERSION_CODES.BAKLAVA
 
   /**
@@ -293,14 +297,38 @@ internal object FocusLiveRenderer {
   private fun post(ctx: Context, state: LiveState) {
     cancelTick(ctx)
     if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
+    val now = System.currentTimeMillis()
+    val byText = chipNeedsText && !state.isPaused
+    if (byText) scheduleTick(ctx, nextMinuteChange(state, now))
+    NotificationManagerCompat.from(ctx).notify(notificationId(state.routine),
+      notification(ctx, state, now, if (byText) minutesText(state, now) else null))
+  }
+
+  /** The workout's own notification. `chip`: the text for a chip that cannot count. `swept`: sent when it is swiped away. */
+  fun workoutNotification(ctx: Context, state: LiveState, chip: String, swept: PendingIntent): Notification =
+    notification(ctx, state, System.currentTimeMillis(), if (chipNeedsText) chip else null, swept)
+
+  fun postWorkout(ctx: Context, state: LiveState, chip: String, swept: PendingIntent) =
+    NotificationManagerCompat.from(ctx).notify(WORKOUT_NOTIFICATION_ID, workoutNotification(ctx, state, chip, swept))
+
+  fun cancelWorkout(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(WORKOUT_NOTIFICATION_ID)
+
+  private fun notification(
+    ctx: Context, state: LiveState, now: Long, chip: String?, swept: PendingIntent? = null,
+  ): Notification {
     ensureChannel(ctx)
 
-    val now = System.currentTimeMillis()
     val isPaused = state.isPaused
     val accentInt = accentInt(ctx, state.accentColor)
     val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
-    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(if (state.routine) "dayframe:///" else "dayframe:///focus")).apply {
+    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(
+      when {
+        state.workout -> "dayframe:///workout"
+        state.routine -> "dayframe:///"
+        else -> "dayframe:///focus"
+      },
+    )).apply {
       setPackage(ctx.packageName)
       addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
@@ -334,9 +362,8 @@ internal object FocusLiveRenderer {
       // a paused timer, and a Galaxy on Android 16.
       if (isPaused) {
         builder.setShortCriticalText(state.pausedText)
-      } else if (chipNeedsText) {
-        builder.setShortCriticalText(minutesText(state, now))
-        scheduleTick(ctx, nextMinuteChange(state, now))
+      } else if (chip != null) {
+        builder.setShortCriticalText(chip)
       }
       if (isSamsung && samsungAllAppsLive(ctx) != 1) {
         builder.addExtras(Bundle().apply {
@@ -355,8 +382,9 @@ internal object FocusLiveRenderer {
         .setWhen(state.targetEpochMs)
         .setShowWhen(true)
       // A countdown that reached zero while the app sleeps would sit there as a stale timer; the system
-      // takes it down instead. An awake app replaces it first with the break or the next round.
-      if (state.isCountdown) builder.setTimeoutAfter((state.targetEpochMs - now).coerceAtLeast(0L) + 2000L)
+      // takes it down instead. An awake app replaces it first with the break or the next round. A workout goes on
+      // after its rest: WorkoutLive draws it again then.
+      if (state.isCountdown && !state.workout) builder.setTimeoutAfter((state.targetEpochMs - now).coerceAtLeast(0L) + 2000L)
     } else {
       builder
         .setUsesChronometer(false)
@@ -364,7 +392,11 @@ internal object FocusLiveRenderer {
     }
 
     // Native notification shade action buttons.
-    if (state.routine) {
+    if (state.workout) {
+      // A set is marked and a rest changed in the workout itself, one tap away.
+      builder.setContentText(state.badgeText).setSubText(null).setDeleteIntent(swept)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+    } else if (state.routine) {
       builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
       if (isPaused) builder.addAction(0, "다시 시작", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))
       else builder.addAction(0, "일시정지", routinePendingIntent(ctx, ROUTINE_PAUSE, REQ_ROUTINE_TOGGLE))
@@ -391,7 +423,7 @@ internal object FocusLiveRenderer {
     if (liveChip) {
       lastPromotable = runCatching { notification.hasPromotableCharacteristics() }.getOrNull()
     }
-    NotificationManagerCompat.from(ctx).notify(notificationId(state.routine), notification)
+    return notification
   }
 
   /** Android 17's timer template: the system itself counts the critical metric down in the status-bar chip. */
@@ -408,7 +440,7 @@ internal object FocusLiveRenderer {
       else ->
         Notification.Metric.TimeDifference.forStopwatch(Instant.ofEpochMilli(state.targetEpochMs.coerceAtMost(now)), format)
     }
-    val label = if (state.isCountdown) "남은 시간" else "집중 시간"
+    val label = if (state.isCountdown) "남은 시간" else if (state.workout) "운동 시간" else "집중 시간"
     val style = Notification.MetricStyle()
       .addMetric(Notification.Metric(value, label))
       .setCriticalMetric(0)
@@ -421,14 +453,14 @@ internal object FocusLiveRenderer {
     return Duration.ofSeconds(seconds.coerceAtLeast(0L))
   }
 
-  /** "25분" down to "1분" for a countdown, "0분" upward for a stopwatch; "1시간 5분" from an hour on. */
+  /** "25분" down to "1분" for a countdown, "0분" upward for a stopwatch. */
   private fun minutesText(state: LiveState, now: Long): String {
     val minutes = if (state.isCountdown) {
       (state.targetEpochMs - now).coerceAtLeast(0L).let { (it + 59_999L) / 60_000L }
     } else {
       (now - state.targetEpochMs).coerceAtLeast(0L) / 60_000L
     }
-    return if (minutes < 60) "${minutes}분" else "${minutes / 60}시간 ${minutes % 60}분"
+    return minutesLabel(minutes)
   }
 
   /** The instant at which [minutesText] next reads differently. */
@@ -451,7 +483,10 @@ internal object FocusLiveRenderer {
 
   private fun scheduleTick(ctx: Context, at: Long) {
     val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    val intent = tickIntent(ctx)
+    setAlarm(alarms, at, tickIntent(ctx))
+  }
+
+  fun setAlarm(alarms: AlarmManager, at: Long, intent: PendingIntent) {
     // RTC, not RTC_WAKEUP: with the screen off nobody reads the chip, and the alarm fires as the phone wakes.
     val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
     runCatching {
@@ -499,7 +534,11 @@ internal object FocusLiveRenderer {
     expanded.setTextViewText(R.id.focus_subtitle, state.subtitle)
     val maxProgress = state.progressMax.coerceAtLeast(1)
     val clampedProgress = state.progress.coerceIn(0, maxProgress)
-    if (state.isBreak) {
+    if (state.workout) {
+      // Nothing redraws a bar as the rest goes by.
+      expanded.setViewVisibility(R.id.focus_progress_focus, View.GONE)
+      expanded.setViewVisibility(R.id.focus_progress_break, View.GONE)
+    } else if (state.isBreak) {
       expanded.setViewVisibility(R.id.focus_progress_focus, View.GONE)
       expanded.setViewVisibility(R.id.focus_progress_break, View.VISIBLE)
       expanded.setProgressBar(R.id.focus_progress_break, maxProgress, clampedProgress, false)
@@ -572,6 +611,7 @@ internal object FocusLiveRenderer {
     if (hex.isBlank() || prefs.getString("accentColor", null) == hex) return
     prefs.edit().putString("accentColor", hex).apply()
     runCatching { redraw(app) }
+    runCatching { WorkoutLive.redraw(app) }
   }
 
   /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */

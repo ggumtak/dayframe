@@ -38,6 +38,16 @@ class FocusLivePayload : Record {
   )
 }
 
+class WorkoutLivePayload : Record {
+  @Field var session: String = ""
+  @Field var title: String = ""
+  @Field var startedAt: Double = 0.0
+  @Field var restEnd: Double = 0.0
+  @Field var until: Double = 0.0
+
+  internal fun toWorkout() = Workout(session, title, startedAt.toLong(), restEnd.toLong(), until.toLong())
+}
+
 /**
  * The JavaScript side of the live focus timer: shows and dismisses it (FocusLiveRenderer draws it), passes on the
  * notification's button taps, and reports why the timer does or does not reach the status bar on this phone.
@@ -89,6 +99,15 @@ class FocusLiveNotificationModule : Module() {
 
     Function("dismiss") {
       runCatching { FocusLiveRenderer.dismiss(context, routine = false) }
+    }
+
+    // The running workout, in its own notification (WorkoutLive).
+    Function("showWorkout") { payload: WorkoutLivePayload ->
+      runCatching { WorkoutLive.show(context, payload.toWorkout()) }
+    }
+
+    Function("dismissWorkout") {
+      runCatching { WorkoutLive.dismiss(context) }
     }
 
     // The button tapped for this session or break while no screen was there to answer it (null: none). Once only.

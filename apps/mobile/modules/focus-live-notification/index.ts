@@ -29,6 +29,18 @@ export interface FocusLiveNotificationPayload {
   session?: string;
 }
 
+/** The running workout. Android draws the rest and the workout time from these moments by itself (epoch ms). */
+export interface WorkoutLivePayload {
+  /** The workout: once its notification is swiped away, it stays away for this one. */
+  session: string;
+  title: string;
+  startedAt: number;
+  /** 0 without a rest that ends. */
+  restEnd: number;
+  /** The notification goes away by itself then. */
+  until: number;
+}
+
 export interface FocusLiveSubscription {
   remove(): void;
 }
@@ -56,6 +68,9 @@ interface FocusLiveNotificationNativeModule {
   isAvailable(): boolean;
   show(payload: FocusLiveNotificationPayload): void;
   dismiss(): void;
+  /** The workout's own notification, apart from the timer's above. Missing in 3.9.2 and older. */
+  showWorkout?(payload: WorkoutLivePayload): void;
+  dismissWorkout?(): void;
   /** The button tapped for `session` within the last minute while no screen could answer it, once (missing in 3.9.0 and older). */
   takeAction?(session: string): { action: FocusLiveAction; at: number } | null;
   /** The app's accent now, for a routine run's notification (missing before 3.0.2). */

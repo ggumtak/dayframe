@@ -23,6 +23,14 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       FocusOverlay.bringBack(context)
       return
     }
+    if (intent?.action == ACTION_WORKOUT_TICK) {
+      runCatching { WorkoutLive.redraw(context) }
+      return
+    }
+    if (intent?.action == ACTION_WORKOUT_SWEPT) {
+      runCatching { WorkoutLive.sweptAway(context) }
+      return
+    }
     if (intent?.action == ACTION_BREAK_BANNER) {
       runCatching {
         FocusBreakBanner.show(
@@ -76,6 +84,8 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
   companion object {
     const val EXTRA_ACTION = "dayframe_focus_live_action"
     const val ACTION_TICK = "com.ggumtak.dayframe.focuslive.TICK"
+    const val ACTION_WORKOUT_TICK = "com.ggumtak.dayframe.focuslive.WORKOUT_TICK"
+    const val ACTION_WORKOUT_SWEPT = "com.ggumtak.dayframe.focuslive.WORKOUT_SWEPT"
     const val ACTION_CHIME = "com.ggumtak.dayframe.focuslive.CHIME"
     const val ACTION_ROUTINE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
     const val ACTION_ROUTINE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
