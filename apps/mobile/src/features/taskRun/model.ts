@@ -74,6 +74,17 @@ export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: 
   return index === run.index ? run : { ...run, index };
 }
 
+/**
+ * Where the run can go on: the next step that waits for nothing. Only the owner's next start keeps the skip. With nothing
+ * else left the waiting step stays, so the run never gets stuck.
+ */
+export function nextReady(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string>, waiting: ReadonlySet<string>) {
+  const open = nextOpen(run, tasks, checks);
+  if (!waiting.size) return open;
+  const ready = nextOpen(open, tasks, new Set([...checks, ...waiting]));
+  return ready.index < ready.steps.length ? ready : open;
+}
+
 export function advance(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string> = none) {
   return nextOpen({ ...begin(run, null), index: run.index + 1 }, tasks, checks);
 }
@@ -150,5 +161,5 @@ export function planningBlock(settings: { enabled: boolean } | undefined, settle
 
 export type RunPreview = {
   appointment?: string; errands?: number;
-  key: string; current?: string; next?: string; count: number; active: boolean; canStart: boolean;
+  key: string; current?: string; next?: string; count: number; at: number; active: boolean; canStart: boolean;
 };

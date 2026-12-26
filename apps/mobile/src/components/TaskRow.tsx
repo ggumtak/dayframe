@@ -45,8 +45,8 @@ const RIGHT_THRESHOLD = 40;
  */
 const SWIPE_ACTIVE_OFFSET = 14;
 
-/** Down to the foot of the row but not up: the middle of the row opens the task. */
-const SUBTASK_HIT = { top: 1, bottom: 16, left: 6, right: 16 } as const;
+/** Down to the foot of the row. More upwards would take the title's own taps. */
+const SUBTASK_HIT = { top: 9, bottom: 16, left: 10, right: 16 } as const;
 
 const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
   compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },
@@ -444,7 +444,7 @@ export const TaskRow = memo(function TaskRow({
       {showEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
       {facts.map((fact, index) => (
         <Text key={fact.key} style={[(fact.strong ? type.smallStrong : type.small) as TextStyle, styles.tabular, { color: fact.color }]}>
-          {fact.text}{index < facts.length - 1 || subtaskCount ? ' ·' : ''}
+          {fact.text}{index < facts.length - 1 ? ' ·' : ''}
         </Text>
       ))}
       {subtaskCount ? (
@@ -821,7 +821,8 @@ const styles = StyleSheet.create({
   todayCheckAlone: { paddingTop: 0 },
   todayBody: { gap: 2, justifyContent: 'center' },
   todayLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 4, rowGap: 2 },
-  todaySubtaskBtn: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  // At the right, clear of the middle of the row, which opens the task.
+  todaySubtaskBtn: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 2 },
   matrixRow: { paddingLeft: 10 },
   matrixCheck: { paddingTop: 9, paddingRight: 8 },
   matrixCheckSlot: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },

@@ -55,7 +55,7 @@ import { FeedbackLine } from '@/features/planning/FeedbackLine';
 import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
-import { leadTask, nextTasks, taskWindow, todayChain } from '@/features/tasks/nextTask';
+import { nextTasks, startQueue, taskWindow, todayChain } from '@/features/tasks/nextTask';
 import { TaskElapsedContext, taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
@@ -78,6 +78,7 @@ import { eveningFrom, eveningLast, eveningTasks as eveningOf } from '@/features/
 import { QuietLine } from '@/features/today/QuietLine';
 import { SectionLine } from '@/features/today/SectionLine';
 import { useFocusStatus } from '@/features/focus/runtime';
+import { nextReady, runSteps } from '@/features/taskRun/model';
 import { taskRun } from '@/features/taskRun/store';
 import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
 import { TodayHeader } from '@/features/today/TodayHeader';
@@ -240,9 +241,6 @@ export default function Today() {
   const run = useRoutineRun();
   const { isActive: focusing, activeTarget } = useFocusStatus();
   const taskSteps = taskRun.useValue();
-  const workingId = !isToday ? undefined : focusing ? (activeTarget?.kind === 'task' ? activeTarget.id : undefined)
-    : taskSteps?.date === todayIso ? taskSteps.steps[taskSteps.index]?.id : undefined;
-  const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
   const now = useMinute() * 60_000;
   const clockHour = new Date(now).getHours();
   const inEvening = clockHour >= 18 || clockHour < prefs.dayStartHour;
@@ -384,6 +382,16 @@ export default function Today() {
     }
     return { chain, waitLabels: waitLabels.size > 0 ? waitLabels : EMPTY_WAIT_MAP };
   }, [activeHabits, habitStatus, byId, done, allVisibleToday, links, dayStartHour, now]);
+  const waitingIds = useMemo(() => new Set([...chain].flatMap(([id, status]) => status === 'waiting' ? [id] : [])), [chain]);
+  const { checks, focusable } = useTaskKinds();
+
+  // What is being worked on may stay 지금. The step a run waits at only while it can be started.
+  const queued = !isToday || focusing || taskSteps?.date !== todayIso ? null
+    : taskSteps.session ? taskSteps : nextReady(taskSteps, byId, checks, waitingIds);
+  const queuedId = queued?.steps[queued.index]?.id;
+  const workingId = !isToday ? undefined : focusing ? (activeTarget?.kind === 'task' ? activeTarget.id : undefined)
+    : queuedId && (taskSteps?.session || !waitingIds.has(queuedId)) ? queuedId : undefined;
+  const workId = (workingId && byId.get(workingId)?.parent_task_id) || workingId;
 
   const manual = sort === 'manual';
   // Today's pinned MIT and evening focus never leak into other days' ordering or grouping.
@@ -405,8 +413,8 @@ export default function Today() {
     return null;
   }, [links, habitGroupMap]);
 
-  // Marked 저녁, at an evening hour, or following something of the evening: the same tasks under the 저녁 heading and in
-  // the 저녁 filter.
+  // Marked 저녁, at an evening hour, or following something of the evening. The one set behind the 저녁 heading, group
+  // and filter.
   const lateDue = useMemo(() => new Set(eveningOf(due, links,
     task => taskTimeBucket(task, eveningSet, resolveLinkedBucket) === 'evening', id => habitGroupMap.get(id) === 'evening')),
   [due, links, eveningSet, resolveLinkedBucket, habitGroupMap]);
@@ -423,7 +431,6 @@ export default function Today() {
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, lateDue, resolveLinkedBucket)),
     [due, timeTab, lateDue, resolveLinkedBucket],
   );
-  const { checks, focusable } = useTaskKinds();
   const focusDue = useMemo(() => partitionKinds(due, checks).focus, [due, checks]);
   const slotOverdue = useMemo(() => timeTab === 'all' ? overdue.filter(t => !checks.has(t.id)) : EMPTY_TASKS,
     [timeTab, overdue, checks]);
@@ -448,10 +455,10 @@ export default function Today() {
     [focusDue, effectiveMitIds, effectiveEveningIds, byTime, waitingEvening],
   );
   const groupHabits = grouping === 'priority' && !selecting && listHabits.some(habit => habitPriority(habitMeta[habit.id]) < 4);
-  const dayGroups = useMemo(() => byTime ? groupByTimeOfDay([], restDue, eveningSet, selecting ? NO_HABITS : listHabits, habitGroupMap)
+  const dayGroups = useMemo(() => byTime ? groupByTimeOfDay([], restDue, lateDue, selecting ? NO_HABITS : listHabits, habitGroupMap)
     : groupHabits ? groupByPriority([], restDue, listHabits, habitMeta)
       : grouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
-  [byTime, eveningSet, selecting, habitGroupMap, groupHabits, grouped, restDue, projectIds, grouping, listHabits, habitMeta]);
+  [byTime, lateDue, selecting, habitGroupMap, groupHabits, grouped, restDue, projectIds, grouping, listHabits, habitMeta]);
   const dayMit = useMemo(() => manual ? [...mitTasks].sort(compareManual) : mitTasks, [mitTasks, manual, compareManual]);
 
   // The evening's rows close the day in 일정순: marked 저녁, or at an evening hour. Pinned ones stay on top.
@@ -584,9 +591,11 @@ export default function Today() {
     });
   }, [mainView, slotOverdue, overdueOpen, grouped, todayList, todayEntries, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
 
-  // 지금: the task being worked on, else the first row on screen that can be started now.
+  // One order to start in: 위에서부터 시작 works through these rows, and the first of them is 지금 unless one is worked on.
+  const startRows = useMemo(() => startQueue(visibleFocus.filter(task => focusable.has(task.id)), links, chain),
+    [visibleFocus, focusable, links, chain]);
   const leadId = !isToday || run.active ? undefined
-    : workId ?? leadTask(visibleFocus, focusable, chain);
+    : workId ?? runSteps(startRows)[0]?.id;
   const leadBadge = useMemo<TodayBadge | null>(() => leadId
     ? { id: leadId, label: '지금', start: !workId } : null, [leadId, workId]);
   const eveningAt = useMemo(() => grouped || timeTab !== 'all' ? null
@@ -933,7 +942,7 @@ export default function Today() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
-        {isToday && !isLoading ? <TodayResolution /> : null}
+        {isToday ? <TodayResolution /> : null}
         {/* 지난 일 · (habits above) · 할 일 (one sortable list) · quiet lines: 습관, 읽을 책, 피드백, 완료한 일.
             Each day slides in from the side it came from. Loading and errors switch inside it, so a retry never
             unmounts the feedback field while it has the cursor. */}
@@ -955,8 +964,8 @@ export default function Today() {
               onToggleSelect={toggleSelect} onStartSelect={startSelect} focusedTaskId={cursor.focusedId} />
             {top}
           </>}
-          {/* Another day's habits have a field of their own, so they stay too. */}
-          {!isLoading && habitsPosition === 'top' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
+          {/* Never tied to the task query: another day's habits have a field of their own. */}
+          {habitsPosition === 'top' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
           {!ready ? null : <>
             {grouped && !emptyLine ? (
               <>
@@ -1018,9 +1027,9 @@ export default function Today() {
             ) : null}
           </>}
           <View style={styles.lines} onLayout={event => { linesTop.current = event.nativeEvent.layout.y; }}>
-            {/* What can be typed into stays mounted when a refresh of the tasks fails. */}
-            {!isLoading && habitsPosition === 'bottom' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
-            {!isLoading && isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet /></Aside> : null}
+            {/* What can be typed into is mounted whatever the task query does: loading, failed or trying again. */}
+            {habitsPosition === 'bottom' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
+            {isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet /></Aside> : null}
             {ready ? <PlanningEveningEntry today={isToday && !selecting} /> : null}
             {!selecting && dayOffset <= 0 ? (
               <FeedbackLine date={dayIso} past={!isToday} today={todayIso} due={!isToday || inEvening} asked={askedFeedback === dayIso} onAsked={answerFeedback}
@@ -1097,7 +1106,7 @@ export default function Today() {
             <PlanningEntry today={isToday} focused={isFocused} />
             {isToday && inEvening ? <EveningPlanEntry /> : null}
           </Aside>
-          {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={visibleFocus} byId={byId} /></Aside> : null}
+          {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={startRows} byId={byId} /></Aside> : null}
           {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
               {top}

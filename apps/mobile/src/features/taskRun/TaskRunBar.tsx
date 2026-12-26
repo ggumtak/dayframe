@@ -104,7 +104,7 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
   return (
     <View style={[panel, styles.running]}>
       <View style={styles.line}>
-        <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(run.index + 1, run.steps.length)}</Txt>
+        <Txt variant="smallStrong" tone="accent" tabular>{copy.progress(preview.at + 1, run.steps.length)}</Txt>
         <Txt variant="bodyStrong" numberOfLines={2} style={styles.title}>{preview.current ?? targetName ?? state}</Txt>
       </View>
       {sets ? <Txt variant="small" tone="muted" tabular>{sets}</Txt> : null}

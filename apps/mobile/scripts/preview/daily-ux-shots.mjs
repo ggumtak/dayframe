@@ -10,6 +10,7 @@ const quickAdd = [
   tap('연속 추가'),
 ];
 const chooseView = (text) => [tap(text + ' 보기')];
+const opened = { measure: page => page.waitForFunction(() => location.pathname.startsWith('/task/'), undefined, { timeout: 4000 }) };
 const narrow = { width: 320, height: 700 };
 export default [
   { name: 'daily-narrow', path: '/', viewport: narrow },
@@ -19,8 +20,8 @@ export default [
   { name: 'daily-list', path: '/', steps: [...chooseView('시간표'), ...chooseView('목록')] },
   // The row centre opens the task, where its date is changed. Only the subtask count and the buttons open their own controls.
   { name: 'daily-timed-row', path: '/', viewport: { width: 360, height: 760 }, atTask: ids.detailTask, steps: [
-    { drag: { label: timed, steps: 0, release: true } },
-    { measure: page => page.waitForFunction(() => location.pathname.startsWith('/task/'), undefined, { timeout: 4000 }) }, { measure: page => page.locator('[aria-label^="일정 "][aria-label$=" 바꾸기"]').click({ timeout: 4000 }) },
+    { drag: { label: timed, steps: 0, release: true } }, opened,
+    { measure: page => page.locator('[aria-label^="일정 "][aria-label$=" 바꾸기"]').click({ timeout: 4000 }) },
     { expectText: '일정 변경' }, { press: 'Escape' }, tap('뒤로'),
     { drag: { within: timed, label: '하위 작업 1/3 펼치기', steps: 0, release: true } },
     { expectText: '우선순위 붙이기' },

@@ -160,7 +160,8 @@ const orderShots = ['전체', '오전', '오후', '저녁'].map(slot => {
         assert.deepEqual(headers.filter(h => sections.some(([label]) => label === h)), expected.map(([label]) => label));
       }),
       tap(copy.start), check(async page => {
-        assert.deepEqual((await saved(page)).steps.map(s => s.id), rows.filter(item => item.title).map(t => t.id));
+        // The run leaves out the task that still waits for an open habit.
+        assert.deepEqual((await saved(page)).steps.map(s => s.id), rows.filter(item => item.title && item !== linked).map(t => t.id));
       }),
     ],
   };

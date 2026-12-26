@@ -51,12 +51,27 @@ export function canStartTask(
   return window === 'active' || window === 'untimed';
 }
 
-/** The row marked 지금: the first one on screen that 집중 can work on and that waits for nothing. */
-export function leadTask(
-  rows: readonly Task[], focusable: ReadonlySet<string>, chain: ReadonlyMap<string, ChainStatus>,
-): string | undefined {
-  return rows.find(task => focusable.has(task.id) && chain.get(task.id) !== 'waiting'
-    && !!task.due_at && !task.completed_at && !task.parent_task_id)?.id;
+/**
+ * The rows in the order they can be started: what is marked 지금, what 위에서부터 시작 works through. The order on screen,
+ * but a task that waits comes after what it waits for, and stays out while that is not in the list (an open habit).
+ */
+export function startQueue<T extends { id: string }>(
+  rows: readonly T[], links: TaskLinks, chain: ReadonlyMap<string, ChainStatus>,
+): T[] {
+  const queue: T[] = [];
+  const placed = new Set<string>();
+  const held = new Map<string, T[]>();
+  const place = (row: T) => {
+    placed.add(row.id);
+    queue.push(row);
+    held.get(row.id)?.forEach(place);
+  };
+  for (const row of rows) {
+    const after = chain.get(row.id) === 'waiting' ? links[row.id]?.id : undefined;
+    if (!after || placed.has(after)) place(row);
+    else held.set(after, [...(held.get(after) ?? []), row]);
+  }
+  return queue;
 }
 
 /** A single startable queue for 할 일, 하루 한눈에 and 집중. No time filter, screen width or grouping

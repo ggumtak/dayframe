@@ -154,6 +154,20 @@ const day = [
     page => press(page, '시간표 보기'), page => press(page, '목록 보기'), page => page.waitForTimeout(700),
     async page => assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA'),
   ]) },
+  // A run waits at a task that itself waits for another: neither the badge nor the bar offers it, the next one is offered.
+  { name: 'calm-run-waiting', storage: {
+    ...base.storage,
+    'dayframe-task-links-v1': JSON.stringify({ [open[1].id]: { kind: 'task', id: open[0].id } }),
+    'dayframe-task-run-v1': JSON.stringify({ owner: USER_ID, date: today, index: 1, session: null,
+      steps: open.slice(0, 3).map(task => ({ id: task.id, due: task.due_at })) }),
+  }, steps: run([
+    async page => {
+      const lead = page.locator('[aria-label*="지금 할 일"]').filter({ visible: true });
+      assert.equal(await lead.count(), 1);
+      assert.match(await lead.getAttribute('aria-label'), new RegExp(open[2].title));
+      await says(page, runCopy.progress(3, 3));
+    },
+  ]) },
   // The first task waits for a habit of the evening: it stands after it, the next one is 지금, and 저녁 shows it.
   { name: 'calm-waiting', storage: {
     ...base.storage, 'dayframe-personal-prefs-v1': JSON.stringify({ todayHabitsPosition: 'list' }),

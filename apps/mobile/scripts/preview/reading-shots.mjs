@@ -45,11 +45,17 @@ const recorded = (page, done) => ({ measure: async view => {
   const lines = await view.getByLabel(c.todayOpen, { exact: true }).filter({ visible: true }).count();
   if (lines !== (done ? 0 : 1)) throw Error('Reading lines: ' + lines);
 } });
-// Holds the next load of the tasks until the test lets it fail.
+// Holds every load of the tasks, then lets them all fail.
 const heldTasks = `(() => {
   const fetch = window.fetch.bind(window);
-  window.fetch = (url, args) => window.holdTasks && /\\/tasks\\?.*state=open/.test(String(url))
-    ? new Promise(done => { window.failTasks = () => done(Response.json({ error: { code: 'BAD', message: 'x' } }, { status: 400 })); })
+  window.tasksFail = window.holdTasks = !!window.failFirst;
+  window.fetch = (url, args) => window.holdTasks && /\\/tasks(_with_kind)?\\?/.test(String(url))
+    ? new Promise(done => {
+      const before = window.failTasks;
+      const fail = () => done(Response.json({ error: { code: 'BAD', message: 'x' } }, { status: 400 }));
+      window.failTasks = () => { window.tasksFail = true; before?.(); fail(); };
+      if (window.tasksFail) fail();
+    })
     : fetch(url, args);
 })();`;
 
@@ -174,11 +180,31 @@ export default [
       await page.keyboard.press('r');
       await page.waitForFunction(() => !!window.failTasks, undefined, { timeout: 4000 });
     } }, tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
-      await page.evaluate(() => window.failTasks());
+      await page.evaluate(() => { window.failTasks(); });
       await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'attached', timeout: 8000 });
       const value = await page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
       if (value !== '130') throw Error('The typed page was lost: ' + value);
     } }, { snap: 'typed' }, tap(c.save), recorded(130)])),
+  // Nothing of the tasks is on the device and their first load failed: trying again keeps the sheet too.
+  (base => ({ ...base, initScript: base.initScript + 'window.failFirst = true;' + heldTasks }))(
+    shot('refresh-retry', 'active', '/', [text('불러오지 못했습니다'), tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
+      await page.evaluate(() => {
+        window.tasksFail = false;
+        window.failTasks = undefined;
+        // Away and back, as the app sees it.
+        for (const state of ['hidden', 'visible']) {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        }
+      });
+      await page.waitForFunction(() => !!window.failTasks, undefined, { timeout: 4000 });
+      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'detached', timeout: 4000 });
+      const value = () => page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
+      if (await value() !== '130') throw Error('The typed page was lost while trying again');
+      await page.evaluate(() => window.failTasks());
+      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'attached', timeout: 4000 });
+      if (await value() !== '130') throw Error('The typed page was lost after trying again');
+    } }, tap(c.save), recorded(130)])),
   shot('new-goal', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), text(c.goalChoice(1, 4))]),
   shot('setup', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), tap(c.goalChoice(1, 4)),
     text(c.quota(0, 1)), tap(c.addBook), fill(c.bookTitle, '하늘 정원'), fill(c.total, '200'), last(c.addBook),
