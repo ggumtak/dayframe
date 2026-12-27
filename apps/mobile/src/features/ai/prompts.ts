@@ -587,9 +587,9 @@ const withFormerNames = (text: string) => RENAMED.reduce((out, [words, former]) 
 const about = (topic: RegExp, text: string) => topic.test(text) || topic.test(withFormerNames(text));
 
 // The switches that share writing, in the chat and in 하루 계획. Their name is about the switch, whatever is said of it, and
-// never by itself a request for the reflections. Neither is the 내일 루틴 of 내일 루틴 메모 or 내일 루틴 순서. In doubt private
+// never by itself a request for the reflections; 이번 요청에만 일정 돌아보기에서 … 수정해 줘 is one. Neither is the 내일 루틴 of 내일 루틴 메모 or 내일 루틴 순서. In doubt private
 // writing stays on the phone.
-const SHARING_SWITCH = /이번\s*요청에만\s*(?:일기\S{0,3}\s*)?일정\s*돌아보기/g;
+const SHARING_SWITCH = /(?:일기.{0,4}?)?일정\s*돌아보기\S?\s*포함\S*\s*(?:스위치|옵션|버튼|설정|기능|토글)|이번\s*요청에만\s*(?:일기.{0,4}?)?일정\s*돌아보기\S?\s*포함/g;
 const ROUTINE_PART = /루틴\s*(?=메모|순서)/g;
 const aboutSchedule = (text: string) => about(FEEDBACK_TOPIC, text.replace(SHARING_SWITCH, ' ').replace(ROUTINE_PART, ''));
 
@@ -604,10 +604,14 @@ const APP_NAMES_RE =
 const APP_WORDS_RE =
   /앱|어플|루틴|집중|차단|열기|열어|실행|연결|연동|링크|설정|최적화|\bapps?\b|package|launch|block|focus|routine|optimi[sz]/i;
 /** A renamed name, such as 번갈아 집중 or AI 연결 키, holds everyday words that are not about an app. When only such words are
- *  there, the list goes along if an app on the phone is named, also one that begins inside the name: 루틴 메모잇, 연결 키즈노트. */
+ *  there, the list goes along if something is to be opened or a package is given, or if an app on the phone is named, also one
+ *  that begins inside the name: 루틴 메모잇, 연결 키즈노트. */
+const OPENS_RE = /켜|열|틀어|띄우|띄워|시작(?!하는)|실행|[a-z]\w*\.[a-z]\w*\.\w/i;
 function aboutApps(text: string, installed?: () => readonly CommandInstalledAppInput[]) {
   if (APP_NAMES_RE.test(text) || APP_WORDS_RE.test(withFormerNames(text))) return true;
-  if (!installed || !APP_WORDS_RE.test(text)) return false;
+  if (!APP_WORDS_RE.test(text)) return false;
+  if (OPENS_RE.test(withFormerNames(text))) return true;
+  if (!installed) return false;
   const plain = (words: string) => words.replace(/\s+/g, '').toLowerCase();
   const said = plain(text), rest = plain(RENAMED.reduce((out, [words]) => out.replace(words, found => found.replace(/\S/g, '\0')), text));
   return installed().some(app => {

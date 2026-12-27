@@ -106,6 +106,15 @@ test('a new name never hides what stands beside it', () => {
     ['운동에서 루틴 메모라는 게 뭐야?', false, false],
     ['루틴 메모마다 다르게 적어 줘', false, false],
     ['루틴 순서인데 바꿔 줘', false, false],
+    ['일기와 일정 돌아보기 포함 스위치는 어떻게 꺼?', false, false],
+    ['이번 요청에만 일기 및 일정 돌아보기 포함 옵션은 어떻게 꺼?', false, false],
+    ["이번 요청에만 일정 돌아보기에서 어제 쓴 내용을 '일찍 자기'로 수정해 줘", false, true],
+    ['일기와 일정 돌아보기 포함해서 요약해 줘', false, true],
+    // Something to open: the phone may have an app of that name.
+    ['일기 쓰기 습관 루틴 메모켜 줘', true, false],
+    ['일기 쓰기 습관 루틴 메모 켜 줘', true, false],
+    ['영어랑 뉴스 25분씩 번갈아 집중하고 뉴스 볼 땐 X 켜 줘', true, false],
+    ['번갈아 집중에 com.twitter.android 붙여 줘', true, false],
     ['이게 루틴 메모네요. 어디서 바꿔요?', false, false],
     ['이게 루틴 순서군요. 어떻게 바꿔요?', false, false],
     ['이번 요청에만 일기와 일정 돌아보기를 포함하는 기능은 어떻게 꺼?', false, false],
@@ -120,8 +129,8 @@ test('a new name never hides what stands beside it', () => {
 
 test('an app of the phone that is named is found, also when its name begins inside a new name', () => {
   const phone = ['키즈노트', '키라키라', '메모잇', '메모지', '교보문고', '메모', '집중', '시계'].map(label => ({ label, package: 'app.' + label }));
-  for (const text of ['등원 확인 습관 연결 키즈노트로 바꿔 줘', '사진 찍기 습관 연결 키라키라로 바꿔 줘', '일기 쓰기 습관 루틴 메모잇으로 시작하게 바꿔 줘',
-    '일기 쓰기 습관 루틴 메모지 켜 줘', '영어랑 독서 25분씩 번갈아 집중하고 독서할 땐 교보문고 켜 줘']) {
+  for (const text of ['등원 확인 습관 연결 키즈노트로 바꿔 줘', '사진 찍기 습관 연결 키라키라로 바꿔 줘', '일기 쓰기 습관 루틴 메모잇으로 바꿔 줘',
+    '일기 쓰기 습관 루틴 메모지로 바꿔 줘', '영어랑 독서 25분씩 번갈아 집중하고 독서할 땐 교보문고로 해 줘']) {
     assert.equal(needsInstalledApps(text, [], () => phone), true, text);
     assert.equal(needsInstalledApps('응', [{ role: 'user', text }], () => phone), true, text);
     assert.equal(needsInstalledApps(text, [], () => []), false, text);
