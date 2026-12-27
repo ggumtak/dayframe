@@ -561,18 +561,18 @@ const FEEDBACK_TOPIC = new RegExp([
 const CONFIRMATION = /오늘|어제|거|응|네|넵|좋아|그래|맞아|그렇게|그대로|이대로|그걸로|이걸로|그걸|이걸|그거|이거|저장|적어|기록|지워|삭제|수정|바꿔|반영|적용|다시|해|줘|주세요|요|로|\b(?:yes|ok|please|save|erase|delete|it|that)\b|[\s,.!?~]/gi;
 
 // Names in the app that were reworded, back to what they were called, so that a request is understood the same by either
-// (renamed.test.ts). A name counts whatever Korean puts after it, unless that makes another word of it: 루틴 메모장, 루틴
-// 순서대로. The 루틴 메모 of 출근 루틴, one of the owner's own, is not the name either. 연결 키 counts only as a whole word, since
-// apps are called 키즈노트 or 키움.
+// (renamed.test.ts). A name counts whatever Korean puts after it. Three of them can also begin a longer word (루틴 메모장, 루틴
+// 메모잇, 루틴 순서대로, 연결 키즈노트): these count only when a particle or no letter follows, though AI 연결 키 is never anything
+// else. The 루틴 메모 of 출근 루틴, one of the owner's own, is not the name either.
 const OWN_ROUTINE = String.raw`(?<!(?:아침|점심|저녁|밤|새벽|출근|퇴근|기상|취침|공부|독서|주말|평일)\s*)`;
-const END = String.raw`(?=(?:이라는|라는|이라고|라고|이라|이나|인데|인지|입니다|마다|밖에|들|이랑|이란|말고|에서|으로|부터|까지|처럼|보다|하고|이에요|예요|이야|야|을|를|은|는|이|가|에|의|도|만|로|과|와|랑|란|라|나){0,3}(?![가-힣]))`;
-const DOING = '하(?!고)|할|해|한|했';
+const END = '(?=하고|보다|으로|조차|든지|커녕|대신|(?:네|지|용)(?![가-힣])|[죠야쯤뿐인는은가이를을로도만에랑란라말마부까입밖들나와과의처같예였]|[^가-힣a-z0-9]|$)';
 const name = (words: string, before = '', after = '') => new RegExp(before + '(?<![가-힣])' + words + after, 'gi');
 const RENAMED: readonly (readonly [RegExp, string])[] = [
-  [name(String.raw`번갈아\s*집중(?![하할해했])`), '교차 뽀모도로'],
-  [name(String.raw`(?:AI\s*)?연결\s*키`, '', END), 'API 키'],
-  [name(String.raw`루틴\s*메모`, OWN_ROUTINE, `(?!장|지|${DOING})`), '비고'],
-  [name(String.raw`루틴\s*순서`, OWN_ROUTINE, `(?!대로|${DOING})`), '분할 순서'],
+  [name(String.raw`번갈아\s*집중(?!하(?!고(?!\s*싶))|[할해했])`), '교차 뽀모도로'],
+  [name(String.raw`AI\s*연결\s*키(?!보드)`), 'API 키'],
+  [name(String.raw`연결\s*키`, '', END), 'API 키'],
+  [name(String.raw`루틴\s*메모`, OWN_ROUTINE, END), '비고'],
+  [name(String.raw`루틴\s*순서`, OWN_ROUTINE, END), '분할 순서'],
   [name(String.raw`보관\s*루틴`), '보관본'],
   [name(String.raw`집중할\s*일\s*바꾸기`), '대상 전환'],
   [name(String.raw`이어서\s*실행하기`), '뒤에 이어붙이기'],
@@ -588,11 +588,11 @@ const withFormerNames = (text: string) => RENAMED.reduce((out, [words, former]) 
 /** A topic said by the new name or by the old one. The old names only add to what was typed and never take from it. */
 const about = (topic: RegExp, text: string) => topic.test(text) || topic.test(withFormerNames(text));
 
-// The switch in the chat that shares writing. Its name is about that switch, whatever is said of it, and never by itself a
-// request for the reflections. Neither is the 내일 루틴 of 내일 루틴 메모. In doubt private writing stays on the phone.
-const SHARING_SWITCH = /이번\s*요청에만\s*일기와\s*일정\s*돌아보기\s*포함/g;
-const ROUTINE_MEMO = /루틴\s*메모(?!장|지)/g;
-const aboutSchedule = (text: string) => about(FEEDBACK_TOPIC, text.replace(SHARING_SWITCH, ' ').replace(ROUTINE_MEMO, '비고'));
+// The switches that share writing, in the chat and in 하루 계획. Their name is about the switch, whatever is said of it, and never by itself a
+// request for the reflections. Neither is the 내일 루틴 of 내일 루틴 메모 or 내일 루틴 순서. In doubt private writing stays on the phone.
+const SHARING_SWITCH = /이번\s*요청에만\s*(?:일기와\s*)?일정\s*돌아보기\s*포함/g;
+const ROUTINE_PART = /루틴\s*(?=메모|순서)/g;
+const aboutSchedule = (text: string) => about(FEEDBACK_TOPIC, text.replace(SHARING_SWITCH, ' ').replace(ROUTINE_PART, ''));
 
 export function needsScheduleFeedback(text: string, history: readonly { text: string; localOnly?: boolean }[]) {
   if (aboutSchedule(text)) return true;
