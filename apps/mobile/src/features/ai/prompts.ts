@@ -560,12 +560,11 @@ const FEEDBACK_TOPIC = new RegExp([
 // A bare confirmation such as 응 그대로 저장해 줘 says nothing else, so it is about the turns before it.
 const CONFIRMATION = /오늘|어제|거|응|네|넵|좋아|그래|맞아|그렇게|그대로|이대로|그걸로|이걸로|그걸|이걸|그거|이거|저장|적어|기록|지워|삭제|수정|바꿔|반영|적용|다시|해|줘|주세요|요|로|\b(?:yes|ok|please|save|erase|delete|it|that)\b|[\s,.!?~]/gi;
 
-// Names in the app that were reworded, back to what they were called, so that a request is understood the same by either
-// (renamed.test.ts). A name counts whatever Korean follows it, except a verb (번갈아 집중할 수 있게) and the everyday 루틴 메모장, 루틴
-// 순서대로 and 연결 키보드. The 루틴 메모 of 출근 루틴, one of the owner's own, is not the name either.
+// Names in the app that were reworded, back to what they were called. What the owner types is taken as typed. Only the
+// assistant's own words, which carry these names by themselves, count by the old ones (renamed.test.ts).
 const OWN_ROUTINE = String.raw`(?<!(?:아침|점심|저녁|밤|새벽|출근|퇴근|기상|취침|공부|독서|주말|평일)\s*)`;
 const VERB = '하(?!고)|[할해했]';
-const name = (words: string, before = '', after = '') => new RegExp(before + '(?<![가-힣])' + words + after, 'gi');
+const name = (words: string, before = '') => new RegExp(before + '(?<![가-힣])' + words, 'gi');
 const RENAMED: readonly (readonly [RegExp, string])[] = [
   [name(String.raw`번갈아\s*집중(?!하(?!고(?!\s*싶))|[할해했])`), '교차 뽀모도로'],
   [name(String.raw`(?:AI\s*)?연결\s*키(?!보드)`), 'API 키'],
@@ -583,56 +582,26 @@ const RENAMED: readonly (readonly [RegExp, string])[] = [
   [/터치\s*진동/g, '진동 피드백'],
 ];
 const withFormerNames = (text: string) => RENAMED.reduce((out, [words, former]) => out.replace(words, former), text);
-/** A topic said by the new name or by the old one. The old names only add to what was typed and never take from it. */
-const about = (topic: RegExp, text: string) => topic.test(text) || topic.test(withFormerNames(text));
-
-// The switches that share writing, in the chat and in 하루 계획. Their name is about the switch, whatever is said of it, and
-// never by itself a request for the reflections; 이번 요청에만 일정 돌아보기에서 … 수정해 줘 is one. Neither is the 내일 루틴 of 내일 루틴 메모 or 내일 루틴 순서. In doubt private
-// writing stays on the phone.
-const SHARING_SWITCH = /(?:일기.{0,4}?)?일정\s*돌아보기\S?\s*포함\S*\s*(?:스위치|옵션|버튼|설정|기능|토글)|이번\s*요청에만\s*(?:일기.{0,4}?)?일정\s*돌아보기\S?\s*포함/g;
-const ROUTINE_PART = /루틴\s*(?=메모|순서)/g;
-const aboutSchedule = (text: string) => about(FEEDBACK_TOPIC, text.replace(SHARING_SWITCH, ' ').replace(ROUTINE_PART, ''));
 
 export function needsScheduleFeedback(text: string, history: readonly { text: string; localOnly?: boolean }[]) {
-  if (aboutSchedule(text)) return true;
+  if (FEEDBACK_TOPIC.test(text)) return true;
   if (!text.trim() || text.replace(CONFIRMATION, '')) return false;
-  return history.slice(-RECENT_HISTORY_FULL_TURNS).some(turn => !turn.localOnly && aboutSchedule(turn.text));
+  return history.slice(-RECENT_HISTORY_FULL_TURNS).some(turn => !turn.localOnly && FEEDBACK_TOPIC.test(turn.text));
 }
 
-const APP_NAMES_RE =
-  /유튜브|안키|인스타|카톡|카카오|리디|밀리|노션|스포티파이|듀오링고|메모장|브라우저|크롬|사파리|넷플릭스|슬랙|디스코드|anki|youtube|insta|kakao|spotify|notion|duolingo|ridi/i;
-const APP_WORDS_RE =
-  /앱|어플|루틴|집중|차단|열기|열어|실행|연결|연동|링크|설정|최적화|\bapps?\b|package|launch|block|focus|routine|optimi[sz]/i;
-/** A renamed name, such as 번갈아 집중 or AI 연결 키, holds everyday words that are not about an app. When only such words are
- *  there, the list goes along if something is to be opened or a package is given, or if an app on the phone is named, also one
- *  that begins inside the name: 루틴 메모잇, 연결 키즈노트. */
-const OPENS_RE = /켜|열|틀어|띄우|띄워|시작(?!하는)|실행|[a-z]\w*\.[a-z]\w*\.\w/i;
-function aboutApps(text: string, installed?: () => readonly CommandInstalledAppInput[]) {
-  if (APP_NAMES_RE.test(text) || APP_WORDS_RE.test(withFormerNames(text))) return true;
-  if (!APP_WORDS_RE.test(text)) return false;
-  if (OPENS_RE.test(withFormerNames(text))) return true;
-  if (!installed) return false;
-  const plain = (words: string) => words.replace(/\s+/g, '').toLowerCase();
-  const said = plain(text), rest = plain(RENAMED.reduce((out, [words]) => out.replace(words, found => found.replace(/\S/g, '\0')), text));
-  return installed().some(app => {
-    const label = plain(app.label);
-    for (let at = label.length > 1 ? said.indexOf(label) : -1; at >= 0; at = said.indexOf(label, at + 1)) {
-      if (/[^\0]/.test(rest.slice(at, at + label.length))) return true;
-    }
-    return false;
-  });
-}
+const INSTALLED_APPS_RE =
+  /앱|어플|루틴|집중|차단|열기|열어|실행|연결|연동|링크|유튜브|안키|인스타|카톡|카카오|리디|밀리|노션|스포티파이|듀오링고|메모장|브라우저|크롬|사파리|넷플릭스|슬랙|디스코드|설정|최적화|\bapps?\b|anki|youtube|insta|kakao|spotify|notion|duolingo|ridi|package|launch|block|focus|routine|optimi[sz]/i;
 
-/** True when the request or recent conversation touches apps, routines, blocking, or focus setup. `installed` is asked only in doubt. */
+/** True when the request or recent conversation touches apps, routines, blocking, or focus setup. */
 export function needsInstalledApps(
   text: string,
   history?: readonly { role: 'user' | 'assistant'; text: string }[],
-  installed?: () => readonly CommandInstalledAppInput[],
 ): boolean {
-  if (aboutApps(text, installed)) return true;
+  if (INSTALLED_APPS_RE.test(text)) return true;
   if (!history?.length) return false;
   const recent = history.slice(-RECENT_HISTORY_FULL_TURNS);
-  return recent.some((turn) => aboutApps(turn.text, installed));
+  // An answer such as 번갈아 집중 추가 names a thing of the app, and says no more about apps than 교차 뽀모도로 추가 did.
+  return recent.some((turn) => INSTALLED_APPS_RE.test(turn.role === 'assistant' ? withFormerNames(turn.text) : turn.text));
 }
 
 const MEDIUM_EFFORT_RE =
@@ -643,7 +612,7 @@ export function pickAskEffort(text: string): 'low' | 'medium' {
   const trimmed = text.trim();
   if (!trimmed) return 'low';
   if (trimmed.length > 120 || trimmed.includes('\n')) return 'medium';
-  if (about(MEDIUM_EFFORT_RE, trimmed)) return 'medium';
+  if (MEDIUM_EFFORT_RE.test(trimmed) || MEDIUM_EFFORT_RE.test(withFormerNames(trimmed))) return 'medium';
   return 'low';
 }
 
