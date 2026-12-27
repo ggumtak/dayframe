@@ -211,6 +211,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const spot = useMemo(() => live ? current(d, warmups) : undefined, [live, d, warmups]);
   const exercise = mode !== 'main' && target ? d.blocks.flat().find(e => e.id === target) : undefined;
   const group = exercise && d.blocks.find(g => g.includes(exercise));
+  const units = useRef(new Map<string, (number | undefined)[]>());
   const historyNames = useRef<{ logs: Entry[]; names: Set<string> }>(null);
   const [suggestions, suggest] = useState<string[]>([]);
 
@@ -341,7 +342,15 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   /** What a program prescribes keeps its unit after a swap. An exercise added by hand takes that of the new one. */
   function swapUnits(next: Draft, id: string, name: string) {
     const groups = program && details && reconcile(next, meta);
-    if (!groups || groups.find(e => e.id === id)?.plannedExerciseId) return;
+    const info = groups && groups.find(e => e.id === id);
+    if (!info || info.plannedExerciseId) return;
+    const old = !live && d.blocks.flat().find(e => e.id === id);
+    if (old) {
+      // The numbers of an older log stay through a swap, so going back to a name brings back its unit.
+      units.current.set(id + '/' + clean(old.name), info.sets.map(s => timed(groupOf(info, s.id))));
+      const own = units.current.get(id + '/' + clean(name));
+      if (own) return timeSets(groups, id, own);
+    }
     const plan = knownPlans(logs, plans, view.readable, view.logs, sessions).known.get(clean(name));
     // Numbers already in an older log stay as they are when nothing is known about the new name.
     return plan || live ? timeSets(groups, id, plan?.seconds) : undefined;

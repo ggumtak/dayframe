@@ -82,6 +82,7 @@ test('an imported library of 40 stays readable, usable and syncable while the ph
 
 test('recover the exact draft, then save results and clear only the expected draft', () => {
   const select = createProgramHistorySelector(), session = live();
+  session.draft.blocks[0][0].sets[0].reps = '12';
   const initial = addProgram(new Map(), data(), 'p');
   const active = saveProgramDraft(initial, session);
   assert.deepEqual(programDraft(active), session);
@@ -111,6 +112,8 @@ test('manual backup streams templates, progress, sets, max, readiness, ordinary 
   delete other.program;
   const extra = logFromDraft(other, start + 100);
   assert.ok('basis' in extra);
+  // Its field was always empty: the seconds came from a connection and stay.
+  assert.deepEqual([extra.basis.blocks[0][0][1][0][1], extra.blocks[0][0].sets[0].actualSeconds], ['', 12]);
   const basis = { ...extra.basis, start: 0, end: 0, id: 'routine' };
   book = saveGroups(saveSession(book, extra), { id: basis.id, basis, slots: [{ block: 0, exercise: 0, groups: [group] }] });
   const inProgress = live();
