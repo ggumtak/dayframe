@@ -209,8 +209,8 @@ export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
     now();
     return last;
   }
-  /** Whose the last letter of each memo was. */
-  const writers = new Map<string, object>();
+  /** Whose the last letter of each memo was, and the number of that change. */
+  const writers = new Map<string, { by: object; at: number }>();
   return {
     shown, subscribe, now, catchUp,
     /** The day its first notes are for. */
@@ -228,10 +228,10 @@ export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
     },
     /** For one editor, made from what is there now. */
     screen(): Edited & { id: number; stale(): boolean } {
-      const me = { seen: changes };
+      const made = changes, me = { seen: made };
       const stale = () => me.seen !== changes;
       return {
-        id: changes, shown, subscribe, stale, end, fail,
+        id: made, shown, subscribe, stale, end, fail,
         fresh() {
           const it = now();
           return !stale() && !it.ending && !it.closed;
@@ -244,10 +244,11 @@ export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
         memos: {
           ...memos,
           update(id, text, flush) {
-            // A letter is kept also where the editor is no longer the newest, unless the memo is another's by now.
-            if (stale() && (writers.get(id) ?? me) !== me) return;
-            writers.set(id, me);
+            // A letter is kept also where the editor is no longer the newest, unless the memo became another's since it was made.
+            const last = writers.get(id);
+            if (stale() && last && last.by !== me && last.at > made) return;
             change(me);
+            writers.set(id, { by: me, at: changes });
             memos.update(id, text, flush);
           },
         },
