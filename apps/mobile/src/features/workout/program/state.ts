@@ -221,7 +221,8 @@ export function logFromDraft(live: ProgramDraft, end: number): SessionLog | Sess
           const result = { ...meta.sets[k], kg, reps, restSeconds, done };
           if (timed(meta.groups.find(g => g.id === result.groupId))) {
             if (reps) result.actualSeconds = Number(reps);
-            else if (!done) delete result.actualSeconds;
+            // A regular record cannot show its seconds in the field, so an empty one there was not erased.
+            else if (program || !done) delete result.actualSeconds;
             result.reps = '';
           }
           return result;

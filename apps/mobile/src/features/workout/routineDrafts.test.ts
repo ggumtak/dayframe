@@ -1164,6 +1164,51 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual(sets.map(s => [s.reps, s.actualSeconds, s.done]), [['30', undefined, true], ['8', undefined, true], ['32', undefined, true]]);
   });
 
+  await t.test('going back to the first exercise of an older workout brings back its unit', async () => {
+    const bench = (id: string, name: string): SessionLog['blocks'][number][number] => ({
+      id, name, groups: [{ id: id + 'g', sets: 2, kind: 'work', reps: null, targetRpe: null }],
+      sets: [true, false].map((done, i) => ({ id: id + i, groupId: id + 'g', kg: '35', reps: '8', restSeconds: 90, done, actualRpe: null })),
+    });
+    const older: SessionLog = { ...prior, id: 'older', start: 3000, end: 4000, blocks: [[bench('b', 'Bench')],
+      [{ ...prior.blocks[0][0], id: 'p', name: 'Plank', sets: prior.blocks[0][0].sets.map(s => ({ ...s, id: 'p' + s.id })) }]] };
+    await storage.accessPrograms('first', book => saveSession(saveSession(book, prior), older));
+    await reopen(older.id);
+    const to = async (from: string, name: string) => {
+      await tap(from + ' 메뉴');
+      await act(async () => find('교체').onPress());
+      await type(exercise, name);
+      await tap('교체');
+    };
+    await to('Bench', 'Hold');
+    get('Hold 1세트 초');
+    await to('Hold', 'Bench');
+    await to('Plank', 'Lift');
+    get('Lift 1세트 횟수');
+    await to('Lift', 'Plank');
+    await tap('저장');
+    const { blocks } = phone.view().logs.find(log => log.id === older.id)!;
+    assert.deepEqual(blocks.flat().map(e => [e.name, e.sets.map(s => [s.kg, s.reps, s.actualSeconds])]), [
+      ['Bench', [['35', '8', undefined], ['35', '8', undefined]]],
+      ['Plank', [['', '', 30], ['', '', 31], ['', '', 32]]]]);
+  });
+
+  await t.test('seconds erased from an older workout are gone, checked before or after', async () => {
+    const older = structuredClone(prior);
+    Object.assign(older, { id: 'older', start: 3000, end: 4000 });
+    older.blocks.pop();
+    older.blocks[0][0].sets[0].done = false;
+    await storage.accessPrograms('first', book => saveSession(book, older));
+    await reopen(older.id);
+    await tap('Hold 1세트 완료');
+    await type('Hold 1세트 초', '');
+    await type('Hold 2세트 초', '');
+    await tap('저장');
+    const sets = () => phone.view().logs.find(log => log.id === older.id)!.blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.done]);
+    assert.deepEqual(sets(), [[undefined, '', true], [undefined, '', true], [32, '', true]]);
+    await reopen(older.id);
+    assert.equal(input('Hold 1세트 초'), '');
+  });
+
   await t.test('a warm-up counted in repetitions stays so when its exercise is added again', async () => {
     const mixed = structuredClone(prior);
     const [ex] = mixed.blocks[0];
