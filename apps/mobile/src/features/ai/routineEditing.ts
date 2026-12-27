@@ -32,10 +32,10 @@ type Edit =
 export type RoutineEdit = Edit & { routineOwner: string; title: string; detail: string };
 
 const setText = (sets: Sets) => sets.map(([kg, reps]) => kg + 'x' + reps).join(', ');
-/** The same on a card, where a number without a weight says what it is. With an empty set, how many there are. */
+/** The same on a card, where a number without a weight says what it is. An empty set is a dash, and only empty ones a count. */
 const shownSets = (sets: Sets, unit: (set: number) => Unit) => {
-  const said = sets.map(([kg, reps], i) => !reps ? kg && kg + 'kg' : (kg && kg + 'x') + reps + (kg && unit(i) !== '초' ? '' : unit(i))).filter(Boolean);
-  return [said.join(', '), said.length < sets.length && sets.length + '세트'].filter(Boolean).join(' · ');
+  const said = sets.map(([kg, reps], i) => !reps ? kg && kg + 'kg' : (kg && kg + 'x') + reps + (kg && unit(i) !== '초' ? '' : unit(i)));
+  return said.some(Boolean) ? said.map(set => set || '–').join(', ') : sets.length + '세트';
 };
 const restText = (sets: Sets) => [...new Set(sets.map(set => set[2]))].length > 1 ? sets.map(set => set[2]).join(', ') : String(sets[0][2]);
 const summary = ([label, sets]: Saved, unit: (set: number) => Unit = () => '회') => {

@@ -106,9 +106,9 @@ test('a new name never hides what stands beside it', () => {
     ['운동에서 루틴 메모라는 게 뭐야?', false, false],
     ['루틴 메모마다 다르게 적어 줘', false, false],
     ['루틴 순서인데 바꿔 줘', false, false],
-    ['등원 확인 습관 연결 키즈노트로 바꿔 줘', true, false],
-    ['습관에 연결 키움증권', true, false],
-    ['일기 쓰기 습관 루틴 메모잇으로 시작하게 바꿔 줘', true, false],
+    ['이게 루틴 메모네요. 어디서 바꿔요?', false, false],
+    ['이게 루틴 순서군요. 어떻게 바꿔요?', false, false],
+    ['이번 요청에만 일기와 일정 돌아보기를 포함하는 기능은 어떻게 꺼?', false, false],
     ['이게 AI 연결 키인가요?', false, false],
     ['AI 연결 키는요?', false, false],
     ['연결 키인가요?', false, false],
@@ -118,8 +118,21 @@ test('a new name never hides what stands beside it', () => {
   ] as const) assert.deepEqual(sent(text), [apps, feedback], text);
 });
 
+test('an app of the phone that is named is found, also when its name begins inside a new name', () => {
+  const phone = ['키즈노트', '키라키라', '메모잇', '메모지', '교보문고', '메모', '집중', '시계'].map(label => ({ label, package: 'app.' + label }));
+  for (const text of ['등원 확인 습관 연결 키즈노트로 바꿔 줘', '사진 찍기 습관 연결 키라키라로 바꿔 줘', '일기 쓰기 습관 루틴 메모잇으로 시작하게 바꿔 줘',
+    '일기 쓰기 습관 루틴 메모지 켜 줘', '영어랑 독서 25분씩 번갈아 집중하고 독서할 땐 교보문고 켜 줘']) {
+    assert.equal(needsInstalledApps(text, [], () => phone), true, text);
+    assert.equal(needsInstalledApps('응', [{ role: 'user', text }], () => phone), true, text);
+    assert.equal(needsInstalledApps(text, [], () => []), false, text);
+  }
+  // 메모 and 집중 are apps too, but here they are only the name. Without a word about apps, the phone is not even asked.
+  for (const text of ['루틴 메모네요', '벤치프레스 루틴 메모 고쳐 줘', '번갈아 집중이 뭐야?', 'AI 연결 키는요?']) assert.equal(needsInstalledApps(text, [], () => phone), false, text);
+  assert.equal(needsInstalledApps('시계 맞춰 줘', [], () => assert.fail()), false);
+});
+
 test('whatever is said around a new name, it sends nothing that the old name did not', () => {
-  const ends = `|은|는|이|가|을|를|에|에서|에는|에도|의|도|만|로|으로|과|와|랑|이랑|란|이란|라는 게|이라는 게|라고|이라고|라도|라면|라서|말고|마다|부터|까지|처럼|같은|보다|하고|조차|밖에|들|들은|예요?|이에요?|인가요?|는요?|였어?|인데|인지|입니다|이나|나|든지|커녕|지?|네|죠?|야|'|”|?|.|)|·| 좀|용|쯤|뿐`.split('|');
+  const ends = `|은|는|이|가|을|를|에|에서|에는|에도|의|도|만|로|으로|과|와|랑|이랑|란|이란|라는 게|이라는 게|라고|이라고|라도|라면|라서|말고|마다|부터|까지|처럼|같은|보다|하고|조차|밖에|들|들은|예요?|이에요?|인가요?|는요?|였어?|인데|인지|입니다|이나|나|든지|커녕|지?|네|죠?|야|'|”|?|.|)|·| 좀|용|쯤|뿐|네요|군요|거든|잖아|던데|였던`.split('|');
   const around = ['%', '% 뭐야?', "일기에서 '%", '내일 % 알려 줘', '오늘 %', '이게 AI %', '벤치프레스 %', '% 해제하는 법'];
   const more: string[] = [];
   for (const [was, now] of pairs) for (const end of ends) for (const text of around) {

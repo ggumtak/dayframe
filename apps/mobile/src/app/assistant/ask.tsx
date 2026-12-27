@@ -4138,7 +4138,7 @@ export default function AskAssistant() {
     }));
 
     // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
-    const wantsApps = needsInstalledApps(text, targetRoom.messages);
+    const wantsApps = needsInstalledApps(text, targetRoom.messages, getCachedInstalledApps);
     const contextTasks: CommandTaskInput[] = buildCommandTaskTree(
       liveOpen,
       (task) => {
