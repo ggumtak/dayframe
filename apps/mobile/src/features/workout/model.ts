@@ -108,12 +108,10 @@ export function current(d: Draft, warmups?: ReadonlySet<string>): ReturnType<typ
   return again ? current({ ...d, selected: pointed({ at: again, through: 0, skipped: [] }) }, warmups) : undefined;
 }
 
-/** Goes on to the next set and leaves this one open, to be done later. Only the set to do now can be skipped. */
-export function skip(d: Draft, id: string, warmups?: ReadonlySet<string>): Draft {
-  const spot = current(d, warmups);
-  if (!spot || spot.set.id !== id) return d;
-  const before = pointer(d.selected);
-  return { ...d, selected: pointed({ ...before, at: null, skipped: [...before.skipped.filter(s => s !== id), id] }) };
+/** Leaves this open set to be done after all others. Another one picked to be done now stays so. */
+export function skip(d: Draft, id: string): Draft {
+  const { at, through, skipped } = pointer(d.selected);
+  return { ...d, selected: pointed({ at: at === id ? null : at, through, skipped: [...skipped.filter(s => s !== id), id] }) };
 }
 
 export function replaceExercise(blocks: Block[], exercise: Exercise) {
@@ -159,7 +157,10 @@ function markRound(d: Draft, group: Block, exercise: Exercise, index: number, no
   const sets = exercise.sets.map(s => s === set ? { ...s, done: !s.done } : s);
   const blocks = replaceExercise(d.blocks, { ...exercise, sets });
   const marks = new Set([id]);
-  if (warmups?.has(id)) return { ...d, blocks, selected: point(d.selected, null, marks), lastAction: now };
+  // A clock set back since does not make this the earlier one. The rest goes by the clock as it is now.
+  const lastAction = Math.max(d.lastAction, now);
+  // It takes no place of its own in what can be taken back, but that does not end before it either.
+  if (warmups?.has(id)) return { ...d, blocks, selected: point(d.selected, null, marks), lastAction, undo: d.undo && { ...d.undo, lastAction } };
   if (set.done) {
     if (d.undo?.id === id) return { ...d, blocks, rest: d.undo.rest, selected: pointBack(d.selected, d.undo.selected, marks), lastAction: d.undo.lastAction, undo: null };
     return { ...d, blocks, selected: point(d.selected, id), rest: d.rest?.from === id ? null : d.rest };
@@ -173,7 +174,7 @@ function markRound(d: Draft, group: Block, exercise: Exercise, index: number, no
   const partner = turns.find((e, i) => i !== member && available(e));
   const rest = partner ? null : { from: id, start: now, end: set.seconds ? now + set.seconds * 1000 : null };
   const next = turns.slice(member + 1).find(available) ?? partner;
-  return { ...d, blocks, selected: point(d.selected, next?.sets[round].id ?? null, marks), rest, lastAction: now,
+  return { ...d, blocks, selected: point(d.selected, next?.sets[round].id ?? null, marks), rest, lastAction,
     undo: { id, rest: d.rest, selected: d.selected, lastAction: d.lastAction } };
 }
 
@@ -202,7 +203,7 @@ export function completeRemaining(d: Draft, now = Date.now(), warmups?: Readonly
   const { skipped } = pointer(d.selected);
   const partner = turns.some((e, i) => i !== spot.member && e.sets[round] && !e.sets[round].done && !skipped.includes(e.sets[round].id));
   const next: Draft = { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), selected: point(d.selected, null, ids),
-    lastAction: now, undo: null, rest: partner ? null :
+    lastAction: Math.max(lastAction, now), undo: null, rest: partner ? null :
       { from: timer.id, start: now, end: timer.seconds ? now + timer.seconds * 1000 : null } };
   return { next, before };
 }

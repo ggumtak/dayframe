@@ -82,6 +82,42 @@ class WorkoutStepsTest {
     assertEquals("모든 세트 완료", workoutLine(over, now + min))
   }
 
+  @Test fun pressesGoByTheirNumbersWhateverTheClockSaid() {
+    val late = start + 120 * min
+    val first = workout().with(listOf(press(1, PressKind.SKIP, "a1"), press(2, PressKind.SKIP, "b1"), done(3, "a2", late)))
+    assertEquals(late + 20_000, first.restEnd)
+    // An hour back: the rest is one from now, and the workout is not forgotten earlier for it.
+    val now = late - 60 * min
+    val next = first.with(done(4, "c1", now))
+    assertEquals(listOf(now, 0L, late + idle), listOf(next.restStart, next.restEnd, next.until))
+    assertEquals(listOf("a1", "b1"), next.steps!!.open.map { it.id })
+    // A set that is not the one to do any more is skipped all the same: it was when the button was pressed.
+    val picked = workout(text.replaceFirst("1\t0\t$idle\t\t", "1\t0\t$idle\tc1\t")).with(press(1, PressKind.SKIP, "a1"))
+    assertEquals(listOf("c1", listOf("a1")), listOf(picked.steps!!.current?.id, picked.steps.skipped))
+  }
+
+  @Test fun anAppThatCannotReadItsSetsLeavesTheRestThatWasPressed() {
+    val now = start + min
+    val sent = workout().copy(restStart = now, restEnd = now + 90_000, until = now + idle)
+    val skip = press(1, PressKind.REST, "$now")
+    val shown = sent.with(skip)
+    val bare = sent.copy(steps = null)
+    // The rest that was ended does not come back, one that was begun stays, and that also the next time it is sent.
+    assertEquals(0L, bare.over(shown, listOf(skip)).restEnd)
+    val check = listOf(done(1, "a1", now), done(2, "b1", now))
+    val rests = workout().with(check)
+    val kept = workout().copy(steps = null).over(rests, check)
+    assertEquals(listOf(now, now + 30_000, now + idle), listOf(kept.restStart, kept.restEnd, kept.until))
+    assertEquals(emptyList<WorkoutButton>(), workoutButtons(kept, now))
+    assertEquals(kept, workout().copy(steps = null).over(kept, check))
+    // With its sets, or once it has the presses, the app knows best. So it does of another workout.
+    assertEquals(sent, sent.over(shown, listOf(skip)))
+    assertEquals(bare, bare.over(shown, listOf(skip.copy(answered = true))))
+    assertEquals(bare, bare.over(shown, emptyList()))
+    assertEquals(bare, bare.over(shown.copy(session = "w0"), listOf(skip)))
+    assertEquals(bare, bare.over(null, listOf(skip)))
+  }
+
   @Test fun whatTheWorkoutHoldsAlreadyIsNotDoneTwice() {
     val presses = listOf(press(1, PressKind.SKIP, "a1"), press(2, PressKind.SKIP, "b1"))
     val here = workout().with(presses)

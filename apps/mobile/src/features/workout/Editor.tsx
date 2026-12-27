@@ -46,8 +46,8 @@ import type { Where } from './program/runningBooks';
 import { changed, createDraft, type EditedDraft, type Held, hold, type RunningDraft } from './runningDraft';
 
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
-/** `last`: 마지막 세트 시간에 마치기. */
-export type Commit = (value: Held, update: boolean, last: boolean, where: Where) => Promise<void>;
+/** `at`: when it was asked for, 0 for 마지막 세트 시간에 마치기. */
+export type Commit = (value: Held, update: boolean, at: number, where: Where) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 /** One recorded exercise, written like 최근 기록: 42.5×8, 42.5×7. A skipped set is a dash. */
 const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
@@ -96,7 +96,7 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, onRoutineEdit, links,
+export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
   unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
   details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
@@ -117,12 +117,14 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   initial: Draft; focused: boolean; logs: Entry[]; plans: Entry[];
   tips: Tips; persistTip: SaveTip; journal: WritingJournal;
   commit: Commit; close: (where?: Where) => Promise<void>;
+  /** For a running workout: saves again what could not be saved, and reads again what could not be read. */
+  retry?: () => void;
 }) {
   const live = !!running;
   const [own] = useState<EditedDraft>(() => running ?? createDraft(hold(initial, details, false, links), journal.history));
-  useLayoutEffect(() => own.open(), [own]);
-  // As it was drawn. What a press or a dialog does starts from `own.now()`.
-  const { draft: d, following, counts, meta, warmups, pressed, ending: busy, failed } = useSyncExternalStore(own.subscribe, own.now, own.now);
+  // As it was drawn. What a press or a dialog does starts from `own.now()`, which has all that was pressed in the status bar.
+  const { draft: d, following, counts, meta, warmups, pressed, ending, failed, closed } = useSyncExternalStore(own.subscribe, own.shown, own.shown);
+  const busy = ending || !!closed;
   const [detailId, showDetail] = useState<string>();
   const detail = detailId && meta.find(ex => ex.sets.some(s => s.id === detailId));
   const [mode, modeTo] = useState<Mode>(unfinished ? 'add' : 'main');
@@ -145,13 +147,13 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   const [confirmAll, askAll] = useState<string>();
   const [bulk, setBulk] = useState<BulkUndo & { pressed: number }>();
   // Not once a set was done in the status bar.
-  const undoBulk = bulk?.pressed === pressed.at ? bulk : undefined;
+  const undoBulk = bulk?.pressed === pressed.count ? bulk : undefined;
   /** The numbers a press on 지난번 replaced, until anything else changes. */
   const [reused, setReused] = useState<{ before: Exercise[][]; after: Exercise[][]; following: Map<string, Following> }>();
   const undoReuse = reused?.after === d.blocks ? reused : undefined;
   /** Finished sets without a weight that the user said were 맨몸. */
   const [confirmed, confirmBodyweight] = useState<ReadonlySet<string>>(() => new Set());
-  const report = () => own.set({ ...own.now(), failed: true });
+  const report = () => own.set({ ...own.shown(), failed: true });
   const { height, width, fontScale } = useWindowDimensions();
   const [line, measure] = useState(20);
   const scale = Math.max(fontScale, line / 20);
@@ -299,7 +301,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   }
   function go(next: Mode = 'main', id?: string) {
     hidePad();
-    const { draft: d } = own.now();
+    const { draft: d, closed } = own.now();
+    if (closed && next !== 'main') return;
     // Free search can find old names beyond the hint window. Build that
     // separate list only on demand, never during a render or on each key.
     if (next === 'swap') {
@@ -325,7 +328,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   /** `next` comes from `own.now()`, in the same breath. */
   function edit(next: Draft, nextFollowing = own.now().following, valueOnly = false, preferred?: Entry, changes?: ExerciseGroups[]) {
     const now = own.now();
-    if (now.ending) return;
+    if (now.ending || now.closed) return;
     if (now.noted && !valueOnly && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
       return;
@@ -338,7 +341,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   }
   /** Opens the exercise of the set to do now, if that was another one. */
   function follow(before: Held) {
-    const now = own.now(), spot = current(now.draft, now.warmups);
+    const now = own.shown(), spot = current(now.draft, now.warmups);
     if (spot && spot.set.id !== current(before.draft, before.warmups)?.set.id) expand(new Set([spot.exercise.id]));
   }
   /** What a program prescribes keeps its unit after a swap. An exercise added by hand takes that of the new one. */
@@ -359,7 +362,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     return plan || live ? timeSets(groups, id, plan?.seconds) : undefined;
   }
   function switchExercise(ex: Exercise, name: string, reuse: boolean, preferred?: Entry) {
-    const { draft: d, following, meta } = own.now();
+    const { draft: d, following, meta, closed } = own.now();
+    if (closed) return;
     const swapped = perform(own.memos.apply(d), ex, name, previous, reuse);
     const prior = program && meta.find(e => e.id === ex.id);
     const next = prior && prior.plannedExerciseId ? prescribedSwap(swapped, prior) : swapped;
@@ -428,8 +432,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   }
   /** `was`: the state of the set that was pressed. If it is not that any more, what was wanted is done already. */
   function check(id: string, was: boolean) {
-    const { draft: d, warmups } = own.now();
-    if (!d.blocks.some(g => g.some(e => e.sets.some(s => s.id === id && s.done === was)))) return;
+    const { draft: d, warmups, closed } = own.now();
+    if (closed || !d.blocks.some(g => g.some(e => e.sets.some(s => s.id === id && s.done === was)))) return;
     setBulk(undefined);
     const next = mark(d, id, clock(), warmups);
     if (next.undo?.id === id) haptic.tap();
@@ -437,18 +441,18 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     hidePad();
   }
   function completeAll() {
-    const { draft: d, warmups } = own.now();
-    const open = confirmAll && find(confirmAll)?.sets.find(s => !s.done && !warmups.has(s.id));
+    const { draft: d, warmups, closed, pressed } = own.now();
+    const open = !closed && confirmAll && find(confirmAll)?.sets.find(s => !s.done && !warmups.has(s.id));
     if (!open) return;
     // A press may have gone on to a partner since it was asked.
     const here = current(d, warmups)?.exercise.id === confirmAll;
     const result = completeRemaining(here ? d : { ...d, selected: point(d.selected, open.id) }, clock(), warmups);
     if (!result) return;
-    setBulk({ ...result.before, pressed: own.now().pressed.at });
+    setBulk({ ...result.before, pressed: pressed.count });
     edit(result.next);
   }
   function undoAll() {
-    if (!bulk || bulk.pressed !== own.now().pressed.at) return;
+    if (!bulk || own.now().closed || bulk.pressed !== own.now().pressed.count) return;
     edit(undoRemaining(own.now().draft, bulk));
     setBulk(undefined);
   }
@@ -502,7 +506,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     showPad(next);
   }
   function save(update = false, last = false) {
-    void own.end((value, where) => commit(value, update, last, where)).catch(() => { if (live) modeTo('main'); });
+    const at = last ? 0 : clock();
+    void own.end((value, where) => commit(value, update, at, where)).catch(() => { if (live) modeTo('main'); });
   }
   // Sheet calls onExited while scheduling its unmount. Wait for that commit
   // (including the modal's focus restoration) before focusing a number field.
@@ -585,6 +590,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   }
   function register(name: string, plan: Plan) {
     const { draft: d, following, meta } = own.now();
+    if (own.now().closed) return false;
     const made = newExercise(name, live ? plan : { ...plan, last: undefined });
     const next = changeBlocks(d, [...d.blocks, [made.exercise]]);
     if (own.now().noted && !supportsGroups(next)) {
@@ -605,7 +611,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       draft: () => d, back: () => go(), leave,
       pressed: before => {
         // As after a check here, its next digit would change a set that is done.
-        const { pressed } = own.now();
+        const { pressed } = own.shown();
         if (pad?.id === pressed.id && pressed.at !== before.pressed.at) hidePad();
         follow(before);
       },
@@ -676,8 +682,9 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       note: (id, text, names) => replace(id, ex => ({ ...ex, note: writeAlternatives(ex.name, text, names) })),
       reuse: (id, setId, values) => { if (!past) reuse(id, setId, values); },
       value: (id, setId, change) => {
-        const { meta } = own.now(), ex = find(id);
-        if (!ex) return;
+        const { pressed } = own.shown(), { meta, pressed: latest } = own.now(), ex = find(id);
+        // This digit was for a set that turns out to be done in the status bar.
+        if (!ex || (latest.count !== pressed.count && latest.id === setId)) return;
         if (own.now().noted && !('done' in change)) {
           const duration = timed(groupOf(meta.find(row => row.id === id), setId));
           if ((change.field === 'reps' && (change.value.length > 9 || (duration && +change.value > 86400))) ||
@@ -698,13 +705,17 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     };
   });
 
-  useEffect(() => {
-    let before = own.now();
-    return own.subscribe(() => {
-      const now = own.now(), last = before;
+  useLayoutEffect(() => {
+    let before = own.shown();
+    const stop = own.subscribe(() => {
+      const now = own.shown(), last = before;
       before = now;
       if (now.pressed !== last.pressed) actions.current.pressed(last);
     });
+    const close = own.open();
+    // What was pressed while it was not here is in it before anything is seen.
+    own.now();
+    return () => { stop(); close(); };
   }, [own]);
 
   const valid = !!d.name.trim() && !!d.blocks.length;
@@ -852,13 +863,13 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
           else if (mode !== 'main') go();
           else leave();
         }} />}
-      {failed && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => { if (live) void own.save(); else save(); }} />}
+      {(failed || closed) && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => { if (live) retry?.(); else save(); }} />}
       <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
         {panel()}
         {/* Keep the default-change undo clear of the live action bar. */}
         {live && focused && inList && !typing && <ToastHost bottomOffset={BAR + 2 * space.sm} />}
       </View>
-      {pad && <NumberPad field={pad.field} scale={scale} record={!!recording} ready={recording?.ready} next={advance} hide={hidePad} />}
+      {pad && !closed && <NumberPad field={pad.field} scale={scale} record={!!recording} ready={recording?.ready} next={advance} hide={hidePad} />}
     </ExerciseOverlay>
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {
@@ -868,7 +879,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       }} />}
     {live && <FinishSheet visible={mode === 'finish'} draft={d} {...{ counts, busy, stale, save, large, width, height, warmups, meta, confirmed }} extra={condition}
       confirm={rows => confirmBodyweight(ids => new Set([...ids, ...rows.flatMap(row => row.ids)]))}
-      close={() => { if (!busy) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
+      close={() => { if (!ending) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
       jump={issue => { jump.current = issue; go(); }}
       discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: cancel }); } }} />}
     <ConfirmSheet visible={!!asked} title={(asked?.name ?? '') + ' 남은 세트를 모두 완료할까요?'}

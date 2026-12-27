@@ -91,7 +91,7 @@ internal fun unsettled(presses: List<Press>, workout: Workout?) = presses.filter
   !it.answered || (it.session == workout?.session && it.n > (workout.steps?.applied ?: Long.MAX_VALUE))
 }
 
-/** The workout after the presses that were not in it yet. */
+/** The workout after the presses that were not in it yet. They go by their numbers alone, whatever the clock said. */
 internal fun Workout.with(presses: List<Press>) = presses.fold(this) { workout, press -> workout.with(press) }
 
 internal fun Workout.with(press: Press): Workout {
@@ -100,8 +100,8 @@ internal fun Workout.with(press: Press): Workout {
   val next = copy(steps = steps.copy(applied = press.n))
   return when (press.kind) {
     PressKind.DONE -> next.done(press)
-    PressKind.SKIP -> if (steps.current?.id != press.key || steps.print(steps.current) != press.print) next else
-      next.copy(steps = next.steps!!.copy(at = null, skipped = steps.skipped - press.key + press.key))
+    PressKind.SKIP -> if (steps.open.none { it.id == press.key && steps.print(it) == press.print }) next else
+      next.copy(steps = next.steps!!.copy(at = steps.at.takeIf { it != press.key }, skipped = steps.skipped - press.key + press.key))
     PressKind.REST -> if (restStart == 0L || restStart.toString() != press.key) next else next.copy(restStart = 0L, restEnd = 0L)
   }
 }
@@ -112,18 +112,26 @@ private fun Workout.done(press: Press): Workout {
   val now = press.at
   val set = steps.open.find { it.id == id && steps.print(it) == press.print } ?: return this
   val left = steps.copy(open = steps.open - set, skipped = steps.skipped - id)
-  // The app went on since: the set counts, but the clocks are those of what came later.
-  if (now < until - steps.idle) return copy(steps = left.copy(at = steps.at.takeIf { it != id }))
-  if (set.isWarmup) return copy(until = now + steps.idle, steps = left.copy(at = null))
+  // A clock set back since does not make this the earlier one. The rest goes by the clock as it is now.
+  val until = maxOf(until, now + steps.idle)
+  if (set.isWarmup) return copy(until = until, steps = left.copy(at = null))
   // The rest comes after the round, not between partners. One that was skipped is not waited for.
   val partners = steps.open.filter { it.turn == set.turn && it.id != id && it.id !in steps.skipped }
   val next = partners.find { steps.open.indexOf(it) > steps.open.indexOf(set) } ?: partners.firstOrNull()
   val rests = next == null
   return copy(
     restStart = if (rests) now else 0L, restEnd = if (rests && set.restSeconds > 0L) now + set.restSeconds * 1000L else 0L,
-    until = now + steps.idle, steps = left.copy(at = next?.id),
+    until = until, steps = left.copy(at = next?.id),
   )
 }
+
+/**
+ * What the app sent, over what is shown (`before`). Without its sets (`steps`) the app could not read all of its own
+ * workout, and has not taken in what was pressed: the rest that came of that stays as it is.
+ */
+internal fun Workout.over(before: Workout?, presses: List<Press>): Workout =
+  if (steps != null || before?.session != session || presses.none { it.session == session && !it.answered }) this
+  else copy(restStart = before.restStart, restEnd = before.restEnd, until = maxOf(until, before.until))
 
 /** A button as it stands on the notification: it answers only for the set, as it was then, or the rest it was drawn for. */
 internal data class WorkoutButton(val kind: PressKind, val key: String, val print: String = "") {

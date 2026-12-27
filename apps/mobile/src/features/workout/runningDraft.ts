@@ -13,12 +13,14 @@ export interface Held {
   meta: ExerciseGroups[]; warmups: ReadonlySet<string>;
   /** Its sets have notes (warm-up, seconds, effort), which are kept with it. */
   noted: boolean;
-  /** The set done last in the status bar, and when. */
-  pressed: { id: string; at: number };
+  /** The set done last in the status bar, when that was taken in, and how many were in all. */
+  pressed: { id: string; at: number; count: number };
   /** Being finished or discarded: nothing changes it any more. */
   ending: boolean;
   /** The last save did not work. */
   failed: boolean;
+  /** It takes no input: Android cannot say what was pressed, or its notes cannot be read. */
+  closed: '' | 'presses' | 'notes';
 }
 const count = (draft: Draft, warmups: ReadonlySet<string>, before?: Held['counts']) => {
   const next = setCounts(draft.blocks, warmups);
@@ -26,7 +28,8 @@ const count = (draft: Draft, warmups: ReadonlySet<string>, before?: Held['counts
 };
 export function hold(draft: Draft, meta: ExerciseGroups[] | undefined, live: boolean, following = initialFollowing(draft, live)): Held {
   const warmups = warmupIds(meta ?? []);
-  return { draft, following, meta: meta ?? [], warmups, noted: !!meta, counts: count(draft, warmups), pressed: { id: '', at: 0 }, ending: false, failed: false };
+  return { draft, following, meta: meta ?? [], warmups, noted: !!meta, counts: count(draft, warmups), pressed: { id: '', at: 0, count: 0 },
+    ending: false, failed: false, closed: '' };
 }
 export function changed(now: Held, draft: Draft, following = now.following, meta = now.meta): Held {
   const warmups = meta === now.meta ? now.warmups : warmupIds(meta);
@@ -48,7 +51,10 @@ export function createDraft(first: Held, note: (draft: Draft, value: MemoDraft) 
   let now = first;
   const listeners = new Set<() => void>();
   const it = {
+    /** What any change starts from, always asked for in the same breath as it is made. */
     now: () => now,
+    /** As it is drawn. */
+    shown: () => now,
     subscribe(fn: () => void) {
       listeners.add(fn);
       return () => { listeners.delete(fn); };
@@ -84,21 +90,29 @@ export type EditedDraft = ReturnType<typeof createDraft>;
  * The one copy of a running workout, whoever shows or changes it: any number of screens, or none. All changes go through
  * `update`, at once and one after the other. Saves follow one after the other as well, and each writes what is there as
  * it begins, so none can bring back an older state. `free` is called whenever nothing here is newer than on the disk.
+ *
+ * What was pressed in the status bar always comes first: `now` takes it in before it says anything, so whatever is done
+ * in the app sees its result, and no press can undo it later. That is one short question to Android. While it cannot be
+ * answered, or the notes of the workout cannot be read, nothing changes it. Nothing keeps it closed but the last answer:
+ * each new question can open it again.
  */
 export function createRunning(kept: Kept, disk: Disk, free: () => void, clock = () => Date.now()) {
   let where: Kept = kept;
-  let screens = 0, changes = 0, written = 0, over = false;
+  let screens = 0, changes = 0, written = 0, jobs = 0, over = false;
   let last: Promise<unknown> = Promise.resolve();
   /** The save that was asked for and has not begun. */
   let next: { preferred?: Preferred; done: Promise<void> } | undefined;
-  const first = (value: Kept) => hold(value.draft, value.place === 'plain' ? undefined : value.exercises, true);
+  /** What Android still keeps. `asked`: in this breath, in which every answer is the same. */
+  let waiting: WorkoutPress[] = [], asked = false;
+  const first = (value: Kept): Held => ({ ...hold(value.draft, value.place === 'plain' ? undefined : value.exercises, true), closed: value.locked ? 'notes' : '' });
   const base = createDraft(first(kept), (_draft, value) => { changes++; return disk.note(value); });
-  const { now, set, memos } = base;
-  const whole = () => ({ ...now(), draft: memos.apply(now().draft) });
-  const clean = () => !next && !now().ending && changes === written;
+  const { shown, set, memos } = base;
+  const whole = () => ({ ...shown(), draft: memos.apply(shown().draft) });
+  const clean = () => !next && !shown().ending && changes === written;
   const idle = () => !screens && (over || clean());
   function queue(job: () => Promise<void>) {
-    const done = last.then(job);
+    jobs++;
+    const done = last.then(job).finally(() => { jobs--; });
     last = done.catch(() => {}).then(() => { if (idle()) free(); });
     return done;
   }
@@ -113,70 +127,88 @@ export function createRunning(kept: Kept, disk: Disk, free: () => void, clock = 
     mine.done = queue(async () => {
       if (next === mine) next = undefined;
       if (over) return;
-      const upTo = changes;
-      try { await disk.write(where, whole(), mine.preferred); }
-      catch (error) { set({ ...now(), failed: true }); throw error; }
+      const upTo = changes, value = whole();
+      try { await disk.write(where, value, mine.preferred); }
+      catch (error) { set({ ...shown(), failed: true }); throw error; }
       written = upTo;
-      if (now().failed) set({ ...now(), failed: false });
+      if (shown().failed) set({ ...shown(), failed: false });
+      answer(value.draft);
     });
     mine.done.catch(() => { /* It shows on the screen, and is tried again. */ });
     return mine.done;
   }
-  function take(presses: WorkoutPress[]) {
-    const { draft, following, meta, noted } = now(), { through } = pointer(draft.selected);
-    const fresh = presses.filter(press => press.n > through);
-    if (!fresh.length) return;
-    const after = applyPresses(draft, fresh, meta, where.sure), done = fresh.findLast(press => press.kind === 'done');
+  /** Android may forget what `saved` holds. */
+  function answer(saved: Draft) {
+    const { through } = pointer(saved.selected), held = waiting.filter(press => press.n <= through);
+    waiting = waiting.filter(press => press.n > through);
+    disk.answer(held);
+  }
+  function read() {
+    try { waiting = disk.presses(); } catch { waiting = disk.presses(); }
+    const { draft, following, meta, noted, pressed } = shown(), { through } = pointer(draft.selected);
+    const fresh = waiting.filter(press => press.n > through);
+    if (!fresh.length) return false;
+    const after = applyPresses(draft, fresh, meta, where.sure), done = fresh.filter(press => press.kind === 'done');
     changes++;
-    set({ ...changed(now(), after, following, noted ? reconcile(after, meta) : meta), pressed: done ? { id: done.key, at: clock() } : { ...now().pressed } });
+    set({ ...changed(shown(), after, following, noted ? reconcile(after, meta) : meta),
+      pressed: done.length ? { id: done.at(-1)!.key, at: clock(), count: pressed.count + done.length } : { ...pressed } });
+    return true;
+  }
+  function now(): Held {
+    if (asked || over || shown().ending) return shown();
+    asked = true;
+    void Promise.resolve().then(() => { asked = false; });
+    let closed: Held['closed'] = where.locked ? 'notes' : '', fresh = false;
+    if (!closed) try { fresh = read(); } catch { closed = 'presses'; }
+    if (shown().closed !== closed) set({ ...shown(), closed });
+    if (closed) return shown();
+    if (clean() && !shown().failed) answer(shown().draft);
+    else if (fresh || !jobs) void save();
+    return shown();
   }
   return {
-    ...base,
+    ...base, now,
     update(fn: (now: Held) => Held, preferred?: Preferred) {
-      if (now().ending) return Promise.resolve();
-      set(fn(now()));
+      if (now().ending || shown().closed) return Promise.resolve();
+      set(fn(shown()));
       changes++;
       return save(preferred);
     },
     save: () => save(),
-    sure: () => where.sure,
-    /**
-     * Resolves once they are on the disk with everything else. Not while it ends: `end` takes them itself. And not while
-     * its notes are missing: what a button was for cannot be told.
-     */
-    press(presses: WorkoutPress[]): Promise<void> | undefined {
-      if (now().ending || !where.sure) return;
-      take(presses);
-      return clean() ? Promise.resolve() : save();
+    /** Takes in what was pressed, and saves what could not be saved before. Resolves once that is over, however it went. */
+    catchUp(): Promise<unknown> {
+      now();
+      return last;
     },
     /** As it is on the disk now: before a screen shows it, or once its notes can be read again. */
     refresh(value: Kept) {
-      if (idle() || (!where.sure && value.sure && clean())) {
+      if (idle() || (where.locked && !value.locked) || (!where.sure && value.sure && clean())) {
         where = value;
-        set({ ...first(value), pressed: now().pressed });
+        asked = false;
+        set({ ...first(value), pressed: shown().pressed });
       }
     },
     /**
      * Finishes or discards it with everything pressed up to now. If Android cannot say what that is, or `write` fails, it
      * runs on.
      */
-    end(write: (value: Held, where: Where) => Promise<void>): Promise<void> {
-      if (now().ending) return Promise.resolve();
-      set({ ...now(), ending: true });
+    async end(write: (value: Held, where: Where) => Promise<void>): Promise<void> {
+      if (now().ending) return;
+      if (shown().closed) throw new Error('Workout closed');
+      set({ ...shown(), ending: true });
       memos.cancel();
-      return queue(async () => {
+      await queue(async () => {
         try {
-          let presses;
-          try { presses = disk.presses(); } catch { presses = disk.presses(); }
-          take(presses);
+          // The buttons stand until it is over.
+          read();
           await write(whole(), where);
-          over = true;
-          written = changes;
-          disk.answer(presses);
         } catch (error) {
-          set({ ...now(), ending: false, failed: true });
+          set({ ...shown(), ending: false, failed: true });
           throw error;
         }
+        over = true;
+        written = changes;
+        disk.answer(waiting);
       });
     },
     open() {

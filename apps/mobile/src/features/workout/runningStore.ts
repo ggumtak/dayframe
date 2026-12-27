@@ -55,6 +55,16 @@ function create(owner: string, kept: Kept) {
     if (running.get(key) === it) running.delete(key);
   });
   running.set(key, it);
+  // One drawn and only then shown may have been put away in between, and the workout gone on without it.
+  const { open } = it;
+  it.open = () => {
+    if (running.get(key) !== it) {
+      running.set(key, it);
+      const now = readRunning(runningBooks(owner), kept.draft.id, kept.date);
+      if (now) it.refresh(now);
+    }
+    return open();
+  };
   return it;
 }
 /** The running workout `id`, the same one for all who ask. Null: it runs no more. Undefined: that cannot be said now. */
@@ -69,17 +79,24 @@ function find(owner: string, id: string, date?: string) {
 }
 /** For its screen, which was given `draft`. `date`: the day of its first notes. */
 export const openRunning = (owner: string, draft: Draft, date: string) =>
-  find(owner, draft.id, date) ?? create(owner, { place: 'plain', date, draft, exercises: [], sure: false });
+  find(owner, draft.id, date) ?? create(owner, { place: 'plain', date, draft, exercises: [], sure: false, locked: true });
 
 /** Its notes could not be read as its screen opened. They may be now. */
-export const readAgain = (owner: string, id: string, date: string) => void find(owner, id, date);
+export const readAgain = (owner: string, id: string, date: string) => void find(owner, id, date)?.now();
 
-/** Applies what was pressed in the status bar, and saves what could not be saved before. */
+/**
+ * Takes in what was pressed in the status bar, saves what could not be saved before, and opens what is closed: at once
+ * for a workout that is there already, so nothing done on its screen comes before it.
+ */
 export async function catchUp(owner: string) {
-  for (const [key, it] of running) {
-    if (!key.startsWith(owner + ' ') || !it.now().failed) continue;
-    if (find(owner, it.now().draft.id) === null) running.delete(key);
-    else void it.save();
+  const here = () => [...running].filter(([key]) => key.startsWith(owner + ' '));
+  const again = () => {
+    for (const [key, it] of here()) if (find(owner, it.shown().draft.id) === null) running.delete(key); else void it.catchUp();
+  };
+  again();
+  if (here().some(([, it]) => it.shown().closed === 'notes')) {
+    await accessWorkoutPair(owner).catch(() => {});
+    again();
   }
   await presses.apply(owner, async () => {
     // Both books, or neither: what one alone says of a workout with warm-ups would be wrong.
@@ -88,8 +105,11 @@ export async function catchUp(owner: string) {
   });
 }
 
-/** `last`: it ended with its last set. `update`: 루틴에도 반영. `archiveOnly`: its program does not go on. */
-export const finishWorkout = (owner: string, where: Where, { draft, meta }: Held, update: boolean, last: boolean, archiveOnly: boolean) =>
+/**
+ * `end`: when that was asked for, 0 for the time of its last set. It never ends before that one. `update`: 루틴에도 반영.
+ * `archiveOnly`: its program does not go on.
+ */
+export const finishWorkout = (owner: string, where: Where, { draft, meta }: Held, update: boolean, end: number, archiveOnly: boolean) =>
   access(owner, where.place, pair =>
-    finishRunning(keepRunning(pair, where, draft, meta), where.place, draft, last ? draft.lastAction : Date.now(), update, archiveOnly));
+    finishRunning(keepRunning(pair, where, draft, meta), where.place, draft, Math.max(end, draft.lastAction), update, archiveOnly));
 export const discardWorkout = (owner: string, { place }: Where, id: string) => access(owner, place, pair => dropRunning(pair, place, id));

@@ -1,6 +1,6 @@
 import type { ExerciseGroups } from '../../../../../packages/shared/workoutProgram.ts';
 import type { WorkoutPress } from '../../../modules/focus-live-notification';
-import { current, type Draft, type Exercise, type Lift, mark, packed, point, pointed, pointer, sequence, skip, weight } from './model.ts';
+import { current, type Draft, type Exercise, type Lift, mark, packed, pointed, pointer, sequence, skip, weight } from './model.ts';
 import { copy } from './program/copy.ts';
 import { groupOf, timed, warmupIds } from './program/live.ts';
 import type { RunningDraft } from './runningDraft.ts';
@@ -45,9 +45,10 @@ export function workoutSteps(d: Draft, meta: ExerciseGroups[], idle: number): st
 }
 
 /**
- * One press in the status bar, as if it had been made on the screen at that moment. The draft keeps how far it got, in
- * the same write: each press counts once, also if the app ends right after. `sure`: whether `meta` is what is known of
- * its sets. Else the kind of a set cannot say that it is another.
+ * One press in the status bar, as if it had been made on the screen. Presses go by their numbers alone: each finds the
+ * workout as the one before it left it, whatever the clock said. The draft keeps how far it got, in the same write: each
+ * counts once, also if the app ends right after. `sure`: whether `meta` is what is known of its sets. Else the kind of a
+ * set cannot say that it is another.
  */
 export function applyPress(d: Draft, { n, kind, key, print, at }: WorkoutPress, meta: ExerciseGroups[] = [], sure = true, warmups = warmupIds(meta)): Draft {
   const { through, skipped } = pointer(d.selected);
@@ -61,12 +62,7 @@ export function applyPress(d: Draft, { n, kind, key, print, at }: WorkoutPress, 
       text.split(',', 3).join() === print.split(',', 3).join();
     // Done in the app meanwhile, it stays done. Changed there, it is not what the button said.
     if (exercise && set && !set.done && said(textOf(exercise, set, meta, warmups))) {
-      next = kind === 'skip' ? skip(d, key, warmups) : mark(d, key, at, warmups);
-      if (kind === 'done' && at < d.lastAction) {
-        // The app went on since: the set counts, but the clocks and the current set are those of what came later.
-        const now = pointer(d.selected).at;
-        next = { ...next, rest: d.rest, lastAction: d.lastAction, undo: d.undo, selected: point(d.selected, now === key ? null : now, new Set([key])) };
-      }
+      next = kind === 'skip' ? skip(d, key) : mark(d, key, at, warmups);
     }
   }
   return { ...next, selected: pointed({ ...pointer(next.selected), through: n }) };
@@ -81,7 +77,7 @@ type Native = {
   workoutPressesDone?(ns: number[]): void;
 };
 /** The running workout `id`. Null: it runs no more. Undefined: that cannot be said now. */
-export type FindRunning = (id: string) => Pick<RunningDraft, 'press'> | null | undefined;
+export type FindRunning = (id: string) => Pick<RunningDraft, 'catchUp'> | null | undefined;
 /** The name Android knows a running workout by. A press waits for the account it was made in. */
 export const sessionName = (owner: string, id: string) => owner + ' ' + id;
 
@@ -90,42 +86,29 @@ export const sessionName = (owner: string, id: string) => owner + ' ' + id;
  * (`workoutPressesDone`); it has shown and timed it long before.
  */
 export function createPresses(native: Native | null) {
-  let again: { owner: string; open: () => Promise<FindRunning> } | undefined;
-  let running: Promise<void> | undefined;
   /** What is not saved yet of `owner`, or of one workout. Throws if Android cannot say. */
   function read(owner: string, id = '') {
     if (!native?.workoutPresses || !native.workoutPressesDone) return [];
     return native.workoutPresses().filter(({ session }) => id ? session === sessionName(owner, id) : session.startsWith(owner + ' '));
   }
   function done(presses: WorkoutPress[]) {
-    if (presses.length) native?.workoutPressesDone?.(presses.map(press => press.n));
-  }
-  async function round({ owner, open }: NonNullable<typeof again>) {
-    const all = read(owner);
-    if (!all.length) return;
-    const find = await open();
-    for (const session of new Set(all.map(press => press.session))) {
-      const presses = all.filter(press => press.session === session);
-      try {
-        const workout = find(session.slice(owner.length + 1));
-        const saved = workout?.press(presses);
-        if (saved) await saved;
-        if (saved || workout === null) done(presses);
-      } catch { /* These stay with Android for the next time. */ }
-    }
+    try { if (presses.length) native?.workoutPressesDone?.(presses.map(press => press.n)); }
+    catch { /* They come again, and are known. */ }
   }
   return {
     read, done,
-    /** Applies what is waiting for `owner`. What cannot be saved now stays with Android for the next time. */
-    apply(owner: string, open: () => Promise<FindRunning>): Promise<void> {
-      again = { owner, open };
-      return running ??= (async () => {
-        while (again) {
-          const now = again;
-          again = undefined;
-          try { await round(now); } catch { /* They stay as well. */ }
+    /** Has each workout of `owner` take in what is waiting for it. One that runs no more has no use for it. */
+    async apply(owner: string, open: () => Promise<FindRunning>): Promise<void> {
+      try {
+        const all = read(owner);
+        if (!all.length) return;
+        const find = await open();
+        for (const session of new Set(all.map(press => press.session))) {
+          const workout = find(session.slice(owner.length + 1));
+          if (workout === null) done(all.filter(press => press.session === session));
+          else await workout?.catchUp();
         }
-      })().finally(() => { running = undefined; });
+      } catch { /* They stay with Android for the next time. */ }
     },
   };
 }

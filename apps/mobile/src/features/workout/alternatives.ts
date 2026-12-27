@@ -1,4 +1,4 @@
-import { clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, replaceExercise } from './model.ts';
+import { clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, point, pointer, replaceExercise } from './model.ts';
 import { type previousByExercise, previousSet } from './previous.ts';
 import { splitIds } from './rounds.ts';
 
@@ -95,8 +95,10 @@ export function perform(d: Draft, ex: Exercise, name: string, previous: ReturnTy
     const last = match ? { kg: match[0], reps: match[1] } : null;
     return { ...s, kg: reuse && last ? last.kg : '', reps: reuse && last ? last.reps : '', last };
   });
+  // What was skipped was a set of the exercise before.
+  const selected = point(d.selected, pointer(d.selected).at, new Set(sets.map(s => s.id)));
   if (remaining.length === original.sets.length) {
-    return { ...d, blocks: replaceExercise(d.blocks, { ...ex, name, sets }) };
+    return { ...d, selected, blocks: replaceExercise(d.blocks, { ...ex, name, sets }) };
   }
   // Fresh ids also isolate both cards from a pending memo journal for the
   // old id. The caller snapshots that text into the completed portion first.
@@ -104,6 +106,6 @@ export function perform(d: Draft, ex: Exercise, name: string, previous: ReturnTy
   const finished = { ...original, id: oldId, sets: original.sets.filter(s => s.done) };
   const next: Exercise = { id: newId, name, sets };
   if (ex.note) next.note = ex.note;
-  return { ...d, blocks: d.blocks.map(g => g !== group ? g :
+  return { ...d, selected, blocks: d.blocks.map(g => g !== group ? g :
     g.flatMap(e => e === original ? [finished, next] : [e])) };
 }

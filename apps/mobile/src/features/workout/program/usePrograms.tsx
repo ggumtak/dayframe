@@ -177,7 +177,7 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
     } catch { showToast(copy.protected, { tone: 'error' }); }
   }
   return {
-    view, date, legacy, detached, pending: !visited || (book === undefined && !failure), failure,
+    view, date, legacy, detached, pending: !visited || (book === undefined && !failure), failure: failure && !book,
     retryRead, sheets, show, weeks, openWeeks,
     recover: () => { if (current && detached) void run(() => accessWorkoutPair(owner, pair => recoverRegular(pair, current))); },
     skip: () => { if (active?.day?.optional) jump(active, nextDay(active.template, active.day)); },

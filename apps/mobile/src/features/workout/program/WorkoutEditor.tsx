@@ -8,7 +8,7 @@ import type { Tips } from '../../../../../../packages/shared/workoutWriting';
 import { Editor } from '../Editor';
 import { RoutineEditor } from '../RoutineEditor';
 import { archive, type Draft, type Entry } from '../model';
-import { discardWorkout, finishWorkout, openRunning, readAgain } from '../runningStore';
+import { catchUp, discardWorkout, finishWorkout, openRunning, readAgain } from '../runningStore';
 import { saveEntry, saveTip, type WorkoutBook } from '../state';
 import { copy } from './copy';
 import { historyEntry, historyIds, initialGroups, supportsGroups } from './live';
@@ -42,7 +42,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     return { running, initial, details, origin, record, basis: extra, date };
   });
   const { running: workout, details, origin, basis } = opened;
-  useEffect(() => { if (workout && !workout.sure() && !legacy) readAgain(owner, draft.id, date); }, [workout, legacy, owner, draft.id, date]);
+  useEffect(() => { if (workout?.shown().closed && !legacy) readAgain(owner, draft.id, date); }, [workout, legacy, owner, draft.id, date]);
   const day = useMemo(() => {
     if (!origin || !live) return;
     try { return programTemplate(view.readable, origin.id).days.find(d => dayKey(d) === dayKey(origin.day)); }
@@ -79,9 +79,10 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     program={!!origin} view={view} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
-    commit={async (value, update, last, where) => {
-      const { draft: d, meta } = value, end = d.source?.end || Date.now();
-      if (workout) await finishWorkout(owner, where, value, update, last, archiveOnly);
+    retry={() => void catchUp(owner)}
+    commit={async (value, update, at, where) => {
+      const { draft: d, meta } = value, end = d.source?.end || at;
+      if (workout) await finishWorkout(owner, where, value, update, at, archiveOnly);
       else if (origin) {
         await accessPrograms(owner, book => {
           const old = opened.record;

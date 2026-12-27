@@ -79,10 +79,10 @@ internal object WorkoutLive {
     queue.post { try { runCatching { work() } } finally { done() } }
   }
   /** Until all that was asked for before is done. False if that takes too long. */
-  private fun await(): Boolean {
+  private fun await(ms: Long): Boolean {
     val done = CountDownLatch(1)
     queue.post { done.countDown() }
-    return done.await(2, TimeUnit.SECONDS)
+    return done.await(ms, TimeUnit.MILLISECONDS)
   }
 
   private var service: WorkoutRestService? = null
@@ -124,13 +124,15 @@ internal object WorkoutLive {
     return FocusLiveRenderer.canShow(app)
   }
 
-  private fun showNow(app: Context, sent: Workout, steps: String, alertTitle: String, alertBody: String) {
+  private fun showNow(app: Context, told: Workout, steps: String, alertTitle: String, alertBody: String) {
     val prefs = prefs(app)
+    val before = load(app)
+    val same = before?.session == told.session
+    val presses = readPresses(prefs.text(KEY_PRESSES))
+    // An app from before the buttons sends no alert either, and never answers a press: it knows best.
+    val sent = if (alertTitle.isEmpty()) told else told.over(before, presses)
     // Swiped away, it stays away for this workout, as Android asks of a Live Update.
     val away = prefs.text(KEY_AWAY) == sent.session
-    val before = load(app)
-    val same = before?.session == sent.session
-    val presses = readPresses(prefs.text(KEY_PRESSES))
     val written = prefs.write {
       putBoolean(LiveState.KEY_SHOWN, true).putString("session", sent.session)
         .putString("title", sent.title).putLong("startedAt", sent.startedAt).putLong("restStart", sent.restStart)
@@ -142,8 +144,10 @@ internal object WorkoutLive {
     // What stands is still what its buttons are answered by.
     if (!written) return
     followRest(app)
-    if (away) return
     val next = load(app) ?: return
+    // Another set was done, or the rest ended in the app: an alert of the rest before is over, also without a new one.
+    if (next.restStart != before?.restStart) WorkoutAlert.clear(app)
+    if (away) return
     // A weight typed for a later set, or a press come back from the app: what stands is right.
     if (same && next != before && drawnAt > 0L && looksLike(before!!, next) && FocusLiveRenderer.workoutPosted(app)) return
     // Home right after checking a set: the rest is saved a moment after the app was left.
@@ -166,14 +170,14 @@ internal object WorkoutLive {
   private fun followRest(app: Context) {
     val prefs = prefs(app)
     val set = prefs.number(KEY_ALARM)
-    val end = if (prefs.text(KEY_ALERT_TITLE).isNullOrEmpty()) 0L else load(app)?.restEnd ?: 0L
-    val next = restAlarm(set, end, System.currentTimeMillis())
+    // A rest that outlasts its workout calls for nothing: that one is forgotten by then.
+    val workout = if (prefs.text(KEY_ALERT_TITLE).isNullOrEmpty()) null else load(app)?.takeIf { it.restEnd <= it.until }
+    val next = restAlarm(set, workout?.restEnd ?: 0L, System.currentTimeMillis())
     if (next == set && next == alertAt) return
-    runCatching { WorkoutAlert.set(app, next) }
-    alertAt = next
-    if (next == set) return
-    prefs.edit().putLong(KEY_ALARM, next).apply()
-    if (next > 0L) WorkoutAlert.clear(app)
+    // Written first: an alarm nothing is known of does not ring. One known of and not set is set with the next change.
+    if (next != set) prefs.edit().putLong(KEY_ALARM, next).commit()
+    alertAt = if (runCatching { WorkoutAlert.set(app, next) }.isSuccess) next else -1L
+    if (next != set && next > 0L) WorkoutAlert.clear(app)
   }
 
   /** The alarm: it rings once, and only for the rest that is on. */
@@ -216,7 +220,7 @@ internal object WorkoutLive {
         .remove("title").remove("restEnd").remove(KEY_STEPS).remove(KEY_ALERT_TITLE).remove(KEY_ALERT_BODY).remove(KEY_ALARM).commit()
       takeDown(app)
     }
-    await()
+    await(2_000L)
   }
 
   /** A button. One that is no longer the one standing does nothing: its set or rest is over, or it is another one now. */
@@ -250,9 +254,12 @@ internal object WorkoutLive {
     FocusLiveNotificationModule.dispatchPress()
   }
 
-  /** What the app has not answered yet. Fails while one is still being saved: without it the list would not be whole. */
+  /**
+   * What the app has not answered yet. Fails while one is still being saved: without it the list would not be whole. The
+   * screen waits for this, and asks twice: not for long.
+   */
   fun presses(context: Context): List<Press> {
-    if (received.get() > 0) check(await()) { "Presses are still being saved" }
+    if (received.get() > 0) check(await(500L)) { "Presses are still being saved" }
     return readPresses(prefs(context.applicationContext).text(KEY_PRESSES)).filter { !it.answered && it.n !in answering }
   }
 

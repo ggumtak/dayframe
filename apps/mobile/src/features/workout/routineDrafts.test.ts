@@ -11,13 +11,14 @@ import { recordKeys } from '../sync/records.ts';
 import type { WorkoutPress } from '../../../modules/focus-live-notification/index.ts';
 import { archive, type Entry, openDraft, packed, pointer } from './model.ts';
 import { initialGroups, reconcile, updateResult } from './program/live.ts';
+import { readRunning } from './program/runningBooks.ts';
 import { finishRegular, regularDraft, saveRegularDraft, type WorkoutPair } from './program/regular.ts';
 import { programDiskPrefix } from './program/replica.ts';
 import { groupsFor, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
 import { createProgramView } from './program/view.ts';
 import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, saveRoutineEdit, snapshotRoutine } from './routineDraftsModel.ts';
 import { history, liveOf, routines, routinesKey, saveEntry, workoutPrefix } from './state.ts';
-import { workoutPill } from './workoutPill.ts';
+import { applyPresses, workoutSteps } from './workoutPresses.ts';
 
 const key = 'dayframe-routine-drafts-v1';
 const original: Entry = {
@@ -171,7 +172,12 @@ const native = {
 const statusBar = 'data:text/javascript,' + encodeURIComponent(`
   const { phone, native } = globalThis.routineTest;
   export default {
-    workoutPresses() { if (phone.deaf) { phone.deaf--; throw Error('busy'); } return phone.presses; }, addListener: native.event,
+    /** An installed app from before the buttons has no such thing. */
+    get workoutPresses() { return phone.old ? undefined : () => {
+      phone.asked++;
+      if (phone.deaf) { phone.deaf--; throw Error('busy'); }
+      return phone.presses;
+    }; }, addListener: native.event,
     workoutPressesDone(ns) { phone.answered.push(...ns); phone.presses = phone.presses.filter(row => !ns.includes(row.n)); },
   };
 `);
@@ -227,6 +233,8 @@ test('routine drafts on the phone', async t => {
     keyboard: false, exits: 0, session: '', presses: [] as WorkoutPress[], answered: [] as number[],
     /** How often Android cannot say what was pressed, and whether the workout stands on two screens. */
     deaf: 0, twice: false,
+    /** How often it was asked, and whether it is an app without the buttons. */
+    asked: 0, old: false,
     view: () => createProgramView()(storage.programSnapshot(phone.owner!), undefined, '2026-12-20'),
   };
   const win = { HTMLIFrameElement: class {} };
@@ -323,7 +331,7 @@ test('routine drafts on the phone', async t => {
   });
   t.beforeEach(async () => {
     Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
-      legacy: false, pending: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '', presses: [], answered: [], deaf: 0, twice: false });
+      legacy: false, pending: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '', presses: [], answered: [], deaf: 0, twice: false, asked: 0, old: false });
     await launch();
     await act(async () => {
       await storage.accessWorkouts('first', book => saveEntry(saveEntry(book, original), other));
@@ -982,20 +990,26 @@ test('routine drafts on the phone', async t => {
 
   const date = '2026-12-20';
   const live = () => liveOf(book())!;
-  async function start(blocks = original.blocks) {
+  /** `warm`: how many sets of the first exercise are its warm-up; the first of them is the set to do. */
+  async function start(blocks = original.blocks, warm = 0) {
     const draft = openDraft({ ...original, blocks }, true, [], 5000);
+    let exercises = initialGroups(draft);
+    const sets = draft.blocks[0]?.[0]?.sets.slice(0, warm) ?? [];
+    for (const set of sets) exercises = updateResult(exercises, set.id, null, 'warmup');
+    if (sets.length) draft.selected = sets[0].id;
     await act(async () => {
-      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises: initialGroups(draft) }));
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises }));
     });
   }
 
   // The buttons in the status bar, against the screen that holds the workout.
   let pressed = 0;
-  /** Android keeps the press and says so. Sets are named by exercise and place. */
-  const wait = (kind: WorkoutPress['kind'], exerciseAt: number, setAt: number, at = Date.now()) => {
-    const d = live(), pill = workoutPill({ workouts: book(), programs: storage.programSnapshot('first') }, d.lastAction, true)!;
+  /** Android keeps the press, on top of those before it, and says so. Sets are named by exercise and place. */
+  const wait = (kind: WorkoutPress['kind'], exerciseAt = 0, setAt = 0, at = Date.now()) => {
+    const kept = readRunning({ workouts: book(), programs: storage.programSnapshot('first') }, live().id)!;
+    const d = applyPresses(kept.draft, phone.presses, kept.exercises);
     const key = kind === 'rest' ? String(d.rest?.start) : d.blocks.flat()[exerciseAt].sets[setAt].id;
-    const step = pill.steps!.split('\n').slice(1).map(row => row.split('\t')).find(row => row[0] === packed(key));
+    const step = workoutSteps(d, kept.exercises, 0)!.split('\n').slice(1).map(row => row.split('\t')).find(row => row[0] === packed(key));
     phone.presses = [...phone.presses, { n: ++pressed, kind, session: 'first ' + d.id, at, key,
       print: (step?.[3] ?? '') + (pointer(d.selected).skipped.includes(key) ? '*' : '') }];
   };
@@ -1088,8 +1102,7 @@ test('routine drafts on the phone', async t => {
   await inShell('presses made while the app was gone are in the workout as it opens, each at its own time', async () => {
     await start(lift3());
     wait('done', 0, 0, 6_000);
-    wait('rest', 0, 0);
-    phone.presses.at(-1)!.key = '6000';
+    wait('rest');
     wait('done', 0, 1, 50_000);
     await restart();
     assert.deepEqual(checks(), [true, true, false]);
@@ -1224,13 +1237,20 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual([phone.presses, liveOf(book())], [[], null]);
   });
 
-  await inShell('a button of an exercise that was swapped records nothing', async () => {
-    await start(lift3());
-    wait('done', 0, 0);
+  const swapToBench = async () => {
     await tap('Lift 운동 바꾸기');
     await tap('다른 운동 찾기');
     await type(exercise, 'Bench');
     await tap('운동 바꾸기');
+  };
+  await inShell('a button of an exercise that was swapped records nothing', async () => {
+    await start(lift3());
+    wait('done', 0, 0);
+    const late = phone.presses;
+    phone.presses = [];
+    await swapToBench();
+    // Pressed as the notification still showed the exercise before.
+    phone.presses = late;
     await act(async () => ring());
     assert.deepEqual([live().blocks[0][0].name, checks(), live().rest], ['Bench', [false, false, false], null]);
     assert.deepEqual(phone.presses, []);
@@ -1261,7 +1281,7 @@ test('routine drafts on the phone', async t => {
   });
 
   const save = () => tap(find('이대로 저장') ? '이대로 저장' : '기록만 저장');
-  const page = workoutPrefix('first') + '.active';
+  const page = workoutPrefix('first') + '.active', closed = '저장하지 못했어요 · 다시 시도';
   const recorded = (id: string) => history(book()).find(entry => entry.id === id)!;
   /** The screen goes, or comes back. */
   const show = async (there: boolean) => { phone.pending = !there; await render(); };
@@ -1316,16 +1336,22 @@ test('routine drafts on the phone', async t => {
     await start(lift3());
     const id = live().id;
     wait('done', 0, 0);
+    // Neither opens nor saves, also where it opened before.
     phone.deaf = 2;
     await tapFinish();
-    await save();
-    assert.deepEqual([live().id, phone.presses.length, phone.answered], [id, 1, []]);
-    get('저장하지 못했어요 · 다시 시도');
-    phone.deaf = 2;
+    assert.equal(find('기록 없이 끝내기'), undefined);
+    get(closed);
+    phone.presses = [];
     await tapFinish();
-    await tap('기록 없이 끝내기');
-    await act(async () => get('기록 없이 끝내기').onPress());
-    assert.deepEqual([liveOf(book())?.id, phone.presses.length], [id, 1]);
+    const keep = find('이대로 저장') ?? get('기록만 저장'), leave = get('기록 없이 끝내기');
+    wait('done', 0, 0);
+    for (const button of [keep, leave]) {
+      phone.deaf = 2;
+      await act(async () => button.onPress());
+      if (button === leave) { phone.deaf = 2; await act(async () => get('기록 없이 끝내기').onPress()); }
+      assert.deepEqual([liveOf(book())?.id, phone.presses.length, phone.answered], [id, 1, []]);
+      get(closed);
+    }
     // Asked again, it says so.
     phone.deaf = 1;
     await tapFinish();
@@ -1385,6 +1411,272 @@ test('routine drafts on the phone', async t => {
     await tap('Lift 1세트 완료');
     assert.deepEqual(checks(), [false, false, false]);
     t.mock.restoreAll();
+  });
+
+  // The owner does something in the app while a press waits: the press always comes first (review 56).
+  await t.test('a workout drawn before a press and shown only after it has that press', async () => {
+    await start(lift3());
+    await unmount();
+    const store = await import('./runningStore.ts');
+    const drawn = store.openRunning('first', live(), date), id = live().blocks[0][0].sets[1].id;
+    // Nobody shows it yet, so it is put away.
+    drawn.open()();
+    wait('done', 0, 0);
+    await store.catchUp('first');
+    assert.deepEqual([checks(), phone.presses], [[true, false, false], []]);
+    assert.deepEqual(drawn.shown().draft.blocks[0][0].sets.map(s => s.done), [false, false, false]);
+    const close = drawn.open();
+    await drawn.update(now => ({ ...now, draft: { ...now.draft, selected: id } }));
+    assert.deepEqual(checks(), [true, false, false]);
+    // The one it took the place of ends, and leaves it there.
+    assert.equal(store.openRunning('first', live(), date), drawn);
+    close();
+    await restart();
+  });
+
+  await inShell('a set chosen in the app never takes back a press that waited', async () => {
+    await start(lift3());
+    wait('skip', 0, 0);
+    wait('done', 0, 1);
+    wait('rest');
+    wait('done', 0, 0);
+    await act(async () => get('Lift 2세트 선택').onPress());
+    await act(async () => ring());
+    assert.deepEqual([checks(), phone.presses], [[true, true, false], []]);
+  });
+
+  await inShell('a check taken back in the app stays so, though Android could not say at first what was pressed', async () => {
+    await start(lift3());
+    wait('done', 0, 0);
+    phone.deaf = 2;
+    await tap('Lift 1세트 완료');
+    assert.deepEqual([checks(), phone.presses.length], [[false, false, false], 1]);
+    await tap(closed);
+    assert.deepEqual([checks(), find(closed)], [[true, false, false], undefined]);
+    t.mock.method(Date, 'now', () => 9e12);
+    await tap('되돌리기, 완료 취소');
+    t.mock.restoreAll();
+    await act(async () => ring());
+    await restart();
+    assert.deepEqual([checks(), phone.presses], [[false, false, false], []]);
+  });
+
+  const notesOf = () => regularDraft({ workouts: book(), programs: storage.programSnapshot('first')! })!.exercises[0].sets;
+  await inShell('skipping the warm-up leaves alone what was done of it, and stays', async () => {
+    await start(lift3(), 2);
+    wait('done', 0, 0);
+    await tap('워밍업 건너뛰기');
+    // Before Android is told of the skipped ones, or it would not take its own press for one.
+    assert.deepEqual([checks(), pointer(live().selected).through], [[true, false, false], pressed]);
+    await act(async () => ring());
+    assert.deepEqual([checks(), notesOf().map(s => !!s.skipped)], [[true, false, false], [false, true, false]]);
+    // The other way round it is a button of a set that is not that any more.
+    await tap('Lift 3세트 완료');
+    assert.deepEqual([checks(), notesOf().map(s => !!s.skipped)], [[true, false, true], [false, true, false]]);
+  });
+
+  await inShell('one partner pressed and the other checked: each has its time, and the record its length', async () => {
+    await start([[['Lift', [['12', '7', 45, false], ['12', '7', 45, false]]], ['Row', [['30', '9', 30, false], ['30', '9', 30, false]]]]]);
+    const id = live().id;
+    await tap('Row 펼치기');
+    wait('done', 0, 0, 60_000);
+    t.mock.method(Date, 'now', () => 90_000);
+    await tap('Row 1세트 완료');
+    assert.deepEqual([live().rest?.start, live().rest?.end], [90_000, 120_000]);
+    await tap('되돌리기, 완료 취소');
+    t.mock.method(Date, 'now', () => 8 * 3600_000);
+    await tapFinish();
+    await tap('마지막 세트 시간에 마치기');
+    t.mock.restoreAll();
+    assert.deepEqual([recorded(id).start, recorded(id).end], [5000, 60_000]);
+  });
+
+  await inShell('a workout ends as it is asked to, not once the save before it is through', async () => {
+    await start(lift3());
+    const id = live().id, write = Promise.withResolvers<void>(), asked = Date.UTC(2026, 2, 1, 23, 57);
+    t.mock.method(Date, 'now', () => asked - 60_000);
+    phone.hold = { key: page, write };
+    await tap('Lift 1세트 완료');
+    t.mock.method(Date, 'now', () => asked);
+    await tapFinish();
+    await save();
+    t.mock.method(Date, 'now', () => asked + 6 * 60_000);
+    await act(async () => { write.resolve(); });
+    t.mock.restoreAll();
+    assert.equal(recorded(id).end, asked);
+  });
+
+  await inShell('a workout never ends before its last set, though the clock went back', async () => {
+    await start(lift3());
+    const id = live().id;
+    t.mock.method(Date, 'now', () => 7_200_000);
+    await tap('Lift 1세트 완료');
+    t.mock.method(Date, 'now', () => 3_600_000);
+    await tapFinish();
+    await save();
+    t.mock.restoreAll();
+    assert.equal(recorded(id).end, 7_200_000);
+  });
+
+  await inShell('a screen has what was pressed before it shows anything', async () => {
+    await start(lift3());
+    await show(false);
+    wait('done', 0, 0);
+    await show(true);
+    assert.deepEqual([checks(), phone.presses], [[true, false, false], []]);
+  });
+
+  await inShell('a skipped set is no skipped one of the exercise it is swapped for', async () => {
+    await start(lift3());
+    await press('skip', 0, 0);
+    await swapToBench();
+    assert.deepEqual(pointer(live().selected).skipped, []);
+    get('1세트 완료하기, Bench');
+  });
+
+  /** A new process that cannot read the notes about the sets. */
+  async function restartWithoutNotes() {
+    const notes = programDiskPrefix('first') + '.active';
+    await unmount();
+    Object.assign(phone, { failRead: notes, legacy: true });
+    boot++;
+    storage = await import('../sync/storage.ts');
+    local = await import('../../lib/localStore.ts');
+    Tab = (await import('../../app/(tabs)/workout.tsx')).default;
+    await storage.bindRecords('first', 'first');
+    await storage.accessWorkouts('first');
+    root = createRoot(host());
+    await listen();
+    await render();
+    return () => [page, notes].map(k => phone.disk.get(k));
+  }
+  /** Everything there is to press, type or move, whatever it does. */
+  const everything = () => act(async () => {
+    for (const p of [...controls]) {
+      if (p.accessibilityLabel === '뒤로' || p.text === closed || (p.label ?? p.accessibilityLabel) === closed) continue;
+      try {
+        p.onPress?.({ nativeEvent: {} });
+        p.onFocus?.();
+        p.onChangeText?.('7');
+      } catch { /* Some want more of the event than there is. */ }
+    }
+  });
+
+  await inShell('without its notes a workout is neither changed nor ended, and the link opens it again', async () => {
+    await start(lift3(), 1);
+    const id = live().id;
+    wait('done', 0, 0);
+    wait('done', 0, 1);
+    const rows = await restartWithoutNotes(), before = rows();
+    assert.ok(before.every(Boolean));
+    get(closed);
+    await everything();
+    await tapFinish();
+    assert.equal(find('기록 없이 끝내기'), undefined);
+    await tap(closed);
+    await emit('change', 'active');
+    get(closed);
+    assert.deepEqual([rows(), phone.presses.length, live().id], [before, 2, id]);
+    Object.assign(phone, { failRead: '', legacy: false });
+    await tap(closed);
+    assert.deepEqual([find(closed), phone.presses, checks()], [undefined, [], [true, true, false]]);
+    await tapFinish();
+    await save();
+    // The warm-up is one there too.
+    const extra = createProgramView()(storage.programSnapshot('first')!, undefined, date).logs.find(log => log.id === id);
+    assert.equal(JSON.stringify(extra ?? [...storage.programSnapshot('first')!.values()]).includes('warmup'), true);
+    assert.deepEqual(recorded(id).blocks[0][0][1].map(s => s[3]), [true, true, false]);
+  });
+
+  await inShell('the link reads the notes again also with nothing pressed', async () => {
+    await start(lift3(), 1);
+    await restartWithoutNotes();
+    get(closed);
+    Object.assign(phone, { failRead: '', legacy: false });
+    await tap(closed);
+    assert.equal(find(closed), undefined);
+    await tap('Lift 2세트 완료');
+    assert.deepEqual(checks(), [false, true, false]);
+  });
+
+  await inShell('while Android cannot say what was pressed nothing here changes the workout, and all of it can again after', async () => {
+    await start([...lift3(), ...pair()]);
+    await tap('Lift 모두 완료');
+    wait('done', 0, 0);
+    const before = [live(), phone.disk.get(page)];
+    phone.deaf = Infinity;
+    await everything();
+    await everything();
+    assert.deepEqual([live(), phone.disk.get(page)], before);
+    get(closed);
+    // It opens again by itself: on the way back, with the next press, on a new screen, in a new process, by the link.
+    const ways: (() => Promise<unknown>)[] = [() => emit('change', 'active'), () => act(async () => ring()), async () => { await show(false); await show(true); },
+      restart, () => tap(closed)];
+    for (const way of ways) {
+      phone.deaf = Infinity;
+      await emit('change', 'active');
+      get(closed);
+      // Asked and left in the middle of it.
+      await emit('change', 'background');
+      phone.deaf = 0;
+      await way();
+      assert.equal(find(closed), undefined);
+      assert.equal(checks()[0], true);
+    }
+    const done = checks().filter(Boolean).length;
+    await tap('Lift 2세트 완료');
+    assert.equal(checks().filter(Boolean).length, done + 1);
+  });
+
+  await inShell('signed out while it is closed, it is open for the next one who signs in', async () => {
+    await start(lift3());
+    phone.deaf = Infinity;
+    await emit('change', 'active');
+    get(closed);
+    phone.owner = null;
+    await render();
+    phone.owner = 'first';
+    phone.deaf = 0;
+    await render();
+    assert.equal(find(closed), undefined);
+    await tap('Lift 1세트 완료');
+    assert.deepEqual(checks(), [true, false, false]);
+  });
+
+  await inShell('with nothing waiting it is one question and one save, and none in an app without the buttons', async () => {
+    await start(lift3());
+    const cost = async (label: string) => {
+      const asked = phone.asked, wrote = phone.writes.length;
+      await tap(label);
+      return [phone.asked - asked, phone.writes.length - wrote];
+    };
+    const drawn = [...controls].length;
+    await emit('change', 'active');
+    assert.equal([...controls].length, drawn);
+    const [asked, wrote] = await cost('Lift 1세트 완료');
+    assert.equal(asked, 1);
+    phone.old = true;
+    assert.deepEqual(await cost('Lift 2세트 완료'), [0, wrote]);
+    assert.deepEqual(checks(), [true, true, false]);
+    assert.equal(find(closed), undefined);
+  });
+
+  await inShell('whatever is done first in the app, a press that waited stands', async () => {
+    await start([...lift3(), ...pair()]);
+    const count = [...controls].length, seen = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      phone.presses = [];
+      await act(async () => { await storage.accessWorkoutPair('first', now => saveRegularDraft(now, null, live().id)); });
+      await start([...lift3(), ...pair()]);
+      const p = [...controls][i], label = p?.accessibilityLabel ?? p?.label ?? p?.text;
+      if (!p || seen.has(label)) continue;
+      seen.add(label);
+      wait('done', 0, 0);
+      await act(async () => { try { p.onPress?.({ nativeEvent: {} }); p.onChangeText?.('7'); } catch { /* As above. */ } });
+      await act(async () => ring());
+      assert.deepEqual([checks()[0], live().blocks[0][0].sets[0].kg, phone.presses], [true, '12', []], label);
+    }
+    assert.ok(seen.size > 15);
   });
 
   const rowLog = (start: number, count: number, kg: string, rest: number): Entry => ({

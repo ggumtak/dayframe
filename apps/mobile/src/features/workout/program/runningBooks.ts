@@ -19,6 +19,8 @@ export interface Kept extends Where {
   draft: Draft; exercises: ExerciseGroups[];
   /** Everything about its sets is known. Not so while its notes cannot be read, or no longer fit it. */
   sure: boolean;
+  /** Its notes may be in the book that cannot be read now. Changed or finished without them, it would lose them. */
+  locked: boolean;
 }
 
 /** In place of a program book whose running workout cannot be read. */
@@ -27,18 +29,17 @@ export const unreadable: ProgramBook = new Map([[programLiveKey, { revision: 0, 
 /** The running workout `id`. One without notes gets its first ones for `date`. */
 export function readRunning({ workouts, programs }: RunningBooks, id: string, date = ''): Kept | undefined {
   const program = programs && peekProgram(programs);
-  if (program?.draft.id === id) return { place: 'program', date, draft: program.draft, exercises: program.exercises, sure: true };
+  if (program?.draft.id === id) return { place: 'program', date, draft: program.draft, exercises: program.exercises, sure: true, locked: false };
   const draft = workouts && liveOf(workouts);
   if (draft?.id !== id) return;
-  const plain = { place: 'plain' as const, date, draft, exercises: [] };
-  if (!programs) return { ...plain, sure: false };
+  const plain = { place: 'plain' as const, date, draft, exercises: [], locked: false };
+  if (!programs) return { ...plain, sure: false, locked: true };
   try {
     const noted = regularDraft({ workouts: workouts!, programs });
-    if (noted) return { place: 'noted', date, draft: noted.draft, exercises: noted.exercises, sure: true };
+    if (noted) return { ...plain, place: 'noted', draft: noted.draft, exercises: noted.exercises, sure: true };
   } catch {
-    let about: string | undefined;
-    try { about = programDraft(programs)?.draft.id; } catch { about = id; }
-    return { ...plain, sure: about !== id };
+    try { return { ...plain, sure: programDraft(programs)?.draft.id !== id }; }
+    catch { return { ...plain, sure: false, locked: true }; }
   }
   return { ...plain, sure: true, ...date && !program && supportsGroups(draft) && { place: 'noted', exercises: initialGroups(draft) } };
 }
