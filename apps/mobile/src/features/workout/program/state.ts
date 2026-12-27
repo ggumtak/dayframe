@@ -234,8 +234,6 @@ export function logFromDraft(live: ProgramDraft, end: number): SessionLog | Sess
         sets: sets.map(([kg, reps, restSeconds, done], k) => {
           if (meta.sets[k]?.id !== ex.sets[k].id) throw new ProgramError();
           const result = { ...meta.sets[k], kg, reps, restSeconds, done };
-          // Only here: checked by mistake and unchecked again, it is still a skipped one.
-          if (done) delete result.skipped;
           if (timed(meta.groups.find(g => g.id === result.groupId))) {
             if (reps) result.actualSeconds = Number(reps);
             // A regular record cannot show its seconds in the field, so an empty one there was not erased.

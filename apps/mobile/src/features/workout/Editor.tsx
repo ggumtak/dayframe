@@ -736,8 +736,6 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     if (mode === 'rest' && exercise) return <RestPanel exercise={exercise} large={large} past={past} active={pad?.field === 'seconds'}
       hide={hidePad}
       apply={(seconds, id) => {
-        // Nothing can be changed just now: the choice stays there, to be pressed again.
-        if (!fresh()) return;
         const ex = find(exercise.id);
         if (!ex) return;
         const auto = own.shown().following.get(ex.id), { sets } = ex;
@@ -845,7 +843,6 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     </ExerciseOverlay>
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {
-        if (!fresh()) return;
         const { draft: d, meta } = own.shown();
         edit(d, undefined, false, undefined, updateResult(meta, detailId, rpe, kind));
         showDetail(undefined);
