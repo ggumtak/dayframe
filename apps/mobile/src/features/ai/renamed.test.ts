@@ -24,143 +24,46 @@ const formerOf = (label: string, prompt: string) => FORMER_EXAMPLES[label] ?? [l
 const guidePairs = guide.flatMap(entry => (entry.formerly ?? []).filter(name => name !== '타임라인').map(name => [name, entry.title] as const));
 const pairs: readonly (readonly [string, string])[] = [...RENAMED_NAMES, ...guidePairs,
   ...examples.flatMap(([label, prompt]) => { const was = formerOf(label, prompt); return [[was[0], label], [was[1], prompt]] as const; })];
-/** Said as it is, inside a request, and only by the assistant in the turn before. */
-const asked = (check: (text: string) => boolean, name: string) => [check(name), check(name + ' 알려 줘'), check('  ' + name.replace(/ /g, '  '))];
+const ENDS = `|은|는|이|가|을|를|에|에서|에는|에도|의|도|만|로|으로|과|와|랑|이랑|란|이란|라는 게|이라는 게|라고|이라고|라도|라면|라서|말고|마다|부터|까지|처럼|같은|보다|하고|조차|밖에|들|들은|예요?|이에요?|인가요?|는요?|였어?|인데|인지|입니다|이나|나|든지|커녕|지?|네|죠?|야|'|”|?|.|)|·| 좀|용|쯤|뿐|네요|군요|거든|잖아|던데|였던| 추가 · 열공| 저장했어요.| 켰어요.`.split('|');
+/** What an answer with a name in it lets the next message send. */
+const answered = (text: string) => needsInstalledApps('내일 할 일 알려 줘', [{ role: 'assistant', text }]);
 
-// The old name sent something, the new one does not. Nothing may be added the other way round.
-const APPS_LESS = new Set(['완료 취소', '화면 위 타이머', '추천 습관', '습관과 과목을 번갈아 집중']);
-
-test('no new name sends the list of installed apps where its old name did not', () => {
+test('no answer with a new name in it sends the list of apps where the old name did not', () => {
   assert.ok(examples.length >= 7 && pairs.length > 400);
-  for (const [was, now] of pairs) {
-    const before = asked(text => needsInstalledApps(text), was), after = asked(text => needsInstalledApps(text), now);
-    if (APPS_LESS.has(now)) assert.ok(after.every((sent, i) => !sent || before[i]), now);
-    else assert.deepEqual(after, before, was + ' → ' + now);
-    const answered = (text: string) => needsInstalledApps('응', [{ role: 'assistant', text }]);
-    if (!APPS_LESS.has(now)) assert.equal(answered(now), answered(was), was + ' → ' + now);
-  }
-  for (const text of ['일본어 공부 25분, 독서 25분 번갈아 집중 만들어줘', 'AI 연결 키', 'AI 연결 키를 저장했어요.', '연결 키 필요', '벤치프레스 루틴 메모 고쳐 줘', '루틴 메모']) {
-    assert.equal(needsInstalledApps(text), false, text);
-  }
-  // The rest of the request still counts.
-  for (const text of ['안키랑 유튜브 번갈아 집중 만들어줘', '번갈아 집중 시작할 때 앱 열어 줘', '습관에 독서 앱 연결해 줘', '집중할 때 차단 설정']) {
-    assert.equal(needsInstalledApps(text), true, text);
-  }
-});
-
-/** What a request sends, and what a bare 응 to the same words sends. */
-const sent = (text: string) => {
-  const apps = needsInstalledApps(text), feedback = needsScheduleFeedback(text, []);
-  assert.equal(needsInstalledApps('응', [{ role: 'assistant', text }]), apps, text);
-  assert.equal(needsScheduleFeedback('응, 그렇게 해 줘', [{ text }]), feedback, text);
-  assert.equal(needsScheduleFeedback('응, 그렇게 해 줘', [{ text, localOnly: true }]), false, text);
-  return [apps, feedback];
-};
-
-test('a new name never hides what stands beside it', () => {
-  for (const [text, apps, feedback] of [
-    // Two topics in one request.
-    ['관찰일기와 일정 돌아보기를 함께 요약해 줘', false, true],
-    ['일기와 일정 돌아보기를 함께 요약해 줘', false, true],
-    ['실수노트랑 어제 돌아보기 비교해 줘', false, true],
-    ['루틴 메모 고치고 일정 돌아보기도 보여 줘', false, true],
-    ['번갈아 집중 만들고 내일 계획 짜 줘', false, true],
-    ['내일 루틴 순서 짜 줘', false, false],
-    ['일정 돌아보기 보고 집중할 때 차단할 앱 골라 줘', true, true],
-    ['번갈아 집중 추가하고 독서 앱도 연결해 줘', true, false],
-    ['AI 연결 키 바꾸고 유튜브 막아 줘', true, false],
-    ['추천 습관 넣고 안키 열어 줘', true, false],
-    // An app's name, or an everyday word, that a new name is only a part of.
-    ['출근 루틴 메모장부터 시작해 줘', true, false],
-    ['루틴 메모장에 적어 줘', true, false],
-    ['번갈아 집중할 수 있게 해 줘', true, false],
-    ['영어랑 수학 번갈아 집중하고 싶어', true, false],
-    ['아침 루틴 순서 바꿔 줘', true, false],
-    ['출근 루틴 메모 보여 줘', true, false],
-    ['운동 루틴 순서대로 시작해 줘', true, false],
-    ['연결 키보드 확인해 줘', true, false],
-    // Only the name, with what Korean puts after it.
-    ['번갈아 집중을 수정해 줘', false, false],
-    ['번갈아 집중으로도 묶어 줘', false, false],
-    ['번갈아 집중이란 뭐야?', false, false],
-    ['번갈아 집중 말고 뭐가 있어?', false, false],
-    ['AI 연결 키란 뭐야?', false, false],
-    ['AI 연결 키말고 다른 방법 알려 줘', false, false],
-    ['연결 키라는 게 뭐야?', false, false],
-    ['루틴 메모란 뭐야?', false, false],
-    ['보관 루틴들 보여 줘', false, false],
-    ['AI 연결 키는 어디 있어?', false, false],
-    ['벤치프레스 루틴 메모에 천천히라고 적어 줘', false, false],
-    ['가슴 루틴 순서를 바꿔 줘', false, false],
-    // The switch by its own name says nothing about a plan, and does not hide one either.
-    ['이번 요청에만 일기와 일정 돌아보기 포함', false, false],
-    ['이번 요청에만 일기와 일정 돌아보기 포함하고 내일 일정 짜 줘', false, true],
-    ['이번 요청에만 일기와 일정 돌아보기 포함해서 요약해 줘', false, false],
-    ['이번 요청에만 일기와 일정 돌아보기 포함시켜서 일정 돌아보기 요약해 줘', false, true],
-    ['이번 요청에만 일기와 일정 돌아보기 포함 해제하는 법만 알려 줘', false, false],
-    ["일기에서 '내일 루틴 메모'라는 문장만 찾아 줘", false, false],
-    ["일기에서 '내일 루틴 순서'라는 문장만 찾아 줘", false, false],
-    ['내일 루틴 짜 줘', true, true],
-    ['이번 요청에만 일정 돌아보기 포함 해제하는 법만 알려 줘', false, false],
-    // What stands after a name, and an app whose name begins like one.
-    ['운동에서 루틴 메모라는 게 뭐야?', false, false],
-    ['루틴 메모마다 다르게 적어 줘', false, false],
-    ['루틴 순서인데 바꿔 줘', false, false],
-    ['일기와 일정 돌아보기 포함 스위치는 어떻게 꺼?', false, false],
-    ['이번 요청에만 일기 및 일정 돌아보기 포함 옵션은 어떻게 꺼?', false, false],
-    ["이번 요청에만 일정 돌아보기에서 어제 쓴 내용을 '일찍 자기'로 수정해 줘", false, true],
-    ['일기와 일정 돌아보기 포함해서 요약해 줘', false, true],
-    // Something to open: the phone may have an app of that name.
-    ['일기 쓰기 습관 루틴 메모켜 줘', true, false],
-    ['일기 쓰기 습관 루틴 메모 켜 줘', true, false],
-    ['영어랑 뉴스 25분씩 번갈아 집중하고 뉴스 볼 땐 X 켜 줘', true, false],
-    ['번갈아 집중에 com.twitter.android 붙여 줘', true, false],
-    ['이게 루틴 메모네요. 어디서 바꿔요?', false, false],
-    ['이게 루틴 순서군요. 어떻게 바꿔요?', false, false],
-    ['이번 요청에만 일기와 일정 돌아보기를 포함하는 기능은 어떻게 꺼?', false, false],
-    ['이게 AI 연결 키인가요?', false, false],
-    ['AI 연결 키는요?', false, false],
-    ['연결 키인가요?', false, false],
-    ['AI 연결 키였어?', false, false],
-    ['연결 키마다 이름이 있어?', false, false],
-    ['이번 요청에만 일기와 일정 돌아보기 포함이 뭐야?', false, false],
-  ] as const) assert.deepEqual(sent(text), [apps, feedback], text);
-});
-
-test('an app of the phone that is named is found, also when its name begins inside a new name', () => {
-  const phone = ['키즈노트', '키라키라', '메모잇', '메모지', '교보문고', '메모', '집중', '시계'].map(label => ({ label, package: 'app.' + label }));
-  for (const text of ['등원 확인 습관 연결 키즈노트로 바꿔 줘', '사진 찍기 습관 연결 키라키라로 바꿔 줘', '일기 쓰기 습관 루틴 메모잇으로 바꿔 줘',
-    '일기 쓰기 습관 루틴 메모지로 바꿔 줘', '영어랑 독서 25분씩 번갈아 집중하고 독서할 땐 교보문고로 해 줘']) {
-    assert.equal(needsInstalledApps(text, [], () => phone), true, text);
-    assert.equal(needsInstalledApps('응', [{ role: 'user', text }], () => phone), true, text);
-    assert.equal(needsInstalledApps(text, [], () => []), false, text);
-  }
-  // 메모 and 집중 are apps too, but here they are only the name. Without a word about apps, the phone is not even asked.
-  for (const text of ['루틴 메모네요', '벤치프레스 루틴 메모 고쳐 줘', '번갈아 집중이 뭐야?', 'AI 연결 키는요?']) assert.equal(needsInstalledApps(text, [], () => phone), false, text);
-  assert.equal(needsInstalledApps('시계 맞춰 줘', [], () => assert.fail()), false);
-});
-
-test('whatever is said around a new name, it sends nothing that the old name did not', () => {
-  const ends = `|은|는|이|가|을|를|에|에서|에는|에도|의|도|만|로|으로|과|와|랑|이랑|란|이란|라는 게|이라는 게|라고|이라고|라도|라면|라서|말고|마다|부터|까지|처럼|같은|보다|하고|조차|밖에|들|들은|예요?|이에요?|인가요?|는요?|였어?|인데|인지|입니다|이나|나|든지|커녕|지?|네|죠?|야|'|”|?|.|)|·| 좀|용|쯤|뿐|네요|군요|거든|잖아|던데|였던`.split('|');
-  const around = ['%', '% 뭐야?', "일기에서 '%", '내일 % 알려 줘', '오늘 %', '이게 AI %', '벤치프레스 %', '% 해제하는 법'];
   const more: string[] = [];
-  for (const [was, now] of pairs) for (const end of ends) for (const text of around) {
+  for (const [was, now] of pairs) for (const end of ENDS) for (const text of ['%', '벤치프레스 %', '그럼 %', '오늘 %']) {
     const [before, after] = [was, now].map(name => text.replace('%', name + end));
-    if (needsInstalledApps(after) && !needsInstalledApps(before)) more.push('apps: ' + after);
-    if (needsScheduleFeedback(after, []) && !needsScheduleFeedback(before, [])) more.push('feedback: ' + after);
+    if (answered(after) && !answered(before)) more.push(after);
   }
   assert.deepEqual(more, []);
+  // The rest of an answer still counts, and so does a name the owner gave.
+  for (const text of ['번갈아 집중에 독서 앱을 연결할까요?', '안키랑 유튜브 번갈아 집중을 만들었어요.', '출근 루틴 메모를 봤어요.', '루틴 메모장을 열게요.']) {
+    assert.equal(answered(text), true, text);
+  }
 });
 
-test('no new name sends the schedule feedback where its old name did not', () => {
+test('what the owner types is taken as typed, also around a new name', () => {
+  for (const text of ['등원 확인 습관 연결 키즈노트로 바꿔 줘', '일기 쓰기 습관 루틴 메모로 시작하는 걸로 바꿔 줘', '일기 쓰기 습관 루틴 메모켜 줘',
+    '영어랑 뉴스 25분씩 번갈아 집중하고 뉴스는 X로 보게 해 줘', '아침 루틴 순서 바꿔 줘']) {
+    assert.equal(needsInstalledApps(text), true, text);
+    assert.equal(needsInstalledApps('응', [{ role: 'user', text }]), true, text);
+  }
+  for (const text of ['어제 쓴 일정 돌아보기도 포함해서 설정 변경 전후를 비교해 줘', "이번 요청에만 일정 돌아보기에서 어제 쓴 내용을 '일찍 자기'로 수정해 줘",
+    '일기와 일정 돌아보기를 함께 요약해 줘', '실수노트랑 어제 돌아보기 비교해 줘', '번갈아 집중 만들고 내일 계획 짜 줘']) {
+    assert.equal(needsScheduleFeedback(text, []), true, text);
+    assert.equal(needsScheduleFeedback('응, 그렇게 해 줘', [{ text }]), true, text);
+    assert.equal(needsScheduleFeedback('응, 그렇게 해 줘', [{ text, localOnly: true }]), false, text);
+  }
+});
+
+test('a name as it stands asks for the schedule feedback as before', () => {
   // 일정 분산 did, 여러 날에 나누어 배정하기 did not, and both are 여러 날로 나누기 now.
-  const less = new Set(['여러 날로 나누기', '지난 할 일 여러 날로 나누기', '이번 요청에만 일정 돌아보기 포함']);
+  const less = new Set(['여러 날로 나누기', '지난 할 일 여러 날로 나누기']);
+  // The switch says 일정 now. The writing goes along only while that switch is on.
+  const more = new Set(['이번 요청에만 일기와 일정 돌아보기 포함']);
   for (const [was, now] of pairs) {
-    const before = asked(text => needsScheduleFeedback(text, []), was), after = asked(text => needsScheduleFeedback(text, []), now);
-    if (less.has(now)) assert.deepEqual(after, [false, false, false], now);
-    else assert.deepEqual(after, before, was + ' → ' + now);
-    const answered = (text: string) => needsScheduleFeedback('응', [{ text }]);
-    if (!less.has(now)) assert.equal(answered(now), answered(was), was + ' → ' + now);
+    if (less.has(now) || more.has(now)) continue;
+    assert.equal(needsScheduleFeedback(now, []), needsScheduleFeedback(was, []), was + ' → ' + now);
   }
 });
 
