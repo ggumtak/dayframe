@@ -468,6 +468,12 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     recorded.current = { touch, wall };
     return false;
   }
+  // Without the rest the exercises move up under a second press of 건너뛰기: it folds none and checks no set.
+  const skipped = useRef(0);
+  function settled() {
+    const since = Date.now() - skipped.current;
+    return since < 0 || since >= 400;
+  }
   const recording = live && pad ? recordTarget(d.blocks, pad) : undefined;
   function nextInput() {
     const pad = aim(), { draft: d, meta, warmups } = own.shown();
@@ -594,7 +600,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   useLayoutEffect(() => {
     actions.current = {
       draft: () => own.shown().draft, back: () => go(), leave,
-      toggle, reveal, check, addSet, nextInput, correct,
+      toggle: (id, header) => { if (settled()) toggle(id, header); }, check: id => { if (settled()) check(id); }, reveal, addSet, nextInput, correct,
       // The pad may be open on a set that is about to be done: its next digit would change that set.
       all: () => { hidePad(); askAll(true); },
       details: id => { hidePad(); showDetail(id); },
@@ -833,7 +839,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     <ExerciseOverlay ref={overlay} {...{ scale, focused, live }} apply={applyChoice} swap={freeSwap}>
       {live && <Live draft={d} program={program} focused={focused} padOpen={!!pad} compact={compact || (mode !== 'main' && mode !== 'finish')} change={change => {
         const { draft: d } = own.shown();
-        if (d.rest) edit({ ...d, rest: change(d.rest) }, undefined, true);
+        const rest = d.rest && change(d.rest);
+        if (d.rest && edit({ ...d, rest }, undefined, true) && !rest) skipped.current = Date.now();
       }}
         counts={counts} left={!!spot}
         finish={() => go('finish')} back={() => {

@@ -1732,6 +1732,35 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual([rated(), checks(), phone.presses.length], ['rated', [true, false, false], 0]);
   });
 
+  await inShell('a rest that ends between two seconds never counts below zero', async () => {
+    await start([[['Lift', [['12', '7', 0, false], ['15', '6', 60, false]]]]]);
+    let at = 10_000;
+    t.mock.method(Date, 'now', () => at);
+    await tap('Lift 1세트 완료');
+    at += 600;
+    await tap('휴식 5초 늘리기');
+    const shown = async (ms: number) => { at = 10_000 + ms; await emit('change', 'active'); return [...controls].find(p => /^휴식 .*:/.test(p.accessibilityLabel))!.accessibilityLabel; };
+    assert.deepEqual([await shown(5500), await shown(5600), await shown(5999), await shown(7100)], ['휴식 0:01', '휴식 +0:00', '휴식 +0:00', '휴식 +0:01']);
+    t.mock.restoreAll();
+  });
+
+  await inShell('a double tap on 건너뛰기 leaves the sets that move under it as they are', async () => {
+    await start(lift3());
+    let at = 10_000;
+    t.mock.method(Date, 'now', () => at);
+    await tap('Lift 1세트 완료');
+    await tap('건너뛰기');
+    at += 200;
+    await tap('Lift 1세트 완료');
+    await tap('Lift 접기');
+    get('Lift 접기');
+    assert.deepEqual([checks(), live().rest], [[true, false, false], null]);
+    at += 200;
+    await tap('Lift 1세트 완료');
+    assert.deepEqual(checks(), [false, false, false]);
+    t.mock.restoreAll();
+  });
+
   await inShell('a new exercise half typed stays in a workout of an older app, before anything of it was saved', async () => {
     const draft = openDraft({ ...original, blocks: lift3() }, true, [], 5000);
     await act(async () => { await storage.accessWorkouts('first', b => saveLive(b, draft, undefined)); });
