@@ -36,6 +36,16 @@ export function presetLook(name: string): HabitLook | null {
 const NO_LOOK: HabitLook = {};
 
 /**
+ * Whether a habit's row has the button that opens or closes its steps. With no step left there is nothing to close,
+ * except where the row is only still listed because it was open (오늘 남은 습관): there the button lets it go.
+ */
+export function stepsButton({ total, open, settled, heldOpen }: {
+  total: number; open: boolean; settled: boolean; heldOpen: boolean;
+}): boolean {
+  return total > 0 ? open || !settled : open && heldOpen;
+}
+
+/**
  * The emoji and colour to draw for a habit. What the person chose always wins; a habit with neither falls back
  * to the matching gallery preset, for display only (nothing is written back to storage).
  */

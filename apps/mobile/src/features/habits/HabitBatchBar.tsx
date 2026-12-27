@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { confirmCopy } from '@/components/confirmCopy';
@@ -140,6 +140,7 @@ export function HabitBatchBar({
   insideTabs?: boolean;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const prefs = usePersonalPrefs();
   const { setFabHidden } = useQuickAdd();
@@ -815,7 +816,7 @@ export function HabitBatchBar({
           <Row
             icon="copy"
             label={selected.length === 1 ? '습관 복사' : `습관 ${selected.length}개 복사`}
-            detail="다른 시간대·날에 붙여넣기"
+            detail="다른 시간대·날에 붙여넣기" detailBelow={width / fontScale < 340}
             onPress={batchCopyHabits}
           />
           <Divider style={{ marginVertical: space.xs }} />

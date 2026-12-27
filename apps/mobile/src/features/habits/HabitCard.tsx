@@ -5,7 +5,7 @@ import { stepCopy } from '@/features/habitSteps/copy';
 import { showHabitUndoToast } from './undo';
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, type TextStyle, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, type TextStyle, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
@@ -36,7 +36,7 @@ import { priorityTone, radius, space, type, useMotion, useTheme } from '@/theme'
 
 import { checkInLabel, habitDateLabel } from './checkIn';
 import { checkInDay } from './checkInDay';
-import { habitLook, startDateLabel } from './display';
+import { habitLook, startDateLabel, stepsButton } from './display';
 import { DAY_STATE_LABEL, dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
 import { getHabitMetaMap, type HabitMeta, setHabitMeta, useHabitMetaMap } from './habitMeta';
 import { habitPriority } from './priority';
@@ -68,6 +68,7 @@ function HabitAdjustSheetBody({
   onRequestDelete: (target: Habit, delayMs: number) => void;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const [typed, setTyped] = useState('');
   const { sheetDuration } = useMotion();
   const { dayStartHour, singleKeyShortcuts } = usePersonalPrefs();
@@ -264,7 +265,7 @@ function HabitAdjustSheetBody({
                 haptic.success();
                 commit('completed', habit.target_count, `‘${habit.name}’ ${dateLabel} 목표(${habit.target_count}회)를 채웠어요.`);
               }}
-              style={{ flex: 1, minHeight: 42 }}
+              style={styles.halfButton}
             />
             <Button
               label="기록 지우기"
@@ -272,7 +273,7 @@ function HabitAdjustSheetBody({
               icon="rotate-ccw"
               disabled={!todayLog}
               onPress={() => mark(null)}
-              style={{ flex: 1, minHeight: 42 }}
+              style={styles.halfButton}
             />
           </View>
           <Divider style={{ marginTop: space.xs }} />
@@ -312,7 +313,7 @@ function HabitAdjustSheetBody({
           <Row
             icon="copy"
             label="습관 복사"
-            detail="다른 시간대·날에 붙여넣기"
+            detail="다른 시간대·날에 붙여넣기" detailBelow={width / fontScale < 340}
             onPress={() => {
               onClose();
               copyHabitsToClipboard([habit], getHabitMetaMap(), (id) => reminderOverrides.habits[id] ?? null);
@@ -620,6 +621,8 @@ export interface HabitCardProps {
   first?: boolean;
   /** The steps are open below the row. */
   stepsOpen?: boolean;
+  /** The row is still in the list only because its steps are open. */
+  heldOpen?: boolean;
   onToggleSteps?: (habit: Habit) => void;
   /** The amount sheet of a day; `typing` starts in its number field. */
   onAdjust?: (habit: Habit, date: string, typing: boolean) => void;
@@ -635,7 +638,7 @@ export interface HabitCardProps {
  * the screen) rolls over, so a check-in always lands on the current day.
  */
 export const HabitCard = memo(function HabitCard({
-  habit, logs, missing, stats, meta, date, focused, sharedName, planningRole, first, stepsOpen, onToggleSteps, onAdjust,
+  habit, logs, missing, stats, meta, date, focused, sharedName, planningRole, first, stepsOpen, heldOpen, onToggleSteps, onAdjust,
   selectable, selected, onToggleSelect,
 }: HabitCardProps) {
   const { colors } = useTheme();
@@ -694,7 +697,7 @@ export const HabitCard = memo(function HabitCard({
           </Txt>
           {line ? <Txt variant="small" tone="muted" tabular numberOfLines={2}>{line}</Txt> : null}
         </View>
-        {!selectable && (stepsOpen || (steps.total > 0 && !settled)) ? (
+        {!selectable && stepsButton({ total: steps.total, open: !!stepsOpen, settled, heldOpen: !!heldOpen }) ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={stepCopy.fold(habit.name, !!stepsOpen)}
@@ -726,6 +729,8 @@ export const HabitCard = memo(function HabitCard({
 });
 
 const styles = StyleSheet.create({
+  // Two in a row: the usual side padding would break the label inside a word at 320 dp.
+  halfButton: { flex: 1, minHeight: 42, paddingHorizontal: space.md },
   row: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 64, paddingHorizontal: space.lg, paddingVertical: 6,
   },
