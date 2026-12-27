@@ -61,7 +61,6 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
   return pending[key];
 }
 
-const KEEP_MS = 250;
 let workoutAlertSet = false;
 async function workoutAlertWaits(at: number) {
   const requests = await Notifications.getAllScheduledNotificationsAsync();
@@ -75,14 +74,12 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
   const request = ++revision[key];
   // A start of the app sets the alert of a running rest again. The one already waiting for that moment stays until the
   // new one takes its place: with little left, the rest could end in between.
-  let kept = false;
   if (supported && key === 'workout') {
     // Only an earlier run of the app can have left one for the same moment; a change made now must not wait for the look.
     const first = !workoutAlertSet;
     workoutAlertSet = true;
     await enqueue(key, async () => {
-      kept = first && await workoutAlertWaits(at).catch(() => false);
-      if (!kept) await Notifications.cancelScheduledNotificationAsync('dayframe-workout');
+      if (!first || !await workoutAlertWaits(at).catch(() => false)) await Notifications.cancelScheduledNotificationAsync('dayframe-workout');
     });
   }
   if (!supported || at <= Date.now() || !(await prepareAlerts())) return;
@@ -94,8 +91,7 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
         name: '운동 휴식', importance: AndroidImportance.HIGH, vibrationPattern: [0, 200, 100, 200],
       });
     }
-    // Android drops an alert set again just as it goes off.
-    if (request !== revision[key] || at <= Date.now() + (kept ? KEEP_MS : 0)) return;
+    if (request !== revision[key] || at <= Date.now()) return;
     await Notifications.scheduleNotificationAsync({
       identifier: 'dayframe-' + key,
       content: { title, body, sound: !silent },

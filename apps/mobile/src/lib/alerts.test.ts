@@ -138,9 +138,7 @@ test('a start of the app sets the alert of a running rest again without it being
   await start(60_000);
   state.unreadable = false;
   assert.equal(state.cancelled, 1);
-  // Just going off: left alone.
-  await start(200);
-  assert.deepEqual([state.cancelled, state.writes.length], [0, 0]);
-  await start(1500);
+  // However little is left: after a forced stop nothing else would tell of the end.
+  await start(600);
   assert.deepEqual([state.cancelled, state.writes.length], [0, 1]);
 });
