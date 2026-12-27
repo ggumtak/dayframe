@@ -181,9 +181,11 @@ export default function Today() {
 
   const timeZone = deviceTimeZone();
   const clockDay = useLogicalTodayKey(prefs.dayStartHour, timeZone);
-  // The day stays put while 스케줄 피드백 has the cursor, so a rollover can't take the field away mid-sentence.
+  // The day stays put while 스케줄 피드백 has the cursor or the reading sheet is open, so a rollover can't take the field
+  // away mid-sentence.
   const [editingDay, setEditingDay] = useState<string>();
-  const todayIso = editingDay ?? clockDay;
+  const [readingDay, setReadingDay] = useState<string>();
+  const todayIso = editingDay ?? readingDay ?? clockDay;
   const date = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const dayRefMs = useMemo(
     () => logicalDayStart(date, timeZone, prefs.dayStartHour).epochMilliseconds + 12 * 3_600_000,
@@ -1007,7 +1009,7 @@ export default function Today() {
           <View style={styles.lines} onLayout={event => { linesTop.current = event.nativeEvent.layout.y; }}>
             {/* What can be typed into is mounted whatever the task query does: loading, failed or trying again. */}
             {habitsPosition === 'bottom' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
-            {isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet /></Aside> : null}
+            {isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet onSheetDay={setReadingDay} /></Aside> : null}
             {ready ? <PlanningEveningEntry today={isToday && !selecting} /> : null}
             {!selecting && dayOffset <= 0 ? (
               <FeedbackLine date={dayIso} past={!isToday} today={todayIso} due={!isToday || inEvening} asked={askedFeedback === dayIso} onAsked={answerFeedback}

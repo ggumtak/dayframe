@@ -14,15 +14,25 @@ import { type DailyStrip, offlineStrip, todaySelector } from './today';
 
 const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayReadingSheet })));
 
-/** `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. */
-export const TodayPlans = memo(function TodayPlans({ day, quiet }: { day: string; quiet?: boolean }) {
+/**
+ * `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. `onSheetDay` tells the day of
+ * the open sheet, for a screen that draws itself anew as the day turns.
+ */
+export const TodayPlans = memo(function TodayPlans({ day, quiet, onSheetDay }: {
+  day: string; quiet?: boolean; onSheetDay?: (day?: string) => void;
+}) {
   const { account } = useSession();
-  return account ? <Plans key={account.id} owner={account.id} day={day} quiet={quiet} /> : null;
+  return account ? <Plans key={account.id} owner={account.id} day={day} quiet={quiet} onSheetDay={onSheetDay} /> : null;
 });
 
 /** An open sheet stays with the day it was opened on: closing it as the day turns would lose what is typed in it. */
-function Plans({ owner, day, quiet }: { owner: string; day: string; quiet?: boolean }) {
+function Plans({ owner, day, quiet, onSheetDay }: { owner: string; day: string; quiet?: boolean; onSheetDay?: (day?: string) => void }) {
   const [sheet, setSheet] = useState<string>();
+  useEffect(() => {
+    if (!sheet) return;
+    onSheetDay?.(sheet);
+    return () => onSheetDay?.(undefined);
+  }, [sheet, onSheetDay]);
   return <>
     <ReadingStrip key={day} owner={owner} day={day} quiet={quiet} onOpen={() => setSheet(day)} />
     {sheet ? <Suspense fallback={null}><Entry owner={owner} day={sheet} close={() => setSheet(undefined)} /></Suspense> : null}
