@@ -46,16 +46,16 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
         onEdit?.();
         setText(value);
         setProblem(null);
-      } else showToast('복사된 내용이 없습니다.', { why: 'blocked' });
+      } else showToast('복사된 내용이 없어요.', { why: 'blocked' });
     } catch {
-      showToast('붙여넣기에 실패했습니다. 입력란을 길게 눌러 직접 붙여 넣어 주세요.', { tone: 'error' });
+      showToast('붙여넣지 못했어요. 입력란을 길게 눌러 직접 붙여 넣어 주세요.', { tone: 'error' });
     }
   };
 
   const save = async () => {
     const key = cleanKey(text);
     if (!looksLikeKey(key)) {
-      setProblem('sk-ant-로 시작하는 API 키를 입력해 주세요.');
+      setProblem('sk-ant-로 시작하는 AI 연결 키를 입력해 주세요.');
       return;
     }
     onEdit?.();
@@ -63,10 +63,10 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
     try {
       await saveKey(key);
       setText('');
-      say('API 키를 저장했습니다.');
+      say('AI 연결 키를 저장했어요.');
       onDone();
     } catch {
-      setProblem('API 키를 저장하지 못했습니다.');
+      setProblem('AI 연결 키를 저장하지 못했어요.');
     } finally {
       setSaving(false);
     }
@@ -77,7 +77,7 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
       <View style={[styles.field, { backgroundColor: colors.surfaceMuted, borderColor: problem ? colors.danger : 'transparent' }]}>
         <TextInput
           value={text} onChangeText={(value) => { onEdit?.(); setText(value); setProblem(null); }}
-          placeholder="sk-ant-로 시작하는 API 키" placeholderTextColor={colors.textFaint} accessibilityLabel="Anthropic 키"
+          placeholder="sk-ant-로 시작하는 키" placeholderTextColor={colors.textFaint} accessibilityLabel="AI 연결 키"
           secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no"
           spellCheck={false} textContentType="password" returnKeyType="done" onSubmitEditing={() => void save()}
           style={[styles.input, { color: colors.text, fontFamily }]} />
@@ -121,12 +121,12 @@ function CheckLine({ result }: { result: CheckResult }) {
 
 /** Every way writing reaches the AI. The 실수노트 one needs no tap, so it must stay. */
 const WRITING_SENT = [
-  "에일리 대화에서 '일기·피드백'을 켜면 관찰일기, 실수노트, 개선 계획을 보내요. 스케줄 피드백은 일정이나 계획을 이야기할 때만 함께 보내요.",
+  "에일리 대화에서 '일기·돌아보기'를 켜면 관찰일기, 실수노트, 개선 계획을 보내요. 일정 돌아보기는 일정이나 계획을 이야기할 때만 함께 보내요.",
   "에일리 대화의 '자료'에서는 관찰일기나 주간 메모 중 고른 것만 보내요.",
   "관찰일기에서 'AI 주제 받기'를 누르면 최근 글 일부와 쓰고 있는 글을 보내요.",
-  '실수노트는 키를 저장하면 따로 누르지 않아도 AI가 정리하도록 자동으로 보내요.',
+  '실수노트는 AI 연결 키를 저장하면 따로 누르지 않아도 AI가 정리하도록 자동으로 보내요.',
   "주간 메모에서 'AI로 정리'를 누르면 그 주 메모와 개선 계획, 그 주 실수노트에 적은 각 실수의 짧은 부분을 AI에게 보내요.",
-  'AI 하루 계획에서는 스케줄 피드백을 켜고 요청할 때만 오늘과 어제 내용을 보내요.',
+  'AI 하루 계획에서는 일정 돌아보기를 켜고 요청할 때만 오늘과 어제 내용을 보내요.',
   '우정잉 일기는 AI로 보내지 않아요.',
 ];
 /** Always sent with a chat, and the app list of `needsInstalledApps`: the phone's apps plus any linked to a habit. */
@@ -171,18 +171,18 @@ export default function AiKeySettings() {
     abortCheck();
     try {
       await deleteKey();
-      say('API 키를 삭제했습니다.');
+      say('AI 연결 키를 삭제했어요.');
     } catch {
-      showToast('API 키를 삭제하지 못했습니다.', { tone: 'error' });
+      showToast('AI 연결 키를 삭제하지 못했어요.', { tone: 'error' });
     }
   };
 
   const copyConsole = async () => {
     try {
       await Clipboard.setStringAsync(CONSOLE_URL);
-      showCopied('콘솔 주소를 복사했습니다.');
+      showCopied('발급 페이지 주소를 복사했어요.');
     } catch {
-      showToast('복사에 실패했습니다.', { tone: 'error' });
+      showToast('복사하지 못했어요.', { tone: 'error' });
     }
   };
 
@@ -198,24 +198,24 @@ export default function AiKeySettings() {
     <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
       <Pressable
         accessibilityRole="link"
-        accessibilityLabel="Anthropic 콘솔 열기"
+        accessibilityLabel="Anthropic 키 발급 페이지 열기"
         onPress={() => void openConsole()}
         style={({ pressed }) => [styles.consoleLink, pressed && { opacity: 0.65 }]}>
         <Icon name="external-link" size={16} color={colors.accentText} />
-        <Txt variant="smallStrong" tone="accent" style={{ flex: 1 }}>Anthropic 콘솔 열기</Txt>
+        <Txt variant="smallStrong" tone="accent" style={{ flex: 1 }}>Anthropic 키 발급 페이지 열기</Txt>
       </Pressable>
-      <IconButton name="copy" label="콘솔 주소 복사" size={16} color={colors.textMuted} onPress={() => void copyConsole()} />
+      <IconButton name="copy" label="발급 페이지 주소 복사" size={16} color={colors.textMuted} onPress={() => void copyConsole()} />
     </View>
   );
 
   return (
-    <AiScreen title="AI 비서 설정">
-      <Section title="API 키">
+    <AiScreen title="에일리 설정">
+      <Section title="AI 연결 키">
         {!ready ? null : hasKey && !editing ? (
           <Card style={{ gap: space.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
               <Icon name="key" size={18} color={colors.textMuted} />
-              <Txt variant="bodyStrong" accessibilityLabel="저장된 API 키" style={{ flex: 1 }}>{masked}</Txt>
+              <Txt variant="bodyStrong" accessibilityLabel="저장된 AI 연결 키" style={{ flex: 1 }}>{masked}</Txt>
             </View>
             {check ? <CheckLine result={check} /> : null}
             <Button
@@ -223,7 +223,7 @@ export default function AiKeySettings() {
               onPress={() => void runCheck()} />
             <View style={{ flexDirection: 'row', gap: space.sm }}>
               <Button
-                label="키 변경"
+                label="키 바꾸기"
                 kind="secondary"
                 onPress={() => {
                   abortCheck();
@@ -283,13 +283,13 @@ export default function AiKeySettings() {
 
       <Section title="AI 하루 계획 활동 시간">
         <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
-        <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+        <TimeStepper label="끝나는 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
       </Section>
 
       <Card style={{ paddingVertical: space.xs, marginTop: space.lg }}>
         <View style={styles.infoRow}>
           <Icon name="lock" size={16} color={colors.textMuted} />
-          <Txt variant="small" style={{ flex: 1 }}>API 키는 기기에 암호화해 저장합니다.</Txt>
+          <Txt variant="small" style={{ flex: 1 }}>AI 연결 키는 기기에 암호화해 저장해요.</Txt>
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="send" size={16} color={colors.textMuted} />
@@ -307,15 +307,15 @@ export default function AiKeySettings() {
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="credit-card" size={16} color={colors.textMuted} />
-          <Txt variant="small" style={{ flex: 1 }}>사용량만큼 과금 (100만 토큰당 요금 기준)</Txt>
+          <Txt variant="small" style={{ flex: 1 }}>쓴 만큼 요금 청구 (100만 토큰당 요금 기준)</Txt>
         </View>
         {hasKey ? consoleRow : null}
       </Card>
 
       <ConfirmSheet
         visible={confirmDelete}
-        title="API 키를 삭제할까요?"
-        message="기기에 저장된 키만 삭제됩니다. 키 폐기는 Anthropic 콘솔에서 진행하세요."
+        title="AI 연결 키를 삭제할까요?"
+        message="기기에 저장된 키만 삭제돼요. 키 자체를 없애려면 Anthropic 키 발급 페이지에서 삭제해 주세요."
         confirmLabel="삭제"
         onConfirm={() => void remove()}
         onClose={() => setConfirmDelete(false)} />

@@ -42,7 +42,7 @@ export function isStartRelease(started: { id: string; at: number } | null, id: s
   return !!started && started.id === id && now - started.at < START_TAP_GUARD_MS;
 }
 
-/** "전체 선택" / "선택 해제": everything in view, or nothing when everything in view is already selected. */
+/** "모두 선택" / "모두 해제": everything in view, or nothing when everything in view is already selected. */
 export function toggleSelectAll(prev: ReadonlySet<string> | null, ids: readonly string[]): Set<string> {
   const all = ids.length > 0 && ids.every((id) => prev?.has(id));
   return all ? new Set() : new Set(ids);

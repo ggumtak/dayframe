@@ -30,7 +30,7 @@ export const LIST_COLORS: readonly ListColor[] = [
   { id: 'purple', label: '보라', stored: '#7C5CFF', light: '#776C9C', dark: '#ADA3CF' },
   { id: 'teal', label: '청록', stored: '#0EA5A4', light: '#358282', dark: '#7AB8B7' },
   { id: 'pink', label: '분홍', stored: '#D9468F', light: '#96627B', dark: '#CB9BB0' },
-  { id: 'slate', label: '슬레이트', stored: '#64748B', light: '#6B7583', dark: '#A2ACB8' },
+  { id: 'slate', label: '회색', stored: '#64748B', light: '#6B7583', dark: '#A2ACB8' },
 ];
 
 /** The icons a list can have. The first is the one a new list gets. */

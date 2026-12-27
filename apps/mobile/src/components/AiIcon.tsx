@@ -31,7 +31,7 @@ export function AiIconButton({ onPress }: { onPress: () => void }) {
   const { reduced } = useMotion();
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel="에일리 AI 비서 열기"
+      accessibilityRole="button" accessibilityLabel="AI 비서 에일리 열기"
       onPress={() => {
         haptic.tap();
         onPress();

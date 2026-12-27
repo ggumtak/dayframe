@@ -42,7 +42,7 @@ const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: true } as const;
 
 /**
  * A small red dot on the 할 일 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
- * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the logical
+ * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 꺼짐 (`todayBadgeVisible`). Alone follows the task list and the logical
  * day so the bar around it does not re-render every minute.
  */
 const TodayBadge = memo(function TodayBadge() {
@@ -197,7 +197,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   }
   const moreFocused = more.some(n => n === focusedName);
   // `stalled`: a queued write the server keeps failing (details in 설정's error log); it keeps retrying.
-  const syncNote = !online ? '오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '') : stalled ? '동기화 지연' : '';
+  const syncNote = !online ? '오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}개` : '') : stalled ? '동기화 지연' : '';
   // A running workout asks for the whole screen (app/(tabs)/workout.tsx). The effects above keep following the tabs.
   const hidden = StyleSheet.flatten(focusedKey ? descriptors[focusedKey]?.options.tabBarStyle : undefined)?.display === 'none';
   useEffect(() => { if (hidden) clearTabBarHeight(); }, [hidden]);
@@ -260,7 +260,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
             );
           })}
           {more.length ? (
-            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="더" aria-selected={moreFocused}
+            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="아래 탭 더 보기" aria-selected={moreFocused}
               onPress={() => setMoreOpen(true)}>
               <View style={styles.tabInner}>
                 <View style={[styles.tabMark, moreFocused && { backgroundColor: colors.accentSoft }]}>
@@ -276,7 +276,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
           ) : null}
         </View>
       </View>
-      <Sheet visible={moreOpen && more.length > 0} onClose={() => setMoreOpen(false)} title="더">
+      <Sheet visible={moreOpen && more.length > 0} onClose={() => setMoreOpen(false)} title="더 보기">
         <ScrollView style={{ flexShrink: 1 }}>
           {more.map(name => (
             <Row key={name} label={TAB_LABELS[name]} icon={TAB_ICONS[name]} onPress={() => {

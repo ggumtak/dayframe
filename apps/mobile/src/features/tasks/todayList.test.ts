@@ -148,7 +148,7 @@ test('buildShareText lists open tasks with time and list, then what was done', (
   });
   assert.equal(text, [
     '11월 23일 (월) 할 일',
-    '☐ 보고서 마무리 (기한 지남) · 회사',
+    '☐ 보고서 마무리 (지난 할 일) · 회사',
     '☐ 운동 · 오후 3:00',
     '☐ 장보기 · 집',
     '',
@@ -175,7 +175,7 @@ test('groupByTimeOfDay and groupByPriority bucket Today tasks cleanly', () => {
 
   const byTime = groupByTimeOfDay([late], [am, pm, eve, allDay]);
   assert.deepEqual(byTime.map((g) => [g.title, g.overdue.length + g.due.length]), [
-    ['기한 지남', 1], ['오전', 1], ['오후', 1], ['저녁', 1], ['종일', 1],
+    ['지난 할 일', 1], ['오전', 1], ['오후', 1], ['저녁', 1], ['종일', 1],
   ]);
 
   const byPrio = groupByPriority([late], [am, pm, eve, allDay]);

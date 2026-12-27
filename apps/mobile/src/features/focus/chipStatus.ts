@@ -25,7 +25,7 @@ export function chipSummary(status: ChipStatus | null): ChipSummary {
   if (!status.supported) return { label: 'Android 16부터 표시', fixable: false };
   if (!status.notificationsOn) return { label: '알림 권한 꺼짐', fixable: true };
   if (!status.channelOn) return { label: '타이머 알림 꺼짐', fixable: true };
-  if (status.promotable === false) return { label: '표시 조건 미충족', fixable: false };
+  if (status.promotable === false) return { label: '표시할 수 없는 환경이에요', fixable: false };
   if (status.maker.toLowerCase() === 'samsung') {
     // A Galaxy answers "not allowed" to Android's own question even while it shows the chip, so that answer
     // is not used here. Before One UI 8.5 the chip exists only with the developer option on.

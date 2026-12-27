@@ -174,7 +174,7 @@ export function AutoUpdate() {
     <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: colors.background }]} onStartShouldSetResponder={() => true}
       onLayout={() => requestAnimationFrame(() => requestAnimationFrame(drawn))}>
       {closing ? (
-        <Txt tone="muted" style={styles.line} accessibilityLiveRegion="polite">앱이 곧 닫히고 설치가 진행됩니다. 잠시 후 다시 열어 주세요.</Txt>
+        <Txt tone="muted" style={styles.line} accessibilityLiveRegion="polite">앱이 곧 닫히고 설치가 시작돼요. 잠시 후 다시 열어 주세요.</Txt>
       ) : null}
     </View>
   ) : null;

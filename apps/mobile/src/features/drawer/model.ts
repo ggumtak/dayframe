@@ -84,10 +84,10 @@ export function drawerSections(input: {
 
   const smart: DrawerItem[] = [
     { key: 'today', label: '할 일', icon: 'sun', count: today.overdue.length + today.due.length, target: { kind: 'today' } },
-    { key: 'upcoming', label: '다음 7일', icon: 'calendar', target: { kind: 'upcoming' } },
+    { key: 'upcoming', label: '앞으로 7일', icon: 'calendar', target: { kind: 'upcoming' } },
     { key: 'inbox', label: '미분류', icon: 'inbox', count: counts.get(null) ?? 0, target: { kind: 'scope', scope: 'inbox' } },
     { key: 'all', label: '전체', icon: 'layers', count: roots.length, target: { kind: 'scope', scope: 'all' } },
-    { key: 'matrix', label: '매트릭스', icon: 'grid', target: { kind: 'matrix' } },
+    { key: 'matrix', label: '우선순위표', icon: 'grid', target: { kind: 'matrix' } },
     { key: 'completed', label: '완료한 일', icon: 'check-circle', target: { kind: 'completed' } },
   ];
 

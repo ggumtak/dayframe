@@ -48,7 +48,7 @@ const tap = label => ({ click: { label }, noSettle: true });
 const wait = (ms = 420) => ({ wait: ms, noSettle: true });
 // Only a note too long for the card has something to unfold.
 const unfold = { measure: async page => {
-  const more = page.getByLabel('비고 펼치기', { exact: true }).first();
+  const more = page.getByLabel('루틴 메모 펼치기', { exact: true }).first();
   if (await more.count()) await more.click();
 }, noSettle: true };
 const snap = snap => ({ snap });
@@ -64,8 +64,8 @@ for (const [width, height] of [[320, 690], [360, 780], [412, 892]]) for (const l
     { scroll: 420, noSettle: true }, wait(), snap('below'), { scroll: 5000, noSettle: true }, wait()]);
   shot('more', [...start, tap(long + ' 메뉴'), wait(), snap('menu'), { click: { label: '메뉴 닫기', position: { x: 4, y: 4 } } }, unfold, wait(), snap('note'),
     tap(long + ' 접기'), wait(), snap('folded'), tap(second + ' 펼치기'), wait(), snap('next'),
-    { scroll: -3000, noSettle: true }, tap('종료'), wait(700)]);
-  shot('routine', [tap('상체 A 별빛 편집'), wait(), snap('folded'), tap(second + ' 펼치기'), wait()]);
+    { scroll: -3000, noSettle: true }, tap('마치기'), wait(700)]);
+  shot('routine', [tap('상체 A 별빛 수정'), wait(), snap('folded'), tap(second + ' 펼치기'), wait()]);
   shot('history', [tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), snap('entry'), tap(long + ' 펼치기'), wait()]);
   const planned = program.find(s => s.name === 'program-live').storage;
   shot('program', [wait(), snap('home'), tap('운동 시작'), wait(), snap('start'), record, wait(), snap('rest'),
@@ -129,7 +129,7 @@ for (const [width, least] of [[320, 230], [360, 270], [412, 320]]) shots.push({ 
     await page.locator('[aria-label^="' + long + ' 3세트 지난번"]').click();
     await page.waitForTimeout(300);
     assert.notDeepEqual((await live(page)).blocks, before);
-    await page.getByLabel('되돌리기, 지난번 적용 취소', { exact: true }).click();
+    await page.getByLabel('되돌리기, 지난 기록 적용 취소', { exact: true }).click();
     await page.waitForTimeout(300);
     assert.deepEqual((await live(page)).blocks, before);
     assert.equal(await typed.inputValue(), '77');

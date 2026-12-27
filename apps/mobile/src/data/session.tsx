@@ -134,7 +134,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setClaimedAccount(null);
           setAccount(null);
           setLoading(false);
-          showToast('계정 기록을 열지 못했습니다. 앱을 다시 열어 주세요.', { tone: 'error' });
+          showToast('계정 기록을 열지 못했어요. 앱을 다시 열어 주세요.', { tone: 'error' });
         });
       } else {
         setClaimedAccount(null);

@@ -124,7 +124,7 @@ function ChoiceRow<T extends string | number | null>({
   const current = options.find((option) => option.value === value);
   const currentLabel = current?.label ?? '';
   const isMutedValue = value === 'off' || value === 'none' || value === 'hidden' || value === null
-    || currentLabel === '끄기' || currentLabel === '숨김' || currentLabel === '없음';
+    || currentLabel === '꺼짐' || currentLabel === '숨김' || currentLabel === '없음';
 
   return (
     <>

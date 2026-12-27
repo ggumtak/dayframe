@@ -137,7 +137,7 @@ const DiaryQuickBarTimestamp = memo(function DiaryQuickBarTimestamp({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`현재 시각 ${currentHHMM} 넣기`}
+      accessibilityLabel={`현재 시간 ${currentHHMM} 넣기`}
       onPress={onPress}
       hitSlop={4}
       style={({ pressed }) => [
@@ -263,8 +263,8 @@ function DiaryVersionsSection({
                         label="복사"
                         onPress={() => {
                           void Clipboard.setStringAsync(text)
-                            .then(() => showCopied('다른 기록을 복사했습니다.'))
-                            .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+                            .then(() => showCopied('다른 기록을 복사했어요.'))
+                            .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
                         }}
                       />
                       <Chip
@@ -277,16 +277,16 @@ function DiaryVersionsSection({
                             return;
                           }
                           if (lastOne) openVersions(false);
-                          showToast('본문에 붙였습니다.', { why: 'unseen' });
+                          showToast('본문에 붙였어요.', { why: 'unseen' });
                         }}
                       />
                       <Chip
                         icon="trash-2"
-                        label="지우기"
+                        label="삭제"
                         tone="danger"
                         onPress={() => {
                           const lastOne = otherTexts.length <= 1;
-                          dismiss('다른 기록을 지웠습니다.', text);
+                          dismiss('다른 기록을 삭제했어요.', text);
                           if (lastOne) openVersions(false);
                         }}
                       />
@@ -298,10 +298,10 @@ function DiaryVersionsSection({
             {otherTexts.length > 1 ? (
               <View style={{ marginTop: space.sm }}>
                 <Button
-                  label="모두 지우기"
+                  label="모두 삭제"
                   kind="ghost"
                   onPress={() => {
-                    dismiss('다른 기록을 모두 지웠습니다.');
+                    dismiss('다른 기록을 모두 삭제했어요.');
                     openVersions(false);
                   }}
                 />
@@ -337,7 +337,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
     <View style={[isToday ? styles.todayBlock : styles.dayBlock, blockMinHeight ? { minHeight: blockMinHeight } : undefined]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${dividerLabel} 일기 편집`}
+        accessibilityLabel={`${dividerLabel} 일기 수정`}
         onPress={() => {
           haptic.tap();
           onFocusDay(dateIso);
@@ -1288,7 +1288,7 @@ export function ThoughtDiaryView({
     const current = mounted?.getDraft() ?? getDiaryMap()[reviewDate]?.content ?? '';
     const result = appendDayReview(current, lines, starter);
     if (result.status !== 'ok') {
-      showToast(result.status === 'empty' ? '이미 일기에 있는 내용입니다.' : '일기 글자 수를 초과합니다. 항목을 줄여 주세요.', { why: 'blocked' });
+      showToast(result.status === 'empty' ? '이미 일기에 있는 내용이에요.' : '일기 최대 글자 수를 넘어요. 항목을 줄여 주세요.', { why: 'blocked' });
       return;
     }
     onReviewDateChange(null);
@@ -1420,7 +1420,7 @@ export function ThoughtDiaryView({
               {promptState.status === 'loading' ? (
                 <View style={styles.promptLoadingRow}>
                   <ActivityIndicator size="small" color={colors.accent} />
-                  <Txt variant="small" tone="muted" style={{ flex: 1 }}>생각할 주제를 고르고 있어요</Txt>
+                  <Txt variant="small" tone="muted" style={{ flex: 1 }}>생각할 주제를 고르고 있어요.</Txt>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="주제 받기 취소"
@@ -1444,7 +1444,7 @@ export function ThoughtDiaryView({
                   <Txt variant="small" tone="muted">{AI_ERROR_TEXT[promptState.kind].message}</Txt>
                   <View style={styles.promptActionRow}>
                     {KEY_PROBLEM_KINDS.has(promptState.kind) ? (
-                      <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                      <Chip label="에일리 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
                     ) : (
                       <Chip label="다시 시도" icon="refresh-cw" onPress={() => void requestAiPrompts()} />
                     )}
@@ -1455,14 +1455,14 @@ export function ThoughtDiaryView({
               ) : noKeyNeedsNotice ? (
                 <View style={{ gap: space.sm }}>
                   <View style={styles.promptHeaderRow}>
-                    <Txt variant="smallStrong" style={{ flex: 1 }}>Anthropic 키 필요</Txt>
+                    <Txt variant="smallStrong" style={{ flex: 1 }}>AI 연결 키가 필요해요.</Txt>
                     <IconButton
                       name="x" label="주제 닫기" size={16} color={colors.textFaint}
                       onPress={() => setPromptVisible(false)}
                       style={styles.closeTiny} />
                   </View>
                   <View style={styles.promptActionRow}>
-                    <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                    <Chip label="에일리 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
                     <Chip label="기본 주제 보기" icon="feather" onPress={showFallbackPrompts} />
                   </View>
                 </View>
@@ -1556,7 +1556,7 @@ export function ThoughtDiaryView({
               styles.quickKey,
               { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
             ]}>
-            <Txt variant="smallStrong" tone="muted" tabular>{'새줄 ->'}</Txt>
+            <Txt variant="smallStrong" tone="muted" tabular>{'줄바꿈 ->'}</Txt>
           </Pressable>
           <Pressable
             accessibilityRole="button"

@@ -70,10 +70,10 @@ const view = page => page.evaluate(() => {
 
 const calm = async page => {
   const { presses, sizes, wide } = await view(page);
-  const fixed = presses.filter(p => FIXED.includes(p.name) || /^(메뉴|날짜|에일리)|쉬는 날|출근|기한 지난|서랍|고르기/.test(p.name));
+  const fixed = presses.filter(p => FIXED.includes(p.name) || /^(메뉴|날짜|AI 비서 에일리)|쉬는 날|출근|지난 할 일|서랍|고르기/.test(p.name));
   console.log('\n  pressables', presses.length, 'fixed', fixed.length, 'sizes', Object.keys(sizes).join(' '), '\n  ' + presses.map(p => p.name).join(' | '));
   assert.ok(presses.length <= 30, 'too many pressables: ' + presses.length);
-  // ☰, 날짜, 하루 유형, 에일리, ⋯, 지난 일, 시간표, + and 위에서부터 시작.
+  // ☰, 날짜, 하루 유형, 에일리, ⋯, 지난 일, 시간표, + and 차례로 시작.
   assert.ok(fixed.length <= 9, 'too many fixed controls: ' + fixed.length);
   assert.deepEqual(Object.keys(sizes).filter(size => !['20px', '16px', '13px'].includes(size)), [], JSON.stringify(sizes));
   assert.deepEqual(wide, []);
@@ -124,9 +124,9 @@ const day = [
     page => page.getByText('일시정지', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 4000 }),
   ]) },
   { name: 'calm-overdue', steps: [
-    { click: { label: '기한 지난 할 일 2개 펼치기' } }, { wait: 500 }, { snap: 'open' },
+    { click: { label: '지난 할 일 2개 펼치기' } }, { wait: 500 }, { snap: 'open' },
     { click: { label: '2개 모두 오늘로 옮기기' } }, { wait: 900 },
-    ...run([page => gone(page, '기한 지난 할 일 2개 접기'), page => gone(page, '기한 지난 할 일 2개 펼치기'),
+    ...run([page => gone(page, '지난 할 일 2개 접기'), page => gone(page, '지난 할 일 2개 펼치기'),
       page => row(page, '분기 보고서 초안 제출'), page => row(page, '치과 예약 전화하기')]),
   ] },
   { name: 'calm-timetable', steps: [
@@ -175,7 +175,7 @@ const day = [
     async page => assert.equal(await page.locator('textarea').filter({ visible: true }).last().inputValue(), '회의가 길어져서 오후 일이 밀렸다'),
   ])) },
   { name: 'calm-menu', steps: [{ click: { label: '더 보기' } }, { wait: 500 }, { snap: 'open' }, { press: 'Escape' }, { wait: 400 }, ...run([
-    page => menu(page, /^매트릭스/), page => says(page, '나중에'), page => press(page, '목록 보기'),
+    page => menu(page, /^우선순위표/), page => says(page, '나중에'), page => press(page, '목록 보기'),
     page => menu(page, /^하루 한눈에/), page => says(page, '하루 한눈에'), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
     page => pickSlot('저녁')(page), page => row(page, '저녁 운동 30분'),
     page => gone(page, FIRST + ' 완료'),
@@ -203,7 +203,7 @@ const day = [
       await page.waitForTimeout(1200);
       await page.reload();
       // Finished tasks are not kept on the device, so without a connection only the queue tells of the check.
-      await page.getByText('대기 1').filter({ visible: true }).first().waitFor({ timeout: 6000 });
+      await page.getByText('대기 1개').filter({ visible: true }).first().waitFor({ timeout: 6000 });
       await row(page, FIRST);
       await gone(page, OTHER + ' 완료');
       await page.unroute('**/preview-backend.invalid/**', cut);
@@ -221,7 +221,7 @@ const day = [
 const dayOnly = db => { db.tasks = db.tasks.slice(8); db.completions = []; db.habits = []; };
 export default [
   ...day.map(shot => ({ ...base, ...shot })),
-  { ...base, name: 'calm-empty', prepare: dayOnly, steps: run([page => says(page, '오늘 할 일 없음'), page => gone(page, runCopy.start), calm]) },
+  { ...base, name: 'calm-empty', prepare: dayOnly, steps: run([page => says(page, '오늘 할 일이 없어요.'), page => gone(page, runCopy.start), calm]) },
   ...[[320, true], [320, false], [360, false]].map(([width, large]) => ({
     ...base, name: 'calm-' + width + (large ? '-large' : ''), viewport: { width, height: 800 },
     initScript: base.initScript + (large ? largeText : ''), steps: run([

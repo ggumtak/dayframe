@@ -60,10 +60,10 @@ test('the report is newest first, includes gateway IDs, and tolerates absent hea
   assert.match(latest.at, /Z$/);
   const report = formatReport([], ['앱 3.5.0'], new Date(0), log.snapshot());
   assert.equal(report, [
-    'Dayframe 오류 기록', '앱 3.5.0', '복사한 시각 1970-01-01T00:00:00.000Z', '오류 0개', '',
+    'Dayframe 오류 기록', '앱 3.5.0', '복사한 시간 1970-01-01T00:00:00.000Z', '오류 0개', '',
     '최근 요청 실패 2개 (UTC)',
-    latest.at + ' · /tasks/:id · HTTP 400 · INVALID_INPUT · 요청 ID sb-request-id=primary x-request-id=fallback cf-ray=abc-ICN',
-    older.at + ' · /tasks · HTTP 503 · SERVICE_UNAVAILABLE · 요청 ID 없음',
+    latest.at + ' · /tasks/:id · HTTP 400 · INVALID_INPUT · 요청 번호 sb-request-id=primary x-request-id=fallback cf-ray=abc-ICN',
+    older.at + ' · /tasks · HTTP 503 · SERVICE_UNAVAILABLE · 요청 번호 없음',
   ].join('\n'));
   assert.doesNotMatch(formatReport([], [], new Date(0)), /요청 실패/);
 });
@@ -77,7 +77,7 @@ test('a failed exchange is read once and stores neither body nor non-ID headers'
   }, async () => reply, (status, text) => new ApiFailure(status, 'CONFLICT', text));
   assert.equal(result.failure?.message, 'secret response');
   const trace = requestLog.latest()!;
-  assert.equal(formatTrace(trace), trace.at + ' · /tasks/:id · HTTP 409 · CONFLICT · 요청 ID x-request-id=retry');
+  assert.equal(formatTrace(trace), trace.at + ' · /tasks/:id · HTTP 409 · CONFLICT · 요청 번호 x-request-id=retry');
   const general = makeEntry(result.failure, 'read', new Date(), '/private', 'tasks private');
   assert.doesNotMatch(JSON.stringify([trace, general]), /secret|private|cookie/i);
   assert.equal(general.message, 'ApiFailure 409 CONFLICT');
@@ -118,6 +118,6 @@ test('untrusted stored fields and arbitrary codes cannot inject text into a copi
   }));
   await log.load();
   assert.equal(log.size, 1);
-  assert.equal(formatTrace(log.latest()!), item.at + ' · /tasks · HTTP 403 · 요청 ID 없음');
+  assert.equal(formatTrace(log.latest()!), item.at + ' · /tasks · HTTP 403 · 요청 번호 없음');
   assert.doesNotMatch(JSON.stringify(log.snapshot()), /private|cookie|secret/i);
 });

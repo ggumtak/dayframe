@@ -150,7 +150,7 @@ const orderShots = ['전체', '오전', '오후', '저녁'].map(slot => {
       db.focusSessions = [];
     },
     steps: [
-      slot === '전체' ? tap('기한 지난 할 일 1개 펼치기')
+      slot === '전체' ? tap('지난 할 일 1개 펼치기')
         : check(pickSlot(slot)),
       { snap: 'list' },
       check(async page => {
@@ -254,7 +254,7 @@ export default [
       await click('현재 집중 유지');
       assert.equal(events.length, 0);
       await click(copy.focus(today[1].title));
-      await click('기록하고 전환');
+      await click('기록하고 바꾸기');
       await page.waitForTimeout(1100);
       assert.equal(events.length, 2);
       assert.equal(events[0].status, 'completed');
@@ -277,9 +277,9 @@ export default [
     check(async page => assert.equal(await play(page).count(), 2)),
   ] },
   { ...base, name: 'task-run-ai', prepare: compact, steps: [
-    tap('에일리 AI 비서 열기'), ...saveKey(), tap('자유 부탁'),
+    tap('AI 비서 에일리 열기'), ...saveKey(), tap('자유 대화'),
     ...['할 일 순서대로 시작', '다음 할 일로', '순서대로 집중 종료'].flatMap((value, index) => [
-      { fill: { label: '자유 부탁 메시지', value } }, tap('보내기'),
+      { fill: { label: '자유 대화 메시지', value } }, tap('보내기'),
       check(async page => assert.equal((await saved(page))?.index, index ? index - 1 : undefined)),
       tap('선택한 1개 적용'),
       check(async page => assert.equal((await saved(page))?.index, index === 2 ? undefined : index)),

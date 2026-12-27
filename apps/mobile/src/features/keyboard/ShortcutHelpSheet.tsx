@@ -196,7 +196,7 @@ function ShortcutHelpOverlay() {
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={styles.headerText}>
             <Txt variant="heading" accessibilityRole="header">키보드 단축키</Txt>
-            <Txt variant="small" tone="muted">한글 입력 상태에서도 모든 단축키가 동작합니다</Txt>
+            <Txt variant="small" tone="muted">한글 입력 상태에서도 모든 단축키가 작동해요.</Txt>
           </View>
           <IconButton name="x" label="닫기" size={20} color={colors.textMuted} onPress={closeHelp} />
         </View>

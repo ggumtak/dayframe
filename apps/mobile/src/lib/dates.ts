@@ -115,8 +115,8 @@ export function describeRecurrence(rule: string | null, mode: RecurrenceMode = '
     if (frequency === 'DAILY') return prefix + (!completion && interval === 1 ? '매일' : interval + '일마다');
     if (frequency === 'YEARLY') return prefix + (!completion && interval === 1 ? '매년' : interval + '년마다');
     if (frequency === 'MONTHLY') {
-      if (lastDay) return prefix + (interval === 1 ? '매월 말일' : interval + '개월마다 말일');
-      return prefix + (!completion && interval === 1 ? '매월' : interval + '개월마다');
+      if (lastDay) return prefix + (interval === 1 ? '매달 말일' : interval + '개월마다 말일');
+      return prefix + (!completion && interval === 1 ? '매달' : interval + '개월마다');
     }
     const every = interval === 1 ? '매주' : interval === 2 ? '격주' : interval + '주마다';
     const days = weekdays.join(',');

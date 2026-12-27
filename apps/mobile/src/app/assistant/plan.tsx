@@ -154,12 +154,12 @@ export default function Plan() {
     const askedWindow = day === 'today' && placementClock(dateForPlan, zone, dayStartHour, instant) === null
       ? null : planWindowForDay(earliest, end, currentNow.minutes + 1, day);
     if (!asked.length) {
-      showToast(day === 'tomorrow' ? '내일 배치할 할 일이 없습니다.' : '오늘 배치할 할 일이 없습니다.', { why: 'blocked' });
+      showToast(day === 'tomorrow' ? '내일 일정에 넣을 할 일이 없어요.' : '오늘 일정에 넣을 할 일이 없어요.', { why: 'blocked' });
       return;
     }
     if (!askedWindow) {
       setWindowControlsOpen(true);
-      showToast('오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세워 보세요.', { why: 'blocked' });
+      showToast('오늘 남은 시간이 부족해요. 끝나는 시간을 늘리거나 내일 계획을 세워 보세요.', { why: 'blocked' });
       return;
     }
     setSelectedDay(day);
@@ -211,7 +211,7 @@ export default function Plan() {
       return !mayPlace(task, date)
         || !placementFits(date, block.start, task.duration_minutes ?? block.minutes, zone, dayStartHour, instant);
     })) {
-      showToast('시간이나 시작 조건이 바뀌었어요. 계획을 다시 세워 주세요.', { why: 'blocked' });
+      showToast('시간이나 먼저 끝낼 일이 바뀌었어요. 계획을 다시 세워 주세요.', { why: 'blocked' });
       return;
     }
     const undo: (() => void)[] = [];
@@ -250,11 +250,11 @@ export default function Plan() {
       if (didUpdate) appliedCount += 1;
     }
     if (!appliedCount) {
-      showToast('반영할 수 있는 할 일이 없습니다.', { why: 'blocked' });
+      showToast('적용할 수 있는 할 일이 없어요.', { why: 'blocked' });
       return;
     }
     haptic.success();
-    showToast(`할 일 ${appliedCount}개의 일정을 반영했습니다.`, {
+    showToast(`할 일 ${appliedCount}개의 일정을 적용했어요.`, {
       actionLabel: '실행 취소', onAction: () => undo.forEach((step) => step()),
     });
     cachedPlanContext = null;
@@ -277,7 +277,7 @@ export default function Plan() {
     setPostponedIds((prev) => new Set([...prev, ...movedIds]));
     haptic.success();
     const dayWord = targetDay === 'today' ? '내일' : '다음 날';
-    showToast(`제외된 ${movedIds.length}개를 ${dayWord}로 미뤘습니다.`, {
+    showToast(`제외된 ${movedIds.length}개를 ${dayWord}로 미뤘어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         undos.forEach((undo) => undo());
@@ -297,14 +297,14 @@ export default function Plan() {
       <View style={styles.recoveryHead}>
         <Icon name="moon" size={16} color={colors.textMuted} />
         <Txt variant="small" style={{ flex: 1 }}>
-          오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세울 수 있습니다.
+          오늘 남은 시간이 부족해요. 끝나는 시간을 늘리거나 내일 계획을 세울 수 있어요.
         </Txt>
       </View>
       <View style={styles.recoveryActions}>
         {canExtendToday ? (
           <Chip
             icon="clock"
-            label={`종료 ${formatClockMinutes(extendedEnd, timeFormat)}로 늘리기`}
+            label={`${formatClockMinutes(extendedEnd, timeFormat)}까지 늘리기`}
             onPress={() => {
               setAiPrefs({ dayEnd: extendedEnd });
               if (preview) void propose('today', extendedEnd);
@@ -327,7 +327,7 @@ export default function Plan() {
       ) : (
         <Button label="내일 계획" kind="secondary" icon="sunrise" onPress={() => switchTargetDay('tomorrow')} style={styles.footerButton} />
       )}
-      <Button label={changing.length ? `적용 (${changing.length})` : '변경할 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={styles.footerButton} />
+      <Button label={changing.length ? `적용 (${changing.length})` : '바꿀 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={styles.footerButton} />
     </View>
   ) : !candidates.length || !span ? undefined : (
     <Button label={targetDay === 'tomorrow' ? '내일 계획 세우기' : '계획 세우기'} leading={<AiIcon size={16} color={colors.onAccent} />} onPress={() => void propose()} />
@@ -338,7 +338,7 @@ export default function Plan() {
   else if (state.status === 'loading') {
     body = (
       <AiLoading
-        message={targetDay === 'tomorrow' ? '내일 시간에 할 일을 배치하고 있습니다' : '오늘 남은 시간에 할 일을 배치하고 있습니다'}
+        message={targetDay === 'tomorrow' ? '내일 일정에 할 일을 넣고 있어요.' : '오늘 남은 시간에 할 일을 넣고 있어요.'}
         onCancel={() => {
           cachedPlanContext = null;
           request.cancel();
@@ -389,7 +389,7 @@ export default function Plan() {
           {showWindowControls ? (
             <View style={{ gap: space.sm, marginTop: space.sm }}>
               <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
-              <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+              <TimeStepper label="끝나는 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
               {noRoomRecovery}
               {span ? (
                 <Button
@@ -434,7 +434,7 @@ export default function Plan() {
                   </Txt>
                   {!alive ? <Txt variant="caption" tone="faint">· 완료되었거나 삭제됨</Txt>
                     : block.fixed ? <Txt variant="caption" tone="muted">· 기존 시간 유지</Txt>
-                      : block.candidate.overdue ? <Txt variant="caption" tone="danger">· 지연</Txt> : null}
+                      : block.candidate.overdue ? <Txt variant="caption" tone="danger">· 지난 일</Txt> : null}
                 </View>
                 <Txt variant="body" numberOfLines={2}>
                   <PriorityMark priority={block.candidate.priority} />
@@ -492,15 +492,15 @@ export default function Plan() {
           />
         </View>
         {!candidates.length ? (
-          <EmptyState title={targetDay === 'tomorrow' ? '내일 배치할 할 일 없음' : '오늘 할 일 없음'} />
+          <EmptyState title={targetDay === 'tomorrow' ? '내일 일정에 넣을 할 일이 없어요.' : '오늘 할 일이 없어요.'} />
         ) : (
           <>
             <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
-            <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+            <TimeStepper label="끝나는 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
             {noRoomRecovery ?? (
               span ? (
                 <Txt variant="caption" tone="faint" tabular>
-                  {formatClockMinutes(span.start, timeFormat)}–{formatClockMinutes(span.end, timeFormat)} 배치
+                  {formatClockMinutes(span.start, timeFormat)}–{formatClockMinutes(span.end, timeFormat)}에 넣을 할 일
                 </Txt>
               ) : null
             )}
@@ -515,7 +515,7 @@ export default function Plan() {
                     {candidate.fixedMinutes !== null
                       ? formatTime(candidate.fixedMinutes, timeFormat)
                       : candidate.overdue
-                        ? '지연'
+                        ? '지난 일'
                         : targetDay === 'tomorrow' ? '예정' : '오늘'}
                   </Txt>
                 </View>
@@ -535,9 +535,9 @@ export default function Plan() {
       <KeyGate>
         {!isPending && state.status !== 'loading' && candidates.length > 0 ? (
           <View style={styles.candidate}>
-            <Toggle label="이번 요청에만 스케줄 피드백 포함" on={shareWriting}
+            <Toggle label="이번 요청에만 일정 돌아보기 포함" on={shareWriting}
               onPress={() => setWritingOwner(shareWriting ? null : claimedAccountId())} />
-            <Txt variant="small" style={{ flex: 1 }}>이번에만 오늘과 어제 스케줄 피드백을 Anthropic에 보내요.</Txt>
+            <Txt variant="small" style={{ flex: 1 }}>이번에만 오늘과 어제 일정 돌아보기를 Anthropic에 보내요.</Txt>
           </View>
         ) : null}
         {body}

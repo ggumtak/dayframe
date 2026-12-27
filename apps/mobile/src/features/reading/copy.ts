@@ -40,14 +40,14 @@ export const moreHistory = '이전 기록 더 보기';
 export const moreBooks = '책 더 보기';
 export const allHistory = '독서 기록 모두 보기';
 export const reorder = '순서 바꾸기';
-export const reorderDone = '순서 저장하기';
+export const reorderDone = '순서 저장';
 export const firstBook = '읽을 책을 골라 보세요';
 export const noBooks = '책을 추가하면 오늘 읽을 쪽수를 알려 줘요.';
 export const complete = '이번 달 목표를 채웠어요';
 export const unknown = '쪽수를 몰라도 기록할 수 있어요';
 export const unknownHelp = '전체 쪽수를 적기 전까지는 하루 최소 쪽수로 계산해요.';
 export const unknownPages = '전체 쪽수 안 적음';
-export const missingHelp = '전체 쪽수가 있는 책만 날짜에 나눴어요. 나머지 책은 읽을 날짜를 비워 뒀어요.';
+export const missingHelp = '전체 쪽수가 있는 책만 날짜별로 나눴어요. 나머지 책은 읽을 날짜를 비워 뒀어요.';
 export const outsidePlan = '이번 달 읽을 순서에 없는 책이에요. 기록은 남지만 오늘 분량에는 포함되지 않아요.';
 export const unmeasured = '종이책 전체 쪽수를 적어 두면 오늘 분량에 포함돼요.';
 export const split = (n: number) => '이 책을 다 읽고 나면 다른 책에서 ' + n + '쪽 더 읽어요.';
@@ -57,7 +57,7 @@ export const status = {
 } as const;
 export const gentleStart = '오늘부터 가볍게 시작해요';
 export const log = '읽은 곳 기록하기';
-export const editLog = '그날 독서 기록 고치기';
+export const editLog = '그날 독서 기록 수정';
 export const progress = '읽은 곳 기록하기';
 export const selectBook = '책 바꾸기';
 export const wayTitle = '어떻게 기록할까요?';
@@ -67,21 +67,21 @@ export const inputMore = '책갈피부터 이번에 읽은 쪽수';
 export const inputPercent = '책 전체에서 지금까지 읽은 비율';
 export const percentHelp = '종이책 전체 쪽수를 기준으로 가장 가까운 쪽으로 계산해요.';
 export const logDate = '읽은 날짜';
-export const moreLog = '날짜 바꾸거나 지우기';
+export const moreLog = '날짜 바꾸기·기록 삭제';
 export const percentRange = '0부터 100 사이 숫자로 적어 주세요.';
 export const finish = '완독으로 기록';
 export const unfinish = '완독 취소하고 이어 읽기';
 export const lastPage = '마지막 쪽이에요. 아래 버튼으로 완독 기록을 남길 수 있어요.';
 export const finishCheck = '아직 마지막 쪽이 아니에요. 그래도 완독으로 기록할까요?';
 export const fullBook = (n: number) => '마지막 쪽, ' + n + '쪽까지 다 읽었어요';
-export const deleteLog = '이날 기록 삭제하기';
+export const deleteLog = '이날 기록 삭제';
 export const deleteCheck = '이날 기록을 삭제할까요? 이후 날짜의 읽은 쪽수도 달라질 수 있어요.';
-export const confirmDelete = '기록 삭제하기';
+export const confirmDelete = '기록 삭제';
 export const correction = '책갈피가 앞쪽으로 돌아가서 읽은 쪽수가 줄어들어요.';
 export const laterLog = '이후 날짜의 책갈피는 그대로 두고, 날짜별 읽은 쪽수만 바뀌어요.';
 export const logError = '적은 쪽수와 날짜를 다시 확인해 주세요.';
-export const addBook = '책 추가하기';
-export const editBook = '책 정보 고치기';
+export const addBook = '책 추가';
+export const editBook = '책 정보 수정';
 export const manage = '책 관리';
 export const bookTitle = '책 제목';
 export const author = '지은이';
@@ -105,10 +105,10 @@ export const manualHelp = '잘 모르면 비워 둬도 돼요. 나중에 적을 
 export const initial = '추가 전에 이미 읽은 쪽수';
 export const startDay = '읽기 시작한 날';
 export const initialHelp = '이 쪽수는 오늘 읽은 분량에 포함되지 않아요.';
-export const initialError = '읽기 시작한 날과 이미 읽은 쪽수는 이후 기록보다 앞서야 해요.';
+export const initialError = '읽기 시작한 날은 이후 기록보다 늦을 수 없고, 이미 읽은 쪽수는 이후 기록을 넘을 수 없어요.';
 export const extraFields = '출판 정보·시작 기록';
 export const findBook = '책 찾기';
-export const findCost = 'AI가 온라인 서점에서 책을 찾아봐요. 직접 연결한 Anthropic 키로 한 번 찾을 때마다 100~200원 정도 들어요.';
+export const findCost = 'AI가 온라인 서점에서 책을 찾아봐요. 직접 저장한 AI 연결 키로 한 번 찾을 때마다 100~200원 정도 들어요.';
 export const findBusy = '교보문고·알라딘·YES24에서 찾고 있어요. 10~30초쯤 걸려요.';
 export const pickEdition = '어떤 책인가요?';
 export const storeNames = { kyobo: '교보문고', aladin: '알라딘', yes24: 'YES24' } as const;
@@ -119,21 +119,21 @@ export const foundAt = (store: string) => store + '에서 찾은 쪽수예요. �
 export const openStore = '서점에서 보기';
 export const pagesMissing = '쪽수를 확인하지 못했어요. 직접 적거나 비워 두세요.';
 export const findNone = '맞는 책을 찾지 못했어요. 제목을 조금 바꿔서 다시 찾거나 직접 적어 주세요.';
-export const aiSettings = 'AI 비서 설정';
+export const aiSettings = '에일리 설정';
 export const findErrors = {
   offline: '인터넷에 연결되어 있지 않아요. 연결한 뒤 다시 시도하거나 직접 입력해 주세요.',
   timeout: '찾는 데 시간이 오래 걸렸어요. 다시 시도하거나 직접 입력해 주세요.',
-  no_key: 'Anthropic 키가 필요해요. AI 비서 설정에서 저장하거나 직접 입력해 주세요.',
-  bad_key: '저장된 Anthropic 키가 맞지 않아요. AI 비서 설정에서 다시 확인해 주세요.',
-  no_credit: '크레딧이 부족해요. Anthropic 콘솔에서 충전하거나 직접 입력해 주세요.',
+  no_key: 'AI 연결 키가 필요해요. 에일리 설정에서 키를 저장하거나 책 정보를 직접 입력해 주세요.',
+  bad_key: '저장된 AI 연결 키가 맞지 않아요. 에일리 설정에서 다시 확인해 주세요.',
+  no_credit: 'AI 사용 잔액이 부족해요. 키를 발급한 Anthropic 사이트에서 충전하거나 책 정보를 직접 입력해 주세요.',
   server: '지금은 검색이 어려워요. 잠시 뒤 다시 시도하거나 직접 입력해 주세요.',
-  web_search_disabled: '웹 검색이 꺼져 있어요. Anthropic 콘솔의 Settings → Capabilities에서 켜 주세요.',
+  web_search_disabled: '웹 검색이 꺼져 있어요. 키를 발급한 Anthropic 사이트의 Settings → Capabilities에서 켜 주세요.',
   default: '책 정보를 찾지 못했어요. 직접 입력하거나 쪽수 없이도 추가할 수 있어요.',
 };
-export const lookupBusy = '이 책의 판본을 찾고 있어요';
-export const searchEditions = '판본 고르기';
-export const otherEditions = '다른 판본 보기';
-export const nextEditions = '판본 더 보기';
+export const lookupBusy = '이 책의 출판본을 찾고 있어요';
+export const searchEditions = '출판본 고르기';
+export const otherEditions = '다른 출판본 보기';
+export const nextEditions = '출판본 더 보기';
 export const catalog = '오픈 라이브러리';
 export const editionLanguage = (language: string | null) => language === 'kor' ? '한국어' : language;
 export const isbnError = 'ISBN을 다시 확인하거나 비워 두세요.';
@@ -141,7 +141,7 @@ export const titleError = '책 제목을 적어 주세요.';
 export const pagesError = '종이책 전체 쪽수는 1부터 100,000 사이로 적어 주세요.';
 export const smallerTotal = '종이책 전체 쪽수가 이미 읽은 쪽보다 작아요. 기록을 먼저 확인해 주세요.';
 export const lookupErrors = {
-  invalid: '제목이나 ISBN을 확인해 주세요.', notFound: '맞는 판본을 찾지 못했어요. 직접 입력하거나 비워 둬도 돼요.',
+  invalid: '제목이나 ISBN을 확인해 주세요.', notFound: '맞는 출판본을 찾지 못했어요. 직접 입력하거나 비워 둬도 돼요.',
   unavailable: '지금은 찾을 수 없어요. 쪽수 없이도 책을 추가할 수 있어요.',
   timeout: '응답이 늦어지고 있어요. 직접 입력하거나 나중에 다시 찾아보세요.',
   limited: '잠시 뒤 다시 찾아보세요. 책은 지금 추가해도 돼요.', cancelled: '',
@@ -151,12 +151,12 @@ export const resume = '이 책 이어서 읽기';
 export const reread = '처음부터 다시 읽기';
 export const remove = '목록에서 빼기';
 export const removeCheck = '이 책을 계획과 기록에서 뺄까요? 완독 권수가 달라질 수 있어요.';
-export const retry = '다시 해보기';
+export const retry = '다시 시도';
 export const loading = '독서 기록을 열고 있어요';
 export const protectedTitle = '독서 기록을 그대로 지키고 있어요';
 export const retryQueued = '다음에 동기화할 때 독서 기록을 다시 확인해요';
 export const tooLarge = '독서 기록이 너무 커서 지금 앱 버전에서는 열지 못해요. 원래 기록은 그대로 두고 있어요.';
-export const protectedDetail = '다른 버전에서 저장된 기록이 있거나, 여러 기록을 한 번에 합치기 어려워요. 다른 기기에서 기록을 확인한 뒤 다시 해보세요.';
+export const protectedDetail = '다른 앱 버전에서 저장된 기록이 있거나, 여러 기록을 한 번에 합치기 어려워요. 다른 기기에서 기록을 확인한 뒤 다시 시도해 주세요.';
 export const loadError = '독서 기록을 열지 못했어요. 저장해 둔 기록은 그대로 있어요.';
 export const stale = '그사이 기록이 바뀌었어요. 창을 닫고 최신 기록을 확인해 주세요.';
 export const saveError = '저장하지 못했어요. 적은 내용과 기록을 확인해 주세요.';
@@ -166,7 +166,7 @@ export const keep = '이 기록 남기기';
 export const compare = '두 기기에 서로 다른 기록이 저장돼 있어요. 남길 기록을 골라 주세요.';
 export const conflictInvalid = '현재 책갈피와 맞지 않아요. 날짜나 전체 쪽수를 먼저 확인해 주세요.';
 export const current = '지금 쓰는 기록';
-export const alternative = '다른 기기 기록';
+export const alternative = '다른 기록';
 export const none = '없음';
 export const conflictNames: Record<string, string> = {
   target, minimum, order: queue, edition: editBook, start: startDay, shelf: manage, finishedOn: finished,
@@ -204,7 +204,7 @@ export const down = (name: string) => name + ' 아래로 옮기기';
 export const manageBook = (name: string) => name + ' 관리하기';
 export const finishToast = (name: string) => '『' + name + '』 완독했어요';
 export const monthToast = (name: string, n: number) => '『' + name + '』 완독하고, 이번 달 목표 ' + n + '권도 채웠어요';
-export const recordLabel = (name: string, day: string) => name + ', ' + date(day) + ' 기록 고치기';
+export const recordLabel = (name: string, day: string) => name + ', ' + date(day) + ' 기록 수정';
 export const bookLine = (name: string, total: number | null) => name + ' · ' + (total ? marks(total) : unknownPages);
 export const guideLocation = '성장 → 계획';
 export const guideDescription = '매달 몇 권 읽을지, 하루에 적어도 몇 쪽 읽을지 정해 둘 수 있어요. 책을 추가하고 종이책 몇 쪽, 전자책 몇 쪽, 이번에 읽은 쪽수, 전체 몇 % 중 편한 방법으로 어디까지 읽었는지 기록해요. 전자책으로 기록하면 종이책 기준으로 바꿔 줘요. 에일리에게 물어볼 때는 자료 → 독서를 첨부해 주세요.';
@@ -219,7 +219,7 @@ export const removeUndoFailed = '그 뒤에 내용이 다시 바뀌어 되돌리
 export const reopenDetail = '완독을 취소하고 읽는 중인 책으로 되돌려요.';
 export const readingSaved = '독서 기록에 저장했어요';
 export const selectReadingOnly = '같은 답변에 있는 독서 제안만 골라 주세요. 책마다 한 번에 하나씩만 바꿀 수 있어요.';
-export const refreshReading = '독서 기록이 바뀌었거나 저장하지 못했어요. 채팅에 독서 자료를 다시 첨부해 주세요.';
+export const refreshReading = '독서 기록이 바뀌었거나 저장하지 못했어요. 대화에 독서 자료를 다시 첨부해 주세요.';
 export const aiMinimum = (n: number) => '하루에 적어도 ' + n + '쪽';
 export const aiEbookCount = (n: number) => ebookTotal + ' ' + marks(n);
 export const ebookToPaper = (page: number, total: number, through: number) =>

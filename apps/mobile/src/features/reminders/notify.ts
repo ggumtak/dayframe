@@ -71,7 +71,7 @@ function enqueueSync(run: (epoch: number) => Promise<void>): Promise<void> {
 export function prepareReminders(): Promise<void> {
   prepared ??= (async () => {
     await Notifications.setNotificationChannelAsync(CHANNEL, {
-      name: '할 일 알림', description: '정해진 시간이 되면 알림을 보내 드립니다.', importance: AndroidImportance.HIGH,
+      name: '할 일 알림', description: '정해진 시간이 되면 알림을 보내 드려요.', importance: AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 150, 250], lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
     });
     await Notifications.setNotificationCategoryAsync(CATEGORY, [
@@ -80,7 +80,7 @@ export function prepareReminders(): Promise<void> {
       { identifier: POSTPONE, buttonTitle: '내일로', options: { opensAppToForeground: false } },
     ]);
     await Notifications.setNotificationCategoryAsync(HABIT_CATEGORY, [
-      { identifier: LOG_HABIT, buttonTitle: '기록하기', options: { opensAppToForeground: false } },
+      { identifier: LOG_HABIT, buttonTitle: '기록', options: { opensAppToForeground: false } },
       { identifier: SNOOZE_HABIT, buttonTitle: '1시간 뒤', options: { opensAppToForeground: false } },
     ]);
   })().catch(() => { prepared = undefined; });
@@ -227,13 +227,13 @@ async function syncRemindersNow(
   for (const briefing of granted && briefings ? planBriefingReminders(tasks, settings, now, deviceTimeZone(), stepRepeat, 7, dayStartHour) : []) {
     const total = briefing.todayCount + briefing.overdueCount;
     const title = briefing.overdueCount > 0 && briefing.todayCount > 0
-      ? `오늘 할 일 ${briefing.todayCount}개 · 기한 지남 ${briefing.overdueCount}개`
+      ? `오늘 할 일 ${briefing.todayCount}개 · 지난 일 ${briefing.overdueCount}개`
       : briefing.overdueCount > 0
-        ? `기한이 지난 할 일 ${briefing.overdueCount}개`
+        ? `지난 할 일 ${briefing.overdueCount}개`
         : `오늘 할 일 ${briefing.todayCount}개`;
     const restCount = total - briefing.topTitles.length;
     const bodyLines = briefing.topTitles.map((t) => '• ' + t);
-    if (restCount > 0) bodyLines.push(`외 ${restCount}개 더 있습니다`);
+    if (restCount > 0) bodyLines.push(`외 ${restCount}개 더 있어요.`);
     const content: Notifications.NotificationContentInput = {
       title,
       body: bodyLines.join('\n'),
@@ -250,7 +250,7 @@ async function syncRemindersNow(
   for (const item of granted ? planHabitReminders(extra.habits ?? [], now) : []) {
     const habit = habits.get(item.habitId)!;
     const content: Notifications.NotificationContentInput = {
-      title: habit.name, body: item.date === logicalToday(habit.timezone, habit.dayStartHour ?? 0).toString() ? habit.progress : '오늘의 습관을 기록할 시간입니다.',
+      title: habit.name, body: item.date === logicalToday(habit.timezone, habit.dayStartHour ?? 0).toString() ? habit.progress : '오늘의 습관을 기록할 시간이에요.',
       sound: true, priority: 'high', color: NOTIFICATION_COLOR, categoryIdentifier: HABIT_CATEGORY, data: { url: 'dayframe:///habit/' + habit.id },
     };
     wanted.set(item.id, { item, content, signature: signature(item, content), channel: CHANNEL });
@@ -443,7 +443,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
       await Notifications.scheduleNotificationAsync({
         identifier: HABIT_SNOOZE_PREFIX + habit.habitId + '-' + habit.date,
         content: {
-          title: content.title ?? '습관', body: content.body ?? '오늘의 습관을 기록할 시간입니다.',
+          title: content.title ?? '습관', body: content.body ?? '오늘의 습관을 기록할 시간이에요.',
           sound: true, priority: 'high', color: NOTIFICATION_COLOR,
           categoryIdentifier: HABIT_CATEGORY, data: { url: 'dayframe:///habit/' + habit.habitId },
         },
@@ -476,7 +476,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
     const outcome = await postponeOccurrenceToTomorrow(parsed.taskId, parsed.occurrence);
     if (outcome.status === 'failed') {
       await Notifications.scheduleNotificationAsync({
-        content: { title: '일정을 미루지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 일정을 변경해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
+        content: { title: '일정을 미루지 못했어요.', body: '인터넷 연결을 확인한 뒤 앱에서 일정을 바꿔 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: CHANNEL },
       }).catch(() => {});
       return;
@@ -490,7 +490,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
   const outcome = await completeOccurrence(parsed.taskId, parsed.occurrence);
   if (outcome.status === 'failed') {
     await Notifications.scheduleNotificationAsync({
-      content: { title: '완료하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 완료해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
+      content: { title: '완료하지 못했어요.', body: '인터넷 연결을 확인한 뒤 앱에서 다시 완료해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: CHANNEL },
     }).catch(() => {});
     return;
@@ -558,7 +558,7 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
       (startOfWeek) => periodProgress(habit, logs, date, startOfWeek) + next.count - todayCount);
   } catch {
     await Notifications.scheduleNotificationAsync({
-      content: { title: '기록하지 못했습니다', body: '인터넷 연결을 확인한 뒤 앱에서 다시 기록해 주세요.', data: { url: 'dayframe:///habit/' + habitId } },
+      content: { title: '기록하지 못했어요.', body: '인터넷 연결을 확인한 뒤 앱에서 다시 기록해 주세요.', data: { url: 'dayframe:///habit/' + habitId } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: CHANNEL },
     }).catch(() => {});
   }

@@ -11,7 +11,7 @@ const ago = days => today.subtract({ days }).toString();
 const original = '발표하다가 말이 꼬였다. 자꾸 생각나서 속상하다.';
 const rewrite = '잠깐 멈췄지만 끝까지 해냈다. 고개를 끄덕여 준 동료도 있었다.';
 const raw = fill('솔직한 마음', original);
-const cover = [raw, tap('검게 덮기'), { expectText: '다르게 보면' }];
+const cover = [raw, tap('내용 가리기'), { expectText: '다르게 보면' }];
 const save = [...cover, fill('다시 쓴 글', rewrite), tap('한 줄 남기기'), { expectText: rewrite }];
 const day = (n, original, rewrite) => ({
   date: ago(n), original, rewrite, createdAt: ago(n) + 'T13:00:00Z', updatedAt: ago(n) + 'T13:01:00Z',
@@ -48,7 +48,7 @@ const withLine = {
   'dayframe-diary-rewrites-v1': JSON.stringify({ ...JSON.parse(multi['dayframe-diary-rewrites-v1']),
     [ago(1)]: { ...past[0], more: [second, third], happiness: line } }),
 };
-const reveal = [tap('2번째 글 원문 보기'), { expectText: second.original }, { expectText: '다시 가리기' }];
+const reveal = [tap('2번째 글 원래 글 보기'), { expectText: second.original }, { expectText: '다시 가리기' }];
 const lineOnly = [fill(happinessLabel, happiness), { press: 'Enter' }, { expectText: '최근 7일' }];
 
 export default [
@@ -56,11 +56,11 @@ export default [
   { name: 'rewrite-raw', path, steps: [raw] },
   { name: 'rewrite-covered', path, steps: cover },
   { name: 'rewrite-cover-sweep', path, steps: [
-    raw, { ...tap('검게 덮기'), noSettle: true }, { wait: 110, noSettle: true }, { snap: 'mid' },
+    raw, { ...tap('내용 가리기'), noSettle: true }, { wait: 110, noSettle: true }, { snap: 'mid' },
     { wait: 450 }, { expectText: '다르게 보면' },
   ] },
   { name: 'rewrite-editor-reveal', path, steps: [
-    ...cover, tap('원문 보기'), { expectText: original }, { snap: 'shown' }, tap('다시 가리기'), { expectText: '원문 보기' },
+    ...cover, tap('원래 글 보기'), { expectText: original }, { snap: 'shown' }, tap('다시 가리기'), { expectText: '원래 글 보기' },
   ] },
   { name: 'rewrite-gratitude', path, steps: [
     ...cover, tap('고마웠던 건'), { expectText: '수도꼭지 틀면 따뜻한 물 나오지?' }, { snap: 'first' },
@@ -69,7 +69,7 @@ export default [
   { name: 'rewrite-revealed-in-place', path: yesterday, storage: multi, steps: reveal },
   { name: 'rewrite-revealed-narrow', path: yesterday, storage: multi, viewport: narrow, steps: reveal },
   { name: 'rewrite-recovered', path: yesterday, storage: multi, steps: [
-    ...reveal, tap('다시 가리기'), { expectText: second.rewrite }, { expectText: '원문 보기' },
+    ...reveal, tap('다시 가리기'), { expectText: second.rewrite }, { expectText: '원래 글 보기' },
   ] },
   { name: 'rewrite-happiness-empty', path, steps: [...save, { expectText: happinessLabel }] },
   { name: 'rewrite-happiness-filled', path, steps: [...save, fill(happinessLabel, happiness), { press: 'Enter' }] },
@@ -82,7 +82,7 @@ export default [
   { name: 'rewrite-saved', path, steps: save },
   { name: 'rewrite-past', path: path + '&date=' + ago(1), storage, steps: [{ expectText: past[0].rewrite }] },
   { name: 'rewrite-add-second', path: yesterday, storage, steps: [
-    tap('하나 더 쓰기'), fill('솔직한 마음', second.original), tap('검게 덮기'), fill('다시 쓴 글', second.rewrite),
+    tap('하나 더 쓰기'), fill('솔직한 마음', second.original), tap('내용 가리기'), fill('다시 쓴 글', second.rewrite),
     { snap: 'covered' }, tap('한 줄 남기기'), { expectText: past[0].rewrite }, { expectText: second.rewrite },
   ] },
   { name: 'rewrite-three', path: yesterday, storage: multi,
@@ -90,7 +90,7 @@ export default [
   { name: 'rewrite-edit-middle', path: yesterday, storage: multi, steps: [
     tap('2번째 글 수정'), fill('다시 쓴 글', '천천히 걸으며 노을을 봤다.'), { snap: 'editing' },
     tap('수정 저장'), { expectText: '천천히 걸으며 노을을 봤다.' }, { expectText: third.rewrite },
-    tap('2번째 글 원문 보기'), { expectText: second.original }, { snap: 'original' }, tap('다시 가리기'),
+    tap('2번째 글 원래 글 보기'), { expectText: second.original }, { snap: 'original' }, tap('다시 가리기'),
   ] },
   { name: 'rewrite-delete-middle', path: yesterday, storage: multi, steps: [
     tap('2번째 글 더 보기'), tap('이 글 삭제'), { expectText: '이 글을 삭제할까요?' }, { snap: 'confirm' },
@@ -107,7 +107,7 @@ export default [
     tap('다시 쓴 글 모아보기'), { expectText: past[0].rewrite }, { expectText: second.rewrite }, { expectText: past[1].rewrite },
   ] },
   { name: 'rewrite-private-search', path, storage: multi, steps: [
-    tap('우정잉 일기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요' },
+    tap('우정잉 일기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요.' },
   ] },
   { name: 'rewrite-pretend', path, viewport: narrow, steps: [
     ...cover, tap('그냥 우기기'), tap('한 줄 남기기'), { expectText: '오늘은 정말 최고로 행복했다!' },
@@ -120,9 +120,9 @@ export default [
   { name: 'rewrite-day-review', path: '/diary?section=thought&review=1&date=' + ago(0),
     steps: [{ expectText: '우정잉 일기 쓰기' }, { snap: 'cue' }, tap('우정잉 일기 쓰기'), { expectText: '있는 그대로' }] },
   { name: 'rewrite-recover', path, steps: [
-    ...save, tap('원문 보기'), { expectText: original }, { snap: 'original' }, tap('다시 가리기'), { expectText: rewrite },
+    ...save, tap('원래 글 보기'), { expectText: original }, { snap: 'original' }, tap('다시 가리기'), { expectText: rewrite },
   ] },
   { name: 'rewrite-confirm', path: path + '&date=' + ago(1), storage, steps: [
-    tap('더 보기'), tap('이 날짜 기록 삭제'), { expectText: '원문과 다시 쓴 글이 모두 삭제돼요.' },
+    tap('더 보기'), tap('이 날짜 기록 삭제'), { expectText: '원래 글과 다시 쓴 글이 모두 삭제돼요.' },
   ] },
 ];

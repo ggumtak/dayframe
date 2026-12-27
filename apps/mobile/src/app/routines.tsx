@@ -48,7 +48,7 @@ const PresetCard = memo(function PresetCard({
   return (
     <Pressable
       accessibilityRole="button" accessibilityState={{ selected: added }}
-      accessibilityLabel={`${routine.name}, ${routineLabel(routine)}${added ? ', 이미 추가한 습관, 자세히 보기' : ', 눌러서 맞춤 추가하기'}`}
+      accessibilityLabel={`${routine.name}, ${routineLabel(routine)}${added ? ', 이미 추가한 습관, 자세히 보기' : ', 눌러서 설정하고 추가하기'}`}
       onPress={() => onOpen(routine)}
       style={({ pressed }) => [styles.card, {
         backgroundColor: focused ? colors.accentSoft : colors.surface,
@@ -135,7 +135,7 @@ export default function Routines() {
     if (ownedByKey.has(key) || added.current.has(key)) {
       const existingId = ownedByKey.get(key);
       if (existingId) router.push({ pathname: '/habit/[id]', params: { id: existingId } });
-      else showToast('이미 추가된 습관입니다.', { why: 'blocked' });
+      else showToast('이미 추가한 습관이에요.', { why: 'blocked' });
       return;
     }
     added.current.add(key);
@@ -153,7 +153,7 @@ export default function Routines() {
       timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined,
     });
     haptic.success();
-    showToast(`‘${routine.name}’ 습관을 추가했습니다.`, {
+    showToast(`‘${routine.name}’ 습관을 추가했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         haptic.light();
@@ -219,7 +219,7 @@ export default function Routines() {
   return (
     <Screen>
       <Header
-        title="습관 갤러리"
+        title="추천 습관"
         left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />}
         right={<IconButton name="plus" label="직접 만들기" onPress={create} color={colors.textMuted} />} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0, flexShrink: 0 }}>

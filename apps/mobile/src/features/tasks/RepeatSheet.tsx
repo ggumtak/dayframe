@@ -31,8 +31,8 @@ const repeatOptions: { rule: string | null; label: string; detail?: string }[] =
   { rule: 'FREQ=WEEKLY;BYDAY=SA,SU', label: '주말', detail: '토~일' },
   { rule: 'FREQ=WEEKLY', label: '매주' },
   { rule: 'FREQ=WEEKLY;INTERVAL=2', label: '격주' },
-  { rule: 'FREQ=MONTHLY', label: '매월' },
-  { rule: 'FREQ=MONTHLY;BYMONTHDAY=-1', label: '매월 말일' },
+  { rule: 'FREQ=MONTHLY', label: '매달' },
+  { rule: 'FREQ=MONTHLY;BYMONTHDAY=-1', label: '매달 말일' },
   { rule: 'FREQ=YEARLY', label: '매년' },
 ];
 
@@ -240,7 +240,7 @@ function RepeatPickerContent({
         <Icon name="check-circle" size={16} color={mode === 'completion' ? colors.accentText : colors.textMuted} />
         <View style={{ flex: 1 }}>
           <Txt variant="smallStrong">완료일 기준</Txt>
-          <Txt variant="meta" tone="muted">완료한 날부터 다음 일정을 계산해요</Txt>
+          <Txt variant="meta" tone="muted">완료한 날부터 다음 일정을 계산해요.</Txt>
         </View>
         <AppSwitch label="완료일 기준" value={mode === 'completion'} onValueChange={toggleCompletionMode} />
       </Pressable>
@@ -334,7 +334,7 @@ function RepeatPickerContent({
 
             {frequency === 'MONTHLY' ? (
               <Row
-                icon="calendar" label="매월 말일"
+                icon="calendar" label="매달 말일"
                 trailing={<Icon name={lastDay ? 'check-circle' : 'circle'} size={20} color={lastDay ? colors.accentText : colors.textFaint} />}
                 onPress={() => {
                   haptic.tap();

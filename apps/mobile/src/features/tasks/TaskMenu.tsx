@@ -248,7 +248,7 @@ function TaskMenuContent({
                     icon="inbox" label="미분류" selected={!task.project_id}
                     onPress={() => run(() => {
                       actions.update(task.id, { project_id: null, section_id: null });
-                      showToast('미분류로 옮겼습니다.', { why: 'unseen' });
+                      showToast('미분류로 옮겼어요.', { why: 'unseen' });
                     })} />
                   {orderedProjects.map((project) => (
                     <Chip
@@ -257,7 +257,7 @@ function TaskMenuContent({
                       onPress={() => {
                         const hasSections = (sections ?? []).some((s) => s.project_id === project.id);
                         actions.update(task.id, { project_id: project.id, section_id: null });
-                        showToast(`#${project.name} 목록으로 옮겼습니다.`, { why: 'unseen' });
+                        showToast(`#${project.name} 목록으로 옮겼어요.`, { why: 'unseen' });
                         // When the chosen project has sections, stay open so the user can choose a section in one flow.
                         if (!hasSections) onClose();
                       }} />
@@ -269,14 +269,14 @@ function TaskMenuContent({
                       icon="minus" label="섹션 없음" selected={!task.section_id}
                       onPress={() => run(() => {
                         actions.update(task.id, { section_id: null });
-                        showToast('섹션 지정을 해제했습니다.', { why: 'unseen' });
+                        showToast('섹션 지정을 해제했어요.', { why: 'unseen' });
                       })} />
                     {projectSections.map((section) => (
                       <Chip
                         key={section.id} icon="bookmark" label={section.name} selected={task.section_id === section.id}
                         onPress={() => run(() => {
                           actions.update(task.id, { section_id: section.id });
-                          showToast(`‘${section.name}’ 섹션으로 옮겼습니다.`, { why: 'unseen' });
+                          showToast(`‘${section.name}’ 섹션으로 옮겼어요.`, { why: 'unseen' });
                         })} />
                     ))}
                   </ScrollView>
@@ -333,7 +333,7 @@ function TaskMenuContent({
 
         <Row
           icon="more-horizontal"
-          label="더 많은 작업"
+          label="더 보기"
           trailing={<Icon name={moreOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />}
           onPress={() => {
             haptic.tap();
@@ -353,7 +353,7 @@ function TaskMenuContent({
                     selected={active}
                     onPress={() => run(() => {
                       actions.update(task.id, { duration_minutes: mins });
-                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했습니다.` : '소요 시간을 지웠습니다.', { why: 'unseen' });
+                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했어요.` : '소요 시간을 지웠어요.', { why: 'unseen' });
                     })}
                     style={styles.durationChip} />
                 );

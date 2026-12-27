@@ -20,14 +20,14 @@ test('contrast ratio matches the WCAG reference points', () => {
   assert.throws(() => relativeLuminance('blue'));
 });
 
-test('five accents are offered, 블루 first and by default', () => {
-  assert.deepEqual(ACCENTS.map((palette) => palette.label), ['블루', '인디고', '민트', '앰버', '모노']);
+test('five accents are offered, 파랑 first and by default', () => {
+  assert.deepEqual(ACCENTS.map((palette) => palette.label), ['파랑', '남색', '민트', '노랑', '무채색']);
   assert.deepEqual(ACCENTS.map((palette) => palette.id), ['blue', 'indigo', 'teal', 'amber', 'mono']);
   assert.equal(ACCENTS[0].id, DEFAULT_ACCENT);
   assert.equal(DEFAULT_ACCENT, 'blue');
 });
 
-test('every earlier accent (골드, 세이지, steel 블루, ivory 모노, 바이올렛 and the older ones) reads back as 블루', () => {
+test('every earlier accent (골드, 세이지, steel 블루, ivory 모노, 바이올렛 and the older ones) reads back as 파랑', () => {
   for (const retired of RETIRED_ACCENTS) {
     assert.equal(isAccentId(retired), false, retired);
     assert.equal(parseAccent(retired), 'blue', retired);
@@ -36,8 +36,8 @@ test('every earlier accent (골드, 세이지, steel 블루, ivory 모노, 바�
     [...RETIRED_ACCENTS].sort(),
     ['gold', 'green', 'ivory', 'orange', 'pink', 'purple', 'royal', 'sage', 'slate', 'steel'],
   );
-  // The ids of the previous look, one by one: a phone that stored any of them now shows 블루, never a fallback crash.
-  for (const id of ['gold', 'sage', 'steel', 'ivory', 'royal']) assert.equal(accentPalette(parseAccent(id)).label, '블루');
+  // The ids of the previous look, one by one: a phone that stored any of them now shows 파랑, never a fallback crash.
+  for (const id of ['gold', 'sage', 'steel', 'ivory', 'royal']) assert.equal(accentPalette(parseAccent(id)).label, '파랑');
 });
 
 const CHROMATIC = ACCENTS.filter((palette) => palette.id !== 'mono');
@@ -107,7 +107,7 @@ test('stored accents are validated on read', () => {
   assert.equal(parseAccent(undefined), DEFAULT_ACCENT);
   assert.equal(isAccentId('indigo'), true);
   assert.equal(isAccentId('toString'), false);
-  assert.equal(accentPalette('mono').label, '모노');
+  assert.equal(accentPalette('mono').label, '무채색');
   assert.equal(accentPalette('teal').label, '민트');
 });
 

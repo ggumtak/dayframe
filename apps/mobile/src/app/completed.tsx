@@ -300,7 +300,7 @@ export default function Completed() {
     }
     haptic.tap();
     for (const entry of targets) taskActions.reopen(entry.task);
-    showToast(`할 일 ${targets.length}개를 다시 열었습니다.`, {
+    showToast(`완료한 일 ${targets.length}개를 할 일로 되돌렸어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -438,14 +438,14 @@ export default function Completed() {
           <View style={styles.headerActions}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'}
+              accessibilityLabel={allSelected ? '모두 해제' : '모두 선택'}
               hitSlop={8}
               onPress={() => {
                 haptic.tap();
                 setSelectedIds(allSelected ? new Set() : new Set(shownEntries.map((entry) => entry.key)));
               }}
               style={({ pressed }) => [styles.headerTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="smallStrong" tone="accent">{allSelected ? '전체 해제' : '전체 선택'}</Txt>
+              <Txt variant="smallStrong" tone="accent">{allSelected ? '모두 해제' : '모두 선택'}</Txt>
             </Pressable>
           </View>
         ) : allEntries.length > 0 ? (
@@ -466,7 +466,7 @@ export default function Completed() {
         ) : undefined} />
       {query.isPending ? <Loading /> : query.isError ? (
         <EmptyState
-          icon="cloud-off" art={<OfflineArt size={EMPTY_ART} />} title="불러오지 못함"
+          icon="cloud-off" art={<OfflineArt size={EMPTY_ART} />} title="불러오지 못했어요."
           action={<Button label="다시 시도" kind="secondary" onPress={() => void refreshAll()} />} />
       ) : (
         <>
@@ -509,7 +509,7 @@ export default function Completed() {
                   selected={projectFilter !== 'all'}
                   onPress={() => setPickingProject(true)} />
                 <Chip
-                  icon="layers" label="하위 포함" selected={!hideSubtasks}
+                  icon="layers" label="하위 작업 포함" selected={!hideSubtasks}
                   onPress={() => setHideSubtasks((prev) => !prev)} />
               </PlainScroll>
             </View>
@@ -525,7 +525,7 @@ export default function Completed() {
               <EmptyState
                 icon={hasAnyFilters ? 'search' : 'check-circle'}
                 art={hasAnyFilters ? <EmptySearch size={EMPTY_ART} /> : <EmptyDone size={EMPTY_ART} />}
-                title={hasAnyFilters ? '일치하는 기록 없음' : '완료한 일 없음'}
+                title={hasAnyFilters ? '조건에 맞는 기록이 없어요.' : '완료한 일이 없어요.'}
                 action={hasAnyFilters ? (
                   <Button
                     label="필터 해제" kind="secondary"
@@ -576,7 +576,7 @@ export default function Completed() {
                 },
               ]}>
               <Button
-                label={reopenableEntries.length > 0 ? `다시 열기 (${reopenableEntries.length})` : '다시 열기'}
+                label={reopenableEntries.length > 0 ? `완료 취소 (${reopenableEntries.length})` : '완료 취소'}
                 kind="secondary"
                 icon="rotate-ccw"
                 disabled={reopenableEntries.length === 0}
@@ -641,8 +641,8 @@ export default function Completed() {
 
       <ConfirmSheet
         visible={confirmDeleteSelected}
-        title={selectedEntries.length === 1 ? '완료 기록 삭제' : `완료 기록 ${selectedEntries.length}개 삭제`}
-        message="선택한 완료 기록을 삭제합니다."
+        title={selectedEntries.length === 1 ? '완료 기록을 삭제할까요?' : `완료 기록 ${selectedEntries.length}개를 삭제할까요?`}
+        message="선택한 완료 기록을 삭제해요."
         onConfirm={deleteSelectedEntries}
         onClose={() => setConfirmDeleteSelected(false)} />
     </Screen>

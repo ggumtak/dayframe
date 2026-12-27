@@ -31,7 +31,7 @@ import {
   logicalToday, type PlainDate, sameInstant, weekdayName,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { josa } from '@/lib/josa';
+import { josa, withJosa } from '@/lib/josa';
 import type { Priority, RecurrenceMode, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useMotion, useTheme } from '@/theme';
@@ -102,7 +102,7 @@ function restore(update: (id: string, patch: TaskPatch) => void, snapshot: reado
  * - one task: 집중 · 일정 (full date sheet) · 우선순위 · 이동 · 더보기 · 삭제
  * - none or several: 완료 · 일정 · 우선순위 · 이동 · 더보기 · 삭제
  * Every change has a 1-tap 실행 취소 undo in its toast; delete hides at once and deletes when the toast goes.
- * Above the buttons: "N개 선택됨" · 전체 선택/선택 해제 · 닫기.
+ * Above the buttons: "N개 선택됨" · 모두 선택/모두 해제 · 닫기.
  */
 export function BatchBar({
   selected, totalCount, allSelected, onSelectAll, onCancel, insideTabs,
@@ -323,7 +323,7 @@ export function BatchBar({
     );
     for (const task of plan.complete) actions.complete(task);
     for (const child of plan.reopen) actions.reopen(child);
-    showToast(plan.carried > 0 ? `할 일 ${count}개를 하위 작업 ${plan.carried}개와 함께 완료했습니다.` : `할 일 ${count}개를 완료했습니다.`, {
+    showToast(plan.carried > 0 ? `할 일 ${count}개를 하위 작업 ${plan.carried}개와 함께 완료했어요.` : `할 일 ${count}개를 완료했어요.`, {
       cheer: true,
       actionLabel: '실행 취소',
       onAction: () => {
@@ -453,7 +453,7 @@ export function BatchBar({
     applyBatchSchedule(
       () => date,
       date ? batchTime : 'keep',
-      (n) => (date ? `할 일 ${n}개의 일정을 바꿨습니다.` : `할 일 ${n}개의 날짜를 지웠습니다.`),
+      (n) => (date ? `할 일 ${n}개의 일정을 바꿨어요.` : `할 일 ${n}개의 날짜를 지웠어요.`),
     );
   };
 
@@ -461,7 +461,7 @@ export function BatchBar({
     applyBatchSchedule(
       (task) => shiftedPlusOneDay(task, logicalToday(task.timezone, dayStartHour)),
       batchTime,
-      (n) => `할 일 ${n}개를 하루 미뤘습니다.`,
+      (n) => `할 일 ${n}개를 하루 미뤘어요.`,
     );
   };
 
@@ -471,7 +471,7 @@ export function BatchBar({
     applyBatchSchedule(
       (task) => dueDate(task) ?? logicalToday(task.timezone, dayStartHour),
       chosen,
-      (n) => (chosen === 'all_day' ? `할 일 ${n}개를 종일로 바꿨습니다.` : `할 일 ${n}개의 시간을 바꿨습니다.`),
+      (n) => (chosen === 'all_day' ? `할 일 ${n}개를 종일로 바꿨어요.` : `할 일 ${n}개의 시간을 바꿨어요.`),
     );
   };
 
@@ -485,8 +485,8 @@ export function BatchBar({
       const label = minutes ? formatDurationMinutes(minutes) : null;
       showToast(
         label
-          ? `${subject}의 소요 시간을 ${label}${josa(label, '으로/로')} 설정했습니다.`
-          : `${subject}의 소요 시간을 지웠습니다.`,
+          ? `${subject}의 소요 시간을 ${label}${josa(label, '으로/로')} 설정했어요.`
+          : `${subject}의 소요 시간을 지웠어요.`,
         { actionLabel: '실행 취소', onAction: () => restore(actions.update, snapshot) },
       );
     }
@@ -537,8 +537,8 @@ export function BatchBar({
     const desc = describeRecurrence(rule, mode);
     showToast(
       rule
-        ? `${what}에 ‘${desc ?? '반복'}’ 반복을 설정했습니다.`
-        : `${what}의 반복을 해제했습니다.`,
+        ? `${what}에 ‘${desc ?? '반복'}’ 반복을 설정했어요.`
+        : `${what}의 반복을 해제했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -558,7 +558,7 @@ export function BatchBar({
     setSheet(null);
     if (changesAny(snapshot, { priority })) {
       for (const task of selected) actions.update(task.id, { priority });
-      showToast(`${subject}의 우선순위를 ‘${priorityLabel(priority)}’으로 바꿨습니다.`, {
+      showToast(`${subject}의 우선순위를 ‘${priorityLabel(priority)}’으로 바꿨어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
       });
@@ -575,7 +575,7 @@ export function BatchBar({
       haptic.success();
       for (const task of movable) actions.update(task.id, { project_id: projectId, section_id: sectionId });
       const what = single ? subject : `할 일 ${movable.length}개`;
-      showToast(`${what}${josa(what, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
+      showToast(`${what}${josa(what, '을/를')} ${label}${josa(label, '으로/로')} 옮겼어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
       });
@@ -737,7 +737,7 @@ export function BatchBar({
       parentId,
       1024,
       parentId,
-      `${what}${josa(what, '을/를')} ‘${trimmed}’ 아래로 묶었습니다.`,
+      `${what}${josa(what, '을/를')} ‘${trimmed}’ 아래로 묶었어요.`,
     );
   };
 
@@ -754,7 +754,7 @@ export function BatchBar({
       target.id,
       nextPosition(existingSubs),
       null,
-      `${what}${josa(what, '을/를')} ‘${target.title}’의 하위 작업으로 옮겼습니다.`,
+      `${what}${josa(what, '을/를')} ‘${target.title}’의 하위 작업으로 옮겼어요.`,
     );
   };
 
@@ -763,7 +763,7 @@ export function BatchBar({
     if (!trimmed || !movable.length || projectActions.creating) return;
     if ((projects ?? []).some((project) => sameName(project.name, trimmed))) {
       haptic.warning();
-      showToast('같은 이름의 목록이 이미 있습니다.', { tone: 'error' });
+      showToast('같은 이름의 목록이 이미 있어요.', { tone: 'error' });
       return;
     }
     const targets = [...movable];
@@ -775,7 +775,7 @@ export function BatchBar({
         actions.update(task.id, { project_id: created.id, section_id: null });
       }
       setSheet(null);
-      showToast(`${what}${josa(what, '을/를')} #${created.name} 목록으로 묶었습니다.`, {
+      showToast(`${what}${josa(what, '을/를')} #${created.name} 목록으로 묶었어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
       });
@@ -790,7 +790,7 @@ export function BatchBar({
     const projSections = (sections ?? []).filter((section) => section.project_id === targetProjectId);
     if (projSections.some((section) => sameName(section.name, trimmed))) {
       haptic.warning();
-      showToast('같은 이름의 섹션이 이미 있습니다.', { tone: 'error' });
+      showToast('같은 이름의 섹션이 이미 있어요.', { tone: 'error' });
       return;
     }
     const nextPos = projSections.reduce((max, s) => Math.max(max, s.position), 0) + 1024;
@@ -805,7 +805,7 @@ export function BatchBar({
       }
       setSheet(null);
       const destLabel = projectLabel ? `#${projectLabel} · ${created.name}` : `‘${created.name}’ 섹션`;
-      showToast(`${what}${josa(what, '을/를')} ${destLabel}${josa(destLabel, '으로/로')} 묶었습니다.`, {
+      showToast(`${what}${josa(what, '을/를')} ${destLabel}${josa(destLabel, '으로/로')} 묶었어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
       });
@@ -820,7 +820,7 @@ export function BatchBar({
     if (coverage.state === 'all') {
       const targetIds = [...selectedIds];
       for (const taskId of targetIds) actions.setTags({ taskId, attach: [], detach: [tagId] });
-      showToast(`${subject}에서 @${tagName} 태그를 뺐습니다.`, {
+      showToast(`${subject}에서 @${tagName} 태그를 뺐어요.`, {
         actionLabel: '실행 취소',
         onAction: () => {
           for (const taskId of targetIds) actions.setTags({ taskId, attach: [tagId], detach: [] });
@@ -830,7 +830,7 @@ export function BatchBar({
     }
     const missing = [...coverage.missingIds];
     for (const taskId of missing) actions.setTags({ taskId, attach: [tagId], detach: [] });
-    showToast(`${subject}에 @${tagName} 태그를 붙였습니다.`, {
+    showToast(`${subject}에 @${tagName} 태그를 붙였어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         for (const taskId of missing) actions.setTags({ taskId, attach: [], detach: [tagId] });
@@ -848,13 +848,13 @@ export function BatchBar({
       const coverage = batchTagCoverage(selectedIds, taskTags ?? [], existing.id);
       if (coverage.missingIds.length === 0) {
         haptic.tap();
-        showToast(`이미 @${existing.name} 태그가 붙어 있습니다.`, { why: 'blocked' });
+        showToast(`이미 @${existing.name} 태그가 붙어 있어요.`, { why: 'blocked' });
         return;
       }
       haptic.tap();
       const missing = [...coverage.missingIds];
       for (const taskId of missing) actions.setTags({ taskId, attach: [existing.id], detach: [] });
-      showToast(`${subject}에 @${existing.name} 태그를 붙였습니다.`, {
+      showToast(`${subject}에 @${existing.name} 태그를 붙였어요.`, {
         actionLabel: '실행 취소',
         onAction: () => {
           for (const taskId of missing) actions.setTags({ taskId, attach: [], detach: [existing.id] });
@@ -867,7 +867,7 @@ export function BatchBar({
     tagActions.create(name, (created) => {
       haptic.tap();
       for (const taskId of targetIds) actions.setTags({ taskId, attach: [created.id], detach: [] });
-      showToast(`${currentSubject}에 @${created.name} 태그를 붙였습니다.`, {
+      showToast(`${currentSubject}에 @${created.name} 태그를 붙였어요.`, {
         actionLabel: '실행 취소',
         onAction: () => {
           for (const taskId of targetIds) actions.setTags({ taskId, attach: [], detach: [created.id] });
@@ -884,7 +884,7 @@ export function BatchBar({
       for (const id of ids) dailyFocus.toggleMit(id);
       haptic.tap();
       setSheet(null);
-      showToast(`할 일 ${ids.length}개를 오늘의 핵심에서 해제했습니다.`, {
+      showToast(`할 일 ${ids.length}개를 오늘의 핵심에서 해제했어요.`, {
         actionLabel: '실행 취소',
         onAction: undo,
       });
@@ -895,7 +895,7 @@ export function BatchBar({
     const remaining = MAX_MIT_COUNT - dailyFocus.mitIds.length;
     if (remaining <= 0) {
       haptic.warning();
-      showToast(`오늘의 핵심은 최대 ${MAX_MIT_COUNT}개까지 고정할 수 있습니다.`, { why: 'blocked' });
+      showToast(`오늘의 핵심은 최대 ${MAX_MIT_COUNT}개까지 지정할 수 있어요.`, { why: 'blocked' });
       return;
     }
     const pinned = toPin.slice(0, remaining).map((task) => task.id);
@@ -904,7 +904,7 @@ export function BatchBar({
     haptic.tap();
     setSheet(null);
     const trimmedNotice = pinned.length < toPin.length ? ` (최대 ${MAX_MIT_COUNT}개)` : '';
-    showToast(`할 일 ${pinned.length}개를 오늘의 핵심으로 고정했습니다.${trimmedNotice}`, {
+    showToast(`할 일 ${pinned.length}개를 오늘의 핵심으로 지정했어요.${trimmedNotice}`, {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -924,8 +924,8 @@ export function BatchBar({
     setSheet(null);
     showToast(
       unsetting
-        ? `할 일 ${targetIds.length}개를 오늘 저녁에서 해제했습니다.`
-        : `할 일 ${targetIds.length}개를 오늘 저녁으로 옮겼습니다.`,
+        ? `할 일 ${targetIds.length}개를 오늘 저녁에서 해제했어요.`
+        : `할 일 ${targetIds.length}개를 오늘 저녁으로 옮겼어요.`,
       {
         actionLabel: '실행 취소',
         onAction: undo,
@@ -940,7 +940,7 @@ export function BatchBar({
     setSheet(null);
     if (skipped.count) {
       haptic.tap();
-      showToast(`반복 할 일 ${skipped.count}개의 이번 일정을 건너뛰었습니다.`, {
+      showToast(`반복 할 일 ${skipped.count}개의 이번 일정을 건너뛰었어요.`, {
         actionLabel: '실행 취소',
         onAction: skipped.undo,
       });
@@ -1043,8 +1043,8 @@ export function BatchBar({
 
     setSheet(null);
     const message = toPromote.length === 1
-      ? `‘${toPromote[0].title}’${josa(toPromote[0].title, '을/를')} 상위 할 일로 분리했습니다.`
-      : `하위 작업 ${toPromote.length}개를 상위 할 일로 분리했습니다.`;
+      ? `‘${toPromote[0].title}’${josa(toPromote[0].title, '을/를')} 일반 할 일로 뺐어요.`
+      : `하위 작업 ${toPromote.length}개를 일반 할 일로 뺐어요.`;
     showToast(message, {
       actionLabel: '실행 취소',
       onAction: () => {
@@ -1148,8 +1148,8 @@ export function BatchBar({
     setSheet(null);
     showToast(
       totalSubs > 0
-        ? `할 일 ${targets.length}개와 하위 작업 ${totalSubs}개를 복제했습니다.`
-        : `할 일 ${targets.length}개를 복제했습니다.`,
+        ? `할 일 ${targets.length}개와 하위 작업 ${totalSubs}개를 복제했어요.`
+        : `할 일 ${targets.length}개를 복제했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -1176,8 +1176,8 @@ export function BatchBar({
     setSheet(null);
     haptic.tap();
     void Clipboard.setStringAsync(payload)
-      .then(() => showCopied('체크리스트를 복사했습니다.'))
-      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+      .then(() => showCopied('체크리스트를 복사했어요.'))
+      .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
     onCancel();
   };
 
@@ -1208,8 +1208,8 @@ export function BatchBar({
     const nested = hiddenIds.length - rootIds.length;
     showToast(
       single
-        ? (nested > 0 ? `하위 작업 ${nested}개와 함께 삭제했습니다.` : '삭제했습니다.')
-        : `${count}개 삭제했습니다.`,
+        ? (nested > 0 ? `하위 작업 ${nested}개와 함께 삭제했어요.` : '삭제했어요.')
+        : `${count}개 삭제했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -1402,7 +1402,7 @@ export function BatchBar({
           <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
           <View style={{ flex: 1 }} />
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onSelectAll}>
-            <Txt variant="smallStrong" tone="muted">{everything ? '선택 해제' : '전체 선택'}</Txt>
+            <Txt variant="smallStrong" tone="muted">{everything ? '모두 해제' : '모두 선택'}</Txt>
           </Pressable>
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onCancel} style={{ marginLeft: space.md }}>
             <Txt variant="smallStrong">닫기</Txt>
@@ -1414,8 +1414,8 @@ export function BatchBar({
               {focusable.has(single.id) && <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />}
               <BatchButton icon="calendar" label="일정" accessibilityLabel="날짜·시간" onPress={() => setScheduling(single)} />
               <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
-              <BatchButton icon="folder" label="이동" disabled={!movable.length} onPress={() => setSheet('move')} />
-              <BatchButton icon="more-horizontal" label="더보기" accessibilityLabel="더 많은 작업" onPress={() => setSheet('more')} />
+              <BatchButton icon="folder" label="옮기기" disabled={!movable.length} onPress={() => setSheet('move')} />
+              <BatchButton icon="more-horizontal" label="더 보기" accessibilityLabel="더 많은 기능" onPress={() => setSheet('more')} />
               <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
             </>
           ) : (
@@ -1423,15 +1423,15 @@ export function BatchBar({
               <BatchButton icon="check-circle" label="완료" onPress={batchComplete} />
               <BatchButton icon="calendar" label="일정" onPress={openScheduleSheet} />
               <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
-              <BatchButton icon="folder" label="이동" disabled={count > 0 && !movable.length} onPress={() => setSheet('move')} />
-              <BatchButton icon="more-horizontal" label="더보기" accessibilityLabel="더 많은 작업" onPress={() => setSheet('more')} />
+              <BatchButton icon="folder" label="옮기기" disabled={count > 0 && !movable.length} onPress={() => setSheet('move')} />
+              <BatchButton icon="more-horizontal" label="더 보기" accessibilityLabel="더 많은 기능" onPress={() => setSheet('more')} />
               <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
             </>
           )}
         </View>
       </View>
 
-      <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={`할 일 ${count}개 일정 변경`}>
+      <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={`할 일 ${count}개 일정 바꾸기`}>
         <ScrollView style={{ maxHeight: Math.min(540, Math.max(300, windowHeight * 0.72)) }} showsVerticalScrollIndicator={false}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: space.sm }}>
             {batchTimeChoices.map((choice) => (
@@ -1446,7 +1446,7 @@ export function BatchBar({
           {batchTime !== 'keep' ? (
             <Button
               kind="secondary"
-              label={batchTime === 'all_day' ? '시간만 종일로 변경' : `시간만 ${formatTime(batchTime, timeFormat)}로 변경`}
+              label={batchTime === 'all_day' ? '시간만 종일로 바꾸기' : `시간만 ${withJosa(formatTime(batchTime, timeFormat), '으로/로')} 바꾸기`}
               onPress={batchApplyTimeOnly}
               style={{ minHeight: 40, marginBottom: space.sm }} />
           ) : null}
@@ -1462,7 +1462,7 @@ export function BatchBar({
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'duration'} onClose={() => setSheet(null)} title={single ? '소요 시간' : `할 일 ${count}개 소요 시간 변경`}>
+      <Sheet visible={sheet === 'duration'} onClose={() => setSheet(null)} title={single ? '소요 시간' : `할 일 ${count}개 소요 시간 바꾸기`}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {batchDurationChoices.map((choice) => (
             <Chip
@@ -1476,7 +1476,7 @@ export function BatchBar({
         </View>
       </Sheet>
 
-      <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title={single ? '우선순위' : `할 일 ${count}개 우선순위 변경`}>
+      <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title={single ? '우선순위' : `할 일 ${count}개 우선순위 바꾸기`}>
         <PriorityPicker layout="list" value={single?.priority ?? null} onChange={batchPriority} />
       </Sheet>
 
@@ -1571,7 +1571,7 @@ export function BatchBar({
                     })}
                   </ScrollView>
                 ) : (
-                  <Txt variant="small" tone="faint" style={{ paddingVertical: space.sm }}>선택할 상위 할 일 없음</Txt>
+                  <Txt variant="small" tone="faint" style={{ paddingVertical: space.sm }}>선택할 상위 할 일이 없어요.</Txt>
                 )}
               </View>
             </View>
@@ -1647,7 +1647,7 @@ export function BatchBar({
         </View>
       </Sheet>
 
-      <Sheet visible={sheet === 'tags'} onClose={() => setSheet(null)} title={single ? '태그 편집' : `태그 편집 (${count}개)`}>
+      <Sheet visible={sheet === 'tags'} onClose={() => setSheet(null)} title={single ? '태그 수정' : `태그 수정 (${count}개)`}>
         <View style={{ gap: space.md }}>
           {tags?.length ? (
             <ScrollView
@@ -1670,7 +1670,7 @@ export function BatchBar({
               </View>
             </ScrollView>
           ) : (
-            <Txt variant="small" tone="muted">태그 없음</Txt>
+            <Txt variant="small" tone="muted">태그가 없어요.</Txt>
           )}
           <View style={styles.inlineFormRow}>
             <TextInput
@@ -1717,7 +1717,7 @@ export function BatchBar({
               <Row icon="check" label="완료" onPress={batchComplete} />
               <Row icon="maximize-2" label="자세히 보기" onPress={openDetail} />
               <Row
-                icon="tag" label="태그 편집" detail={singleTagSummary}
+                icon="tag" label="태그 수정" detail={singleTagSummary}
                 onPress={() => openTagsSheet(true)} />
               <Row
                 icon="clock" label="소요 시간"
@@ -1731,7 +1731,7 @@ export function BatchBar({
                 icon="layers" label="그룹으로 묶기"
                 onPress={() => openGroupSheet('parent', true)} />
               {single.parent_task_id ? (
-                <Row icon="corner-up-left" label="상위 할 일로 분리" onPress={batchPromoteSubtasks} />
+                <Row icon="corner-up-left" label="일반 할 일로 빼기" onPress={batchPromoteSubtasks} />
               ) : null}
               <Divider style={{ marginVertical: space.xs }} />
               <Row
@@ -1754,7 +1754,7 @@ export function BatchBar({
                 icon="layers" label="그룹으로 묶기"
                 onPress={() => openGroupSheet('parent', true)} />
               <Row
-                icon="tag" label="태그 편집"
+                icon="tag" label="태그 수정"
                 onPress={() => openTagsSheet(true)} />
               <Row
                 icon="clock" label="소요 시간"
@@ -1780,10 +1780,10 @@ export function BatchBar({
                 </>
               ) : null}
               {recurringSelected.length > 0 ? (
-                <Row icon="skip-forward" label="이번 반복 건너뛰기" onPress={batchSkipRecurrence} />
+                <Row icon="skip-forward" label="이번만 건너뛰기" onPress={batchSkipRecurrence} />
               ) : null}
               {selectedSubtasks.length > 0 ? (
-                <Row icon="corner-up-left" label="상위 할 일로 분리" onPress={batchPromoteSubtasks} />
+                <Row icon="corner-up-left" label="일반 할 일로 빼기" onPress={batchPromoteSubtasks} />
               ) : null}
               <Row
                 icon="copy"

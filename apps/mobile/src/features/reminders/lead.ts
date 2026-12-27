@@ -62,7 +62,7 @@ export function reminderSummary(
   timeFormat: TimeFormat = '12h',
 ): { label: string; off: boolean } {
   if (!settings.enabled) return { label: '알림 꺼짐', off: true };
-  if (own === 'off') return { label: '알림 끔', off: true };
+  if (own === 'off') return { label: '알림 꺼짐', off: true };
   if (allDay) {
     if (settings.allDayHour === null) return { label: '알림 없음', off: true };
     return { label: allDayLeadLabel(typeof own === 'number' ? own : 0, settings.allDayHour, timeFormat), off: false };
@@ -124,5 +124,5 @@ export function alertPreview(
   const day = (local.year === thisYear ? '' : local.year + '년 ') + local.month + '월 ' + local.day + '일';
   const text = day + ' ' + clockLabel(local.hour * 60 + local.minute, timeFormat) + '에 알림';
   if (at > now) return text;
-  return text + (repeats ? ' · 이미 지난 시각이어서 다음 반복부터 울립니다' : ' · 이미 지난 시각이어서 울리지 않습니다');
+  return text + (repeats ? ' · 이미 지난 시간이라 다음 반복부터 울려요' : ' · 이미 지난 시간이라 울리지 않아요');
 }

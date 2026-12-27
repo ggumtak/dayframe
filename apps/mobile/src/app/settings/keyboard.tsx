@@ -10,7 +10,7 @@ export default function KeyboardSettings() {
     <SettingsPage title="키보드 단축키">
       <SettingsGroup title="단축키 동작" note="끄면 N, Q, / 같은 한 글자 단축키만 꺼져요.">
         <ToggleRow
-          label="단일 키 단축키" value={prefs.singleKeyShortcuts}
+          label="한 글자 단축키" value={prefs.singleKeyShortcuts}
           onValueChange={(singleKeyShortcuts) => setPersonalPrefs({ singleKeyShortcuts })} />
       </SettingsGroup>
       {SHORTCUT_SECTIONS.map((section) => (

@@ -73,15 +73,15 @@ const openCopies = { click: { text: '이 날짜의 다른 기록 · 2개' } };
 const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fill: { label: '목록 이름', value: '여행' } }, { press: 'Enter', noSettle: true }, message];
 
 export default [
-  { name: 'toast-plain', path: '/settings', steps: [{ press: 'r', noSettle: true }, says('새로고침 중입니다.')] },
-  { name: 'toast-none-refresh', path: '/', steps: [{ press: 'r', noSettle: true }, onlySpoken('새로고침 중입니다.')] },
-  { name: 'toast-none-list', path: '/inbox', steps: newList(onlySpoken('#여행 목록을 만들었습니다.')) },
+  { name: 'toast-plain', path: '/settings', steps: [{ press: 'r', noSettle: true }, says('새로고침 중이에요.')] },
+  { name: 'toast-none-refresh', path: '/', steps: [{ press: 'r', noSettle: true }, onlySpoken('새로고침 중이에요.')] },
+  { name: 'toast-none-list', path: '/inbox', steps: newList(onlySpoken('#여행 목록을 만들었어요.')) },
   { name: 'toast-list-offline', path: '/inbox', initScript: offline,
-    steps: [...newList(says('인터넷에 연결되면 #여행 목록이 표시됩니다.')), ...shown] },
+    steps: [...newList(says('인터넷에 연결되면 #여행 목록이 표시돼요.')), ...shown] },
   { name: 'toast-reset', path: '/habits', storage: rotation, initScript: rpc + releases,
-    steps: [{ click: { label: '번갈아 뽀모도로 1개' } }, { wait: 300 }, resetCount(1), resetSets, says('초기화했어요', true), resetCount(0), undo, resetCount(1), resetSets, { wait: 350, noSettle: true }] },
-  { name: 'toast-diary-copy', path: '/diary?section=thought', storage: copies, initScript: rpc + releases, steps: [openCopies, { click: { text: '모두 지우기' }, noSettle: true },
-    says('다른 기록을 모두 지웠습니다.', true), undo, { expectText: '이 날짜의 다른 기록 · 2개' }] },
+    steps: [{ click: { label: '번갈아 집중 1개' } }, { wait: 300 }, resetCount(1), resetSets, says('초기화했어요', true), resetCount(0), undo, resetCount(1), resetSets, { wait: 350, noSettle: true }] },
+  { name: 'toast-diary-copy', path: '/diary?section=thought', storage: copies, initScript: rpc + releases, steps: [openCopies, { click: { text: '모두 삭제' }, noSettle: true },
+    says('다른 기록을 모두 삭제했어요.', true), undo, { expectText: '이 날짜의 다른 기록 · 2개' }] },
   { name: 'toast-undo', path: '/', storage: spark, steps: [complete, ...shown] },
   { name: 'toast-undo-360', path: '/', viewport: SMALL, storage: spark, steps: [complete, ...shown] },
   { name: 'toast-undo-ailey', path: '/', steps: [complete, ...shown] },

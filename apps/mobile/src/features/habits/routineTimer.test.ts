@@ -112,7 +112,7 @@ test('multi-subject pomodoro alternates subjects across finite cycles with per-s
   assert.equal(focus2.action, 'next_phase');
   if (focus2.action !== 'next_phase') return;
   assert.equal(focus2.completedSubject, undefined);
-  assert.equal(focus2.toast, '휴식 끝 · ‘독서’ 집중을 시작합니다.');
+  assert.equal(focus2.toast, '휴식 끝 · ‘독서’ 집중을 시작해요.');
   assert.equal(phaseDurationSeconds(focus2.nextMode), 2400);
   assert.equal(timerPhaseLabel(focus2.nextMode), '1/2바퀴 · 2/2');
   assert.deepEqual(activePomodoroSubject(focus2.nextMode), read);
@@ -215,13 +215,13 @@ test('single-subject pomodoro triggers long rest on round 4 and returns to short
   assert.equal(toLongRest.nextMode.accumulatedFocusSeconds, 0);
   assert.equal(phaseDurationSeconds(toLongRest.nextMode), 900);
   assert.equal(timerPhaseLabel(toLongRest.nextMode), '긴 휴식');
-  assert.equal(toLongRest.toast, '긴 휴식 시간입니다. 충분히 쉬고 다음으로 넘어가세요.');
+  assert.equal(toLongRest.toast, '긴 휴식 시간이에요. 충분히 쉬고 다음으로 넘어가세요.');
 
   // Long rest -> Round 5 focus -> back to short 5m rest
   const toRound5 = advanceTimerPhase(toLongRest.nextMode);
   assert.equal(toRound5.action, 'next_phase');
   if (toRound5.action !== 'next_phase') return;
-  assert.equal(toRound5.toast, '긴 휴식 끝 · 집중 5회차를 시작합니다.');
+  assert.equal(toRound5.toast, '긴 휴식 끝 · 집중 5회차를 시작해요.');
   assert.equal(toRound5.nextMode.kind === 'pomodoro' && toRound5.nextMode.isLongRest, false);
 
   const round5Rest = advanceTimerPhase(toRound5.nextMode);
@@ -280,7 +280,7 @@ test('rotationTimerFor tracks cumulative focus seconds across mixed per-subject 
   const f4 = advanceTimerPhase(r3.nextMode);
   assert.equal(f4.action, 'next_phase');
   if (f4.action !== 'next_phase') return;
-  assert.equal(f4.toast, '긴 휴식 끝 · ‘일본어’ 집중을 시작합니다.');
+  assert.equal(f4.toast, '긴 휴식 끝 · ‘일본어’ 집중을 시작해요.');
   const r4 = advanceTimerPhase(f4.nextMode);
   assert.equal(r4.action, 'next_phase');
   if (r4.action !== 'next_phase') return;

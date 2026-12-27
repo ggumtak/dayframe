@@ -58,7 +58,7 @@ export function SubtaskCheck({
         }
       }}
       accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} aria-checked={checked}
-      accessibilityHint="길게 누르면 하위 작업 메뉴가 열립니다"
+      accessibilityHint="길게 누르면 하위 작업 메뉴가 열려요."
       accessibilityActions={[{ name: 'longpress', label: '하위 작업 메뉴' }]}
       onAccessibilityAction={({ nativeEvent }) => { if (nativeEvent.actionName === 'longpress') menu(); }}
       // Web delivers pointer moves before its first touchmove (often only after 16 px).

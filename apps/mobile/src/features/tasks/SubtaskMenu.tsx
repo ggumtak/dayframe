@@ -120,7 +120,7 @@ export function usePromoteSubtask() {
     // The copy exists already; the original is deleted when the toast closes, or on the next start if the app is
     // closed first (never left as a duplicate).
     const pending = deferDelete([task.id], actions.remove);
-    const baseMessage = `‘${task.title}’${josa(task.title, '을/를')} 상위 할 일로 분리했습니다.`;
+    const baseMessage = `‘${task.title}’${josa(task.title, '을/를')} 일반 할 일로 뺐어요.`;
     const message = completedNestedCount > 0
       ? `${baseMessage} (완료된 하위 작업 ${completedNestedCount}개 제외)`
       : baseMessage;
@@ -153,7 +153,7 @@ export function usePromoteSubtask() {
 }
 
 /**
- * The one menu a subtask gets (UX law 3): 이름 수정 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
+ * The one menu a subtask gets (UX law 3): 이름 바꾸기 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
  * Never the parent's TaskMenu, and nothing here deletes without an undo.
  */
 type SubtaskMenuProps = { task: Task | null; onClose: () => void; onRename?: (task: Task) => void };
@@ -206,7 +206,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose, onRename }: Subtas
     haptic.tap();
     actions.update(task.id, { title });
     onClose();
-    showToast('이름을 바꿨습니다.', { actionLabel: '실행 취소', onAction: () => actions.update(task.id, { title: previous }) });
+    showToast('이름을 바꿨어요.', { actionLabel: '실행 취소', onAction: () => actions.update(task.id, { title: previous }) });
   };
 
   const promote = () => {
@@ -268,7 +268,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose, onRename }: Subtas
       </View>
       {isCompleted ? (
         <>
-          <Row icon="rotate-ccw" label="다시 열기" onPress={reopen} />
+          <Row icon="rotate-ccw" label="완료 취소" onPress={reopen} />
           <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />
         </>
       ) : (
@@ -287,9 +287,9 @@ function SubtaskMenuContent({ visible, task: opened, onClose, onRename }: Subtas
               <Row icon="check" label="저장" onPress={saveName} />
             </View>
           ) : (
-            <Row icon="edit-3" label="이름 수정" onPress={rename} />
+            <Row icon="edit-3" label="이름 바꾸기" onPress={rename} />
           )}
-          <Row icon="corner-left-up" label="상위 할 일로 분리" onPress={promote} />
+          <Row icon="corner-left-up" label="일반 할 일로 빼기" onPress={promote} />
           <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />
         </>
       )}

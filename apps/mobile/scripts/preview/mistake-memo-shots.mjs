@@ -26,7 +26,7 @@ const storage = {
 const tap = label => ({ click: { label } });
 const folded = [{ expectText: '기억해 둘 점' }, { expectText: '지난 메모' }];
 const opened = [...folded, tap('지난 메모 3개'), { expectText: '이전 메모' }, { expectText: previous }];
-const past = [...opened, tap(title + ' 메모'), { expectText: '이 주 메모' }, { expectText: previous }];
+const past = [...opened, tap(title + ' 메모'), { expectText: '선택한 주 메모' }, { expectText: previous }];
 const viewport = { width: 320, height: 660 };
 
 export default [
@@ -35,10 +35,10 @@ export default [
   { name: 'mistake-memo-past', path, storage, steps: past },
   { name: 'mistake-memo-narrow', path, storage, viewport, steps: [...opened, { scroll: 350 }] },
   { name: 'mistake-memo-original', path, storage, viewport, steps: [
-    ...past, tap('원문 보기'), { expectText: rawText },
+    ...past, tap('원래 글 보기'), { expectText: rawText },
   ] },
   { name: 'mistake-memo-edit', path, storage, steps: [
-    ...past, tap('이 주 메모'), { fill: { label: '이 주 메모', value: '지난주에 새로 쓴 메모' } },
+    ...past, tap('선택한 주 메모'), { fill: { label: '선택한 주 메모', value: '지난주에 새로 쓴 메모' } },
     tap('다음 주 복습'), ...folded, tap('지난 메모 3개'), { expectText: '지난주에 새로 쓴 메모' },
   ] },
 ];

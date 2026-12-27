@@ -6,13 +6,13 @@ import { ids, MORNING } from './fixtures.mjs';
 const allDone = [
   { click: { text: '지난 일 2' } }, { wait: 600 }, { click: { label: '2개 모두 오늘로 옮기기' } }, { wait: 800 },
   { click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '여러 개 선택' } }, { wait: 400 },
-  { click: { text: '전체 선택' } }, { wait: 200 }, { click: { label: '완료' } }, { wait: 4500 },
+  { click: { text: '모두 선택' } }, { wait: 200 }, { click: { label: '완료' } }, { wait: 4500 },
 ];
 
 const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const saveKey = [
-  { click: { label: '먼저 키를 저장해 주세요' } },
-  { fill: { label: 'Anthropic 키', value: KEY } },
+  { click: { label: '먼저 AI 연결 키를 저장해 주세요' } },
+  { fill: { label: 'AI 연결 키', value: KEY } },
   { click: { label: '저장' } },
   { wait: 300 },
   { click: { label: '뒤로' } },
@@ -40,7 +40,7 @@ const shots = [
   { name: 'today-bottom', path: '/', steps: [{ scroll: 900 }, { wait: 300 }] },
   { name: 'today-all-done', path: '/', steps: allDone },
   { name: 'today-timeline', path: '/', steps: [{ click: { label: '시간표 보기' } }, { wait: 500 }] },
-  { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '매트릭스' } }, { wait: 500 }] },
+  { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '우선순위표' } }, { wait: 500 }] },
   { name: 'plan-day', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'quick-add', path: '/', steps: [
     { click: { label: '할 일 빠른 추가' } }, { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } }, { wait: 300 },
@@ -64,14 +64,14 @@ const shots = [
   { name: 'appearance', path: '/appearance' },
   { name: 'ai-hub', path: '/assistant', steps: saveKey },
   { name: 'ai-organize-preview', path: '/assistant', steps: [
-    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
   ] },
   { name: 'ai-plan-preview', now: MORNING, path: '/assistant', steps: [...saveKey, { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
   { name: 'ai-review-result', path: '/assistant', steps: [
     ...saveKey, { click: { label: '주간 돌아보기' } }, { click: { label: '돌아보기 만들기' } }, { wait: 400 },
   ] },
   { name: 'ai-key', path: '/ai-key', steps: [
-    { fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }, { click: { label: '연결 확인' } }, { wait: 400 },
+    { fill: { label: 'AI 연결 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }, { click: { label: '연결 확인' } }, { wait: 400 },
   ] },
 ];
 

@@ -51,7 +51,7 @@ const PALETTE_MAX_WIDTH = 540;
 const MAX_TASK_RESULTS = 8;
 
 const DENSITY_LABELS: Record<Density, string> = {
-  compact: '컴팩트',
+  compact: '좁게',
   default: '기본',
   comfortable: '여유롭게',
 };
@@ -73,7 +73,7 @@ const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],
   focus: ['focus', '타이머', '뽀모도로', '스톱워치'],
-  workout: ['workout', '운동', '슈퍼세트'],
+  workout: ['workout', '운동', '묶음 운동', '슈퍼세트'],
   growth: ['growth', '성장', '자기계발', '연습 기록', '이번 주 한 가지', '목표'],
   diary: ['diary', 'journal', '기록', '일기', '관찰일기', '실수노트', '깨달음', '복습', '메모'],
 };
@@ -277,33 +277,33 @@ function CommandPaletteOverlay() {
         run: () => {
           const next = isDark ? 'light' : 'dark';
           setMode(next);
-          say(next === 'dark' ? '다크 모드로 전환했습니다.' : '라이트 모드로 전환했습니다.');
+          say(next === 'dark' ? '다크 모드로 바꿨어요.' : '라이트 모드로 바꿨어요.');
         },
       },
       {
         id: 'quick:cycle-density',
         group: 'quick',
         icon: 'align-justify',
-        label: '표시 밀도 변경',
+        label: '화면 간격 바꾸기',
         detail: `현재 ${DENSITY_LABELS[personal.density]} → ${DENSITY_LABELS[nextDensity]}`,
-        keywords: ['density', '밀도', '컴팩트', '여유롭게', '간격', '외관'],
+        keywords: ['density', '밀도', '표시 밀도 변경', '컴팩트', '좁게', '여유롭게', '간격', '외관'],
         run: () => {
           setPersonalPrefs({ density: nextDensity });
-          showToast(`표시 밀도를 '${DENSITY_LABELS[nextDensity]}'(으)로 변경했습니다.`, { why: 'unseen' });
+          showToast(`화면 간격을 '${DENSITY_LABELS[nextDensity]}' 보기로 바꿨어요.`, { why: 'unseen' });
         },
       },
       {
         id: 'quick:toggle-haptics',
         group: 'quick',
         icon: 'smartphone',
-        label: '진동 피드백 전환',
+        label: '터치 진동 켜기·끄기',
         detail: hapticsOn ? '현재 켜짐 → 끄기' : '현재 꺼짐 → 켜기',
-        keywords: ['haptics', '진동', '햅틱', '터치', '피드백'],
+        keywords: ['haptics', '진동', '진동 피드백 전환', '햅틱', '터치', '피드백'],
         run: () => {
           const next = !hapticsOn;
           setHapticsEnabled(next);
           if (next) haptic.tap();
-          showToast(next ? '진동 피드백을 켰습니다.' : '진동 피드백을 껐습니다.', { why: 'unseen' });
+          showToast(next ? '터치 진동을 켰어요.' : '터치 진동을 껐어요.', { why: 'unseen' });
         },
       },
       {
@@ -427,8 +427,8 @@ function CommandPaletteOverlay() {
         id: 'nav:routines',
         group: 'navigate',
         icon: 'star',
-        label: '습관 갤러리',
-        keywords: ['routines', '추천 습관', '템플릿'],
+        label: '추천 습관',
+        keywords: ['routines', '습관 갤러리', '템플릿'],
         run: () => pushScreen('/routines'),
       },
       {
@@ -443,7 +443,7 @@ function CommandPaletteOverlay() {
         id: 'nav:assistant',
         group: 'navigate',
         isAiIcon: true,
-        label: 'AI 비서',
+        label: 'AI 비서 에일리',
         keywords: ['assistant', 'ai', '인공지능'],
         run: () => pushScreen(AI_ROUTES.hub),
       },
@@ -660,7 +660,7 @@ function CommandPaletteOverlay() {
       <Animated.View entering={reduced ? undefined : FadeIn.duration(140)} style={StyleSheet.absoluteFill}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="커맨드 팔레트 닫기"
+          accessibilityLabel="빠른 검색 닫기"
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]}
           onPress={() => handleClose(true)} />
       </Animated.View>
@@ -692,9 +692,9 @@ function CommandPaletteOverlay() {
               autoFocus
               autoCorrect={false}
               returnKeyType="go"
-              placeholder="명령, 화면, 목록, 할 일 검색 (초성 지원)"
+              placeholder="기능, 화면, 목록, 할 일 검색 (초성 지원)"
               placeholderTextColor={colors.textFaint}
-              accessibilityLabel="커맨드 팔레트 검색"
+              accessibilityLabel="빠른 검색 입력"
               style={[
                 styles.input,
                 { color: colors.text },
@@ -731,8 +731,8 @@ function CommandPaletteOverlay() {
             {renderRows.length === 0 ? (
               <View style={styles.empty}>
                 <Icon name="search" size={22} color={colors.textFaint} />
-                <Txt variant="bodyStrong">일치하는 명령이나 할 일이 없습니다</Txt>
-                <Txt variant="small" tone="muted">다른 검색어나 초성으로 다시 찾아보세요</Txt>
+                <Txt variant="bodyStrong">일치하는 기능이나 할 일이 없어요.</Txt>
+                <Txt variant="small" tone="muted">다른 검색어나 초성으로 다시 찾아보세요.</Txt>
               </View>
             ) : (
               renderRows.map((row) => {

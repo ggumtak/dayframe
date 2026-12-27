@@ -527,7 +527,7 @@ export default function Inbox() {
     const duplicate = (projects ?? []).some((item) => item.name.toLowerCase() === trimmed.toLowerCase()
       && (editor.mode === 'create' || item.id !== editor.id));
     if (duplicate) {
-      showToast('같은 이름의 목록이 이미 있습니다.', { tone: 'error' });
+      showToast('같은 이름의 목록이 이미 있어요.', { tone: 'error' });
       return;
     }
     haptic.success();
@@ -536,12 +536,12 @@ export default function Inbox() {
     if (editor.mode === 'create') {
       projectActions.create(trimmed, (created) => selectScope(created.id), { color: chosenColor, icon: chosenIcon });
       // Online the new list opens. Offline nothing appears before it is sent.
-      if (onlineManager.isOnline()) sayDone(`#${trimmed} 목록을 만들었습니다.`);
-      else showToast(`인터넷에 연결되면 #${trimmed} 목록이 표시됩니다.`, { why: 'unseen' });
+      if (onlineManager.isOnline()) sayDone(`#${trimmed} 목록을 만들었어요.`);
+      else showToast(`인터넷에 연결되면 #${trimmed} 목록이 표시돼요.`, { why: 'unseen' });
     } else {
       projectActions.rename(editor.id, trimmed);
       patchProjectMeta(editor.id, { color: chosenColor, icon: chosenIcon });
-      sayDone(`#${trimmed} 목록을 수정했습니다.`);
+      sayDone(`#${trimmed} 목록을 수정했어요.`);
     }
     setEditor(null);
   };
@@ -554,7 +554,7 @@ export default function Inbox() {
     selectScope('inbox');
     projectActions.remove(removedId);
     deleteProjectMeta(removedId);
-    sayDone(`#${removedName} 목록을 삭제했습니다.`);
+    sayDone(`#${removedName} 목록을 삭제했어요.`);
   };
 
   const openEditSavedFilter = (target: SavedFilter) => {
@@ -572,7 +572,7 @@ export default function Inbox() {
     haptic.success();
     renameFilter(editingFilter.id, trimmed, filterEditIcon);
     setEditingFilter(null);
-    sayDone(`‘${trimmed}’ 필터를 수정했습니다.`);
+    sayDone(`‘${trimmed}’ 필터를 수정했어요.`);
   };
 
   // The drawer opens a list, a saved filter, 미분류 or 전체 here (`scope`), or 새 목록 (`create`); `at` differs on every tap,
@@ -632,7 +632,7 @@ export default function Inbox() {
     if (updates.length === 0) return;
     haptic.tap();
     void savePositions('projects', updates).then((saved) => {
-      if (!saved) showToast('목록 순서를 변경하지 못했습니다.', { tone: 'error' });
+      if (!saved) showToast('목록 순서를 바꾸지 못했어요.', { tone: 'error' });
     });
   };
 
@@ -641,7 +641,7 @@ export default function Inbox() {
     const toReset = [...projectCompletedRoots];
     haptic.success();
     for (const task of toReset) taskActions.reopen(task);
-    showToast(`체크 ${toReset.length}개를 초기화했습니다.`, {
+    showToast(`체크 ${toReset.length}개를 해제했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         for (const task of toReset) taskActions.complete(task);
@@ -662,17 +662,17 @@ export default function Inbox() {
     const duplicate = projectSections.some((s) => s.name.toLowerCase() === trimmed.toLowerCase()
       && (sectionEditor.mode === 'create' || s.id !== sectionEditor.section.id));
     if (duplicate) {
-      showToast('같은 이름의 섹션이 이미 있습니다.', { tone: 'error' });
+      showToast('같은 이름의 섹션이 이미 있어요.', { tone: 'error' });
       return;
     }
     haptic.success();
     if (sectionEditor.mode === 'create') {
       const nextPos = projectSections.reduce((max, s) => Math.max(max, s.position), 0) + 1024;
       sectionActions.create(selected.id, trimmed, nextPos);
-      showToast(onlineManager.isOnline() ? `‘${trimmed}’ 섹션을 만들었습니다.` : `인터넷에 연결되면 ‘${trimmed}’ 섹션이 표시됩니다.`, { why: 'unseen' });
+      showToast(onlineManager.isOnline() ? `‘${trimmed}’ 섹션을 만들었어요.` : `인터넷에 연결되면 ‘${trimmed}’ 섹션이 표시돼요.`, { why: 'unseen' });
     } else {
       sectionActions.rename(sectionEditor.section.id, trimmed);
-      sayDone(`섹션 이름을 ‘${trimmed}’${josa(trimmed, '으로/로')} 바꿨습니다.`);
+      sayDone(`섹션 이름을 ‘${trimmed}’${josa(trimmed, '으로/로')} 바꿨어요.`);
     }
     setSectionEditor(null);
   };
@@ -697,7 +697,7 @@ export default function Inbox() {
     if (updates.length === 0) return;
     haptic.tap();
     void savePositions('sections', updates).then((saved) => {
-      if (!saved) showToast('섹션 순서를 변경하지 못했습니다.', { tone: 'error' });
+      if (!saved) showToast('섹션 순서를 바꾸지 못했어요.', { tone: 'error' });
     });
   };
 
@@ -763,7 +763,7 @@ export default function Inbox() {
     if (nextQueue.length === 0) {
       setTriageQueue(null);
       setTriageStartCount(0);
-      say('미분류 정리를 마쳤습니다.');
+      say('미분류 정리를 마쳤어요.');
     } else {
       setTriageQueue(nextQueue);
     }
@@ -873,7 +873,7 @@ export default function Inbox() {
     if (matchesCombo(event, 'r')) {
       if (!event.repeat) {
         void refresh();
-        say('새로고침 중입니다.');
+        say('새로고침 중이에요.');
       }
       return true;
     }
@@ -918,15 +918,15 @@ export default function Inbox() {
   const triageDueDate = triageTask ? dueDate(triageTask) : null;
   const activeSavedFilterCriteria = activeSavedFilter ? describeSavedFilter(activeSavedFilter) : '';
   const deleteProjectMessage = (() => {
-    if (!selected) return '삭제한 목록은 되돌릴 수 없습니다.';
+    if (!selected) return '삭제한 목록은 되돌릴 수 없어요.';
     const openCount = counts.get(selected.id) ?? 0;
     const doneCount = projectCompletedRoots.length;
     if (openCount > 0 && doneCount > 0) {
-      return `할 일 ${openCount}개와 완료 기록 ${doneCount}개가 함께 삭제됩니다. 되돌릴 수 없습니다.`;
+      return `할 일 ${openCount}개와 완료 기록 ${doneCount}개가 함께 삭제돼요. 되돌릴 수 없어요.`;
     }
-    if (openCount > 0) return `할 일 ${openCount}개가 함께 삭제됩니다. 되돌릴 수 없습니다.`;
-    if (doneCount > 0) return `완료 기록 ${doneCount}개가 함께 삭제됩니다. 되돌릴 수 없습니다.`;
-    return '삭제한 목록은 되돌릴 수 없습니다.';
+    if (openCount > 0) return `할 일 ${openCount}개가 함께 삭제돼요. 되돌릴 수 없어요.`;
+    if (doneCount > 0) return `완료 기록 ${doneCount}개가 함께 삭제돼요. 되돌릴 수 없어요.`;
+    return '삭제한 목록은 되돌릴 수 없어요.';
   })();
 
   const moreActive = selecting
@@ -936,7 +936,7 @@ export default function Inbox() {
   // Inside a list it stands on the progress line, so the filters below keep the whole width.
   const tidyButton = !selecting && (offerTriage || offerDates) ? (
     <Pressable accessibilityRole="button" accessibilityLabel={offerTriage ? '미분류 하나씩 정리' : '날짜 정리'} hitSlop={{ top: 3, bottom: 3 }}
-      accessibilityHint={offerTriage ? '한 번에 한 항목씩 목록과 우선순위, 날짜를 정합니다.' : '날짜 없는 일을 우선순위순으로 하나씩 보고 앞으로 7일 중 날짜를 정합니다.'}
+      accessibilityHint={offerTriage ? '한 번에 하나씩 목록과 우선순위, 날짜를 정해요.' : '날짜 없는 일을 우선순위순으로 하나씩 보고 앞으로 7일 중 날짜를 정해요.'}
       onPress={() => {
         if (offerTriage) openTriage();
         else {
@@ -1092,7 +1092,7 @@ export default function Inbox() {
           refreshControl={<RefreshControl enabled={scrollEnabled} refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.cards}>
           {tasks.length === 0 && listFilter !== 'all' ? (
-            <EmptyTaskCard title="일치하는 할 일 없음"
+            <EmptyTaskCard title="조건에 맞는 할 일이 없어요."
               action={{ label: '필터 해제', icon: 'x', onPress: () => selectFilter('all') }} />
           ) : allProjectGroups && allProjectGroups.length > 0 ? (
             allProjectGroups.map((group) => {
@@ -1217,7 +1217,7 @@ export default function Inbox() {
             </View>
           ) : (
             <EmptyTaskCard
-              title={activeSavedFilter ? '일치하는 할 일 없음' : effectiveScope === 'inbox' ? '미분류 할 일 없음' : '할 일 없음'}
+              title={activeSavedFilter ? '조건에 맞는 할 일이 없어요.' : effectiveScope === 'inbox' ? '미분류 할 일이 없어요.' : '할 일이 없어요.'}
               action={activeSavedFilter
                 ? { label: '전체 보기', icon: 'layers', onPress: () => selectScope('all') }
                 : { label: '할 일 추가', icon: 'plus', onPress: () => quickAdd.open({ projectId: selected?.id ?? null }) }}>
@@ -1233,7 +1233,7 @@ export default function Inbox() {
           {!selectedIds && isChecklistProject && projectCompletedRoots.length > 0 ? (
             <View style={{ paddingHorizontal: CARD_INSET }}>
               <Button
-                label={`초기화 (${projectCompletedRoots.length})`}
+                label={`체크 모두 해제 (${projectCompletedRoots.length})`}
                 kind="secondary" icon="rotate-ccw"
                 onPress={resetProjectChecklist} />
             </View>
@@ -1513,7 +1513,7 @@ export default function Inbox() {
                 }} />
               <Button
                 label="삭제" kind="danger" icon="trash-2" style={{ flex: 1, paddingHorizontal: space.xs }}
-                accessibilityHint="하위 작업도 함께 삭제합니다. 삭제 직후 실행 취소할 수 있습니다."
+                accessibilityHint="하위 작업도 함께 삭제돼요. 삭제 직후 실행 취소할 수 있어요."
                 onPress={() => {
                   const id = triageTask.id;
                   flow.remove(triageTask);
@@ -1582,7 +1582,7 @@ export default function Inbox() {
               setProjectMenu(false);
               setShowTemplates(true);
             }} />
-          <Row icon="edit-2" label="목록 편집" onPress={openRename} />
+          <Row icon="edit-2" label="목록 수정" onPress={openRename} />
           <Divider style={{ marginVertical: space.xs }} />
           <Row
             icon="check-square" label="체크리스트 모드"
@@ -1596,7 +1596,7 @@ export default function Inbox() {
                 }} />
             )} />
           <Row
-            icon="bookmark" label="상단 고정"
+            icon="bookmark" label="맨 위에 고정"
             trailing={(
               <AppSwitch
                 value={!!selectedMeta?.pinned}
@@ -1624,12 +1624,12 @@ export default function Inbox() {
           {canMoveProjectUp || canMoveProjectDown ? <Divider style={{ marginVertical: space.xs }} /> : null}
           {canMoveProjectUp ? (
             <Row
-              icon="arrow-up" label="위로 이동"
+              icon="arrow-up" label="위로 옮기기"
               onPress={() => moveSelectedProject(-1)} />
           ) : null}
           {canMoveProjectDown ? (
             <Row
-              icon="arrow-down" label="아래로 이동"
+              icon="arrow-down" label="아래로 옮기기"
               onPress={() => moveSelectedProject(1)} />
           ) : null}
           <Divider style={{ marginVertical: space.xs }} />
@@ -1651,17 +1651,17 @@ export default function Inbox() {
               </Txt>
             ) : null}
             <Row
-              icon="edit-2" label="필터 편집"
+              icon="edit-2" label="필터 수정"
               onPress={() => openEditSavedFilter(activeSavedFilter)} />
             <Row
-              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록에 고정'}
+              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록 탭에 고정'}
               onPress={() => {
                 const target = activeSavedFilter;
                 const willPin = !target.pinned;
                 setSavedViewMenu(false);
                 haptic.tap();
                 toggleSavedFilterPin(target.id);
-                say(willPin ? `‘${target.name}’ 필터를 목록에 고정했습니다.` : `‘${target.name}’ 고정을 해제했습니다.`);
+                say(willPin ? `‘${target.name}’ 필터를 목록 탭에 고정했어요.` : `‘${target.name}’ 고정을 해제했어요.`);
               }} />
             <Row
               icon="trash-2" label="필터 삭제" tone="danger"
@@ -1673,7 +1673,7 @@ export default function Inbox() {
         ) : null}
       </Sheet>
 
-      <Sheet visible={!!editingFilter} onClose={() => setEditingFilter(null)} title="필터 편집">
+      <Sheet visible={!!editingFilter} onClose={() => setEditingFilter(null)} title="필터 수정">
         <View style={{ gap: space.md }}>
           <TextInput
             value={filterEditName} onChangeText={setFilterEditName} autoFocus maxLength={60}
@@ -1721,7 +1721,7 @@ export default function Inbox() {
             if (target && selected) quickAdd.open({ projectId: selected.id, sectionId: target.id });
           }} />
         <Row
-          icon="edit-2" label="이름 변경"
+          icon="edit-2" label="이름 바꾸기"
           onPress={() => {
             if (!managingSection) return;
             setSectionName(managingSection.name);
@@ -1730,7 +1730,7 @@ export default function Inbox() {
           }} />
         {canMoveSectionUp ? (
           <Row
-            icon="arrow-up" label="위로 이동"
+            icon="arrow-up" label="위로 옮기기"
             onPress={() => {
               if (!managingSection) return;
               moveSection(managingSection, -1);
@@ -1738,7 +1738,7 @@ export default function Inbox() {
         ) : null}
         {canMoveSectionDown ? (
           <Row
-            icon="arrow-down" label="아래로 이동"
+            icon="arrow-down" label="아래로 옮기기"
             onPress={() => {
               if (!managingSection) return;
               moveSection(managingSection, 1);
@@ -1757,24 +1757,24 @@ export default function Inbox() {
       <ConfirmSheet
         visible={!!confirmSectionDelete && !managingSection}
         title={`‘${confirmSectionDelete?.name ?? ''}’ 섹션을 삭제할까요?`}
-        message="할 일은 목록에 남고, 섹션만 사라집니다."
+        message="할 일은 목록에 남고, 섹션만 사라져요."
         onConfirm={() => {
           if (!confirmSectionDelete) return;
           haptic.warning();
           sectionActions.remove(confirmSectionDelete.id);
-          sayDone(`‘${confirmSectionDelete.name}’ 섹션을 삭제했습니다.`);
+          sayDone(`‘${confirmSectionDelete.name}’ 섹션을 삭제했어요.`);
         }}
         onClose={() => setConfirmSectionDelete(null)} />
       <ConfirmSheet
         visible={!!confirmFilterDelete && !savedViewMenu}
         title={`‘${confirmFilterDelete?.name ?? ''}’ 필터를 삭제할까요?`}
-        message="할 일은 그대로 남고, 저장한 필터만 사라집니다."
+        message="할 일은 그대로 남고, 저장한 필터만 사라져요."
         onConfirm={() => {
           if (!confirmFilterDelete) return;
           haptic.warning();
           if (activeSavedFilter?.id === confirmFilterDelete.id) selectScope('inbox');
           deleteSavedFilter(confirmFilterDelete.id);
-          sayDone(`‘${confirmFilterDelete.name}’ 필터를 삭제했습니다.`);
+          sayDone(`‘${confirmFilterDelete.name}’ 필터를 삭제했어요.`);
         }}
         onClose={() => setConfirmFilterDelete(null)} />
       {managingTags ? <TagManageSheet visible onClose={() => setManagingTags(false)} /> : null}
@@ -1795,7 +1795,7 @@ export default function Inbox() {
         </View>
       </Sheet>
 
-      <Sheet visible={!!editor} onClose={() => setEditor(null)} title={editor?.mode === 'rename' ? '목록 편집' : '새 목록'}>
+      <Sheet visible={!!editor} onClose={() => setEditor(null)} title={editor?.mode === 'rename' ? '목록 수정' : '새 목록'}>
         <View style={{ gap: space.md }}>
           <TextInput
             value={projectName} onChangeText={setProjectName} autoFocus maxLength={120}

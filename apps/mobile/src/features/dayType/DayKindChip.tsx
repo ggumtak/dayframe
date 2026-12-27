@@ -24,7 +24,7 @@ export function applyDayKindWithUndo(isoDate: string, next: DayKind, dayLabel = 
   const usual = weekdayKind(isoWeekday(isoDate), state.week, state.custom, state.hiddenBuiltins);
   setDayKind(isoDate, next === usual ? null : next);
   const label = dayKindLabel(next, state.custom, state.hiddenBuiltins);
-  showToast(`${dayLabel}${josa(dayLabel, '을/를')} ${label}${josa(label, '으로/로')} 했어요.`, {
+  showToast(`${dayLabel}${josa(dayLabel, '을/를')} ${label}${josa(label, '으로/로')} 정했어요.`, {
     actionLabel: '실행 취소',
     onAction: () => setDayKind(isoDate, before),
   });
@@ -32,7 +32,7 @@ export function applyDayKindWithUndo(isoDate: string, next: DayKind, dayLabel = 
 
 /**
  * Day-kind button beside the date in 할 일 and 습관 headers: tapping opens the category picker (where the owner
- * switches the day or opens 날짜별 달력 / 하루 유형 관리); long press jumps directly to the month calendar.
+ * switches the day or opens 날짜별 하루 유형 / 하루 유형 관리); long press jumps directly to the month calendar.
  */
 export function DayKindChip({ kind, dayLabel, compact = false, iconOnly = false, onToggle, onLongPress }: {
   kind: DayKind;
@@ -118,7 +118,7 @@ export function DayKindPickerSheet({
           {onOpenCalendar ? (
             <Row
               icon="calendar"
-              label="날짜별 달력"
+              label="날짜별 하루 유형"
               onPress={() => {
                 onClose();
                 onOpenCalendar();

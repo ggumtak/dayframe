@@ -92,7 +92,7 @@ export default function FocusRecords() {
   // A focus record is deleted on the server for good, so it is confirmed first rather than offered an undo.
   const deleteRecord = (record: FocusSession) => {
     deleteFocus.mutate(record.id);
-    sayDone('집중 기록을 삭제했습니다.');
+    sayDone('집중 기록을 삭제했어요.');
   };
 
   const allRecent = useMemo(
@@ -143,7 +143,7 @@ export default function FocusRecords() {
       deleteFocus.mutate(record.id);
     }
     setSelectedRecordIds(null);
-    sayDone(targets.length === 1 ? '집중 기록을 삭제했습니다.' : `집중 기록 ${targets.length}개를 삭제했습니다.`);
+    sayDone(targets.length === 1 ? '집중 기록을 삭제했어요.' : `집중 기록 ${targets.length}개를 삭제했어요.`);
   };
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
   const inspectedDay = useMemo(() => (inspectedBarDate ? Temporal.PlainDate.from(inspectedBarDate) : null), [inspectedBarDate]);
@@ -198,7 +198,7 @@ export default function FocusRecords() {
       <Header title="집중 기록" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={styles.scroll}>
         {goalMinutes > 0 ? (
-          <Pressable accessibilityRole="button" accessibilityHint="하루 집중 목표 변경"
+          <Pressable accessibilityRole="button" accessibilityHint="하루 집중 목표 바꾸기"
             accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분${reachedGoal ? ', 목표 달성' : ''}`}
             onPress={() => { haptic.tap(); setChoosingGoal(true); }}
             style={({ pressed }) => [styles.goalStrip, { backgroundColor: colors.surface, borderColor: colors.border },
@@ -213,7 +213,7 @@ export default function FocusRecords() {
             <ProgressBar value={todayStats.seconds / (goalMinutes * 60)} height={5} />
           </Pressable>
         ) : (
-          <Row icon="target" label="하루 집중 목표" detail="끄기" onPress={() => { haptic.tap(); setChoosingGoal(true); }} />
+          <Row icon="target" label="하루 집중 목표" detail="꺼짐" onPress={() => { haptic.tap(); setChoosingGoal(true); }} />
         )}
         {weekly.totalCount > 0 || allRecent.length > 0 ? (
           <SectionCard flush>
@@ -349,12 +349,12 @@ export default function FocusRecords() {
                       <View style={{ flex: 1 }} />
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={allRecentSelected ? '선택 해제' : '전체 선택'}
+                        accessibilityLabel={allRecentSelected ? '모두 해제' : '모두 선택'}
                         hitSlop={8}
                         onPress={toggleSelectAllRecords}
                         style={({ pressed }) => [styles.recentTextBtn, pressed && { opacity: 0.6 }]}>
                         <Txt variant="small" tone="muted" style={styles.strongText}>
-                          {allRecentSelected ? '선택 해제' : '전체 선택'}
+                          {allRecentSelected ? '모두 해제' : '모두 선택'}
                         </Txt>
                       </Pressable>
                       <Pressable
@@ -422,12 +422,12 @@ export default function FocusRecords() {
                     })
                   ) : (
                     <Txt variant="small" tone="muted" style={{ paddingVertical: space.sm }}>
-                      이 날의 집중 기록이 없습니다.
+                      이날 집중 기록이 없어요.
                     </Txt>
                   )}
                   {filteredRecent.length > 5 ? (
                     <Button
-                      label={showAllRecent ? '접기' : `더 보기 (${Math.min(filteredRecent.length, 30) - 5}개 더)`}
+                      label={showAllRecent ? '접기' : `${Math.min(filteredRecent.length, 30) - 5}개 더 보기`}
                       kind="ghost"
                       onPress={() => setShowAllRecent((v) => !v)}
                       style={{ minHeight: 40 }} />
@@ -437,7 +437,7 @@ export default function FocusRecords() {
             </View>
           </SectionCard>
         ) : sessions ? <Txt variant="small" tone="muted">아직 집중 기록이 없어요.</Txt>
-          : isError ? <EmptyState title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+          : isError ? <EmptyState title="불러오지 못했어요." message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
             action={<Button label="다시 시도" kind="secondary" onPress={() => void refetch()} />} />
             : isPending ? <ListSkeleton /> : null}
       </ScrollView>
@@ -481,15 +481,17 @@ export default function FocusRecords() {
         visible={!!confirmRecordDelete && !pickedRecord}
         title={confirmRecordDelete?.status === 'completed' ? '집중 기록을 삭제할까요?' : '중단된 기록을 삭제할까요?'}
         message={confirmRecordDelete?.status === 'completed'
-          ? '집중 합계에서도 빠지며 되돌릴 수 없습니다.'
-          : '삭제한 중단 기록은 되돌릴 수 없습니다.'}
+          ? '집중 합계에서도 빠지고 되돌릴 수 없어요.'
+          : '삭제한 중단 기록은 되돌릴 수 없어요.'}
         onConfirm={() => { if (confirmRecordDelete) deleteRecord(confirmRecordDelete); }}
         onClose={() => setConfirmRecordDelete(null)} />
 
       <ConfirmSheet
         visible={confirmBatchRecordDelete}
         title={selectedRecords.length === 1 ? '집중 기록을 삭제할까요?' : `선택한 집중 기록 ${selectedRecords.length}개를 삭제할까요?`}
-        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        message={selectedRecords.some(({ status }) => status === 'completed')
+          ? '집중 합계에서도 빠지고 되돌릴 수 없어요.'
+          : '삭제한 중단 기록은 되돌릴 수 없어요.'}
         onConfirm={deleteSelectedRecords}
         onClose={() => setConfirmBatchRecordDelete(false)} />
     </Screen>

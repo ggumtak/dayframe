@@ -27,7 +27,7 @@ const center = label => ({ measure: async page => {
 } });
 const fold = name + ' 하위 목록 펼치기';
 // On 습관 the row's named button opens the list, and closes it again.
-const start = n => name + ' ' + n + '단계 시작', close = name + ' 하위 목록 접기';
+const close = name + ' 하위 목록 접기';
 function shot(key, path, steps = [], count = 11, done = 1, position = 'list', width = 360, large = false) {
   return { name: 'steps-' + key, path, deviceScaleFactor: 1, viewport: { width, height: 800 }, storage: storage(position, count, done),
     initScript: [rpc, releases, large ? largeText : ''].join('\n'), steps };
@@ -72,7 +72,7 @@ perf.prepare = db => {
   db.focusSessions = [];
 };
 const auto = shot('auto', '/habits', [
-  tap(start(2)),
+  tap(fold),
   tap('물 채우기 · ' + name + ' (' + today + ')'),
   { expectText: '실행 취소' }, { snap: 'undo' },
   // The finished habit's list is on its own page.
@@ -96,7 +96,7 @@ const watchStepLogs = `;(() => {
 })();`;
 auto.initScript += watchStepLogs;
 const undo = shot('guarded-undo', '/habits', [
-  tap(start(2)),
+  tap(fold),
   tap('물 채우기 · ' + name + ' (' + today + ')'), { expectText: '실행 취소' },
   { click: { text: '실행 취소' } }, { wait: 450 },
   { measure: async page => {
@@ -109,7 +109,7 @@ const undo = shot('guarded-undo', '/habits', [
 undo.prepare = auto.prepare;
 undo.initScript += watchStepLogs;
 const draft = shot('draft', '/habits', [
-  tap(start(3)), tap('물 채우기 항목 메뉴'), { click: { text: '이름 수정' } },
+  tap(fold), tap('물 채우기 항목 메뉴'), { click: { text: '이름 바꾸기' } },
   { fill: { label: '항목 이름', value: '물 채우고 정리' } },
   tap('아침에 한 잔 · ' + name + ' (' + today + ')'), { click: { text: '저장' } },
   { expectText: '물 채우고 정리' }, center('물 채우고 정리 항목 메뉴'),
@@ -117,7 +117,7 @@ const draft = shot('draft', '/habits', [
 const grouped = shot('grouped', '/', [center(fold)], 4);
 grouped.storage['dayframe-today-group'] = 'priority';
 grouped.storage['dayframe-habit-meta-v1'] = JSON.stringify({ [ids.detailHabit]: { priority: 2 } });
-const chain = shot('chain', '/habits', [center(start(3))], 3);
+const chain = shot('chain', '/habits', [center(fold)], 3);
 chain.storage['dayframe-habit-meta-v1'] = JSON.stringify({ [ids.detailHabit]: { after: ids.detailHabit.slice(0, -1) + '2' } });
 const runner = shot('runner', '/habits?remaining=1', [{ measure: async page => {
   await page.getByLabel(/^남은 습관 .*차례로 시작$/).first().click({ timeout: 5000 });
@@ -136,7 +136,7 @@ const restore = shot('delete-undo', '/habit/' + ids.detailHabit, [
     if (await labels() !== expected) throw Error('Not restored in place: ' + await labels());
   } }], 3);
 // Offline, the last tick must only offer the habit's own check, and a tap on it must check the habit.
-const offline = shot('offline-last', '/habits', [tap(start(2)), { measure: async page => {
+const offline = shot('offline-last', '/habits', [tap(fold), { measure: async page => {
   const check = page.getByLabel('물 채우기 · ' + name + ' (' + today + ')', { exact: true }).first();
   await check.waitFor({ timeout: 5000 });
   await page.context().setOffline(true);
@@ -149,7 +149,7 @@ const offline = shot('offline-last', '/habits', [tap(start(2)), { measure: async
 offline.prepare = auto.prepare;
 offline.initScript += watchStepLogs;
 // The server refuses the habit check of an online last step: the same line offers it.
-const refused = shot('refused-last', '/habits', [tap(start(2)), tap('물 채우기 · ' + name + ' (' + today + ')'),
+const refused = shot('refused-last', '/habits', [tap(fold), tap('물 채우기 · ' + name + ' (' + today + ')'),
   { expectText: '습관 체크가 남았어요.' }, { measure: async page => {
     if ((await page.evaluate(() => window.stepLogs)).join() !== 'PUT') throw Error('Expected one refused check');
   } }, { click: { text: '체크하기' } }, { expectText: '실행 취소' }, { rejectText: '습관 체크가 남았어요.' }], 2);
@@ -157,7 +157,7 @@ refused.prepare = auto.prepare;
 refused.initScript += `;(() => { const f = window.fetch; window.fetch = (u, a) => String(u).includes('/step-logs/') && a?.method === 'PUT'
   ? Promise.resolve(new Response(JSON.stringify({ error: { code: 'BAD', message: 'x' } }), { status: 400, headers: { 'content-type': 'application/json' } })) : f(u, a); })();` + watchStepLogs;
 const lineFits = [[360, false], [320, false], [360, true], [320, true]].map(([width, large]) => {
-  const line = shot('unrecorded-' + width + (large ? '-large' : ''), '/habits', [tap(start(2)), tap('물 채우기 · ' + name + ' (' + today + ')'),
+  const line = shot('unrecorded-' + width + (large ? '-large' : ''), '/habits', [tap(fold), tap('물 채우기 · ' + name + ' (' + today + ')'),
     { expectText: '습관 체크가 남았어요.' }, { measure: async page => {
       await page.getByText('체크하기', { exact: true }).first().evaluate(el => el.scrollIntoView({ block: 'center' }));
     } }], 2, 1, 'list', width, large);
@@ -175,7 +175,7 @@ export default [
   shot('adjust-row', '/habit/' + ids.detailHabit, [{ expectText: '오늘 기록 바꾸기' }, { snap: 'row' },
     { click: { text: '오늘 기록 바꾸기' } }, { expectText: '건너뛰기' }], 3),
   shot('ai', '/assistant', [...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '물 8잔 마시기에 물통 정리 항목 추가해 줘' } },
-    tap('자유 부탁'), { wait: 600 }, { expectText: '항목 추가' }, { snap: 'proposal' },
+    tap('자유 대화'), { wait: 600 }, { expectText: '항목 추가' }, { snap: 'proposal' },
     tap('선택한 1개 적용'), { expectText: '실행 취소' }, { snap: 'applied' }, { click: { text: '실행 취소' } },
     { measure: async page => {
       const ops = await page.evaluate(key => {
@@ -186,15 +186,15 @@ export default [
       if (!added || !ops.some(op => op.kind === 'delete' && op.step === added.step)) throw Error('Undo failed');
     } }], 3),
   perf,
-  shot('remaining', '/habits?remaining=1', [center(start(3))], 3),
-  shot('partial', '/habits', [center(start(11)), { expectText: '하위 목록 1/11' }]),
+  shot('remaining', '/habits?remaining=1', [center(fold)], 3),
+  shot('partial', '/habits', [center(fold), { expectText: '하위 목록 1/11' }]),
   shot('empty', '/habit/' + ids.detailHabit, [{ click: { text: '+ 항목 추가' } }, { fill: { label: '항목 이름', value: '물병 씻기' } }], 0, 0),
-  shot('many', '/habits', [tap(start(11)), center(close)], 11, 1, 'list', 412),
-  shot('settled', '/habits', [tap(start(2)), tap('물 채우기 · ' + name + ' (' + today + ')'), { snap: 'done' }, tap(close)], 2),
+  shot('many', '/habits', [tap(fold), center(close)], 11, 1, 'list', 412),
+  shot('settled', '/habits', [tap(fold), tap('물 채우기 · ' + name + ' (' + today + ')'), { snap: 'done' }, tap(close)], 2),
   shot('delete', '/habit/' + ids.detailHabit, [tap('물 채우기 항목 메뉴'), { click: { text: '항목 삭제' } }], 3),
   shot('detail', '/habit/' + ids.detailHabit, [], 3),
-  shot('large', '/habits', [center(start(3)), tap(start(3))], 3, 1, 'list', 320, true),
+  shot('large', '/habits', [center(fold), tap(fold)], 3, 1, 'list', 320, true),
   shot('list', '/', [center(fold)], 4, 1, 'list'),
   // Above or below the to-dos the habits are one line that opens the 습관 tab, where the steps are.
-  ...['top', 'bottom'].map(pos => shot(pos, '/', [{ expectText: '습관 5개 남음' }, { click: { text: '습관 5개 남음' } }, center(start(4))], 4, 1, pos)),
+  ...['top', 'bottom'].map(pos => shot(pos, '/', [{ expectText: '습관 5개 남음' }, { click: { text: '습관 5개 남음' } }, center(fold)], 4, 1, pos)),
 ];

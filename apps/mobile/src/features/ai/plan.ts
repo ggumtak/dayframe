@@ -154,7 +154,7 @@ export function checkPlan(raw: RawPlan, candidates: PlanCandidate[], window: Pla
     if (start < window.start) start = window.start;
     if (start + minutes > window.end && candidate.durationMinutes === null) minutes = window.end - start;
     if (start + minutes > window.end || (candidate.durationMinutes === null && minutes < MIN_BLOCK)) {
-      leftOut.set(candidate.id, '오늘 남은 시간이 부족합니다');
+      leftOut.set(candidate.id, '오늘 남은 시간이 부족해요');
       continue;
     }
     proposed.push({ candidate, start, minutes, fixed: false });
@@ -166,7 +166,7 @@ export function checkPlan(raw: RawPlan, candidates: PlanCandidate[], window: Pla
   for (const block of proposed) {
     const clash = accepted.some((other) => block.start < other.start + other.minutes && other.start < block.start + block.minutes);
     if (clash && !block.fixed) {
-      leftOut.set(block.candidate.id, '다른 일과 시간이 겹칩니다');
+      leftOut.set(block.candidate.id, '다른 일과 시간이 겹쳐요');
       continue;
     }
     accepted.push(block);

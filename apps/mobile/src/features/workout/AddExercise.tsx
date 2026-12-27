@@ -113,7 +113,7 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, rece
         <View style={keys}>
           <Step text="−5" label="새 운동 휴식 5초 줄이기" disabled={!plan.rest} run={() => change({ ...value, rest: String(Math.max(0, plan.rest - 5)) })} />
           <View style={styles.fill}>
-            <NumberInput id="" field="seconds" label="새 운동 휴식 초" active={resting} value={rest} change={rest => change({ ...value, rest })} />
+            <NumberInput id="" field="seconds" label="새 운동 휴식 시간(초)" active={resting} value={rest} change={rest => change({ ...value, rest })} />
           </View>
           <Step text="+5" label="새 운동 휴식 5초 늘리기" disabled={plan.rest > 86395} run={() => change({ ...value, rest: String(plan.rest + 5) })} />
         </View>

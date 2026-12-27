@@ -218,7 +218,7 @@ test('버킷리스트 계정 저장', async (t) => {
     assert.deepEqual(rows.get(bucketRecord)?.payload, { wishes: [], deletedIds: ['1'] });
   });
 
-  await t.test('체크 응답 유실 뒤 완료 해제와 재시작이 오래된 완료 상태로 돌아가지 않는다', async () => {
+  await t.test('체크 응답 유실 뒤 완료 취소와 재시작이 오래된 완료 상태로 돌아가지 않는다', async () => {
     const a = await device('lost-ack');
     const { exchange, rows } = account();
     const original = await a.list.add('1', '산책');

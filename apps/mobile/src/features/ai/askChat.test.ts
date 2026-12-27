@@ -326,10 +326,10 @@ test('AskChatState merges cleanly through sync records.ts 3-way merge by room an
 });
 
 test('bad_request error copy gives actionable guidance instead of asking to update the app', () => {
-  assert.equal(AI_ERROR_TEXT.bad_request.title, '요청을 처리할 수 없습니다');
+  assert.equal(AI_ERROR_TEXT.bad_request.title, '요청을 처리할 수 없어요.');
   assert.equal(
     AI_ERROR_TEXT.bad_request.message,
-    '요청 형식에 문제가 있었습니다. 내용을 조금 바꾸거나 다시 시도해 주세요.',
+    '요청 형식에 문제가 있었어요. 내용을 조금 바꾸거나 다시 시도해 주세요.',
   );
   assert.ok(!AI_ERROR_TEXT.bad_request.message.includes('업데이트'));
 });

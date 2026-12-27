@@ -66,7 +66,7 @@ function safeTrace(trace: RequestTrace): RequestTrace {
 
 export function formatTrace(trace: RequestTrace): string {
   const ids = idHeaders.filter(name => trace.ids[name]).map(name => name + '=' + trace.ids[name]);
-  return [trace.at, trace.endpoint, 'HTTP ' + trace.status, trace.code, '요청 ID ' + (ids.join(' ') || '없음')]
+  return [trace.at, trace.endpoint, 'HTTP ' + trace.status, trace.code, '요청 번호 ' + (ids.join(' ') || '없음')]
     .filter(Boolean).join(' · ');
 }
 

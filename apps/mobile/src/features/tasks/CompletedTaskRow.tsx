@@ -25,7 +25,7 @@ export { completedEntryKey } from './completedEntries';
  * One finished task on a "완료한 일" list (오늘의 완료, 완료 기록, 목록의 완료, 검색의 완료): the gesture matrix row.
  * - tap: `onPress` (open `CompletedInspectSheet`); in selection mode, toggles the row
  * - long press: `onStartSelect` (multi-select), never a delete
- * - left-to-right: 다시 열기 at once (`onReopen`, not for a repeat's occurrence); right-to-left: [삭제], acting on a tap
+ * - left-to-right: 완료 취소 at once (`onReopen`, not for a repeat's occurrence); right-to-left: [삭제], acting on a tap
  * - the round check (a one-off) reopens; a repeat's occurrence shows a quiet repeat mark instead, unless the host can
  *   take that occurrence back (`reopensOccurrence`: 오늘's 완료, where a repeat checked off today can be unchecked)
  */
@@ -172,7 +172,7 @@ export function useCompletedEntryActions() {
     const { task } = entry;
     haptic.tap();
     actions.reopen(task);
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸습니다.`, {
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
@@ -197,7 +197,7 @@ export function useCompletedEntryActions() {
       unique.push(entry.task);
       actions.reopen(entry.task);
     }
-    showToast(`완료한 할 일 ${unique.length}개를 다시 열었습니다.`, {
+    showToast(`완료한 일 ${unique.length}개를 할 일로 되돌렸어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];

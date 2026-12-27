@@ -24,8 +24,8 @@ export function UpdateCard() {
     return (
       <Card style={{ gap: space.md }}>
         <Txt variant="bodyStrong" accessibilityLiveRegion="polite">
-          {update.isChecking ? '업데이트 확인 중…' : update.checkFailed ? '업데이트를 확인하지 못했습니다' :
-            update.lastChecked ? '최신 버전입니다' : '업데이트 확인'}
+          {update.isChecking ? '업데이트 확인 중…' : update.checkFailed ? '업데이트를 확인하지 못했어요.' :
+            update.lastChecked ? '최신 버전이에요.' : '업데이트 확인'}
         </Txt>
         <Txt variant="small" tone="muted" tabular>현재 {current}</Txt>
         <Button label={update.checkFailed ? '다시 확인' : '업데이트 확인'} icon="refresh-cw"
@@ -44,11 +44,11 @@ export function UpdateCard() {
       </View>
 
       {update.checkFailed && !update.isChecking ? (
-        <Txt variant="small" tone="danger">업데이트 정보를 가져오지 못했습니다.</Txt>
+        <Txt variant="small" tone="danger">업데이트 정보를 가져오지 못했어요.</Txt>
       ) : null}
 
       {showOta ? (
-        <Txt variant="small" tone="muted">다시 시작하면 적용됩니다.</Txt>
+        <Txt variant="small" tone="muted">다시 시작하면 적용돼요.</Txt>
       ) : null}
       {update.ota === 'downloading' ? <Txt variant="small" tone="muted" accessibilityLiveRegion="polite">새 버전을 다운로드하는 중…</Txt> : null}
 
@@ -59,13 +59,13 @@ export function UpdateCard() {
       ) : null}
 
       {update.required ? (
-        <Txt variant="smallStrong" tone="danger">업데이트가 필요합니다.</Txt>
+        <Txt variant="smallStrong" tone="danger">업데이트가 필요해요.</Txt>
       ) : null}
 
       {phase.name === 'permission' ? (
         <View style={{ gap: space.sm }}>
           <Txt variant="small" tone="muted">
-            ‘이 출처 허용’을 켜고 돌아오면 다운로드가 시작됩니다.
+            ‘이 출처 허용’을 켜고 돌아오면 다운로드가 시작돼요.
           </Txt>
           <Button label="설치 권한 설정 열기" icon="shield" onPress={update.openPermissionSettings} />
           <Button label="취소" kind="ghost" onPress={update.cancel} />
@@ -89,7 +89,7 @@ export function UpdateCard() {
 
       {!showOta && update.available && update.action === 'none' ? (
         <Txt variant="small" tone="muted">
-          {Platform.OS === 'web' ? '앱 설치는 Android 기기에서 진행해 주세요.' : '이 버전의 설치 파일이 아직 준비되지 않았습니다.'}
+          {Platform.OS === 'web' ? '앱 설치는 Android 기기에서 해 주세요.' : '이 버전의 설치 파일이 아직 준비되지 않았어요.'}
         </Txt>
       ) : null}
 

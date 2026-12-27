@@ -212,8 +212,8 @@ test('growth route cannot expose names, commitment or writing through the assist
     assert.doesNotMatch(prompt, /실제 이름|숨긴 다짐|개인 연습/);
   }
   const guide = appGuide(DEFAULT_TAB_BAR, true, 320);
-  assert.equal(guide.find(v => v.id === 'inbox')?.location, '하단 더');
-  assert.equal(guide.find(v => v.id === 'growth')?.location, '하단 5번째');
+  assert.equal(guide.find(v => v.id === 'inbox')?.location, '아래 탭 → 더 보기');
+  assert.equal(guide.find(v => v.id === 'growth')?.location, '아래 탭 5번째');
 });
 
 test('bucket allows opening without a date and shares only the screen ID', () => {
@@ -487,7 +487,7 @@ test('shipped deletes still reach confirmation in a workspace with completed tas
   const copy = buildDeleteConfirmCopy(result.actions, { completedTask: id => id === 'done' });
   assert.match(copy.items![4], /완료 기록 삭제는 되돌릴 수 없어요./);
   assert.doesNotMatch(copy.items![5], /되돌릴 수 없어요./);
-  assert.match(copy.items![3], /습관 기록.*하위 목록과 체크 기록은 따로 보관해요/);
+  assert.match(copy.items![3], /습관 기록.*하위 목록과 그 안의 체크 기록은 앱에 따로 남아요/);
   assert.equal(copy.confirmLabel, '6개 삭제');
 });
 
@@ -709,7 +709,7 @@ test('feedback proposals bind the previewed account, day and write, clear explic
   // The cleared text stays under 다른 기록, so the confirmation must not call it permanent.
   assert.equal(isIrreversibleDeleteAction(clear), false);
   const single = buildDeleteConfirmCopy([clear], {}).message;
-  assert.ok(single.includes(date) && single.includes('지워도 원래 글은 ‘다른 기록’에 남아요.'));
+  assert.ok(single.includes(date) && single.includes('삭제해도 원래 글은 ‘다른 기록’에 남아요.'));
   assert.doesNotMatch(single, /되돌릴 수 없어요/);
   const mixed = buildDeleteConfirmCopy([clear, { ...clear, kind: 'delete_task', operation: undefined }, ...result.actions], {});
   assert.ok(mixed.items?.some(item => item.includes(date) && !item.includes('되돌릴 수 없어요.')));

@@ -49,12 +49,12 @@ export function parseThemeMode(stored: string | null | undefined): ThemeMode {
 
 export const ACCENTS: readonly AccentPalette[] = [
   {
-    id: 'blue', label: '블루',
+    id: 'blue', label: '파랑',
     light: { accent: '#3B66F0', accentText: '#2B53D6', accentSoft: '#EBF0FF' },
     dark: { accent: '#638CFF', accentText: '#82A4FF', accentSoft: '#1D2947' },
   },
   {
-    id: 'indigo', label: '인디고',
+    id: 'indigo', label: '남색',
     light: { accent: '#5850EC', accentText: '#463CD6', accentSoft: '#EEEDFD' },
     dark: { accent: '#8780FF', accentText: '#A39EFF', accentSoft: '#25224A' },
   },
@@ -65,13 +65,13 @@ export const ACCENTS: readonly AccentPalette[] = [
   },
   {
     // The light fill is a step deeper than first drawn (#B5670B) so white on it reaches 4.5:1.
-    id: 'amber', label: '앰버',
+    id: 'amber', label: '노랑',
     light: { accent: '#AE6100', accentText: '#965307', accentSoft: '#FBF0DF' },
     dark: { accent: '#F4B844', accentText: '#F8CA6E', accentSoft: '#362A16' },
   },
   {
     // Monochrome: near-black ink in the light mode, near-white in the dark mode.
-    id: 'mono', label: '모노',
+    id: 'mono', label: '무채색',
     light: { accent: '#2C313C', accentText: '#1F232C', accentSoft: '#E8EAEF' },
     dark: { accent: '#D7DCE6', accentText: '#ECEFF5', accentSoft: '#2A2D36' },
   },

@@ -135,7 +135,7 @@ export default [{ ...base, name: 'workout-render-probe',
       assert.equal((await intervals(page)).length, baseline.length + 1);
       console.log('Background paused, foreground caught up by ' + elapsed + 's');
     }),
-    tap('메모 입력 완료'), tap('종료'), tap('이대로 저장'), delay(500),
+    tap('메모 입력 완료'), tap('마치기'), tap('이대로 저장'), delay(500),
     check(async page => {
       assert.equal((await intervals(page)).length, baseline.length);
       console.log('Clock removed at finish');

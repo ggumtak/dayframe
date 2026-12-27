@@ -17,7 +17,7 @@ const data = await parseWorkbook(bytes, options);
 const { template } = data;
 const lift = '성운 접기', timer = '빛고리 펴기';
 const target = { block: 1, week: 3, day: 1 };
-const today = '프로그램 1 · 3주차 · 1일차';
+const today = '구간 1 · 3주차 · 1일차';
 const maxDay = (new Date().getFullYear() === 2026 ? '' : '2026년 ') + '1월 2일 (금)';
 for (const day of template.days) {
   if (day.optional) continue;
@@ -67,7 +67,7 @@ const check = measure => ({ measure, noSettle: true });
 const inSheet = label => check(page => page.getByLabel(label, { exact: true }).last().click({ timeout: 5000 }));
 const closeSheet = check(page => page.mouse.click(10, 24));
 // A finished set opens its kind and RPE.
-export const rate = (set, rpe) => [tap(set + ' 상세'), wait(), inSheet('RPE ' + rpe), inSheet('저장'), wait()];
+export const rate = (set, rpe) => [tap(set + ' 상세'), wait(), inSheet('체감 강도 ' + rpe), inSheet('저장'), wait()];
 const shot = (name, steps, data = storage) => ({ name: 'program-' + name, path: '/workout', storage: data,
   viewport: { width: 360, height: 780 }, deviceScaleFactor: 1, initScript: offline + rpc + releases, steps });
 const begin = [tap('운동 시작'), wait()];
@@ -77,7 +77,7 @@ const renders = page => page.evaluate(() => window.workoutCounts);
 let baseline;
 const reload = check(async page => {
   await page.reload({ waitUntil: 'load' });
-  await page.getByLabel('종료', { exact: true }).first().waitFor();
+  await page.getByLabel('마치기', { exact: true }).first().waitFor();
 });
 const readLog = page => page.evaluate(prefix => {
   const values = Object.entries(localStorage).filter(([key]) => key.startsWith(prefix))
@@ -96,7 +96,7 @@ export default [
       const before = await renders(page);
       assert.ok(before.sets && before.lists && before.editor && before.live);
       await page.getByLabel(lift + ' 2세트 상세', { exact: true }).first().click();
-      await page.getByLabel('RPE 8', { exact: true }).last().click();
+      await page.getByLabel('체감 강도 8', { exact: true }).last().click();
       await page.getByLabel('저장', { exact: true }).last().click();
       await page.waitForTimeout(400);
       const rated = await renders(page);
@@ -110,25 +110,25 @@ export default [
       assert.ok(after.live - before.live >= 2 && after.memo > before.memo);
       for (const key of ['editor', 'lists', 'sets']) assert.equal(after[key], before[key], key);
     }),
-    tap('메모 입력 완료'), tap('종료'), tap('이대로 저장'), wait(),
+    tap('메모 입력 완료'), tap('마치기'), tap('이대로 저장'), wait(),
     check(async page => { assert.equal(await clocks(page), baseline); }),
   ]), initScript: offline + rpc + releases + '\n;(' + instrument.toString() + ')();' },
   shot('home', [expect(today), snap('plan'), tap(lift + ' 4주 흐름'), wait(), expect('4주 흐름'), snap('weeks'),
-    tap('프로그램 2'), wait(), snap('block'), closeSheet, wait(), tap('일차 변경'), wait(), snap('days'),
+    tap('구간 2'), wait(), snap('block'), closeSheet, wait(), tap('일차 바꾸기'), wait(), snap('days'),
     { click: { text: '5일차 · 선택' }, noSettle: true }, tap('이 일차로 선택'), wait(), snap('optional'),
-    tap('선택 운동 건너뛰기'), expect('프로그램 1 · 4주차 · 1일차')]),
-  shot('library', [tap('루틴 · 프로그램 전환'), wait(), snap('switch'), tap('구름 지도'),
-    expect('프로그램 1 · 1주차 · 1일차'), tap('최고 무게 기록'), wait(), snap('max'),
-    fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('최고 무게 기록'), wait(), snap('new-max'),
-    tap(maxDay + ' 1RM 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
-    wait(), tap('최고 무게 기록'), wait(), check(async page => {
+    tap('선택 운동 건너뛰기'), expect('구간 1 · 4주차 · 1일차')]),
+  shot('library', [tap('루틴 · 프로그램 바꾸기'), wait(), snap('switch'), tap('구름 지도'),
+    expect('구간 1 · 1주차 · 1일차'), tap('1회 최고 무게 기록'), wait(), snap('max'),
+    fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('1회 최고 무게 기록'), wait(), snap('new-max'),
+    tap(maxDay + ' 1회 최고 무게 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
+    wait(), tap('1회 최고 무게 기록'), wait(), check(async page => {
       assert.equal(await page.getByText(maxDay, { exact: true }).count(), 1);
       assert.ok((await page.locator('body').innerText()).includes('스쿼트 15 kg'));
     })]),
-  shot('live', [tap('운동 시작'), wait(), tap('오늘 컨디션 기록하기'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
-    tap('저장'), wait(), expect('수정하기'), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
-    ...rate(lift + ' 2세트', '8.5'), tap('탑세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
-    tap(lift + ' 2세트 상세'), wait(), snap('detail'), inSheet('RPE 7.5'), inSheet('저장'), wait(),
+  shot('live', [tap('운동 시작'), wait(), tap('오늘 컨디션 기록'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
+    tap('저장'), wait(), expect('수정'), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
+    ...rate(lift + ' 2세트', '8.5'), tap('최고 무게 세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
+    tap(lift + ' 2세트 상세'), wait(), snap('detail'), inSheet('체감 강도 7.5'), inSheet('저장'), wait(),
     tap(lift + ' 한 줄 메모'), fill(lift + ' 한 줄 메모', '별이 두 개'), reload, wait(), expect('@7.5'), snap('resumed'),
     next, next, wait(), snap('timed'), next, ...finish, expect('오늘 완료'), snap('done'),
     check(async page => {
@@ -145,30 +145,30 @@ export default [
     }),
     tap('기록'), wait(), snap('history'), tap(today + ' 기록 열기'), wait(), snap('edit'),
     tap(lift + ' 메뉴'), tap('4주 흐름'), wait(), snap('from-live'), closeSheet, wait(),
-    tap(lift + ' 2세트 상세'), inSheet('RPE 9'), inSheet('저장'), tap('저장'), wait(),
+    tap(lift + ' 2세트 상세'), inSheet('체감 강도 9'), inSheet('저장'), tap('저장'), wait(),
     check(async page => {
       const { logged } = await readLog(page);
       assert.equal(logged.blocks[0][0].sets[1].id, loggedSet);
       assert.equal(logged.blocks[0][0].sets[1].actualRpe, 9);
-    }), tap('운동'), expect('오늘 완료'), expect('프로그램 1 · 3주차 · 2일차')]),
-  shot('routine', [tap('전체 루틴'), tap('새벽 안개 편집'), tap('달무리 펴기 1세트 상세'), tap('탑세트'), inSheet('저장'),
-    tap('달무리 펴기 2세트 상세'), tap('백오프'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
+    }), tap('운동'), expect('오늘 완료'), expect('구간 1 · 3주차 · 2일차')]),
+  shot('routine', [tap('전체 루틴'), tap('새벽 안개 수정'), tap('달무리 펴기 1세트 상세'), tap('최고 무게 세트'), inSheet('저장'),
+    tap('달무리 펴기 2세트 상세'), tap('감량 세트'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
     tap('새벽 안개 시작'), wait(), next, wait(), ...rate('달무리 펴기 1세트', '8'), snap('rest'), reload, expect('@8'), next, ...finish,
     expect(today), absent('오늘 완료'), tap('기록'), tap('새벽 안개 기록 열기'), tap('달무리 펴기 메뉴'),
     tap('4주 흐름'), wait(), snap('weeks'), check(async page => {
       const raw = await page.evaluate(k => localStorage.getItem(k), prefix + indexKey);
       assert.equal(JSON.parse(raw).pending, undefined);
     })]),
-  shot('import', [tap('루틴 · 프로그램 전환'), wait(),
+  shot('import', [tap('루틴 · 프로그램 바꾸기'), wait(),
     check(async page => {
       const chosen = page.waitForEvent('filechooser', { timeout: 5000 });
       await page.getByLabel('엑셀 가져오기', { exact: true }).first().click();
       await (await chosen).setFiles({ name: 'invented.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from(bytes) });
     }), expect('읽지 못한 줄 48개'), wait(), snap('preview'), tap('가져와서 시작하기'), wait(),
-    expect('프로그램 1 · 1주차 · 1일차')], base),
+    expect('구간 1 · 1주차 · 1일차')], base),
   shot('warmup', [...begin, tap('워밍업 1×8'), tap(lift + ' 1세트 완료'), wait(),
-    absent('휴식 5초 늘리기'), expect('0/4세트 · 프로그램 1'), snap('checked')]),
+    absent('휴식 5초 늘리기'), expect('0/4세트 · 구간 1'), snap('checked')]),
   shot('protected', [expect('일부 운동 정보를 불러오지 못했어요. 원본은 그대로 두고 있어요.'), snap('notice'),
     tap('새벽 안개 시작'), wait(), expect('0/2세트')],
     { ...storage, [prefix + templateKey(template.id)]: seed('{"version":2}') }),

@@ -139,7 +139,7 @@ export function RoutineRunner({
     <RoutineRunnerBody
       covered={covered}
       group={group ?? 'anytime'}
-      title={title ?? rotation?.name ?? '번갈아 뽀모도로'}
+      title={title ?? rotation?.name ?? '번갈아 집중'}
       items={items}
       rotation={rotation}
       initialRepeatAll={initialRepeatAll}
@@ -423,7 +423,7 @@ function RoutineRunnerBody({
     setBetweenHabitRest(null);
     if (pending.wrapped) setCycleCount((prev) => prev + 1);
     selectStepAt(pending.nextIndex, { autoStart: true, fallbackMode: pending.fallbackMode });
-    say(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작합니다.`);
+    say(`${pending.isLong ? '긴 휴식' : '휴식'} 끝 · ‘${pending.nextName}’ 시작해요.`);
   };
 
   /** To the next step after this one was done or skipped, with its own timer (if it has one) carried on. */
@@ -629,7 +629,7 @@ function RoutineRunnerBody({
         showBreakPopup({
           event: 'end',
           long: !!activeMode.isLongRest,
-          detail: nextSubject ? `‘${nextSubject.name}’ 시작` : '다음 집중을 시작합니다',
+          detail: nextSubject ? `‘${nextSubject.name}’ 시작` : '다음 집중을 시작해요.',
         });
       }
       setTimerMode(result.nextMode);
@@ -645,7 +645,7 @@ function RoutineRunnerBody({
       const total = phaseDurationSeconds(activeMode);
       if (total !== null) setElapsedMs(total * 1000);
       setFinished(true);
-      say('번갈아 뽀모도로를 모두 마쳤어요.');
+      say('번갈아 집중을 모두 마쳤어요.');
       return;
     }
 
@@ -748,7 +748,7 @@ function RoutineRunnerBody({
     }
     actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount }, false);
     showToast(
-      reaches ? `‘${habit.name}’ 오늘 목표를 달성했습니다!` : `‘${habit.name}’ ${nextCount}/${habit.target_count}회 기록했습니다.`,
+      reaches ? `‘${habit.name}’ 오늘 목표를 달성했어요.` : `‘${habit.name}’ ${nextCount}/${habit.target_count}회 기록했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -990,7 +990,7 @@ function RoutineRunnerBody({
     ? `‘${betweenHabitRest.nextName}’ 바로 시작`
     : current?.settled
       ? (nextRepeatHabit || remainingCount > 0 ? '완료됨 · 다음 습관' : '완료 화면 보기')
-      : completion?.label ?? '완료하기';
+      : completion?.label ?? '완료';
 
   const skipRestButtonLabel = betweenHabitRest
     ? `‘${betweenHabitRest.nextName}’ 바로 시작`
@@ -1050,7 +1050,7 @@ function RoutineRunnerBody({
             {showFinishedView ? (
               <ScrollView contentContainerStyle={styles.doneScroll} showsVerticalScrollIndicator={false}>
                 <Txt variant="heading" style={{ textAlign: 'center' }} accessibilityRole="header">
-                  {isStandaloneRotation ? '번갈아 뽀모도로 완료' : '루틴 완료'}
+                  {isStandaloneRotation ? '번갈아 집중 완료' : '루틴 완료'}
                 </Txt>
                 {isStandaloneRotation && completedFocusSlots > 0 ? (
                   <Txt variant="small" tone="muted" tabular>
@@ -1122,7 +1122,7 @@ function RoutineRunnerBody({
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.trackScroll}
                     accessibilityRole="tablist"
-                    accessibilityLabel="번갈아 뽀모도로 과목 순서">
+                    accessibilityLabel="번갈아 집중 과목 순서">
                     {rotationSubjects.map((subject, idx) => {
                       const active = idx === activeSubjectIdx && !isPomodoroRest;
                       const met = isLinkedHabitMetToday(subject.habitId);
@@ -1361,12 +1361,12 @@ function RoutineRunnerBody({
                         </View>
                       ) : null}
                       {countdownDone ? (
-                        <Txt variant="smallStrong" tone="accent">타이머가 완료되었습니다</Txt>
+                        <Txt variant="smallStrong" tone="accent">타이머가 끝났어요.</Txt>
                       ) : null}
                       {!isStandaloneRotation ? (
                         <View style={styles.timerControls}>
                           <Button
-                            label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '재개' : '시작'}
+                            label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '이어하기' : '시작'}
                             icon={timerRunning ? 'pause' : 'play'}
                             kind="secondary"
                             onPress={toggleTimerRunning}
@@ -1400,7 +1400,7 @@ function RoutineRunnerBody({
                       ) : isPomodoroRest ? (
                         <View style={styles.timerControls}>
                           <Button
-                            label={timerRunning ? `${restTitle} 일시정지` : `${restTitle} 재개`}
+                            label={timerRunning ? `${restTitle} 일시정지` : `${restTitle} 이어하기`}
                             icon={timerRunning ? 'pause' : 'play'}
                             kind="secondary"
                             onPress={toggleTimerRunning}
@@ -1434,12 +1434,12 @@ function RoutineRunnerBody({
                 isPomodoroRest ? (
                   <>
                     <Button label={skipRestButtonLabel} icon="skip-forward" onPress={skipPomodoroRest} />
-                    <Button label="종료" kind="secondary" icon="square" onPress={onClose} />
+                    <Button label="끝내기" kind="secondary" icon="square" onPress={onClose} />
                   </>
                 ) : (
                   <>
                     <Button
-                      label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '재개' : '시작'}
+                      label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '이어하기' : '시작'}
                       icon={timerRunning ? 'pause' : 'play'}
                       onPress={toggleTimerRunning}
                     />
@@ -1458,7 +1458,7 @@ function RoutineRunnerBody({
               ) : (
                 <>
                   <Button label={primaryLabel} icon={betweenHabitRest ? 'skip-forward' : 'check'} onPress={completeCurrent} />
-                  {!betweenHabitRest ? <Button label="이번만 넘기기" kind="secondary" icon="skip-forward" onPress={skipCurrent} /> : null}
+                  {!betweenHabitRest ? <Button label="이번만 건너뛰기" kind="secondary" icon="skip-forward" onPress={skipCurrent} /> : null}
                 </>
               )}
             </View>

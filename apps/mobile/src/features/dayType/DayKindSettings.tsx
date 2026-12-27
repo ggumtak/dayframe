@@ -50,7 +50,7 @@ export function WorkWeekPicker() {
   const options = allDayKinds(custom, hiddenBuiltins);
   const hasBuiltinsOnly = custom.length === 0 && (hiddenBuiltins?.length ?? 0) === 0;
   if (options.length === 0) {
-    return <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요.</Txt>;
+    return <Txt variant="small" tone="muted">사용 중인 하루 유형이 없어요.</Txt>;
   }
   return (
     <View style={styles.week}>
@@ -158,7 +158,7 @@ function DayKindManageSheetInner({
     if (result.reason === 'duplicate') {
       showToast('이미 같은 이름의 유형이 있어요.', { why: 'blocked' });
     } else if (result.reason === 'limit') {
-      showToast(`사용자 유형은 최대 ${MAX_CUSTOM_DAY_KINDS}개까지 만들 수 있어요.`, { why: 'blocked' });
+      showToast(`직접 만든 유형은 최대 ${MAX_CUSTOM_DAY_KINDS}개까지 추가할 수 있어요.`, { why: 'blocked' });
     }
   };
 
@@ -195,7 +195,7 @@ function DayKindManageSheetInner({
               }} />
             {view.types.length === 0 ? (
               <View style={styles.emptyManage}>
-                <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 되살릴 수 있어요.</Txt>
+                <Txt variant="small" tone="muted">사용 중인 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 다시 추가할 수 있어요.</Txt>
               </View>
             ) : (
               view.types.map((type, idx) => (
@@ -220,7 +220,7 @@ function DayKindManageSheetInner({
                 {hiddenOptions.map((opt) => (
                   <Chip
                     key={opt.id}
-                    label={`${opt.label} 복원`}
+                    label={`${opt.label} 다시 추가`}
                     icon={opt.icon}
                     accessibilityLabel={`${opt.label} 다시 추가`}
                     onPress={() => {
@@ -348,7 +348,7 @@ function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boo
 
         {options.length === 0 ? (
           <View style={styles.emptyManage}>
-            <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요. 아래 ‘유형 추가 · 관리’에서 추가해 주세요.</Txt>
+            <Txt variant="small" tone="muted">사용 중인 하루 유형이 없어요. 아래 ‘유형 추가 · 관리’에서 추가해 주세요.</Txt>
           </View>
         ) : (
           <>
@@ -407,11 +407,11 @@ function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boo
                   return (
                     <Pressable
                       key={column} accessibilityRole="button"
-                      accessibilityLabel={`${date.month}월 ${date.day}일 ${label}${tooOld ? ', 변경 불가' : set ? '' : ', 요일 기본값'}`}
+                      accessibilityLabel={`${date.month}월 ${date.day}일 ${label}${tooOld ? ', 바꿀 수 없음' : set ? '' : ', 요일 기본값'}`}
                       onPress={() => {
                         if (tooOld) {
                           haptic.light();
-                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`, { why: 'blocked' });
+                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 바꿀 수 없어요.`, { why: 'blocked' });
                           return;
                         }
                         if (options.length <= 1) return;
@@ -478,7 +478,7 @@ function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boo
               onPress={() => {
                 const previousKinds = { ...state.kinds };
                 dayTypes.set((previous) => ({ ...previous, kinds: {} }));
-                showToast('날짜별 직접 지정을 초기화했습니다.', {
+                showToast('날짜별 직접 지정을 초기화했어요.', {
                   actionLabel: '실행 취소',
                   onAction: () => dayTypes.set((previous) => ({ ...previous, kinds: previousKinds })),
                 });

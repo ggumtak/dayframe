@@ -170,12 +170,12 @@ export default [{
     await step('type in search', name => typed(page, name, page.getByLabel('검색어').first(), '도서관 창가'));
     await page.goto(origin + '/assistant/ask');
     await idle(page, 2500);
-    await shown(page.getByText('AI 비서 설정')).click();
-    await shown(page.locator('[aria-label="Anthropic 키"]')).fill(KEY);
+    await shown(page.getByText('에일리 설정')).click();
+    await shown(page.locator('[aria-label="AI 연결 키"]')).fill(KEY);
     await shown(page.locator('[aria-label="저장"]')).click();
     await page.waitForTimeout(500);
     await shown(page.locator('[aria-label="뒤로"]')).click();
     await idle(page);
-    await step('type to 에일리', name => typed(page, name, shown(page.locator('[aria-label="자유 부탁 메시지"]')), '내일 할 일 정리해 줘'));
+    await step('type to 에일리', name => typed(page, name, shown(page.locator('[aria-label="자유 대화 메시지"]')), '내일 할 일 정리해 줘'));
   } }],
 }];

@@ -15,7 +15,7 @@ test('weekly and monthly marks distinguish density, overdue dates and repeat pre
   assert.deepEqual(calendarDots({ preview: 3 }), ['preview', 'preview']);
   assert.deepEqual(calendarDots({ real: 2, overdue: true }), ['overdue']);
   assert.deepEqual(calendarDots({ real: 4, overdue: true }), ['overdue', 'overdue']);
-  assert.equal(calendarDotLabel({ real: 2, overdue: true }), ', 기한 지난 일정 2개');
+  assert.equal(calendarDotLabel({ real: 2, overdue: true }), ', 지난 할 일 2개');
   assert.equal(calendarDotLabel({ real: 1, preview: 3 }), ', 일정 1개, 반복 예정 3개');
 });
 

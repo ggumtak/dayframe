@@ -36,7 +36,7 @@ const LEAD_OPTIONS: readonly { value: ReminderPlanSettings['leadMinutes']; label
 const hourOptions = (current: number | null, timeFormat: TimeFormat): { value: number | null; label: string }[] => {
   const hours = Array.from({ length: 19 }, (_, index) => index + 5);
   if (current !== null && !hours.includes(current)) hours.unshift(current);
-  return [{ value: null, label: '끄기' }, ...hours.map((hour) => ({ value: hour, label: hourLabel(hour, timeFormat) }))];
+  return [{ value: null, label: '꺼짐' }, ...hours.map((hour) => ({ value: hour, label: hourLabel(hour, timeFormat) }))];
 };
 
 /** 할 일 · 습관 알림: the task alert settings, and every habit's daily alert in one list. */
@@ -68,7 +68,7 @@ export default function ReminderSettings() {
   if (!REMINDERS_SUPPORTED) {
     return (
       <SettingsPage title="할 일 · 습관 알림">
-        <Card><Txt tone="muted">알림은 Android 앱에서 설정할 수 있습니다.</Txt></Card>
+        <Card><Txt tone="muted">알림은 Android 앱에서 설정할 수 있어요.</Txt></Card>
       </SettingsPage>
     );
   }
@@ -93,10 +93,10 @@ export default function ReminderSettings() {
         {(settings.enabled || hasHabitAlerts) && permission !== 'granted' ? (
           <View style={[styles.permissionBox, { backgroundColor: colors.dangerSoft }]}>
             <Txt variant="small" tone="danger">
-              {permission === 'denied' ? '시스템 설정에서 알림이 꺼져 있습니다.' : '알림 권한이 필요합니다.'}
+              {permission === 'denied' ? '휴대폰 설정에서 알림이 꺼져 있어요.' : '알림 권한이 필요해요.'}
             </Txt>
             <Button
-              label={permission === 'denied' ? '시스템 설정' : '권한 허용'} kind="secondary" style={styles.permissionBtn}
+              label={permission === 'denied' ? '휴대폰 설정' : '권한 허용'} kind="secondary" style={styles.permissionBtn}
               onPress={() => (permission === 'denied' ? void openNotificationSettings() : void requestReminderPermission(true).then(setPermission))} />
           </View>
         ) : null}
@@ -132,8 +132,8 @@ export default function ReminderSettings() {
             <Divider />
             <LinkRow
               icon="sliders"
-              label="알림 팝업 및 소리"
-              detail="시스템 설정"
+              label="알림 팝업과 소리"
+              detail="휴대폰 설정"
               external
               onPress={() => void openNotificationSettings()} />
           </>
@@ -148,7 +148,7 @@ export default function ReminderSettings() {
             {index > 0 ? <Divider inset={48} /> : null}
             <HabitReminderRow habit={habit} />
           </View>
-        )) : <Txt tone="muted" style={styles.empty}>습관 없음</Txt>}
+        )) : <Txt tone="muted" style={styles.empty}>등록된 습관이 없어요.</Txt>}
       </SettingsGroup>
 
       <ResetDefaults
@@ -157,7 +157,7 @@ export default function ReminderSettings() {
         isDefault={isDefaultTaskReminders}
         onReset={() => {
           setReminderSettings(defaultReminderSettings);
-          sayDone('할 일 알림 설정을 기본값으로 되돌렸습니다.');
+          sayDone('할 일 알림 설정을 기본값으로 되돌렸어요.');
         }}
       />
     </SettingsPage>

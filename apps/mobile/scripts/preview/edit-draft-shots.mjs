@@ -37,14 +37,14 @@ const leave = async (page, label) => { await page.keyboard.press('Escape'); awai
 // How each place opens its sheet, and what the saved text is there.
 const places = {
   insight: {
-    path: '/diary?section=insight', label: '내용 고치기', saved: rows[0].text, draftKey: 'insight:i1',
+    path: '/diary?section=insight', label: '내용 수정', saved: rows[0].text, draftKey: 'insight:i1',
     open: (page, text) => page.getByLabel('깨달음: ' + text, { exact: true }).click(),
     texts: async (page) => (await read(page, insights)).map((row) => row.text),
   },
   mistake: {
     path: '/diary?section=mistake', label: '실수 내용 수정 입력', saved: '회의 자료를 미리 공유하지 못했다.', draftKey: 'mistake:m1',
     open: async (page) => {
-      await page.getByLabel(/더 보기|메뉴/).filter({ visible: true }).last().click();
+      await page.getByLabel(/실수 더 보기/).filter({ visible: true }).last().click();
       await page.getByText('내용 수정', { exact: true }).click();
     },
     texts: async (page) => (await read(page, mistakes)).entries.map((entry) => entry.rawText),
@@ -255,6 +255,6 @@ export default Object.entries(places).flatMap(([name, place]) => [
     await page.goto(new URL('/diary?section=insight&item=r1', page.url()).href, { waitUntil: 'load' });
     await page.waitForTimeout(1200);
     await seen(page).waitFor({ timeout: 4000 });
-    assert.equal(await box(page, '내용 고치기').inputValue(), half(place));
+    assert.equal(await box(page, '내용 수정').inputValue(), half(place));
   }),
 ], anew);

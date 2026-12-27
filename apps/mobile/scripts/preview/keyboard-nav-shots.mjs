@@ -44,7 +44,7 @@ const typed = value => ({ measure: page => page.keyboard.type(value) });
 const selected = name => ({ measure: page => page.locator('[role=tab][aria-selected=true]', { hasText: name }).filter({ visible: true }).first().waitFor({ timeout: 3000 }) });
 const singleOff = { ...storage, 'dayframe-personal-prefs-v1': JSON.stringify({ singleKeyShortcuts: false }) };
 const editor = workout.find(shot => shot.name === 'workout-360-history');
-const openMenu = [tap('저녁별 A 편집'), tap('별 접기 펼치기'), tap('별 접기 메뉴'), { measure: page => page.getByLabel('운동 메뉴', { exact: true }).waitFor({ timeout: 3000 }) }];
+const openMenu = [tap('저녁별 A 수정'), tap('별 접기 펼치기'), tap('별 접기 메뉴'), { measure: page => page.getByLabel('운동 메뉴', { exact: true }).waitFor({ timeout: 3000 }) }];
 const every = ['/inbox', '/upcoming', '/habits', '/focus', '/growth', '/workout', '/diary'];
 
 export default [
@@ -65,7 +65,7 @@ export default [
   { ...editor, name: 'keys-tab-workout-menu-left', steps: [...openMenu, { measure: page => page.getByRole('tab', { name: '집중' }).last().click({ timeout: 3000 }) },
     at('/focus'), { wait: 500 }, ...adds('Control+n'), ...walk('Tab', '/growth')] },
   { ...base, name: 'keys-views-single-off', path: '/', storage: singleOff, steps: [
-    press(']'), { wait: 400 }, text('위에서부터 시작'), press('Control+BracketRight'), { wait: 400 }, { rejectText: '위에서부터 시작' }, press('Control+BracketLeft'), text('위에서부터 시작'),
+    press(']'), { wait: 400 }, text('차례로 시작'), press('Control+BracketRight'), { wait: 400 }, { rejectText: '차례로 시작' }, press('Control+BracketLeft'), text('차례로 시작'),
     ...walk('Tab', '/inbox', '/upcoming'), press('Control+BracketRight'), selected('월'), press('Control+BracketLeft'), selected('주'),
     ...walk('Tab', '/habits'), press('Control+BracketRight'), selected('피부'), press('Control+BracketLeft'), selected('습관'),
     ...walk('Tab', '/focus'), press('Control+BracketRight'), selected('타이머'), press('Control+BracketLeft'), selected('뽀모도로'),
@@ -108,7 +108,7 @@ export default [
     if (await chip.count()) await page.keyboard.press('Control+n');
   } }, press('Control+n'), cursorIn('실수 입력'), still('/diary'), typed('우산을 두고 왔다'), holds('실수 입력', '우산을 두고 왔다'), press('Control+n'), text('1. 우산을 두고 왔다'), holds('실수 입력', '')] },
   { ...base, name: 'keys-add-rewrite', path: '/diary?section=rewrite', steps: [fill('솔직한 마음', '버스를 놓쳤다.'), press('Control+n'), still('/diary'),
-    holds('솔직한 마음', '버스를 놓쳤다.'), tap('검게 덮기'), text('다르게 보면'), fill('다시 쓴 글', '노을을 봤다.'), tap('한 줄 남기기'), text('노을을 봤다.'),
+    holds('솔직한 마음', '버스를 놓쳤다.'), tap('내용 가리기'), text('다르게 보면'), fill('다시 쓴 글', '노을을 봤다.'), tap('한 줄 남기기'), text('노을을 봤다.'),
     text('하나 더 쓰기'), press('Control+n'), { measure: page => page.getByLabel('솔직한 마음', { exact: true }).waitFor({ timeout: 3000 }) }, { snap: 'another' }] },
   { ...base, name: 'keys-add-skin', path: '/habits?section=skin', steps: [text('아직 피부 루틴이 없어요'), press('Control+n'),
     { rejectText: '아직 피부 루틴이 없어요' }, at('/habits')] },

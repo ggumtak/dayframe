@@ -151,10 +151,10 @@ function Message({ text, subtext, palette, uri }: { text: string; subtext?: stri
 }
 
 const SIGNED_OUT = {
-  tasks: '앱에서 로그인하면 할 일이 표시됩니다.',
-  habits: '앱에서 로그인하면 습관이 표시됩니다.',
-  focus: '앱에서 로그인하면 집중을 시작할 수 있습니다.',
-  calendar: '앱에서 로그인하면 일정이 표시됩니다.',
+  tasks: '앱에서 로그인하면 할 일이 보여요.',
+  habits: '앱에서 로그인하면 습관이 보여요.',
+  focus: '앱에서 로그인하면 집중을 시작할 수 있어요.',
+  calendar: '앱에서 로그인하면 일정이 보여요.',
 } as const;
 
 function SectionLabel({ label, danger, palette, uri, actionLabel, actionClick, actionData }: {
@@ -255,7 +255,7 @@ function Today({ items, subtitle, progress, doneCount, signedIn, notice, palette
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
         : !hasTasks ? (
           <Message
-            text={doneCount > 0 ? `오늘 할 일 ${doneCount}개를 모두 마쳤습니다.` : '오늘 남은 할 일이 없습니다.'}
+            text={doneCount > 0 ? `오늘 할 일 ${doneCount}개를 모두 마쳤어요.` : '오늘 남은 할 일이 없어요.'}
             palette={palette} uri={addUri} />
         ) : (
           <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
@@ -295,7 +295,7 @@ function Upcoming({ rows, signedIn, stamp = 0, notice, palette }: UpcomingWidget
         subtitleColor={notice ? palette.danger : undefined}
         uri="dayframe:///upcoming" add={signedIn} addUri={addUri} refresh={signedIn} palette={palette} />
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
-        : count === 0 ? <Message text="앞으로 7일간 예정된 할 일이 없습니다." palette={palette} uri={addUri} />
+        : count === 0 ? <Message text="앞으로 7일 동안 예정된 할 일이 없어요." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
               {rows.map((row) => (row.kind === 'day' ? (
@@ -394,7 +394,7 @@ function FocusButton({ label, palette, action, data, primary }: { label: string;
 }
 
 function Focus({ signedIn, running, endsAt, plannedMinutes, count, minutes, notice, presets, primaryMinutes, palette }: FocusWidgetProps & { palette: Palette }) {
-  const today = count ? '오늘 ' + count + '회 · ' + minutes + '분' : '오늘 첫 집중을 시작해 보세요';
+  const today = count ? '오늘 ' + count + '회 · ' + minutes + '분' : '오늘 첫 집중을 시작해 보세요.';
   const isStopwatch = !!running && plannedMinutes === 480;
   const buttonPresets = presets && presets.length > 0 ? presets : DEFAULT_FOCUS_PRESETS;
   const highlighted = primaryMinutes ?? (buttonPresets.includes(25) ? 25 : buttonPresets[Math.floor(buttonPresets.length / 2)]);
@@ -665,7 +665,7 @@ function Calendar({
                   clickAction="OPEN_URI"
                   clickActionData={{ uri: overlayQuickAddUri('task', 'Calendar', selectedDate) }}
                   style={{ width: 'match_parent', paddingVertical: 4 }}>
-                  <TextWidget text="일정 없음" style={{ fontSize: 11, color: palette.faint }} />
+                  <TextWidget text="일정이 없어요." style={{ fontSize: 11, color: palette.faint }} />
                 </FlexWidget>
               ) : (
                 <FlexWidget style={{ width: 'match_parent' }}>

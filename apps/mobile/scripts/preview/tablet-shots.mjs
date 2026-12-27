@@ -6,8 +6,8 @@ import { ids } from './fixtures.mjs';
 
 const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const saveKey = [
-  { click: { label: '먼저 키를 저장해 주세요' } },
-  { fill: { label: 'Anthropic 키', value: KEY } },
+  { click: { label: '먼저 AI 연결 키를 저장해 주세요' } },
+  { fill: { label: 'AI 연결 키', value: KEY } },
   { click: { label: '저장' } },
   { wait: 300 },
   { click: { label: '뒤로' } },
@@ -18,7 +18,7 @@ const screens = [
   { name: 'today', path: '/' },
   // Portrait only: in landscape the timeline is always beside the list and the segment is gone.
   { name: 'today-timeline', path: '/', only: 'port', steps: [{ click: { label: '시간표 보기' } }, { wait: 500 }] },
-  { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '매트릭스' } }, { wait: 500 }] },
+  { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '우선순위표' } }, { wait: 500 }] },
   { name: 'lists', path: '/inbox' },
   { name: 'upcoming-week', path: '/upcoming' },
   { name: 'upcoming-month', path: '/upcoming', steps: [{ click: { text: '월' } }, { wait: 600 }] },
@@ -41,7 +41,7 @@ const screens = [
   { name: 'focus', path: '/focus' },
   { name: 'ai-hub', path: '/assistant', steps: saveKey },
   { name: 'ai-organize-preview', path: '/assistant', steps: [
-    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
   ] },
 ];
 

@@ -23,7 +23,7 @@ const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: Ic
   { value: 'growth', label: TAB_LABELS.growth, icon: TAB_ICONS.growth },
   { value: 'workout', label: TAB_LABELS.workout, icon: TAB_ICONS.workout },
   { value: 'diary', label: TAB_LABELS.diary, icon: TAB_ICONS.diary },
-  { value: 'last', label: '마지막 탭', icon: 'rotate-ccw' },
+  { value: 'last', label: '마지막에 연 탭', icon: 'rotate-ccw' },
 ];
 
 /** 탭 바 및 시작 화면: which tabs sit in the bottom bar and in what order (할 일 always first), and where the app opens. */
@@ -35,7 +35,7 @@ export default function TabBarSettings() {
   useScreenContext('settings');
 
   return (
-    <SettingsPage title="탭 바 및 시작 화면">
+    <SettingsPage title="아래 탭 · 시작 화면">
       <BarPreview />
 
       <SettingsGroup title="탭 구성" list>
@@ -56,7 +56,7 @@ export default function TabBarSettings() {
             setTabBarConfig(setTabHidden(config, tab, hiding));
             if (hiding && personalPrefs.startupTab === tab) {
               setPersonalPrefs({ startupTab: 'index' });
-              showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`, { why: 'background' });
+              showToast(`${label} 탭을 숨겨서 시작 화면을 할 일로 바꿨어요.`, { why: 'background' });
             }
           };
           return (
@@ -103,12 +103,12 @@ export default function TabBarSettings() {
       </SettingsGroup>
 
       <ResetDefaults
-        screen="탭 바 및 시작 화면" items={['탭 구성', '탭 순서', '시작 화면']}
+        screen="아래 탭 · 시작 화면" items={['탭 구성', '탭 순서', '시작 화면']}
         isDefault={isDefaultTabBar(config) && groupIsDefault(personalPrefs, 'tabBar')}
         onReset={() => {
           setTabBarConfig(DEFAULT_TAB_BAR);
           setPersonalPrefs(groupDefaults('tabBar'));
-          sayDone('탭 바 및 시작 화면을 기본값으로 되돌렸습니다.');
+          sayDone('아래 탭 · 시작 화면 설정을 기본값으로 되돌렸어요.');
         }} />
     </SettingsPage>
   );
@@ -120,7 +120,7 @@ function MoveButton({ tab, label, direction, disabled }: { tab: MovableTab; labe
   const name: IconName = direction < 0 ? 'chevron-up' : 'chevron-down';
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={`${label} 탭 ${direction < 0 ? '앞으로' : '뒤로'} 이동`}
+      accessibilityRole="button" accessibilityLabel={`${label} 탭 ${direction < 0 ? '앞으로' : '뒤로'} 옮기기`}
       accessibilityState={{ disabled }} disabled={disabled} hitSlop={6}
       onPress={() => {
         haptic.tap();
@@ -140,7 +140,7 @@ function BarPreview() {
   const tabs = [...bar, ...(more.length ? ['more' as const] : [])];
   return (
     <View
-      accessible accessibilityLabel={`탭 바 미리보기: ${tabs.map((tab) => tab === 'more' ? '더' : TAB_LABELS[tab]).join(', ')}`}
+      accessible accessibilityLabel={`아래 탭 미리보기: ${tabs.map((tab) => tab === 'more' ? '더 보기' : TAB_LABELS[tab]).join(', ')}`}
       style={[styles.preview, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       {tabs.map((tab, index) => (
         <View key={tab} style={styles.previewTab}>

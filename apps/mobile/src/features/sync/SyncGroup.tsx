@@ -41,13 +41,13 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
 
   useEffect(() => () => syncAbortRef.current?.abort(), []);
 
-  const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}` : '')
-    : stalled ? '동기화 지연' : pending > 0 ? `보내는 중 ${pending}` : '최신';
+  const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}개` : '')
+    : stalled ? '동기화 지연' : pending > 0 ? `${pending}개 동기화 중` : '최신';
 
   const handleSyncNow = async () => {
     if (syncing) return;
     if (!online) {
-      showToast('오프라인 상태에서는 동기화할 수 없습니다.', { tone: 'error' });
+      showToast('오프라인 상태에서는 동기화할 수 없어요.', { tone: 'error' });
       return;
     }
     const controller = new AbortController();
@@ -129,7 +129,7 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
         return;
       }
       if (refetchSettled.value.timedOut) {
-        showToast('동기화 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.', { tone: 'error' });
+        showToast('시간이 오래 걸려 동기화가 끝났는지 확인하지 못했어요. 일부만 반영됐거나 마저 끝날 수 있어요.', { tone: 'error' });
         return;
       }
       if (recordsSettled.status === 'rejected') {
@@ -145,11 +145,11 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
         .filter((mutation) => mutation.state.status === 'pending')
         .length;
       if (resumeResult.timedOut || stalledRef.current || remainingWrites > 0) {
-        showToast('일부 변경사항의 동기화가 지연되고 있습니다. 자동으로 다시 시도합니다.', { tone: 'error' });
+        showToast('일부 바뀐 내용의 동기화가 늦어지고 있어요. 자동으로 다시 시도해요.', { tone: 'error' });
         return;
       }
 
-      showToast('동기화를 완료했습니다.', { why: 'unseen' });
+      showToast('동기화를 완료했어요.', { why: 'unseen' });
     } catch (error) {
       if (!controller.signal.aborted) {
         showToast(errorMessage(error), { tone: 'error' });

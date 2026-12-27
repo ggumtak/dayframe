@@ -85,16 +85,16 @@ export const CompletedEntriesCard = memo(function CompletedEntriesCard({ entries
           </View>
           <View style={styles.selectActions}>
             <Pressable
-              accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
+              accessibilityRole="button" accessibilityLabel={allSelected ? '모두 해제' : '모두 선택'} hitSlop={8}
               onPress={() => {
                 haptic.tap();
                 setSelectedKeys(allSelected ? new Set() : new Set(entries.map((entry) => entry.key)));
               }}
               style={({ pressed }) => [styles.textBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '해제' : '전체'}</Txt>
+              <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '모두 해제' : '모두 선택'}</Txt>
             </Pressable>
             <Pressable
-              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 다시 열기`}
+              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 완료 취소`}
               disabled={reopenableSelected.length === 0} hitSlop={8}
               onPress={() => {
                 const targets = [...reopenableSelected];
@@ -105,7 +105,7 @@ export const CompletedEntriesCard = memo(function CompletedEntriesCard({ entries
                 styles.actionPill,
                 { backgroundColor: colors.surfaceMuted, opacity: reopenableSelected.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
               ]}>
-              <Txt variant="caption" tone="default" style={styles.strong}>다시 열기</Txt>
+              <Txt variant="caption" tone="default" style={styles.strong}>완료 취소</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${selectedEntries.length}개 삭제`}
@@ -178,7 +178,7 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 34 },
   headerLead: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   selectedCount: { paddingLeft: space.lg },
-  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
+  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end' },
   textBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   strong: { fontWeight: '700' },
   actionPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },

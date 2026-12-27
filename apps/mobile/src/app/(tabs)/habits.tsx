@@ -299,7 +299,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   );
   // Off today only for its weekdays (not for day kind): the section is then 오늘 아닌 습관.
   const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind, activeDayKindIds);
-  const restingTitle = kindFilter === 'all' ? '오늘 쉬는 습관' : '오늘 아닌 습관';
+  const restingTitle = kindFilter === 'all' ? '오늘 쉬는 습관' : '다른 날 습관';
   // Today's habits and those listed apart in the active filter: the week strip counts each on the days it is for.
   const kept = useMemo(() => [...habits, ...resting], [habits, resting]);
   // Fetch logs/stats for all live habits once so filter switches don't churn queries and auto-freezes stay in sync.
@@ -440,7 +440,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       };
       if (plan.groupChanged) {
         showToast(
-          `‘${habitName}’ 시간대를 ${targetGroupLabel}${josa(targetGroupLabel, '으로/로')} 옮겼습니다.`,
+          `‘${habitName}’ 시간대를 ${targetGroupLabel}${josa(targetGroupLabel, '으로/로')} 옮겼어요.`,
           { actionLabel: '실행 취소', onAction: undo },
         );
       } else if (plan.brokeChain) {
@@ -448,7 +448,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
           ? (plan.previousAfter === WAKE ? '기상 후' : (habitNameById.get(plan.previousAfter) ?? '이전 루틴'))
           : '이전 루틴';
         showToast(
-          `‘${parentName}’ 연결을 해제하고 순서를 바꿨습니다.`,
+          `‘${parentName}’ 연결을 해제하고 순서를 바꿨어요.`,
           { actionLabel: '실행 취소', onAction: undo },
         );
       }
@@ -685,7 +685,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           void refresh();
-          say('새로고침 중입니다.');
+          say('새로고침 중이에요.');
         }
         return true;
       }
@@ -704,7 +704,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
           const previous = habitMeta[habit.id]?.priority;
           haptic.tap();
           setHabitMeta(habit.id, { priority });
-          showToast(`우선순위를 ‘${priorityLabel(priority)}’으로 바꿨습니다.`, {
+          showToast(`우선순위를 ‘${priorityLabel(priority)}’으로 바꿨어요.`, {
             actionLabel: '실행 취소', onAction: () => setHabitMeta(habit.id, { priority: previous }),
           });
           return true;
@@ -774,7 +774,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     const liveIds = new Set(liveHabits.map((item) => item.id));
     relinkUnarchivedHabit(habit.id, liveIds);
     habitActions.unarchive(habit.id);
-    showToast(`‘${habit.name}’ 보관을 해제했습니다.`, {
+    showToast(`‘${habit.name}’ 보관을 해제했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         haptic.light();
@@ -838,7 +838,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             <HabitHistoryRetry details={details} />
             {kindFilter !== 'all' ? (
               <View style={[styles.viewing, { borderColor: colors.border }]}>
-                <Txt variant="small" tone="muted" style={styles.viewingText}>{`'${activeFilterLabel}' 습관을 보고 있어요`}</Txt>
+                <Txt variant="small" tone="muted" style={styles.viewingText}>{`'${activeFilterLabel}' 습관을 보고 있어요.`}</Txt>
                 <Pressable
                   accessibilityRole="button" accessibilityLabel="모든 습관 보기" hitSlop={8}
                   onPress={() => { haptic.tap(); setKindFilter('all'); }}
@@ -864,8 +864,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
               ) : selecting ? null : (
                 <View>
                   <TextLine
-                    label="기록 보기" detail={`이번 주 ${missingHistory ? '–' : `${weeklyPct}%`}`}
-                    a11y={`기록 보기, 이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}`}
+                    label="한눈에 보기" detail={`이번 주 ${missingHistory ? '–' : `${weeklyPct}%`}`}
+                    a11y={`한눈에 보기, 이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}`}
                     onPress={() => router.push('/habit/overview')} />
                   {missed.length ? (
                     <TextLine label={`어제 빠진 습관 ${missed.length}개`} onPress={() => {
@@ -892,7 +892,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 ) : (
                   <Card style={styles.quietEmpty}>
                     <Icon name="check-circle" size={18} color={colors.accentText} />
-                    <Txt variant="bodyStrong" style={{ flex: 1 }}>오늘 남은 습관 없음</Txt>
+                    <Txt variant="bodyStrong" style={{ flex: 1 }}>오늘 남은 습관이 없어요.</Txt>
                   </Card>
                 )
               ) : habits.length ? (
@@ -964,20 +964,20 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                     color={colors.textFaint}
                   />
                   <Txt variant="small" tone="muted" style={{ flex: 1 }}>
-                    오늘 예정된 습관 없음
+                    오늘 할 습관이 없어요.
                   </Txt>
                 </Card>
               )}
             </>
           ) : liveHabits.length === 0 ? (
             <EmptyState
-              title="습관 없음"
-              action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
+              title="아직 습관이 없어요."
+              action={<Button label="추천 습관" kind="ghost" onPress={() => router.push('/routines')} />} />
           ) : (
             <EmptyState
               title={(() => {
                 const active = kindFilter === 'all' ? dayKind : kindFilter;
-                return active ? `${dayKindLabel(active, dayTypeState.custom, dayTypeState.hiddenBuiltins)} 습관 없음` : '습관 없음';
+                return active ? `${dayKindLabel(active, dayTypeState.custom, dayTypeState.hiddenBuiltins)} 습관이 없어요.` : '습관이 없어요.';
               })()}
               action={<Button label="전체 보기" kind="ghost" onPress={() => setKindFilter('all')} />} />
           )}
@@ -987,18 +987,18 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 <TextLine label={`${restingTitle} ${resting.length}개`} open={restingOpen} onPress={() => setRestingOpen((open) => !open)} />
               ) : null}
               {savedRotations.length ? (
-                <TextLine label={`번갈아 뽀모도로 ${savedRotations.length}개`} open={rotationsOpen} onPress={() => setRotationsOpen((open) => !open)} />
+                <TextLine label={`번갈아 집중 ${savedRotations.length}개`} open={rotationsOpen} onPress={() => setRotationsOpen((open) => !open)} />
               ) : null}
             </View>
           ) : null}
           {!selecting && !remainingOnly && rotationsOpen && savedRotations.length > 0 ? (
             <SectionCard
               flush
-              title="번갈아 뽀모도로"
+              title="번갈아 집중"
               action={(
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="번갈아 뽀모도로 추가"
+                  accessibilityLabel="번갈아 집중 추가"
                   hitSlop={8}
                   onPress={() => {
                     haptic.tap();
@@ -1013,7 +1013,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 const progress = getGroupProgress(pomodoroProgress, todayKey, group);
                 const progressSummary = formatGroupProgressSummary(progress);
                 const breakdown = formatGroupItemBreakdown(group, progress);
-                const actionLabel = progress.isPartial ? '이어서' : '시작';
+                const actionLabel = progress.isPartial ? '이어하기' : '시작';
                 return (
                   <View
                     key={group.id}
@@ -1026,7 +1026,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                     ]}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${group.name} 편집, ${progressSummary || rotationSummaryLabel(group)}`}
+                      accessibilityLabel={`${group.name} 수정, ${progressSummary || rotationSummaryLabel(group)}`}
                       onPress={() => openEditRotation(group)}
                       style={({ pressed }) => [styles.rotationMain, pressed && { opacity: 0.7 }]}>
                       <View style={styles.rotationText}>
@@ -1300,7 +1300,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 scrollRef.current?.scrollTo({ y: 0, animated: false });
               })} />
             ) : null}
-            <Row icon="star" label="습관 갤러리" onPress={() => fromMenu(() => router.push('/routines'))} />
+            <Row icon="star" label="추천 습관" onPress={() => fromMenu(() => router.push('/routines'))} />
             {dayKinds.length === 0 ? (
               <Row icon="calendar" label="하루 유형 관리" onPress={() => fromMenu(() => setDayKindManageOpen(true))} />
             ) : null}
@@ -1337,8 +1337,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             <Txt variant="smallStrong" tone="muted" accessibilityRole="header" style={styles.menuHead}>루틴 실행</Txt>
             <Row
               leading={<Icon name="repeat" size={20} color={colors.accentText} />}
-              label="번갈아 뽀모도로 만들기"
-              detail="습관·과목 교차 집중"
+              label="번갈아 집중 만들기"
+              detail="습관과 과목을 번갈아 집중" detailBelow
               onPress={() => fromMenu(() => {
                 haptic.tap();
                 openNewRotation();
@@ -1347,7 +1347,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             {hasWakeRoutine ? (
               <Row
                 leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
-                label="기상 루틴"
+                label="기상 후 루틴"
                 onPress={() => fromMenu(() => {
                   haptic.tap();
                   router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });

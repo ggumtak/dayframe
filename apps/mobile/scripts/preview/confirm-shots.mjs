@@ -12,15 +12,15 @@ const habits = count => db => {
 
 const tap = label => ({ click: { label } });
 const assistant = [
-  tap('먼저 키를 저장해 주세요'),
-  { fill: { label: 'Anthropic 키', value: 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd' } },
+  tap('먼저 AI 연결 키를 저장해 주세요'),
+  { fill: { label: 'AI 연결 키', value: 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd' } },
   tap('저장'), { wait: 300 }, tap('뒤로'),
   { fill: { label: '무엇을 도와드릴까요?', value: '습관 36개 삭제해줘' } },
-  tap('자유 부탁'), { wait: 600 }, tap('선택한 36개 삭제 확인'),
+  tap('자유 대화'), { wait: 600 }, tap('선택한 36개 삭제 확인'),
 ];
 const selectAll = [
   tap('습관 메뉴'), { wait: 450 }, tap('여러 개 선택'), { wait: 450 },
-  { click: { text: '전체 선택' } }, tap('삭제'),
+  { click: { text: '모두 선택' } }, tap('삭제'),
 ];
 
 const footer = label => ({ noSettle: true, measure: async page => {
@@ -38,7 +38,7 @@ const footer = label => ({ noSettle: true, measure: async page => {
 export default [[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
   const ai = count === 36;
   const check = footer(ai ? '36개 삭제' : '삭제');
-  const more = '외 ' + (count - 4) + '개';
+  const more = '외 ' + (count - 4) + '개 더 보기';
   return {
     name: 'confirm-' + count, path: ai ? '/assistant' : '/habits',
     viewport: { width, height: 720 }, prepare: habits(count), initScript: rpc + releases + (width === 320 ? largeText : ''),
@@ -48,7 +48,7 @@ export default [[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
       { expectText: more }, check,
       { measure: async page => {
         assert.equal(await page.getByText(/^• .*아침 운동 /).count(), 4);
-        assert.equal(await page.getByText('습관 기록이 사라지며 되돌릴 수 없어요.').count(), 1);
+        assert.equal(await page.getByText('습관 기록이 사라져요. 되돌릴 수 없어요.').count(), 1);
       }, noSettle: true }, { snap: 'collapsed' },
       { click: { text: more } }, { expectText: '접기' }, check, { snap: 'expanded' },
       { measure: async page => {

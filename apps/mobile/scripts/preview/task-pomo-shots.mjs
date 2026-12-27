@@ -226,7 +226,7 @@ const flows = [
       await rest(1200);
     };
     const move = async () => {
-      await page.getByText('전환', { exact: false }).filter({ visible: true }).last().click({ timeout: 4000 });
+      await page.getByText('바꾸기', { exact: false }).filter({ visible: true }).last().click({ timeout: 4000 });
       await rest(1500);
     };
     await go(titles[0]);
@@ -298,8 +298,8 @@ const begin = check(async page => {
   await rest(1500);
 });
 const unlink = check(async page => {
-  await page.locator('[aria-label$=", 집중 대상 변경"]').filter({ visible: true }).first().click({ timeout: 4000 });
-  await press(page, '대상 연결 해제');
+  await page.locator('[aria-label$=", 집중할 일 바꾸기"]').filter({ visible: true }).first().click({ timeout: 4000 });
+  await press(page, '연결 해제');
   await rest(500);
 });
 /** Two breaks and two rounds with nothing touched: anything endless shows itself. */
@@ -408,11 +408,11 @@ const chosen = [
       await page.getByText(text, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
       await rest(1200);
     };
-    await kind('체크만');
+    await kind('간단 체크');
     assert.equal(await told(), 0);
     await kind('집중');
     assert.equal(await told(), 2);
-    await kind('체크만');
+    await kind('간단 체크');
     await page.goBack();
     await rest(1500);
     await pass(page, 20);
@@ -505,7 +505,7 @@ const looks = [360, 320].flatMap(width => {
       check(async page => {
         const row = page.getByLabel(copy.row + ', ' + copy.plan(plan), { exact: true });
         await row.waitFor();
-        await page.getByText('체크만', { exact: true }).click();
+        await page.getByText('간단 체크', { exact: true }).click();
         await rest(1500);
         assert.equal(await row.count(), 0);
         assert.deepEqual(await stored(page, plansKey), { [a.id]: plan });

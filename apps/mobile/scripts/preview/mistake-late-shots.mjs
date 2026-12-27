@@ -31,6 +31,6 @@ export default [
     { fill: { label: '1번 실수 개선 방법', value: '회의 전날 자료를 공유하기' } },
   ] },
   { name: 'mistake-late-done', path, storage: seed(entries.map(entry => ({ ...entry, reviewed: true }))),
-    steps: [{ expectText: '이번 주에 기록한 실수가 없습니다' }] },
+    steps: [{ expectText: '이번 주에 기록한 실수가 없어요.' }] },
   { name: 'mistake-late-narrow', path, storage, steps, viewport: { width: 320, height: 660 } },
 ];

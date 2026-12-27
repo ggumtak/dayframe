@@ -88,7 +88,7 @@ function Picker({ tasks, subtasks }: { tasks: Task[]; subtasks: Map<string, Task
     router.push(breakdownRoute(taskId) as never);
   }, []);
 
-  if (!tasks.length) return <EmptyState title="할 일 없음" />;
+  if (!tasks.length) return <EmptyState title="할 일이 없어요." />;
 
   return (
     <>
@@ -116,7 +116,7 @@ function Picker({ tasks, subtasks }: { tasks: Task[]; subtasks: Map<string, Task
         ) : null}
       </View>
       {!filtered.length ? (
-        <EmptyState icon="search" title="찾는 할 일이 없습니다" />
+        <EmptyState icon="search" title="찾는 할 일이 없어요." />
       ) : (
         filtered.map((item) => <PickerRow key={item.task.id} item={item} onSelect={handleSelect} />)
       )}
@@ -132,7 +132,7 @@ export default function Breakdown() {
 
   let body;
   if (isLoading) body = <Loading />;
-  else if (taskId && !task) body = <EmptyState icon="search" title="할 일을 찾지 못했습니다" message="완료되었거나 삭제된 할 일일 수 있습니다." />;
+  else if (taskId && !task) body = <EmptyState icon="search" title="할 일을 찾지 못했어요." message="완료되었거나 삭제된 할 일일 수 있어요." />;
   else if (task) body = <BreakdownPanel key={task.id} task={task} channelKey={`breakdown:${task.id}`} onDone={(added) => {
     // The steps are on the task's own screen.
     if (added) router.replace({ pathname: '/task/[id]', params: { id: task.id } });

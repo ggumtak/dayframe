@@ -101,7 +101,7 @@ export function busiestMonth(months: YearMonthSummary[]): number | null {
 /** "예정된 일 12개 · 가장 바쁜 달 3월", or a short empty line when the year has nothing. */
 export function yearSummaryText(months: YearMonthSummary[]): string {
   const total = months.reduce((sum, month) => sum + month.total, 0);
-  if (total === 0) return '이 해에는 예정된 일이 없습니다';
+  if (total === 0) return '이 해에는 예정된 일이 없어요.';
   const busiest = busiestMonth(months);
   return '예정된 일 ' + total + '개' + (busiest ? ' · 가장 바쁜 달 ' + busiest + '월' : '');
 }

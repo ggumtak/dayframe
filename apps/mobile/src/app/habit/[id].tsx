@@ -103,7 +103,7 @@ function DetailCheckInRing({
       accessibilityRole="checkbox"
       aria-checked={done || (progress > 0 ? 'mixed' : false)}
       accessibilityLabel={label}
-      accessibilityHint="길게 눌러 기록 조절이나 건너뛰기를 선택할 수 있습니다"
+      accessibilityHint="길게 누르면 기록을 조절하거나 건너뛸 수 있어요."
       hitSlop={6}
       delayLongPress={350}
       onPress={onPress}
@@ -258,7 +258,7 @@ export default function HabitDetail() {
       date,
       isMet ? null : 'completed',
       isMet ? 0 : perDay,
-      `${label} 기록을 ${isMet ? '지웠습니다.' : '남겼습니다.'}`,
+      `${label} 기록을 ${isMet ? '취소했어요.' : '남겼어요.'}`,
     );
   };
 
@@ -343,7 +343,7 @@ export default function HabitDetail() {
       const result = await changeHabitGoal(targetHabit, { cadence: nextCadence, target_count: nextTarget });
       if (result.migrated) {
         haptic.success();
-        sayDone(`‘${targetHabit.name}’ 목표를 ${nextCadence === 'daily' ? '매일' : '매주'} ${nextTarget}회로 바꿨습니다.`);
+        sayDone(`‘${targetHabit.name}’ 목표를 ${nextCadence === 'daily' ? '매일' : '매주'} ${nextTarget}회로 바꿨어요.`);
         if (mountedRef.current) {
           router.replace({ pathname: '/habit/[id]', params: { id: result.id } });
         }
@@ -442,7 +442,7 @@ export default function HabitDetail() {
     return (
       <Screen>
         <EmptyState
-          icon="alert-circle" title="이미 삭제된 습관입니다" message="습관 목록에서 다시 확인해 주세요."
+          icon="alert-circle" title="이미 삭제된 습관이에요." message="습관 목록에서 다시 확인해 주세요."
           action={<Button label="돌아가기" kind="secondary" onPress={safeBack} />} />
       </Screen>
     );
@@ -518,7 +518,7 @@ export default function HabitDetail() {
     const prefix = daySheetLabel === '오늘' ? '' : `${daySheetLabel} `;
     if (nextCount === 0) {
       haptic.light();
-      setDayStatus(daySheetDate, null, 0, `${daySheetLabel} 기록을 지웠습니다.`);
+      setDayStatus(daySheetDate, null, 0, `${daySheetLabel} 기록을 취소했어요.`);
       return;
     }
     if (nextCount >= habit.target_count && daySheetCount < habit.target_count) haptic.success();
@@ -528,8 +528,8 @@ export default function HabitDetail() {
       'completed',
       nextCount,
       nextCount >= habit.target_count
-        ? `${prefix}${nextCount}/${habit.target_count}회 기록했습니다.`
-        : `${prefix}${nextCount}/${habit.target_count}회로 조절했습니다.`,
+        ? `${prefix}${nextCount}/${habit.target_count}회 기록했어요.`
+        : `${prefix}${nextCount}/${habit.target_count}회로 조절했어요.`,
     );
   };
 
@@ -540,7 +540,7 @@ export default function HabitDetail() {
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
   const runSummary = pomodoro
     ? pomodoro.subjects && pomodoro.subjects.length >= 2
-      ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
+      ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 ${pomodoro.subjects.length}과목`
       : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
     : meta?.minutes
       ? minutesLabel(meta.minutes)
@@ -715,7 +715,7 @@ export default function HabitDetail() {
                           <Pressable
                             key={'f:' + iso}
                             accessibilityRole="button"
-                            accessibilityLabel={`${parsed.month}월 ${parsed.day}일 쉬어감, 눌러서 변경`}
+                            accessibilityLabel={`${parsed.month}월 ${parsed.day}일 쉬어감, 눌러서 바꾸기`}
                             onPress={() => {
                               haptic.tap();
                               setDaySheetDate(parsed);
@@ -732,7 +732,7 @@ export default function HabitDetail() {
                           <Pressable
                             key={'s:' + iso}
                             accessibilityRole="button"
-                            accessibilityLabel={`${parsed.month}월 ${parsed.day}일 건너뜀, 눌러서 변경`}
+                            accessibilityLabel={`${parsed.month}월 ${parsed.day}일 건너뜀, 눌러서 바꾸기`}
                             onPress={() => {
                               haptic.tap();
                               setDaySheetDate(parsed);
@@ -886,7 +886,7 @@ export default function HabitDetail() {
                         const liveIds = new Set((habits ?? []).filter((item) => !item.archived_at).map((item) => item.id));
                         relinkUnarchivedHabit(targetId, liveIds);
                         actions.unarchive(targetId);
-                        showToast(`‘${targetName}’ 습관을 보관 해제했습니다.`, {
+                        showToast(`‘${targetName}’ 습관 보관을 해제했어요.`, {
                           actionLabel: '실행 취소',
                           onAction: () => {
                             haptic.light();
@@ -912,7 +912,7 @@ export default function HabitDetail() {
                         const archivedId = habit.id;
                         const archivedName = habit.name;
                         const unarchive = actions.archive(archivedId);
-                        showToast(`‘${archivedName}’ 습관을 보관했습니다.`, {
+                        showToast(`‘${archivedName}’ 습관을 보관했어요.`, {
                           actionLabel: '실행 취소',
                           onAction: () => {
                             haptic.light();
@@ -987,12 +987,12 @@ export default function HabitDetail() {
                       const target = daySheetDate;
                       const label = daySheetLabel;
                       setDaySheetDate(null);
-                      setDayStatus(target, 'completed', habit.target_count, `${label} 목표(${habit.target_count}회)를 채웠습니다.`);
+                      setDayStatus(target, 'completed', habit.target_count, `${label} 목표(${habit.target_count}회)를 채웠어요.`);
                     }}
                     style={{ flex: 1, minHeight: 42 }}
                   />
                   <Button
-                    label="초기화"
+                    label="기록 지우기"
                     kind="secondary"
                     icon="rotate-ccw"
                     disabled={!daySheetLog}
@@ -1001,7 +1001,7 @@ export default function HabitDetail() {
                       const target = daySheetDate;
                       const label = daySheetLabel;
                       setDaySheetDate(null);
-                      setDayStatus(target, null, 0, `${label} 기록을 지웠습니다.`);
+                      setDayStatus(target, null, 0, `${label} 기록을 지웠어요.`);
                     }}
                     style={{ flex: 1, minHeight: 42 }}
                   />
@@ -1018,7 +1018,7 @@ export default function HabitDetail() {
                   const target = daySheetDate;
                   const label = daySheetLabel;
                   setDaySheetDate(null);
-                  setDayStatus(target, 'completed', perDay, `${label} 완료로 기록했습니다.`);
+                  setDayStatus(target, 'completed', perDay, `${label} 완료로 기록했어요.`);
                 }}
               />
             )}
@@ -1032,7 +1032,7 @@ export default function HabitDetail() {
                 const target = daySheetDate;
                 const label = daySheetLabel;
                 setDaySheetDate(null);
-                setDayStatus(target, 'frozen', 0, `${label} 쉬어가기로 표시했습니다.`);
+                setDayStatus(target, 'frozen', 0, `${label} 쉬어가기로 표시했어요.`);
               }}
             />
             <Row
@@ -1045,19 +1045,19 @@ export default function HabitDetail() {
                 const target = daySheetDate;
                 const label = daySheetLabel;
                 setDaySheetDate(null);
-                setDayStatus(target, 'skipped', 0, `${label} 건너뛰었습니다.`);
+                setDayStatus(target, 'skipped', 0, `${label} 건너뛰었어요.`);
               }}
             />
             {!isMultiDaily && daySheetLog ? (
               <Row
                 icon="rotate-ccw"
-                label="기록 지우기"
+                label="기록 취소"
                 onPress={() => {
                   haptic.light();
                   const target = daySheetDate;
                   const label = daySheetLabel;
                   setDaySheetDate(null);
-                  setDayStatus(target, null, 0, `${label} 기록을 지웠습니다.`);
+                  setDayStatus(target, null, 0, `${label} 기록을 취소했어요.`);
                 }}
               />
             ) : null}

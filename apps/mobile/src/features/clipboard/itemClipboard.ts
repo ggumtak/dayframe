@@ -134,7 +134,7 @@ export function copyTasksToClipboard(
 
   setPayload({ kind: 'tasks', items, copiedAt: Date.now() });
   haptic.light();
-  const message = items.length === 1 ? `‘${items[0].title}’ 복사했습니다.` : `할 일 ${items.length}개 복사했습니다.`;
+  const message = items.length === 1 ? `‘${items[0].title}’ 할 일을 복사했어요.` : `할 일 ${items.length}개를 복사했어요.`;
   if (barsInView) say(message);
   else showToast(message, { why: 'unseen' });
 }
@@ -159,8 +159,8 @@ export function copyHabitsToClipboard(
   haptic.light();
   showToast(
     items.length === 1
-      ? `‘${items[0].name}’ 습관을 복사했습니다.`
-      : `습관 ${items.length}개 복사했습니다.`,
+      ? `‘${items[0].name}’ 습관을 복사했어요.`
+      : `습관 ${items.length}개를 복사했어요.`,
     { why: 'unseen' },
   );
 }
@@ -222,8 +222,8 @@ export function pasteTasksFromClipboard(
   const location = deps.locationLabel?.trim();
   const suffix = location ? ` (${location})` : '';
   const message = current.items.length === 1
-    ? `‘${current.items[0].title}’ 붙여넣었습니다${suffix}.`
-    : `할 일 ${current.items.length}개 붙여넣었습니다${suffix}.`;
+    ? `‘${current.items[0].title}’ 할 일을 붙여넣었어요${suffix}.`
+    : `할 일 ${current.items.length}개를 붙여넣었어요${suffix}.`;
 
   showToast(message, {
     actionLabel: '실행 취소',
@@ -269,8 +269,8 @@ export function pasteHabitsFromClipboard(
   const location = deps.locationLabel?.trim();
   const suffix = location ? ` (${location})` : '';
   const message = current.items.length === 1
-    ? `‘${current.items[0].name}’ 습관을 붙여넣었습니다${suffix}.`
-    : `습관 ${current.items.length}개 붙여넣었습니다${suffix}.`;
+    ? `‘${current.items[0].name}’ 습관을 붙여넣었어요${suffix}.`
+    : `습관 ${current.items.length}개를 붙여넣었어요${suffix}.`;
 
   showToast(message, {
     actionLabel: '실행 취소',

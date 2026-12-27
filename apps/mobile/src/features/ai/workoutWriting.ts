@@ -3,6 +3,7 @@ import { type MemoTarget, setSessionMemo, type Tip } from '../../../../../packag
 import { logicalDateForInstant, parsedDue } from '../../lib/dayMath.ts';
 import { same } from '../sync/records.ts';
 import { history, monthKey, routines, saveEntry, saveTip, tipsOf, type WorkoutBook } from '../workout/state.ts';
+import type { ProgramBook } from '../workout/program/state.ts';
 import { formatHHMM } from './time.ts';
 import { type Previous, previousView, routineViews, type RoutineTargets } from './routineEditing.ts';
 
@@ -18,7 +19,7 @@ export type WorkoutEdit = { owner: string; text: string } & (
 
 // Keep the exact records for the apply guard on the phone. Only the
 // explicitly attached excerpt goes to the model, never the live draft.
-export function workoutAttachment(book: WorkoutBook, owner: string, date: string, zone: string, dayStart: number, previous?: Previous) {
+export function workoutAttachment(book: WorkoutBook, owner: string, date: string, zone: string, dayStart: number, previous?: Previous, programs?: ProgramBook) {
   const all = history(book), recent = all.slice(0, 3);
   const plans = routines(book);
   const tips = tipsOf(book);
@@ -51,7 +52,7 @@ export function workoutAttachment(book: WorkoutBook, owner: string, date: string
     cues.push({ prior, view: { target_id: 'tip-' + cues.length, name, tip: prior[0]?.text ?? '' } });
   }
   const writing = [...slots, ...cues].map(target => target.view);
-  const { views, targets } = routineViews(plans);
+  const { views, targets } = routineViews(plans, programs);
   const logs: RoutineTargets['logs'] = new Map();
   for (const [i, entry] of all.slice(0, 30).entries()) {
     const iso = new Date(entry.start).toISOString(), day = logicalDateForInstant(iso, zone, dayStart), clock = parsedDue({ due_at: iso, timezone: zone });

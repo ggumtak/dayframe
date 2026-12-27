@@ -19,7 +19,7 @@ type DueChoice = 'selected' | 'today' | 'tomorrow' | 'none';
 
 const APPLY_MODES: { value: ApplyMode; label: string }[] = [
   { value: 'checklist', label: '체크리스트 1개로 추가' },
-  { value: 'expand', label: '목록 항목으로 펼치기' },
+  { value: 'expand', label: '할 일로 하나씩 추가' },
 ];
 
 const DUE_CHOICES: { value: DueChoice; label: string; icon: 'sun' | 'sunrise' | 'slash' }[] = [
@@ -143,7 +143,7 @@ export function TemplatesSheet({
       });
       haptic.success();
       onClose();
-      showToast(`‘${draftTitle.trim() || selected.title}’ 항목 ${selectedItems.length}개를 추가했습니다.`, { why: 'unseen' });
+      showToast(`‘${draftTitle.trim() || selected.title}’ 항목 ${selectedItems.length}개를 추가했어요.`, { why: 'unseen' });
       return;
     }
 
@@ -177,8 +177,8 @@ export function TemplatesSheet({
     onClose();
     showToast(
       selectedItems.length > 0
-        ? `‘${finalTitle}’${josa(finalTitle, '와/과')} 하위 작업 ${selectedItems.length}개를 추가했습니다.`
-        : `‘${finalTitle}’${josa(finalTitle, '을/를')} 추가했습니다.`,
+        ? `‘${finalTitle}’${josa(finalTitle, '와/과')} 하위 작업 ${selectedItems.length}개를 추가했어요.`
+        : `‘${finalTitle}’${josa(finalTitle, '을/를')} 추가했어요.`,
       {
         actionLabel: '보기',
         onAction: () => router.push({ pathname: '/task/[id]', params: { id: parentId } }),
@@ -190,7 +190,7 @@ export function TemplatesSheet({
     haptic.warning();
     setConfirmDeleteId(null);
     deleteCustomTemplate(tpl.id);
-    showToast(`‘${tpl.title}’ 템플릿을 삭제했습니다.`, {
+    showToast(`‘${tpl.title}’ 템플릿을 삭제했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => restoreCustomTemplate(tpl, index),
     });
@@ -371,9 +371,9 @@ export function TemplatesSheet({
               <View style={{ gap: 6 }}>
                 <View style={styles.itemsHeader}>
                   <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>포함할 항목</Txt>
-                  <Pressable hitSlop={8} onPress={toggleAllItems} accessibilityRole="button" accessibilityLabel={allChecked ? '전체 해제' : '전체 선택'}>
+                  <Pressable hitSlop={8} onPress={toggleAllItems} accessibilityRole="button" accessibilityLabel={allChecked ? '모두 해제' : '모두 선택'}>
                     <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>
-                      {allChecked ? '전체 해제' : '전체 선택'}
+                      {allChecked ? '모두 해제' : '모두 선택'}
                     </Txt>
                   </Pressable>
                 </View>

@@ -76,7 +76,7 @@ export const FocusBreakdown = memo(function FocusBreakdown({ sessions, first, la
         </View>
       ))}
       {shares.length > SHOWN ? (
-        <Button label={all ? '접기' : `더 보기 (${shares.length - SHOWN}개 더)`} kind="ghost" onPress={() => setAll(v => !v)} style={{ minHeight: 40 }} />
+        <Button label={all ? '접기' : `${shares.length - SHOWN}개 더 보기`} kind="ghost" onPress={() => setAll(v => !v)} style={{ minHeight: 40 }} />
       ) : null}
     </View>
   );

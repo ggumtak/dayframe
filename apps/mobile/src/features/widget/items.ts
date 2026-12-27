@@ -165,13 +165,13 @@ export type TodayWidgetItem =
   | { kind: 'section'; key: string; label: string; danger?: boolean }
   | ({ kind: 'task' } & WidgetRow);
 
-/** Splits Today's widget rows into 기한 지남 and 오늘 headings when overdue days are present. */
+/** Splits Today's widget rows into 지난 할 일 and 오늘 headings when overdue days are present. */
 export function todayWidgetItems(rows: WidgetRow[]): TodayWidgetItem[] {
   const overdue = rows.filter((row) => row.overdueDay);
   const due = rows.filter((row) => !row.overdueDay);
   if (overdue.length === 0) return due.map((row) => ({ kind: 'task' as const, ...row }));
   const items: TodayWidgetItem[] = [
-    { kind: 'section', key: 'overdue', label: `기한 지남 · ${overdue.length}`, danger: true },
+    { kind: 'section', key: 'overdue', label: `지난 할 일 · ${overdue.length}`, danger: true },
     ...overdue.map((row) => ({ kind: 'task' as const, ...row })),
   ];
   if (due.length > 0) {
@@ -196,8 +196,8 @@ export function todayOverview(
   const ratio = totalToday > 0 ? Math.min(1, doneCount / totalToday) : rows.length > 0 ? 0 : null;
 
   let detail = '';
-  if (overdueCount > 0 && dueCount > 0) detail = `기한 지남 ${overdueCount} · 오늘 ${dueCount}`;
-  else if (overdueCount > 0) detail = `기한 지남 ${overdueCount}개`;
+  if (overdueCount > 0 && dueCount > 0) detail = `지난 일 ${overdueCount} · 오늘 ${dueCount}`;
+  else if (overdueCount > 0) detail = `지난 할 일 ${overdueCount}개`;
   else if (doneCount > 0 && dueCount > 0) detail = `오늘 ${doneCount}/${totalToday} 완료`;
   else if (dueCount > 0) detail = `${dueCount}개`;
   else if (doneCount > 0) detail = `${doneCount}개 완료`;

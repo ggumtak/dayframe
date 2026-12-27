@@ -1079,7 +1079,7 @@ export function useWithArchivedCompletions(current: TaskCompletion[] | undefined
     if (!history?.loadOlder || !history.rows.length) return;
     if (startMs > Date.parse(history.rows[history.rows.length - 1].completed_at)) return;
     void history.loadOlder().catch(error => {
-      if (error?.message !== 'owner') showToast('이전 완료 기록을 불러오지 못했습니다.', { tone: 'error' });
+      if (error?.message !== 'owner') showToast('이전 완료 기록을 불러오지 못했어요.', { tone: 'error' });
     });
   }, [history, startMs]);
   return useMemo(() => withArchivedDay(current, history?.rows, startMs, endMs), [current, history, startMs, endMs]);

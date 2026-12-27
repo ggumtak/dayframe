@@ -107,7 +107,7 @@ export default function TaskDetail() {
   if (isLoading) return <Screen><Loading /></Screen>;
   if (!task && exitingId === id) return <Screen>{null}</Screen>;
   if (!task) {
-    // Completed tasks (either opened from 완료/타임라인 or completed externally while viewing) show read-only with 다시 열기.
+    // Completed tasks (either opened from 완료/타임라인 or completed externally while viewing) show read-only with 완료 취소.
     const done = completed?.find((item) => item.id === id);
     if (done) return <CompletedTask task={done} />;
     if (completedLoading) return <Screen><Loading /></Screen>;
@@ -117,7 +117,7 @@ export default function TaskDetail() {
           <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
         </View>
         <EmptyState
-          icon="trash-2" title="삭제된 할 일입니다"
+          icon="trash-2" title="삭제된 할 일이에요."
           action={<Button label="돌아가기" kind="secondary" onPress={safeBack} />} />
       </Screen>
     );
@@ -126,7 +126,7 @@ export default function TaskDetail() {
   return <TaskEditor key={task.id} task={task} onExiting={markExiting} />;
 }
 
-/** A completed one-off task: read-only, with 다시 열기 (the screen then shows the editor for the reopened task). */
+/** A completed one-off task: read-only, with 완료 취소 (the screen then shows the editor for the reopened task). */
 function CompletedTask({ task }: { task: Task }) {
   const { colors, taskTitleFace } = useTheme();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
@@ -142,13 +142,13 @@ function CompletedTask({ task }: { task: Task }) {
           <Icon name="check-circle" size={16} color={colors.textMuted} />
           <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>완료한 할 일</Txt>
           <Pressable
-            accessibilityRole="button" accessibilityLabel="다시 열기" hitSlop={8}
+            accessibilityRole="button" accessibilityLabel="완료 취소" hitSlop={8}
             onPress={() => {
               haptic.tap();
               flow.reopen(task);
             }}
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-            <Txt variant="smallStrong" tone="accent">다시 열기</Txt>
+            <Txt variant="smallStrong" tone="accent">완료 취소</Txt>
           </Pressable>
         </View>
         <View style={styles.doneHero}>
@@ -174,7 +174,7 @@ function CompletedTask({ task }: { task: Task }) {
         </View>
         <View style={styles.doneAction}>
           <Button
-            label="다시 열기" kind="secondary" icon="rotate-ccw"
+            label="완료 취소" kind="secondary" icon="rotate-ccw"
             onPress={() => {
               haptic.tap();
               flow.reopen(task);
@@ -597,7 +597,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       haptic.success();
       setSubtaskText('');
       setSubtaskParse(false);
-      if (lines.length > 1) sayDone(`하위 작업 ${lines.length}개를 추가했습니다.`);
+      if (lines.length > 1) sayDone(`하위 작업 ${lines.length}개를 추가했어요.`);
       subtaskInput.current?.focus();
       return;
     }
@@ -617,7 +617,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         haptic.success();
         setSubtaskText('');
         setSubtaskParse(false);
-        sayDone(`하위 작업 ${lines.length}개를 추가했습니다.`);
+        sayDone(`하위 작업 ${lines.length}개를 추가했어요.`);
         subtaskInput.current?.focus();
         return;
       }
@@ -696,11 +696,11 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     const res = dailyFocus.toggleMit(task.id);
     if (res.full) {
       haptic.warning();
-      showToast('오늘의 핵심(MIT)은 최대 3개까지 지정할 수 있습니다.', { why: 'blocked' });
+      showToast('오늘의 핵심은 최대 3개까지 지정할 수 있어요.', { why: 'blocked' });
       return;
     }
     haptic.tap();
-    showToast(isMit ? '오늘의 핵심에서 해제했습니다.' : '오늘의 핵심(MIT)으로 지정했습니다.', {
+    showToast(isMit ? '오늘의 핵심에서 해제했어요.' : '오늘의 핵심으로 지정했어요.', {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -712,7 +712,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     if (!isEvening && !ofToday) {
       const undoMove = flow.reschedule(task, todayDate, undefined, { silent: true });
       dailyFocus.toggleEvening(task.id);
-      showToast('오늘 저녁으로 옮겼습니다.', {
+      showToast('오늘 저녁으로 옮겼어요.', {
         actionLabel: '실행 취소',
         onAction: () => {
           undo();
@@ -722,7 +722,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
       return;
     }
     dailyFocus.toggleEvening(task.id);
-    showToast(isEvening ? '오늘 저녁에서 해제했습니다.' : '오늘 저녁으로 옮겼습니다.', {
+    showToast(isEvening ? '오늘 저녁에서 해제했어요.' : '오늘 저녁으로 옮겼어요.', {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -802,15 +802,15 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     });
     setSheet(null);
     haptic.success();
-    showToast(`‘${latest.title}’${josa(latest.title, '을/를')} 체크리스트 템플릿으로 저장했습니다.`, { why: 'unseen' });
+    showToast(`‘${latest.title}’${josa(latest.title, '을/를')} 체크리스트 템플릿으로 저장했어요.`, { why: 'unseen' });
   };
 
   const copyTitle = () => {
     const latest = flushEdits();
     setSheet(null);
     void Clipboard.setStringAsync(latest.title)
-      .then(() => showCopied('제목을 복사했습니다.'))
-      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+      .then(() => showCopied('제목을 복사했어요.'))
+      .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
   };
 
   const copyMarkdown = () => {
@@ -818,8 +818,8 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     setSheet(null);
     const md = toMarkdownChecklist(latest, subtasks, completedSubtasks);
     void Clipboard.setStringAsync(md)
-      .then(() => showCopied('체크리스트를 복사했습니다.'))
-      .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+      .then(() => showCopied('체크리스트를 복사했어요.'))
+      .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
   };
 
   const openFocus = (autostart = true) => {
@@ -1115,7 +1115,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                     accessibilityLabel={'링크 열기 ' + url}
                     onPress={() => {
                       haptic.tap();
-                      void Linking.openURL(url).catch(() => showToast('링크를 열지 못했습니다.', { tone: 'error' }));
+                      void Linking.openURL(url).catch(() => showToast('링크를 열지 못했어요.', { tone: 'error' }));
                     }}
                     style={({ pressed }) => [
                       styles.noteLinkPill,
@@ -1137,7 +1137,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
             {/* What is set beyond the meta line and the toolbar: a subtask's way out, 핵심, 저녁, an own alert, tags. */}
             {parent || isMit || isEvening || showReminderChip || attachedTags.length ? (
               <View style={styles.chipLine}>
-                {parent ? <Chip icon="corner-left-up" label="상위 할 일로 분리" onPress={splitOff} /> : null}
+                {parent ? <Chip icon="corner-left-up" label="일반 할 일로 빼기" onPress={splitOff} /> : null}
                 {!parent && isMit ? (
                   <Chip icon="star" label="핵심" accessibilityLabel="오늘의 핵심 해제" selected onPress={handleToggleMit} />
                 ) : null}
@@ -1167,14 +1167,14 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                 <View style={{ flex: 1 }} />
                 {completedSubtasks.length > 0 ? (
                   <Pressable
-                    accessibilityRole="button" accessibilityLabel="완료한 하위 작업 체크 모두 해제" hitSlop={8}
+                    accessibilityRole="button" accessibilityLabel="하위 작업 체크 모두 해제" hitSlop={8}
                     onPress={() => {
                       haptic.tap();
                       flow.resetChecklist(completedSubtasks);
                     }}
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
                     <Icon name="rotate-ccw" size={12} color={colors.accentText} />
-                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 해제</Txt>
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 체크 해제</Txt>
                   </Pressable>
                 ) : null}
               </View>
@@ -1260,7 +1260,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                   <Icon name={showCompletedSubs ? 'chevron-down' : 'chevron-right'} size={15} color={colors.textFaint} />
                   <Txt variant="smallStrong" tone="muted" tabular>
                     {showCompletedSubs
-                      ? `완료한 작업 ${completedSubtasks.length}`
+                      ? `완료한 하위 작업 ${completedSubtasks.length}`
                       : `완료한 하위 작업 ${completedSubtasks.length}개 보기`}
                   </Txt>
                 </Pressable>
@@ -1286,14 +1286,14 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           {allSubtasksDone ? (
             <View style={[styles.allDoneCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <Icon name="check-circle" size={16} color={colors.accentText} />
-              <Txt variant="small" tone="muted" style={{ flex: 1 }}>하위 작업을 모두 완료했습니다</Txt>
+              <Txt variant="small" tone="muted" style={{ flex: 1 }}>하위 작업을 모두 완료했어요.</Txt>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="상위 할 일 완료하기"
+                accessibilityLabel="상위 할 일 완료"
                 hitSlop={8}
                 onPress={complete}
                 style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-                <Txt variant="smallStrong" tone="accent">완료하기</Txt>
+                <Txt variant="smallStrong" tone="accent">완료</Txt>
               </Pressable>
             </View>
           ) : null}
@@ -1311,14 +1311,14 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
             accessibilityLabel={attachedTags.length ? `태그 ${attachedTags.map((t) => '@' + t.name).join(' ')}` : '태그 달기'}
             onPress={() => setSheet('tags')} />
           <ToolbarButton
-            icon="clock" label={durationLabel ?? '소요'} set={!!durationLabel}
+            icon="clock" label={durationLabel ?? '소요 시간'} set={!!durationLabel}
             fixed
             accessibilityLabel={durationLabel ? `소요 시간 ${durationLabel}` : '소요 시간 정하기'}
             onPress={() => setSheet('duration')} />
           {parent ? null : (
             <ToolbarButton
               icon="link" label={compactStartLabel} set={!!startLabel}
-              accessibilityLabel={startLabel ? `시작 조건 ${startLabel}` : '먼저 끝낼 일 정하기'}
+              accessibilityLabel={startLabel ? `먼저 끝낼 일 ${compactStartLabel}` : '먼저 끝낼 일 정하기'}
               onPress={() => setSheet('after')} />
           )}
           <View style={{ flex: 1 }} />
@@ -1462,7 +1462,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                   })}
                 </View>
               </ScrollView>
-            ) : <Txt variant="small" tone="muted">태그 없음</Txt>}
+            ) : <Txt variant="small" tone="muted">아직 태그가 없어요.</Txt>}
             <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
               <TextInput
                 value={newTag} onChangeText={setNewTag} placeholder="새 태그 이름" placeholderTextColor={colors.textFaint} maxLength={120}
@@ -1480,7 +1480,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
             {parent ? null : (
               <>
                 <Row
-                  icon="star" label="오늘의 핵심" detail={isMit ? '고정됨' : undefined}
+                  icon="star" label="오늘의 핵심" detail={isMit ? '지정됨' : undefined}
                   trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
                   onPress={() => {
                     setSheet(null);
@@ -1497,7 +1497,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
             )}
             {task.recurrence_rule && task.due_at ? (
               <Row
-                icon="skip-forward" label="이번 반복 건너뛰기"
+                icon="skip-forward" label="이번만 건너뛰기"
                 onPress={skipRecurrence} />
             ) : null}
             <Row

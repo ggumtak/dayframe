@@ -66,7 +66,7 @@ export default function Settings() {
               ))}
             </Card>
           ) : (
-            <Txt tone="muted" style={{ paddingVertical: space.lg, textAlign: 'center' }}>검색 결과 없음</Txt>
+            <Txt tone="muted" style={{ paddingVertical: space.lg, textAlign: 'center' }}>검색 결과가 없어요.</Txt>
           )
         ) : (
           <>
@@ -74,7 +74,7 @@ export default function Settings() {
               <Card style={styles.list}>
                 <LinkRow
                   icon="download" label={otaReady ? '업데이트 준비됨' : '새 버전 업데이트'}
-                  detail={otaReady ? '다시 시작하면 적용돼요' : update.release ? `버전 ${update.release.version}` : undefined}
+                  detail={otaReady ? '다시 시작하면 적용돼요.' : update.release ? `버전 ${update.release.version}` : undefined}
                   href="/app-update" />
               </Card>
             ) : null}

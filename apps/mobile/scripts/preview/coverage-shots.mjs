@@ -20,7 +20,7 @@ export default [
   recovery,
   { ...recovery, name: 'restore-confirm', steps: [{ click: { text: '할 일 1개 원래 날짜로' } }] },
   ...ai.filter(shot => shot.name === 'ai-ask-delete-list-confirm'),
-  { name: 'record-picker', path: '/assistant', steps: [...ask.steps, { click: { text: '자료' } }] },
+  { name: 'record-picker', path: '/assistant', steps: [...ask.steps, { click: { label: '자료' } }] },
   { name: 'rotation-large', path: '/workout', viewport: { width: 360, height: 760 }, deviceScaleFactor: 1, storage: {
     ...mirror('dayframe-workout-previous-v1', { version: 2, previous: { rows: [null] } }),
     ['local/workout-v1/' + USER_ID + '/dayframe-workout-v1']: JSON.stringify({

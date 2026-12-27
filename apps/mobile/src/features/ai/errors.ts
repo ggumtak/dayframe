@@ -44,7 +44,7 @@ export function describeHttpFailure(failure: {
     failure.message ? clip(scrubSecrets(failure.message.replace(/\s+/g, ' ').trim()), MAX_DETAIL) : null,
     failure.requestId && /^req_[A-Za-z0-9]{1,39}$/.test(failure.requestId) ? failure.requestId : null,
   ].filter(Boolean);
-  return parts.length ? parts.join(' · ') : '자세한 정보 없음';
+  return parts.length ? parts.join(' · ') : '자세한 정보가 없어요.';
 }
 
 /** A short note on why a reply failed the check, naming only the shape (never its content). */
@@ -60,22 +60,22 @@ export function describeInvalid(raw: unknown, rootKey: string): string {
 export const isAiError = (error: unknown): error is AiError => error instanceof AiError;
 
 export const AI_ERROR_TEXT: Record<AiErrorKind, { title: string; message: string }> = {
-  no_key: { title: 'Anthropic 키가 필요합니다', message: 'AI 비서를 사용하려면 먼저 Anthropic 키를 저장해 주세요.' },
-  bad_key: { title: '키가 올바르지 않습니다', message: '유효하지 않은 키입니다. Anthropic 키를 다시 복사해 입력해 주세요.' },
-  no_credit: { title: '크레딧이 부족합니다', message: 'Anthropic 콘솔에서 크레딧을 충전한 뒤 다시 시도해 주세요.' },
-  permission: { title: '키 권한이 부족합니다', message: '이 키로는 요청할 수 없습니다. Anthropic 콘솔에서 키 권한과 워크스페이스 설정을 확인해 주세요.' },
-  model_unavailable: { title: '선택한 모델을 사용할 수 없습니다', message: 'AI 비서 설정에서 다른 모델을 선택한 뒤 다시 시도해 주세요.' },
-  rate_limit: { title: '요청이 너무 많습니다', message: '잠시 후 다시 시도해 주세요.' },
-  spend_limit: { title: '이번 달 사용 한도에 도달했습니다', message: 'Anthropic 콘솔에서 월 사용 한도를 확인해 주세요.' },
-  overloaded: { title: 'Anthropic 서버가 혼잡합니다', message: '잠시 후 다시 시도해 주세요.' },
-  server: { title: 'Anthropic 서버에 일시적인 문제가 생겼습니다', message: '잠시 후 다시 시도해 주세요.' },
-  offline: { title: '인터넷에 연결되어 있지 않습니다', message: '네트워크 연결을 확인한 뒤 다시 시도해 주세요.' },
-  timeout: { title: '응답 시간이 초과되었습니다', message: '잠시 후 다시 시도해 주세요.' },
-  refusal: { title: '이 요청에는 응답하지 못했습니다', message: '내용을 조금 수정해 다시 시도해 주세요.' },
-  max_tokens: { title: '응답이 길어 중간에 끊겼습니다', message: '내용을 줄이거나 나누어 다시 시도해 주세요.' },
-  invalid: { title: 'AI 응답을 처리하지 못했습니다', message: '다시 시도해 주세요.' },
-  bad_request: { title: '요청을 처리할 수 없습니다', message: '요청 형식에 문제가 있었습니다. 내용을 조금 바꾸거나 다시 시도해 주세요.' },
-  cancelled: { title: '요청을 취소했습니다', message: '' },
+  no_key: { title: 'AI 연결 키가 필요해요.', message: '에일리를 사용하려면 먼저 AI 연결 키를 저장해 주세요.' },
+  bad_key: { title: 'AI 연결 키가 올바르지 않아요.', message: '사용할 수 없는 키예요. AI 연결 키를 다시 복사해 입력해 주세요.' },
+  no_credit: { title: 'AI 사용 잔액이 부족해요.', message: '키를 발급한 Anthropic 사이트에서 AI 사용 잔액을 충전한 뒤 다시 시도해 주세요.' },
+  permission: { title: 'AI 연결 키 권한이 부족해요.', message: '이 AI 연결 키로는 요청할 수 없어요. 키를 발급한 Anthropic 사이트에서 키 권한과 워크스페이스 설정을 확인해 주세요.' },
+  model_unavailable: { title: '선택한 모델을 사용할 수 없어요.', message: '에일리 설정에서 다른 모델을 선택한 뒤 다시 시도해 주세요.' },
+  rate_limit: { title: '요청이 너무 많아요.', message: '잠시 후 다시 시도해 주세요.' },
+  spend_limit: { title: '이번 달 사용 한도에 도달했어요.', message: '키를 발급한 Anthropic 사이트에서 월 사용 한도를 확인해 주세요.' },
+  overloaded: { title: 'Anthropic 서버가 혼잡해요.', message: '잠시 후 다시 시도해 주세요.' },
+  server: { title: 'Anthropic 서버에 일시적인 문제가 생겼어요.', message: '잠시 후 다시 시도해 주세요.' },
+  offline: { title: '인터넷에 연결되어 있지 않아요.', message: '인터넷 연결을 확인한 뒤 다시 시도해 주세요.' },
+  timeout: { title: '응답 시간이 초과됐어요.', message: '잠시 후 다시 시도해 주세요.' },
+  refusal: { title: '이 요청에는 응답하지 못했어요.', message: '내용을 조금 수정해 다시 시도해 주세요.' },
+  max_tokens: { title: '응답이 길어 중간에 끊겼어요.', message: '내용을 줄이거나 나누어 다시 시도해 주세요.' },
+  invalid: { title: 'AI 응답을 처리하지 못했어요.', message: '다시 시도해 주세요.' },
+  bad_request: { title: '요청을 처리할 수 없어요.', message: '요청 형식에 문제가 있었어요. 내용을 조금 바꾸거나 다시 시도해 주세요.' },
+  cancelled: { title: '요청을 취소했어요.', message: '' },
 };
 
 /** Maps an HTTP error to a kind, from the status, the error `type` and, for 429, the spend-cap code. */

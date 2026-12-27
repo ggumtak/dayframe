@@ -170,7 +170,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       createdIds.push(subId);
     });
     haptic.success();
-    showToast(`하위 작업 ${chosen.length}개를 추가했습니다.`, {
+    showToast(`하위 작업 ${chosen.length}개를 추가했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         createdIds.forEach((id) => taskActions.remove(id));
@@ -227,7 +227,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       {state.status === 'idle' && completedLoading ? (
         <Loading />
       ) : state.status === 'loading' ? (
-        <AiLoading message="바로 시작할 수 있는 단계로 나누고 있습니다" onCancel={handleCancel} />
+        <AiLoading message="바로 시작할 수 있는 단계로 나누고 있어요." onCancel={handleCancel} />
       ) : activeError ? (
         <AiErrorView
           kind={activeError.kind}
@@ -248,7 +248,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
             </View>
           )}
           <View style={{ flexDirection: inSheet ? 'column' : 'row', flexWrap: inSheet ? 'nowrap' : 'wrap', gap: space.sm }}>
-            <Button label="다시 나누기" kind="secondary" icon="refresh-cw" onPress={() => void ask(true)}
+            <Button label="다시 쪼개기" kind="secondary" icon="refresh-cw" onPress={() => void ask(true)}
               style={inSheet ? { paddingHorizontal: space.sm } : { flexGrow: 1, paddingHorizontal: space.md }} />
             <Button
               label={chosen.length ? `하위 작업 ${chosen.length}개 추가` : '선택한 항목 없음'} disabled={!chosen.length} onPress={add}
@@ -265,7 +265,7 @@ export function AiBreakdownSheet({ task, visible, onClose }: { task: Task | null
   const { height: windowHeight } = useWindowDimensions();
   const maxHeight = Math.min(440, Math.round(windowHeight * 0.5));
   return (
-    <Sheet visible={visible && !!task} onClose={onClose} title="큰 일 쪼개기">
+    <Sheet visible={visible && !!task} onClose={onClose} title="AI로 쪼개기">
       {visible && task ? <BreakdownPanel task={task} onDone={onClose} maxHeight={maxHeight} inSheet /> : null}
     </Sheet>
   );

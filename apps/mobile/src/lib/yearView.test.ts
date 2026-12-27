@@ -113,7 +113,7 @@ test('the summary names the total and the busiest month, the earliest on a tie',
   assert.equal(yearSummaryText(months), '예정된 일 15개 · 가장 바쁜 달 2월');
   const empty = summarizeYear(new Map(), 2026);
   assert.equal(busiestMonth(empty), null);
-  assert.equal(yearSummaryText(empty), '이 해에는 예정된 일이 없습니다');
+  assert.equal(yearSummaryText(empty), '이 해에는 예정된 일이 없어요.');
   assert.equal(summarizeYear(new Map(), 2028)[1].levels.length, 29);
 });
 

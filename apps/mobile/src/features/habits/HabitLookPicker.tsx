@@ -49,7 +49,7 @@ export function HabitLookPicker({ name, look, onChange }: { name: string; look: 
         <HabitAvatar name={name || '습관'} emoji={look.emoji} size={52} />
         <View style={{ flex: 1, gap: 2 }}>
           <Txt variant="bodyStrong" numberOfLines={1}>{name.trim() || '습관 이름'}</Txt>
-          <Txt variant="small" tone="muted">아이콘을 골라 보세요</Txt>
+          <Txt variant="small" tone="muted">아이콘을 골라 보세요.</Txt>
         </View>
       </View>
       <View style={styles.grid}>

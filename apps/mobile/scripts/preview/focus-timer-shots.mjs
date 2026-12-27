@@ -121,7 +121,7 @@ const today = async page => {
 };
 /** The pill over the other tabs, opened to its second line. */
 const pill = async (page, label) => {
-  await page.locator('[aria-label$="컨트롤 펼치기"]').filter({ visible: true }).first().click({ timeout: 4000 });
+  await page.locator('[aria-label$="버튼 펼치기"]').filter({ visible: true }).first().click({ timeout: 4000 });
   await rest(500);
   await press(page, label);
 };
@@ -174,7 +174,7 @@ export default [
     await pass(page, 40);
     assert.deepEqual(sets(), ['completed']);
   })] })),
-  // 기록하고 종료 on the pill: no break after it.
+  // 기록하고 끝내기 on the pill: no break after it.
   { ...base, name: 'timer-stop-resumed', steps: [check(async page => {
     await start(page);
     await pass(page, 3);
@@ -183,7 +183,7 @@ export default [
     await press(page, '이어하기');
     await pass(page, 2);
     await today(page);
-    await pill(page, '기록하고 종료');
+    await pill(page, '기록하고 끝내기');
     assert.deepEqual(sets(), ['completed']);
     near(net(db.focusSessions[0]), 5);
     assert.equal(await breakNow(page), null);
@@ -195,7 +195,7 @@ export default [
     await press(page, '일시정지');
     await pass(page, 12);
     await today(page);
-    await pill(page, '기록하고 종료');
+    await pill(page, '기록하고 끝내기');
     assert.deepEqual(sets(), ['completed']);
     near(net(db.focusSessions[0]), 3);
   })] },
@@ -217,8 +217,8 @@ export default [
     await press(page, '일시정지');
     await pass(page, 12);
     await today(page);
-    await pill(page, '기록하고 종료');
-    await see(page, '1분 미만 집중은 기록되지 않습니다.');
+    await pill(page, '기록하고 끝내기');
+    await see(page, '1분 미만 집중은 기록되지 않아요.');
     assert.deepEqual(sets(), ['cancelled']);
     assert.equal(await breakNow(page), null);
   })] },

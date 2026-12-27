@@ -4,7 +4,7 @@ import type { RecordKind } from './find.ts';
 
 export const title = '모든 기록 검색';
 /** On the task search, which looks through 할 일 only. */
-export const link = '할 일 말고 일기·노트 등 검색';
+export const link = '일기·노트 등 다른 기록 검색';
 export const linkWith = (words: string) => `‘${words}’ 일기·노트에서도 찾기`;
 export const placeholder = '어떤 기록을 찾을까요?';
 export const about = '일기, 실수노트, 깨달음, 버킷리스트, 자유노트, 독서, 성장, 운동 메모를 찾아요';

@@ -1,5 +1,7 @@
 // Keep the Android copy here too. Enrollment saves these strings for cold, offline boots.
-export const planningTitle = '계획 검토하기 및 계획 짜기';
+export const planningTitle = '계획 확인 · 짜기';
+// What it was called before: still found by search under these.
+export const planningFormerly = ['계획 검토하기 및 계획 짜기'] as const;
 export const planningDone = '계획 완료';
 export const planningSkip = '오늘 건너뛰기';
 export const planningRelease = '오늘은 방해 금지 해제';
@@ -10,14 +12,14 @@ export const ruleName = 'Dayframe · 아침 계획';
 
 export const planningShort = '오늘 계획';
 export const planningSettingsTitle = '하루 계획 · 자동 열기';
-export const planningGuide = '하루 유형과 지난 일, 일정을 살펴보고 핵심을 세 개까지 골라 보세요.';
+export const planningGuide = '하루 유형과 지난 할 일, 일정을 살펴보고 핵심을 세 개까지 골라 보세요.';
 export const planningLocation = '할 일 화면 맨 위';
-export const planningHint = '지난 일과 오늘 일정 확인하기';
+export const planningHint = '지난 할 일과 오늘 일정 확인하기';
 export const planningBack = '뒤로';
 export const planningDayType = '하루 유형';
-export const planningPast = '지난 일';
-export const planningTriage = '정리하기';
-export const planningClear = '정리할 지난 일이 없어요.';
+export const planningPast = '지난 할 일';
+export const planningTriage = '정리';
+export const planningClear = '정리할 지난 할 일이 없어요.';
 export const planningPastCount = (yesterday: number, older: number) => `어제 ${yesterday}개 · 그 이전 ${older}개`;
 export const planningSchedule = '오늘 일정';
 export const planningUntimed = (n: number) => `시간 없는 일 ${n}개`;
@@ -27,24 +29,24 @@ export const planningFull = '핵심은 세 개까지 고를 수 있어요.';
 export const planningEmpty = '핵심을 고르지 않아도 계획을 마칠 수 있어요.';
 export const planningMore = (n: number) => `${n}개 더 보기`;
 export const planningLess = '접기';
-export const planningComplete = '계획을 마쳤어요. 차분히 시작해 봐요';
-export const planningSkipped = '오늘은 건너뛰었어요';
+export const planningComplete = '계획을 마쳤어요. 차분히 시작해 봐요.';
+export const planningSkipped = '오늘은 건너뛰었어요.';
 export const planningReleased = '오늘은 방해 금지를 해제했어요.';
 export const planningLoad = '계획을 불러오는 중이에요.';
 export const planningError = '계획을 불러오거나 저장하지 못했어요. 다시 시도해 주세요.';
 export const planningTaskError = '할 일을 불러오지 못했어요. 그래도 계획은 마칠 수 있어요.';
 export const planningRetry = '다시 시도';
-export const planningOff = '지금은 꺼져 있지만 켜면 아침에 오늘 할 일, 밀린 일, 시간표를 모아 보여줘요.';
+export const planningOff = '지금은 꺼져 있어요. 켜면 아침에 오늘 할 일, 지난 할 일, 시간표를 모아 보여 줘요.';
 export const planningTurnOn = '하루 계획 켜기';
 export const planningEnabled = '하루 계획';
 export const planningEnabledHint = '쉬는 날에도 할 일 화면 맨 위에서 하루 계획을 시작해요.';
 export const planningBoot = '재시작 후 자동 열기';
 export const planningBootHint = '휴대폰을 다시 켠 뒤 처음 잠금을 풀 때 한 번만 열려요.';
 export const planningQuiet = '계획 완료까지 방해 금지';
-export const planningQuietHint = '하루 시작 시각부터 계획을 마칠 때까지 유지해요. 직접 켠 방해 금지나 수면 모드는 그대로 둬요.';
-export const planningCutoff = '자동 해제 시각';
+export const planningQuietHint = '하루 시작 시간부터 계획을 마칠 때까지 유지해요. 직접 켠 방해 금지나 수면 모드는 그대로 둬요.';
+export const planningCutoff = '자동 해제 시간';
 export const planningWindowHint = (time: string) => `하루 시작은 ${time} 기준이에요. 앱을 열지 않아도 최대 12시간 뒤에는 자동으로 풀려요.`;
-export const planningInvalidTime = '하루 시작 시각부터 12시간 이내로 입력해 주세요.';
+export const planningInvalidTime = '하루 시작 시간부터 12시간 이내로 입력해 주세요.';
 export const planningSave = '저장';
 export const planningDeviceOnly = '이 기기에서 사용';
 export const planningUnavailable = '자동 열기와 방해 금지는 최신 Android 앱에서 설정할 수 있어요.';
@@ -52,7 +54,7 @@ export const planningPhoneHint = '계획 설정은 계정에 저장돼요. 자�
 export const planningNeedsDaily = '하루 계획을 켜면 방해 금지가 적용돼요.';
 export const planningNeedPolicy = 'Dayframe 규칙을 쓰려면 방해 금지 접근을 허용해 주세요. 전화·알람 예외는 휴대폰 설정을 따라요.';
 export const planningAllowPolicy = '방해 금지 접근 설정';
-export const planningNeedExact = '자동 해제 시각에 맞춰 끌 수 없어 방해 금지를 켜지 않았어요.';
+export const planningNeedExact = '자동 해제 시간에 맞춰 끌 수 없어 방해 금지를 켜지 않았어요.';
 export const planningAllowExact = '알람 및 리마인더 설정';
 export const planningNeedOverlay = '자동으로 열려면 ‘다른 앱 위에 표시’를 허용해 주세요. 꺼 두면 알림으로 열 수 있어요.';
 export const planningAllowOverlay = '다른 앱 위에 표시 설정';
@@ -74,9 +76,9 @@ export const planningAiDetail = (date: string) => `${date} 계획을 완료하�
 export const planningAiDevice = '이 기기에서 처음 사용할 때는 설정에서 허용해 주세요.';
 export const planningKeywords = ['계획', '재시작', '첫 잠금 해제', '방해 금지', 'DND'];
 
-export const planningOpenQuietHint = '자동 해제 시각 전에 앱을 열면 오늘 계획을 마칠 때까지 방해 금지를 켜요. 직접 켠 방해 금지나 수면 모드는 그대로 둬요.';
-export const planningOpenWindowHint = (time: string) => `앱을 열지 않으면 켜지지 않아요. 자동 해제 시각은 하루 시작 시각(${time})에서 최대 12시간 뒤까지 정할 수 있어요.`;
-export const planningReviewRuleName = 'Dayframe · 계획 검토하기';
+export const planningOpenQuietHint = '자동 해제 시간 전에 앱을 열면 오늘 계획을 마칠 때까지 방해 금지를 켜요. 직접 켠 방해 금지나 수면 모드는 그대로 둬요.';
+export const planningOpenWindowHint = (time: string) => `앱을 열지 않으면 켜지지 않아요. 자동 해제 시간은 하루 시작 시간(${time})에서 최대 12시간 뒤까지 정할 수 있어요.`;
+export const planningReviewRuleName = 'Dayframe · 계획 확인';
 
 // Planning as two habits. Placeholders until the copy pass.
 export const planningHabitsTitle = '계획 습관';
@@ -149,14 +151,14 @@ export const eveningBlocked = '새 버전에서 저장한 내일 계획이에요
 export const draftConflictTitle = '다른 기기에서 저장한 계획이 하나 더 있어요.';
 export const draftConflictDetail = (time: string, count: number) => `${time} 저장 · 핵심 ${count}개`;
 export const draftConflictRestore = '이 계획으로 바꾸기';
-export const draftConflictDismiss = '지우기';
+export const draftConflictDismiss = '삭제';
 export const draftRestored = '고른 계획으로 바꿨어요.';
 export const confirmGuide = '어젯밤에 정리해 둔 계획이에요. 확인하고 시작해 봐요.';
 export const confirmAccept = '이대로 시작';
-export const confirmEdit = '고쳐서 시작';
+export const confirmEdit = '수정하고 시작';
 export const confirmKindConflict = (label: string) => `시작하면 달력에 정해 둔 ‘${label}’ 대신 위 유형으로 바꿔요.`;
 export const confirmNoPriorities = '어젯밤에 고른 핵심이 없어요.';
-export const confirmDropped = { gone: '이미 끝냈거나 지웠어요', moved: '다른 날로 옮겼어요', advanced: '다음 반복으로 넘어갔어요' } as const;
+export const confirmDropped = { gone: '이미 끝냈거나 삭제했어요', moved: '다른 날로 옮겼어요', advanced: '다음 반복으로 넘어갔어요' } as const;
 export const confirmMissingTask = '지금은 없는 할 일';
 export const confirmRetimed = '시간이 바뀌었어요';
 export const confirmEdited = '밤사이 내용이 바뀌었어요';
@@ -192,7 +194,7 @@ export const aiUnbindTitle = (role: 'morning' | 'evening') => `${aiRole(role)} �
 export const aiUnbindDetail = (name: string) => `‘${name}’ 습관과 기록은 그대로 두고 연결만 풀어요.`;
 export const aiFinishEveningTitle = '오늘 저녁 계획 완료';
 export const aiFinishHabitDetail = (name: string) => `‘${name}’ 습관을 오늘 완료로 기록해요.`;
-export const aiFinishMorningHabitDetail = (name: string) => `‘${name}’ 습관을 오늘 완료로 기록하고 오늘 계획을 마쳐요..`;
+export const aiFinishMorningHabitDetail = (name: string) => `‘${name}’ 습관을 오늘 완료로 기록하고 오늘 계획을 마쳐요.`;
 export const aiSkipMorningTitle = '오늘 아침 계획 건너뛰기';
 export const aiSkipEveningTitle = '오늘 저녁 계획 건너뛰기';
 export const aiSkipDetail = (name: string | undefined) => name
@@ -205,5 +207,5 @@ export const aiDraftNote = '아침에 확인하고 시작할 때 반영돼요.';
 export const aiAcceptTitle = (date: string) => `${date} 어젯밤 계획 적용`;
 export const aiAcceptDetail = (kind: string | undefined, count: number) =>
   [kind ? `하루 유형 ${kind}` : '', count ? `핵심 ${count}개` : '', '오늘 계획을 마쳐요.'].filter(Boolean).join(' · ');
-export const aiUndoDayTitle = '가장 최근 변경';
+export const aiUndoDayTitle = '가장 최근 바꾼 내역';
 export const aiPlanningStale = '그사이 계획 상태가 바뀌었어요. 다시 확인해 주세요.';

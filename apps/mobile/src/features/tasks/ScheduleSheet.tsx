@@ -52,7 +52,7 @@ const Calendar = memo(MonthCalendar);
 
 type Pane = 'main' | 'time' | 'duration' | 'reminder' | 'repeat';
 const paneTitles: Record<Pane, string> = {
-  main: '일정 변경',
+  main: '일정 바꾸기',
   time: '시간',
   duration: '소요 시간',
   reminder: '알림',
@@ -195,7 +195,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
         ...(parseNow ? { now: parseNow } : {}),
       });
       const leftover = parsed.title.replace(PLACEHOLDER, '').trim();
-      if (leftover) return { error: `‘${leftover}’ 부분은 인식하지 못했습니다.` };
+      if (leftover) return { error: `‘${leftover}’ 부분은 인식하지 못했어요.` };
       if (!parsed.due_at && !parsed.duration_minutes) return { error: '날짜나 시간, 소요 시간을 함께 입력해 주세요.' };
 
       const hasDateToken = tokens.some((token) => token.kind === 'date');
@@ -304,7 +304,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
       const formatted = movedDueAt
         ? formatDue({ due_at: movedDueAt, timezone: target.timezone, all_day: movedAllDay }, tf, shift)
         : null;
-      showToast(formatted ? `반복 일정을 ‘${formatted}’ 기준으로 바꿨습니다.` : '반복 일정을 바꿨습니다.', {
+      showToast(formatted ? `반복 일정을 ‘${formatted}’ 기준으로 바꿨어요.` : '반복 일정을 바꿨어요.', {
         actionLabel: '실행 취소',
         onAction: () => {
           for (const patch of restoredSchedule(prevSnapshot)) taskActions.update(target.id, patch);
@@ -330,7 +330,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
     actions.update(task.id, { duration_minutes: targetDuration });
     haptic.success();
     const label = targetDuration ? formatDurationMinutes(targetDuration) : null;
-    showToast(label ? `소요 시간을 ${label}${josa(label, '으로/로')} 설정했습니다.` : '소요 시간을 지웠습니다.', {
+    showToast(label ? `소요 시간을 ${label}${josa(label, '으로/로')} 설정했어요.` : '소요 시간을 지웠어요.', {
       actionLabel: '실행 취소',
       onAction: () => actions.update(task.id, { duration_minutes: prevDuration }),
     });
@@ -373,7 +373,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
       actions.update(task.id, { duration_minutes: parsedText.extraDuration });
     }
     haptic.success();
-    showToast(`일정을 ‘${parsedText.label}’${josa(parsedText.label, '으로/로')} 바꿨습니다.`, {
+    showToast(`일정을 ‘${parsedText.label}’${josa(parsedText.label, '으로/로')} 바꿨어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         if (parsedText.preserveOneOccurrence && prevSnapshot.due_at) {
@@ -447,7 +447,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
         ...(task.recurrence_rule ? { recurrence_local_time: null } : {}),
       })) actions.update(task.id, patch);
       setMinutes(null);
-      showToast('시간을 해제했습니다.', {
+      showToast('시간을 지웠어요.', {
         actionLabel: '실행 취소',
         onAction: () => { for (const patch of before) actions.update(task.id, patch); },
       });
@@ -461,7 +461,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
     haptic.tap();
     const before = restoredSchedule(task);
     actions.update(task.id, { recurrence_rule: null, recurrence_mode: 'schedule', recurrence_local_time: null });
-    showToast('반복을 해제했습니다.', {
+    showToast('반복을 해제했어요.', {
       actionLabel: '실행 취소',
       onAction: () => { for (const patch of before) actions.update(task.id, patch); },
     });
@@ -473,7 +473,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
       const prevDuration = task.duration_minutes;
       actions.update(task.id, { duration_minutes: null });
       setDuration(null);
-      showToast('소요 시간을 지웠습니다.', {
+      showToast('소요 시간을 지웠어요.', {
         actionLabel: '실행 취소',
         onAction: () => actions.update(task.id, { duration_minutes: prevDuration }),
       });
@@ -722,7 +722,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
         <View style={[styles.rows, { borderTopColor: colors.border }]}>
           <Row
             icon="clock" label="시간" detail={timeLabel}
-            trailing={rowTrailing(minutes !== null ? '시간 해제' : null, clearTimeRow)}
+            trailing={rowTrailing(minutes !== null ? '시간 지우기' : null, clearTimeRow)}
             onPress={() => setPane('time')} />
           <Row
             icon="repeat" label="반복" detail={repeatLabel ?? '없음'}
@@ -868,7 +868,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
                   {typedMinutes !== null
                     ? formatTime(typedMinutes, timeFormat)
                     : timeError
-                      ? '올바른 시간을 입력해 주세요 (예: 17:30, 오후 5시 반, 정오)'
+                      ? '올바른 시간을 입력해 주세요. (예: 17:30, 오후 5시 반, 정오)'
                       : '예: 17:30, 오후 5시 반, 정오'}
                 </Txt>
               </View>
@@ -878,7 +878,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
               <Button label={current ? '적용' : '오늘로 적용'} onPress={commitTimePane} />
               {minutes !== null ? (
                 <Button
-                  label="시간 해제 (종일)" kind="ghost" icon="x"
+                  label="시간 지우기 (종일)" kind="ghost" icon="x"
                   onPress={() => {
                     setMinutes(null);
                     setTimeText(null);

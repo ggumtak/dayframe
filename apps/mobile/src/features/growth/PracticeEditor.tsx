@@ -77,7 +77,7 @@ export function PracticeEditor({ owner, practice, log, today, wishes, onDone }: 
     <View style={styles.stack}>
       <Field titled label="연습 이름" maxLength={NAME_LIMIT} value={name} onChangeText={setName} />
       {log.copies.map((v, i) => v.kind === 'practice' && v.id === practice.id ? (
-        <Row key={i} label="다른 수정본" detail={[v.name, v.goal, v.unit, v.target].filter(Boolean).join(' · ')}
+        <Row key={i} label="다른 기록" detail={[v.name, v.goal, v.unit, v.target].filter(Boolean).join(' · ')}
           detailBelow onPress={() => {
             setName(v.name);
             setGoal(v.goal ?? '');
@@ -85,18 +85,18 @@ export function PracticeEditor({ owner, practice, log, today, wishes, onDone }: 
             setUnit(v.unit ?? '');
           }} />
       ) : null)}
-      <Field titled label="이루고 싶은 일" multiline value={goal} onChangeText={setGoal} />
+      <Field titled label="목표" multiline value={goal} onChangeText={setGoal} />
       <DayPicker label="목표 날짜" day={target} today={today} onSelect={setTarget} />
       <Field titled label="기록 단위" maxLength={UNIT_LIMIT} value={unit} onChangeText={setUnit} />
       <Divider />
       <SourcePicker link={link} onChange={setLink} excluded={excluded} />
-      {wishId ? <Row icon="star" label={wish?.title ?? '연결을 확인할 수 없어요'} detail="연결 해제" detailBelow
+      {wishId ? <Row icon="star" label={wish?.title ?? '연결을 확인할 수 없어요.'} detail="연결 해제" detailBelow
         onPress={() => { setWish(undefined); setPick(false); }} /> : null}
       <Action label="버킷리스트에서 연결" open={pick} onPress={() => setPick(!pick)} />
       {pick ? <>
         {wishes?.map(item => <Row key={item.id} label={item.title} radioChecked={item.id === wishId}
           onPress={() => { setWish(item.id); setPick(false); }} />)}
-        {!wishes?.length ? <Txt tone="muted">{wishes ? '아직 소망이 없어요.' : '버킷리스트를 확인할 수 없어요.'}</Txt> : null}
+        {!wishes?.length ? <Txt tone="muted">{wishes ? '아직 버킷리스트가 없어요.' : '버킷리스트를 확인할 수 없어요.'}</Txt> : null}
       </> : null}
       {error}
       <Button label="저장" disabled={!name.trim()} loading={saving} onPress={save} />
@@ -136,11 +136,11 @@ export function PracticeActions({ edit, ...props }: Props & { practice: Practice
   return (
     <>
       <Row icon="edit-2" label="연습 수정" onPress={edit} />
-      {!practice.state ? <Row icon="bookmark" label={practice.pinned ? '고정 해제' : '맨 앞에 고정'}
+      {!practice.state ? <Row icon="bookmark" label={practice.pinned ? '고정 해제' : '맨 위에 고정'}
         onPress={() => change({ pinned: !practice.pinned })} /> : null}
       {practice.state ? <Row icon="play" label="다시 시작" onPress={() => change({ state: undefined })} />
         : <Row icon="pause" label="잠시 쉬기" onPress={() => change({ state: 'paused' })} />}
-      {practice.state !== 'archived' ? <Row icon="archive" label="보관하기" onPress={() => change({ state: 'archived' })} /> : null}
+      {practice.state !== 'archived' ? <Row icon="archive" label="보관" onPress={() => change({ state: 'archived' })} /> : null}
       {error}
     </>
   );

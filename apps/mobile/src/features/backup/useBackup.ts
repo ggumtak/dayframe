@@ -15,10 +15,10 @@ import { readLastBackup, saveLastBackup } from './lastBackup';
 import { transferKey } from './offlineHistory';
 
 const messages = new Map([
-  ['not-json', 'DayFrame 백업 파일을 선택해 주세요.'],
+  ['not-json', 'Dayframe 백업 파일을 선택해 주세요.'],
   ['not-backup', '파일이 손상됐거나 형식이 맞지 않아요. 원본을 확인해 주세요.'],
-  ['newer-version', '더 최신 형식이에요. 앱을 업데이트한 뒤 다시 선택해 주세요.'],
-  ['too-large', '백업 크기 제한을 넘었습니다. 원본 파일을 보관해 주세요.'],
+  ['newer-version', '더 최신 버전의 파일이에요. 앱을 업데이트한 뒤 다시 선택해 주세요.'],
+  ['too-large', '백업 크기 제한을 넘었어요. 원본 파일을 보관해 주세요.'],
   ['owner', '백업을 만든 계정으로 로그인해 주세요.'],
   ['changed', '기록이 바뀌어 중단했어요. 같은 파일로 다시 시도해 주세요.'],
   ['busy', meditationCopy.busy],
@@ -70,7 +70,7 @@ export function useBackup() {
           saveLastBackup(owner, at);
           setLastBackup(at);
         }
-        if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.incompleteNotes ? noteCopy.backupPartial : result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.', { why: 'unseen' });
+        if (result.saved) showToast(result.incompleteSteps ? stepCopy.partial : result.incompleteNotes ? noteCopy.backupPartial : result.partial ? '오프라인 · 기기에 있는 데이터만 저장했어요.' : '백업 파일을 저장했어요.', { why: 'unseen' });
       } else if (action === 'pick') {
         const preview = await transfer.pickBackup(owner);
         if (preview && getToastSnapshot().toast?.tone === 'error') dismissToast();
@@ -78,7 +78,7 @@ export function useBackup() {
       } else if (action === 'import' && pending) {
         const result = await transfer.restoreBackup(owner, pending.file);
         setPending(null);
-        showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.'), { why: 'unseen' });
+        showToast(result.warning || (result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 데이터가 없어요.'), { why: 'unseen' });
       } else if (action === 'send') {
         const result = await transfer.sendPending(owner);
         showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`, { tone: result.failed ? 'error' : 'default', why: 'unseen' });

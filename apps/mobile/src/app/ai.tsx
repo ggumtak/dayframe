@@ -51,9 +51,9 @@ function formatMoment(iso: string, timeFormat: TimeFormat): string {
 async function copyAddress(url: string) {
   try {
     await Clipboard.setStringAsync(url);
-    showCopied('연결 주소를 복사했습니다.');
+    showCopied('연결 주소를 복사했어요.');
   } catch {
-    showToast('복사에 실패했습니다. 주소를 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
+    showToast('복사하지 못했어요. 주소를 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
   }
 }
 
@@ -61,7 +61,7 @@ async function shareAddress(url: string) {
   try {
     await Share.share({ message: url });
   } catch {
-    showToast('공유 창을 열지 못했습니다. 주소를 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
+    showToast('공유 창을 열지 못했어요. 주소를 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
   }
 }
 
@@ -103,7 +103,7 @@ function PersonalAccess({ id }: { id: string }) {
       onPress={() => enabled === false ? setConfirm(true) : change(enabled ? false : undefined)} />
     <ConfirmSheet visible={confirm} title="이 연결에 개인 기록을 공유할까요?"
       message={personalWorkoutAccess}
-      confirmKind="primary" confirmLabel="공유하기" icon="book-open" onClose={() => setConfirm(false)} onConfirm={() => change(true)} />
+      confirmKind="primary" confirmLabel="공유" icon="book-open" onClose={() => setConfirm(false)} onConfirm={() => change(true)} />
   </>;
 }
 
@@ -119,7 +119,7 @@ function McpRecovery({ owner }: { owner: string }) {
   async function restore() {
     if (busy || !choice || claimedAccountId() !== owner) return;
     if (queryClient.isMutating({ mutationKey: ['write'] })) {
-      showToast('보내지 않은 변경을 동기화한 뒤 다시 시도해 주세요.', { tone: 'error' });
+      showToast('아직 보내지 않은 변경 내용이 있어요. 동기화한 뒤 다시 시도해 주세요.', { tone: 'error' });
       return;
     }
     const { operation, expected, habit } = choice;
@@ -133,7 +133,7 @@ function McpRecovery({ owner }: { owner: string }) {
       }
       showToast('이전 상태로 되돌렸어요.', { why: 'unseen' });
     } catch {
-      if (claimedAccountId() === owner) showToast('복원을 확인하지 못했어요. 이후 변경은 덮어쓰지 않아요. 동기화 후 확인해 주세요.', { tone: 'error' });
+      if (claimedAccountId() === owner) showToast('복원됐는지 확인하지 못했어요. 이후 바뀐 내용은 덮어쓰지 않아요. 동기화 후 확인해 주세요.', { tone: 'error' });
     } finally {
       if (claimedAccountId() === owner) await refreshAccount(owner).catch(() => {});
       setBusy(false);
@@ -142,7 +142,7 @@ function McpRecovery({ owner }: { owner: string }) {
 
   return <Card style={{ gap: space.sm }}>
     <Txt variant="bodyStrong">외부 AI 변경 되돌리기</Txt>
-    <Txt variant="small" tone="muted">지난 일 이동과 습관 기록 삭제를 각각 마지막 한 번까지 되돌릴 수 있어요.</Txt>
+    <Txt variant="small" tone="muted">지난 할 일 옮기기와 습관 기록 삭제를 각각 마지막 한 번까지 되돌릴 수 있어요.</Txt>
     {[tasks, entry].map(item => item && <Button key={item.operation} label={item.label}
       kind="secondary" disabled={busy} onPress={() => choose(item)} />)}
     <ConfirmSheet visible={!!choice} title="이전 상태로 되돌릴까요?"
@@ -166,7 +166,7 @@ export default function AiConnections() {
 
   return (
     <Screen>
-      <Header title="외부 AI 연동 (MCP)" wrapTitle left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
+      <Header title="외부 AI 연결" wrapTitle left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
         <Txt variant="small" tone="muted">연결 주소로 할 일·습관·하루 유형·피부와 운동 루틴을 관리하고 집중 기록을 볼 수 있어요.</Txt>
 
@@ -174,14 +174,14 @@ export default function AiConnections() {
           <Card style={{ gap: space.md }}>
             <View style={{ gap: 2 }}>
               <Txt variant="bodyStrong">{fresh.label} 연결 주소</Txt>
-              <Txt variant="small" tone="muted">지금 한 번만 표시됩니다. 외부에 공유하지 마세요.</Txt>
+              <Txt variant="small" tone="muted">지금 한 번만 표시돼요. 외부에 공유하지 마세요.</Txt>
             </View>
             <View style={{ backgroundColor: colors.surfaceMuted, borderRadius: radius.sm, padding: space.md }}>
               <Txt variant="small" selectable accessibilityLabel="연결 주소">{fresh.url}</Txt>
             </View>
             <Button label="연결 주소 복사" icon="copy" onPress={() => void copyAddress(fresh.url)} />
             {Platform.OS !== 'web' ? (
-              <Button label="컴퓨터로 공유하기" kind="secondary" icon="share-2" onPress={() => void shareAddress(fresh.url)} />
+              <Button label="컴퓨터로 공유" kind="secondary" icon="share-2" onPress={() => void shareAddress(fresh.url)} />
             ) : null}
             <Button label="등록 완료" kind="secondary" onPress={() => setFresh(null)} />
           </Card>
@@ -190,7 +190,7 @@ export default function AiConnections() {
             <Button
               label="새 연결 주소 만들기" icon="plus" loading={create.isPending} disabled={full || isPending}
               onPress={() => setChoosing(true)} />
-            {full ? <Txt variant="small" tone="muted">최대 {MAX_CONNECTIONS}개까지 연결할 수 있습니다.</Txt> : null}
+            {full ? <Txt variant="small" tone="muted">최대 {MAX_CONNECTIONS}개까지 연결할 수 있어요.</Txt> : null}
           </View>
         )}
 
@@ -199,7 +199,7 @@ export default function AiConnections() {
           <Txt variant="section" tone="muted">연결된 AI</Txt>
           {isPending ? <Loading /> : isError && !connections ? (
             <Card style={{ gap: space.md }}>
-              <Txt tone="muted">연결 목록을 불러오지 못했습니다.</Txt>
+              <Txt tone="muted">연결 목록을 불러오지 못했어요.</Txt>
               <Button label="다시 시도" kind="secondary" onPress={() => void refetch()} />
             </Card>
           ) : connections?.length ? (
@@ -221,7 +221,7 @@ export default function AiConnections() {
               ))}
             </Card>
           ) : (
-            <Card><Txt tone="muted">아직 연결된 AI가 없습니다.</Txt></Card>
+            <Card><Txt tone="muted">아직 연결된 AI가 없어요.</Txt></Card>
           )}
         </View>
 
@@ -255,7 +255,7 @@ export default function AiConnections() {
       <ConfirmSheet
         visible={!!removing}
         title={(removing?.label ?? '') + ' 연결을 해제할까요?'}
-        message="연결을 해제하면 이 주소는 사용할 수 없습니다."
+        message="연결을 해제하면 이 주소는 사용할 수 없어요."
         confirmLabel="해제"
         onConfirm={() => {
           if (removing) remove.mutate(removing.id);

@@ -118,7 +118,7 @@ export default function FocusBlock() {
               <Chip key={key} label={label} selected={settings.scopes.includes(key)} onPress={() => toggle('scopes', key)} />
             ))}
           </View>
-          <Txt variant="small" tone="muted">뽀모도로는 짧은 휴식까지 유지되고, 긴 휴식·종료 시 풀려요.</Txt>
+          <Txt variant="small" tone="muted">짧은 휴식에는 유지되고, 긴 휴식이 시작되거나 뽀모도로가 끝나면 풀려요.</Txt>
           <Divider />
           <ToggleRow
             label="오늘 루틴 완료까지 계속 차단"
@@ -129,7 +129,7 @@ export default function FocusBlock() {
             onValueChange={(next) => setPersonalPrefs({ focusBlockUntilRoutinesDone: next })} />
         </Card>
 
-        <Section title="허용 앱 · 집중 · 루틴 중 알림" />
+        <Section title="허용 앱 · 집중·루틴 중 알림" />
         <Card style={styles.card}>
           <View style={styles.cardHead}>
             <Txt variant="bodyStrong">허용 앱</Txt>
@@ -140,7 +140,7 @@ export default function FocusBlock() {
             {allowed.map((app) => (
               <Chip
                 key={app.package} icon="x" label={app.label} selected
-                accessibilityLabel={`${app.label} 허용 앱에서 제거`}
+                accessibilityLabel={`${app.label} 허용 앱에서 빼기`}
                 onPress={() => routineApps.set((list) => list.filter((item) => item.package !== app.package))} />
             ))}
             <Chip icon="plus" label="앱 추가" onPress={() => setPicking(true)} />

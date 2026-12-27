@@ -31,7 +31,7 @@ export default function SignIn() {
       if (failure) setError(authMessage(failure));
       else if (!data.session) {
         // The project requires email confirmation before the first sign-in.
-        setNotice('인증 메일을 보냈습니다. 링크를 연 뒤 돌아오면 로그인됩니다.');
+        setNotice('인증 메일을 보냈어요. 링크를 연 뒤 돌아오면 로그인돼요.');
         setMode('sign-in');
         setAwaitingEmail(true);
       }

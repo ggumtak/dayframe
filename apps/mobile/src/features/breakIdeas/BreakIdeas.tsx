@@ -31,7 +31,7 @@ export function BreakIdeasCard({ restEndsAt, breakKey }: { restEndsAt: number; b
     <Card style={{ alignSelf: 'stretch', gap: space.xs }}>
       <View style={styles.head}>
         <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>쉬는 시간에 할 것</Txt>
-        <IconButton name="edit-2" label="쉬는 시간 목록 편집" size={16} color={colors.textMuted} onPress={() => setEditing(true)} />
+        <IconButton name="edit-2" label="쉬는 시간 목록 수정" size={16} color={colors.textMuted} onPress={() => setEditing(true)} />
       </View>
       {list.map((item) => {
         const done = ticked.has(item.id);
@@ -83,9 +83,9 @@ export function BreakIdeasSheet({ visible, onClose }: { visible: boolean; onClos
         {list.map((item, index) => (
           <View key={item.id} style={styles.row}>
             <Txt variant="body" style={{ flex: 1 }}>{item.text}</Txt>
-            <IconButton name="x" label={`${item.text} 지우기`} size={16} color={colors.textMuted} onPress={() => {
+            <IconButton name="x" label={`${item.text} 삭제`} size={16} color={colors.textMuted} onPress={() => {
               const removed = removeBreakIdea(item.id);
-              if (removed) showToast('지웠어요.', { actionLabel: '실행 취소', onAction: () => restoreBreakIdea(removed, index) });
+              if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreBreakIdea(removed, index) });
             }} />
           </View>
         ))}

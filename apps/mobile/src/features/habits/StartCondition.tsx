@@ -93,7 +93,7 @@ export function StartCondition(props: {
 
   const effectiveDaysList = habitDaysList(effectiveDays);
   const effectiveDaysLabel = effectiveDaysList.length > 0 ? habitDaysLabel(effectiveDays, customDayKinds, hiddenBuiltins) : null;
-  const filterCaption = effectiveDaysLabel ? `${effectiveDaysLabel} · 모든 날 습관만 표시돼요` : null;
+  const filterCaption = effectiveDaysLabel ? `${effectiveDaysLabel} · 모든 날 습관만 표시돼요.` : null;
   const emptyOptionsCopy = effectiveDaysLabel
     ? `연결할 수 있는 ${effectiveDaysLabel} · 모든 날 습관이 없어요.`
     : '먼저 연결할 다른 습관을 만들어 주세요.';
@@ -108,9 +108,9 @@ export function StartCondition(props: {
           onChange={onTimePress}
         />
         {after && after !== WAKE && parent ? (
-          <Txt variant="small" tone="muted">‘{parent.name}’ 시간대를 따라요</Txt>
+          <Txt variant="small" tone="muted">‘{parent.name}’ 시간대를 따라요.</Txt>
         ) : after === WAKE ? (
-          <Txt variant="small" tone="muted">기상 후는 아침 시간대를 따라요</Txt>
+          <Txt variant="small" tone="muted">기상 후는 아침 시간대를 따라요.</Txt>
         ) : null}
       </View>
 
@@ -168,7 +168,7 @@ export function StartCondition(props: {
           <View style={[styles.conflictBox, { backgroundColor: colors.dangerSoft }]}>
             <Icon name="alert-circle" size={15} color={colors.danger} />
             <Txt variant="small" tone="danger" style={{ flex: 1 }}>
-              ‘{parent.name}’{josa(parent.name, '은/는')} {habitDaysLabel(parentDays, customDayKinds, hiddenBuiltins)} 습관이라 함께 이어지지 않을 수 있어요
+              ‘{parent.name}’{josa(parent.name, '은/는')} {habitDaysLabel(parentDays, customDayKinds, hiddenBuiltins)} 습관이라 이어지지 않을 수 있어요.
             </Txt>
             <Pressable
               accessibilityRole="button"
@@ -185,7 +185,7 @@ export function StartCondition(props: {
         ) : null}
       </View>
 
-      <Sheet visible={picking} title="어떤 루틴 뒤에 이어서 할까요?" onClose={() => setPicking(false)}>
+      <Sheet visible={picking} title="어떤 습관 뒤에 이어서 할까요?" onClose={() => setPicking(false)}>
         {filterCaption ? (
           <View style={[styles.filterBanner, { backgroundColor: colors.surfaceMuted }]}>
             <Icon name="filter" size={13} color={colors.textMuted} />
@@ -277,7 +277,7 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
   const hasHiddenBuiltins = (hiddenBuiltins?.length ?? 0) > 0;
   const header = (
     <View style={styles.daysHead}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">할 날</Txt>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="하루 유형 관리"
@@ -288,7 +288,7 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
         }}
         style={({ pressed }) => [styles.daysManageBtn, { opacity: pressed ? 0.6 : 1 }]}>
         <Icon name="plus" size={13} color={colors.accentText} />
-        <Txt variant="smallStrong" tone="accent">유형 관리</Txt>
+        <Txt variant="smallStrong" tone="accent">하루 유형 관리</Txt>
       </Pressable>
     </View>
   );
@@ -322,7 +322,7 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
     <View style={{ gap: space.sm }}>
       {header}
       {options.length === 0 ? (
-        <Txt variant="small" tone="muted">활성화된 하루 유형이 없어 모든 날에 나와요.</Txt>
+        <Txt variant="small" tone="muted">사용 중인 하루 유형이 없어 모든 날에 표시돼요.</Txt>
       ) : (
         <>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
@@ -350,7 +350,7 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
           {options.length >= 3 ? (
             <Txt variant="caption" tone="muted">
               {selectedIds.length >= 2
-                ? `${habitDaysLabel(value, custom, hiddenBuiltins)}에 나와요 (복수 선택됨)`
+                ? `${habitDaysLabel(value, custom, hiddenBuiltins)}에 표시돼요 (여러 개 선택).`
                 : '여러 유형을 함께 고를 수 있어요.'}
             </Txt>
           ) : null}
@@ -408,7 +408,7 @@ export function HabitWeekdaysPicker({
   const hasDays = habitDaysList(days).length > 0;
   const daysLabel = hasDays ? habitDaysLabel(days, custom, hiddenBuiltins) : null;
   const conflictWarning = chosen && hasDays && daysLabel && chosen.every((day) => !habitApplies(days, weekdayKind(day, week, custom, hiddenBuiltins)))
-    ? `고른 요일은 보통 ${daysLabel}${josa(daysLabel, '이/가')} 아니라 나오지 않을 수 있어요.`
+    ? `고른 요일은 보통 ${daysLabel}${josa(daysLabel, '이/가')} 아니라 목록에 표시되지 않을 수 있어요.`
     : chosen && cadence === 'weekly' && target && target > chosen.length
       ? `주 ${target}회 목표인데 고른 요일이 ${chosen.length}일뿐이에요.`
       : null;

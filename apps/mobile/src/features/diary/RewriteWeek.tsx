@@ -58,7 +58,7 @@ function RewriteReminder() {
       <Sheet visible={open} onClose={() => setOpen(false)} title="우정잉 일기 알림">
         <ScrollView keyboardShouldPersistTaps="handled" style={styles.shrink}>
           <Txt variant="small" tone="muted" style={{ marginBottom: space.md }}>다시 쓴 날은 알리지 않아요.</Txt>
-          <HabitReminderTimeChips value={rewriteTime} inputLabel="우정잉 일기 알림 시각 직접 입력"
+          <HabitReminderTimeChips value={rewriteTime} inputLabel="우정잉 일기 알림 시간 직접 입력"
             onChange={time => void change(time)} />
         </ScrollView>
       </Sheet>

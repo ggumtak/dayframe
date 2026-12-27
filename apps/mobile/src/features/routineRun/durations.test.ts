@@ -98,7 +98,7 @@ test('multi-subject 뽀모도로 subjects normalize defensively and format rotat
     rest: 5,
     subjects: [{ name: '일본어 공부' }, { name: '독서', minutes: 40 }],
   });
-  assert.equal(pomodoroLabel(two!), '일본어 공부 ↔ 독서 · 25분/5분 · 전체 반복');
+  assert.equal(pomodoroLabel(two!), '일본어 공부 ↔ 독서 · 25분/5분 · 계속 반복');
   assert.equal(pomodoroCycleMinutes(two!), 75);
 
   // Finite cycles + 3 subjects.
@@ -108,7 +108,7 @@ test('multi-subject 뽀모도로 subjects normalize defensively and format rotat
     rounds: 3,
     subjects: [{ name: '일본어' }, { name: '독서' }, { name: '알고리즘' }],
   });
-  assert.equal(pomodoroLabel(three!), '일본어 외 2과목 순환 · 25분/5분 · 3바퀴');
+  assert.equal(pomodoroLabel(three!), '일본어 외 2과목 · 25분/5분 · 3바퀴');
   assert.equal(pomodoroCycleMinutes(three!), 90);
   assert.equal(pomodoroCycleMinutes({ focus: 25, rest: 5 }), 30);
 });

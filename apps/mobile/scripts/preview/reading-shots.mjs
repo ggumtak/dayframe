@@ -176,19 +176,19 @@ export default [
   shot('keyboard-done', 'active', '/', [tap(c.todayOpen), fill(c.inputPage, '130'), { press: 'Enter' }, recorded(130)]),
   // Refreshing the tasks fails while a page is being typed: the sheet and the number stay.
   (base => ({ ...base, initScript: base.initScript + heldTasks, prepare: db => { db.tasks = []; db.completions = []; } }))(
-    shot('refresh-failed', 'active', '/', [text('오늘 할 일 없음'), { measure: async page => {
+    shot('refresh-failed', 'active', '/', [text('오늘 할 일이 없어요.'), { measure: async page => {
       await page.evaluate(() => { window.holdTasks = true; });
       await page.keyboard.press('r');
       await page.waitForFunction(() => !!window.failTasks, undefined, { timeout: 4000 });
     } }, tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
       await page.evaluate(() => { window.failTasks(); });
-      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'attached', timeout: 8000 });
+      await page.getByText('불러오지 못했어요.').first().waitFor({ state: 'attached', timeout: 8000 });
       const value = await page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
       if (value !== '130') throw Error('The typed page was lost: ' + value);
     } }, { snap: 'typed' }, tap(c.save), recorded(130)])),
   // Nothing of the tasks is on the device and their first load failed: trying again keeps the sheet too.
   (base => ({ ...base, initScript: base.initScript + 'window.failFirst = true;' + heldTasks }))(
-    shot('refresh-retry', 'active', '/', [text('불러오지 못했습니다'), tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
+    shot('refresh-retry', 'active', '/', [text('불러오지 못했어요.'), tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
       await page.evaluate(() => {
         window.tasksFail = false;
         window.failTasks = undefined;
@@ -199,11 +199,11 @@ export default [
         }
       });
       await page.waitForFunction(() => !!window.failTasks, undefined, { timeout: 4000 });
-      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'detached', timeout: 4000 });
+      await page.getByText('불러오지 못했어요.').first().waitFor({ state: 'detached', timeout: 4000 });
       const value = () => page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
       if (await value() !== '130') throw Error('The typed page was lost while trying again');
       await page.evaluate(() => window.failTasks());
-      await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'attached', timeout: 4000 });
+      await page.getByText('불러오지 못했어요.').first().waitFor({ state: 'attached', timeout: 4000 });
       if (await value() !== '130') throw Error('The typed page was lost after trying again');
     } }, tap(c.save), recorded(130)])),
   shot('new-goal', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), text(c.goalChoice(1, 4))]),

@@ -89,7 +89,7 @@ const hourLabel = (hour: number, timeFormat: TimeFormat) =>
 function formatTimeRange(start: number, actualDuration: number, timeFormat: TimeFormat): string {
   const endTotal = start + actualDuration;
   const endLabel = endTotal >= 1440
-    ? `익일 ${formatTime(endTotal % 1440, timeFormat)}`
+    ? `다음 날 ${formatTime(endTotal % 1440, timeFormat)}`
     : formatTime(endTotal, timeFormat);
   return `${formatTime(start, timeFormat)} ~ ${endLabel}`;
 }
@@ -567,7 +567,7 @@ function HorizontalTaskBar({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={(preview ? '반복 예정 ' : completed ? '완료됨 ' : '') + rangeLabel + ' ' + task.title}
-          accessibilityHint={resizable ? '길게 눌러 이동하거나 오른쪽 끝을 끌어 소요 시간을 조절할 수 있습니다' : !completed && !preview && onRescheduleTime ? '누르면 빠른 조작, 길게 눌러 옮기면 시간을 바꿀 수 있습니다' : undefined}
+          accessibilityHint={resizable ? '길게 눌러 옮기거나 오른쪽 끝을 끌어 소요 시간을 조절할 수 있어요.' : !completed && !preview && onRescheduleTime ? '누르면 메뉴를 열고, 길게 눌러 옮기면 시간을 바꿀 수 있어요.' : undefined}
           onPress={() => {
             if (pressBlocked()) return;
             haptic.tap();
@@ -785,17 +785,17 @@ export function Timeline({
       if (slot !== null && canUseSlot(task, target, slot)) {
         const label = (dayOrder === 0 ? '내일' : target.month + '/' + target.day) + ' ' + formatTime(slot, timeFormat);
         showToast('빈 시간이 부족해요.', {
-          actionLabel: label + ' 이동',
+          actionLabel: label + '에 넣기',
           onAction: () => {
             if (canUseSlot(task, target, slot)) flow.reschedule(task, target, slot);
-            else showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
+            else showToast('시간이나 먼저 끝낼 일이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
           },
         });
         return;
       }
     }
     showToast(dayOrder < 0 ? '이미 지난 날짜예요.' : '이날은 남은 빈 시간이 부족해요.', {
-      actionLabel: '날짜 변경', onAction: () => onSchedule(task),
+      actionLabel: '날짜 바꾸기', onAction: () => onSchedule(task),
     });
   };
   const allDay = useMemo(() => tasks.filter((task) => task.all_day), [tasks]);
@@ -965,7 +965,7 @@ export function Timeline({
   const handleUncomplete = useCallback((task: Task, occurrenceDueAt: string | null) => {
     flow.uncomplete(task, occurrenceDueAt);
     haptic.tap();
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸습니다.`, {
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -1070,8 +1070,8 @@ export function Timeline({
     const undo = flow.reschedule(target, logicalDay, null, { silent: true });
     showToast(
       isRecurringSeries
-        ? `반복 할 일 ‘${target.title}’의 일정을 종일로 바꿨습니다.`
-        : `‘${target.title}’${josa(target.title, '을/를')} 종일 할 일로 옮겼습니다.`,
+        ? `반복 할 일 ‘${target.title}’의 일정을 종일로 바꿨어요.`
+        : `‘${target.title}’${josa(target.title, '을/를')} 종일 할 일로 옮겼어요.`,
       {
         actionLabel: '실행 취소',
         onAction: undo,
@@ -1105,8 +1105,8 @@ export function Timeline({
       {overdueCount > 0 && onPlanOverdue && onMoveOverdueToday ? (
         <OverdueBar
           count={overdueCount} separator
-          onSpread={onPlanOverdue} spreadLabel={`기한이 지난 할 일 ${overdueCount}개 일정 분산`}
-          onMoveToday={onMoveOverdueToday} moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
+          onSpread={onPlanOverdue} spreadLabel={`지난 할 일 ${overdueCount}개 여러 날로 나누기`}
+          onMoveToday={onMoveOverdueToday} moveTodayLabel="지난 할 일 모두 오늘로 옮기기" />
       ) : null}
 
       {dailySummary || onQuickAdd ? (
@@ -1144,7 +1144,7 @@ export function Timeline({
                     name="clock" label={task.title + ' 시간 정하기'} size={14} color={colors.textMuted}
                     onPress={() => {
                       if (!mayPlace(task, logicalDay)) {
-                        showToast('먼저 할 일을 마친 뒤 배치해 주세요.', { why: 'blocked' });
+                        showToast('먼저 끝낼 일을 마친 뒤 시간을 정해 주세요.', { why: 'blocked' });
                         return;
                       }
                       const searchFrom = dayOrder === 0 ? nowMinutes : FUTURE_AUTO_PLACE_START;
@@ -1486,14 +1486,14 @@ export function Timeline({
                   onComplete(target);
                 }} />
               <Row
-                icon="calendar" label="일정 변경"
+                icon="calendar" label="일정 바꾸기"
                 onPress={() => {
                   const target = pickedTask;
                   setPickedTaskId(null);
                   onSchedule(target);
                 }} />
               <Row
-                icon="slash" label="종일로 빼기"
+                icon="slash" label="시간 지우기 (종일)"
                 detail={pickedTask.recurrence_rule ? '반복 전체' : undefined}
                 onPress={movePickedToAllDay} />
               <Row
@@ -1523,9 +1523,9 @@ export function Timeline({
         }} />
       <ConfirmSheet
         visible={!!confirmAllDayRepeat && !pickedTask}
-        title="반복 일정의 시간을 비울까요?"
-        message={confirmAllDayRepeat ? `‘${confirmAllDayRepeat.title}’의 앞으로 반복되는 일정도 모두 종일 할 일로 바뀝니다.` : undefined}
-        confirmLabel="종일로 변경"
+        title="반복 일정의 시간을 지울까요?"
+        message={confirmAllDayRepeat ? `‘${confirmAllDayRepeat.title}’의 앞으로 반복되는 일정도 모두 종일 할 일로 바뀌어요.` : undefined}
+        confirmLabel="종일로 바꾸기"
         confirmKind="primary"
         icon="calendar"
         onConfirm={() => {
@@ -1538,11 +1538,11 @@ export function Timeline({
       <ConfirmSheet
         visible={!!confirmFocusDelete && !pickedFocus}
         title="집중 기록을 삭제할까요?"
-        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        message="집중 합계에서도 빠져요. 삭제하면 되돌릴 수 없어요."
         onConfirm={() => {
           if (!confirmFocusDelete) return;
           deleteFocus.mutate(confirmFocusDelete.id);
-          sayDone('집중 기록을 삭제했습니다.');
+          sayDone('집중 기록을 삭제했어요.');
         }}
         onClose={() => setConfirmFocusDelete(null)} />
     </View>

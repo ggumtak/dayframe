@@ -63,7 +63,7 @@ export default [
   shot('paused', data(20, { pause: true })),
   shot('broken', data(5, { broken: true }), [{ scroll: 700 }]),
   shot('offline', keys, [...create, ...first], { initScript: offline }),
-  shot('small', data(5), [{ snap: 'bar' }, tap('더')], { viewport: { width: 320, height: 640 } }),
+  shot('small', data(5), [{ snap: 'bar' }, tap('아래 탭 더 보기')], { viewport: { width: 320, height: 640 } }),
   shot('small-large', keys, [{ snap: 'empty' }, ...create, { snap: 'practice' }, ...first, { wait: 4600 }],
     { viewport: { width: 320, height: 640 }, initScript: rpc + largeText }),
   shot('regular', data(20, { year: true, weekly: true }), undefined, { viewport: { width: 390, height: 844 } }),

@@ -46,11 +46,11 @@ export default function GestureSettings() {
     const token = presetInput.trim().slice(0, 40);
     if (!token) return;
     if (prefs.quickAddPresets.includes(token)) {
-      showToast('이미 등록된 버튼입니다.', { why: 'blocked' });
+      showToast('이미 등록된 버튼이에요.', { why: 'blocked' });
       return;
     }
     if (prefs.quickAddPresets.length >= MAX_QUICK_ADD_PRESETS) {
-      showToast(`빠른 입력 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`, { why: 'blocked' });
+      showToast(`빠른 추가 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있어요.`, { why: 'blocked' });
       return;
     }
     haptic.tap();
@@ -59,12 +59,12 @@ export default function GestureSettings() {
   };
 
   return (
-    <SettingsPage title="빠른 추가 · 제스처">
+    <SettingsPage title="빠른 추가 · 밀기 동작">
       <SettingsGroup title="빠른 추가" list>
         <ChoiceBlock<NewTaskDate>
           inline
           icon="calendar"
-          label="기본 마감일"
+          label="기본 날짜"
           options={NEW_TASK_DATE_OPTIONS}
           value={newTaskDate}
           onChange={setNewTaskDate} />
@@ -82,10 +82,10 @@ export default function GestureSettings() {
           label="연속 추가" description="켜 두면 할 일을 추가한 뒤에도 입력창이 열려 있어요."
           value={prefs.quickAddKeepOpen} onValueChange={(quickAddKeepOpen) => setPersonalPrefs({ quickAddKeepOpen })} />
         <Divider />
-        <Spot name="빠른 입력 버튼">
+        <Spot name="빠른 추가 버튼">
           <View style={styles.presetBlock}>
             <View style={styles.labelRow}>
-              <Txt variant="body">빠른 입력 버튼</Txt>
+              <Txt variant="body">빠른 추가 버튼</Txt>
               <Txt variant="caption" tone="faint" tabular>{prefs.quickAddPresets.length}/{MAX_QUICK_ADD_PRESETS}</Txt>
             </View>
             {prefs.quickAddPresets.length > 0 ? (
@@ -97,12 +97,12 @@ export default function GestureSettings() {
                 ))}
               </View>
             ) : (
-              <Txt variant="small" tone="faint">등록된 버튼 없음</Txt>
+              <Txt variant="small" tone="faint">등록된 버튼이 없어요.</Txt>
             )}
             <View style={styles.presetInputRow}>
               <TextInput
                 value={presetInput} onChangeText={setPresetInput} onSubmitEditing={addPreset} returnKeyType="done" maxLength={40}
-                accessibilityLabel="빠른 입력 버튼 추가" placeholder="#업무, 오후 2시, 15분간" placeholderTextColor={colors.textFaint}
+                accessibilityLabel="빠른 추가 버튼 추가" placeholder="#업무, 오후 2시, 15분간" placeholderTextColor={colors.textFaint}
                 style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily }]} />
               <Button
                 label="추가" kind="secondary" style={styles.addBtn} onPress={addPreset}
@@ -117,31 +117,31 @@ export default function GestureSettings() {
         </Spot>
       </SettingsGroup>
 
-      <SettingsGroup title="할 일 스와이프" list>
+      <SettingsGroup title="할 일 밀기 동작" list>
         <ChoiceBlock
           icon="arrow-right"
-          label="오른쪽 스와이프" options={SWIPE_RIGHT_OPTIONS} value={prefs.swipeLeft}
+          label="오른쪽으로 밀기" options={SWIPE_RIGHT_OPTIONS} value={prefs.swipeLeft}
           description="바로 실행되고, 실행 취소할 수 있어요."
           onChange={(swipeLeft) => setPersonalPrefs({ swipeLeft })} />
         <Divider />
         <ChoiceBlock
           icon="arrow-left"
-          label="왼쪽 스와이프 · 첫 번째 버튼" options={SWIPE_BUTTON_1_OPTIONS} value={prefs.swipeRightPrimary}
+          label="왼쪽으로 밀기 · 첫 번째 버튼" options={SWIPE_BUTTON_1_OPTIONS} value={prefs.swipeRightPrimary}
           disabled={prefs.swipeRightSecondary === 'none' ? [] : [prefs.swipeRightSecondary as typeof prefs.swipeRightPrimary]}
           onChange={(swipeRightPrimary) => setPersonalPrefs({ swipeRightPrimary })} />
         <Divider />
         <ChoiceBlock
           icon="chevrons-left"
-          label="왼쪽 스와이프 · 두 번째 버튼" options={SWIPE_BUTTON_2_OPTIONS} value={prefs.swipeRightSecondary}
+          label="왼쪽으로 밀기 · 두 번째 버튼" options={SWIPE_BUTTON_2_OPTIONS} value={prefs.swipeRightSecondary}
           disabled={prefs.swipeRightPrimary === 'none' ? [] : [prefs.swipeRightPrimary as typeof prefs.swipeRightSecondary]}
           description="첫 번째 버튼과 같은 동작은 고를 수 없어요."
           onChange={(swipeRightSecondary) => setPersonalPrefs({ swipeRightSecondary })} />
       </SettingsGroup>
 
-      <SettingsGroup title="촉감" list>
+      <SettingsGroup title="터치 진동" list>
         <ToggleRow
           icon="smartphone"
-          label="진동 피드백" value={hapticsOn}
+          label="터치 진동" value={hapticsOn}
           onValueChange={(next) => {
             setHapticsEnabled(next);
             if (next) haptic.tap();
@@ -149,14 +149,14 @@ export default function GestureSettings() {
       </SettingsGroup>
 
       <ResetDefaults
-        screen="빠른 추가 · 제스처"
-        items={['기본 마감일', '기본 목록', '연속 추가', '빠른 입력 버튼', '스와이프', '진동 피드백']}
+        screen="빠른 추가 · 밀기 동작"
+        items={['기본 날짜', '기본 목록', '연속 추가', '빠른 추가 버튼', '밀기 동작', '터치 진동']}
         isDefault={groupIsDefault({ ...prefs, quickAddDefaultProjectId: activeProjectId }, 'gestures') && newTaskDate === 'today' && hapticsOn}
         onReset={() => {
           setPersonalPrefs(groupDefaults('gestures'));
           if (newTaskDate !== 'today') setNewTaskDate('today');
           setHapticsEnabled(true);
-          sayDone('빠른 추가 · 제스처를 기본값으로 되돌렸습니다.');
+          sayDone('빠른 추가 · 밀기 동작 설정을 기본값으로 되돌렸어요.');
         }} />
     </SettingsPage>
   );

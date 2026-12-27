@@ -85,7 +85,7 @@ export function WeekEditor({ owner, draft, close, log, scheduled, today }: Props
       {!text && prior ? <Row icon="rotate-ccw" label="지난 다짐 이어서" detail={prior.text} detailBelow onPress={() => set(prior.text)} /> : null}
       {!text && note ? <Row icon="book-open" label="실수노트 다짐 가져오기" detail={note} detailBelow onPress={() => set(note)} /> : null}
       {before ? log.copies.map((v, i) => v.kind === 'week' && v.id === before.id ? (
-        <Row key={i} label="다른 수정본" detail={v.text} detailBelow onPress={() => set(v.text)} />
+        <Row key={i} label="다른 기록" detail={v.text} detailBelow onPress={() => set(v.text)} />
       ) : null) : null}
       {past && before ? <View style={styles.wrap}>
         {(['done', 'some', 'closed'] as const).map(r => <Chip key={r} label={results[r]} selected={result === r}
@@ -153,7 +153,7 @@ function TaskResult({ item, id, schedule }: { item: Commitment; id: string; sche
     onPress={() => router.push({ pathname: '/task/[id]', params: { id } })} />;
   if (item.plan && !item.plan.queued) return <Action label="시간 다시 고르기" onPress={schedule} />;
   if (checking || isLoading) return <Txt variant="small" tone="muted">할 일 확인 중</Txt>;
-  return <Row icon="refresh-cw" label="연결한 할 일을 확인할 수 없어요" detail="다시 확인" detailBelow
+  return <Row icon="refresh-cw" label="연결한 할 일을 확인할 수 없어요." detail="다시 확인" detailBelow
     onPress={() => { void refetch(); void refreshDone(); }} />;
 }
 

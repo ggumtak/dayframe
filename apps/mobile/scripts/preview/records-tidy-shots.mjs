@@ -94,18 +94,18 @@ export default [
   ].map(([change, rows]) => ({
     ...shared, name: 'records-' + (clear ? 'clear-' : 'mark-') + change, path: '/diary?section=insight',
     storage: clear ? active : storage, viewport: narrow, steps: [
-      tap((clear ? '하루의 다짐: ' : '다짐: ') + text), { fill: { label: '내용 고치기', value: '내 문구' } },
+      tap((clear ? '하루의 다짐: ' : '다짐: ') + text), { fill: { label: '내용 수정', value: '내 문구' } },
       remote(rows),
       { measure: async page => {
         const before = await page.evaluate(k => window.previewRecord(k), key);
-        await page.getByLabel(clear ? '할 일에서 내리기' : '할 일에 띄우기', { exact: true }).click({ timeout: 3000 });
+        await page.getByLabel(clear ? '할 일에서 숨기기' : '할 일에 표시', { exact: true }).click({ timeout: 3000 });
         if (clear || change === 'edit') {
           await page.waitForFunction(([k, id]) => window.previewRecord(k)?.payload?.id === id,
             [marker, clear ? null : 'r1'], { timeout: 5000 });
         } else {
-          await page.getByText('다짐이 바뀌어 표시를 변경하지 못했어요.', { exact: true }).waitFor({ timeout: 3000 });
+          await page.getByText('다짐이 바뀌어 표시를 바꾸지 못했어요.', { exact: true }).waitFor({ timeout: 3000 });
         }
-        const field = page.getByLabel('내용 고치기', { exact: true });
+        const field = page.getByLabel('내용 수정', { exact: true });
         if (!await field.isVisible() || await field.inputValue() !== '내 문구') throw Error('Marker lost the draft');
         const [disk, server] = await page.evaluate(k => [localStorage.getItem(k), window.previewRecord(k)], key);
         if (disk !== JSON.stringify(rows) || JSON.stringify(server) !== JSON.stringify(before)) throw Error('Marker wrote insights');
@@ -188,7 +188,7 @@ export default [
     ] },
   { ...shared, name: 'records-clock', path: '/diary?section=thought', steps: [
     { measure: async page => {
-      await page.locator('[aria-label^="현재 시각 "][aria-label$=" 넣기"]').first().click({ timeout: 3000 });
+      await page.locator('[aria-label^="현재 시간 "][aria-label$=" 넣기"]').first().click({ timeout: 3000 });
       const body = page.getByLabel('관찰일기 본문', { exact: true });
       if (!/\d{2}:\d{2}/.test(await body.inputValue())) throw Error('Missing timestamp');
     } },
@@ -202,7 +202,7 @@ export default [
       ...['thought', 'mistake', 'rewrite'].map(section => shot(section, '/diary?section=' + section, [strip])),
       shot('collection', '/diary', [tap('노트함'), expect('깨달음')]),
       { ...shot('box-large', '/diary?section=box', [expect('깨달음'), expect('모든 기록 검색')]), initScript: rpc + releases + largeText },
-      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('할 일에 띄우기'), expect('할 일에서 내리기'), tap('취소'), seeResolution]),
+      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('할 일에 표시'), expect('할 일에서 숨기기'), tap('취소'), seeResolution]),
       shot('today-empty', '/', [{ rejectText: '하루의 다짐' }]),
       shot('today', '/', [seeResolution], active),
     ];

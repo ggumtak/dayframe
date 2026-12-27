@@ -26,11 +26,11 @@ export default [
     { expectText: quickAddCopy.defaultDate('오늘') },
   ] },
   { name: 'quick-add-checklist', path: '/', viewport, steps: [
-    open, type('장보기 오늘\n- 우유\n- 계란'), { click: { text: '체크리스트 (2)' } }, { expectText: '하위 항목 2개' },
+    open, type('장보기 오늘\n- 우유\n- 계란'), { click: { text: '체크리스트 (2)' } }, { expectText: '하위 작업 2개' },
   ] },
   { name: 'quick-add-plain', path: '/', viewport, steps: [
-    open, type('오늘 저녁 7시 회의'), tap('더 많은 옵션'), { click: { text: '자동 인식 끄기' } },
-    { expectText: '자동 인식 꺼짐' }, labels([], applied),
+    open, type('오늘 저녁 7시 회의'), tap('더 많은 설정'), { click: { text: '입력 자동 인식 끄기' } },
+    { expectText: '입력 자동 인식 꺼짐' }, labels([], applied),
   ] },
   // A soft keyboard takes the lower half of the screen.
   { name: 'quick-add-keyboard', path: '/', viewport, steps: [
@@ -44,7 +44,7 @@ export const listKindSteps = {
   }) },
   steps: [open, type('치약 사기 #업무'),
     { measure: async page => {
-      if (await page.getByRole('radio', { name: '체크만' }).getAttribute('aria-checked') !== 'true') {
+      if (await page.getByRole('radio', { name: '간단 체크' }).getAttribute('aria-checked') !== 'true') {
         throw new Error('List default not selected');
       }
     } }, { snap: 'preset' }, { measure: page => page.getByRole('radio', { name: '집중' }).click() },

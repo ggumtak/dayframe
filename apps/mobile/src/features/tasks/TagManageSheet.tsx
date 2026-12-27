@@ -62,25 +62,25 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
       return;
     }
     if ((tags ?? []).some((item) => item.id !== target.id && item.name.toLowerCase() === name.toLowerCase())) {
-      showToast('같은 이름의 태그가 이미 있습니다.', { tone: 'error' });
+      showToast('같은 이름의 태그가 이미 있어요.', { tone: 'error' });
       return;
     }
     haptic.success();
     actions.rename(target.id, name);
-    sayDone(`태그 이름을 @${name}${josa(name, '으로/로')} 바꿨습니다.`);
+    sayDone(`태그 이름을 @${name}${josa(name, '으로/로')} 바꿨어요.`);
     finish();
   };
 
   const remove = (target: Tag) => {
     haptic.warning();
     actions.remove(target.id);
-    sayDone(`@${target.name} 태그를 삭제했습니다.`);
+    sayDone(`@${target.name} 태그를 삭제했어요.`);
     finish();
   };
 
   const title = stage.kind === 'list' ? '태그 관리'
     : stage.kind === 'rename' ? '태그 이름'
-      : stage.kind === 'confirm' ? `@${stage.tag.name} 삭제` : '@' + stage.tag.name;
+      : stage.kind === 'confirm' ? `@${stage.tag.name} 태그를 삭제할까요?` : '@' + stage.tag.name;
 
   return (
     <Sheet visible={visible} onClose={stepBack} title={stage.kind === 'confirm' ? undefined : title}>
@@ -97,11 +97,11 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
                 }} />
             ))}
           </ScrollView>
-        ) : <Txt variant="small" tone="muted" style={{ paddingBottom: space.md }}>태그 없음</Txt>
+        ) : <Txt variant="small" tone="muted" style={{ paddingBottom: space.md }}>아직 태그가 없어요.</Txt>
       ) : stage.kind === 'actions' ? (
         <>
           <Row
-            icon="edit-2" label="이름 변경"
+            icon="edit-2" label="이름 바꾸기"
             onPress={() => {
               setDraft(stage.tag.name);
               setStage({ kind: 'rename', tag: stage.tag });
@@ -123,7 +123,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
         </View>
       ) : (
         <>
-          <ConfirmBody title={title} message="할 일에서 이 태그가 빠집니다. 되돌릴 수 없습니다." />
+          <ConfirmBody title={title} message="할 일에서 이 태그가 빠져요. 삭제하면 되돌릴 수 없어요." />
           <View style={{ gap: space.sm }}>
             <Button label="삭제" kind="danger" onPress={() => remove(stage.tag)} />
             <Button label="취소" kind="secondary" onPress={stepBack} />

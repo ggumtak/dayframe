@@ -17,8 +17,8 @@ const skin = 'local/skin-v1/' + USER_ID + '/dayframe-skin-v1';
 const stored = (key) => (page) => page.evaluate((k) => { const row = JSON.parse(localStorage.getItem(k)); return row.pending ?? row.base; }, key);
 const views = [[360, 780], [320, 720]];
 
-const start = (area) => [...saveKey(), { click: { label: '자유 부탁' } }, ...(area ? [{ click: { label: '자료' } }, { click: { label: area } }] : []),
-  { fill: { label: '자유 부탁 메시지', value: '기록이랑 루틴 고쳐 줘' } }, { click: { label: '보내기' } }, { wait: 900 }];
+const start = (area) => [...saveKey(), { click: { label: '자유 대화' } }, ...(area ? [{ click: { label: '자료' } }, { click: { label: area } }] : []),
+  { fill: { label: '자유 대화 메시지', value: '기록이랑 루틴 고쳐 줘' } }, { click: { label: '보내기' } }, { wait: 900 }];
 const undo = [{ click: { text: '실행 취소' } }, { wait: 800 }];
 
 export default views.flatMap(([width, height]) => [

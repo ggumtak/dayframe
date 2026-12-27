@@ -198,10 +198,10 @@ export function HabitBatchBar({
     setSheet(null);
     const activeSubject = activeSelected.length === 1 ? `‘${activeSelected[0].name}’` : `습관 ${activeSelected.length}개`;
     const message = status === 'completed'
-      ? `${activeSubject} 오늘 완료했습니다.`
+      ? `${activeSubject} 오늘 완료했어요.`
       : status === 'skipped'
-        ? `${activeSubject} 오늘 건너뛰었습니다.`
-        : `${activeSubject} 오늘 쉬어가기로 표시했습니다.`;
+        ? `${activeSubject} 오늘 건너뛰었어요.`
+        : `${activeSubject} 오늘 쉬어가기로 표시했어요.`;
     showToast(message, {
       cheer: status === 'completed',
       actionLabel: '실행 취소',
@@ -233,8 +233,8 @@ export function HabitBatchBar({
     setSheet(null);
     showToast(
       single
-        ? `${subject} 시간대를 ${withJosa(groupLabel, '으로/로')} 바꿨습니다.`
-        : `습관 ${count}개를 ${withJosa(groupLabel, '으로/로')} 묶었습니다.`,
+        ? `${subject} 시간대를 ${withJosa(groupLabel, '으로/로')} 바꿨어요.`
+        : `습관 ${count}개의 시간대를 ${withJosa(groupLabel, '으로/로')} 바꿨어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -275,7 +275,7 @@ export function HabitBatchBar({
     }
 
     setSheet(null);
-    showToast(`습관 ${activeSelected.length}개를 순서대로 루틴으로 묶었습니다.`, {
+    showToast(`습관 ${activeSelected.length}개를 순서대로 루틴으로 묶었어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         haptic.light();
@@ -301,8 +301,8 @@ export function HabitBatchBar({
     setSheet(null);
     showToast(
       linkedSelected.length === 1
-        ? `‘${linkedSelected[0].name}’ 루틴 연결을 해제했습니다.`
-        : `습관 ${linkedSelected.length}개의 루틴 연결을 해제했습니다.`,
+        ? `‘${linkedSelected[0].name}’ 루틴 연결을 해제했어요.`
+        : `습관 ${linkedSelected.length}개의 루틴 연결을 해제했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -353,7 +353,7 @@ export function HabitBatchBar({
     const restoreWeekdays = weekdaysTouched;
     setSheet(null);
     showToast(
-      single ? `${subject} 요일·나오는 날을 바꿨습니다.` : `습관 ${count}개의 요일·나오는 날을 바꿨습니다.`,
+      single ? `${subject} 할 날을 바꿨어요.` : `습관 ${count}개의 할 날을 바꿨어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -374,7 +374,7 @@ export function HabitBatchBar({
   const batchPriority = (priority: Priority) => {
     const before = getHabitMetaMap();
     for (const { id } of selected) setHabitMeta(id, { priority });
-    showToast(`습관 ${count}개 · 우선순위 ${priorityLabel(priority)}`, {
+    showToast(`습관 ${count}개의 우선순위를 바꿨어요. (${priorityLabel(priority)})`, {
       actionLabel: '실행 취소',
       onAction: () => {
         for (const { id } of selected) setHabitMeta(id, { priority: before[id]?.priority });
@@ -397,7 +397,7 @@ export function HabitBatchBar({
     }
     setSheet(null);
     showToast(
-      `${subject} 루틴 시간을 ${withJosa(preset.label, '으로/로')} 설정했습니다.`,
+      `${subject} 루틴 시간을 ${withJosa(preset.label, '으로/로')} 설정했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -431,7 +431,7 @@ export function HabitBatchBar({
 
     setSheet(null);
     showToast(
-      targets.length === 1 ? `‘${targets[0].name}’ 보관했습니다.` : `습관 ${targets.length}개를 보관했습니다.`,
+      targets.length === 1 ? `‘${targets[0].name}’ 보관했어요.` : `습관 ${targets.length}개를 보관했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -463,7 +463,7 @@ export function HabitBatchBar({
 
     setSheet(null);
     showToast(
-      targets.length === 1 ? `‘${targets[0].name}’ 보관을 해제했습니다.` : `습관 ${targets.length}개의 보관을 해제했습니다.`,
+      targets.length === 1 ? `‘${targets[0].name}’ 보관을 해제했어요.` : `습관 ${targets.length}개의 보관을 해제했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -483,7 +483,7 @@ export function HabitBatchBar({
     for (const habit of targets) {
       habitActions.remove(habit.id);
     }
-    sayDone(targets.length === 1 ? `‘${targets[0].name}’ 삭제했습니다.` : `습관 ${targets.length}개를 삭제했습니다.`);
+    sayDone(targets.length === 1 ? `‘${targets[0].name}’ 삭제했어요.` : `습관 ${targets.length}개를 삭제했어요.`);
     onCancel();
   };
 
@@ -532,7 +532,7 @@ export function HabitBatchBar({
   const isWeekend = chosenKey === '6,7';
   const showWeekdaysUnset = weekdaysMixed && !weekdaysTouched;
   const weekdaySummary = showWeekdaysUnset
-    ? '혼합'
+    ? '서로 다름'
     : !chosenWeekdays
       ? '매일'
       : isWorkdays
@@ -570,7 +570,7 @@ export function HabitBatchBar({
           <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
           <View style={{ flex: 1 }} />
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onSelectAll}>
-            <Txt variant="smallStrong" tone="muted">{everything ? '선택 해제' : '전체 선택'}</Txt>
+            <Txt variant="smallStrong" tone="muted">{everything ? '모두 해제' : '모두 선택'}</Txt>
           </Pressable>
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onCancel} style={{ marginLeft: space.md }}>
             <Txt variant="smallStrong">닫기</Txt>
@@ -600,14 +600,14 @@ export function HabitBatchBar({
           />
           <BatchButton
             icon="calendar"
-            label="요일·날"
-            accessibilityLabel="요일 및 나오는 날 설정"
+            label="할 날"
+            accessibilityLabel="할 날 설정"
             onPress={openScheduleSheet}
           />
           <BatchButton
             icon="more-horizontal"
-            label="더보기"
-            accessibilityLabel="더 많은 작업"
+            label="더 보기"
+            accessibilityLabel="메뉴 더 보기"
             onPress={() => setSheet('more')}
           />
           <BatchButton
@@ -627,7 +627,7 @@ export function HabitBatchBar({
         </View>
       </View>
 
-      <Sheet visible={sheet === 'group'} onClose={() => setSheet(null)} title={single ? '시간대 변경' : `습관 ${count}개 시간대·루틴 묶기`}>
+      <Sheet visible={sheet === 'group'} onClose={() => setSheet(null)} title={single ? '시간대 바꾸기' : `습관 ${count}개 시간대·루틴 묶기`}>
         {HABIT_TIME_GROUPS.map((group) => (
           <Row
             key={group.key}
@@ -651,8 +651,9 @@ export function HabitBatchBar({
             {activeSelected.length >= 2 && onCreateRotation ? (
               <Row
                 icon="repeat"
-                label="번갈아 뽀모도로 묶기"
-                detail="선택한 습관들을 순서대로 교차 실행"
+                label="번갈아 집중으로 묶기"
+                detail="선택한 습관을 순서대로 번갈아 실행"
+                detailBelow
                 onPress={batchCreateRotation}
               />
             ) : null}
@@ -668,14 +669,14 @@ export function HabitBatchBar({
         ) : null}
       </Sheet>
 
-      <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={single ? '요일·나오는 날' : `습관 ${count}개 요일·나오는 날`}>
+      <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={single ? '할 날' : `습관 ${count}개의 할 날`}>
         <View style={{ gap: space.lg }}>
           <View style={{ gap: space.sm }}>
             <View style={styles.sectionHead}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">할 날</Txt>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
                 {daysMixed && !daysTouched ? (
-                  <Txt variant="small" tone="faint">혼합</Txt>
+                  <Txt variant="small" tone="faint">서로 다름</Txt>
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
@@ -687,7 +688,7 @@ export function HabitBatchBar({
                   }}
                   style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 3, opacity: pressed ? 0.6 : 1 }]}>
                   <Icon name="plus" size={13} color={colors.accentText} />
-                  <Txt variant="smallStrong" tone="accent">유형 관리</Txt>
+                  <Txt variant="smallStrong" tone="accent">하루 유형 관리</Txt>
                 </Pressable>
               </View>
             </View>
@@ -805,8 +806,9 @@ export function HabitBatchBar({
           {activeSelected.length >= 2 && onCreateRotation ? (
             <Row
               icon="repeat"
-              label="번갈아 뽀모도로 묶기"
-              detail="선택한 습관들을 순서대로 교차 실행"
+              label="번갈아 집중으로 묶기"
+              detail="선택한 습관을 순서대로 번갈아 실행"
+              detailBelow
               onPress={batchCreateRotation}
             />
           ) : null}
@@ -833,7 +835,7 @@ export function HabitBatchBar({
             </>
           ) : null}
 
-          <Txt variant="eyebrow" tone="muted" style={styles.sheetSubhead}>루틴 시간 일괄 설정</Txt>
+          <Txt variant="eyebrow" tone="muted" style={styles.sheetSubhead}>루틴 시간 한 번에 설정</Txt>
           <View style={[styles.chipRow, { paddingVertical: space.sm }]}>
             {ROUTINE_DURATION_PRESETS.map((preset) => (
               <Chip

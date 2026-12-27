@@ -139,7 +139,7 @@ export function StartAfterSheet({ visible, taskId, targetDate, value, onChange, 
       <ScrollView style={{ maxHeight }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Row
           icon="slash"
-          label="조건 없음"
+          label="먼저 끝낼 일 없음"
           trailing={!effectiveValue ? check : undefined}
           onPress={() => pick(undefined)} />
 

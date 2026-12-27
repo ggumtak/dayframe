@@ -89,10 +89,10 @@ test('todayOverview and todayWidgetItems separate overdue days and track today p
   assert.equal(rows[0].meta, '#업무 · 1/3');
   assert.equal(rows[2].meta, '반복');
   const overview = todayOverview(rows, { date: '2026-11-21', count: 2 }, now, 'Asia/Seoul');
-  assert.equal(overview.subtitle, '11월 21일 (토) · 기한 지남 1 · 오늘 2');
+  assert.equal(overview.subtitle, '11월 21일 (토) · 지난 일 1 · 오늘 2');
   assert.equal(overview.ratio, 0.5);
   assert.deepEqual(todayWidgetItems(rows).map((item) => (item.kind === 'section' ? '# ' + item.label : item.title)), [
-    '# 기한 지남 · 1', '보고서', '# 오늘 · 2', '장보기', '운동',
+    '# 지난 할 일 · 1', '보고서', '# 오늘 · 2', '장보기', '운동',
   ]);
   const cleanOverview = todayOverview(rows.slice(1), { date: '2026-11-21', count: 2 }, now, 'Asia/Seoul');
   assert.equal(cleanOverview.subtitle, '11월 21일 (토) · 오늘 2/4 완료');

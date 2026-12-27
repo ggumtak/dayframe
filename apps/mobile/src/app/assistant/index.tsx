@@ -34,7 +34,7 @@ type ToolChannel = 'organize' | 'plan' | 'breakdown' | 'review';
 
 const TOOLS: readonly { icon: IconName; name: string; tag: string; route: string; channel: ToolChannel }[] = [
   { icon: 'edit-3', name: '메모 정리', tag: '메모 → 할 일', route: AI_ROUTES.organize, channel: 'organize' },
-  { icon: 'clock', name: 'AI 하루 계획', tag: '시간 배치', route: AI_ROUTES.plan, channel: 'plan' },
+  { icon: 'clock', name: 'AI 하루 계획', tag: '빈 시간에 넣기', route: AI_ROUTES.plan, channel: 'plan' },
   { icon: 'layers', name: '큰 일 쪼개기', tag: '단계 나누기', route: AI_ROUTES.breakdown, channel: 'breakdown' },
   { icon: 'bar-chart-2', name: '주간 돌아보기', tag: '7일 요약', route: AI_ROUTES.review, channel: 'review' },
 ];
@@ -62,7 +62,7 @@ function lastAssistantStatus(room: ChatRoom): ChatMessageStatus | null {
 }
 
 function contextExample(source: ScreenOrigin): [string, string] {
-  if (source.taskIds?.length) return ['선택한 일 변경', '선택한 할 일을 내일로 옮겨 줘'];
+  if (source.taskIds?.length) return ['선택한 일 바꾸기', '선택한 할 일을 내일로 옮겨 줘'];
   if (source.habitIds?.length) return ['습관 수정', '선택한 습관의 알림을 오전 8시로 바꿔 줘'];
   switch (source.screen) {
     case 'diary': return ['일기 쓰기', (source.date ?? '오늘') + ' 관찰일기에 이어서 적어 줘. '];
@@ -108,7 +108,7 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="자유 부탁"
+          accessibilityLabel="자유 대화"
           onPress={submitPrompt}
           style={({ pressed }) => [
             styles.sendBtn,
@@ -146,7 +146,7 @@ const ToolRow = memo(function ToolRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={name}
-      accessibilityHint={running ? '진행 중' : needsKey ? tag + ', 키 필요' : tag}
+      accessibilityHint={running ? '진행 중' : needsKey ? tag + ', AI 연결 키 필요' : tag}
       onPress={onPress}
       style={({ pressed }) => [styles.tool, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
       <View style={styles.roomTitleLine}>
@@ -165,7 +165,7 @@ const ToolRow = memo(function ToolRow({
       {needsKey ? (
         <View style={styles.runningBadge}>
           <Icon name="key" size={13} color={colors.textMuted} />
-          <Txt variant="small" tone="muted">키 필요</Txt>
+          <Txt variant="small" tone="muted">AI 연결 키 필요</Txt>
         </View>
       ) : null}
     </Pressable>
@@ -198,10 +198,10 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
   let statusText: string | null = null;
   let statusTone: 'accent' | 'muted' | 'faint' = 'faint';
   if (isRunning) {
-    statusText = '응답 작성 중…';
+    statusText = '답변 작성 중…';
     statusTone = 'accent';
   } else if (pendingDraftCount > 0) {
-    statusText = `적용 대기 ${pendingDraftCount}개`;
+    statusText = `확인 대기 ${pendingDraftCount}개`;
     statusTone = 'accent';
   } else if (status) {
     statusText = ROOM_STATUS_LABEL[status];
@@ -220,7 +220,7 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title === '대화 시작하기' ? '자유 부탁 채팅방 열기' : `${title} 채팅방 열기`}
+      accessibilityLabel={title === '대화 시작하기' ? '자유 대화 열기' : `${title} 열기`}
       onPress={() => onOpen(room.id)}
       style={({ pressed }) => [
         styles.roomRow,
@@ -334,8 +334,8 @@ export default function AssistantHub() {
 
   return (
     <AiScreen
-      title="AI 비서"
-      right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
+      title="AI 비서 에일리"
+      right={<IconButton name="settings" label="에일리 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
       <Card style={{ gap: space.md }}>
         <View style={styles.roomTitleLine}>
           <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flex: 1 }}>
@@ -356,13 +356,13 @@ export default function AssistantHub() {
         ) : (
           <>
             <Txt variant="small" tone="muted">{screen?.description ?? '화면 찾기에서 탭별 기능과 설정 위치를 확인할 수 있어요.'}</Txt>
-            <Pressable accessibilityRole="button" accessibilityLabel="먼저 키를 저장해 주세요" accessibilityHint="Anthropic API 키로 AI 비서 연결"
+            <Pressable accessibilityRole="button" accessibilityLabel="먼저 AI 연결 키를 저장해 주세요" accessibilityHint="AI 연결 키로 에일리 연결"
               onPress={() => router.push(AI_ROUTES.key)}
               style={({ pressed }) => [styles.keyButton, { backgroundColor: colors.accent, opacity: pressed ? 0.7 : 1 }]}>
               <Icon name="key" size={16} color={colors.onAccent} />
-              <Txt variant="bodyStrong" style={{ color: colors.onAccent }}>AI 비서 연결하기</Txt>
+              <Txt variant="bodyStrong" style={{ color: colors.onAccent }}>에일리 연결</Txt>
             </Pressable>
-            <Txt variant="meta" tone="muted">대화와 AI 도구에는 Anthropic API 키가 필요해요.</Txt>
+            <Txt variant="meta" tone="muted">대화와 AI 도구에는 AI 연결 키가 필요해요.</Txt>
           </>
         )}
       </Card>

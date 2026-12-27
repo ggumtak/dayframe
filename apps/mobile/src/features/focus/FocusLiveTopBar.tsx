@@ -471,7 +471,7 @@ function FocusLiveTopBarInner() {
       if (over && meta.sessionKey) {
         haptic.light();
         setDismissedPillKey(meta.sessionKey);
-        showToast('집중 미니 바를 숨겼습니다. 집중 탭에서 다시 볼 수 있어요.', { why: 'unseen' });
+        showToast('집중 타이머 표시를 숨겼어요. 집중 탭에서 다시 볼 수 있어요.', { why: 'unseen' });
         return;
       }
       translateX.set(meta.reduced ? 0 : withSpring(0, SPRING_GENTLE));
@@ -593,7 +593,7 @@ function FocusLiveTopBarInner() {
             <View style={styles.pillRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${accessSummary}, ${expanded ? '컨트롤 접기' : '컨트롤 펼치기'}`}
+              accessibilityLabel={`${accessSummary}, ${expanded ? '버튼 접기' : '버튼 펼치기'}`}
               accessibilityState={{ expanded }}
               onPress={handleToggleExpand}
               style={({ pressed }) => [styles.pillMain, pressed && { opacity: 0.78 }]}>
@@ -661,12 +661,12 @@ function FocusLiveTopBarInner() {
                 {running ? (
                   <>
                     <PillWord strong label={COMPLETE_LABEL[activeTarget?.kind ?? 'none']} background={actionBg} onPress={handleComplete} />
-                    <PillWord label="기록하고 종료" background={actionBg} onPress={handleCancel} />
+                    <PillWord label="기록하고 끝내기" background={actionBg} onPress={handleCancel} />
                   </>
                 ) : (
                   <>
                     <PillWord label="휴식 건너뛰기" background={actionBg} onPress={handleEndRest} />
-                    <PillWord label="+5분" accessibilityLabel="휴식 5분 연장" background={actionBg} onPress={handleExtendBreak} />
+                    <PillWord label="+5분" accessibilityLabel="휴식 5분 늘리기" background={actionBg} onPress={handleExtendBreak} />
                   </>
                 )}
                 <PillWord label="타이머 열기" background={actionBg} onPress={handleOpenFocus} />

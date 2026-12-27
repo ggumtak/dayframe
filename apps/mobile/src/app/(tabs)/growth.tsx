@@ -180,7 +180,7 @@ function PracticeSection({ owner, log, wishes, practiceId, wishId, entryId, acti
       {!p ? (
         <Card style={local.welcome}>
           <Branch count={0} />
-          <Txt variant="heading" style={styles.center}>뭘 키워 볼까요?</Txt>
+          <Txt variant="heading" style={styles.center}>무엇을 연습해 볼까요?</Txt>
           <NewPractice owner={owner} wish={wish} onDone={pick} />
         </Card>
       ) : (
@@ -239,9 +239,9 @@ function Connections({ practice, wishes, edit }: { practice: Practice; wishes?: 
   const task = link?.kind === 'task' ? tasks?.find(v => v.id === link.id) : undefined;
   return (
     <Card style={{ paddingVertical: space.xs }}>
-      {wishId ? <Row icon="star" label={wish?.title ?? '소망을 확인할 수 없어요'} detail={wish ? '버킷리스트' : '연결 수정'} detailBelow
+      {wishId ? <Row icon="star" label={wish?.title ?? '버킷리스트를 확인할 수 없어요.'} detail={wish ? '버킷리스트' : '연결 수정'} detailBelow
         onPress={wish ? () => router.navigate({ pathname: '/diary', params: { section: 'bucket', wish: wish.id, at: String(Date.now()) } }) : edit} /> : null}
-      {link ? <Row icon="link" label={habit?.name ?? task?.title ?? '연결을 확인할 수 없어요'}
+      {link ? <Row icon="link" label={habit?.name ?? task?.title ?? '연결을 확인할 수 없어요.'}
         detail={habit ? '습관' : task ? '할 일' : '연결 수정'} detailBelow
         onPress={habit ? () => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })
           : task ? () => router.push({ pathname: '/task/[id]', params: { id: task.id } }) : edit} /> : null}

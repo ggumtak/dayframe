@@ -21,8 +21,8 @@ export default [
     tomorrow, { wait: 600 }, { click: { label: '할 일 빠른 추가' } }, { fill: { label: '할 일 입력', value: '3시 회의' } }, { wait: 400 },
   ] },
   { name: 'audit-ai-ask', path: '/assistant', steps: [
-    { click: { label: '먼저 키를 저장해 주세요' } }, { fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } },
+    { click: { label: '먼저 AI 연결 키를 저장해 주세요' } }, { fill: { label: 'AI 연결 키', value: KEY } }, { click: { label: '저장' } },
     { wait: 300 }, { click: { label: '뒤로' } }, { fill: { label: '무엇을 도와드릴까요?', value: '내일 할 일 정리해 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
   ] },
 ];

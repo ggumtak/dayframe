@@ -460,7 +460,7 @@ function MistakeTitle({ entry, num }: { entry: MistakeEntry; num: number }) {
 
 function errorMessageFor(kind: AiErrorKind): string {
   if (kind === 'model_unavailable') {
-    return '지금 키로는 정리에 쓰는 AI 모델을 사용할 수 없습니다.';
+    return '지금 AI 연결 키로는 정리에 쓰는 AI 모델을 사용할 수 없어요.';
   }
   return AI_ERROR_TEXT[kind].message;
 }
@@ -494,7 +494,7 @@ export function MistakeNoteView({
   const selectedSaturdayIso = selectedSaturday.toString();
   const isCurrentWeek = selectedSaturdayIso === currentSaturdayIso;
   const memo = memos[selectedSaturdayIso]?.content ?? '';
-  const memoTitle = isCurrentWeek ? '이번 주 메모' : '이 주 메모';
+  const memoTitle = isCurrentWeek ? '이번 주 메모' : '선택한 주 메모';
   const isPastWeek = Temporal.PlainDate.compare(selectedSaturday, currentSaturday) < 0;
   const isReviewDay = isSaturday(today) && isCurrentWeek;
   const reviewFocusMode = isReviewDay || isPastWeek;
@@ -600,7 +600,7 @@ export function MistakeNoteView({
       saveWeeklyMemo(selectedSaturdayIso, result.memo, previous);
       showToast(`개선 방법 ${result.added}개를 메모에 옮겼어요.`, { why: 'unseen' });
     } else {
-      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.', { why: 'blocked' });
+      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '선택한 주에 직접 적은 개선 방법이 아직 없어요.', { why: 'blocked' });
     }
   };
 
@@ -612,7 +612,7 @@ export function MistakeNoteView({
     if (result.ok) {
       haptic.success();
       showToast('메모를 AI로 정리했어요.', {
-        actionLabel: '되돌리기',
+        actionLabel: '실행 취소',
         onAction: () => {
           if (claimedAccountId() === owner) saveWeeklyMemo(selectedSaturdayIso, result.previousMemo, result.organizedMemo);
         },
@@ -648,7 +648,7 @@ export function MistakeNoteView({
     });
     saveMistakeTask(entry.id, createdId);
     haptic.success();
-    showToast('오늘 할 일로 추가했습니다.', {
+    showToast('오늘 할 일로 추가했어요.', {
       actionLabel: '실행 취소',
       onAction: () => {
         if (claimedAccountId() !== owner) return;
@@ -666,7 +666,7 @@ export function MistakeNoteView({
     const created = addInsight('resolve', plan);
     if (!created) return;
     haptic.success();
-    showToast('깨달음에 다짐으로 저장했습니다.', {
+    showToast('깨달음에 다짐으로 저장했어요.', {
       actionLabel: '실행 취소',
       onAction: () => { removeInsight(created.id); },
     });
@@ -755,7 +755,7 @@ export function MistakeNoteView({
     removeMistake(confirmDelete.id);
     dropEditDrafts([`mistake:${confirmDelete.id}`]);
     setConfirmDelete(null);
-    sayDone('실수 기록을 삭제했습니다.');
+    sayDone('실수 기록을 삭제했어요.');
     const remaining = mistakesForWeek(getMistakeStore(), targetWeek);
     // Deleting a mistake must never re-trigger AI organization/splitting; only cancel if the week became empty.
     if (remaining.length === 0) {
@@ -925,7 +925,7 @@ export function MistakeNoteView({
               />
             ) : null}
             <Button
-              label="기록하기"
+              label="저장"
               kind="primary"
               icon="plus"
               disabled={!canAdd}
@@ -1002,7 +1002,7 @@ export function MistakeNoteView({
             <Txt variant="small" tone="muted">{errorMessageFor(organizer.errorKind)}</Txt>
             <View style={styles.errorActions}>
               {KEY_PROBLEM_KINDS.has(organizer.errorKind) && organizer.errorKind !== 'model_unavailable' ? (
-                <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                <Chip label="에일리 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
               ) : null}
               <Chip label="다시 시도" icon="refresh-cw" onPress={handleManualOrganize} />
             </View>
@@ -1014,7 +1014,7 @@ export function MistakeNoteView({
         {weekEntries.length === 0 ? (
           <View style={styles.compactEmpty}>
             <Txt variant="small" tone="faint">
-              {isCurrentWeek ? '이번 주에 기록한 실수가 없습니다' : '이 주에 기록된 실수가 없습니다'}
+              {isCurrentWeek ? '이번 주에 기록한 실수가 없어요.' : '선택한 주에 기록한 실수가 없어요.'}
             </Txt>
           </View>
         ) : (
@@ -1069,12 +1069,12 @@ export function MistakeNoteView({
                         {hasSummary ? (
                           <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={rawExpanded ? '원문 접기' : '원문 보기'}
+                            accessibilityLabel={rawExpanded ? '원래 글 접기' : '원래 글 보기'}
                             accessibilityState={{ expanded: rawExpanded }}
                             hitSlop={6}
                             onPress={() => toggleRawPreview(entry.id)}
                             style={styles.rawToggle}>
-                            <Txt variant="caption" tone="faint">원문</Txt>
+                            <Txt variant="caption" tone="faint">원래 글</Txt>
                             <Icon name={rawExpanded ? 'chevron-up' : 'chevron-down'} size={12} color={colors.textFaint} />
                           </Pressable>
                         ) : null}
@@ -1171,7 +1171,7 @@ export function MistakeNoteView({
             {memoEditing ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${memoTitle} 편집 완료`}
+                accessibilityLabel={`${memoTitle} 수정 완료`}
                 hitSlop={8}
                 onPress={finishMemoEditing}
                 style={({ pressed }) => [styles.transferLink, pressed && { opacity: 0.65 }]}>
@@ -1197,13 +1197,13 @@ export function MistakeNoteView({
                 {transferablePlanCount > 0 ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="내가 쓴 개선 방법 그대로 옮기기"
+                    accessibilityLabel="내가 쓴 개선 방법 옮기기"
                     hitSlop={6}
                     onPress={copyPlansToMemo}
                     style={({ pressed }) => [styles.transferLink, pressed && { opacity: 0.65 }]}>
                     <Icon name="clipboard" size={12} color={colors.textMuted} />
                     <Txt variant="caption" tone="muted">
-                      그대로 옮기기
+                      개선 방법 옮기기
                     </Txt>
                   </Pressable>
                 ) : null}
@@ -1229,7 +1229,7 @@ export function MistakeNoteView({
               <Txt variant="small" tone="muted">{errorMessageFor(memoOrganizer.errorKind)}</Txt>
               <View style={styles.errorActions}>
                 {KEY_PROBLEM_KINDS.has(memoOrganizer.errorKind) && memoOrganizer.errorKind !== 'model_unavailable' ? (
-                  <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                  <Chip label="에일리 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
                 ) : null}
                 <Chip label="다시 시도" icon="refresh-cw" onPress={() => void handleOrganizeMemo()} />
               </View>
@@ -1357,7 +1357,7 @@ export function MistakeNoteView({
             />
             <Row
               icon={menuEntry.reviewed ? 'circle' : 'check-circle'}
-              label={menuEntry.reviewed ? '복습 완료 해제' : '복습 완료'}
+              label={menuEntry.reviewed ? '복습 완료 취소' : '복습 완료'}
               onPress={() => {
                 toggleMistakeDone(menuEntry.id);
                 setMenuEntry(null);
@@ -1449,7 +1449,7 @@ export function MistakeNoteView({
       <ConfirmSheet
         visible={!!confirmDelete}
         title="기록을 삭제할까요?"
-        message="삭제한 실수 기록은 되돌릴 수 없습니다."
+        message="삭제한 실수 기록은 되돌릴 수 없어요."
         onConfirm={handleConfirmDelete}
         onClose={() => setConfirmDelete(null)}
       />

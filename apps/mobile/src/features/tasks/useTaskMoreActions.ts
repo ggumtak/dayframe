@@ -62,17 +62,17 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
     const ofToday = isMit || isEvening || bucket === 'today' || bucket === 'overdue';
     if (isRoot && ofToday) {
       list.push({
-        key: 'mit', icon: 'star', label: isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정', active: isMit, stays: true,
+        key: 'mit', icon: 'star', label: isMit ? '오늘의 핵심 해제' : '오늘의 핵심 지정', active: isMit, stays: true,
         run: () => {
           const undo = dailyFocus.undoOf('mitIds', [task.id]);
           const result = dailyFocus.toggleMit(task.id);
           if (result.full) {
             haptic.warning();
-            showToast('오늘의 핵심은 최대 3개까지 고정할 수 있습니다.', { why: 'blocked' });
+            showToast('오늘의 핵심은 최대 3개까지 지정할 수 있어요.', { why: 'blocked' });
             return;
           }
           haptic.tap();
-          showToast(isMit ? '오늘의 핵심에서 해제했습니다.' : '오늘의 핵심으로 고정했습니다.', {
+          showToast(isMit ? '오늘의 핵심에서 해제했어요.' : '오늘의 핵심으로 지정했어요.', {
             actionLabel: '실행 취소',
             onAction: undo,
           });
@@ -84,7 +84,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
           const undo = dailyFocus.undoOf('eveningIds', [task.id]);
           dailyFocus.toggleEvening(task.id);
           haptic.tap();
-          showToast(isEvening ? '오늘 저녁에서 해제했습니다.' : '오늘 저녁으로 옮겼습니다.', {
+          showToast(isEvening ? '오늘 저녁에서 해제했어요.' : '오늘 저녁으로 옮겼어요.', {
             actionLabel: '실행 취소',
             onAction: undo,
           });
@@ -111,7 +111,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
     }
     if (task.recurrence_rule) {
       list.push({
-        key: 'skip', icon: 'skip-forward', label: '이번 반복 건너뛰기',
+        key: 'skip', icon: 'skip-forward', label: '이번만 건너뛰기',
         run: () => {
           close();
           flow.skipOccurrence(task);
@@ -120,7 +120,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
     }
     if (doneSubs.length > 0) {
       list.push({
-        key: 'resetChecklist', icon: 'rotate-ccw', label: '하위 작업 체크 초기화',
+        key: 'resetChecklist', icon: 'rotate-ccw', label: '하위 작업 체크 모두 해제',
         run: () => {
           close();
           flow.resetChecklist(doneSubs);
@@ -140,8 +140,8 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
         close();
         const payload = hasSubs ? toMarkdownChecklist(task, openSubs, doneSubs) : task.title;
         void Clipboard.setStringAsync(payload)
-          .then(() => showCopied(hasSubs ? '체크리스트를 복사했습니다.' : '제목을 복사했습니다.'))
-          .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+          .then(() => showCopied(hasSubs ? '체크리스트를 복사했어요.' : '제목을 복사했어요.'))
+          .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
       },
     });
     return list;
