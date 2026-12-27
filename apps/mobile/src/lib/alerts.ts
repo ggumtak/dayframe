@@ -61,12 +61,25 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
   return pending[key];
 }
 
+const KEEP_MS = 2000;
+async function workoutAlertWaits(at: number) {
+  const requests = await Notifications.getAllScheduledNotificationsAsync();
+  const waiting = requests.find(item => item?.identifier === 'dayframe-workout');
+  return (waiting?.trigger as { value?: unknown } | null | undefined)?.value === at;
+}
+
 /** Schedules the alert for `key`, replacing one already waiting. The system delivers it even if the app is closed. */
 export async function scheduleAlert(key: AlertKey, at: number, title: string, body: string): Promise<void> {
   if (!Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) return;
   const request = ++revision[key];
+  // A start of the app sets the alert of a running rest again. The one already waiting for that moment stays until the
+  // new one takes its place: with little left, the rest could end in between.
+  let kept = false;
   if (supported && key === 'workout') {
-    await enqueue(key, () => Notifications.cancelScheduledNotificationAsync('dayframe-workout'));
+    await enqueue(key, async () => {
+      kept = await workoutAlertWaits(at).catch(() => false);
+      if (!kept) await Notifications.cancelScheduledNotificationAsync('dayframe-workout');
+    });
   }
   if (!supported || at <= Date.now() || !(await prepareAlerts())) return;
   await enqueue(key, async () => {
@@ -77,7 +90,8 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
         name: '운동 휴식', importance: AndroidImportance.HIGH, vibrationPattern: [0, 200, 100, 200],
       });
     }
-    if (request !== revision[key] || at <= Date.now()) return;
+    // Android drops an alert set again just as it goes off.
+    if (request !== revision[key] || at <= Date.now() + (kept ? KEEP_MS : 0)) return;
     await Notifications.scheduleNotificationAsync({
       identifier: 'dayframe-' + key,
       content: { title, body, sound: !silent },

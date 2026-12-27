@@ -13,7 +13,11 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     await state.delay?.();
     state.waiting.set(request.identifier, request);
   };
-  export const cancelScheduledNotificationAsync = async id => { state.waiting.delete(id); };
+  export const cancelScheduledNotificationAsync = async id => { state.cancelled = (state.cancelled ?? 0) + 1; state.waiting.delete(id); };
+  export const getAllScheduledNotificationsAsync = async () => {
+    if (state.unreadable) throw new Error('busy');
+    return [...state.waiting.values()].map(r => ({ ...r, trigger: { type: 'date', value: r.trigger.date } }));
+  };
 `);
 const { state } = await import(mock);
 let alerts: typeof import('./alerts.ts');
@@ -96,4 +100,31 @@ test('an unrepresentable but finite replacement cannot displace a valid alarm', 
   await alerts.scheduleAlert('workout', end, 'rest', '');
   await alerts.scheduleAlert('workout', 1e17, 'invalid', '');
   assert.equal(state.waiting.get('dayframe-workout')?.trigger.date, end);
+});
+
+test('a rest alert already waiting for the same moment is never away while it is set again', async () => {
+  const plan = (at: number) => alerts.scheduleAlert('workout', at, 'rest', '');
+  const waiting = () => state.waiting.get('dayframe-workout')?.trigger.date;
+  state.permission = async () => ({ granted: true });
+  const end = Date.now() + 60_000;
+  await plan(end);
+  state.cancelled = 0;
+  state.writes.length = 0;
+  await plan(end);
+  // Set again all the same: a forced stop leaves it on the list without its alarm.
+  assert.deepEqual([waiting(), state.cancelled, state.writes.length], [end, 0, 1]);
+  await plan(end + 5000);
+  assert.deepEqual([waiting(), state.cancelled], [end + 5000, 1]);
+  state.unreadable = true;
+  await plan(end + 5000);
+  state.unreadable = false;
+  assert.deepEqual([waiting(), state.cancelled], [end + 5000, 2]);
+  // About to go off: left alone.
+  const soon = Date.now() + 500;
+  state.waiting.set('dayframe-workout', { identifier: 'dayframe-workout', trigger: { date: soon } });
+  state.writes.length = 0;
+  await plan(soon);
+  assert.deepEqual([waiting(), state.cancelled, state.writes.length], [soon, 2, 0]);
+  await alerts.cancelAlert('workout');
+  assert.equal(waiting(), undefined);
 });
