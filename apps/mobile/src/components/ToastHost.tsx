@@ -53,7 +53,8 @@ function ToastCard({ toast, carried, narrow, stacked }: {
   const hasAction = !!(toast.actionLabel && toast.onAction);
   // A plain message has nothing to tap, so touches go through to whatever is under it.
   const passThrough = !isError && !hasAction;
-  const lines = toastLinesFor(toast, fontScale > 1.3);
+  // An undo with a time of its own also says what it left (지난 할 일 삭제), which a 320 dp screen cut off.
+  const lines = toastLinesFor(toast, fontScale > 1.3) + (hasAction && toast.duration ? 2 : 0);
   const { completionEffect } = usePersonalPrefs();
   const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
 

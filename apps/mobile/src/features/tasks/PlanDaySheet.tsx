@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
@@ -16,10 +16,13 @@ import { type BalancedProposal, planBalancedReschedule, type SubtaskProgress, su
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
+import { useOverdueDelete } from './DeleteOverdueSheet';
+import { OverdueDeleteActions } from './OverdueBar';
 import { placementClock, placementFits, redistributionDate } from './placement';
 import { PriorityMark } from './PriorityMark';
 import { planAutoTimeSlots } from './todayList';
 import { usePlacementGuard } from './usePlacementGuard';
+import { useTaskSelectionContext } from './useTaskSelection';
 import { useTaskFlow } from './useTaskFlow';
 
 const itemTaskId = (item: { task: Task }) => item.task.id;
@@ -44,17 +47,26 @@ interface PlanDaySheetProps {
  * repeating task's occurrence back without touching its series.
  */
 export function PlanDaySheet(props: PlanDaySheetProps) {
+  const selecting = !!useTaskSelectionContext()?.selecting;
+  const { deleteAll, pick, layer } = useOverdueDelete(props.overdue, props.visible && !selecting);
+  const deletes = selecting ? null : (
+    <OverdueDeleteActions count={props.overdue.length} onPick={pick} style={{ marginTop: space.md, marginBottom: space.xs }}
+      onDeleteAll={() => { deleteAll(); props.onClose(); }} />
+  );
   return (
-    <Sheet visible={props.visible} onClose={props.onClose}
-      title={props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
-      {props.visible ? <PlanDaySheetInner {...props} /> : null}
-    </Sheet>
+    <>
+      <Sheet visible={props.visible} onClose={props.onClose}
+        title={props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
+        {props.visible ? <PlanDaySheetInner {...props} deletes={deletes} /> : null}
+      </Sheet>
+      {layer}
+    </>
   );
 }
 
 function PlanDaySheetInner({
-  visible, onClose, overdue, allOpen, openRoots, subtaskProgress, initialTab,
-}: PlanDaySheetProps) {
+  visible, onClose, overdue, allOpen, openRoots, subtaskProgress, initialTab, deletes,
+}: PlanDaySheetProps & { deletes: ReactNode }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
@@ -498,6 +510,7 @@ function PlanDaySheetInner({
           </>
         )}
       </ScrollView>
+      {activeTab === 'overdue' ? deletes : null}
       <Button
         label="AI 하루 계획" leading={<AiIcon size={16} color={colors.text} />} kind="secondary" style={{ marginTop: space.sm }}
         onPress={() => {

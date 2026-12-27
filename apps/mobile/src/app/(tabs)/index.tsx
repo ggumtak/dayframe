@@ -46,6 +46,7 @@ import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsSto
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { groupDoneToday } from '@/features/tasks/doneGrouping';
 import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
+import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { planningUntimed } from '@/features/planning/copy';
@@ -479,6 +480,7 @@ export default function Today() {
   const overdueOpen = !foldedPast && (!isToday || timeTab !== 'all' || !hasListWork || expandedPast === todayIso);
   // Overdue tasks that are all 체크만 show in their own card, but moving them to today still starts here.
   const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
+  const overdueDelete = useOverdueDelete(slotOverdue.length ? slotOverdue : overdue, !selecting);
   // Selecting opens nothing by itself: the held row must stay under the finger. An open 지난 일 stays open then, so a
   // selected row can't fold out of sight.
   const compactPast = mainView === 'list' ? !overdueOpen && pastCount > 0 : overdue.length > 0;
@@ -835,7 +837,8 @@ export default function Today() {
           <OverdueBar plain count={pastCount} moveText={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
             open={overdueOpen}
             onToggle={selecting && overdueOpen ? undefined : togglePast}
-            onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
+            onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue}
+            onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
         )}>
         {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={workId ? preferred : null}
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
@@ -1119,6 +1122,7 @@ export default function Today() {
       <PlanDaySheet
         visible={planning} onClose={() => setPlanning(false)} initialTab={planInitialTab}
         overdue={allOverdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
+      {overdueDelete.layer}
 
       <TaskListSheets sheets={listSheets} onStartSelect={startSelect} />
 

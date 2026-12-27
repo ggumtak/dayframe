@@ -28,13 +28,11 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { showCopied } from '@/lib/copiedToast';
 import {
   describeRecurrence, deviceTimeZone, dueBucket, dueDate, dueMinutes, formatDurationMinutes, formatTime, instantFor,
-  logicalToday, type PlainDate, sameInstant, Temporal, weekdayName,
+  logicalToday, type PlainDate, sameInstant, weekdayName,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
-import {
-  nextOccurrence, occurrenceFloor, type Priority, type RecurrenceMode, type Task, type TaskPatch,
-} from '@/lib/shared';
+import type { Priority, RecurrenceMode, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useMotion, useTheme } from '@/theme';
 
@@ -42,6 +40,7 @@ import {
   batchGroupTargets, batchTagCoverage, formatTasksAsChecklist, groupedChildInput, sharedDestination,
   sharedParentDefaults, shiftedPlusOneDay,
 } from './batchGroup';
+import { batchSkip, patchCachedOccurrenceAt } from './batchSkip';
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { listColor } from './listColors';
@@ -77,16 +76,6 @@ const batchDurationChoices: { minutes: number | null; label: string }[] = [
 const batchTimeChoices: BatchTimeChoice[] = ['keep', 'all_day', 9 * 60, 14 * 60, 19 * 60];
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-function patchCachedOccurrenceAt(taskId: string, occurrenceAt: string | null, expectedDueAt: string | null) {
-  setTimeout(() => {
-    queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-      item.id === taskId && sameInstant(item.due_at, expectedDueAt)
-        ? { ...item, occurrence_at: occurrenceAt }
-        : item
-    )));
-  }, 0);
-}
 
 function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress }: {
   icon: IconName; label: string; accessibilityLabel?: string; color?: string; disabled?: boolean; onPress: () => void;
@@ -947,54 +936,13 @@ export function BatchBar({
 
   const batchSkipRecurrence = () => {
     if (!recurringSelected.length) return;
-    const skipped: { id: string; previousDueAt: string; previousOccurrenceAt: string | null; nextDueAt: string }[] = [];
-    for (const task of recurringSelected) {
-      if (!task.recurrence_rule || !task.due_at) continue;
-      try {
-        const anchorAt = task.recurrence_anchor_at ?? task.due_at;
-        const mode = task.recurrence_mode ?? 'schedule';
-        const floor = occurrenceFloor(task, Temporal.Now.instant());
-        const nextDueAt = nextOccurrence(
-          task.recurrence_rule,
-          task.timezone,
-          anchorAt,
-          floor,
-          task.all_day,
-          task.recurrence_local_time,
-          mode,
-        );
-        actions.update(task.id, {
-          due_at: nextDueAt,
-          expected_due_at: task.due_at,
-          preserve_recurrence: true,
-        });
-        skipped.push({
-          id: task.id,
-          previousDueAt: task.due_at,
-          previousOccurrenceAt: task.occurrence_at,
-          nextDueAt,
-        });
-      } catch {
-        // Ignore malformed recurrence rule on individual items.
-      }
-    }
+    const skipped = batchSkip(recurringSelected, actions);
     setSheet(null);
-    if (skipped.length) {
+    if (skipped.count) {
       haptic.tap();
-      showToast(`반복 할 일 ${skipped.length}개의 이번 일정을 건너뛰었습니다.`, {
+      showToast(`반복 할 일 ${skipped.count}개의 이번 일정을 건너뛰었습니다.`, {
         actionLabel: '실행 취소',
-        onAction: () => {
-          const cached = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-          for (const entry of skipped) {
-            const current = cached.find((item) => item.id === entry.id);
-            actions.update(entry.id, {
-              due_at: entry.previousDueAt,
-              expected_due_at: current?.due_at ?? entry.nextDueAt,
-              preserve_recurrence: true,
-            });
-            patchCachedOccurrenceAt(entry.id, entry.previousOccurrenceAt, entry.previousDueAt);
-          }
-        },
+        onAction: skipped.undo,
       });
     }
     onCancel();

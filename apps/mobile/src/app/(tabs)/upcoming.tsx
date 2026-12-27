@@ -23,6 +23,7 @@ import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { dayWord } from '@/features/tasks/todayList';
+import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { DayEstimate, PlanDates } from '@/features/tasks/PlanDates';
 import { planDays } from '@/features/tasks/planningDays';
@@ -168,6 +169,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     ).sort(bySchedule),
     [tasks, prefs.dayStartHour, dayRefInstant],
   );
+  const overdueDelete = useOverdueDelete(overdue, !selecting);
 
   // Week strip respects `startOfWeek` (`monday` or `sunday`), navigable into past weeks and future ones (weekNav).
   const week = useMemo(() => weekDays(now, prefs.startOfWeek, weekOffset), [now, prefs.startOfWeek, weekOffset]);
@@ -646,7 +648,8 @@ export function UpcomingScreen({ view, setStoredView }: {
                         const undo = flow.moveOverdueToday(overdue);
                         showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                       }}
-                      moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
+                      moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기"
+                      onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
                   )}>
                     {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
                   </SectionCard>
@@ -778,6 +781,7 @@ export function UpcomingScreen({ view, setStoredView }: {
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)} initialTab="overdue"
         overdue={overdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
+      {overdueDelete.layer}
     </Screen></TaskSelectionContext.Provider>
   );
 }
