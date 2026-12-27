@@ -884,7 +884,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                         <HabitCard habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)} first={!index}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)} planningRole={planningRoleOf(habit.id)}
-                          stepsOpen={stepsOpenFor.includes(habit.id)} onToggleSteps={toggleSteps} onAdjust={openAdjust} />
+                          stepsOpen={stepsOpenFor.includes(habit.id)} heldOpen={!remaining.includes(habit)}
+                          onToggleSteps={toggleSteps} onAdjust={openAdjust} />
                         <HabitRowSteps habit={habit} date={habitDateFor(habit)} open={stepsOpenFor.includes(habit.id)} />
                       </Fragment>
                     ))}

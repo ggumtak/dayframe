@@ -80,10 +80,12 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
  * 40 dp icons on the right with 설정 last. `menu` puts the ☰ button that opens the left drawer first; `left` is a back
  * arrow or close button instead. `subtitle` is drawn as the same faint sub-label.
  */
-export function Header({ title, wrapTitle, titlePrefix, subtitle, left, right, menu, accessory, titleLabel, onTitlePress, onSubtitlePress, subtitleLabel }: {
+export function Header({ title, wrapTitle, wrapDate, titlePrefix, subtitle, left, right, menu, accessory, titleLabel, onTitlePress, onSubtitlePress, subtitleLabel }: {
   title: string; titlePrefix?: ReactNode; subtitle?: string; left?: ReactNode; right?: ReactNode;
   /** A page whose name says where one is: with large text it takes a second line and the bar grows. */
   wrapTitle?: boolean;
+  /** Where the title, the sub-label and the accessory do not fit side by side, the later ones take a line below. */
+  wrapDate?: boolean;
   /** Makes the title a button (e.g. habit detail renames on press); `titleLabel` is what a screen reader says. */
   onTitlePress?: () => void;
   /** Makes the sub-label a button (할 일's date opens the date picker); `subtitleLabel` is what a screen reader says. */
@@ -96,16 +98,18 @@ export function Header({ title, wrapTitle, titlePrefix, subtitle, left, right, m
   titleLabel?: string;
 }) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const short = Array.from(title).length <= 6;
   const lead = menu ? <IconButton name="menu" label="메뉴 열기" onPress={openDrawer} color={colors.text} /> : left;
   return (
-    <View style={[styles.header, { paddingLeft: lead ? space.xs : space.lg }, wrapTitle && styles.headerGrows]}>
+    <View style={[styles.header, { paddingLeft: lead ? space.xs : space.lg }, (wrapTitle || wrapDate) && styles.headerGrows]}>
       {lead}
-      <View style={[styles.headerTitle, onSubtitlePress && { gap: space.xs }]}>
+      <View style={[styles.headerTitle, onSubtitlePress && { gap: space.xs }, wrapDate && styles.headerWraps]}>
         {onTitlePress ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={titleLabel ?? title} hitSlop={8} onPress={onTitlePress}
             style={({ pressed }) => [styles.headerTitleButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="appBar" numberOfLines={1} style={styles.headerTitleText}>{titlePrefix}{title}</Txt>
+            <Txt variant="appBar" numberOfLines={wrapTitle ? 2 : 1} style={styles.headerTitleText}>{titlePrefix}{title}</Txt>
             <View style={styles.headerTitleFixed}>
               <Icon name="edit-2" size={14} color={colors.textFaint} />
             </View>
@@ -114,7 +118,9 @@ export function Header({ title, wrapTitle, titlePrefix, subtitle, left, right, m
           <Txt
             variant="appBar" numberOfLines={wrapTitle ? 2 : 1} accessibilityRole="header" accessibilityLabel={titleLabel}
             // A tab's short title (오늘, 습관) never gives way on a narrow phone; the sub-label and accessory do first.
-            style={[styles.headerTitleText, Array.from(title).length <= 6 && styles.headerTitleFixed]}>
+            // With large text and many buttons it is drawn smaller instead of being cut.
+            adjustsFontSizeToFit={short && !wrapTitle && fontScale > 1}
+            style={[styles.headerTitleText, short && styles.headerTitleFixed]}>
             {titlePrefix}{title}
           </Txt>
         )}
@@ -845,6 +851,7 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   header: { flexDirection: 'row', alignItems: 'center', gap: space.xs, height: APP_BAR_HEIGHT, paddingRight: space.sm },
   headerGrows: { height: 'auto', minHeight: APP_BAR_HEIGHT },
+  headerWraps: { flexWrap: 'wrap' },
   headerTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
   headerTitleText: { flexShrink: 1, minWidth: 0 },
   headerTitleFixed: { flexShrink: 0 },

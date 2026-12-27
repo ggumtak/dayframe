@@ -40,7 +40,8 @@ export function TodayHeader({
   const subtitle = shortDate ? `${date.month}/${date.day} ${weekday}` : `${date.month}월 ${date.day}일 (${weekday})`;
   return (
     <Header
-      menu title="할 일" subtitle={subtitle}
+      // Large text on a narrow phone: the date goes below the title, where it was cut to "1…".
+      menu title="할 일" subtitle={subtitle} wrapDate={effectiveWidth < 250}
       titleLabel={`할 일, ${isToday ? '오늘, ' : ''}${spoken}`}
       onSubtitlePress={onPickDate} subtitleLabel={`${spoken}, 날짜 고르기`}
       accessory={(

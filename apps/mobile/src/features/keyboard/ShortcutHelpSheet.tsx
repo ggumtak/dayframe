@@ -49,7 +49,7 @@ export function ShortcutRow({ entry, showDivider }: { entry: ShortcutEntry; show
       <View style={styles.rowText}>
         <Txt variant="body" numberOfLines={2}>{entry.label}</Txt>
         {entry.detail ? (
-          <Txt variant="small" tone="muted" numberOfLines={2}>{entry.detail}</Txt>
+          <Txt variant="small" tone="muted">{entry.detail}</Txt>
         ) : null}
       </View>
       <View style={styles.keycapGroup}>
@@ -219,7 +219,7 @@ function ShortcutHelpOverlay() {
         </ScrollView>
 
         <View style={[styles.footer, { backgroundColor: colors.surfaceMuted, borderTopColor: colors.border }]}>
-          <Txt variant="caption" tone="muted" numberOfLines={1}>
+          <Txt variant="caption" tone="muted" style={{ textAlign: 'center' }}>
             ↑↓ / J·K 스크롤 · Esc 또는 ? 닫기
           </Txt>
         </View>

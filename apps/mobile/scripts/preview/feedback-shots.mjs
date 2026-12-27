@@ -117,6 +117,8 @@ const readSaved = async page => Object.values(await readMap(page)).map(entry => 
 function holdTasks() {
   const original = window.fetch.bind(window);
   window.fetch = (url, options) => {
+    // The app reads the table first and asks the endpoint once that is refused.
+    if (/\/tasks_with_kind\?.*completed_at=is\.null/.test(String(url))) return Promise.resolve(Response.json({ message: 'preview' }, { status: 400 }));
     if (!String(url).includes('/tasks?') || !String(url).includes('state=open')) return original(url, options);
     return new Promise(resolve => {
       window.finishTasks = ok => {
