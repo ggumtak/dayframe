@@ -62,8 +62,9 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
   const timer = draft.rest;
   const short = height < 540 && (padOpen || width >= 480);
   const combined = short && !!timer;
+  // A rest can end between two seconds of its own count.
   const remaining = !rest ? '' : rest.left === null ? clock(rest.elapsed)
-    : rest.left === 0 ? '+' + clock(rest.elapsed - (rest.planned ?? 0)) : clock(rest.left);
+    : rest.left === 0 ? '+' + clock(Math.max(0, rest.elapsed - (rest.planned ?? 0))) : clock(rest.left);
   const step = (delta: number) => ({
     accessibilityRole: 'button' as const, accessibilityLabel: '휴식 5초 ' + (delta > 0 ? '늘리기' : '줄이기'),
     onPointerDown: (e: { preventDefault(): void }) => { if (Platform.OS === 'web') e.preventDefault(); },
