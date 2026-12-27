@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { setTabBarHeight, TAB_BAR_HEIGHT } from '@/components/tabBarHeight';
+import { clearTabBarHeight, setTabBarHeight, TAB_BAR_HEIGHT } from '@/components/tabBarHeight';
 import { Icon, Row, Sheet, Txt } from '@/components/ui';
 import { usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { useProfile } from '@/data/session';
@@ -22,6 +22,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { fitTabs, isTabName, parseTabBar, resumeTab, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { todayBadgeVisible } from '@/features/settings/todayBadge';
+import { RunningDot } from '@/features/workout/RunningDot';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -197,6 +198,10 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const moreFocused = more.some(n => n === focusedName);
   // `stalled`: a queued write the server keeps failing (details in 설정's error log); it keeps retrying.
   const syncNote = !online ? '오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '') : stalled ? '동기화 지연' : '';
+  // A running workout asks for the whole screen (app/(tabs)/workout.tsx). The effects above keep following the tabs.
+  const hidden = StyleSheet.flatten(focusedKey ? descriptors[focusedKey]?.options.tabBarStyle : undefined)?.display === 'none';
+  useEffect(() => { if (hidden) clearTabBarHeight(); }, [hidden]);
+  if (hidden) return null;
   return (
     <View>
       <View onLayout={({ nativeEvent }) => setTabBarHeight(Math.round(nativeEvent.layout.height - insets.bottom))}
@@ -239,6 +244,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                       <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={21} color={focused ? colors.accentText : colors.textMuted} />
                       {route.name === 'index' ? <TodayBadge /> : null}
                       {route.name === 'focus' ? <FocusRunningDot /> : null}
+                      {route.name === 'workout' ? <RunningDot /> : null}
                     </View>
                   </View>
                   <Txt
@@ -258,7 +264,10 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
               onPress={() => setMoreOpen(true)}>
               <View style={styles.tabInner}>
                 <View style={[styles.tabMark, moreFocused && { backgroundColor: colors.accentSoft }]}>
-                  <Icon name="more-horizontal" size={21} color={moreFocused ? colors.accentText : colors.textMuted} />
+                  <View>
+                    <Icon name="more-horizontal" size={21} color={moreFocused ? colors.accentText : colors.textMuted} />
+                    {more.includes('workout') ? <RunningDot /> : null}
+                  </View>
                 </View>
                 <Txt variant="caption" tone={moreFocused ? 'accent' : 'muted'} maxFontSizeMultiplier={2}
                   style={[styles.tabLabel, moreFocused && styles.tabLabelFocused]}>더</Txt>

@@ -16,6 +16,12 @@ export function setTabBarHeight(next: number): void {
   listeners.forEach((listener) => listener());
 }
 
+/** A running workout has no tab bar. It is measured again when it comes back. */
+export function clearTabBarHeight(): void {
+  height = 0;
+  listeners.forEach((listener) => listener());
+}
+
 const read = () => height;
 const subscribe = (listener: () => void) => {
   listeners.add(listener);

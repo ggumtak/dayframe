@@ -121,13 +121,13 @@ export function revealInput(scroll: ScrollViewInstance | null) {
   if (input) scroll?.scrollResponderScrollNativeHandleToKeyboard(input, 48, true);
 }
 
-export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Panel({ title, close, children }: { title: ReactNode; close: () => void; children: ReactNode }) {
   const scroll = useRef<ScrollViewInstance>(null);
   const revealField = () => revealInput(scroll.current);
   return <ScrollView ref={scroll} onLayout={revealField} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
     <Card style={styles.stack}>
       <View style={styles.line}>
-        <Txt variant="heading" style={styles.fill}>{title}</Txt>
+        {typeof title === 'string' ? <Txt variant="heading" style={styles.fill}>{title}</Txt> : title}
         <Action label="닫기" icon="x" run={close} />
       </View>
       {children}

@@ -78,6 +78,11 @@ export function noteLines(note: string): NoteLine[] {
   });
 }
 
+/** Weekly plans, or more than a line or two: what a rest does not need on screen. */
+export function longText(lines: NoteLine[], width: number, size: number) {
+  return lines.some(line => line.week) || noteRows(lines, width, size) > 2;
+}
+
 /** About how many lines the words take. Hangul is as wide as the type is tall, the rest about half of it. */
 export function noteRows(lines: NoteLine[], width: number, size: number) {
   const units = (text: string) => Array.from(text).reduce((sum, c) => sum + (c > '\u1100' ? 0.88 : c === ' ' ? 0.27 : 0.5), 0);

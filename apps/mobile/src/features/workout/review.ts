@@ -4,6 +4,8 @@ import { members, performed } from './rounds.ts';
 export type Issue = {
   exerciseId: string; name: string; missing: number; unfinished: number;
   first: { id: string; index: number; done: boolean };
+  /** What is missing. Without it, the repetitions. */
+  field?: 'kg';
 };
 
 // Only at finish. Group by card identity (names may repeat) and return to

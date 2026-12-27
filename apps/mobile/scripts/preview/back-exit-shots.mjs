@@ -9,7 +9,7 @@ import { largeText, releases, rpc } from './record-preview.mjs';
 
 // The web build has no Back. This gives it React Native's BackHandler (newest listener first, then the app closes) and
 // the navigator's own native listener, and installs the question where Android does: before anything renders.
-const androidBack = `(() => {
+export const androidBack = `(() => {
   const listeners = [];
   let React;
   const back = {

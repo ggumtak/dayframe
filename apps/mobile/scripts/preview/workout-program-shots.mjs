@@ -66,6 +66,8 @@ const fill = (label, value) => ({ fill: { label, value }, noSettle: true });
 const check = measure => ({ measure, noSettle: true });
 const inSheet = label => check(page => page.getByLabel(label, { exact: true }).last().click({ timeout: 5000 }));
 const closeSheet = check(page => page.mouse.click(10, 24));
+// A finished set opens its kind and RPE.
+export const rate = (set, rpe) => [tap(set + ' 상세'), wait(), inSheet('RPE ' + rpe), inSheet('저장'), wait()];
 const shot = (name, steps, data = storage) => ({ name: 'program-' + name, path: '/workout', storage: data,
   viewport: { width: 360, height: 780 }, deviceScaleFactor: 1, initScript: offline + rpc + releases, steps });
 const begin = [tap('운동 시작'), wait()];
@@ -93,7 +95,10 @@ export default [
       assert.equal(await clocks(page), baseline + 1);
       const before = await renders(page);
       assert.ok(before.sets && before.lists && before.editor && before.live);
-      await page.getByLabel('RPE 8', { exact: true }).first().click();
+      await page.getByLabel(lift + ' 2세트 상세', { exact: true }).first().click();
+      await page.getByLabel('RPE 8', { exact: true }).last().click();
+      await page.getByLabel('저장', { exact: true }).last().click();
+      await page.waitForTimeout(400);
       const rated = await renders(page);
       assert.equal(rated.sets - before.sets, 1);
     }),
@@ -122,7 +127,7 @@ export default [
     })]),
   shot('live', [tap('운동 시작'), wait(), tap('오늘 컨디션 기록하기'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
     tap('저장'), wait(), expect('수정하기'), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
-    tap('RPE 8.5'), tap('탑세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
+    ...rate(lift + ' 2세트', '8.5'), tap('탑세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
     tap(lift + ' 2세트 상세'), wait(), snap('detail'), inSheet('RPE 7.5'), inSheet('저장'), wait(),
     tap(lift + ' 한 줄 메모'), fill(lift + ' 한 줄 메모', '별이 두 개'), reload, wait(), expect('@7.5'), snap('resumed'),
     next, next, wait(), snap('timed'), next, ...finish, expect('오늘 완료'), snap('done'),
@@ -148,7 +153,7 @@ export default [
     }), tap('운동'), expect('오늘 완료'), expect('프로그램 1 · 3주차 · 2일차')]),
   shot('routine', [tap('전체 루틴'), tap('새벽 안개 편집'), tap('달무리 펴기 1세트 상세'), tap('탑세트'), inSheet('저장'),
     tap('달무리 펴기 2세트 상세'), tap('백오프'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
-    tap('새벽 안개 시작'), wait(), next, tap('RPE 8'), wait(), snap('rest'), reload, expect('@8'), next, ...finish,
+    tap('새벽 안개 시작'), wait(), next, wait(), ...rate('달무리 펴기 1세트', '8'), snap('rest'), reload, expect('@8'), next, ...finish,
     expect(today), absent('오늘 완료'), tap('기록'), tap('새벽 안개 기록 열기'), tap('달무리 펴기 메뉴'),
     tap('4주 흐름'), wait(), snap('weeks'), check(async page => {
       const raw = await page.evaluate(k => localStorage.getItem(k), prefix + indexKey);

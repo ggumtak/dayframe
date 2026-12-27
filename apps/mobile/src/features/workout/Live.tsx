@@ -1,5 +1,5 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { type ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppState, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon, ProgressBar, Txt } from '@/components/ui';
@@ -7,6 +7,7 @@ import { CARD_INSET, radius, useTheme } from '@/theme';
 
 import { Action, styles } from './Controls';
 import { adjust, clock, clocks, type Draft, type Rest } from './model';
+import { copy } from './program/copy';
 
 function useNow(focused: boolean) {
   const [now, set] = useState(Date.now);
@@ -28,8 +29,8 @@ function useNow(focused: boolean) {
   return now;
 }
 
-export function Live({ draft, focused, change, compact, padOpen, back, finish, left, counts, rating, program }: {
-  rating?: ReactNode; program?: boolean;
+export function Live({ draft, focused, change, compact, padOpen, back, finish, left, counts, program }: {
+  program?: boolean;
   draft: Draft; focused: boolean; change: (rest: Rest | null) => void; compact: boolean; padOpen: boolean;
   /** A set is still open. */
   left: boolean; counts: { done: number; count: number };
@@ -63,22 +64,43 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
   const combined = short && !!timer;
   const remaining = !rest ? '' : rest.left === null ? clock(rest.elapsed)
     : rest.left === 0 ? '+' + clock(rest.elapsed - (rest.planned ?? 0)) : clock(rest.left);
+  const step = (delta: number) => ({
+    accessibilityRole: 'button' as const, accessibilityLabel: '휴식 5초 ' + (delta > 0 ? '늘리기' : '줄이기'),
+    onPointerDown: (e: { preventDefault(): void }) => { if (Platform.OS === 'web') e.preventDefault(); },
+    onPress: () => { if (timer) change(adjust(timer, delta, Date.now())); },
+  });
+  const steps = rest?.left === null ? [5] : [-5, 5];
+  // Resting and not typing: the time left is the largest thing on the screen, over three equal keys.
+  const restBlock = timer && rest && <View style={{ gap: 4, paddingBottom: 4 }}>
+    <View style={[styles.row, { gap: 10 }]}>
+      <Txt variant="display" tone="accent" tabular numberOfLines={1} accessibilityLabel={'휴식 ' + remaining}
+        style={[limit(52, 54), { flexShrink: 0 }]}>{remaining}</Txt>
+      <Txt variant="small" tone="muted" tabular style={[limit(13, 15), styles.fill]}>
+        {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초'}
+      </Txt>
+    </View>
+    <View style={[styles.row, { gap: 6 }]}>
+      {steps.map(delta => <Pressable key={delta} {...step(delta)}
+        style={({ pressed }) => [styles.action, styles.fill, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
+        <Txt variant="bodyStrong" tabular style={limit(17, 20)}>{delta > 0 ? '+5' : '−5'}</Txt>
+      </Pressable>)}
+      <Pressable accessibilityRole="button" accessibilityLabel={copy.skip} onPress={() => change(null)}
+        style={({ pressed }) => [styles.action, styles.fill, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
+        <Txt variant="bodyStrong" numberOfLines={1} style={limit(15, 18)}>{copy.skip}</Txt>
+      </Pressable>
+    </View>
+  </View>;
   const restBar = timer && rest && <View style={[styles.row, { gap: 6 }, combined && styles.fill,
     combined && width >= 480 && { minWidth: 260 }]}>
     <View key={String(compact)} style={[styles.fill, styles.row, { gap: 6 }]}>
       {!combined && <Icon name="clock" size={16} color={colors.accentText} />}
       <Txt variant="display" tone="accent" tabular numberOfLines={1}
         accessibilityLabel={'휴식 ' + remaining}
-        style={[limit(compact ? 22 : 30, compact ? (remaining.length > 5 ? 18 : 24) : remaining.length > 5 ? 24 : remaining.length > 4 ? 27 : 32),
+        style={[limit(22, remaining.length > 5 ? 18 : 24),
           { flexShrink: 0 }]}>{remaining}</Txt>
-      {!compact && <Txt variant="small" tone="muted" tabular numberOfLines={2} style={[limit(12, remaining.length > 4 ? 11 : 13), { flexShrink: 1 }]}>
-        {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초'}
-      </Txt>}
     </View>
-    {(rest.left === null ? [5] : [-5, 5]).map(delta =>
-      <Pressable key={delta} accessibilityRole="button" accessibilityLabel={'휴식 5초 ' + (delta > 0 ? '늘리기' : '줄이기')}
-        onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
-        onPress={() => change(adjust(timer, delta, Date.now()))}
+    {steps.map(delta =>
+      <Pressable key={delta} {...step(delta)}
         style={({ pressed }) => [styles.action, { minWidth: 50, backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
         <Txt variant="bodyStrong" tabular style={limit(17, 18)}>{delta > 0 ? '+5' : '−5'}</Txt>
       </Pressable>)}
@@ -109,8 +131,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
         </Pressable>}
       </View>
       {!short && <ProgressBar value={counts.count ? counts.done / counts.count : 0} height={3} />}
-      {!combined && restBar}
-      {!compact && rating}
+      {!combined && (compact ? restBar : restBlock)}
     </View>
     {stale && !compact && <Txt tone="muted" variant="small">마지막 세트 시각으로 저장할 수 있어요.</Txt>}
   </View>;

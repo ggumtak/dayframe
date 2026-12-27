@@ -9,7 +9,7 @@ import type { Tip } from '../../../../../packages/shared/workoutWriting';
 
 import { Action, Link, Panel, styles } from './Controls';
 import { type memoBuffer, writingInput, type WritingJournal } from './memoDraft';
-import { type NoteLine, noteLines, noteRows } from './notes';
+import { longText, type NoteLine, noteLines, noteRows } from './notes';
 import type { MemoLine, RecentSession } from './previous';
 
 function recentDate(start: number) {
@@ -56,12 +56,25 @@ export type Writing = {
 
 const noteLimit = 6, lineLimit = 2;
 
+/** The name of a text that is folded away, with the arrow that says a press opens it. */
+export function FoldLine({ name, open, scale = 1 }: { name: string; open: boolean; scale?: number }) {
+  const { colors } = useTheme();
+  return <View style={styles.line}>
+    <Txt variant="smallStrong" tone="muted" style={[styles.fill, { fontSize: Math.min(13, 19 / scale), lineHeight: Math.min(18, 26 / scale) }]}>{name}</Txt>
+    <Icon name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+  </View>;
+}
+
 // The routine's note is what to do today, so an open card shows it whole. Only a very long one waits behind a press.
-export function ExerciseInfo({ note, tip, last, scale, width }: {
+// While resting any long text is just its name, so the timer and the sets stand alone.
+export function ExerciseInfo({ note, tip, last, scale, width, rest }: {
   note: string; tip?: string; last?: string; scale: number; width: number;
+  /** The rest that is on. Text opened in it folds again with the next one. */
+  rest?: string;
 }) {
   const { colors } = useTheme();
-  const [expanded, expand] = useState(false);
+  const [unfolded, unfold] = useState(false);
+  const [opened, open] = useState<string>();
   const size = { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(20, 26 / scale) };
   const lines = useMemo(() => noteLines(note), [note]);
   const extra: { icon: 'zap' | 'rotate-ccw'; text: string }[] = [];
@@ -70,10 +83,16 @@ export function ExerciseInfo({ note, tip, last, scale, width }: {
   if (!lines.length && !extra.length) return null;
   const rows = (list: NoteLine[]) => noteRows(list, width, size.fontSize * scale);
   // Text is shortened only together with the press that opens it.
-  const cut = rows(lines) > noteLimit || extra.some(line => rows([line]) > lineLimit);
+  const resting = !!rest && longText([...lines, ...extra], width, size.fontSize * scale);
+  const cut = resting || rows(lines) > noteLimit || extra.some(line => rows([line]) > lineLimit);
+  const expanded = resting ? opened === rest : unfolded;
+  const toggle = () => resting ? open(expanded ? undefined : rest) : unfold(!unfolded);
   const title = lines.length ? '비고' : tip ? '팁' : '지난번 메모';
   const shown = lines.map((line, i) => ({ line, left: expanded || !cut ? undefined : noteLimit - rows(lines.slice(0, i)) }))
     .filter(({ left }) => left === undefined || left > 0);
+  const names = [lines.length && '비고', tip && '팁', last && '지난번 메모'].filter(Boolean).join(' · ');
+  if (resting && !expanded) return <Pressable accessibilityRole="button" accessibilityLabel={title + ' 펼치기'} accessibilityState={{ expanded }}
+    accessibilityValue={{ text: names }} onPress={toggle} style={{ paddingHorizontal: 4 }}><FoldLine name={names} open={false} scale={scale} /></Pressable>;
   const content = <>
     <View style={[styles.fill, { gap: 2 }]}>
       {shown.map(({ line, left }, i) => <View key={i} style={[styles.row, { alignItems: 'flex-start', gap: 6 }]}>
@@ -90,7 +109,7 @@ export function ExerciseInfo({ note, tip, last, scale, width }: {
   const style = [styles.row, { paddingHorizontal: 4, paddingBottom: 6 }];
   return cut ? <Pressable accessibilityRole="button" accessibilityLabel={title + (expanded ? ' 접기' : ' 펼치기')}
     accessibilityValue={{ text: [note, ...extra.map(line => line.text)].filter(Boolean).join('\n') }} accessibilityState={{ expanded }}
-    onPress={() => expand(!expanded)} style={[style, { alignItems: 'flex-end', minHeight: 48 }]}>{content}</Pressable>
+    onPress={toggle} style={[style, { alignItems: 'flex-end', minHeight: 48 }]}>{content}</Pressable>
     : <View style={style}>{content}</View>;
 }
 

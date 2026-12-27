@@ -1,6 +1,7 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, FlatList, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
@@ -120,6 +121,12 @@ function Workout({ owner }: { owner: string }) {
   const programs = usePrograms(owner, focused, book, logs);
   const { view, pending } = programs;
   const active = regular ?? (view.current?.program ? view.current.draft : undefined);
+  // A running workout has the screen to itself. ← and Android's Back lead out of it, and the tabs are there again.
+  const navigation = useNavigation();
+  const running = !!active && !pending && !!book;
+  useLayoutEffect(() => { navigation.setOptions({ tabBarStyle: running ? { display: 'none' } : undefined }); }, [navigation, running]);
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   // A search result opens its session once, and closing that goes straight back to the results.
   const { session, from } = useLocalSearchParams<{ session?: string; from?: string }>();
   const linked = useRef(session);
@@ -178,6 +185,8 @@ function Workout({ owner }: { owner: string }) {
         if (active) { showPast(false); showAll(false); }
         else if (from === 'search') safeBack();
       }} />
+    {/* The tab bar fills this for the other screens. */}
+    {running && <View style={{ height: insets.bottom, backgroundColor: colors.surface }} />}
     {programs.sheets()}
   </Screen>;
 

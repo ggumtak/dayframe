@@ -74,7 +74,7 @@ export const copy = {
   unreadHint: '아래 내용은 원문 그대로 남겼어요.',
   location: (b: number, w: number, d: number | undefined, row: number) =>
     [block(b), week(w), d && day(d), row + '행'].filter(Boolean).join(' · '),
-  readiness: '오늘 컨디션', write: '기록하기', change: '수정하기', readinessHint: '바꾼 항목만 기록해요. 흐린 숫자는 최근 값이에요.',
+  guidance: '오늘 운동 비고', readiness: '오늘 컨디션', write: '기록하기', change: '수정하기', readinessHint: '바꾼 항목만 기록해요. 흐린 숫자는 최근 값이에요.',
   body: '체중', kilogram: 'kg', scores: '1~10점', reset: '비우기', down: '줄이기', up: '늘리기',
   maximum: '최고 무게 기록', maxTitle: '최고 무게 기록 · 1RM', maxHint: '오늘 측정한 종목만 입력해 주세요.', previous: '지난 기록',
   editMax: '1RM 수정',
@@ -82,7 +82,7 @@ export const copy = {
   maxOf: (n: number) => '1RM ' + n + ' kg',
   four: '4주 흐름', fourFor: (name: string) => name + ' 4주 흐름', lastFour: '최근 4주', plan: '계획', actual: '실제',
   weekShort: (n: number) => n + '주', noRecord: '기록 없음', noPlan: '계획 없음', thisWeek: '이번 주',
-  recordSet: '세트 기록', group: '세트 종류', rpe: '실제 RPE', noRpe: '입력 안 함', restRpe: 'RPE',
+  recordSet: '세트 기록', group: '세트 종류', rpe: '실제 RPE', noRpe: '입력 안 함',
   rpeValue: (r: number) => 'RPE ' + r, setDetails: (n: number) => n + '세트 상세',
   skipWarm: '워밍업 건너뛰기', undoWarm: '워밍업 다시 하기', seconds: '초', times: '회', rowNumber: '세트',
   backoff: (n: number) => '탑세트 × 90% ≈ ' + n + ' kg 채우기', target: '목표',

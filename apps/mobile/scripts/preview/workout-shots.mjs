@@ -128,8 +128,8 @@ shots.push({
 shots.push({
   name: 'workout-carry', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, steps: [
-    tap('자유 운동 시작'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('추가'),
-    tap('달 굴리기 세트 추가'), tap('달 굴리기 세트 추가'), tap('달 굴리기 세트 추가'),
+    tap('자유 운동 시작'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('추가'), tap('닫기'),
+    tap('달 굴리기 세트 추가'),
     tap('달 굴리기 1세트 무게 kg'), { press: '2', noSettle: true }, { press: '0' },
     tap('다음 입력칸'), tap('1'), tap('00'), tap('한 자리 지우기'), snap('live'),
     fill('달 굴리기 3세트 횟수', '8'), fill('달 굴리기 1세트 횟수', '12'),
@@ -138,7 +138,7 @@ shots.push({
 shots.push({
   name: 'workout-cards', path: '/workout', viewport: { width: 320, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
-    tap('저녁별 A 편집'), tap('운동 추가'), fill('운동 이름', '새벽 접기'), tap('추가'), snap('added'), tap('새벽 접기 세트 추가'),
+    tap('저녁별 A 편집'), tap('운동 추가'), fill('운동 이름', '새벽 접기'), tap('추가'), tap('닫기'), snap('added'), tap('새벽 접기 세트 추가'),
     tap('새벽 접기 메뉴'), tap('교체'), tap('다른 운동 찾기'), fill('운동 이름', '무지개 넘기'), tap('교체'), tap('무지개 넘기 메뉴'), tap('세트 삭제'), tap('2세트, 맨몸 · –회'),
     tap('삭제'), tap('저장'), tap('저녁별 A 시작'), tap('구름 말기 펼치기'), tap('구름 말기 2세트 선택'),
     record, tap('되돌리기, 완료 취소'), fill('구름 말기 2세트 횟수', '9'),
@@ -154,11 +154,11 @@ shots.push({
 shots.push({
   name: 'workout-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, steps: [
-    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('추가'), fill('달 굴리기 비고', '천천히'), tap('달 굴리기 세트 추가'),
+    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'), fill('달 굴리기 비고', '천천히'),
     fill('달 굴리기 1세트 무게 kg', '32.5'), fill('달 굴리기 1세트 횟수', '8'), snap('routine'), tap('달 굴리기 메뉴'),
     tap('휴식 타이머, 90초'), fill('휴식 초', '45'), tap('모두 적용'),
     tap('달 굴리기 메뉴'), tap('휴식 타이머, 45초'), tap('1세트, 45초'), fill('휴식 초', '60'), tap('적용'),
-    tap('달 굴리기 메뉴'), tap('휴식 타이머, 45–60초'), snap('override'), tap('닫기'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('추가'),
+    tap('달 굴리기 메뉴'), tap('휴식 타이머, 45–60초'), snap('override'), tap('닫기'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('세트 수 줄이기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'),
     tap('별걸음 메뉴'), tap('슈퍼세트로 묶기'), tap('달 굴리기'), tap('저장'),
     tap('달빛 시작'), { expectText: '천천히' }, record, record, tap('휴식 5초 늘리기'), tap('되돌리기, 완료 취소'),
     record, tap('건너뛰기'), tap('달 굴리기 메뉴'), tap('세트 순서'),

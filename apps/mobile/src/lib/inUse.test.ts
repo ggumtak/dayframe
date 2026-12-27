@@ -129,7 +129,7 @@ test('every other text box was checked for text that outlives it', () => {
     'features/ai/Breakdown.tsx': 1,
     // The whole workout editor holds, also behind another tab.
     'features/workout/AlternativesPicker.tsx': 1, 'features/workout/Controls.tsx': 2, 'features/workout/ExerciseWriting.tsx': 2,
-    'features/workout/NumberPad.tsx': 1, 'features/workout/Editor.tsx': 5,
+    'features/workout/NumberPad.tsx': 1, 'features/workout/Editor.tsx': 5, 'features/workout/AddExercise.tsx': 2,
     // Held in app/(tabs)/habits.tsx, which keeps the text.
     'features/skin/Editor.tsx': 8,
     // Only searches.
