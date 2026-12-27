@@ -59,10 +59,12 @@ export function keepRunning(pair: WorkoutPair, { place, date }: Where, draft: Dr
   return saveRegularDraft(pair, { version: 1, date, ...regularDraft(pair), draft: { ...draft, source }, exercises }, draft.id);
 }
 
-/** The same, with an exercise of its routine replaced for good. `source`: the routine as it was when that was chosen. */
-export interface Preferred { source: Entry; next: Entry }
-export function keepPreferred(pair: WorkoutPair, { place, date }: Where, draft: Draft, exercises: ExerciseGroups[], { source, next }: Preferred) {
-  const { book, undo } = saveDefault(pair.workouts, { ...draft, source }, next);
+/** Replaces an exercise of the routine for good. One chosen before it may be in there by the time it is saved. */
+export type Preferred = (routine: Entry) => Entry;
+export function keepPreferred(pair: WorkoutPair, { place, date }: Where, draft: Draft, exercises: ExerciseGroups[], choose: Preferred) {
+  const source = liveOf(pair.workouts)?.source;
+  if (!source) throw new Error('Workout changed');
+  const { book, undo } = saveDefault(pair.workouts, { ...draft, source }, choose(source));
   if (place !== 'noted') return { pair: { ...pair, workouts: book }, undo };
   return { pair: rebindDefault(pair, book, { version: 1, date, ...regularDraft(pair), draft: { ...draft, source }, exercises }), undo };
 }

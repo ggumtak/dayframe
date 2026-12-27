@@ -112,10 +112,14 @@ export function createPill(native: Native | null, clock: () => number = Date.now
           // Its notification goes with the account. Should the same one come back, it is shown again.
           if (!open) { last = start = undefined; return; }
           // Until a book is opened, what was on the disk at the start holds: only an open book can change it.
-          const drawn = workoutPill({
-            workouts: open.workouts === undefined ? start?.workouts : open.workouts,
-            programs: open.programs === undefined ? start?.programs : open.programs,
-          }, clock(), !!native.workoutPresses);
+          const workouts = open.workouts === undefined ? start?.workouts : open.workouts;
+          // The page of a running program can be whole where another one of its book is damaged. Its timer goes on then,
+          // without buttons: what they do could not be written.
+          const broken = open.programs === unreadable && !(workouts && liveOf(workouts));
+          if (start && open.programs && open.programs !== unreadable) start.programs = open.programs;
+          const drawn = workoutPill({ workouts, programs: open.programs === undefined || broken ? start?.programs : open.programs },
+            clock(), !!native.workoutPresses);
+          if (broken && drawn) delete drawn.steps;
           // A press comes back with it, and must find the account it was made in.
           const pill = drawn && native.workoutPresses ? { ...drawn, session: sessionName(records.owner, drawn.session) } : drawn;
           if (pill === undefined) return;

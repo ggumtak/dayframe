@@ -208,6 +208,9 @@ class WorkoutRulesTest {
     // It has rung, or ended before it was heard of.
     assertEquals(0L, restAlarm(set = 0, end = 9_000, now = 9_100, rung = 0))
     assertEquals(0L, restAlarm(set = 9_000, end = 8_000, now = 8_500, rung = 0))
+    // Stopped by force and opened again long after: it is not made up for.
+    assertEquals(9_000L, restAlarm(set = 9_000, end = 9_000, now = 68_999, rung = 0))
+    assertEquals(0L, restAlarm(set = 9_000, end = 9_000, now = 69_000, rung = 0))
     // The clock set back makes nothing of that rest ring again. One made longer since is another.
     assertEquals(0L, restAlarm(set = 0, end = 9_000, now = 5_000, rung = 9_000))
     assertEquals(14_000L, restAlarm(set = 0, end = 14_000, now = 9_100, rung = 9_000))

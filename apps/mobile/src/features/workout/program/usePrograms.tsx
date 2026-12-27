@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { accessPrograms, accessWorkoutPair, accessWorkouts, onRecordChange, programProtection,
-  programsBroken, programSnapshot, retryPrograms } from '@/features/sync/storage';
+  programsBroken, programSnapshot, retryPrograms, workoutSnapshot } from '@/features/sync/storage';
 import { prepareAlerts } from '@/lib/alerts';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone } from '@/lib/dates';
@@ -72,8 +72,9 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
   const { current, index, active } = view;
   const detached = useMemo(() => {
     if (!book || !workouts || !current || current.program) return false;
-    try { regularDraft({ workouts, programs: book }); return false; } catch { return true; }
-  }, [book, workouts, current]);
+    // `book` and `workouts` leave out what is typed, each until something else in it changes: they can be of two moments.
+    try { regularDraft({ workouts: workoutSnapshot(owner)!, programs: programSnapshot(owner)! }); return false; } catch { return true; }
+  }, [owner, book, workouts, current]);
   const legacy = !book || detached || view.bad.has(programLiveKey);
   const retryRead = () => { fail(false); retryPrograms(owner); retry(n => n + 1); };
 

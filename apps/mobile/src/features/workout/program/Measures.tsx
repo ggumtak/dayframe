@@ -5,20 +5,20 @@ import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { formatDate, Temporal } from '@/lib/dates';
 import { radius, space, useTheme } from '@/theme';
 import { maxFields, type OneRM, type Readiness, readinessFields, validMeasurement } from '../../../../../../packages/shared/workoutProgram';
-import { Action, styles } from '../Controls';
+import { Action, styles, useNewest } from '../Controls';
 import { uid } from '../model';
 import { copy, liftNames, scoreNames } from './copy';
 
 type ScoreField = typeof readinessFields[number] | 'bodyweightKg';
 const Stepper = memo(function Stepper({ field, value, hint, set }: {
-  field: ScoreField; value?: number; hint?: number; set: (n?: number) => void;
+  field: ScoreField; value?: number; hint?: number; set: (next: (now?: number) => number | undefined) => void;
 }) {
   const { colors } = useTheme();
   const weight = field === 'bodyweightKg';
   const name = weight ? copy.body : scoreNames[field];
-  const current = value ?? hint ?? (weight ? 60 : 5);
-  const change = (step: number) => set(Math.min(weight ? 2000 : 10, Math.max(weight ? 0.1 : 1,
-    Math.round((current + step) * 10) / 10)));
+  const base = hint ?? (weight ? 60 : 5), current = value ?? base;
+  const change = (step: number) => set((now = base) => Math.min(weight ? 2000 : 10, Math.max(weight ? 0.1 : 1,
+    Math.round((now + step) * 10) / 10)));
   const jump = (step: number) => <Pressable style={styles.action} accessibilityRole="button"
     accessibilityLabel={name + ' ' + (step > 0 ? '+' : '') + step} onPress={() => change(step)}>
     <Txt variant="smallStrong" tone="muted">{step > 0 ? '+' : ''}{step}</Txt>
@@ -27,7 +27,7 @@ const Stepper = memo(function Stepper({ field, value, hint, set }: {
     <Txt style={{ flex: 1, minWidth: 50 }} variant="bodyStrong">{name}</Txt>
     {weight && jump(-5)}
     <Action label={name + ' ' + copy.down} icon="minus" run={() => change(weight ? -0.1 : -1)} />
-    <Pressable onPress={() => set(value === undefined ? current : undefined)} accessibilityRole="button"
+    <Pressable onPress={() => set(now => now === undefined ? base : undefined)} accessibilityRole="button"
       accessibilityState={{ selected: value !== undefined }} accessibilityLabel={name + ' ' + (value === undefined ? current : copy.reset)}
       style={{ minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ padding: space.xs, minWidth: 60, borderRadius: radius.md,
@@ -46,13 +46,13 @@ export function ReadinessSheet({ hints, date, before, busy, close, save }: {
   hints: Partial<Readiness>; date: string; before?: Readiness; busy: boolean; close: () => void; save: (value: Readiness) => void;
 }) {
   const { id, date: day, ...known } = before ?? { id: uid(), date };
-  const [values, set] = useState<Partial<Readiness>>(known);
+  const [values, set, now] = useNewest<Partial<Readiness>>(known);
   const row = (key: ScoreField) => <Stepper key={key} field={key} hint={hints[key]} value={values[key]}
-    set={n => set(old => {
-      const next = { ...old, [key]: n };
+    set={change => {
+      const n = change(now.current[key]), next = { ...now.current, [key]: n };
       if (n === undefined) delete next[key];
-      return next;
-    })} />;
+      set(next);
+    }} />;
   return <Sheet visible onClose={close} title={copy.readiness}>
     <ScrollView>
       <Txt variant="small" tone="muted">{copy.readinessHint}</Txt>
@@ -64,7 +64,7 @@ export function ReadinessSheet({ hints, date, before, busy, close, save }: {
     <View style={[styles.row, { gap: space.sm, marginTop: space.md }]}>
       <Button style={styles.fill} kind="secondary" label={copy.cancel} disabled={busy} onPress={close} />
       <Button style={styles.fill} kind="secondary" label={copy.save} disabled={busy || !Object.keys(values).length}
-        onPress={() => save({ id, date: day, ...values })} />
+        onPress={() => save({ id, date: day, ...now.current })} />
     </View>
   </Sheet>;
 }

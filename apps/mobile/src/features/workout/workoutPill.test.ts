@@ -6,9 +6,10 @@ import type { ProgramDraft } from '../../../../../packages/shared/workoutProgram
 import type { WorkoutLivePayload } from '../../../modules/focus-live-notification/index.ts';
 import { adjust, current, type Draft, type Entry, mark, openDraft } from './model.ts';
 import { type ProgramBook, programDiskPrefix, programLiveKey } from './program/replica.ts';
+import { type RunningBooks, unreadable } from './program/runningBooks.ts';
 import { programDraft, programRestEnd, saveProgramDraft } from './program/state.ts';
 import { finish, liveKey, saveLive, type WorkoutBook, workoutPrefix } from './state.ts';
-import { createPill, type PillBooks, savedBooks } from './workoutPill.ts';
+import { createPill, savedBooks } from './workoutPill.ts';
 
 const start = Date.UTC(2026, 2, 1);
 const MIN = 60_000;
@@ -48,7 +49,7 @@ function phone() {
     comeBack: () => {},
     close() {},
     /** A start of the app. */
-    async open(disk?: Promise<PillBooks>) {
+    async open(disk?: Promise<RunningBooks>) {
       app.close();
       app.workouts = app.programs = undefined;
       if (disk) app.disk = disk;
@@ -230,6 +231,11 @@ test('every way out of an account drops the workout before anything is awaited',
     assert.ok(from >= 0 && session.slice(from + way.length + first).startsWith('dropWorkoutPill()'), way);
   }
   assert.ok(session.indexOf('resumeWorkoutPill()') > session.indexOf('claimLocalData(next'));
+  // An account that could not be opened is not left: its workout may run, and its alert is still to ring.
+  assert.ok(session.includes('if (stored === null) dropWorkoutPill();'));
+  assert.match(session.slice(session.indexOf('async function storedAccount')), /catch \{\s*return undefined;/);
+  assert.equal(session.match(/dropWorkoutPill\(\)/g)!.length, 5);
+  assert.doesNotMatch(readFileSync(new URL('./useWorkoutPill.ts', import.meta.url), 'utf8'), /dropWorkoutPill\(|pill\.drop\(/);
 });
 
 test('Android is told of the alert first, and its answer is not waited for', async () => {
@@ -319,6 +325,33 @@ test('an unreadable workout may still run, an unreadable program may not hide th
   }
 });
 
+test('a program goes on where its book is damaged in another place, and does not come back once it is over', async () => {
+  const { app, shown } = phone();
+  const session = programSession(check(begin(), start)), book = saveProgramDraft(new Map(), session);
+  await app.open(savedRows(null, onDisk(book)));
+  assert.equal(shown.at(-1)?.restEnd, start + 90_000);
+  // The whole of it cannot be opened: a log in it is of no use.
+  await app.save(new Map(), unreadable);
+  app.workouts = undefined;
+  await app.refresh();
+  assert.deepEqual([shown.length, shown[0]?.restEnd], [1, start + 90_000]);
+  // With the buttons as well, but none are shown: what they do could not be written.
+  const drawn: (WorkoutLivePayload | null)[] = [];
+  const pill = createPill({ workoutPresses: () => [], showWorkout(row: WorkoutLivePayload) { drawn.push(row); return true; }, dismissWorkout() { drawn.push(null); } }, () => start);
+  let change = () => {}, programs: ProgramBook = unreadable;
+  const close = pill.watch({ owner: 'me', books: () => ({ workouts: new Map(), programs }), saved: () => savedRows(null, onDisk(book)),
+    onChange: fn => { change = fn; return () => {}; }, onReturn: () => () => {} })!;
+  await settled();
+  assert.deepEqual([drawn.length, drawn[0]?.restEnd, !!drawn[0]?.alertTitle, 'steps' in drawn[0]!], [1, start + 90_000, true, false]);
+  for (const next of [book, saveProgramDraft(book, null, session.draft.id), unreadable]) {
+    programs = next;
+    change();
+    await settled();
+  }
+  assert.deepEqual([drawn.length, !!drawn[1]?.steps, drawn[2]], [3, true, null]);
+  close();
+});
+
 test('a disk that fails at the start costs nothing that is there, and is asked again on the way back', async () => {
   const { app, shown } = phone();
   const program = saveProgramDraft(new Map(), programSession(check(begin(), start)));
@@ -387,7 +420,7 @@ test('a forgotten workout is not shown, and comes back with its next set', async
   const draft = begin(), book = saveLive(new Map(), draft, undefined);
   app.now = start + 360 * MIN;
   await app.save(book);
-  assert.deepEqual(shown, []);
+  assert.equal(shown.length, 0);
   const next = check(draft, app.now);
   await app.save(saveLive(book, next, draft.id));
   assert.equal(shown[0]?.restEnd, app.now + 90_000);
@@ -395,7 +428,7 @@ test('a forgotten workout is not shown, and comes back with its next set', async
 
 test('an app from before the workout slot, or no app at all, is left alone', () => {
   const never = () => assert.fail('nothing to read for');
-  const records = { books: never, saved: never, onChange: never, onReturn: never };
+  const records = { owner: 'me', books: never, saved: never, onChange: never, onReturn: never };
   assert.equal(createPill(null).watch(records), undefined);
   // What 3.9.2 has: `show` and `dismiss` are the focus timer's.
   const pill = createPill({ show: never, dismiss: never } as object);

@@ -20,6 +20,7 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -34,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * at the end of a rest (WorkoutAlert) is set here alone, by what is shown: one alarm, which follows each change of it. The
  * workout itself is only ever written by JavaScript, which is told at once or asks when it starts. What is shown is the
  * workout as the app sent it last, with the presses it does not hold yet. Both are on the disk before they are shown.
- * Where that fails, what stands loses its buttons until it works.
+ * Where that fails, the workout is shown without buttons until it works, and its alert follows what the app sent.
  *
  * All of it happens on a thread of its own, one thing after the other: neither the screen nor a receiver waits for the
  * disk.
@@ -88,8 +89,13 @@ internal object WorkoutLive {
     return done.await(ms, TimeUnit.MILLISECONDS)
   }
 
-  /** What the app sent last could not be written: the disk is behind, so nothing on it has a button until that is made up for. */
-  private var behind = false
+  /** What the app sent last, where that could not be written. It has no buttons until it is. */
+  private var unsaved: Workout? = null
+  /**
+   * There while the disk holds what the app sent last. Taking it away needs no room on a full disk: so a process that
+   * starts later knows as well that what it reads is older, and shows no buttons for it.
+   */
+  private fun upToDate(app: Context) = File(app.noBackupFilesDir, "focus-live-workout-saved")
   /** Counts what the app sent, so that nothing older is tried again. */
   private var newest = 0
 
@@ -109,8 +115,8 @@ internal object WorkoutLive {
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("focus-live-workout", Context.MODE_PRIVATE)
 
-  private fun load(app: Context): Workout? = saved(app)?.with(readPresses(prefs(app).text(KEY_PRESSES)))
-    ?.let { if (behind) it.copy(steps = null) else it }
+  private fun load(app: Context): Workout? = (unsaved ?: saved(app))?.with(readPresses(prefs(app).text(KEY_PRESSES)))
+    ?.let { if (unsaved == null && upToDate(app).exists()) it else it.copy(steps = null) }
 
   /** The same, unless its notification was swiped away. Then only the alerts of its rests go on. */
   private fun shown(app: Context): Workout? = load(app)?.takeIf { it.session != prefs(app).text(KEY_AWAY) }
@@ -150,8 +156,10 @@ internal object WorkoutLive {
         .putString(KEY_PRESSES, writePresses(unsettled(presses, sent)))
       if (!away) remove(KEY_AWAY)
     }
-    behind = !written
+    unsaved = if (written) null else sent
+    runCatching { upToDate(app).run { if (written) createNewFile() else delete() } }
     if (!written) {
+      followRest(app)
       if (drawnAt > 0L || FocusLiveRenderer.workoutPosted(app)) draw(app)
       val mine = newest
       retryWait(tries)?.let {
@@ -204,7 +212,7 @@ internal object WorkoutLive {
       val end = prefs.number(KEY_ALARM)
       // Of a rest before this one, on its way as that one was changed.
       if (end == 0L || end > System.currentTimeMillis()) return@later
-      val rings = load(app)?.restEnd == end
+      val rings = load(app)?.restEnd == end && !tooLate(end, System.currentTimeMillis())
       prefs.edit().putLong(KEY_ALARM, 0L).putLong(KEY_RUNG, end).commit()
       alertAt = 0L
       if (rings) WorkoutAlert.ring(app, prefs.text(KEY_ALERT_TITLE).orEmpty(), prefs.text(KEY_ALERT_BODY).orEmpty())
@@ -229,7 +237,7 @@ internal object WorkoutLive {
     val app = context.applicationContext
     later {
       newest++
-      behind = false
+      unsaved = null
       // First: it must not ring even where nothing can be written.
       runCatching { WorkoutAlert.set(app, 0L) }
       alertAt = 0L

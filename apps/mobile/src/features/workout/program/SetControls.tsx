@@ -1,11 +1,10 @@
-import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
 import { radius, space, useTheme } from '@/theme';
 import type { ExerciseGroups, Rpe, SetGroup, SetKind, SetResult } from '../../../../../../packages/shared/workoutProgram';
 
-import { Link, styles } from '../Controls';
+import { Link, styles, useNewest } from '../Controls';
 import type { Following } from '../carry';
 import type { Exercise } from '../model';
 import { copy, groupLabel, kindNames } from './copy';
@@ -33,8 +32,8 @@ function Rating({ value, selected, target, set, width = cellWidth }: {
 export function SetDetails({ result, group, canRate, close, save }: {
   result: SetResult; group: SetGroup; canRate: boolean; close: () => void; save: (rpe: Rpe | null, kind: SetKind) => void;
 }) {
-  const [rpe, rate] = useState(result.actualRpe);
-  const [kind, choose] = useState(group.kind);
+  const [rpe, rate, rpeNow] = useNewest(result.actualRpe);
+  const [kind, choose, kindNow] = useNewest(group.kind);
   return <Sheet visible title={copy.recordSet} onClose={close}>
     <ScrollView contentContainerStyle={{ gap: space.md }}>
       <Txt variant="smallStrong" tone="muted">{copy.group}</Txt>
@@ -49,11 +48,11 @@ export function SetDetails({ result, group, canRate, close, save }: {
         </View>
         <View style={[styles.wrap, { gap: 0 }]}>
           {ratings.map(value => <Rating key={value} value={value} selected={rpe === value} target={group.targetRpe === value}
-            set={() => rate(rpe === value ? null : value)} />)}
+            set={() => rate(rpeNow.current === value ? null : value)} />)}
         </View>
       </>}
     </ScrollView>
-    <Button label={copy.save} onPress={() => save(rpe, kind)} style={{ marginTop: space.md }} />
+    <Button label={copy.save} onPress={() => save(rpeNow.current, kindNow.current)} style={{ marginTop: space.md }} />
   </Sheet>;
 }
 

@@ -65,6 +65,8 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   const [rating, rate] = useState(false);
   const [saving, save] = useState(false);
   const saveRating = (value: Readiness) => {
+    // Like any other change: what was pressed comes first, and nothing is written while that cannot be said.
+    if (workout?.now().closed || workout?.shown().ending) return showToast(copy.failed, { tone: 'error' });
     save(true);
     void (origin ? accessPrograms(owner, b => rateProgram(b, draft.id, value, reading))
       : accessWorkoutPair(owner, pair => rateRegular(pair, draft.id, value, reading)))

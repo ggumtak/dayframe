@@ -19,10 +19,8 @@ export const resumeWorkoutPill = pill.resume;
  * Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. Used after
  * the effect that sets the alert at the end of a rest: that goes first.
  */
-export function useWorkoutPill(owner: string | undefined, loading: boolean) {
-  const signedOut = !owner && !loading;
+export function useWorkoutPill(owner: string | undefined) {
   useEffect(() => {
-    if (signedOut) dropWorkoutPill();
     if (!owner) return;
     return pill.watch({
       owner,
@@ -37,5 +35,5 @@ export function useWorkoutPill(owner: string | undefined, loading: boolean) {
         return () => listener.remove();
       },
     });
-  }, [owner, signedOut]);
+  }, [owner]);
 }

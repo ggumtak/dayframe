@@ -108,7 +108,7 @@ export function historyIds(draft: Draft, log?: SessionLog): Draft {
   })) };
 }
 
-const plain = (sets: number): SetGroup => ({ id: uid(), kind: 'work', sets, reps: null, targetRpe: null });
+const plain = (sets: number, id = uid()): SetGroup => ({ id, kind: 'work', sets, reps: null, targetRpe: null });
 const unfit = (name: string) => name.length > programLimits.name || /[\r\n\u2028\u2029]/.test(name);
 /** Whether the rated sets of this workout can be stored. A name past the limit would refuse to finish at the very end. */
 export const supportsGroups = (draft: Draft) => {
@@ -118,12 +118,13 @@ export const supportsGroups = (draft: Draft) => {
 
 // Only callers with an exact basis match may bind positional v1 records.
 // After this step all changes are by stable set ID, including a mid-set swap.
+// The same draft always gets the same ones: a running workout is read again before they are saved.
 export function initialGroups(draft: Draft, routine?: RoutineGroups, log?: SessionLog): ExerciseGroups[] {
   return draft.blocks.flatMap((block, i) => block.map((ex, j) => {
     const candidate = log?.blocks[i]?.[j];
     const old = candidate?.name === ex.name && candidate.sets.length === ex.sets.length ? candidate : undefined;
     const source = routine?.slots.find(s => s.block === i && s.exercise === j);
-    const groups = old?.groups ?? source?.groups ?? [plain(ex.sets.length)];
+    const groups = old?.groups ?? source?.groups ?? [plain(ex.sets.length, ex.id)];
     const ids = groups.flatMap(g => Array<string>(g.sets).fill(g.id));
     return {
       id: ex.id, groups, ...(old?.plannedExerciseId ? { plannedExerciseId: old.plannedExerciseId } : {}),

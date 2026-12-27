@@ -192,7 +192,7 @@ function Workout({ owner }: { owner: string }) {
   </Screen>;
 
   if (sort) return <Screen><SortPanel title="루틴 순서" items={plans} keyOf={e => e.id} describe={e => e.name}
-    change={next => { void change(b => orderRoutines(b, next)).catch(error); }} close={() => sorting(false)} /></Screen>;
+    change={order => { void change(b => orderRoutines(b, order(routines(b)))).catch(error); }} close={() => sorting(false)} /></Screen>;
 
   return <Screen>
     <Header title="운동" left={from === 'search' ? <BackToRecords /> : undefined} right={<View style={styles.row}>

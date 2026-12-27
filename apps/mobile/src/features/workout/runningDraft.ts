@@ -38,8 +38,8 @@ export function changed(now: Held, draft: Draft, following = now.following, meta
 export interface Edited {
   shown(): Held;
   subscribe(fn: () => void): () => void;
-  /** Whether a tap on what was drawn from `drawn` may do anything. Asked first, and in the same breath as it is done. */
-  fresh(drawn: Held): boolean;
+  /** Whether a tap may do anything. Asked first, and in the same breath as it is done, to what is `shown` by then. */
+  fresh(): boolean;
   update(fn: (now: Held) => Held, preferred?: Preferred): Promise<void>;
   /** What is not saved yet. */
   save(): Promise<unknown>;
@@ -112,6 +112,7 @@ export interface Disk {
  *
  * Each change has a number. An editor (`screen`) holds only for as long as all changes since it was made are its own.
  * After any other, a press or one from another screen or the disk, it is made anew, and a tap on the old one does nothing.
+ * Its own taps all count, each on what the one before left, also where that is not drawn yet.
  */
 export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
   let where = kept, stored: Pick<Kept, 'draft' | 'exercises'> = kept;
@@ -148,7 +149,7 @@ export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
     const mine = next = { preferred, done: Promise.resolve() };
     mine.done = queue(async () => {
       if (next === mine) next = undefined;
-      if (over || clean()) return;
+      if (over || (clean() && !mine.preferred)) return;
       const upTo = changes, value = whole();
       try { stored = await disk.write(where, value, mine.preferred); }
       catch (error) { fail(); throw error; }
@@ -231,9 +232,9 @@ export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
       const stale = () => me.seen !== changes;
       return {
         id: changes, shown, subscribe, stale, end, fail,
-        fresh({ draft, meta }) {
+        fresh() {
           const it = now();
-          return it.draft === draft && it.meta === meta && !stale() && !it.ending && !it.closed;
+          return !stale() && !it.ending && !it.closed;
         },
         update(fn, preferred) {
           change(me, fn(shown()));

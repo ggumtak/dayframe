@@ -76,7 +76,10 @@ export function sourceSlot(source: Entry | null, id: string) {
 export function changeDefault(source: Entry, id: string, choice: string): Entry {
   const slot = sourceSlot(source, id);
   if (!slot) throw new Error('Missing routine exercise');
-  const { name, note } = promoteChoice(exerciseInfo(slot[0]), choice);
+  const info = exerciseInfo(slot[0]);
+  // Chosen twice, before the first was saved.
+  if (info.name === choice) return source;
+  const { name, note } = promoteChoice(info, choice);
   return { ...source, blocks: source.blocks.map(g => g.map(e => e === slot ? [exerciseLabel(name, note), e[1]] : e)) };
 }
 

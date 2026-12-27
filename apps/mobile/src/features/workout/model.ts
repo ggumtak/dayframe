@@ -76,7 +76,13 @@ export function point(selected: string | null, at: string | null, done?: Readonl
 /** Back to the set before `undone` were checked. What was pressed or skipped since stays so. */
 function pointBack(selected: string | null, earlier: string | null, undone: ReadonlySet<string>) {
   const now = pointer(selected), before = pointer(earlier);
-  const skipped = [...before.skipped.filter(id => undone.has(id) && !now.skipped.includes(id)), ...now.skipped];
+  const skipped = [...now.skipped];
+  // Each back to its place among those skipped before it and after it.
+  before.skipped.forEach((id, i) => {
+    if (!undone.has(id) || skipped.includes(id)) return;
+    const next = skipped.findIndex(other => !before.skipped.slice(0, i).includes(other));
+    skipped.splice(next < 0 ? skipped.length : next, 0, id);
+  });
   return pointed({ at: before.at && skipped.includes(before.at) ? null : before.at, through: now.through, skipped });
 }
 

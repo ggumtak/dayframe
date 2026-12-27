@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -7,27 +7,68 @@ import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 import { type Field, pressKey, type Range, type Target, validNumber } from './keypad';
 
+/** What a number field holds by now, and how it is changed. */
+export type Entry = { read: () => string; write: (text: string) => void };
 type Controls = {
+  /** Where the next key goes: at first in place of all that is there. */
   open: (target: Target) => void;
   blur: (target: Target) => void;
-  register: (handler: (key: string) => void) => () => void;
   send: (key: string) => void;
+  /** What is selected in the field that is open, and that a second tap put the cursor there. */
+  select: (target: Target, range: Range) => void;
+  place: (target: Target) => void;
+  /** The field that is open, as it is drawn. Gives back the cursor to put there, if a key moved it. */
+  show: (node: TextInputInstance) => number | undefined;
+  /** Rest seconds are typed on a panel of their own. */
+  seconds: (entry: Entry) => () => void;
 };
 export const PadContext = createContext<Controls>(null!);
+const same = (a?: Target, b?: Target) => a?.id === b?.id && a?.field === b?.field;
 
-export function useNumberPad() {
-  const [target, open] = useState<Target>();
-  const receiver = useRef<Controls['send'] | null>(null);
+/**
+ * Several keys can come before React draws the first. Each goes to the field that is open by then, and changes what is in
+ * it by then (`entry`). `aim` says which one that is.
+ */
+export function useNumberPad(entry: (target: Target) => Entry | undefined) {
+  const [target, draw] = useState<Target>();
+  const now = useRef<{ target?: Target; whole?: boolean; range?: Range; moved?: number; node?: TextInputInstance; seconds?: Entry }>({});
+  const find = useRef(entry);
+  useLayoutEffect(() => { find.current = entry; });
+  const open = useCallback((next?: Target) => {
+    if (same(now.current.target, next)) return;
+    now.current = { target: next, whole: true, seconds: now.current.seconds };
+    draw(next);
+  }, []);
   const controls = useMemo<Controls>(() => ({
-    register: handler => {
-      receiver.current = handler;
-      return () => { if (receiver.current === handler) receiver.current = null; };
+    open, blur: field => { if (same(now.current.target, field)) open(undefined); },
+    select: (field, range) => { if (same(now.current.target, field)) now.current.range = range; },
+    place: field => { if (same(now.current.target, field)) now.current.whole = false; },
+    show: node => {
+      const { moved } = now.current;
+      Object.assign(now.current, { node, moved: undefined });
+      return moved;
     },
-    send: key => receiver.current?.(key),
-    open: next => open(t => t?.id === next.id && t.field === next.field ? t : next),
-    blur: ({ id, field }) => open(t => t?.id === id && t.field === field ? undefined : t),
-  }), []);
-  return { target, open, controls };
+    seconds: entry => {
+      now.current.seconds = entry;
+      return () => { if (now.current.seconds === entry) now.current.seconds = undefined; };
+    },
+    send: key => {
+      const { target, whole, range, node, seconds } = now.current;
+      const at = target && (target.field === 'seconds' ? seconds : find.current(target));
+      if (!at) return;
+      // The pointer-up from the focusing tap can report a collapsed caret after selectTextOnFocus.
+      const value = at.read(), all = { start: 0, end: value.length }, next = pressKey(target.field, value, key, !whole && range || all);
+      if (!next) return;
+      at.write(next.value);
+      // It was not taken.
+      if (at.read() !== next.value) return;
+      now.current.whole = false;
+      now.current.range = { start: next.cursor, end: next.cursor };
+      if (next.value === value && node) moveCursor(node, next.cursor);
+      else now.current.moved = next.cursor;
+    },
+  }), [open]);
+  return { target, open, controls, aim: useCallback(() => now.current.target, []) };
 }
 
 function moveCursor(node: TextInputInstance, at: number) {
@@ -35,9 +76,12 @@ function moveCursor(node: TextInputInstance, at: number) {
   else node.setSelection(at, at);
 }
 
-export function NumberInput({ id, field, label, value, change, focus, active, muted, readOnly, live, here, size = 20, empty = '–' }: {
+export function NumberInput({ id, field, label, value, change, read, focus, active, muted, readOnly, live, here, size = 20, empty = '–' }: {
   id: string; field: Field; label: string; value: string; change: (v: string) => void;
-  focus?: () => void; active: boolean; muted?: boolean; readOnly?: boolean; live?: boolean;
+  /** For rest seconds: what is typed by now. */
+  read?: () => string;
+  /** False: it cannot be changed any more. */
+  focus?: () => boolean; active: boolean; muted?: boolean; readOnly?: boolean; live?: boolean;
   /** On the row being done now, over its tinted wash. */
   here?: boolean; size?: number;
   /** Shown while nothing is typed. */
@@ -46,43 +90,22 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
   const { colors } = useTheme();
   const pad = useContext(PadContext);
   const input = useRef<TextInputInstance>(null);
-  const range = useRef<Range>({ start: 0, end: 0 });
-  const fresh = useRef(false);
-  const cursor = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => read && pad.seconds({ read, write: change }));
   useLayoutEffect(() => {
     const node = input.current;
     if (!node || !active || readOnly) return;
     if (!node.isFocused()) node.focus();
-    if (cursor.current !== undefined) {
-      moveCursor(node, cursor.current);
-      cursor.current = undefined;
-    }
-    return pad.register(key => {
-      // The pointer-up from the focusing tap can report a collapsed caret
-      // after selectTextOnFocus. The first pad key still replaces the value.
-      const next = pressKey(field, value, key, fresh.current ? { start: 0, end: value.length } : range.current);
-      if (!next) return;
-      fresh.current = false;
-      range.current = { start: next.cursor, end: next.cursor };
-      if (next.value === value) moveCursor(node, next.cursor);
-      else cursor.current = next.cursor;
-      change(next.value);
-    });
+    const cursor = pad.show(node);
+    if (cursor !== undefined) moveCursor(node, cursor);
   });
   return <TextInput ref={input} accessibilityLabel={label} value={value} readOnly={readOnly}
     showSoftInputOnFocus={false} inputMode="none" selectTextOnFocus
-    onPressIn={() => { if (active) fresh.current = false; }}
-    onFocus={() => {
-      if (readOnly) return;
-      fresh.current = true;
-      range.current = { start: 0, end: value.length };
-      pad.open({ id, field });
-      focus?.();
-    }}
+    onPressIn={() => pad.place({ id, field })}
+    onFocus={() => { if (!readOnly && focus?.() !== false) pad.open({ id, field }); }}
     onBlur={() => pad.blur({ id, field })}
-    onSelectionChange={e => { range.current = e.nativeEvent.selection; }}
+    onSelectionChange={e => pad.select({ id, field }, e.nativeEvent.selection)}
     onChangeText={raw => {
-      fresh.current = false;
+      pad.place({ id, field });
       const next = field === 'kg' ? raw.replace(',', '.') : raw;
       if (validNumber(field, next)) change(next);
     }}
@@ -103,7 +126,7 @@ const labels: Record<string, string> = { '.': '소수점', backspace: '한 자�
 
 export const NumberPad = memo(function NumberPad({ field, scale, record, ready = true, next, hide }: {
   field: Field; scale: number; next: () => void; hide: () => void;
-  /** The big key records the set instead of moving on. */
+  /** The big key records the set instead of moving on. It asks again itself whether that is `ready`. */
   record?: boolean; ready?: boolean;
 }) {
   const { colors } = useTheme();
@@ -118,7 +141,7 @@ export const NumberPad = memo(function NumberPad({ field, scale, record, ready =
     const disabled = primary ? !ready : k === '.' && field !== 'kg';
     const color = primary ? colors.onAccent : colors.text;
     return <Pressable key={k} accessibilityRole="button" accessibilityLabel={labels[primary && record ? 'record' : k] ?? k}
-      disabled={disabled} accessibilityState={{ disabled }}
+      disabled={!primary && disabled} accessibilityState={{ disabled }}
       onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
       onPress={primary ? next : k === 'hide' ? hide : () => pad.send(k)}
       style={({ pressed }) => [sheet.key, condensed ? { flex: primary && wide ? 2 : 1 } :

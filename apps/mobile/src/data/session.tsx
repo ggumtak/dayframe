@@ -35,13 +35,13 @@ interface SessionValue { account: Account | null; isLoading: boolean; signOut: (
 const SessionContext = createContext<SessionValue>({ account: null, isLoading: true, signOut: async () => {} });
 const ACCOUNT_KEY = 'dayframe-account';
 
-/** The account saved on this device, read without the network. */
-async function storedAccount(): Promise<Account | null> {
+/** The account saved on this device, read without the network. Undefined: that could not be read. */
+async function storedAccount(): Promise<Account | null | undefined> {
   try {
     const user = JSON.parse((await AsyncStorage.getItem(AUTH_STORAGE_KEY)) ?? 'null')?.user;
     return typeof user?.id === 'string' ? { id: user.id, email: user.email ?? null } : null;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -115,7 +115,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => { regular(); programs(); };
   }, [owner]);
   // After the effect above: drawing holds everything up for a moment, and the alert must not wait for it.
-  useWorkoutPill(owner, isLoading);
+  useWorkoutPill(owner);
   useWorkoutPresses(owner);
 
   useEffect(() => {
@@ -182,7 +182,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
       }
       // No session without a sign-out means the refresh could not reach the server: keep what is stored.
-      else void storedAccount().then(apply);
+      else void storedAccount().then((stored) => {
+        // Only without an account there is no workout either. One that could not be opened keeps its title and its alert.
+        if (stored === null) dropWorkoutPill();
+        apply(stored ?? null);
+      });
     });
     return () => {
       active = false;
