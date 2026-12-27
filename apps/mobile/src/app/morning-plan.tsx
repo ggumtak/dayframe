@@ -1,7 +1,8 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { applyDayKindWithUndo } from '@/features/dayType/DayKindChip';
@@ -51,13 +52,14 @@ function EveningScreen({ owner, liveDate }: { owner?: string; liveDate: string }
   // As on Today, the evening being reviewed stays put while 스케줄 피드백 has the cursor.
   const [editingDay, setEditingDay] = useState<string>();
   const date = editingDay ?? liveDate;
+  const scroll = useRef<ScrollViewInstance>(null);
   return (
     <Screen>
       <Header title={copy.eveningTitle} subtitle={dayLabel(Temporal.PlainDate.from(date).add({ days: 1 }))}
         left={<IconButton name="arrow-left" label={copy.planningBack} onPress={safeBack} />} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScreenKeyboardAvoid scroll={scroll}><ScrollView ref={scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {owner ? <EveningReview owner={owner} source={date} onEditingDay={setEditingDay} /> : <Txt>{copy.planningLoad}</Txt>}
-      </ScrollView>
+      </ScrollView></ScreenKeyboardAvoid>
     </Screen>
   );
 }

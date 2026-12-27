@@ -1,8 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
@@ -134,7 +135,7 @@ export default function NewHabit() {
   return (
     <Screen>
       <Header title="새 습관" right={<IconButton name="x" label="닫기" onPress={safeBack} color={colors.textMuted} />} />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScreenKeyboardAvoid>
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md }}
@@ -232,7 +233,7 @@ export default function NewHabit() {
           ]}>
           <Button label="습관 만들기" onPress={() => save()} disabled={!ready} />
         </View>
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoid>
 
       <Sheet visible={sameName} onClose={() => setSameName(false)} title={`‘${name.trim()}’ 습관이 이미 있습니다`}>
         <View style={{ gap: space.sm }}>

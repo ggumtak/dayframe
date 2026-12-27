@@ -4,11 +4,12 @@ import { onlineManager } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View,
+  Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { useChoiceRail } from '@/components/useChoiceRail';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
@@ -1077,7 +1078,7 @@ export default function Inbox() {
 
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
-        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
           ref={scrollRef}
           scrollEventThrottle={16}
@@ -1287,7 +1288,7 @@ export default function Inbox() {
           ) : null}
           </View>
         </ScrollView>
-        </KeyboardAvoidingView>
+        </ScreenKeyboardAvoid>
         </SortScrollContext.Provider>
       )}
 

@@ -9,19 +9,21 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle,
-  TextInput, type TextInputInstance, useWindowDimensions, View,
+  AppState, Keyboard, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle,
+  TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance,
 } from 'react-native';
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox, CheckMark } from '@/components/Checkbox';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SubtaskCheck } from '@/components/SubtaskCheck';
 import { SortableHandle, SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import {
   Button, Chip, Divider, EmptyState, Icon, IconButton, type IconName, Loading, ProgressBar, Row, safeBack, Screen, SectionCard, Sheet, Txt,
   useRowBackground,
 } from '@/components/ui';
+import { useRevealInput } from '@/components/useRevealInput';
 import {
   attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex,
   useTaskTags,
@@ -370,6 +372,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const titleInput = useRef<TextInputInstance>(null);
   const notesInput = useRef<TextInputInstance>(null);
   const subtaskInput = useRef<TextInputInstance>(null);
+  const subtaskRow = useRef<ViewInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The subtask list is sortable: holding a row locks this ScrollView so the finger moves the row, not the page.
@@ -380,6 +383,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
 
   const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
   const subtasks = children.get(task.id) ?? [];
+  const { onFocus: onSubtaskFocus, onBlur: onSubtaskBlur } = useRevealInput(subtaskInput, subtaskRow, subtasks.length, scrollRef);
   const completedSubtasks = completedChildren.get(task.id) ?? [];
   const showCompletedSubs = completedSubsOverride ?? (completedSubtasks.length <= 2);
   const totalSubtasks = subtasks.length + completedSubtasks.length;
@@ -1049,7 +1053,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={openMoreMenu} />
       </View>
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><SortScrollContext.Provider value={sortScroll}>
+      <ScreenKeyboardAvoid scroll={scrollRef}><SortScrollContext.Provider value={sortScroll}>
         <GestureScrollView
           ref={scrollRef} scrollEnabled={scrollEnabled} onScroll={onScroll} scrollEventThrottle={16}
           onLayout={onScrollLayout} onContentSizeChange={onContentSizeChange}
@@ -1203,10 +1207,11 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                 )} />
             ) : null}
 
-            <View style={styles.inlineAdd}>
+            <View ref={subtaskRow} style={styles.inlineAdd}>
               <Icon name="plus" size={18} color={colors.textMuted} />
               <TextInput
                 ref={subtaskInput}
+                onFocus={onSubtaskFocus} onBlur={onSubtaskBlur}
                 value={subtaskText}
                 onChangeText={handleSubtaskChange}
                 placeholder="하위 작업 추가"
@@ -1319,7 +1324,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           <View style={{ flex: 1 }} />
           {kindsReady && !checkOnly && <ToolbarButton icon="play" label="집중" accent fixed accessibilityLabel="집중 시작" onPress={() => openFocus(true)} />}
         </View>
-      </SortScrollContext.Provider></KeyboardAvoidingView>
+      </SortScrollContext.Provider></ScreenKeyboardAvoid>
 
       <ScheduleSheet task={sheet === 'schedule' ? task : null} onClose={() => setSheet(null)} onPick={flow.reschedule} />
       <RepeatSheet

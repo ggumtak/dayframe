@@ -1,11 +1,12 @@
 import { onlineManager } from '@tanstack/react-query';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, View, type ViewInstance } from 'react-native';
 
 import { CheckMark } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { useSortableRow } from '@/components/SortableList';
 import { Button, Divider, Icon, IconButton, Txt } from '@/components/ui';
+import { useRevealInput } from '@/components/useRevealInput';
 import { claimedAccountId } from '@/data/client';
 import { habitHistory, requireHabitDay, useHabitActions, useHabitLogs } from '@/data/habits';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from '@/features/habits/checkIn';
@@ -81,8 +82,8 @@ function notify(error: unknown) {
   showToast(error instanceof Error && [c.date, c.load, c.missing, c.stale].includes(error.message) ? error.message : c.save, { tone: 'error' });
 }
 
-export function StepDraft({ habit, date, original, close, current }: {
-  habit: Habit; date: string; original?: Step; close: () => void; current?: Step;
+export function StepDraft({ habit, date, original, close, current, count }: {
+  habit: Habit; date: string; original?: Step; close: () => void; current?: Step; count?: number;
 }) {
   const owner = claimedAccountId() ?? '';
   const { colors } = useTheme();
@@ -90,6 +91,8 @@ export function StepDraft({ habit, date, original, close, current }: {
   const [busy, setBusy] = useState(false);
   const attempt = useRef<{ title: string; op: string; step: string } | null>(null);
   const input = useRef<TextInputInstance>(null);
+  const actions = useRef<ViewInstance>(null);
+  const keyboard = useRevealInput(input, actions, count);
   const typed = useRef(text);
   const [baseline, refresh] = useState(original?.title);
   const conflict = original && baseline !== current?.title;
@@ -128,9 +131,9 @@ export function StepDraft({ habit, date, original, close, current }: {
     <TextInput ref={input} autoFocus value={text} onChangeText={change} editable={adding || !busy} placeholder={c.title}
       accessibilityLabel={c.title} placeholderTextColor={colors.textMuted} onSubmitEditing={save}
       submitBehavior={adding ? 'submit' : undefined} blurOnSubmit={Platform.OS === 'web' ? !adding : undefined}
-      onBlur={() => { if (adding && !typed.current.trim()) close(); }}
+      onFocus={keyboard.onFocus} onBlur={() => { keyboard.onBlur(); if (adding && !typed.current.trim()) close(); }}
       style={{ minHeight: 44, color: colors.text, borderBottomColor: colors.control, borderBottomWidth: 1 }} />
-    <View style={styles.actions}>
+    <View ref={actions} style={styles.actions}>
       <Button kind="ghost" label={c.cancel} disabled={busy} onPress={close} />
       <Button kind="ghost" label={conflict ? current ? c.retry : c.asNew : c.submit} disabled={busy} onPress={save} />
     </View>
@@ -256,7 +259,7 @@ function Checklist({ habit, date, cap = 2, circle, full, readOnly, checksOnly, i
       </View>;
     })}
     {!disabled && !checksOnly && !sent && steps.length && !pending.length ? <StepsUnrecorded habit={habit} date={date} /> : null}
-    {editable && draft ? <StepDraft habit={habit} date={date} original={draft.step} current={steps.find(s => s.id === draft.step?.id)} close={() => edit(null)} />
+    {editable && draft ? <StepDraft habit={habit} date={date} original={draft.step} current={steps.find(s => s.id === draft.step?.id)} close={() => edit(null)} count={steps.length} />
       : editable && (expanded || !header) ? <Pressable accessibilityRole="button" onPress={() => start()} style={styles.line}>
         <Txt variant="small" tone="accent">{c.add}</Txt>
       </Pressable> : null}
