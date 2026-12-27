@@ -2,10 +2,11 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { recordDisk } from '@/features/sync/disk';
-import { onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
+import { onRecordChange, recordOwner } from '@/features/sync/storage';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { programDiskPrefix } from './program/replica';
+import { runningBooks } from './runningStore';
 import { workoutPrefix } from './state';
 import { createPill, savedBooks } from './workoutPill';
 
@@ -18,13 +19,12 @@ export const resumeWorkoutPill = pill.resume;
  * Keeps the running workout in Android's status bar, whichever screen is open. An older app does without it. Used after
  * the effect that sets the alert at the end of a rest: that goes first.
  */
-export function useWorkoutPill(owner: string | undefined, loading: boolean) {
-  const signedOut = !owner && !loading;
+export function useWorkoutPill(owner: string | undefined) {
   useEffect(() => {
-    if (signedOut) dropWorkoutPill();
     if (!owner) return;
     return pill.watch({
-      books: () => recordOwner() === owner ? { workouts: workoutSnapshot(owner), programs: programSnapshot(owner) } : undefined,
+      owner,
+      books: () => recordOwner() === owner ? runningBooks(owner) : undefined,
       saved: () => savedBooks(recordDisk.getStrict, owner),
       onChange(fn) {
         const stops = [workoutPrefix(owner), programDiskPrefix(owner)].map(key => onRecordChange(key, fn));
@@ -35,5 +35,5 @@ export function useWorkoutPill(owner: string | undefined, loading: boolean) {
         return () => listener.remove();
       },
     });
-  }, [owner, signedOut]);
+  }, [owner]);
 }

@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * The routine timer's alarm, the "완료", "일시정지" / "다시 시작" and "종료" buttons of its notification, the alarm that
+ * The routine timer's alarm, the "완료", "일시정지" / "이어하기" and "끝내기" buttons of its notification, the alarm that
  * ends a pause left too long, the alarm that lets go of a run left behind, a restart of the phone and an app update.
  */
 class RoutineReceiver : BroadcastReceiver() {

@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, type ScrollViewInstance, type StyleProp, StyleSheet, type TextStyle, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
@@ -81,9 +81,18 @@ export function Note({ name, value, change, focus }: {
   </View>;
 }
 
+/** State a handler can also read (`now`) before it is drawn: two taps can come while React is still to draw the first. */
+export function useNewest<T>(first: T) {
+  const [value, draw] = useState(first);
+  const now = useRef(value);
+  const set = useCallback((next: T) => { now.current = next; draw(next); }, []);
+  return [value, set, now] as const;
+}
+
 export function SortPanel<T>({ title, items, keyOf, describe, change, close }: {
   title: string; items: T[]; keyOf: (item: T) => string; describe: (item: T, index: number) => string;
-  change: (next: T[]) => void; close: () => void;
+  /** Given the items as they are by then, which a move before this one may have changed. */
+  change: (order: (now: T[]) => T[]) => void; close: () => void;
 }) {
   const { context, ref, onLayout, onScroll, onScrollBeginDrag, scrollEnabled, onContentSizeChange } = useSortScroll();
   const { colors } = useTheme();
@@ -95,14 +104,18 @@ export function SortPanel<T>({ title, items, keyOf, describe, change, close }: {
     <ScrollView {...{ ref, onLayout, onScroll, onScrollBeginDrag, scrollEnabled, onContentSizeChange }} scrollEventThrottle={16}
       contentContainerStyle={styles.pad}>
       <Card style={{ paddingHorizontal: 8 }}>
-        <SortableList items={items} keyOf={keyOf} onReorder={change} renderItem={(item, i) => {
+        <SortableList items={items} keyOf={keyOf} onReorder={next => {
+          const order = next.map(keyOf);
+          change(now => [...now].sort((a, b) => order.indexOf(keyOf(a)) - order.indexOf(keyOf(b))));
+        }} renderItem={(item, i) => {
           const label = describe(item, i);
-          function move(delta: number) {
-            const next = [...items];
-            next.splice(i, 1);
-            next.splice(i + delta, 0, item);
-            change(next);
-          }
+          const move = (delta: number) => change(now => {
+            const from = now.findIndex(one => keyOf(one) === keyOf(item)), to = from + delta;
+            if (from < 0 || to < 0 || to >= now.length) return now;
+            const next = [...now];
+            next.splice(to, 0, ...next.splice(from, 1));
+            return next;
+          });
           return <View style={[styles.line, { backgroundColor: colors.surface, paddingVertical: 6 }]}>
             <Icon name="menu" size={18} color={colors.textFaint} />
             <Txt variant="bodyStrong" style={styles.fill}>{label}</Txt>

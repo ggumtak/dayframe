@@ -1,4 +1,4 @@
-import { clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, replaceExercise } from './model.ts';
+import { clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, point, pointer, replaceExercise } from './model.ts';
 import { type previousByExercise, previousSet } from './previous.ts';
 import { splitIds } from './rounds.ts';
 
@@ -53,6 +53,12 @@ export function writeAlternatives(name: string, note: string | undefined, values
   return (text ? text + newline : '') + '대체: ' + names.join(', ');
 }
 
+/** Whether it can still take the place of `info`: deleted from its names meanwhile, it cannot. */
+export function promotable(info: { name: string; note?: string }, choice: string) {
+  const { names } = parseAlternatives(info.name, info.note);
+  return validAlternative(info.name) && (names.length ? names.includes(choice) : validAlternative(choice) && clean(choice) !== clean(info.name));
+}
+
 export function promote(info: { name: string; note?: string }, choice: string) {
   const { names } = parseAlternatives(info.name, info.note);
   if (!names.includes(choice) || !validAlternative(info.name)) throw new Error('Invalid alternative');
@@ -76,7 +82,10 @@ export function sourceSlot(source: Entry | null, id: string) {
 export function changeDefault(source: Entry, id: string, choice: string): Entry {
   const slot = sourceSlot(source, id);
   if (!slot) throw new Error('Missing routine exercise');
-  const { name, note } = promoteChoice(exerciseInfo(slot[0]), choice);
+  const info = exerciseInfo(slot[0]);
+  // Chosen twice, before the first was saved.
+  if (info.name === choice) return source;
+  const { name, note } = promoteChoice(info, choice);
   return { ...source, blocks: source.blocks.map(g => g.map(e => e === slot ? [exerciseLabel(name, note), e[1]] : e)) };
 }
 
@@ -95,8 +104,10 @@ export function perform(d: Draft, ex: Exercise, name: string, previous: ReturnTy
     const last = match ? { kg: match[0], reps: match[1] } : null;
     return { ...s, kg: reuse && last ? last.kg : '', reps: reuse && last ? last.reps : '', last };
   });
+  // What was skipped was a set of the exercise before.
+  const selected = point(d.selected, pointer(d.selected).at, new Set(sets.map(s => s.id)));
   if (remaining.length === original.sets.length) {
-    return { ...d, blocks: replaceExercise(d.blocks, { ...ex, name, sets }) };
+    return { ...d, selected, blocks: replaceExercise(d.blocks, { ...ex, name, sets }) };
   }
   // Fresh ids also isolate both cards from a pending memo journal for the
   // old id. The caller snapshots that text into the completed portion first.
@@ -104,6 +115,6 @@ export function perform(d: Draft, ex: Exercise, name: string, previous: ReturnTy
   const finished = { ...original, id: oldId, sets: original.sets.filter(s => s.done) };
   const next: Exercise = { id: newId, name, sets };
   if (ex.note) next.note = ex.note;
-  return { ...d, blocks: d.blocks.map(g => g !== group ? g :
+  return { ...d, selected, blocks: d.blocks.map(g => g !== group ? g :
     g.flatMap(e => e === original ? [finished, next] : [e])) };
 }

@@ -1,17 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { space } from '@/theme';
 import { programLimits } from '../../../../../../packages/shared/workoutProgram';
-import { Input, styles } from '../Controls';
+import { Input, styles, useNewest } from '../Controls';
 import { copy } from './copy';
 import type { ProgramPreview } from './import/workbook';
 
 export function ImportPreview({ preview, close, save, busy }: {
   preview: ProgramPreview; close: () => void; save: (name: string) => void; busy: boolean;
 }) {
-  const [name, change] = useState(preview.template.name);
+  const [name, change, now] = useNewest(preview.template.name);
   const counts = useMemo(() => {
     const { days } = preview.template;
     const blocks = new Set(days.map(d => d.block));
@@ -40,7 +40,7 @@ export function ImportPreview({ preview, close, save, busy }: {
       </View>} />
     <View style={{ gap: space.sm, marginTop: space.md, flexShrink: 0 }}>
       <Button style={{ paddingHorizontal: space.sm }} label={copy.importConfirm} disabled={busy || !name.trim()}
-        onPress={() => save(name.trim())} />
+        onPress={() => { if (now.current.trim()) save(now.current.trim()); }} />
       <Button label={copy.cancel} kind="ghost" disabled={busy} onPress={close} />
     </View>
   </Sheet>;

@@ -45,8 +45,12 @@ class WorkoutLivePayload : Record {
   @Field var restStart: Double = 0.0
   @Field var restEnd: Double = 0.0
   @Field var until: Double = 0.0
+  /** The open sets (WorkoutSteps). Empty before app code sent them. */
+  @Field var steps: String = ""
+  @Field var alertTitle: String = ""
+  @Field var alertBody: String = ""
 
-  internal fun toWorkout() = Workout(session, title, startedAt.toLong(), restStart.toLong(), restEnd.toLong(), until.toLong())
+  internal fun toWorkout() = Workout(session, title, startedAt.toLong(), restStart.toLong(), restEnd.toLong(), until.toLong(), parseSteps(steps))
 }
 
 /**
@@ -63,7 +67,7 @@ class FocusLiveNotificationModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("DayframeFocusLiveNotification")
 
-    Events(EVENT_ACTION)
+    Events(EVENT_ACTION, EVENT_PRESS)
 
     OnCreate {
       activeInstance = WeakReference(this@FocusLiveNotificationModule)
@@ -104,7 +108,19 @@ class FocusLiveNotificationModule : Module() {
 
     // The running workout, in its own notification (WorkoutLive). False when the phone does not allow it now.
     Function("showWorkout") { payload: WorkoutLivePayload ->
-      runCatching { WorkoutLive.show(context, payload.toWorkout()) }.getOrDefault(false)
+      runCatching { WorkoutLive.show(context, payload.toWorkout(), payload.steps, payload.alertTitle, payload.alertBody) }.getOrDefault(false)
+    }
+
+    // The buttons pressed on it that JavaScript has not saved yet, and its word that it has.
+    Function("workoutPresses") {
+      WorkoutLive.presses(context).map {
+        mapOf("n" to it.n.toDouble(), "kind" to it.kind.word, "session" to it.session, "key" to it.key,
+          "print" to it.print, "at" to it.at.toDouble())
+      }
+    }
+
+    Function("workoutPressesDone") { ns: List<Double> ->
+      WorkoutLive.answered(context, ns.map { it.toLong() }.toSet())
     }
 
     Function("dismissWorkout") {
@@ -184,6 +200,10 @@ class FocusLiveNotificationModule : Module() {
     }.getOrDefault(false)
   }
 
+  private fun emitPress() {
+    runCatching { sendEvent(EVENT_PRESS, emptyMap<String, Any>()) }
+  }
+
   private fun chipStatus(): Map<String, Any?> {
     val ctx = context
     val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -232,12 +252,18 @@ class FocusLiveNotificationModule : Module() {
 
   companion object {
     private const val EVENT_ACTION = "onFocusLiveAction"
+    private const val EVENT_PRESS = "onWorkoutPress"
 
     @Volatile
     private var activeInstance: WeakReference<FocusLiveNotificationModule>? = null
 
     fun dispatchAction(action: String): Boolean {
       return activeInstance?.get()?.emitAction(action) ?: false
+    }
+
+    /** Nobody there: the app asks for it as it starts. */
+    fun dispatchPress() {
+      activeInstance?.get()?.emitPress()
     }
   }
 }

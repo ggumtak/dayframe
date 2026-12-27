@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Fragment, memo, type ReactElement, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactElement, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Keyboard, Platform, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -15,13 +15,13 @@ import { CARD_INSET, radius, space, useTheme } from '@/theme';
 import type { Tips } from '../../../../../packages/shared/workoutWriting';
 import type { ExerciseGroups, OneRM, SetResult } from '../../../../../packages/shared/workoutProgram';
 
-import { Action, Input, Link, Note, Option, Panel, Parts, revealInput, SortPanel, styles, Tile } from './Controls';
+import { Action, Input, Link, Note, Option, Panel, Parts, revealInput, SortPanel, styles, Tile, useNewest } from './Controls';
 import { AddExercise } from './AddExercise';
 import { AlternativeChips, type Picker, SwapNotice } from './AlternativesPicker';
-import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
+import { changeDefault, parseAlternatives, perform, promotable, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
 import { ExerciseInfo, MemoField, MemoHistory, RecentRecords, type SaveTip, TipEditor, type Writing } from './ExerciseWriting';
-import { memoBuffer, type WritingJournal } from './memoDraft';
+import type { WritingJournal } from './memoDraft';
 import { FinishSheet } from './FinishSheet';
 import { nextUnweighted } from './bodyweight';
 import type { Issue } from './review';
@@ -32,19 +32,22 @@ import { type Field, nextField, recordTarget, type Target } from './keypad';
 import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
-  exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, undoRemaining, type Values, weight,
+  exerciseInfo, type Lift, lift, mark, point, regroup, replaceExercise, undoRemaining, type Values, weight,
 } from './model';
 import { memoIndex, previousByExercise, previousSet, type PreviousSet, type RecentSession, recentSessions } from './previous';
 import { knownPlans, newExercise, type NewExercise, type Plan, restOf } from './register';
 import { copy } from './program/copy';
 import {
-  backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, timeSets, updateResult, warmupIds,
+  backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, timeSets, updateResult,
 } from './program/live';
 import { GroupHeader, SetDetails } from './program/SetControls';
 import type { ProgramView } from './program/view';
+import type { Preferred, Where } from './program/runningBooks';
+import { changed, createDraft, type Edited, type Held, hold } from './runningDraft';
 
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
-export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
+/** `at`: when it was asked for, 0 for 마지막 세트 시간에 마치기. */
+export type Commit = (value: Held, update: boolean, at: number, where: Where) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 /** One recorded exercise, written like 최근 기록: 42.5×8, 42.5×7. A skipped set is a dash. */
 const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
@@ -69,7 +72,7 @@ const keepFocus = (e: { preventDefault(): void }) => { if (Platform.OS === 'web'
 /** Always beside the big key, so a press by mistake is one press to take back. */
 function UndoKey({ what, scale, disabled, run }: { what: string; scale: number; disabled?: boolean; run: () => void }) {
   const { colors } = useTheme();
-  return <Pressable accessibilityRole="button" accessibilityLabel={'되돌리기, ' + what} accessibilityState={{ disabled: !!disabled }} disabled={disabled}
+  return <Pressable accessibilityRole="button" accessibilityLabel={'되돌리기, ' + what} accessibilityState={{ disabled: !!disabled }}
     onPress={run} style={({ pressed }) => [styles.action, { width: 52, minHeight: BAR, paddingHorizontal: 0, gap: 2, borderRadius: radius.lg,
       opacity: disabled ? 0.4 : 1, backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
     <Icon name="rotate-ccw" color={colors.textMuted} size={18} />
@@ -84,7 +87,7 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit, links,
+export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
   unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
   details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
@@ -100,49 +103,59 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
   /** A program's own words for an exercise, by its planned id. */
   guide?: ReadonlyMap<string, string>;
-  initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
+  /** The running workout, which is saved as it changes. Without it a draft of its own is edited, from `initial` and `details`. */
+  running?: Edited;
+  initial: Draft; focused: boolean; logs: Entry[]; plans: Entry[];
   tips: Tips; persistTip: SaveTip; journal: WritingJournal;
-  persist?: (d: Draft, preferred: Entry | undefined, meta: ExerciseGroups[]) => Promise<void>; commit: Commit; close: () => Promise<void>;
+  commit: Commit; close: (where?: Where) => Promise<void>;
+  /** For a running workout: saves again what could not be saved, and reads again what could not be read. */
+  retry?: () => void;
 }) {
-  const [{ draft: d, following, counts, meta, warmups }, setDraft] = useState(() => {
-    const meta = details ?? [];
-    const warmups = warmupIds(meta);
-    return { draft: initial, following: links ?? initialFollowing(initial, live), counts: setCounts(live ? initial.blocks : [], warmups),
-      meta, warmups };
-  });
+  const live = !!running;
+  const [own] = useState<Edited>(() => running ?? createDraft(hold(initial, details, false, links), journal.history));
+  const held = useSyncExternalStore(own.subscribe, own.shown, own.shown);
+  // As it is drawn. A handler takes it from `own.shown()` instead: a tap before it may not be drawn yet, and counts as well.
+  const { draft: d, following, counts, meta, warmups, ending, failed, closed } = held;
+  const busy = ending || !!closed;
+  /** Each tap asks this first. If not, something else was newer than what it was made on: that is seen now, and the tap is dropped. */
+  const fresh = own.fresh;
+  /** What asks with a number or a name in it does only what it showed. */
+  const asShown = (drawn = held) => fresh() && own.shown().draft === drawn.draft && own.shown().meta === drawn.meta;
+  const find = (id: string) => own.shown().draft.blocks.flat().find(e => e.id === id);
+  const withSet = (id: string) => own.shown().draft.blocks.flat().find(e => e.sets.some(s => s.id === id));
   const [detailId, showDetail] = useState<string>();
   const detail = detailId && meta.find(ex => ex.sets.some(s => s.id === detailId));
   const [mode, modeTo] = useState<Mode>(unfinished ? 'add' : 'main');
-  const [adding, type] = useState<NewExercise>(unfinished ?? { name: '' });
+  const [adding, type, addingNow] = useNewest<NewExercise>(unfinished ?? { name: '' });
   /** Added since 운동 추가 opened. */
-  const [added, setAdded] = useState<string[]>([]);
+  const [added, setAdded, addedNow] = useNewest<string[]>([]);
   const actions = useRef<EditorActions>(null!);
   const overlay = useRef<OverlayHandle>(null);
   const [target, select] = useState('');
-  const [query, typeName] = useState('');
-  const [reuseSwap, setReuseSwap] = useState(false);
+  const [query, typeName, queryNow] = useNewest('');
+  const [reuseSwap, setReuseSwap, reuseNow] = useNewest(false);
   const [expanded, expand] = useState(() => {
-    const exercises = initial.blocks.flat();
+    const exercises = d.blocks.flat();
     if (!live) return new Set(exercises.length <= 3 ? exercises.map(byId) : []);
-    const active = current(initial, warmups);
+    const active = current(d, warmups);
     return new Set(active ? [active.exercise.id] : []);
   });
   const [remove, ask] = useState<{ title: string; label?: string; run: () => void }>();
   const [confirmAll, askAll] = useState(false);
-  const [bulk, setBulk] = useState<BulkUndo>();
+  const [bulk, setBulk, bulkNow] = useNewest<BulkUndo | undefined>(undefined);
   /** The numbers a press on 지난번 replaced, until anything else changes. */
-  const [reused, setReused] = useState<{ before: Exercise[][]; after: Exercise[][]; following: Map<string, Following> }>();
+  const [reused, setReused, reusedNow] = useNewest<{ before: Exercise[][]; after: Exercise[][]; following: Map<string, Following> } | undefined>(undefined);
   const undoReuse = reused?.after === d.blocks ? reused : undefined;
   /** Finished sets without a weight that the user said were 맨몸. */
   const [confirmed, confirmBodyweight] = useState<ReadonlySet<string>>(() => new Set());
-  const [error, report] = useState(false);
-  const [busy, lock] = useState(false);
   const { height, width, fontScale } = useWindowDimensions();
   const [line, measure] = useState(20);
   const scale = Math.max(fontScale, line / 20);
   const large = width / scale < 306;
   const layout = useMemo(() => grid(width, scale, live || !!initial.start), [width, scale, live, initial.start]);
-  const { target: pad, open: showPad, controls } = useNumberPad();
+  const { target: pad, open: showPad, controls, aim } = useNumberPad(({ id, field }) => field === 'seconds' ? undefined : {
+    read: () => withSet(id)?.sets.find(s => s.id === id)?.[field] ?? '', write: value => actions.current.value(id, { field, value }),
+  });
   const [shown, showKeyboard] = useState(false);
   // The keyboard can disappear while this screen's listeners are detached.
   const keyboard = shown && Keyboard.isVisible();
@@ -155,20 +168,15 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const jump = useRef<Issue | null>(null);
   const [correction, queueCorrection] = useState<Issue | null>(null);
   const [jumpCount, requestJump] = useState(0);
-  const serial = useRef(0);
   const memoInput = useRef<TextInputInstance>(null);
-  const [buffer] = useState(() => memoBuffer(initial.id, value => {
-    const write = live ? journal.live(value) : journal.history(actions.current.draft(), value);
-    void write.catch(() => report(true));
-  }));
   const writing = useMemo<Writing>(() => ({
     attach: node => { memoInput.current = node; setMemoActive(!!node); },
     begin: () => { memoInput.current?.blur(); showPad(undefined); },
     reveal: () => actions.current.reveal(),
     records: node => actions.current.records(node),
-    flush: () => actions.current.flush(),
-    buffer,
-  }), [buffer, showPad]);
+    flush: () => { void own.save(); },
+    buffer: own.memos,
+  }), [own, showPad]);
   useEffect(() => {
     if (!focused) {
       memoInput.current?.blur();
@@ -182,7 +190,6 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   }, [focused, writing]);
   const appendFrame = useRef<number | undefined>(undefined);
   useEffect(() => () => {
-    serial.current++;
     if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
   }, []);
   const scroll = useRef<FlatList<Exercise[]>>(null);
@@ -281,27 +288,30 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     return () => cancelAnimationFrame(frame);
   }, [expanded, large, revealBelow]);
   function toggle(id: string, header: ViewInstance | null) {
-    if (pad || memoInput.current) hidePad();
-    const next = new Set(expanded);
-    opening.current = next.has(id) ? null : header;
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    expand(next);
+    if (aim() || memoInput.current) hidePad();
+    opening.current = expanded.has(id) ? null : header;
+    expand(ids => {
+      const next = new Set(ids);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
   function go(next: Mode = 'main', id?: string) {
+    if (next !== 'main' && !fresh()) return;
     hidePad();
     // Free search can find old names beyond the hint window. Build that
     // separate list only on demand, never during a render or on each key.
     if (next === 'swap') {
       if (historyNames.current?.logs !== logs) historyNames.current = { logs, names: exerciseNames(logs) };
-      suggest([...new Set([...d.blocks.flat().map(e => e.name), ...historyNames.current.names, ...exerciseNames(plans), ...common])]);
+      suggest([...new Set([...own.shown().draft.blocks.flat().map(e => e.name), ...historyNames.current.names, ...exerciseNames(plans), ...common])]);
     }
-    if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(() => report(true));
+    if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(own.fail);
     if (id) select(id);
-    if (next === 'finish') setStale(clocks(d).stale);
-    if (mode === 'add' && added.length) {
+    if (next === 'finish') setStale(clocks(own.shown().draft).stale);
+    const [first, ...others] = addedNow.current;
+    if (mode === 'add' && first) {
       // One new exercise opens for its numbers. After several, the list reads better folded.
-      if (added.length === 1) expand(ids => new Set(ids).add(added[0]));
+      if (!others.length) expand(ids => new Set(ids).add(first));
       // A running workout stays on its current set.
       if (!live) {
         if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
@@ -311,37 +321,29 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (next === 'add') setAdded([]);
     modeTo(next);
   }
-  function edit(next: Draft, nextFollowing = following, valueOnly = false, preferred?: Entry, changes?: ExerciseGroups[]) {
-    if (busy) return;
-    if (details && !valueOnly && !supportsGroups(next)) {
+  /** False if it was not taken. */
+  function edit(next: Draft, nextFollowing?: Map<string, Following>, valueOnly = false, preferred?: Preferred, changes?: ExerciseGroups[]) {
+    if (!fresh()) return false;
+    const { draft: d, following, meta, warmups, noted } = own.shown();
+    nextFollowing ??= following;
+    if (noted && !valueOnly && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
-      return;
+      return false;
     }
-    const groups = changes ?? (details && !valueOnly && next.blocks !== d.blocks ? reconcile(next, meta) : meta);
-    const ignore = groups === meta ? warmups : warmupIds(groups);
-    const recount = live && (!valueOnly || groups !== meta);
-    setDraft({ draft: next, following: nextFollowing, meta: groups, warmups: ignore, counts: recount ? setCounts(next.blocks, ignore) : counts });
-    if (!live) return onRoutineEdit?.(next, groups, nextFollowing);
-    if (!valueOnly) {
-      const nextSpot = current(next, ignore);
-      if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
+    const groups = changes ?? (noted && !valueOnly && next.blocks !== d.blocks ? reconcile(next, meta) : meta);
+    const saved = own.update(now => changed(now, next, nextFollowing, groups), preferred);
+    if (!live) onRoutineEdit?.(next, groups, nextFollowing);
+    else if (!valueOnly) {
+      const nextSpot = current(next, own.shown().warmups);
+      if (nextSpot && nextSpot.set.id !== current(d, warmups)?.set.id) expand(new Set([nextSpot.exercise.id]));
     }
-    persistDraft(next, preferred, groups);
-  }
-  function persistDraft(next: Draft, preferred?: Entry, groups = meta) {
-    if (!persist) return;
-    writing.buffer.cancel();
-    const n = ++serial.current;
-    const write = persist(writing.buffer.apply({ ...next, source: initial.source }), preferred, groups);
-    void journal.checkpoint(write).then(() => { if (n === serial.current) report(false); })
-      .catch(() => {
-        if (preferred) showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' });
-        if (n === serial.current) report(true);
-      });
+    if (preferred) void saved.catch(() => showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' }));
+    return true;
   }
   /** What a program prescribes keeps its unit after a swap. An exercise added by hand takes that of the new one. */
   function swapUnits(next: Draft, id: string, name: string) {
-    const groups = program && details && reconcile(next, meta);
+    const { draft: d, meta, noted } = own.shown();
+    const groups = program && noted && reconcile(next, meta);
     const info = groups && groups.find(e => e.id === id);
     if (!info || info.plannedExerciseId) return;
     const old = !live && d.blocks.flat().find(e => e.id === id);
@@ -355,10 +357,12 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     // Numbers already in an older log stay as they are when nothing is known about the new name.
     return plan || live ? timeSets(groups, id, plan?.seconds) : undefined;
   }
-  function switchExercise(ex: Exercise, name: string, reuse: boolean, preferred?: Entry) {
-    const changed = perform(writing.buffer.apply(d), ex, name, previous, reuse);
+  function switchExercise(ex: Exercise, name: string, reuse: boolean, preferred?: Preferred) {
+    if (!fresh()) return;
+    const { draft: d, following, meta, warmups } = own.shown();
+    const swapped = perform(writing.buffer.apply(d), ex, name, previous, reuse);
     const prior = program && meta.find(e => e.id === ex.id);
-    const next = prior && prior.plannedExerciseId ? prescribedSwap(changed, prior) : changed;
+    const next = prior && prior.plannedExerciseId ? prescribedSwap(swapped, prior) : swapped;
     const first = ex.sets.find(s => !s.done);
     if (ex.name === name || !first) {
       if (preferred) edit(d, following, true, preferred);
@@ -366,30 +370,23 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     }
     const moved = next.blocks.flat().find(e => e.sets.some(s => s.id === first.id));
     if (!moved) return;
-    if (confirmed.size) {
-      const keep = new Set(confirmed);
-      for (const set of moved.sets) keep.delete(set.id);
-      confirmBodyweight(keep);
-    }
+    if (confirmed.size) confirmBodyweight(ids => new Set([...ids].filter(id => !moved.sets.some(s => s.id === id))));
     const auto = new Map(following);
     auto.delete(ex.id);
     const suggested = initialFollowing({ ...next, blocks: [[moved]] }, true).get(moved.id);
     if (suggested) auto.set(moved.id, suggested);
     if (moved.id !== ex.id) {
-      const open = new Set(expanded);
-      open.delete(ex.id);
-      open.add(moved.id);
-      expand(open);
-      if (activeId === first.id) requestJump(n => n + 1);
+      expand(ids => new Set([...ids].filter(id => id !== ex.id)).add(moved.id));
+      if (live && current(d, warmups)?.set.id === first.id) requestJump(n => n + 1);
     }
     edit(next, auto, false, preferred, swapUnits(next, moved.id, name));
   }
   function applyChoice(picker: Picker, name: string, save: boolean, reuse: boolean) {
-    if (busy) return;
-    const ex = d.blocks.find(g => g.some(e => e.id === picker.id))?.find(e => e.id === picker.id);
+    if (!fresh()) return;
+    const ex = find(picker.id);
     if (!ex || ex.name !== picker.current) return;
     if (!live) {
-      replace({ ...ex, ...promoteChoice(ex, name) });
+      if (promotable(ex, name)) replace({ ...ex, ...promoteChoice(ex, name) });
       return;
     }
     const source = initial.source;
@@ -404,47 +401,54 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     else if (picker.sourceLabel && !picker.names.length && name !== picker.original) {
       local = { ...ex, note: writeAlternatives(picker.original, ex.note, [name]) };
     }
-    switchExercise(local, name, reuse, save && source ? changeDefault(source, ex.id, name) : undefined);
+    switchExercise(local, name, reuse, save && source ? routine => changeDefault(routine, ex.id, name) : undefined);
   }
-  function blocks(next: Exercise[][]) {
-    if (bulk) setBulk(undefined);
+  function blocks(change: (now: Exercise[][]) => Exercise[][]) {
+    const { draft: d } = own.shown(), next = change(d.blocks);
+    if (next === d.blocks) return;
+    if (bulkNow.current) setBulk(undefined);
     edit(changeBlocks(d, next));
   }
-  function replace(ex: Exercise) { blocks(replaceExercise(d.blocks, ex)); }
+  function replace(ex: Exercise) { blocks(now => replaceExercise(now, ex)); }
   function updateSets(ex: Exercise, result: { sets: Lift[]; following?: Following }) {
     // Value edits and appends preserve IDs, the rest timer and selection.
+    const { draft: d, following } = own.shown();
     const auto = result.following;
     const next = auto && auto !== following.get(ex.id) ? new Map(following).set(ex.id, auto) : following;
     edit({ ...d, blocks: replaceExercise(d.blocks, { ...ex, sets: result.sets }) }, next, ex.sets.length === result.sets.length);
   }
   function check(id: string) {
-    setBulk(undefined);
+    const { draft: d, warmups } = own.shown(), ex = past && withSet(id);
+    if (ex) return updateSets(ex, { sets: ex.sets.map(s => s.id === id ? { ...s, done: !s.done } : s) });
     const next = mark(d, id, Date.now(), warmups);
+    if (!edit(next)) return;
+    setBulk(undefined);
     if (next !== d && next.undo?.id === id) haptic.tap();
-    edit(next);
     hidePad();
   }
   function completeAll() {
-    const result = completeRemaining(d, Date.now(), warmups);
-    if (!result) return;
-    setBulk(result.before);
-    edit(result.next);
+    const result = asShown() && completeRemaining(d, Date.now(), warmups);
+    if (result && edit(result.next)) setBulk(result.before);
   }
-  function undoAll() {
-    if (!bulk) return;
-    edit(undoRemaining(d, bulk));
-    setBulk(undefined);
+  /** 되돌리기 beside the big key: whatever came last. */
+  function undo() {
+    const { draft: d } = own.shown(), bulk = bulkNow.current;
+    if (reusedNow.current?.after === d.blocks) restoreReused();
+    else if (bulk) { if (edit(undoRemaining(d, bulk))) setBulk(undefined); }
+    else if (d.undo) check(d.undo.id);
   }
   function reuse(ex: Exercise, setId: string, values: Values) {
+    const { draft: d, following, meta } = own.shown();
     const result = reuseValues(ex.sets, following.get(ex.id), setId, values, sameGroup(meta, ex.id, setId));
     const after = replaceExercise(d.blocks, { ...ex, sets: result.sets });
+    if (!edit({ ...d, blocks: after }, result.following ? new Map(following).set(ex.id, result.following) : following, true)) return;
     setReused({ before: d.blocks, after, following });
     // Both numbers are in, and 되돌리기 is on the bar the pad covers.
     hidePad();
-    edit({ ...d, blocks: after }, result.following ? new Map(following).set(ex.id, result.following) : following, true);
   }
   function restoreReused() {
-    if (undoReuse) edit({ ...d, blocks: undoReuse.before }, undoReuse.following, true);
+    const { draft: d } = own.shown(), reused = reusedNow.current;
+    if (reused?.after === d.blocks) edit({ ...d, blocks: reused.before }, reused.following, true);
   }
   // A second press this soon is the same press, and must not finish the next set as well. Android times the touch
   // itself, so a busy screen never makes two presses look closer than they were.
@@ -458,30 +462,31 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   }
   const recording = live && pad ? recordTarget(d.blocks, pad) : undefined;
   function nextInput() {
+    const pad = aim(), { draft: d, meta, warmups } = own.shown();
+    if (!pad) return;
+    const recording = live && recordTarget(d.blocks, pad);
     if (recording) {
       if (recording.ready && !sameRecordPress(0)) check(recording.id);
       return;
     }
-    if (live && pad?.field === 'kg' && d.blocks.some(g => g.some(e => e.sets.some(s => s.done && s.id === pad.id)))) {
+    if (live && pad.field === 'kg' && d.blocks.some(g => g.some(e => e.sets.some(s => s.done && s.id === pad.id)))) {
       const id = nextUnweighted(d.blocks, meta, pad.id, confirmed);
       return id ? showPad({ id, field: 'kg' }) : hidePad();
     }
-    const next = pad && nextField(d.blocks, pad, past, warmups);
+    const next = nextField(d.blocks, pad, past, warmups);
     if (!next) return hidePad();
-    if (next.id !== pad?.id) {
-      if (live) edit({ ...d, selected: next.id });
-      if (!live || next.id === activeId) {
-        const ex = d.blocks.flat().find(e => e.sets.some(s => s.id === next.id));
-        if (ex && !expanded.has(ex.id)) expand(ids => new Set(ids).add(ex.id));
+    if (next.id !== pad.id) {
+      if (live) edit({ ...d, selected: point(d.selected, next.id) });
+      if (!live || next.id === current(d, warmups)?.set.id) {
+        const ex = withSet(next.id);
+        if (ex) expand(ids => ids.has(ex.id) ? ids : new Set(ids).add(ex.id));
       }
     }
     showPad(next);
   }
-  function save(update = false, end?: number) {
-    if (busy) return;
-    lock(true);
-    writing.buffer.cancel();
-    void commit(writing.buffer.apply(d), update, end, meta).catch(() => { lock(false); report(true); if (live) modeTo('main'); });
+  function save(update = false, last = false) {
+    const at = last ? 0 : Date.now();
+    if (live ? asShown() : fresh()) void own.end((value, where) => commit(value, update, at, where)).catch(() => { if (live) modeTo('main'); });
   }
   // Sheet calls onExited while scheduling its unmount. Wait for that commit
   // (including the modal's focus restoration) before focusing a number field.
@@ -495,11 +500,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   }, [correction]);
   function correct(issue: Issue) {
     if (busy || !focused || mode !== 'main') return;
-    const ex = d.blocks.flat().find(e => e.id === issue.exerciseId);
+    const { draft: d, following } = own.shown(), ex = find(issue.exerciseId);
     const set = ex?.sets.find(s => s.id === issue.first.id);
     if (!ex || !set) return;
     expand(ids => new Set(ids).add(ex.id));
-    if (!set.done) edit({ ...d, selected: set.id }, following, true);
+    if (!set.done) edit({ ...d, selected: point(d.selected, set.id) }, following, true);
     if (issue.field || !set.reps) showPad({ id: set.id, field: issue.field ?? 'reps' });
     requestJump(n => n + 1);
   }
@@ -509,10 +514,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     else router.navigate(tabBeforeWorkout());
   }
   function cancel() {
-    if (busy) return;
-    lock(true);
-    writing.buffer.cancel();
-    void close().catch(() => { lock(false); report(true); });
+    if (fresh()) void own.end((_value, where) => close(where)).catch(() => { /* It says so. */ });
   }
   useEffect(() => {
     if (!focused) return;
@@ -537,19 +539,22 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     });
   }, [focused, mode, live, close, pad, hidePad, keyboard]);
 
-  function addSet(ex: Exercise) {
+  function addSet(id: string) {
+    const ex = find(id);
+    if (!ex) return;
     const last = live ? previousSet(previous(ex.name), ex.sets.length) : undefined;
     const set = { ...lift(ex.sets[ex.sets.length - 1], last), done: past };
-    updateSets(ex, { sets: [...ex.sets, set], following: past ? undefined : addedSet(following.get(ex.id), set) });
+    updateSets(ex, { sets: [...ex.sets, set], following: past ? undefined : addedSet(own.shown().following.get(ex.id), set) });
   }
   function freeSwap(picker: Picker) {
     typeName(picker.current);
     setReuseSwap(false);
     go('swap', picker.id);
   }
-  function swap(name: string) {
-    if (!name.trim() || !exercise) return;
-    if (live) switchExercise(exercise, name.trim(), reuseSwap);
+  function swap(name = queryNow.current) {
+    const exercise = find(target), { draft: d, following } = own.shown();
+    if (!name.trim() || !exercise || !fresh()) return;
+    if (live) switchExercise(exercise, name.trim(), reuseNow.current);
     else {
       const next = changeBlocks(d, replaceExercise(d.blocks, { ...exercise, name: name.trim() }));
       edit(next, following, false, undefined, swapUnits(next, exercise.id, name));
@@ -561,15 +566,17 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     onNewExercise?.(next);
   }
   function register(name: string, plan: Plan) {
+    if (!fresh()) return false;
+    const { draft: d, following, meta, noted } = own.shown();
     const made = newExercise(name, live ? plan : { ...plan, last: undefined });
     const next = changeBlocks(d, [...d.blocks, [made.exercise]]);
-    if (details && !supportsGroups(next)) {
+    if (noted && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
       return false;
     }
-    const groups = details && timeSets(reconcile(next, meta), made.exercise.id, plan.seconds);
+    const groups = noted ? timeSets(reconcile(next, meta), made.exercise.id, plan.seconds) : undefined;
     edit(next, past ? following : new Map(following).set(made.exercise.id, made.following), false, undefined, groups);
-    setAdded(ids => [...ids, made.exercise.id]);
+    setAdded([...addedNow.current, made.exercise.id]);
     return true;
   }
 
@@ -577,28 +584,27 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   // never write an old copy of the draft over a more recent set edit.
   const advance = useCallback(() => actions.current.nextInput(), []);
   useLayoutEffect(() => {
-    const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
     actions.current = {
-      draft: () => d, back: () => go(), leave,
+      draft: () => own.shown().draft, back: () => go(), leave,
       toggle, reveal, check, addSet, nextInput, correct,
       // The pad may be open on a set that is about to be done: its next digit would change that set.
       all: () => { hidePad(); askAll(true); },
       details: id => { hidePad(); showDetail(id); },
-      skip: (ex, groupId) => {
+      skip: (id, groupId) => {
         hidePad();
-        edit({ ...d, selected: null }, following, false, undefined, skipWarmup(meta, ex, groupId));
+        const { draft: d, following, meta } = own.shown(), ex = find(id);
+        if (ex) edit({ ...d, selected: point(d.selected, null) }, following, false, undefined, skipWarmup(meta, ex, groupId));
       },
-      fill: (ex, groupId) => {
-        const info = meta.find(entry => entry.id === ex.id);
-        const hint = info && backoffHint(ex, info, groupId, following.get(ex.id));
+      fill: (id, groupId) => {
+        const { meta, following } = own.shown(), ex = find(id), info = meta.find(entry => entry.id === id);
+        const hint = ex && info && backoffHint(ex, info, groupId, following.get(id));
         if (hint) updateSets(ex, hint.fill());
       },
       records: node => revealBelow(node, large ? 164 : 128, 56),
-      flush: () => { if (live && !busy) persistDraft(d); },
       tip: id => go('tip', id),
       pick: picker => { hidePad(); overlay.current?.pick(picker); },
       menu: (picker, anchor) => {
-        const ex = find(picker.id);
+        const ex = find(picker.id), drawn = own.shown(), { draft: d, meta } = drawn;
         const members = ex && d.blocks.find(g => g.includes(ex));
         if (!ex || !members) return;
         const times = ex.sets.map(s => s.seconds);
@@ -619,7 +625,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         items.push({ icon: 'trash-2', label: '운동 삭제', danger: true, run: () => {
           hidePad();
           ask({ title: ex.name + ' 운동을 삭제할까요?', run: () => {
-            blocks(d.blocks.map(g => g.filter(e => e !== ex)).filter(g => g.length));
+            if (asShown(drawn)) blocks(now => now.map(g => g.filter(e => e !== ex)).filter(g => g.length));
           } });
         } });
         const turns = roundMembers(members);
@@ -629,40 +635,46 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           run: () => go('group', ex.id) });
         if (grouped) items.push(
           { icon: 'move', divider: !other, label: '묶음 운동 순서', run: () => go('members', ex.id) },
-          { icon: 'minus', label: '이 운동만 빼기', run: () => { hidePad(); blocks(regroup(d.blocks, ex.id)); } },
+          { icon: 'minus', label: '이 운동만 빼기', run: () => { hidePad(); blocks(now => regroup(now, ex.id)); } },
         );
         if (turns.length > 2) items.push({ icon: 'layers', label: '묶음 운동 풀기', run: () => {
           hidePad();
-          blocks(d.blocks.flatMap(g => g === members ? turns.map(e => e.parts ?? [e]) : [g]));
+          blocks(now => now.flatMap(g => g.some(e => e.id === ex.id) ? roundMembers(g).map(e => e.parts ?? [e]) : [g]));
         } });
         overlay.current?.menu(anchor, items);
       },
-      choose: selected => edit({ ...d, selected }),
-      note: (id, text, names) => {
-        const ex = find(id);
-        if (ex) replace({ ...ex, note: writeAlternatives(ex.name, text, names) });
+      choose: id => {
+        const { draft: d, warmups } = own.shown(), set = withSet(id)?.sets.find(s => s.id === id);
+        if (set && !set.done && current(d, warmups)?.set.id !== id) edit({ ...d, selected: point(d.selected, id) });
+        return !!set && !set.done;
       },
-      reuse: (id, setId, values) => {
-        const ex = find(id);
-        if (ex && !past) reuse(ex, setId, values);
-      },
-      value: (id, setId, change) => {
+      note: (id, change) => {
         const ex = find(id);
         if (!ex) return;
-        if (details && !('done' in change)) {
+        const now = parseAlternatives(ex.name, ex.note), { text, names } = { ...now, ...change(now) };
+        replace({ ...ex, note: writeAlternatives(ex.name, text, names) });
+      },
+      reuse: (setId, values) => {
+        const ex = withSet(setId);
+        if (ex && !past && !ex.sets.some(s => s.id === setId && s.done)) reuse(ex, setId, values);
+      },
+      value: (setId, change) => {
+        const ex = withSet(setId), pad = aim(), { following, meta, noted } = own.shown();
+        if (!ex) return;
+        const { id } = ex;
+        if (noted) {
           const duration = timed(groupOf(meta.find(row => row.id === id), setId));
           if ((change.field === 'reps' && (change.value.length > 9 || (duration && +change.value > 86400))) ||
             (change.field === 'kg' && change.value.length > 16)) return;
         }
         if (past) {
-          const patch = 'done' in change ? change : { [change.field]: change.value };
-          updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, ...patch } : s) });
-        } else if (!('done' in change) && live && change.field !== 'seconds' && pad?.id === setId &&
+          updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, [change.field]: change.value } : s) });
+        } else if (live && change.field !== 'seconds' && pad?.id === setId &&
           pad.field === change.field && ex.sets.some(s => s.id === setId && s.done)) {
           // Correct a checked omission in place. Do not toggle the check,
           // restart rest, or carry this correction into later sets.
           updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, [change.field]: change.value } : s) });
-        } else if (!('done' in change)) {
+        } else {
           updateSets(ex, carry(ex.sets, following.get(id), setId, change, sameGroup(meta, id, setId)));
         }
       },
@@ -680,18 +692,22 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         return (members.length > 1 ? '묶음 운동 · ' : '') +
           members.map(e => e.parts?.map(p => p.name).join(' → ') ?? e.name).join(' + ');
       }} close={() => go()} />;
-    if (mode === 'members' && group) return <SortPanel title="묶음 운동 순서" items={roundMembers(group)} keyOf={byId}
+    if (mode === 'members' && group && exercise) return <SortPanel title="묶음 운동 순서" items={roundMembers(group)} keyOf={byId}
       describe={e => e.parts?.map(p => p.name).join(' → ') ?? e.name}
-      change={next => blocks(d.blocks.map(g => g === group ? next.flatMap(e => e.parts ?? [e]) : g))} close={() => go()} />;
+      change={order => blocks(now => now.map(g => g.some(e => e.id === exercise.id) ? order(roundMembers(g)).flatMap(e => e.parts ?? [e]) : g))} close={() => go()} />;
     if (mode === 'sets' && exercise) return <SortPanel title="세트 순서" items={exercise.sets} keyOf={byId}
       describe={(s, i) => (i + 1) + '세트 · ' + summary(s) + ' · ' + s.seconds + '초' + (s.done ? ' · 완료' : '')}
-      change={sets => replace({ ...exercise, sets })} close={() => go()} />;
+      change={order => {
+        const ex = find(exercise.id);
+        if (ex) replace({ ...ex, sets: order(ex.sets) });
+      }} close={() => go()} />;
     if (mode === 'add') {
       const here = d.blocks.flat(), latest = here.findLast(e => added.includes(e.id));
-      return <AddExercise value={adding} change={typeNew} add={register} latest={latest} here={here} recent={sessions} {...{ logs, plans, view, program, large }}
+      return <AddExercise value={adding} read={() => addingNow.current} change={typeNew} add={register} latest={latest} here={here} recent={sessions} {...{ logs, plans, view, program, large }}
         undo={() => {
-          edit(changeBlocks(d, d.blocks.filter(g => g[0] !== latest)));
-          setAdded(ids => ids.filter(id => id !== latest?.id));
+          const { draft: d } = own.shown(), ids = addedNow.current, last = d.blocks.flat().findLast(e => ids.includes(e.id));
+          edit(changeBlocks(d, d.blocks.filter(g => g[0] !== last)));
+          setAdded(ids.filter(id => id !== last?.id));
         }} resting={pad?.field === 'seconds'} close={() => go()} />;
     }
     if (mode === 'swap') {
@@ -701,9 +717,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       return <Panel title="운동 바꾸기" close={() => go()}>
         <Input auto label="운동 이름" value={query} change={pickName} />
         {swapping && !!query.trim() && query.trim() !== swapping.name && <SwapNotice done={swapping.sets.length - remaining}
-          scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseSwap)} />}
+          scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseNow.current)} />}
         <Button disabled={!query.trim() || (!!swapping && (!remaining || swapping.name === query.trim()))}
-          label="운동 바꾸기" onPress={() => swap(query)} />
+          label="운동 바꾸기" onPress={() => swap()} />
         {suggestions.filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
           <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line}
             onPress={() => swapping ? pickName(n) : swap(n)}><Txt>{n}</Txt></Pressable>)}
@@ -712,25 +728,28 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (mode === 'group' && group && exercise) return <Panel title="묶음 운동 만들기" close={() => go()}>
       {d.blocks.filter(g => g !== group).flatMap(g => roundMembers(group).length === 1 ? [g] : roundMembers(g).map(e => [e])).map(g =>
         <Option key={g[0].id} label={g.map(e => e.name).join(' + ')} run={() => {
-          blocks(roundMembers(group).length === 1 ? regroup(d.blocks, exercise.id, g[0].id)
-            : regroup(d.blocks, g[0].id, exercise.id));
+          blocks(now => roundMembers(group).length === 1 ? regroup(now, exercise.id, g[0].id)
+            : regroup(now, g[0].id, exercise.id));
           go();
         }} />)}
     </Panel>;
     if (mode === 'rest' && exercise) return <RestPanel exercise={exercise} large={large} past={past} active={pad?.field === 'seconds'}
       hide={hidePad}
       apply={(seconds, id) => {
-        const auto = following.get(exercise.id);
-        const { sets } = exercise;
-        if (past) updateSets(exercise, { sets: sets.map(s => !id || s.id === id ? { ...s, seconds } : s) });
-        else updateSets(exercise, id ? carry(sets, auto, id, { field: 'seconds', value: seconds })
+        const ex = find(exercise.id);
+        if (!ex) return;
+        const auto = own.shown().following.get(ex.id), { sets } = ex;
+        if (past) updateSets(ex, { sets: sets.map(s => !id || s.id === id ? { ...s, seconds } : s) });
+        else updateSets(ex, id ? carry(sets, auto, id, { field: 'seconds', value: seconds })
           : applyRestToAll(sets, auto, seconds));
         go();
       }} close={() => go()} />;
     if (mode === 'removeSet' && exercise) return <Panel title="세트 삭제" close={() => go()}>
       {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={summary(s)} detailBelow={large}
         onPress={() => ask({ title: (i + 1) + '세트를 삭제할까요?', run: () => {
-          replace({ ...exercise, sets: exercise.sets.filter(row => row !== s) }); go();
+          if (!asShown()) return;
+          replace({ ...exercise, sets: exercise.sets.filter(row => row !== s) });
+          go();
         } })} />)}
     </Panel>;
 
@@ -752,14 +771,14 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         left={<Action label="취소" icon="x" run={cancel} />}
         right={<View style={styles.row}>
           {d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
-          <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save(false, d.source?.end)} />
+          <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save()} />
         </View>} />}
       <FlatList ref={scroll} data={d.blocks} keyExtractor={group => group[0].id}
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           scroll.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.pad, { gap: space.sm }, !!head && { paddingTop: 0 }]}
         ListHeaderComponent={live ? head : <>
-          <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })}
+          <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...own.shown().draft, name })}
             auto={!past && !d.name && !d.blocks.length} />
           {top}
         </>}
@@ -772,13 +791,14 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label={addLabel} icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
-            {undoReuse ? <UndoKey what="지난 기록 적용 취소" scale={scale} run={restoreReused} />
-              : bulk ? <UndoKey what="모두 완료 취소" scale={scale} run={undoAll} />
-              : <UndoKey what="완료 취소" scale={scale} disabled={!d.undo} run={() => check(d.undo!.id)} />}
+            {undoReuse ? <UndoKey what="지난 기록 적용 취소" scale={scale} run={undo} />
+              : bulk ? <UndoKey what="모두 완료 취소" scale={scale} run={undo} />
+              : <UndoKey what="완료 취소" scale={scale} disabled={!d.undo} run={undo} />}
             <Pressable accessibilityRole="button"
               accessibilityLabel={spot ? [spot.index + 1 + '세트 완료하기', target, spot.exercise.name].filter(Boolean).join(', ') : '마치기'}
               onPress={e => {
                 if (sameRecordPress(e.nativeEvent.timestamp || 0)) return;
+                const { draft: d, warmups } = own.shown(), spot = current(d, warmups);
                 if (spot) check(spot.set.id);
                 else go('finish');
               }}
@@ -803,29 +823,33 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
 
   return <PadContext.Provider value={controls}><ScreenKeyboardAvoid>
     <ExerciseOverlay ref={overlay} {...{ scale, focused, live }} apply={applyChoice} swap={freeSwap}>
-      {live && <Live draft={d} program={program} focused={focused} padOpen={!!pad} compact={compact || (mode !== 'main' && mode !== 'finish')} change={rest => edit({ ...d, rest }, following, true)}
+      {live && <Live draft={d} program={program} focused={focused} padOpen={!!pad} compact={compact || (mode !== 'main' && mode !== 'finish')} change={change => {
+        const { draft: d } = own.shown();
+        if (d.rest) edit({ ...d, rest: change(d.rest) }, undefined, true);
+      }}
         counts={counts} left={!!spot}
         finish={() => go('finish')} back={() => {
           if (pad || memoInput.current?.isFocused() || keyboard) hidePad();
           else if (mode !== 'main') go();
           else leave();
         }} />}
-      {error && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
+      {(failed || closed) && <Link danger text={(closed ? '불러오지' : '저장하지') + ' 못했어요 · 다시 시도'} run={() => { if (live) retry?.(); else save(); }} />}
       <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
         {panel()}
         {/* Keep the default-change undo clear of the live action bar. */}
         {live && focused && inList && !typing && <ToastHost bottomOffset={BAR + 2 * space.sm} />}
       </View>
-      {pad && <NumberPad field={pad.field} scale={scale} record={!!recording} ready={recording?.ready} next={advance} hide={hidePad} />}
+      {pad && !closed && <NumberPad field={pad.field} scale={scale} record={!!recording} ready={recording?.ready} next={advance} hide={hidePad} />}
     </ExerciseOverlay>
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {
-        edit(d, following, false, undefined, updateResult(meta, detailId, rpe, kind));
+        const { draft: d, meta } = own.shown();
+        edit(d, undefined, false, undefined, updateResult(meta, detailId, rpe, kind));
         showDetail(undefined);
       }} />}
     {live && <FinishSheet visible={mode === 'finish'} draft={d} {...{ counts, busy, stale, save, large, width, height, warmups, meta, confirmed }} extra={condition}
       confirm={rows => confirmBodyweight(ids => new Set([...ids, ...rows.flatMap(row => row.ids)]))}
-      close={() => { if (!busy) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
+      close={() => { if (!ending) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
       jump={issue => { jump.current = issue; go(); }}
       discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: cancel }); } }} />}
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
@@ -840,14 +864,14 @@ function bulkMessage(ex: Exercise, warmups: ReadonlySet<string>) {
   return count ? '횟수가 비어 있는 ' + count + '세트도 완료로 표시해요.' : undefined;
 }
 
+type Notes = ReturnType<typeof parseAlternatives>;
 type EditorActions = {
   details(id: string): void;
-  skip(ex: Exercise, groupId: string): void;
-  fill(ex: Exercise, groupId: string): void;
+  skip(id: string, groupId: string): void;
+  fill(id: string, groupId: string): void;
   draft(): Draft;
   back(): void;
   leave(): void;
-  flush(): void;
   correct(issue: Issue): void;
   records(node: ViewInstance): void;
   tip(id: string): void;
@@ -855,11 +879,13 @@ type EditorActions = {
   all(): void;
   toggle(id: string, header: ViewInstance | null): void;
   menu(picker: Picker, anchor: ViewInstance): void;
-  choose(id: string): void;
+  /** False: it is done by now. */
+  choose(id: string): boolean;
   pick(picker: Picker): void;
-  note(id: string, text: string, names: string[]): void; reveal(): void; check(id: string): void; addSet(ex: Exercise): void;
-  value(id: string, setId: string, change: SetEdit | { done: boolean }): void;
-  reuse(id: string, setId: string, values: Values): void;
+  /** `now`: as they are by then. */
+  note(id: string, change: (now: Notes) => Partial<Notes>): void; reveal(): void; check(id: string): void; addSet(id: string): void;
+  value(setId: string, change: SetEdit): void;
+  reuse(setId: string, values: Values): void;
 };
 type RowProps = {
   live: boolean; past: boolean; large: boolean; layout: Grid;
@@ -977,17 +1003,17 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         };
         return <Fragment key={s.id}>
           {head && <GroupHeader {...{ ex, info, group, live, following }} collapsed={hidden} toggle={toggleGroup}
-            skip={() => { if (!hidden) toggleGroup(); actions.current.skip(ex, group.id); }}
-            fill={() => actions.current.fill(ex, group.id)} />}
+            skip={() => { if (!hidden) toggleGroup(); actions.current.skip(ex.id, group.id); }}
+            fill={() => actions.current.fill(ex.id, group.id)} />}
           {!hidden && <SetRow s={s} k={k} name={ex.name} id={ex.id} result={info?.sets[k]} duration={!!timed(group)} planned={program && live}
             auto={s.done ? undefined : following?.get(s.id)} last={previousSet(last, k)} field={pad?.id === s.id ? pad.field : undefined}
             here={s.id === activeId} column={column} {...{ live, past, large, layout, scale, actions, activeRow }} />}
         </Fragment>;
       })}
       <CardFoot name={ex.name} scale={scale} recent={live ? previous.recent(ex.name) : undefined}
-        reveal={node => actions.current.records(node)} add={() => actions.current.addSet(ex)}
+        reveal={node => actions.current.records(node)} add={() => actions.current.addSet(ex.id)}
         swap={live || (!past && names.length) ? select : undefined} all={all ? () => actions.current.all() : undefined} />
-      {!live && !program && <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
+      {!live && !program && <Note name={ex.name} value={text} change={text => actions.current.note(ex.id, () => ({ text }))} focus={() => actions.current.reveal()} />}
       {!live && !past && <>
         <Pressable accessibilityRole="button" accessibilityLabel={ex.name + (tip ? ' 팁 수정' : ' 팁 추가')} onPress={() => actions.current.tip(ex.id)}
           style={[styles.line, { paddingHorizontal: 6 }]}>
@@ -996,7 +1022,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
           <Icon name="edit-3" size={15} color={colors.textMuted} />
         </Pressable>
         <AlternativeChips name={ex.name} names={names} focus={() => actions.current.reveal()}
-          change={values => actions.current.note(ex.id, text, values)} />
+          change={change => actions.current.note(ex.id, now => ({ names: change(now.names) }))} />
       </>}
     </View>}
     {(live || (past && open)) && <MemoField key={'memo/' + ex.name} id={ex.id} name={ex.name} initial={ex.memo} writing={writing}
@@ -1033,7 +1059,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
     column?: number }) {
   const { colors } = useTheme();
   const label = name + ' ' + (k + 1) + '세트';
-  const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
+  const choose = () => !live || s.done || actions.current.choose(s.id);
   const unit = duration ? copy.seconds : copy.times;
   const last = planned ? s.last && [s.last.kg, s.last.reps] : recent;
   // Only a set that was, or last time was, done without weight says so. Otherwise the empty field asks for one.
@@ -1042,7 +1068,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
   const repeated = last && last[0] === s.kg && last[1] === s.reps;
   const apply = last && !past && !s.done && !repeated ? {
     accessibilityRole: 'button' as const, accessibilityLabel: label + ' 지난번 ' + weight(last[0]) + ' × ' + (last[1] || '–') + unit + ' 적용',
-    onPress: () => actions.current.reuse(id, s.id, { kg: last[0], reps: last[1] }),
+    onPress: () => actions.current.reuse(s.id, { kg: last[0], reps: last[1] }),
   } : undefined;
   // Outlined like the other small keys: a press fills these numbers in.
   const chip = { borderWidth: 1, borderColor: colors.accent, borderRadius: radius.md, backgroundColor: colors.surface,
@@ -1054,7 +1080,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
       empty={kind === 'kg' ? noWeight : live && !s.done ? duration ? copy.seconds : '횟수' : undefined}
       value={s[kind]} focus={choose} active={field === kind} muted={!!auto?.[kind]}
       readOnly={!past && s.done && field !== kind && !(kind === 'reps' && !s.reps)}
-      change={text => actions.current.value(id, s.id, { field: kind, value: text })} />
+      change={text => actions.current.value(s.id, { field: kind, value: text })} />
   </View>;
   return <View ref={here && !field ? activeRow : undefined} collapsable={false}
     style={{ paddingVertical: 2, backgroundColor: here ? colors.accentSoft : colors.surface, borderRadius: radius.md }}>
@@ -1085,7 +1111,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
       {input('reps')}
       {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
         accessibilityLabel={label + ' 완료'} onPointerDown={keepFocus} style={[styles.action, { width: CHECK, paddingHorizontal: 0 }]}
-        onPress={() => live ? actions.current.check(s.id) : actions.current.value(id, s.id, { done: !s.done })}>
+        onPress={() => actions.current.check(s.id)}>
         {({ pressed }) => <View style={{ width: 52, height: 42, borderRadius: radius.md, borderWidth: s.done ? 0 : here ? 2 : 1.5,
           alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1, borderColor: here ? colors.accent : colors.control,
           backgroundColor: s.done ? colors.accentSoft : colors.surface }}>
@@ -1118,14 +1144,14 @@ function RestPanel({ exercise, large, past, active, hide, apply, close }: {
   active: boolean; hide: () => void;
   exercise: Exercise; large: boolean; past: boolean; apply: (seconds: number, id?: string) => void; close: () => void;
 }) {
-  const [index, select] = useState<number>();
-  const [seconds, type] = useState(String(exercise.sets[0]?.seconds ?? 0));
+  const [index, select, indexNow] = useNewest<number | undefined>(undefined);
+  const [seconds, type, secondsNow] = useNewest(String(exercise.sets[0]?.seconds ?? 0));
   const all = index === undefined;
   return <Panel key={index ?? 'all'} title="휴식" close={close}>
     <Txt variant="bodyStrong">{all ? '전체 세트' : index + 1 + '세트'} (초)</Txt>
-    <NumberInput label="휴식 시간(초)" id="" field="seconds" active={active} value={seconds} change={type} />
+    <NumberInput label="휴식 시간(초)" id="" field="seconds" active={active} value={seconds} read={() => secondsNow.current} change={type} />
     <Button label={all ? '모두 적용' : '적용'} disabled={!seconds || (!past && !all && exercise.sets[index]?.done)}
-      onPress={() => apply(+seconds, all ? undefined : exercise.sets[index].id)} />
+      onPress={() => { if (secondsNow.current) apply(+secondsNow.current, exercise.sets[indexNow.current ?? -1]?.id); }} />
     {exercise.sets.length > 1 && <View>
       <Divider />
       {!all && <Row label="전체 세트" onPress={() => { hide(); select(undefined); }} />}

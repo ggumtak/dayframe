@@ -180,7 +180,7 @@ internal object FocusBreakBanner {
     val existing = manager.getNotificationChannel(CHANNEL_ID)
     if (existing != null && existing.canBypassDnd()) return
     val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
-      description = "뽀모도로 쉬는 시간 시작과 종료를 화면 알림으로 알려줍니다"
+      description = "뽀모도로 쉬는 시간이 시작하거나 끝날 때 화면에 알려 줘요."
       enableVibration(true)
       vibrationPattern = longArrayOf(0L, 140L, 90L, 140L)
       lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -205,7 +205,7 @@ internal object FocusBreakBanner {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val headline = if (badge.isNotBlank()) "$title · $badge" else title
-    val body = subtitle.ifBlank { if (badge.isNotBlank()) "잠시 숨을 고르고 쉬어 가세요" else "다시 집중을 시작할 시간이에요" }
+    val body = subtitle.ifBlank { if (badge.isNotBlank()) "잠시 숨을 고르고 쉬어 가세요." else "다시 집중을 시작할 시간이에요." }
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(resolveSmallIcon(context))
       .setColor(accent)

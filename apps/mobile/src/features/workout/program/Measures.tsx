@@ -1,24 +1,24 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useRef } from 'react';
 import { FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { formatDate, Temporal } from '@/lib/dates';
 import { radius, space, useTheme } from '@/theme';
 import { maxFields, type OneRM, type Readiness, readinessFields, validMeasurement } from '../../../../../../packages/shared/workoutProgram';
-import { Action, styles } from '../Controls';
+import { Action, styles, useNewest } from '../Controls';
 import { uid } from '../model';
 import { copy, liftNames, scoreNames } from './copy';
 
 type ScoreField = typeof readinessFields[number] | 'bodyweightKg';
 const Stepper = memo(function Stepper({ field, value, hint, set }: {
-  field: ScoreField; value?: number; hint?: number; set: (n?: number) => void;
+  field: ScoreField; value?: number; hint?: number; set: (next: (now?: number) => number | undefined) => void;
 }) {
   const { colors } = useTheme();
   const weight = field === 'bodyweightKg';
   const name = weight ? copy.body : scoreNames[field];
-  const current = value ?? hint ?? (weight ? 60 : 5);
-  const change = (step: number) => set(Math.min(weight ? 2000 : 10, Math.max(weight ? 0.1 : 1,
-    Math.round((current + step) * 10) / 10)));
+  const base = hint ?? (weight ? 60 : 5), current = value ?? base;
+  const change = (step: number) => set((now = base) => Math.min(weight ? 2000 : 10, Math.max(weight ? 0.1 : 1,
+    Math.round((now + step) * 10) / 10)));
   const jump = (step: number) => <Pressable style={styles.action} accessibilityRole="button"
     accessibilityLabel={name + ' ' + (step > 0 ? '+' : '') + step} onPress={() => change(step)}>
     <Txt variant="smallStrong" tone="muted">{step > 0 ? '+' : ''}{step}</Txt>
@@ -27,7 +27,7 @@ const Stepper = memo(function Stepper({ field, value, hint, set }: {
     <Txt style={{ flex: 1, minWidth: 50 }} variant="bodyStrong">{name}</Txt>
     {weight && jump(-5)}
     <Action label={name + ' ' + copy.down} icon="minus" run={() => change(weight ? -0.1 : -1)} />
-    <Pressable onPress={() => set(value === undefined ? current : undefined)} accessibilityRole="button"
+    <Pressable onPress={() => set(now => now === undefined ? base : undefined)} accessibilityRole="button"
       accessibilityState={{ selected: value !== undefined }} accessibilityLabel={name + ' ' + (value === undefined ? current : copy.reset)}
       style={{ minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ padding: space.xs, minWidth: 60, borderRadius: radius.md,
@@ -46,13 +46,13 @@ export function ReadinessSheet({ hints, date, before, busy, close, save }: {
   hints: Partial<Readiness>; date: string; before?: Readiness; busy: boolean; close: () => void; save: (value: Readiness) => void;
 }) {
   const { id, date: day, ...known } = before ?? { id: uid(), date };
-  const [values, set] = useState<Partial<Readiness>>(known);
+  const [values, set, now] = useNewest<Partial<Readiness>>(known);
   const row = (key: ScoreField) => <Stepper key={key} field={key} hint={hints[key]} value={values[key]}
-    set={n => set(old => {
-      const next = { ...old, [key]: n };
+    set={change => {
+      const n = change(now.current[key]), next = { ...now.current, [key]: n };
       if (n === undefined) delete next[key];
-      return next;
-    })} />;
+      set(next);
+    }} />;
   return <Sheet visible onClose={close} title={copy.readiness}>
     <ScrollView>
       <Txt variant="small" tone="muted">{copy.readinessHint}</Txt>
@@ -64,7 +64,7 @@ export function ReadinessSheet({ hints, date, before, busy, close, save }: {
     <View style={[styles.row, { gap: space.sm, marginTop: space.md }]}>
       <Button style={styles.fill} kind="secondary" label={copy.cancel} disabled={busy} onPress={close} />
       <Button style={styles.fill} kind="secondary" label={copy.save} disabled={busy || !Object.keys(values).length}
-        onPress={() => save({ id, date: day, ...values })} />
+        onPress={() => save({ id, date: day, ...now.current })} />
     </View>
   </Sheet>;
 }
@@ -73,40 +73,39 @@ export function MaxSheet({ entries, date, close, save, busy }: {
   entries: OneRM[]; date: string; close: () => void; busy: boolean; save: (value: OneRM, before?: OneRM) => void;
 }) {
   const { colors } = useTheme();
-  const [values, set] = useState<Partial<Record<typeof maxFields[number], string>>>({});
-  const [editing, choose] = useState<OneRM>();
+  const [values, set, valuesNow] = useNewest<Partial<Record<typeof maxFields[number], string>>>({});
+  const [editing, choose, editingNow] = useNewest<OneRM | undefined>(undefined);
   const list = useRef<FlatList<OneRM>>(null);
   const said = (day: string) => formatDate(Temporal.PlainDate.from(day), Temporal.PlainDate.from(date));
-  const record: OneRM = { id: editing?.id ?? '', date: editing?.date ?? date };
   const edit = (entry?: OneRM) => {
     choose(entry);
     set(Object.fromEntries(maxFields.map(k => [k, String(entry?.[k] ?? '')])));
     list.current?.scrollToOffset({ offset: 0 });
   };
-  let valid = true;
-  for (const field of maxFields) {
-    const raw = values[field];
-    if (!raw) continue;
-    if (validMeasurement(+raw)) record[field] = +raw;
-    else valid = false;
-  }
+  const valid = maxFields.every(f => !values[f] || validMeasurement(+values[f]));
+  const submit = () => {
+    const values = valuesNow.current, before = editingNow.current;
+    const written = maxFields.filter(f => values[f]);
+    if (!written.length || !written.every(f => validMeasurement(+values[f]!))) return;
+    save({ ...Object.fromEntries(written.map(f => [f, +values[f]!])), id: before?.id ?? uid(), date: before?.date ?? date }, before);
+  };
   return <Sheet visible onClose={close} title={copy.maxTitle}>
     <FlatList ref={list} data={entries} keyExtractor={item => item.id} keyboardShouldPersistTaps="handled"
       ListHeaderComponent={<View style={styles.stack}>
-        <Txt variant="small" tone="muted">{said(record.date)} · {editing ? copy.editMax : copy.maxHint}</Txt>
+        <Txt variant="small" tone="muted">{said(editing?.date ?? date)} · {editing ? copy.editMax : copy.maxHint}</Txt>
         {maxFields.map(field => <View key={field} style={styles.row}>
           <Txt variant="bodyStrong" style={styles.fill}>{liftNames[field]}</Txt>
           <TextInput accessibilityLabel={liftNames[field]} inputMode="decimal" value={values[field] ?? ''}
             style={[styles.input, { width: 110, textAlign: 'right', color: colors.text, backgroundColor: colors.surfaceMuted }]}
             maxLength={8} placeholder={copy.gap} placeholderTextColor={colors.textMuted}
-            onChangeText={s => { if (/^\d*([.,]\d*)?$/.test(s)) set({ ...values, [field]: s.replace(',', '.') }); }} />
+            onChangeText={s => { if (/^\d*([.,]\d*)?$/.test(s)) set({ ...valuesNow.current, [field]: s.replace(',', '.') }); }} />
           <Txt tone="muted">{copy.kilogram}</Txt>
         </View>)}
         {!valid && <Txt tone="danger">{copy.badNumber}</Txt>}
         <View style={styles.row}>
           {editing && <Button label={copy.cancel} kind="ghost" disabled={busy} onPress={() => edit()} />}
-          <Button style={styles.fill} label={copy.save} disabled={busy || !valid || !maxFields.some(f => record[f])}
-            onPress={() => save({ ...record, id: editing?.id ?? uid() }, editing)} />
+          <Button style={styles.fill} label={copy.save} disabled={busy || !valid || !maxFields.some(f => values[f])}
+            onPress={submit} />
         </View>
         <Txt variant="section" style={{ marginTop: space.md }}>{copy.previous}</Txt>
       </View>}

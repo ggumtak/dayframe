@@ -546,7 +546,7 @@ class QuickAddOverlayActivity : Activity() {
     inputField.hint = if (isHabit) {
       "습관 이름 (예: 아침 스트레칭)"
     } else {
-      "할 일을 입력하세요 (예: 내일 7시 운동 #건강 !!!)"
+      "할 일을 입력해 주세요 (예: 내일 7시 운동 #건강 !!!)"
     }
 
     val explicitSubtitle = if (!isHabit) formatKoreanDateSubtitle(explicitDate) else null
@@ -601,7 +601,7 @@ class QuickAddOverlayActivity : Activity() {
     }
 
     val priorityChip = createPillChip(priorityLabel(priority)).apply {
-      contentDescription = "우선순위 변경"
+      contentDescription = "우선순위 바꾸기"
       setOnClickListener {
         priority = if (priority >= PRIORITY_URGENT) PRIORITY_NORMAL else priority + 1
         updatePriorityChipStyle()
@@ -713,11 +713,11 @@ class QuickAddOverlayActivity : Activity() {
       clickActionData = clickActionData
     )
     if (!dispatched) {
-      Toast.makeText(applicationContext, "위젯을 찾을 수 없습니다", Toast.LENGTH_SHORT).show()
+      Toast.makeText(applicationContext, "위젯을 찾을 수 없어요.", Toast.LENGTH_SHORT).show()
       return
     }
 
-    val toastMessage = if (isHabit) "습관을 추가했습니다" else "할 일을 추가했습니다"
+    val toastMessage = if (isHabit) "습관을 추가했어요." else "할 일을 추가했어요."
     Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_SHORT).show()
 
     if (keepOpen) {

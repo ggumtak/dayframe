@@ -12,6 +12,8 @@ internal data class Workout(
   val restEnd: Long,
   /** A workout nobody touched for so long is forgotten, not running: it leaves the status bar by itself. */
   val until: Long,
+  /** The sets, for the buttons. Null where the app told nothing about them. */
+  val steps: Steps? = null,
 ) {
   fun rests(now: Long) = restEnd > now
 
@@ -24,6 +26,20 @@ internal data class Workout(
 
 /** The system takes a rest down so long after its end, should nobody have drawn the workout again by then. */
 internal const val REST_GRACE_MS = 2_000L
+
+/** So long after its end the alert of a rest says nothing any more: it does not ring. */
+internal fun tooLate(end: Long, now: Long) = now - end >= 60_000L
+
+/**
+ * The end of a rest that its alert is to ring for, 0 for none. `set`: the one it is set for and has not rung for yet. That
+ * one stays, also a moment late. An end that is over by the time it is heard of does not ring any more, and neither does
+ * the one it `rung` for, also with the clock set back since.
+ */
+internal fun restAlarm(set: Long, end: Long, now: Long, rung: Long): Long =
+  if (end != rung && (end > now || (end == set && !tooLate(end, now)))) end else 0L
+
+/** How long until something that could not be written is tried again. Not for ever: the app sends it again on the way back to it. */
+internal fun retryWait(tries: Int): Long? = if (tries < 7) 1_000L shl tries else null
 
 /**
  * Android puts off an alarm asked for less than 5 s ahead. What has to be drawn sooner, the running app draws by itself;
@@ -92,7 +108,7 @@ internal fun workoutFace(workout: Workout, now: Long, accentColor: String = ""):
   return LiveState(
     phase = if (rests) "break" else "focus", isCountdown = counts,
     targetEpochMs = if (counts) workout.restEnd else workout.countsFrom, pausedText = "", title = workout.title,
-    badgeText = if (rests) "휴식" else "운동", subtitle = "", progress = 0, progressMax = 1000, canExtend = false,
+    badgeText = if (rests) "휴식" else "운동", subtitle = workoutLine(workout, now), progress = 0, progressMax = 1000, canExtend = false,
     accentColor = accentColor, workout = true,
   )
 }

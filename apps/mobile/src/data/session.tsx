@@ -13,6 +13,8 @@ import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
 import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
+import { useWorkoutPresses } from '@/features/workout/useWorkoutPresses';
+import { restAlert } from '@/features/workout/workoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
@@ -22,6 +24,7 @@ import { isConfigured } from '@/lib/env';
 import type { NewTaskDate, User } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
+import FocusLiveNotification from '../../modules/focus-live-notification';
 import { clearLocalData, queryClient, resumePendingWritesIfReady, setClaimedAccount, trackSessionClaim } from './client';
 import { keys } from './keys';
 
@@ -32,13 +35,13 @@ interface SessionValue { account: Account | null; isLoading: boolean; signOut: (
 const SessionContext = createContext<SessionValue>({ account: null, isLoading: true, signOut: async () => {} });
 const ACCOUNT_KEY = 'dayframe-account';
 
-/** The account saved on this device, read without the network. */
-async function storedAccount(): Promise<Account | null> {
+/** The account saved on this device, read without the network. Undefined: that could not be read. */
+async function storedAccount(): Promise<Account | null | undefined> {
   try {
     const user = JSON.parse((await AsyncStorage.getItem(AUTH_STORAGE_KEY)) ?? 'null')?.user;
     return typeof user?.id === 'string' ? { id: user.id, email: user.email ?? null } : null;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -89,6 +92,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // must not cancel an OS alarm while its local page is still loading.
   useEffect(() => {
     if (!owner) return;
+    // An app that has the buttons sets it by itself, from what the status bar shows. One from before may have left some.
+    if (FocusLiveNotification?.workoutPresses) {
+      void cancelAlert('workout');
+      return;
+    }
     let last: number | undefined;
     function refresh(id: string) {
       const book = workoutSnapshot(id);
@@ -99,7 +107,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (end == null) return;
       if (end === last) return;
       last = end;
-      void (end > Date.now() ? scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.') : cancelAlert('workout'));
+      void (end > Date.now() ? scheduleAlert('workout', end, restAlert.title, restAlert.body) : cancelAlert('workout'));
     }
     refresh(owner);
     const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
@@ -107,7 +115,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => { regular(); programs(); };
   }, [owner]);
   // After the effect above: drawing holds everything up for a moment, and the alert must not wait for it.
-  useWorkoutPill(owner, isLoading);
+  useWorkoutPill(owner);
+  useWorkoutPresses(owner);
 
   useEffect(() => {
     if (!isConfigured) {
@@ -173,7 +182,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
       }
       // No session without a sign-out means the refresh could not reach the server: keep what is stored.
-      else void storedAccount().then(apply);
+      else void storedAccount().then((stored) => {
+        // Only without an account there is no workout either. One that could not be opened keeps its title and its alert.
+        if (stored === null) dropWorkoutPill();
+        apply(stored ?? null);
+      });
     });
     return () => {
       active = false;

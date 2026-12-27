@@ -142,6 +142,7 @@ export function memoBuffer(session: string, save: (draft: MemoDraft) => void) {
       timer = setTimeout(commit, 300);
     },
     apply: (draft: Draft) => withMemos(draft, lines),
-    commit, cancel,
+    commit, cancel, clear: () => lines.clear(),
   };
 }
+export type MemoBuffer = Pick<ReturnType<typeof memoBuffer>, 'read' | 'update' | 'apply' | 'commit'>;

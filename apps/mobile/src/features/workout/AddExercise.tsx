@@ -25,8 +25,10 @@ function Step({ text, label, disabled, run }: { text: string; label: string; dis
 }
 
 /** 운동 추가: name, sets and rest together. It stays open for the next exercise until the owner closes it. */
-export function AddExercise({ value, change, add, latest, undo, here, logs, recent, plans, view, program, large, resting, close }: {
+export function AddExercise({ value, read, change, add, latest, undo, here, logs, recent, plans, view, program, large, resting, close }: {
   value: NewExercise; change: (next: NewExercise) => void;
+  /** `value` as it is by now. */
+  read: () => NewExercise;
   /** False when the workout has no room for it. */
   add: (name: string, plan: Plan) => boolean;
   /** The last one added since this opened. */
@@ -41,7 +43,6 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, rece
   const { colors } = useTheme();
   const standard = useDefaultRest();
   const input = useRef<TextInputInstance>(null);
-  const latestName = useRef(value.name);
   const last = useRef<{ at: number; name?: string }>({ at: -Infinity });
   const { known, names } = useMemo(() => knownPlans(logs, plans, view.readable, program ? view.logs : undefined, recent),
     [logs, plans, view, program, recent]);
@@ -52,8 +53,10 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, rece
     for (const name of present) all.delete(name);
     return [...all, ...new Set(present)];
   }, [names, present]);
-  const plan = planOf(value, known, standard);
+  const plan = planOf(value, known, standard), planned = () => planOf(read(), known, standard);
   const rest = value.rest ?? String(plan.rest);
+  const moreSets = (by: number) => change({ ...read(), sets: Math.min(mostSets, Math.max(1, planned().sets + by)) });
+  const moreRest = (by: number) => change({ ...read(), rest: String(Math.min(86400, Math.max(0, planned().rest + by))) });
   const typed = clean(value.name);
 
   function submit(name: string, picked: boolean) {
@@ -61,13 +64,12 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, rece
     // A second press this soon is the same press. After a choice the list is another one, so any name counts.
     const now = Date.now(), before = last.current, key = clean(name);
     if (now - before.at < 400 && (picked || before.name === key)) return;
-    if (!add(name, planOf({ ...value, name }, known, standard))) return;
+    if (!add(name, planOf({ ...read(), name }, known, standard))) return;
     last.current = { at: now, name: key };
-    latestName.current = '';
     change({ name: '' });
   }
   function press() {
-    submit(latestName.current, false);
+    submit(read().name, false);
     input.current?.focus();
   }
   function undoOnce() {
@@ -89,20 +91,20 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, rece
     {large ? <Action icon="rotate-ccw" label={undoLabel!} run={undoOnce} /> : <Link text="되돌리기" label={undoLabel} run={undoOnce} />}
   </View>}>
     <TextInput ref={input} accessibilityLabel="운동 이름" autoFocus value={value.name}
-      onChangeText={name => { latestName.current = name; change({ ...value, name }); }}
+      onChangeText={name => change({ ...read(), name })}
       placeholder="운동 이름" placeholderTextColor={colors.textFaint} returnKeyType="done"
       submitBehavior="submit" blurOnSubmit={Platform.OS === 'web' ? false : undefined}
-      onSubmitEditing={e => submit(e?.nativeEvent.text ?? latestName.current, false)}
+      onSubmitEditing={e => submit(e?.nativeEvent.text ?? read().name, false)}
       style={[styles.input, { color: colors.text, backgroundColor: colors.surfaceMuted }]} />
     <View style={{ gap: space.sm }}>
       <View style={field}>
         <Txt variant="smallStrong" tone="muted" style={!large && styles.fill}>세트</Txt>
         <View style={keys}>
-          <Step text="−" label="세트 수 줄이기" disabled={plan.sets <= 1} run={() => change({ ...value, sets: plan.sets - 1 })} />
+          <Step text="−" label="세트 수 줄이기" disabled={plan.sets <= 1} run={() => moreSets(-1)} />
           <View accessible accessibilityLabel={plan.sets + '세트'} style={styles.fill}>
             <Txt variant="heading" tabular numberOfLines={1} style={{ textAlign: 'center' }}>{plan.sets}</Txt>
           </View>
-          <Step text="+" label="세트 수 늘리기" disabled={plan.sets >= mostSets} run={() => change({ ...value, sets: plan.sets + 1 })} />
+          <Step text="+" label="세트 수 늘리기" disabled={plan.sets >= mostSets} run={() => moreSets(1)} />
         </View>
       </View>
       <View style={field}>
@@ -111,11 +113,12 @@ export function AddExercise({ value, change, add, latest, undo, here, logs, rece
           <Txt variant="small" tone="muted" tabular>{'기본 휴식 ' + standard + '초'}</Txt>
         </View>
         <View style={keys}>
-          <Step text="−5" label="새 운동 휴식 5초 줄이기" disabled={!plan.rest} run={() => change({ ...value, rest: String(Math.max(0, plan.rest - 5)) })} />
+          <Step text="−5" label="새 운동 휴식 5초 줄이기" disabled={!plan.rest} run={() => moreRest(-5)} />
           <View style={styles.fill}>
-            <NumberInput id="" field="seconds" label="새 운동 휴식 시간(초)" active={resting} value={rest} change={rest => change({ ...value, rest })} />
+            <NumberInput id="" field="seconds" label="새 운동 휴식 시간(초)" active={resting} value={rest} 
+              read={() => read().rest ?? String(planned().rest)} change={rest => change({ ...read(), rest })} />
           </View>
-          <Step text="+5" label="새 운동 휴식 5초 늘리기" disabled={plan.rest > 86395} run={() => change({ ...value, rest: String(plan.rest + 5) })} />
+          <Step text="+5" label="새 운동 휴식 5초 늘리기" disabled={plan.rest > 86395} run={() => moreRest(5)} />
         </View>
       </View>
     </View>

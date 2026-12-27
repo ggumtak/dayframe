@@ -41,6 +41,25 @@ export interface WorkoutLivePayload {
   restEnd: number;
   /** The notification goes away by itself then. */
   until: number;
+  /** The open sets, for the buttons (`workoutSteps`). Without them, as for 3.10.0, there are no buttons. */
+  steps?: string;
+  /** The alert at the end of a rest. An app that has the buttons sets it by itself. */
+  alertTitle?: string;
+  alertBody?: string;
+}
+
+/** A button pressed on the workout's notification. */
+export interface WorkoutPress {
+  /** Goes up with each press, and none has that of another. */
+  n: number;
+  kind: 'done' | 'skip' | 'rest';
+  /** The workout it was made in, as `showWorkout` named it. */
+  session: string;
+  /** The set, or for `rest` the start of the rest that was ended. */
+  key: string;
+  /** What the button said it records (`workoutSteps`). Empty for `rest`. */
+  print: string;
+  at: number;
 }
 
 export interface FocusLiveSubscription {
@@ -74,6 +93,13 @@ interface FocusLiveNotificationNativeModule {
   /** False: the phone allows no such notification now. */
   showWorkout?(payload: WorkoutLivePayload): boolean;
   dismissWorkout?(): void;
+  /**
+   * The presses not yet answered with `workoutPressesDone`, in order. Throws while one is still being saved. Both missing
+   * in 3.10.0 and older.
+   */
+  workoutPresses?(): WorkoutPress[];
+  /** These are saved in the workout, or their workout is over. */
+  workoutPressesDone?(ns: number[]): void;
   /** The button tapped for `session` within the last minute while no screen could answer it, once (missing in 3.9.0 and older). */
   takeAction?(session: string): { action: FocusLiveAction; at: number } | null;
   /** The app's accent now, for a routine run's notification (missing before 3.0.2). */
@@ -97,6 +123,8 @@ interface FocusLiveNotificationNativeModule {
     eventName: 'onFocusLiveAction',
     listener: (event: { action: FocusLiveAction }) => void,
   ): FocusLiveSubscription;
+  /** `workoutPresses` has a new one. Never sent where that is missing. */
+  addListener(eventName: 'onWorkoutPress', listener: () => void): FocusLiveSubscription;
 }
 
 /** Android only. Null on web and on builds made before the module was added. */

@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { accessPrograms, accessWorkoutPair, accessWorkouts, onRecordChange, programProtection,
-  programSnapshot, retryPrograms } from '@/features/sync/storage';
+  programsBroken, programSnapshot, retryPrograms, workoutSnapshot } from '@/features/sync/storage';
 import { prepareAlerts } from '@/lib/alerts';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone } from '@/lib/dates';
@@ -72,8 +72,9 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
   const { current, index, active } = view;
   const detached = useMemo(() => {
     if (!book || !workouts || !current || current.program) return false;
-    try { regularDraft({ workouts, programs: book }); return false; } catch { return true; }
-  }, [book, workouts, current]);
+    // `book` and `workouts` leave out what is typed, each until something else in it changes: they can be of two moments.
+    try { regularDraft({ workouts: workoutSnapshot(owner)!, programs: programSnapshot(owner)! }); return false; } catch { return true; }
+  }, [owner, book, workouts, current]);
   const legacy = !book || detached || view.bad.has(programLiveKey);
   const retryRead = () => { fail(false); retryPrograms(owner); retry(n => n + 1); };
 
@@ -129,13 +130,14 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
       } else {
         const { plan } = intent;
         const draft = openDraft(plan, true, recentSessions(logs, now, plan?.id), now);
-        if (legacy) {
+        // Not read, the program book may say which sets are warm-ups. It is asked for again, and without it nothing starts.
+        if (legacy && (book || programsBroken(owner))) {
           await accessWorkouts(owner, b => saveLive(b, draft, undefined));
         } else {
           await accessWorkoutPair(owner, pair => {
             if (liveOf(pair.workouts) || programDraft(pair.programs)) throw new ProgramError('changed');
             if (!supportsGroups(draft)) return { workouts: saveLive(pair.workouts, draft, undefined), programs: pair.programs };
-            const exercises = initialGroups(draft, plan ? groupsFor(view.readable, plan) : undefined);
+            const exercises = initialGroups(draft, plan ? groupsFor(book ? view.readable : pair.programs, plan) : undefined);
             return saveRegularDraft(pair, { version: 1, draft, date, exercises });
           });
         }
@@ -177,7 +179,7 @@ export function usePrograms(owner: string, focused: boolean, workouts: WorkoutBo
     } catch { showToast(copy.protected, { tone: 'error' }); }
   }
   return {
-    view, date, legacy, detached, pending: !visited || (book === undefined && !failure), failure,
+    view, date, legacy, detached, pending: !visited || (book === undefined && !failure), failure: failure && !book,
     retryRead, sheets, show, weeks, openWeeks,
     recover: () => { if (current && detached) void run(() => accessWorkoutPair(owner, pair => recoverRegular(pair, current))); },
     skip: () => { if (active?.day?.optional) jump(active, nextDay(active.template, active.day)); },

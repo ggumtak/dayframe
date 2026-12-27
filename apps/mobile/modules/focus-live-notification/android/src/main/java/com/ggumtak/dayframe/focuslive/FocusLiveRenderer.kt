@@ -283,7 +283,7 @@ internal object FocusLiveRenderer {
     if (existing != null && existing.canBypassDnd()) return
     // IMPORTANCE_DEFAULT keeps the status-bar icon & live chip visible while staying completely silent.
     val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
-      description = "집중·뽀모도로 실행 중 상태바와 알림창에 실시간 타이머를 표시합니다."
+      description = "집중이나 뽀모도로 중에 상태바와 알림창에 실시간 타이머를 보여 줘요."
       setSound(null, null)
       enableVibration(false)
       enableLights(false)
@@ -357,9 +357,20 @@ internal object FocusLiveRenderer {
 
   /**
    * How a workout's notification goes: the system takes it away at `at`, and `told` is sent then or when it is swiped.
-   * `until`: when the workout itself is given up.
+   * `until`: when the workout itself is given up. `buttons`: their words and what they send.
    */
-  class Leaving(val at: Long, val until: Long, val told: PendingIntent)
+  class Leaving(val at: Long, val until: Long, val buttons: List<Pair<String, PendingIntent>>, val told: PendingIntent)
+
+  private fun open(ctx: Context, link: String): PendingIntent = PendingIntent.getActivity(
+    ctx,
+    REQ_OPEN_FOCUS,
+    Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+      setPackage(ctx.packageName)
+      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    },
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+  fun openWorkout(ctx: Context) = open(ctx, "dayframe:///workout")
 
   private fun notification(
     ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null,
@@ -370,23 +381,8 @@ internal object FocusLiveRenderer {
     val accentInt = accentInt(ctx, state.accentColor)
     val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
-    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(
-      when {
-        state.workout -> "dayframe:///workout"
-        state.routine -> "dayframe:///"
-        else -> "dayframe:///focus"
-      },
-    )).apply {
-      setPackage(ctx.packageName)
-      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    }
     // One UI hides a Live Update that opens nothing, so this is always an activity.
-    val contentPendingIntent = PendingIntent.getActivity(
-      ctx,
-      REQ_OPEN_FOCUS,
-      openIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
+    val contentPendingIntent = if (state.workout) openWorkout(ctx) else open(ctx, if (state.routine) "dayframe:///" else "dayframe:///focus")
 
     val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
       .setSmallIcon(resolveSmallIcon(ctx))
@@ -441,27 +437,29 @@ internal object FocusLiveRenderer {
 
     // Native notification shade action buttons.
     if (leaving != null) {
-      // A set is marked and a rest changed in the workout itself, one tap away.
-      builder.setContentText(state.badgeText).setSubText(null).setDeleteIntent(leaving.told)
+      for ((words, intent) in leaving.buttons) builder.addAction(0, words, intent)
+      // Where the phone hides what notifications say on its lock screen, no exercise and no number shows either.
+      builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicWorkout(ctx, state, contentPendingIntent))
+      builder.setContentText(state.subtitle.ifEmpty { state.badgeText }).setSubText(null).setDeleteIntent(leaving.told)
         .setTimeoutAfter((leaving.at - now).coerceAtLeast(1L))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setGroup(WORKOUT_GROUP)
     } else if (state.routine) {
       builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
-      if (isPaused) builder.addAction(0, "다시 시작", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))
+      if (isPaused) builder.addAction(0, "이어하기", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))
       else builder.addAction(0, "일시정지", routinePendingIntent(ctx, ROUTINE_PAUSE, REQ_ROUTINE_TOGGLE))
-      builder.addAction(0, "종료", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
+      builder.addAction(0, "끝내기", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
     } else if (state.isBreak) {
       builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))
     } else if (isPaused) {
-      builder.addAction(0, "계속", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
-      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+      builder.addAction(0, "이어하기", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
+      builder.addAction(0, "끝내기", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
     } else {
       builder.addAction(0, "일시정지", actionPendingIntent(ctx, "pause", REQ_ACTION_TOGGLE))
       if (state.canExtend) {
         builder.addAction(0, "+5분", actionPendingIntent(ctx, "extend5", REQ_ACTION_EXTEND))
       }
-      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+      builder.addAction(0, "끝내기", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
     }
 
     var notification = builder.build()
@@ -475,6 +473,14 @@ internal object FocusLiveRenderer {
     }
     return notification
   }
+
+  /** The clock and whether it is a rest. No buttons: whoever holds the locked phone could press them. */
+  private fun publicWorkout(ctx: Context, state: LiveState, open: PendingIntent): Notification =
+    NotificationCompat.Builder(ctx, CHANNEL_ID)
+      .setSmallIcon(resolveSmallIcon(ctx)).setColor(accentInt(ctx, state.accentColor)).setContentTitle(state.badgeText)
+      .setCategory(CATEGORY_STOPWATCH).setOngoing(true).setSilent(true).setContentIntent(open)
+      .setUsesChronometer(true).setChronometerCountDown(state.isCountdown).setWhen(state.targetEpochMs).setShowWhen(true)
+      .build()
 
   /** Android 17's timer template: the system itself counts the critical metric down in the status-bar chip. */
   @RequiresApi(ANDROID_17)
@@ -666,7 +672,7 @@ internal object FocusLiveRenderer {
     if (hex.isBlank() || prefs.getString("accentColor", null) == hex) return
     prefs.edit().putString("accentColor", hex).apply()
     runCatching { redraw(app) }
-    runCatching { WorkoutLive.redraw(app) }
+    runCatching { WorkoutLive.recolor(app) }
   }
 
   /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */
@@ -676,7 +682,7 @@ internal object FocusLiveRenderer {
   fun accentInt(context: Context, hex: String): Int =
     runCatching { Color.parseColor(hex) }.getOrElse { ContextCompat.getColor(context, R.color.dayframe_focus_accent) }
 
-  private fun resolveSmallIcon(ctx: Context): Int {
+  fun resolveSmallIcon(ctx: Context): Int {
     val resId = ctx.resources.getIdentifier("notification_icon", "drawable", ctx.packageName)
     return if (resId != 0) resId else ctx.applicationInfo.icon
   }

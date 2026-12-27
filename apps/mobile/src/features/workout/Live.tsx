@@ -31,7 +31,7 @@ function useNow(focused: boolean) {
 
 export function Live({ draft, focused, change, compact, padOpen, back, finish, left, counts, program }: {
   program?: boolean;
-  draft: Draft; focused: boolean; change: (rest: Rest | null) => void; compact: boolean; padOpen: boolean;
+  draft: Draft; focused: boolean; change: (rest: (now: Rest) => Rest | null) => void; compact: boolean; padOpen: boolean;
   /** A set is still open. */
   left: boolean; counts: { done: number; count: number };
   back: () => void; finish: () => void;
@@ -67,7 +67,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
   const step = (delta: number) => ({
     accessibilityRole: 'button' as const, accessibilityLabel: '휴식 5초 ' + (delta > 0 ? '늘리기' : '줄이기'),
     onPointerDown: (e: { preventDefault(): void }) => { if (Platform.OS === 'web') e.preventDefault(); },
-    onPress: () => { if (timer) change(adjust(timer, delta, Date.now())); },
+    onPress: () => change(rest => adjust(rest, delta, Date.now())),
   });
   const steps = rest?.left === null ? [5] : [-5, 5];
   // Resting and not typing: the time left is the largest thing on the screen, over three equal keys.
@@ -84,7 +84,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
         style={({ pressed }) => [styles.action, styles.fill, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
         <Txt variant="bodyStrong" tabular style={limit(17, 20)}>{delta > 0 ? '+5초' : '−5초'}</Txt>
       </Pressable>)}
-      <Pressable accessibilityRole="button" accessibilityLabel={copy.skip} onPress={() => change(null)}
+      <Pressable accessibilityRole="button" accessibilityLabel={copy.skip} onPress={() => change(() => null)}
         style={({ pressed }) => [styles.action, styles.fill, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
         <Txt variant="bodyStrong" numberOfLines={1} style={limit(15, 18)}>{copy.skip}</Txt>
       </Pressable>
@@ -106,7 +106,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
       </Pressable>)}
     <Pressable accessibilityRole="button" accessibilityLabel="건너뛰기"
       onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
-      onPress={() => change(null)} style={styles.action}>
+      onPress={() => change(() => null)} style={styles.action}>
       <Icon name="skip-forward" size={20} color={colors.textMuted} />
     </Pressable>
   </View>;
