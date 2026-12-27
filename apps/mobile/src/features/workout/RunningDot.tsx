@@ -7,7 +7,7 @@ import { onRecordChange, programSnapshot, workoutSnapshot } from '@/features/syn
 import { useTheme } from '@/theme';
 
 import { programDiskPrefix, programLiveKey } from './program/replica';
-import { peekProgram } from './program/state';
+import { programDraft } from './program/state';
 import { storedRunning } from './running';
 import { liveOf, liveKey, workoutPrefix } from './state';
 
@@ -15,7 +15,7 @@ import { liveOf, liveKey, workoutPrefix } from './state';
 function running(owner: string) {
   const book = workoutSnapshot(owner), programs = programSnapshot(owner);
   if (book && liveOf(book)) return true;
-  if (programs && peekProgram(programs)) return true;
+  try { if (programs && programDraft(programs)?.program) return true; } catch { /* 운동 says what is wrong with it. */ }
   return book === undefined || programs === undefined ? undefined : false;
 }
 

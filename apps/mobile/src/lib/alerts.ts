@@ -61,7 +61,8 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
   return pending[key];
 }
 
-const KEEP_MS = 2000;
+const KEEP_MS = 250;
+let workoutAlertSet = false;
 async function workoutAlertWaits(at: number) {
   const requests = await Notifications.getAllScheduledNotificationsAsync();
   const waiting = requests.find(item => item?.identifier === 'dayframe-workout');
@@ -76,8 +77,11 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
   // new one takes its place: with little left, the rest could end in between.
   let kept = false;
   if (supported && key === 'workout') {
+    // Only an earlier run of the app can have left one for the same moment; a change made now must not wait for the look.
+    const first = !workoutAlertSet;
+    workoutAlertSet = true;
     await enqueue(key, async () => {
-      kept = await workoutAlertWaits(at).catch(() => false);
+      kept = first && await workoutAlertWaits(at).catch(() => false);
       if (!kept) await Notifications.cancelScheduledNotificationAsync('dayframe-workout');
     });
   }
