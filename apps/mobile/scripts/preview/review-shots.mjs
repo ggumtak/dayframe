@@ -57,7 +57,7 @@ export default [
   ...[[360, ''], [320, ''], [320, largeText]].map(([width, large]) => ({
     name: 'settings-account-' + width + (large && '-large'), path: '/settings/account', viewport: { width, height: 900 },
     initScript: rpc + releases + large, storage: { 'account-sync/mirror-owner': USER_ID }, steps: [{ measure: async page => {
-      await page.getByText(/^최근 확인/).first().waitFor({ timeout: 8000 });
+      await page.getByText('마지막 동기화', { exact: true }).first().waitFor({ timeout: 8000 });
       await new Promise(done => setTimeout(done, 300));
       const rows = await page.evaluate(() => [...document.querySelectorAll('[aria-label]')].filter(el => el.children.length === 3
         && /^(이메일|표준 시간대|할 일 · 습관|마지막 동기화|일기 · 개인 기록) /.test(el.ariaLabel)).map(el => {

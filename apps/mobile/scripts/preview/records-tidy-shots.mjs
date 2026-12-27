@@ -214,7 +214,8 @@ export default [
     steps: [tap('노트함으로 돌아가기'), strip, tap('관찰일기'), tap('더 보기'), expect('AI 주제 받기')] },
   { ...shared, name: 'records-switch', path: '/', storage: active, steps: [
     ...['오전', '오후', '저녁', '전체'].flatMap(label => [
-      { measure: page => page.locator('[role=tab][aria-label^="' + label + ',"]').first().click({ timeout: 3000 }) }, seeResolution,
+      tap('더 보기'), { wait: 400 }, { click: { text: '시간대' } },
+      { measure: page => page.getByText(new RegExp('^' + label + '( \\d+)?$')).last().click({ timeout: 3000 }) }, seeResolution,
     ]),
     tap('하루의 다짐: ' + text), { snap: 'menu' }, tap('수정'),
     { fill: { label: '다짐 입력', value: '한 번 더 생각하자.' } }, tap('저장'),

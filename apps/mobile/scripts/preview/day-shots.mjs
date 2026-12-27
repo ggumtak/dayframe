@@ -74,6 +74,8 @@ const failingTasks = `(() => {
   const fetch = window.fetch.bind(window);
   window.loads = 0;
   window.fetch = async (url, args) => {
+    // The app reads the table first and asks the endpoint once that is refused.
+    if (/\\/tasks_with_kind\\?.*completed_at=is\\.null/.test(String(url))) return Response.json({ message: 'x' }, { status: 400 });
     if (!/\\/tasks\\?.*state=open/.test(String(url)) || window.online) return fetch(url, args);
     window.loads++;
     return Response.json({ error: { code: 'BAD', message: 'x' } }, { status: 400 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { habitLook, presetLook, sharedNameIds, startDateLabel } from './display.ts';
+import { habitLook, presetLook, sharedNameIds, startDateLabel, stepsButton } from './display.ts';
 import { routineGroups } from './routines.ts';
 
 test('presetLook finds a gallery preset by name, ignoring spaces and case', () => {
@@ -25,6 +25,19 @@ test('habitLook keeps what was chosen and falls back to the preset only when not
   // The same stored object comes back, so it can be handed to memoised rows as it is.
   const stored = { emoji: '🌱', color: '#1F9D63', quote: '…' };
   assert.equal(habitLook('명상 10분', stored), stored);
+});
+
+test('the steps button goes when the last step is deleted, but still lets a row held in 오늘 남은 습관 go', () => {
+  const row = { total: 2, open: false, settled: false, heldOpen: false };
+  assert.equal(stepsButton(row), true);
+  assert.equal(stepsButton({ ...row, settled: true }), false);
+  assert.equal(stepsButton({ ...row, open: true, settled: true }), true);
+  // Opened, then every step deleted: nothing left to close.
+  assert.equal(stepsButton({ ...row, total: 0, open: true }), false);
+  assert.equal(stepsButton({ ...row, total: 0, open: true, settled: true }), false);
+  assert.equal(stepsButton({ ...row, total: 0 }), false);
+  // Done by now, and listed only because it was open.
+  assert.equal(stepsButton({ ...row, total: 0, open: true, settled: true, heldOpen: true }), true);
 });
 
 test('startDateLabel formats like the rest of the app and drops this year', () => {

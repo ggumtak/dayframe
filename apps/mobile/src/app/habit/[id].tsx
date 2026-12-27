@@ -3,7 +3,7 @@ import { stepCopy } from '@/features/habitSteps/copy';
 import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -136,6 +136,7 @@ const NO_LOGS: HabitLog[] = [];
 
 export default function HabitDetail() {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const prefs = usePersonalPrefs();
@@ -564,6 +565,7 @@ export default function HabitDetail() {
       <Header
         right={<AssistantButton />}
         title={habit.name}
+        wrapTitle={fontScale > 1.3}
         titlePrefix={<PriorityMark priority={priority} />}
         titleLabel={taskA11yLabel(`${habit.name}, 이름 바꾸기`, priority)}
         onTitlePress={() => {
@@ -601,7 +603,7 @@ export default function HabitDetail() {
                     {meta?.quote ? (
                       <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
                     ) : null}
-                    <Txt variant="meta" tone="faint" tabular numberOfLines={1}>{cadenceSummary}</Txt>
+                    <Txt variant="meta" tone="faint" tabular numberOfLines={2}>{cadenceSummary}</Txt>
                   </View>
                   <DetailCheckInRing priority={priority}
                     progress={todayCount}

@@ -2067,7 +2067,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   styles.barIcon, isKeepOpenOn && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.6 },
                 ]}>
                 <Icon name={isKeepOpenOn ? 'toggle-right' : 'toggle-left'} size={19} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
-                <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} maxFontSizeMultiplier={1.2} style={[styles.toolText, { textAlign: 'center' }]}>연속 추가</Txt>
+                <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} numberOfLines={1} maxFontSizeMultiplier={1.2} adjustsFontSizeToFit style={styles.toolText}>연속 추가</Txt>
               </Pressable>
             </>
           )}
