@@ -1,10 +1,10 @@
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { Button, Card, Chip, Divider, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 import { dayKey, type DayRef, type PlanItem, type ProgramIndex } from '../../../../../../packages/shared/workoutProgram';
-import { Link, styles } from '../Controls';
+import { Link, styles, useNewest } from '../Controls';
 import { copy, groupLabel } from './copy';
 import { Blocks } from './FourWeeks';
 import { canPickWorkbook } from './import/picker';
@@ -75,9 +75,9 @@ export function Library({ index, close, activate, load, busy }: {
 
 export function Days({ current, close, set }: { current: Today; close: () => void; set: (day: DayRef) => void }) {
   const initial = current.day ?? current.template.days[0];
-  const [block, change] = useState(initial.block);
-  const [week, select] = useState(initial.week);
-  const [chosen, pick] = useState(dayRef(initial));
+  const [block, change, blockNow] = useNewest(initial.block);
+  const [week, select, weekNow] = useNewest(initial.week);
+  const [chosen, pick, chosenNow] = useNewest(dayRef(initial));
   const days = current.template.days.filter(d => d.block === block && d.week === week).sort((a, b) => a.day - b.day);
   const selected = days.find(d => dayKey(d) === dayKey(chosen));
   return <Sheet visible title={copy.days} onClose={close}>
@@ -92,7 +92,10 @@ export function Days({ current, close, set }: { current: Today; close: () => voi
         radioChecked={selected === day} trailing={selected === day && <Icon name="check" />} onPress={() => pick(dayRef(day))} />)}
       <Txt variant="small" tone="muted">{copy.scheduleHint}</Txt>
     </ScrollView>
-    <Button label={copy.startDay} disabled={!selected} onPress={() => set(chosen)} style={{ marginTop: space.md }} />
+    <Button label={copy.startDay} disabled={!selected} onPress={() => {
+      const day = chosenNow.current;
+      if (day.block === blockNow.current && day.week === weekNow.current) set(day);
+    }} style={{ marginTop: space.md }} />
   </Sheet>;
 }
 

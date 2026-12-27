@@ -207,24 +207,25 @@ internal object WorkoutLive {
   /** The alarm: it rings once, and only for the rest that is on. */
   fun restEnded(context: Context, done: () -> Unit) {
     val app = context.applicationContext
-    later(done) {
-      val prefs = prefs(app)
-      val end = prefs.number(KEY_ALARM)
-      // Of a rest before this one, on its way as that one was changed.
-      if (end == 0L || end > System.currentTimeMillis()) return@later
-      val rings = load(app)?.restEnd == end && !tooLate(end, System.currentTimeMillis())
-      prefs.edit().putLong(KEY_ALARM, 0L).putLong(KEY_RUNG, end).commit()
-      alertAt = 0L
-      if (rings) WorkoutAlert.ring(app, prefs.text(KEY_ALERT_TITLE).orEmpty(), prefs.text(KEY_ALERT_BODY).orEmpty())
-    }
+    later(done) { ringNow(app) }
   }
 
-  /** The phone or the app is new. A rest that ended meanwhile does not ring any more. */
+  private fun ringNow(app: Context) {
+    val prefs = prefs(app)
+    val end = prefs.number(KEY_ALARM)
+    // Of a rest before this one, on its way as that one was changed.
+    if (end == 0L || end > System.currentTimeMillis()) return
+    val rings = load(app)?.restEnd == end && !tooLate(end, System.currentTimeMillis())
+    prefs.edit().putLong(KEY_ALARM, 0L).putLong(KEY_RUNG, end).commit()
+    alertAt = 0L
+    if (rings) WorkoutAlert.ring(app, prefs.text(KEY_ALERT_TITLE).orEmpty(), prefs.text(KEY_ALERT_BODY).orEmpty())
+  }
+
+  /** The phone or the app is new, and its alarm gone. A rest that ended just now rings at once, one from before not any more. */
   fun restarted(context: Context, done: () -> Unit) {
     val app = context.applicationContext
     later(done) {
-      val end = prefs(app).number(KEY_ALARM)
-      if (end in 1L..System.currentTimeMillis()) prefs(app).edit().remove(KEY_ALARM).putLong(KEY_RUNG, end).commit()
+      ringNow(app)
       followRest(app)
     }
   }
@@ -339,6 +340,8 @@ internal object WorkoutLive {
 
   private fun redrawNow(app: Context) {
     alarmAt = 0L
+    // The process may have ended between a press and the alert of its rest.
+    followRest(app)
     if (shown(app) == null) return
     val prefs = prefs(app)
     // Taken down by the owner without a word (Active apps > Stop), it comes back only with the app.

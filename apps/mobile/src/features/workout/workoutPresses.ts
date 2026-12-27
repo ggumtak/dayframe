@@ -14,9 +14,12 @@ function label(name: string, ...rest: string[]) {
 }
 const unitOf = (meta: ExerciseGroups[], exercise: Exercise, set: Lift) =>
   timed(groupOf(meta.find(row => row.id === exercise.id), set.id)) ? copy.seconds : copy.times;
-/** What a button is for, in full: the exercise, its numbers and what kind of set. Once one is another, it records nothing. */
+/**
+ * What a button is for: the exercise and what kind of set. Once one is another, it records nothing. Its numbers are not
+ * in it: only the owner changes them, and a set changed just before it is done is done with what was typed.
+ */
 const textOf = (exercise: Exercise, set: Lift, meta: ExerciseGroups[], warmups: ReadonlySet<string>) =>
-  [exercise.name, set.kg, set.reps, unitOf(meta, exercise, set), warmups.has(set.id) ? 'warmup' : 'work'].map(packed).join(',');
+  [exercise.name, unitOf(meta, exercise, set), warmups.has(set.id) ? 'warmup' : 'work'].map(packed).join(',');
 /** Added to that for a set that was skipped and comes round again. */
 const AGAIN = '*';
 
@@ -59,9 +62,9 @@ export function applyPress(d: Draft, { n, kind, key, print, at }: WorkoutPress, 
   } else {
     const exercise = d.blocks.flat().find(e => e.sets.some(s => s.id === key)), set = exercise?.sets.find(s => s.id === key);
     const said = (text: string) => sure ? text + (skipped.includes(key) ? AGAIN : '') === print :
-      text.split(',', 3).join() === print.split(',', 3).join();
-    // Done in the app meanwhile, it stays done. Changed there, it is not what the button said. A warm-up has a button only
-    // while it is the set to do.
+      text.split(',', 1)[0] === print.split(',', 1)[0];
+    // Done in the app meanwhile, it stays done. Another exercise there, it is not what the button said. A warm-up has a
+    // button only while it is the set to do.
     if (exercise && set && !set.done && (now === key || !warmups.has(key)) && said(textOf(exercise, set, meta, warmups))) {
       next = kind === 'skip' ? skip(d, key) : mark(d, key, at, warmups);
     }

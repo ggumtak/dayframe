@@ -9,7 +9,7 @@ import { groupsKey, programLimits, type SessionLog } from '../../../../../packag
 import { transferableDeviceKey } from '../backup/device.ts';
 import { recordKeys } from '../sync/records.ts';
 import type { WorkoutPress } from '../../../modules/focus-live-notification/index.ts';
-import { writeAlternatives } from './alternatives.ts';
+import { parseAlternatives, writeAlternatives } from './alternatives.ts';
 import { archive, type Entry, exerciseInfo, exerciseLabel, openDraft, packed, pointer } from './model.ts';
 import { copy } from './program/copy.ts';
 import { initialGroups, reconcile, updateResult } from './program/live.ts';
@@ -188,7 +188,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const noop = () => null;
   export const { Control, Header, Sheet, FlatList } = native;
   export { Control as Button, Control as IconButton, Control as Chip, Control as View, Control as Pressable,
-    Control as ScrollView, Control as TextInput, Control as Card, Control as Screen, Control as ScreenKeyboardAvoid };
+    Control as ScrollView, Control as TextInput, Control as Card, Control as Row, Control as Screen, Control as ScreenKeyboardAvoid };
   export const Txt = p => native.Control({ ...p, text: p.children, children: null });
   export const ReadinessSheet = p => native.Control({ label: '컨디션 저장', disabled: p.busy, onPress: () => p.save({ id: 'rated', date: p.date, sleep: 3 }) });
   export const BackHandler = { addEventListener: native.event }, AppState = BackHandler;
@@ -199,6 +199,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const useTheme = () => ({ colors: {} }), space = {}, radius = {}, type = {}, CARD_GAP = 8, CARD_INSET = 12;
   export const useLogicalTodayKey = () => '2026-12-20';
   const navigation = { setOptions: noop };
+  export const Temporal = { PlainDate: { from: String } }, formatDate = String;
   export const useNavigation = () => navigation;
   export const useSafeAreaInsets = () => ({ left: 0, right: 0, bottom: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
   export const useSession = () => ({ account: phone.owner && { id: phone.owner } }), claimedAccountId = () => phone.owner;
@@ -206,12 +207,12 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const useScreenFocused = () => phone.focused, useLocalSearchParams = () => ({ session: phone.session }), KEY_PRIORITY = {};
   export { noop as useScreenContext, noop as useKeyHandler, noop as useAddShortcut, noop as useTabScrollTop,
     noop as useAssistantSource, noop as AssistantButton, noop as safeBack, noop as BackToRecords, noop as elevation,
-    noop as ProgressBar, noop as Icon, noop as Row, noop as Loading, noop as Segmented, noop as Divider, noop as useSubmitShortcut,
+    noop as ProgressBar, noop as Icon, noop as Loading, noop as Segmented, noop as Divider, noop as useSubmitShortcut,
     noop as ProgramHome, noop as Days, noop as Library, noop as MaxSheet, noop as FourWeeks, noop as ImportPreview, noop as pickWorkbook,
     noop as logicalTodayInfoAtMs, activateKeepAwakeAsync as prepareAlerts, noop as PlanRow, noop as RoutineToggle, noop as matchesCombo, noop as ToastHost,
     noop as useSortScroll, noop as SortableList, noop as SortScrollContext, noop as tabBeforeWorkout,
     noop as useRecovery, noop as accountRpc, noop as refreshAccount,
-    noop as sayDone, noop as Temporal, noop as deviceTimeZone, noop as formatDate, noop as logicalDateForInstant };
+    noop as sayDone, noop as Blocks, noop as canPickWorkbook, noop as deviceTimeZone, noop as logicalDateForInstant };
   export default {
     getAllKeys: async () => [...phone.disk.keys()],
     multiGet: async keys => {
@@ -1553,6 +1554,96 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual(typed(), ['12', '12456789']);
   });
 
+  /** All of it before anything is drawn again. With a text it is typed, else tapped. */
+  const atOnce = (...steps: [string, string?][]) => {
+    const run = steps.map(([label, text]) => {
+      const p = get(label);
+      return () => text === undefined ? p.onPress({ nativeEvent: {} }) : p.onChangeText(text);
+    });
+    return act(async () => { for (const go of run) go(); });
+  };
+  await inShell('운동 바꾸기 takes the name typed last, and 지난 기록 사용 as it was left', async () => {
+    const past: Entry = { ...original, id: 'then', start: 1000, end: 2000, blocks: [[['Bench', [['40', '8', 60, true]]], ['Row', [['30', '9', 60, true]]]]] };
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, past)); });
+    for (const swaps of [1, 2]) {
+      await start([[['Lift', [['12', '7', 45, false]]]]]);
+      await tap('Lift 운동 바꾸기');
+      await tap('다른 운동 찾기');
+      await type(exercise, 'Bench');
+      const use = later('지난 기록 사용'), swap = later('운동 바꾸기');
+      if (swaps === 1) await act(async () => { void use(); void swap(); });
+      else await atOnce([exercise, 'Rowing'], ['운동 바꾸기']);
+      const [ex] = live().blocks[0];
+      assert.deepEqual([ex.name, ex.sets[0].kg, ex.sets[0].reps], swaps === 1 ? ['Bench', '40', '8'] : ['Rowing', '', '']);
+      const { id } = live();
+      await act(async () => { await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, null, id)); });
+    }
+    // The name picked from the list, and a new one of the other exercises of its routine.
+    await start([[[exerciseLabel('Lift', writeAlternatives('Lift', '', ['Press', 'Row'])), [['12', '7', 45, false]]]]]);
+    await tap('Lift 운동 바꾸기');
+    const radio = (name: string) => [...controls].find(p => p.accessibilityRole === 'radio' && p.accessibilityLabel.split(', ')[0] === name)!.onPress;
+    await act(async () => radio('Press')());
+    const row = radio('Row'), use = later('이번 운동에만 적용');
+    await act(async () => { row(); void use(); });
+    assert.equal(live().blocks[0][0].name, 'Row');
+  });
+
+  await inShell('names and notes of a routine changed before the next render all stay', async () => {
+    await update({ ...original, blocks: [[[exerciseLabel('Lift', writeAlternatives('Lift', '', ['Press', 'Row', 'Dip'])), original.blocks[0][0][1]]]] });
+    await tap('A 수정');
+    await atOnce(['Press 대체 운동 삭제'], ['Dip 대체 운동 삭제'], ['Lift 루틴 메모', 'slow'], ['Lift 대체 운동 이름', 'Pull']);
+    await atOnce(['Lift 대체 운동 이름', 'Pullup'], ['Lift 대체 운동 추가'], ['Lift 루틴 메모', 'slowly']);
+    await tap('저장');
+    const { note } = exerciseInfo(plans().find(p => p.id === original.id)!.blocks[0][0][0]);
+    assert.deepEqual(parseAlternatives('Lift', note), { text: 'slowly', names: ['Row', 'Pullup'] });
+  });
+
+  await inShell('a set of an older workout tapped twice before the next render is as it was', async () => {
+    const past: Entry = { ...original, id: 'then', start: 1000, end: 2000, blocks: lift3() };
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, past)); });
+    phone.session = past.id;
+    await restart();
+    await atOnce(['Lift 3세트 완료'], ['Lift 1세트 완료'], ['Lift 1세트 완료'], ['Lift 2세트 완료']);
+    await tap('저장');
+    assert.deepEqual(history(book()).find(e => e.id === past.id)!.blocks[0][0][1].map(s => s[3]), [false, true, true]);
+  });
+
+  await inShell('what is typed or chosen in a sheet and confirmed before the next render is what is saved', async () => {
+    const { MaxSheet } = await import('./program/Measures.tsx'), { ImportPreview } = await import('./program/ImportPreview.tsx');
+    const { Days } = await import('./program/ProgramHome.tsx'), { TipEditor } = await import('./ExerciseWriting.tsx');
+    const saved: unknown[] = [], save = (...what: unknown[]) => { saved.push(what); }, close = () => {};
+    const sheet = (made: ReturnType<typeof createElement>) => act(async () => root.render(made));
+    const { liftNames, copy: said } = await import('./program/copy.ts');
+    const max = { id: 'm', date, squatKg: 100, benchKg: 60 };
+    await sheet(createElement(MaxSheet, { entries: [max], date, busy: false, close, save } as never));
+    await type(liftNames.squatKg, '1');
+    await atOnce([liftNames.squatKg, '120'], [liftNames.benchKg, '80'], [said.save]);
+    // Not a weight any more by then.
+    await atOnce([liftNames.squatKg, ''], [liftNames.benchKg, '0'], [said.save]);
+    assert.deepEqual(saved.map(row => (row as object[])[0]).map(({ id, ...rest }: any) => [!!id, rest]), [[true, { date, squatKg: 120, benchKg: 80 }]]);
+    await tap([...controls].find(p => p.label?.endsWith(said.editMax))!.label);
+    await atOnce([liftNames.benchKg, '65'], [said.save]);
+    assert.deepEqual(saved.pop(), [{ ...max, benchKg: 65 }, max]);
+    saved.length = 0;
+
+    await sheet(createElement(ImportPreview, { preview: { template: { name: 'P', days: [] }, unread: [], maxima: [], readiness: [] }, busy: false, close, save } as never));
+    await atOnce([said.name, 'Plan'], [said.importConfirm]);
+    await atOnce([said.name, ' '], [said.importConfirm]);
+    assert.deepEqual(saved.splice(0), [['Plan']]);
+
+    const days = [1, 2].flatMap(week => [1, 2].map(day => ({ block: 1, week, day, items: [] })));
+    await sheet(createElement(Days, { current: { day: days[0], template: { days } }, close, set: save } as never));
+    await atOnce([said.day(2)], [said.startDay]);
+    // That week is no longer on the screen.
+    await atOnce([said.week(2)], [said.startDay]);
+    assert.deepEqual(saved.splice(0), [[{ block: 1, week: 1, day: 2 }]]);
+
+    const journal = { readTip: async () => undefined, tip: async () => {} };
+    await sheet(createElement(TipEditor, { name: 'Lift', tips: [], journal, close, save: async (...what: unknown[]) => { save(...what); } } as never));
+    await atOnce(['Lift 팁', 'elbows in'], ['팁 저장'], ['팁 저장']);
+    assert.deepEqual(saved, [['Lift', 'elbows in', []]]);
+  });
+
   await inShell('모두 완료 and 마치기 do nothing once their numbers are not true any more', async () => {
     await start(lift3());
     const check = later('Lift 1세트 완료');
@@ -1969,7 +2060,7 @@ test('routine drafts on the phone', async t => {
       const id = live().id;
       wait('done', 0, 0);
       wait('done', 0, 1);
-      phone.presses.at(-1)!.print = 'Lift,99,6,회,work';
+      phone.presses.at(-1)!.print = 'Row,회,work';
       const rows = await restartWithoutNotes(damage);
       assert.deepEqual([find(closed), phone.presses, checks()], [undefined, [], [true, false, false]]);
       await tap('Lift 3세트 완료');
@@ -1978,7 +2069,7 @@ test('routine drafts on the phone', async t => {
       // One that comes while no screen shows it.
       await show(false);
       wait('done', 0, 1);
-      phone.presses.at(-1)!.print = 'Lift,99,6,회,work';
+      phone.presses.at(-1)!.print = 'Row,회,work';
       await act(async () => ring());
       assert.deepEqual([checks(), phone.presses], [[true, false, true], []]);
       await show(true);

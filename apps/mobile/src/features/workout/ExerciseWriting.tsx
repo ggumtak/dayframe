@@ -7,7 +7,7 @@ import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 import { memoLimit, tipLimit } from '../../../../../packages/shared/workout';
 import type { Tip } from '../../../../../packages/shared/workoutWriting';
 
-import { Action, Link, Panel, styles } from './Controls';
+import { Action, Link, Panel, styles, useNewest } from './Controls';
 import { type MemoBuffer, writingInput, type WritingJournal } from './memoDraft';
 import { longText, type NoteLine, noteLines, noteRows } from './notes';
 import type { MemoLine, RecentSession } from './previous';
@@ -176,9 +176,9 @@ export function TipEditor({ name, tips = [], journal, save, close }: {
 }) {
   const { colors } = useTheme();
   const [before, compare] = useState(tips);
-  const [text, setText] = useState(before[0]?.text ?? '');
+  const [text, setText, textNow] = useNewest(before[0]?.text ?? '');
   const [resumed, resume] = useState(false);
-  const [saving, lock] = useState(false);
+  const [saving, lock, savingNow] = useNewest(false);
   const [failed, fail] = useState(false);
   const [focused, focus] = useState(false);
   const input = useRef<TextInputInstance>(null);
@@ -194,17 +194,17 @@ export function TipEditor({ name, tips = [], journal, save, close }: {
       setText(value);
     }).catch(() => { if (active) fail(true); });
     return () => { active = false; mounted.current = false; };
-  }, [journal, name, before]);
+  }, [journal, name, before, setText]);
   function change(value: string) {
-    if (saving) return;
+    if (savingNow.current) return;
     changed.current = true;
     setText(value);
     void journal.tip(name, value).catch(() => { if (mounted.current) fail(true); });
   }
   async function submit() {
-    if (saving || newer) return;
+    if (savingNow.current || newer) return;
     lock(true);
-    try { await save(name, text, before); if (mounted.current) close(); }
+    try { await save(name, textNow.current, before); if (mounted.current) close(); }
     catch { if (mounted.current) { fail(true); lock(false); } }
   }
   useSubmitShortcut(submit, { canSubmit: !saving && !newer, field: input });

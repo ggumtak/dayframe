@@ -158,7 +158,7 @@ class WorkoutStepsTest {
     assertEquals(presses.take(1), unsettled(presses.take(1) + answered.drop(1), null))
   }
 
-  @Test fun aButtonIsForTheExerciseAndTheNumbersItShowed() {
+  @Test fun aButtonIsForItsExerciseWhateverItsNumbers() {
     val now = start + min
     val before = workoutButtons(workout(), now)
     val swapped = workout(text.replace("pa1\tA 1", "px\tX 1"))
@@ -170,6 +170,11 @@ class WorkoutStepsTest {
       val after = swapped.with(press(1, button.kind, button.key, now, print = button.print))
       assertEquals(swapped.copy(steps = swapped.steps!!.copy(applied = 1)), after)
     }
+    // Its numbers typed anew in the app, it is still for that set, and the rest runs on.
+    val typed = workout(text.replace("A 1", "A 25").replace("b1\t0.0", "b1\t0.1"))
+    assertEquals(before, workoutButtons(typed, now))
+    val done = typed.with(press(1, PressKind.DONE, "a1", now, print = before[0].print))
+    assertEquals(listOf(false, now + 10_000), listOf(done.steps!!.open.any { it.id == "a1" }, done.restEnd))
     // One skipped since comes round again by a button of its own.
     val again = workout().with(press(1, PressKind.SKIP, "a1"))
     assertEquals(again.copy(steps = again.steps!!.copy(applied = 2)), again.with(done(2, "a1", now)))

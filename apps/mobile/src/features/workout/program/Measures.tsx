@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useRef } from 'react';
 import { FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
@@ -73,40 +73,39 @@ export function MaxSheet({ entries, date, close, save, busy }: {
   entries: OneRM[]; date: string; close: () => void; busy: boolean; save: (value: OneRM, before?: OneRM) => void;
 }) {
   const { colors } = useTheme();
-  const [values, set] = useState<Partial<Record<typeof maxFields[number], string>>>({});
-  const [editing, choose] = useState<OneRM>();
+  const [values, set, valuesNow] = useNewest<Partial<Record<typeof maxFields[number], string>>>({});
+  const [editing, choose, editingNow] = useNewest<OneRM | undefined>(undefined);
   const list = useRef<FlatList<OneRM>>(null);
   const said = (day: string) => formatDate(Temporal.PlainDate.from(day), Temporal.PlainDate.from(date));
-  const record: OneRM = { id: editing?.id ?? '', date: editing?.date ?? date };
   const edit = (entry?: OneRM) => {
     choose(entry);
     set(Object.fromEntries(maxFields.map(k => [k, String(entry?.[k] ?? '')])));
     list.current?.scrollToOffset({ offset: 0 });
   };
-  let valid = true;
-  for (const field of maxFields) {
-    const raw = values[field];
-    if (!raw) continue;
-    if (validMeasurement(+raw)) record[field] = +raw;
-    else valid = false;
-  }
+  const valid = maxFields.every(f => !values[f] || validMeasurement(+values[f]));
+  const submit = () => {
+    const values = valuesNow.current, before = editingNow.current;
+    const written = maxFields.filter(f => values[f]);
+    if (!written.length || !written.every(f => validMeasurement(+values[f]!))) return;
+    save({ ...Object.fromEntries(written.map(f => [f, +values[f]!])), id: before?.id ?? uid(), date: before?.date ?? date }, before);
+  };
   return <Sheet visible onClose={close} title={copy.maxTitle}>
     <FlatList ref={list} data={entries} keyExtractor={item => item.id} keyboardShouldPersistTaps="handled"
       ListHeaderComponent={<View style={styles.stack}>
-        <Txt variant="small" tone="muted">{said(record.date)} · {editing ? copy.editMax : copy.maxHint}</Txt>
+        <Txt variant="small" tone="muted">{said(editing?.date ?? date)} · {editing ? copy.editMax : copy.maxHint}</Txt>
         {maxFields.map(field => <View key={field} style={styles.row}>
           <Txt variant="bodyStrong" style={styles.fill}>{liftNames[field]}</Txt>
           <TextInput accessibilityLabel={liftNames[field]} inputMode="decimal" value={values[field] ?? ''}
             style={[styles.input, { width: 110, textAlign: 'right', color: colors.text, backgroundColor: colors.surfaceMuted }]}
             maxLength={8} placeholder={copy.gap} placeholderTextColor={colors.textMuted}
-            onChangeText={s => { if (/^\d*([.,]\d*)?$/.test(s)) set({ ...values, [field]: s.replace(',', '.') }); }} />
+            onChangeText={s => { if (/^\d*([.,]\d*)?$/.test(s)) set({ ...valuesNow.current, [field]: s.replace(',', '.') }); }} />
           <Txt tone="muted">{copy.kilogram}</Txt>
         </View>)}
         {!valid && <Txt tone="danger">{copy.badNumber}</Txt>}
         <View style={styles.row}>
           {editing && <Button label={copy.cancel} kind="ghost" disabled={busy} onPress={() => edit()} />}
-          <Button style={styles.fill} label={copy.save} disabled={busy || !valid || !maxFields.some(f => record[f])}
-            onPress={() => save({ ...record, id: editing?.id ?? uid() }, editing)} />
+          <Button style={styles.fill} label={copy.save} disabled={busy || !valid || !maxFields.some(f => values[f])}
+            onPress={submit} />
         </View>
         <Txt variant="section" style={{ marginTop: space.md }}>{copy.previous}</Txt>
       </View>}

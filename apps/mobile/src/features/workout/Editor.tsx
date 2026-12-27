@@ -132,8 +132,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   const actions = useRef<EditorActions>(null!);
   const overlay = useRef<OverlayHandle>(null);
   const [target, select] = useState('');
-  const [query, typeName] = useState('');
-  const [reuseSwap, setReuseSwap] = useState(false);
+  const [query, typeName, queryNow] = useNewest('');
+  const [reuseSwap, setReuseSwap, reuseNow] = useNewest(false);
   const [expanded, expand] = useState(() => {
     const exercises = d.blocks.flat();
     if (!live) return new Set(exercises.length <= 3 ? exercises.map(byId) : []);
@@ -418,7 +418,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     edit({ ...d, blocks: replaceExercise(d.blocks, { ...ex, sets: result.sets }) }, next, ex.sets.length === result.sets.length);
   }
   function check(id: string) {
-    const { draft: d, warmups } = own.shown();
+    const { draft: d, warmups } = own.shown(), ex = past && withSet(id);
+    if (ex) return updateSets(ex, { sets: ex.sets.map(s => s.id === id ? { ...s, done: !s.done } : s) });
     const next = mark(d, id, Date.now(), warmups);
     if (!edit(next)) return;
     setBulk(undefined);
@@ -550,10 +551,10 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     setReuseSwap(false);
     go('swap', picker.id);
   }
-  function swap(name: string) {
+  function swap(name = queryNow.current) {
     const exercise = find(target), { draft: d, following } = own.shown();
     if (!name.trim() || !exercise || !fresh()) return;
-    if (live) switchExercise(exercise, name.trim(), reuseSwap);
+    if (live) switchExercise(exercise, name.trim(), reuseNow.current);
     else {
       const next = changeBlocks(d, replaceExercise(d.blocks, { ...exercise, name: name.trim() }));
       edit(next, following, false, undefined, swapUnits(next, exercise.id, name));
@@ -647,9 +648,11 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
         if (set && !set.done && current(d, warmups)?.set.id !== id) edit({ ...d, selected: point(d.selected, id) });
         return !!set && !set.done;
       },
-      note: (id, text, names) => {
+      note: (id, change) => {
         const ex = find(id);
-        if (ex) replace({ ...ex, note: writeAlternatives(ex.name, text, names) });
+        if (!ex) return;
+        const now = parseAlternatives(ex.name, ex.note), { text, names } = { ...now, ...change(now) };
+        replace({ ...ex, note: writeAlternatives(ex.name, text, names) });
       },
       reuse: (setId, values) => {
         const ex = withSet(setId);
@@ -659,20 +662,19 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
         const ex = withSet(setId), pad = aim(), { following, meta, noted } = own.shown();
         if (!ex) return;
         const { id } = ex;
-        if (noted && !('done' in change)) {
+        if (noted) {
           const duration = timed(groupOf(meta.find(row => row.id === id), setId));
           if ((change.field === 'reps' && (change.value.length > 9 || (duration && +change.value > 86400))) ||
             (change.field === 'kg' && change.value.length > 16)) return;
         }
         if (past) {
-          const patch = 'done' in change ? change : { [change.field]: change.value };
-          updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, ...patch } : s) });
-        } else if (!('done' in change) && live && change.field !== 'seconds' && pad?.id === setId &&
+          updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, [change.field]: change.value } : s) });
+        } else if (live && change.field !== 'seconds' && pad?.id === setId &&
           pad.field === change.field && ex.sets.some(s => s.id === setId && s.done)) {
           // Correct a checked omission in place. Do not toggle the check,
           // restart rest, or carry this correction into later sets.
           updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, [change.field]: change.value } : s) });
-        } else if (!('done' in change)) {
+        } else {
           updateSets(ex, carry(ex.sets, following.get(id), setId, change, sameGroup(meta, id, setId)));
         }
       },
@@ -715,9 +717,9 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       return <Panel title="운동 바꾸기" close={() => go()}>
         <Input auto label="운동 이름" value={query} change={pickName} />
         {swapping && !!query.trim() && query.trim() !== swapping.name && <SwapNotice done={swapping.sets.length - remaining}
-          scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseSwap)} />}
+          scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseNow.current)} />}
         <Button disabled={!query.trim() || (!!swapping && (!remaining || swapping.name === query.trim()))}
-          label="운동 바꾸기" onPress={() => swap(query)} />
+          label="운동 바꾸기" onPress={() => swap()} />
         {suggestions.filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
           <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line}
             onPress={() => swapping ? pickName(n) : swap(n)}><Txt>{n}</Txt></Pressable>)}
@@ -862,6 +864,7 @@ function bulkMessage(ex: Exercise, warmups: ReadonlySet<string>) {
   return count ? '횟수가 비어 있는 ' + count + '세트도 완료로 표시해요.' : undefined;
 }
 
+type Notes = ReturnType<typeof parseAlternatives>;
 type EditorActions = {
   details(id: string): void;
   skip(id: string, groupId: string): void;
@@ -879,8 +882,9 @@ type EditorActions = {
   /** False: it is done by now. */
   choose(id: string): boolean;
   pick(picker: Picker): void;
-  note(id: string, text: string, names: string[]): void; reveal(): void; check(id: string): void; addSet(id: string): void;
-  value(setId: string, change: SetEdit | { done: boolean }): void;
+  /** `now`: as they are by then. */
+  note(id: string, change: (now: Notes) => Partial<Notes>): void; reveal(): void; check(id: string): void; addSet(id: string): void;
+  value(setId: string, change: SetEdit): void;
   reuse(setId: string, values: Values): void;
 };
 type RowProps = {
@@ -1009,7 +1013,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
       <CardFoot name={ex.name} scale={scale} recent={live ? previous.recent(ex.name) : undefined}
         reveal={node => actions.current.records(node)} add={() => actions.current.addSet(ex.id)}
         swap={live || (!past && names.length) ? select : undefined} all={all ? () => actions.current.all() : undefined} />
-      {!live && !program && <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
+      {!live && !program && <Note name={ex.name} value={text} change={text => actions.current.note(ex.id, () => ({ text }))} focus={() => actions.current.reveal()} />}
       {!live && !past && <>
         <Pressable accessibilityRole="button" accessibilityLabel={ex.name + (tip ? ' 팁 수정' : ' 팁 추가')} onPress={() => actions.current.tip(ex.id)}
           style={[styles.line, { paddingHorizontal: 6 }]}>
@@ -1018,7 +1022,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
           <Icon name="edit-3" size={15} color={colors.textMuted} />
         </Pressable>
         <AlternativeChips name={ex.name} names={names} focus={() => actions.current.reveal()}
-          change={values => actions.current.note(ex.id, text, values)} />
+          change={change => actions.current.note(ex.id, now => ({ names: change(now.names) }))} />
       </>}
     </View>}
     {(live || (past && open)) && <MemoField key={'memo/' + ex.name} id={ex.id} name={ex.name} initial={ex.memo} writing={writing}
@@ -1107,7 +1111,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last: recent, field,
       {input('reps')}
       {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
         accessibilityLabel={label + ' 완료'} onPointerDown={keepFocus} style={[styles.action, { width: CHECK, paddingHorizontal: 0 }]}
-        onPress={() => live ? actions.current.check(s.id) : actions.current.value(s.id, { done: !s.done })}>
+        onPress={() => actions.current.check(s.id)}>
         {({ pressed }) => <View style={{ width: 52, height: 42, borderRadius: radius.md, borderWidth: s.done ? 0 : here ? 2 : 1.5,
           alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1, borderColor: here ? colors.accent : colors.control,
           backgroundColor: s.done ? colors.accentSoft : colors.surface }}>

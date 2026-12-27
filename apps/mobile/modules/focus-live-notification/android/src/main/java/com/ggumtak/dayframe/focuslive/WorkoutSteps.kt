@@ -7,7 +7,7 @@ internal data class Step(
   val turn: String,
   /** The rest after it, 0 for one without an end. */
   val restSeconds: Long,
-  /** The exercise, its numbers and what kind of set (`textOf` in workoutPresses.ts): a button records only what it showed. */
+  /** The exercise and what kind of set (`textOf` in workoutPresses.ts): a button records nothing once it is another. */
   val print: String,
   /** "2세트 · 60 kg × 8회 · 벤치프레스" */
   val label: String,
@@ -135,7 +135,7 @@ internal fun Workout.over(before: Workout?, presses: List<Press>): Workout =
   if (steps != null || before?.session != session || presses.none { it.session == session && !it.answered }) this
   else copy(restStart = before.restStart, restEnd = before.restEnd, until = maxOf(until, before.until))
 
-/** A button as it stands on the notification: it answers only for the set, as it was then, or the rest it was drawn for. */
+/** A button as it stands on the notification: it answers only for the set or the rest it was drawn for. */
 internal data class WorkoutButton(val kind: PressKind, val key: String, val print: String = "") {
   /** How its intent says which one it is. */
   val name get() = packed(key) + "," + print

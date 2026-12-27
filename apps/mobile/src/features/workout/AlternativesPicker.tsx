@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { FlatList, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button, Icon, Sheet, Txt } from '@/components/ui';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { maxAlternatives, validAlternative } from './alternatives';
-import { styles } from './Controls';
+import { styles, useNewest } from './Controls';
 import { clean, weight } from './model';
 import { type previousByExercise } from './previous';
 
@@ -31,9 +31,9 @@ function Choices({ picker, live, apply, swap, close }: {
   const { height } = useWindowDimensions();
   const list = useRef<FlatList<string>>(null);
   const { current, original, names, sourceLabel } = picker;
-  const [choice, select] = useState(current);
-  const [reuse, setReuse] = useState(false);
-  const [added, setAdded] = useState<string[]>([]);
+  const [choice, select, choiceNow] = useNewest(current);
+  const [reuse, setReuse, reuseNow] = useNewest(false);
+  const [added, setAdded, addedNow] = useNewest<string[]>([]);
   const options = names.length ? names : added;
   const items = [original, ...options];
   if (!items.includes(current)) items.push(current);
@@ -42,13 +42,17 @@ function Choices({ picker, live, apply, swap, close }: {
   const representable = validAlternative(original);
   const buttons = <View style={{ marginTop: space.md, gap: space.sm }}>
     {!names.length && !added.length && <AlternativeChips name={original} names={[]} focus={() => {}}
-      change={values => { setAdded(values); select(values[0]); }} />}
+      change={change => {
+        const values = change(addedNow.current);
+        setAdded(values);
+        select(values[0]);
+      }} />}
     {live && (choice !== current || finished) && <SwapNotice done={picker.done} remaining={picker.remaining}
-      scale={picker.scale} prior={picker.previous(choice)} reuse={reuse} toggle={() => setReuse(!reuse)} />}
+      scale={picker.scale} prior={picker.previous(choice)} reuse={reuse} toggle={() => setReuse(!reuseNow.current)} />}
     {live && items.length > 1 && !finished && <Button label="이번 운동만" accessibilityLabel="이번 운동에만 적용" disabled={choice === current}
-      onPress={() => apply(choice, false, reuse)} />}
+      onPress={() => { if (choiceNow.current !== current) apply(choiceNow.current, false, reuseNow.current); }} />}
     {canSave && !!options.length && <Button kind={live ? 'secondary' : 'primary'} label={live ? '기본으로 저장' : '기본 운동 바꾸기'}
-      disabled={!representable || !options.includes(choice)} onPress={() => apply(choice, true, reuse)} />}
+      disabled={!representable || !options.includes(choice)} onPress={() => { if (options.includes(choiceNow.current)) apply(choiceNow.current, true, reuseNow.current); }} />}
     {!finished && <Button label="다른 운동 찾기" kind="ghost" onPress={swap} />}
     {finished && <Button label="닫기" kind="ghost" onPress={close} />}
     {canSave && !representable && <Txt variant="small" tone="muted">기본 운동 이름은 쉼표나 줄바꿈 없이 60자까지 쓸 수 있어요.</Txt>}
@@ -119,24 +123,29 @@ export function SwapNotice({ done, remaining, prior, reuse, toggle, scale }: {
 }
 
 export function AlternativeChips({ name, names, change, focus }: {
-  name: string; names: string[]; change: (values: string[]) => void; focus: () => void;
+  name: string; names: string[]; focus: () => void;
+  /** Given the names as they are by then. */
+  change: (change: (now: string[]) => string[]) => void;
 }) {
-  const [value, typeName] = useState('');
+  const [value, typeName, valueNow] = useNewest('');
   const { colors } = useTheme();
   const item = value.trim();
-  const duplicate = [name, ...names].some(n => clean(n) === clean(item));
+  const known = (item: string, names: string[]) => [name, ...names].some(n => clean(n) === clean(item));
+  const fits = (item: string, names: string[]) => names.length < maxAlternatives && !known(item, names) && validAlternative(item);
+  const duplicate = known(item, names);
   const full = names.length >= maxAlternatives;
-  const valid = !full && !duplicate && validAlternative(item);
+  const valid = fits(item, names);
   function add() {
-    if (!valid) return;
-    change([...names, item]);
+    const item = valueNow.current.trim();
+    if (!fits(item, names)) return;
+    change(now => fits(item, now) ? [...now, item] : now);
     typeName('');
   }
   return <View style={{ gap: space.xs, marginHorizontal: 6, marginBottom: space.sm }}>
     <Txt variant="smallStrong" tone="muted">대체 운동</Txt>
     {!!names.length && <View style={styles.wrap}>
       {names.map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={n + ' 대체 운동 삭제'}
-        onPress={() => change(names.filter(v => v !== n))}
+        onPress={() => change(now => now.filter(v => v !== n))}
         style={[styles.row, { maxWidth: '100%', minHeight: 48, paddingHorizontal: space.md,
           backgroundColor: colors.accentSoft, borderRadius: radius.pill }]}>
         <Txt tone="accent" variant="smallStrong" style={{ flexShrink: 1 }} numberOfLines={2}>{n}</Txt>

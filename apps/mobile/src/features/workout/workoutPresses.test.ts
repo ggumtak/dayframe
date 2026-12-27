@@ -191,12 +191,11 @@ test('a warm-up that is done is no place to go on from: the screen and Android g
   assert.equal(at(applyPress(d, press(1, 'skip', 'a2'), meta), warm), 'b1');
 });
 
-test('a button records only the exercise and the numbers it showed', () => {
+test('a button is for its exercise, whatever its numbers by then', () => {
   const first = begin({ a: [set(90, '20', '8'), set()] });
   const change = (change: object) => ({ ...first, blocks: [[{ ...first.blocks[0][0], ...change }]] });
   const [one, two] = first.blocks[0][0].sets;
-  const others: [Draft, ExerciseGroups[]][] = [[change({ name: 'Row' }), []], [change({ sets: [{ ...one, kg: '22.5' }, two] }), []],
-    [change({ sets: [{ ...one, reps: '9' }, two] }), []], [first, notes(first, {}, ['a'])]];
+  const others: [Draft, ExerciseGroups[]][] = [[change({ name: 'Row' }), []], [first, notes(first, {}, ['a'])]];
   for (const kind of ['done', 'skip'] as const) {
     const old = on(first, press(1, kind, 'a1'));
     assert.notEqual(at(apply(first, old)), 'a1');
@@ -206,6 +205,13 @@ test('a button records only the exercise and the numbers it showed', () => {
       assert.deepEqual({ ...after, selected: null }, { ...d, selected: null });
       assert.deepEqual(pointer(after.selected), { at: null, through: 1, skipped: [] });
     }
+  }
+  // Only its numbers are others: the owner typed them, and the press is for those.
+  for (const values of [{ kg: '22.5' }, { reps: '9' }, { kg: '', reps: '' }]) for (const sure of [true, false]) {
+    const d = change({ sets: [{ ...one, ...values }, two] });
+    const [set] = apply(d, on(first, press(1, 'done', 'a1')), [], sure).blocks[0][0].sets;
+    assert.deepEqual([set.kg, set.reps, set.done], [values.kg ?? '20', values.reps ?? '8', true]);
+    assert.equal(at(apply(d, on(first, press(1, 'skip', 'a1')), [], sure)), 'a2');
   }
   // Two that a short fingerprint could not tell apart, and a set that has become a warm-up.
   const named = (name: string, kg: string, reps: string) => begin({ [name]: [set(90, kg, reps), set()] });
@@ -299,7 +305,7 @@ test('an older app reads a workout with skipped sets, and starts it from its fir
 test('Android is told the open sets in their order, with what each will record', () => {
   const d = begin({ a: [set(10, '', ''), set(20, '60')], b: [set(30, '2.5', '')] }, { 'c\td': [set(0, '', '30')] });
   const prints = steps(d).map(row => row[3]);
-  assert.equal(new Set(prints).size, 4);
+  assert.deepEqual(prints.map(decodeURIComponent), ['a,회,work', 'b,회,work', 'a,회,work', 'c\td,회,work']);
   assert.equal(workoutSteps(d, notes(d, {}, ['c d']), IDLE), [
     `1\t0\t${IDLE}\t\t`, 'a1\t0.0\t10\t?\t1세트 · a', 'b1\t0.0\t30\t?\t1세트 · 2.5 kg · b', 'a2\t0.1\t20\t?\t2세트 · 60 kg × 8회 · a',
     'c%09d1\t1.0\t0\t?\t1세트 · 30회 · c d',
@@ -605,11 +611,11 @@ test('with its notes damaged for good a workout goes on without them, takes the 
   for (const programs of [unreadable, newer]) {
     const app = phone(d, saveRegularDraft(empty(), plain(d, meta)));
     app.pair = { ...app.pair, programs };
-    // The number of the second has changed since, the third is a set of another exercise now.
+    // The second and the third are sets of another exercise now.
     app.press(press(1, 'done', 'a1'));
-    app.keep({ ...press(2, 'done', 'a2', start, sessionName('me', d.id)), print: 'a,99,30,회,work' });
-    app.keep({ ...press(3, 'skip', 'a3', start, sessionName('me', d.id)), print: 'b,20,8,회,work' });
-    app.keep({ ...press(4, 'done', 'gone', start, sessionName('me', d.id)), print: 'a,20,8,회,work' });
+    app.keep({ ...press(2, 'done', 'a2', start, sessionName('me', d.id)), print: 'b,회,work' });
+    app.keep({ ...press(3, 'skip', 'a3', start, sessionName('me', d.id)), print: 'b,회,work' });
+    app.keep({ ...press(4, 'done', 'gone', start, sessionName('me', d.id)), print: 'a,회,work' });
     const it = app.open();
     assert.deepEqual([it.now().closed, checked(it.shown().draft)], ['', [true, false, false, false]]);
     await check(it, 'a4');
@@ -630,17 +636,36 @@ test('with its notes damaged for good a workout goes on without them, takes the 
   }
 });
 
-test('a workout an older app has changed goes on without its notes, and takes only presses for the same numbers', async () => {
+test('a workout an older app has changed goes on without its notes, and takes only presses for the same exercise', async () => {
   const d = begin({ a: [set(5), set(10, '20', '30'), set(20)] }), meta = notes(d, { a: 1 }, ['a']);
   const app = phone(d, saveRegularDraft(empty(), plain(d, meta)));
   app.press(press(1, 'done', 'a2'), press(2, 'done', 'a3'));
-  const other = { ...d, lastAction: start + 1, blocks: d.blocks.map(g => g.map(ex => ({ ...ex, sets: ex.sets.map(s => s.id === 'a3' ? { ...s, kg: '1' } : s) }))) };
+  const [[ex]] = d.blocks, [first, second, third] = ex.sets;
+  // Other numbers, and another exercise for the last set.
+  const other = { ...d, lastAction: start + 1, blocks: [[{ ...ex, sets: [first, { ...second, kg: '1' }] }, { ...ex, id: 'b', name: 'b', sets: [third] }]] };
   app.pair = { ...app.pair, workouts: saveLive(app.pair.workouts, other, d.id) };
   assert.deepEqual([app.kept().sure, app.kept().locked], [false, false]);
   await app.apply();
   assert.deepEqual([app.left(), checked(app.draft())], [0, [false, true, false]]);
   await app.finish();
-  assert.deepEqual(app.ended()!.blocks[0][0][1].map(s => s[3]), [false, true, false]);
+  assert.deepEqual(app.ended()!.blocks[0].map(ex => ex[1].map(s => s[3])), [[false, true], [false]]);
+});
+
+test('a press on the numbers of before counts for those typed since, and its rest goes on', async () => {
+  for (const programs of [false, true]) for (const kind of ['done', 'skip'] as const) {
+    const d = begin({ a: [set(60), set(90)] }), meta = notes(d);
+    const app = phone(d, programs ? { ...empty(), programs: saveProgramDraft(new Map(), orb(d, meta)) } : saveRegularDraft(empty(), plain(d, meta)));
+    // Its write takes a while. Android shows the number of before until then, and starts the rest.
+    const release = app.hold(), saved = app.open().screen().update(v => changed(v, { ...v.draft, blocks: v.draft.blocks.map(g => g.map(ex =>
+      ({ ...ex, sets: ex.sets.map(s => s.id === 'a1' ? { ...s, kg: '25' } : s) }))) }));
+    app.press(press(1, kind, 'a1'));
+    const applied = app.apply();
+    release();
+    await Promise.all([saved, applied]);
+    const [one] = app.draft().blocks[0][0].sets;
+    assert.deepEqual([one.kg, one.done, app.left(), at(app.draft())], ['25', kind === 'done', 0, 'a2']);
+    assert.deepEqual(app.draft().rest, kind === 'done' ? { start: start + 60_000, end: start + 120_000, from: 'a1' } : null);
+  }
 });
 
 test('it is closed only as long as the last answer is missing', async () => {
@@ -690,8 +715,8 @@ test('any course of presses and things done in the app gives the record of doing
       if (press) {
         if (what === 'rest') continue;
         const name = first.blocks.flat().find(ex => ex.sets.some(s => s.id === id))?.name;
-        const print = [name, set.kg, '8', '회', 'work'].join(',') + (set.skipped ? '*' : '');
-        if (set.done || (loose ? !press.print.startsWith([name, set.kg, '8', ''].join(',')) : press.print !== print)) continue;
+        const print = [name, '회', 'work'].join(',') + (set.skipped ? '*' : '');
+        if (set.done || (loose ? !press.print.startsWith(name + ',') : press.print !== print)) continue;
         if (what === 'skip') set.skipped = true;
         else done(set, when);
       } else if (what === 'memo') memos.set(id, text!);
@@ -741,7 +766,7 @@ test('any course of presses and things done in the app gives the record of doing
       if (notesAre !== now) version++;
       notesAre = now;
       app.open();
-      // Without its notes a press need only fit the name and the numbers.
+      // Without its notes a press need only fit the name.
       for (const row of did.slice(saved)) if (row.press) row.loose = !app.kept().sure;
     };
     /** How much of `did` each write holds. */
