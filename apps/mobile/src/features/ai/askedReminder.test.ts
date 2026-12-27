@@ -23,6 +23,7 @@ test('an all-day alert is named as one only where a single change settles that t
   // The change itself takes the time away, or gives one.
   const cleared = edit({ minutes: 'clear', reminderMinutes: 30 }), given = edit({ minutes: 900, reminderMinutes: 30 });
   assert.equal(askedReminder(cleared, [cleared], { ...allDay, minutes: 900 }), '알림');
+  assert.equal(askedReminder(cleared, [cleared], { due_at: null, minutes: null }), '알림');
   assert.equal(askedReminder(given, [given], allDay), '30분 전 알림');
   assert.equal(askedReminder(time, [time], allDay), null);
 });

@@ -15,7 +15,7 @@ import * as c from './copy';
 import { offlineStripKey, readingPrefix } from './state';
 import { type DailyStrip, offlineStrip, todaySelector } from './today';
 
-const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayReadingSheet })));
+const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: memo(m.TodayReadingSheet) })));
 
 /**
  * `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. `onOpen` asks the screen's
