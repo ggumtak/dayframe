@@ -974,7 +974,7 @@ test('routine drafts on the phone', async t => {
   await t.test('a workout that arrives while training supplies the rest and all the numbers together', async () => {
     await log(rowLog(1000, 2, '15', 60));
     await start();
-    const recent = rowLog(6000, 5, '40', 150);
+    const recent = rowLog(3000, 5, '40', 150);
     await log(recent);
     await tap('운동 추가');
     await tap('Row');
@@ -983,6 +983,62 @@ test('routine drafts on the phone', async t => {
     await back();
     await type('Row 1세트 무게 kg', '45');
     get('Row 1세트 지난번 40 kg × 5회 적용');
+  });
+
+  await t.test('an earlier workout from another phone reaches the previous value of an exercise already added', async () => {
+    await start();
+    await tap('운동 추가');
+    await type(exercise, 'Row');
+    await tap('추가');
+    await back();
+    if (find('Row 펼치기')) await tap('Row 펼치기');
+    assert.equal(find('Row 1세트 지난번 15 kg × 5회 적용'), undefined);
+    await log(rowLog(1000, 3, '15', 60));
+    get('Row 1세트 지난번 15 kg × 5회 적용');
+    await log(rowLog(3000, 3, '40', 60));
+    get('Row 1세트 지난번 40 kg × 5회 적용');
+    await restart();
+    if (find('Row 펼치기')) await tap('Row 펼치기');
+    get('Row 1세트 지난번 40 kg × 5회 적용');
+  });
+
+  await t.test('sets, weights, rest and an appended set all come from the workout of this routine', async () => {
+    await log({ ...rowLog(1000, 4, '15', 60), id: 'a/routine/' + original.id });
+    await log(rowLog(3000, 2, '40', 150));
+    // One that started later is not a previous one, here or on 지난번.
+    await log(rowLog(6000, 5, '70', 30));
+    await start();
+    await tap('운동 추가');
+    await type(exercise, 'Row');
+    await tap('세트 수 줄이기');
+    await tap('추가');
+    await back();
+    if (find('Row 펼치기')) await tap('Row 펼치기');
+    const sets = () => live().blocks.at(-1)![0].sets.map(s => [s.kg, s.reps, s.seconds]);
+    const four = ['5', '6', '7', '8'].map(reps => ['15', reps, 60]);
+    assert.deepEqual(sets(), four.slice(0, 3));
+    await tap('Row 세트 추가');
+    assert.deepEqual(sets(), four);
+  });
+
+  await t.test('되돌리기 stands above everything a new exercise is made with', async () => {
+    const above = (label: string) => {
+      const order = [...controls], undo = order.indexOf(get('Row 추가 되돌리기'));
+      assert.ok(undo < order.indexOf(get(label)), label);
+      assert.equal(order.filter(p => p.accessibilityLabel?.endsWith(' 추가 되돌리기')).length, 1);
+    };
+    await log(rowLog(1000, 2, '15', 60));
+    await tap('B 편집');
+    await tap('운동 추가');
+    for (const add of ['Row', '추가']) {
+      if (add === '추가') {
+        await type(exercise, 'Row');
+        await type(restField, '125');
+      }
+      await tap(add);
+      for (const label of [exercise, '세트 수 늘리기', restField, '추가', 'Row']) above(label);
+      await tap('Row 추가 되돌리기');
+    }
   });
 
   await t.test('adding to an older log never checks the new sets', async () => {
@@ -1011,8 +1067,8 @@ test('routine drafts on the phone', async t => {
     sets: [30, 45, 165, 120].map((restSeconds, i) => ({ id: 's' + i, groupId: i < 2 ? 'warm' : 'work',
       kg: '20', reps: '5', restSeconds, done: i !== 0, actualRpe: null, ...(i === 0 && { skipped: true as const }) })),
   }]] };
-  async function startProgram() {
-    await storage.accessPrograms('first', book => saveProgramDraft(saveSession(book, prior), {
+  async function startProgram(record = prior) {
+    await storage.accessPrograms('first', book => saveProgramDraft(saveSession(book, record), {
       version: 1, draft: openDraft(null, true, [], 5000), date, program, exercises: [],
     }));
     await render();
@@ -1035,6 +1091,91 @@ test('routine drafts on the phone', async t => {
     await tap('기록만 저장');
     const saved = phone.view().logs.find(log => log.id !== prior.id)!;
     assert.deepEqual(saved.blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.actualRpe]), [[30, '', null], [31, '', null], [32, '', null]]);
+  });
+
+  const saved = () => phone.view().logs.find(log => log.id !== prior.id)!;
+  async function finish() {
+    await tap('종료');
+    await tap(find('이대로 저장') ? '이대로 저장' : '기록만 저장');
+  }
+  async function reopen(id: string) {
+    phone.session = id;
+    await restart();
+  }
+  await t.test('a time entered but not checked is still there after saving, in a running and an older workout', async () => {
+    await startProgram();
+    await tap('Hold');
+    await back();
+    await type('Hold 1세트 초', '48');
+    await back();
+    await finish();
+    assert.deepEqual([saved().blocks[0][0].sets[0].done, saved().blocks[0][0].sets[0].reps], [false, '']);
+    await reopen(saved().id);
+    assert.equal(input('Hold 1세트 초'), '48');
+    await tap('운동 추가');
+    await tap('Hold');
+    await back();
+    const again = () => [...controls].filter(p => p.accessibilityLabel === 'Hold 1세트 초').at(-1);
+    await act(async () => again().onChangeText('52'));
+    await tap('저장');
+    await reopen(saved().id);
+    assert.equal(again().value, '52');
+  });
+
+  async function swapTo(from: string, to: string, reuse: boolean) {
+    await tap(from + ' 운동 교체');
+    await tap('다른 운동 찾기');
+    await type(exercise, to);
+    if (reuse) await tap('지난 값 사용');
+    await tap('교체');
+  }
+  await t.test('an added exercise takes the unit of the one it is swapped for', async () => {
+    await startProgram();
+    await tap('Hold');
+    await back();
+    await swapTo('Hold', 'Lift', true);
+    const now = () => phone.view().current!.draft.blocks[0][0].sets.map(s => [s.kg, s.reps]);
+    assert.deepEqual(now(), [['', ''], ['20', '5'], ['20', '5']]);
+    get('Lift 2세트 횟수');
+    await swapTo('Lift', 'Hold', true);
+    assert.deepEqual(now(), [['', '30'], ['', '31'], ['', '32']]);
+    get('Hold 2세트 초');
+    await swapTo('Hold', 'Lift', false);
+    await tap('Lift 2세트 지난번 20 kg × 5회 적용');
+    await tap('Lift 2세트 완료');
+    await finish();
+    const { groups, sets } = saved().blocks[0][0];
+    assert.deepEqual(groups.map(g => g.reps), [null]);
+    assert.deepEqual([sets[1].kg, sets[1].reps, sets[1].actualSeconds], ['20', '5', undefined]);
+  });
+
+  await t.test('a swap in an older workout takes the unit of the new exercise too', async () => {
+    const older: SessionLog = { ...prior, id: 'older', start: 3000, end: 4000, blocks: [[{ ...prior.blocks[0][0], id: 'again',
+      sets: prior.blocks[0][0].sets.map(s => ({ ...s, id: 'a' + s.id })) }]] };
+    await storage.accessPrograms('first', book => saveSession(saveSession(book, prior), older));
+    await reopen(older.id);
+    await tap('Hold 메뉴');
+    await act(async () => find('교체').onPress());
+    await tap('Lift');
+    await type('Lift 2세트 횟수', '8');
+    await tap('저장');
+    const { name, sets } = phone.view().logs.find(log => log.id === older.id)!.blocks[0][0];
+    assert.equal(name, 'Lift');
+    assert.deepEqual(sets.map(s => [s.reps, s.actualSeconds, s.done]), [['30', undefined, true], ['8', undefined, true], ['32', undefined, true]]);
+  });
+
+  await t.test('a warm-up counted in repetitions stays so when its exercise is added again', async () => {
+    const mixed = structuredClone(prior);
+    const [ex] = mixed.blocks[0];
+    ex.groups = [{ id: 'up', sets: 1, kind: 'warmup', reps: 10, targetRpe: null }, { ...ex.groups[0], sets: 2 }];
+    ex.sets[0] = { id: 'up1', groupId: 'up', kg: '', reps: '10', done: true, restSeconds: 30, actualRpe: null };
+    await startProgram(mixed);
+    await tap('Hold');
+    await back();
+    await tap('Hold 모두 완료');
+    await tap('모두 완료');
+    await finish();
+    assert.deepEqual(saved().blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.restSeconds]), [[undefined, '10', 90], [31, '', 90], [32, '', 90]]);
   });
 
   await t.test('a checked blank duration stays editable even with a rest', async () => {

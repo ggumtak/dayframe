@@ -209,6 +209,22 @@ export function reconcile(draft: Draft, meta: ExerciseGroups[]) {
   return next.length === meta.length && next.every((e, i) => e === meta[i]) ? meta : next;
 }
 
+/** An exercise nobody prescribed is counted like the sets it is made from: in seconds where those were. */
+export function timeSets(meta: ExerciseGroups[], id: string, seconds: (number | undefined)[] = []) {
+  return meta.map(ex => {
+    if (ex.id !== id) return ex;
+    let from: SetGroup | undefined, group: SetGroup;
+    return runs(id, ex.plannedExerciseId, ex.sets.map((row, k) => {
+      const own = groupOf(ex, row.id)!, target = seconds[Math.min(k, seconds.length - 1)];
+      if (own !== from || !target !== !timed(group)) group = { ...own, reps: target ? { seconds: target } : timed(own) ? null : own.reps };
+      from = own;
+      const result = { ...row };
+      if (!target) delete result.actualSeconds;
+      return { group, result };
+    }));
+  });
+}
+
 export function updateResult(meta: ExerciseGroups[], id: string, actualRpe: Rpe | null, kind?: SetKind) {
   return meta.map(ex => {
     const at = ex.sets.findIndex(s => s.id === id);
