@@ -38,15 +38,21 @@ export function saveRegularDraft(pair: WorkoutPair, value: ProgramDraft | null, 
   };
 }
 
+/** One written on another screen since `before` was read is not replaced. */
+function sameReading(book: ProgramBook, { date, readinessId }: ProgramDraft, before?: Readiness) {
+  if (readinessOf(book, date).find(row => row.id === readinessId)?.id !== before?.id) throw new ProgramError('changed');
+}
 // 오늘 컨디션 joins the workout as it is stored at that moment, so a set recorded meanwhile stays.
 export function rateProgram(book: ProgramBook, expectedId: string, value: Readiness, before?: Readiness): ProgramBook {
   const running = programDraft(book);
   if (!running?.program) throw new ProgramError('changed');
+  sameReading(book, running, before);
   return saveProgramDraft(saveReadiness(book, value, before), { ...running, readinessId: value.id }, expectedId);
 }
 export function rateRegular(pair: WorkoutPair, expectedId: string, value: Readiness, before?: Readiness): WorkoutPair {
   const running = regularDraft(pair);
   if (!running) throw new ProgramError('changed');
+  sameReading(pair.programs, running, before);
   return saveRegularDraft({ ...pair, programs: saveReadiness(pair.programs, value, before) }, { ...running, readinessId: value.id }, expectedId);
 }
 

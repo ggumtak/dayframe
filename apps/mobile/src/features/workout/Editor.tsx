@@ -423,11 +423,12 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     const { draft: d, following } = own.shown();
     const auto = result.following;
     const next = auto && auto !== following.get(ex.id) ? new Map(following).set(ex.id, auto) : following;
-    edit({ ...d, blocks: replaceExercise(d.blocks, { ...ex, sets: result.sets }) }, next, ex.sets.length === result.sets.length);
+    return edit({ ...d, blocks: replaceExercise(d.blocks, { ...ex, sets: result.sets }) }, next, ex.sets.length === result.sets.length);
   }
   function check(id: string) {
     const { draft: d, warmups } = own.shown(), ex = past && withSet(id);
-    if (ex) return updateSets(ex, { sets: ex.sets.map(s => s.id === id ? { ...s, done: !s.done } : s) });
+    // Not as a mere value: a skipped warm-up that is done after all is not skipped any more.
+    if (ex) return replace({ ...ex, sets: ex.sets.map(s => s.id === id ? { ...s, done: !s.done } : s) });
     const next = mark(d, id, Date.now(), warmups);
     if (!edit(next)) return;
     setBulk(undefined);
@@ -753,10 +754,9 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
         const ex = find(exercise.id);
         if (!ex) return;
         const auto = own.shown().following.get(ex.id), { sets } = ex;
-        if (past) updateSets(ex, { sets: sets.map(s => !id || s.id === id ? { ...s, seconds } : s) });
-        else updateSets(ex, id ? carry(sets, auto, id, { field: 'seconds', value: seconds })
-          : applyRestToAll(sets, auto, seconds));
-        go();
+        // Not taken, it stays there to be pressed again.
+        if (updateSets(ex, past ? { sets: sets.map(s => !id || s.id === id ? { ...s, seconds } : s) }
+          : id ? carry(sets, auto, id, { field: 'seconds', value: seconds }) : applyRestToAll(sets, auto, seconds))) go();
       }} close={() => go()} />;
     if (mode === 'removeSet' && exercise) return <Panel title="세트 삭제" close={() => go()}>
       {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={summary(s)} detailBelow={large}
@@ -859,8 +859,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     {detail && detailId && <SetDetails result={detail.sets.find(s => s.id === detailId)!} group={groupOf(detail, detailId)!}
       canRate={live || past} close={() => showDetail(undefined)} save={(rpe, kind) => {
         const { draft: d, meta } = own.shown();
-        edit(d, undefined, false, undefined, updateResult(meta, detailId, rpe, kind));
-        showDetail(undefined);
+        if (edit(d, undefined, false, undefined, updateResult(meta, detailId, rpe, kind))) showDetail(undefined);
       }} />}
     {live && <FinishSheet visible={mode === 'finish'} draft={d} {...{ counts, busy, stale, save, large, width, height, warmups, meta, confirmed }} extra={condition}
       confirm={rows => confirmBodyweight(ids => new Set([...ids, ...rows.flatMap(row => row.ids)]))}

@@ -391,6 +391,9 @@ test('오늘 컨디션 joins a running workout: the set done meanwhile stays, an
   assert.deepEqual(readinessOf(with4.programs, date).find(row => row.id === 'r'), value);
   const with5 = rateRegular(with4, draft.id, { ...value, sleep: 5 }, value);
   assert.equal(readinessOf(with5.programs, date).filter(row => row.id === 'r')[0].sleep, 5);
+  // A sheet from before that, with another name for its first score or the older one in it.
+  assert.throws(() => rateRegular(with4, draft.id, { ...value, id: 'late' }));
+  assert.throws(() => rateRegular(with5, draft.id, { ...value, sleep: 2 }, value));
   assert.throws(() => rateRegular(pair, 'another', value));
   assert.throws(() => rateRegular({ workouts: new Map(), programs: initial() }, draft.id, value));
   assert.throws(() => rateProgram(pair.programs, draft.id, value));

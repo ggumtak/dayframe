@@ -190,7 +190,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export { Control as Button, Control as IconButton, Control as Chip, Control as View, Control as Pressable,
     Control as ScrollView, Control as TextInput, Control as Card, Control as Row, Control as Screen, Control as ScreenKeyboardAvoid };
   export const Txt = p => native.Control({ ...p, text: p.children, children: null });
-  export const ReadinessSheet = p => native.Control({ label: '컨디션 저장', disabled: p.busy, onPress: () => p.save({ id: 'rated', date: p.date, sleep: 3 }) });
+  export const ReadinessSheet = p => native.Control({ label: '컨디션 저장', disabled: p.busy, onPress: () => p.save({ id: p.before?.id ?? 'rated' + (phone.rated || ''), date: p.date, sleep: phone.sleep }) });
   export const BackHandler = { addEventListener: native.event }, AppState = BackHandler;
   export const Keyboard = { addListener: native.event, dismiss: noop, isVisible: () => phone.keyboard }, AccessibilityInfo = { sendAccessibilityEvent: noop };
   export const router = { canGoBack: () => true, back: () => phone.exits++ }, haptic = { tap: noop };
@@ -245,6 +245,8 @@ test('routine drafts on the phone', async t => {
     asked: 0, old: false,
     /** The programs as the app itself reads them. */
     programs: false,
+    /** What the sheet of 컨디션 saves: the end of a new name, and the score. */
+    rated: 0, sleep: 3,
     view: () => createProgramView()(storage.programSnapshot(phone.owner!), undefined, '2026-12-20'),
   };
   const win = { HTMLIFrameElement: class {} };
@@ -344,7 +346,7 @@ test('routine drafts on the phone', async t => {
   });
   t.beforeEach(async () => {
     Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
-      legacy: false, pending: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '', presses: [], answered: [], deaf: 0, twice: false, frozen: false, asked: 0, old: false, programs: false });
+      legacy: false, pending: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '', presses: [], answered: [], deaf: 0, twice: false, frozen: false, asked: 0, old: false, programs: false, rated: 0, sleep: 3 });
     await launch();
     await act(async () => {
       await storage.accessWorkouts('first', book => saveEntry(saveEntry(book, original), other));
@@ -1732,6 +1734,31 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual([rated(), checks(), phone.presses.length], ['rated', [true, false, false], 0]);
   });
 
+  await inShell('오늘 컨디션 left open on one screen does not take the place of a newer one from another', async () => {
+    phone.programs = phone.twice = true;
+    await restart();
+    await start(lift3());
+    const scores = () => readinessOf(storage.programSnapshot('first')!, date).map(row => row.sleep);
+    const screens = (label: string) => [...controls].filter(p => (p.accessibilityLabel ?? p.label ?? p.text) === label);
+    const run = (p: any) => act(async () => p.onPress());
+    for (const again of [false, true]) {
+      const open = again ? copy.readiness + ' ' + copy.change : rate;
+      await run(screens(open)[0]);
+      await run(screens(open)[1]);
+      const [one, two] = screens('컨디션 저장');
+      phone.sleep = again ? 5 : 4;
+      await run(two);
+      Object.assign(phone, { sleep: 2, rated: 1 });
+      // It stays open and says that it was not saved.
+      await run(one);
+      assert.deepEqual(scores(), [again ? 5 : 4]);
+      assert.equal(screens('컨디션 저장').length, 1);
+      await unmount();
+      root = createRoot(host());
+      await render();
+    }
+  });
+
   await inShell('a rest that ends between two seconds never counts below zero', async () => {
     await start([[['Lift', [['12', '7', 0, false], ['15', '6', 60, false]]]]]);
     let at = 10_000;
@@ -1759,6 +1786,42 @@ test('routine drafts on the phone', async t => {
     await tap('Lift 1세트 완료');
     assert.deepEqual(checks(), [false, false, false]);
     t.mock.restoreAll();
+  });
+
+  await inShell('the choice for a set and a rest stay while Android cannot say what was pressed', async () => {
+    await start(lift3());
+    await tap('Lift 1세트 완료');
+    await tap('Lift 1세트 상세');
+    await tap(copy.rpeValue(8.5));
+    phone.deaf = 2;
+    await tap(copy.save);
+    assert.equal(notesOf()[0].actualRpe, null);
+    await tap(copy.save);
+    assert.equal(notesOf()[0].actualRpe, 8.5);
+    assert.equal(find(copy.rpeValue(8.5)), undefined);
+    await tap('Lift 메뉴');
+    await act(async () => [...controls].find(p => p.onPress && p.accessibilityLabel?.startsWith('휴식 타이머')).onPress());
+    await type('휴식 시간(초)', '25');
+    phone.deaf = 2;
+    await tap('모두 적용');
+    assert.deepEqual([live().blocks[0][0].sets[1].seconds, input('휴식 시간(초)')], [60, '25']);
+    await tap('모두 적용');
+    assert.deepEqual([live().blocks[0][0].sets[1].seconds, find('휴식 시간(초)')], [25, undefined]);
+  });
+
+  await inShell('a workout of an older app gets its set details also when it opens during the save of a press', async () => {
+    const draft = openDraft({ ...original, blocks: lift3() }, true, [], 5000);
+    await show(false);
+    await act(async () => { await storage.accessWorkouts('first', b => saveLive(b, draft, undefined)); });
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: page, write };
+    await press('done', 0, 0);
+    await show(true);
+    await act(async () => { write.resolve(); });
+    phone.hold = undefined;
+    assert.deepEqual(checks(), [true, false, false]);
+    await tap('Lift 1세트 상세');
+    get(copy.rpeValue(8.5));
   });
 
   await inShell('a new exercise half typed stays in a workout of an older app, before anything of it was saved', async () => {
@@ -2549,6 +2612,16 @@ test('routine drafts on the phone', async t => {
     await tap('Hold');
     await back();
     assert.deepEqual(live().blocks.map(b => b[0].sets.map(s => s.reps)), [['50', '30', '30'], ['50', '50', '50']]);
+  });
+
+  await t.test('a skipped warm-up checked in an older workout is saved as done', async () => {
+    const older: SessionLog = { ...prior, id: 'older', start: 3000, end: 4000, blocks: [prior.blocks[1]] };
+    await storage.accessPrograms('first', book => saveSession(book, older));
+    await reopen(older.id);
+    await tap('Lift 1세트 완료');
+    await tap('저장');
+    const set = phone.view().logs.find(log => log.id === older.id)!.blocks[0][0].sets[0];
+    assert.deepEqual([set.done, set.skipped], [true, undefined]);
   });
 
   for (const paired of [false, true]) await t.test('rating a completed set keeps the chosen set' + (paired ? ' in a superset' : ''), async () => {
