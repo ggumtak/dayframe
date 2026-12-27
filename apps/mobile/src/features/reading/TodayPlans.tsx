@@ -39,7 +39,7 @@ export const TodayReading = memo(function TodayReading({ ref }: { ref: Ref<(day:
   const close = useCallback(() => setSheet(undefined), []);
   useImperativeHandle(ref, () => day => { if (owner) setSheet({ owner, day }); }, [owner]);
   const over = !!sheet && (sheet.owner !== owner || (!focused && sheet.day !== today));
-  useEffect(() => { if (over) close(); }, [over, close]);
+  if (over) setSheet(undefined);
   return sheet && !over ? <Suspense fallback={null}><Entry owner={sheet.owner} day={sheet.day} close={close} /></Suspense> : null;
 });
 
