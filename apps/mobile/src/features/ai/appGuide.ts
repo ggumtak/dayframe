@@ -51,39 +51,42 @@ const other: GuideEntry[] = [
   { id: 'planning', title: planningTitle, icon: 'sunrise', route: '/morning-plan', location: planningLocation, formerly: planningFormerly, search: '지난 일', description: planningGuide },
   { id: 'reading', title: reading.title, icon: 'book-open', location: reading.guideLocation, description: reading.guideDescription, search: reading.guideSearch, route: '/reading' },
   { id: 'settings', title: '설정', icon: 'settings', location: '왼쪽 메뉴 · 오른쪽 위 톱니바퀴', search: '왼쪽 위 서랍', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
-  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', search: '왼쪽 위 서랍', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
+  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', search: '왼쪽 위 서랍 · 오래 미룬 일 · 하위 작업 · 반복 · 날짜 없음', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'recordsSearch', title: recordsCopy.title, icon: 'search', location: '기록 → 노트함 → ' + recordsCopy.title, description: recordsCopy.about, route: '/records-search' },
   { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', search: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
   { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: SKIN_KEYWORDS.join(' '), route: '/habits?section=skin' },
-  { id: 'routines', title: '추천 습관', icon: 'play', location: '습관', formerly: ['루틴', '습관 갤러리'], description: '미리 준비된 습관을 골라 바로 추가해요.', route: '/routines' },
-  { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
-  { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
-  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
+  { id: 'routines', title: '추천 습관', icon: 'play', location: '습관', formerly: ['루틴', '습관 갤러리'], search: '정해 둔 루틴 순서로 실행', description: '미리 준비된 습관을 골라 바로 추가해요.', route: '/routines' },
+  { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', search: '매일 매주', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
+  { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', search: '순서 바꾸기', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
+  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 기록 보기', search: '주간 월간', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
   { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 더 보기 → 하루 한눈에', search: '진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
-  { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', description: '남은 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
+  { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', search: '미완료 습관', description: '남은 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
   { id: 'handoff', title: 'AI랑 읽기', icon: 'share', location: '기록 → 관찰일기', description: '기간을 골라 일기를 복사하거나 파일로 저장해서 원하는 AI에게 건넬 수 있어요.', route: '/diary?section=thought&handoff=1' },
   { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
   { id: 'timeline', title: '시간표', icon: 'clock', location: '할 일 → 시간표', formerly: ['타임라인'], description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
   { id: 'matrix', title: '우선순위표', icon: 'grid', location: '할 일 → 우선순위표', formerly: ['매트릭스'], description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
-  { id: 'thought', title: '관찰일기', icon: 'book-open', location: '기록 → 관찰일기', description: '현재 시간을 넣어 하고 있는 일과 기분을 적고, 더 보기에서 AI 주제를 받아요.', route: '/diary?section=thought' },
-  { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '기록 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
-  { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 노트함 → 깨달음', description: '깨달음과 다짐을 적고 고정하거나 하루의 다짐을 할 일에 표시해요.', route: '/diary?section=insight' },
+  { id: 'thought', title: '관찰일기', icon: 'book-open', location: '기록 → 관찰일기', search: '현재 시각 · AI 주제 받기 · 본문 복사 · 이 날짜 일기 삭제', description: '현재 시간을 넣어 하고 있는 일과 기분을 적고, 더 보기에서 AI 주제를 받아요.', route: '/diary?section=thought' },
+  { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '기록 → 실수노트', search: 'AI로 다시 정리 · 이번 주로 이동 · 복습 내용 복사', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
+  { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 노트함 → 깨달음', search: '깨달음 전체 복사', description: '깨달음과 다짐을 적고 고정하거나 하루의 다짐을 할 일에 표시해요.', route: '/diary?section=insight' },
   { id: 'rewrite', title: '우정잉 일기', icon: 'feather', location: '기록 → 우정잉 일기', description: '솔직한 마음을 가리고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
-  { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 노트함 → 버킷리스트', description: '이루고 싶은 목표와 이미 이룬 목표', search: '소망 해보고 싶은 일', route: '/diary?section=bucket' },
+  { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 노트함 → 버킷리스트', description: '이루고 싶은 목표와 이미 이룬 목표', search: '해보고 싶은 일과 이룬 소망', route: '/diary?section=bucket' },
   { id: 'note', title: noteCopy.title, icon: 'edit-3', location: '기록 → 노트함 → ' + noteCopy.title, description: noteCopy.guide, search: noteCopy.guideSearch, route: '/diary?section=note' },
-  { id: 'organize', title: '메모 정리', icon: 'edit-3', location: '에일리', search: 'AI 비서', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
-  { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: '에일리', search: 'AI 비서 빈 시간 배치', description: '할 일을 빈 시간에 넣어요.', route: AI_ROUTES.plan },
+  { id: 'organize', title: '메모 정리', icon: 'edit-3', location: '에일리', search: 'AI 비서 · 최근 대화', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
+  { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: '에일리', search: 'AI 비서 · 빈 시간 배치 · 빈 시간에 배치 · 빈 시간에 넣기 · 자동 배치 · 자동으로 넣기', description: '할 일을 빈 시간에 넣어요.', route: AI_ROUTES.plan },
   { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: '에일리', search: 'AI 비서', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },
   { id: 'review', title: '주간 돌아보기', icon: 'bar-chart-2', location: '에일리', search: 'AI 비서', description: '최근 7일 기록을 요약해요.', route: AI_ROUTES.review },
 ];
 
+// Not named in the descriptions above: names on the screens and in their menus, and words from before.
 const TAB_SEARCH: Partial<Record<TabName, string>> = {
   index: '진행률 타임라인 주간 달력 매트릭스 위에서부터 시작',
-  upcoming: '지난 일',
-  focus: '하루 목표 오늘의 추천 집중 추천',
-  workout: '슈퍼세트 비고 종목 1RM RPE',
+  inbox: '저장된 필터 · 필터 관리 · 태그 관리 · 목록 관리 · 목록 수정 · 목록 삭제 · 섹션 추가 · 체크리스트 템플릿 · 템플릿 추가 · 보기 옵션 · 여러 개 선택 · 목록에 고정 · 고정 해제 · 필터 해제',
+  upcoming: '지난 일 · 일정 정리 · 오늘로 이동 · 상단',
+  focus: '하루 목표 · 오늘의 추천 · 집중 추천 · 집중 기록 보기 · 집중할 일 · 집중 취소 · 집중 시간 5분 늘리기 · 집중 시간 5분 줄이기 · 번갈아 집중 · 교차 뽀모도로',
+  workout: '슈퍼세트 · 비고 · 종목 · 1RM · 실제 RPE · 컨디션 · 루틴 순서 · 분할 순서 · 보관 루틴 · 보관본',
+  growth: '새 연습',
 };
 
 /** Shared by the offline screen finder, model context and the route allowlist. */
@@ -94,8 +97,7 @@ export function appGuide(config: TabBarConfig, android: boolean, width = Infinit
     id, title: TAB_LABELS[id], icon: TAB_ICONS[id], description: guides[id],
     location: index < bar.length ? '아래 탭 ' + (index + 1) + '번째' : index < shown.length ? '아래 탭 더' : '숨긴 탭 · 설정에서 열기',
     route: id === 'index' ? '/' : '/' + id,
-    // Not named on the page any more, but still what people type to find it.
-    ...(TAB_SEARCH[id] ? { search: TAB_SEARCH[id] } : {}),
+    search: [TAB_SEARCH[id], index < bar.length ? '하단 ' + (index + 1) + '번째' : index < shown.length ? '하단 더' : ''].filter(Boolean).join(' · '),
   }));
   return [...tabs, ...other, ...availableScreens(android).map(screen => {
     const domain = SETTINGS_DOMAINS.find(d => d.id === screen.domain);

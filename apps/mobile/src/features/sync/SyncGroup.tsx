@@ -129,7 +129,7 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
         return;
       }
       if (refetchSettled.value.timedOut) {
-        showToast('시간이 오래 걸려 동기화하지 못했어요. 잠시 후 다시 시도해 주세요.', { tone: 'error' });
+        showToast('시간이 오래 걸려 동기화가 끝났는지 확인하지 못했어요. 일부만 반영됐거나 마저 끝날 수 있어요.', { tone: 'error' });
         return;
       }
       if (recordsSettled.status === 'rejected') {

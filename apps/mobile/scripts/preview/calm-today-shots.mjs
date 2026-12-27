@@ -70,7 +70,7 @@ const view = page => page.evaluate(() => {
 
 const calm = async page => {
   const { presses, sizes, wide } = await view(page);
-  const fixed = presses.filter(p => FIXED.includes(p.name) || /^(메뉴|날짜|에일리)|쉬는 날|출근|지난 할 일|서랍|고르기/.test(p.name));
+  const fixed = presses.filter(p => FIXED.includes(p.name) || /^(메뉴|날짜|AI 비서 에일리)|쉬는 날|출근|지난 할 일|서랍|고르기/.test(p.name));
   console.log('\n  pressables', presses.length, 'fixed', fixed.length, 'sizes', Object.keys(sizes).join(' '), '\n  ' + presses.map(p => p.name).join(' | '));
   assert.ok(presses.length <= 30, 'too many pressables: ' + presses.length);
   // ☰, 날짜, 하루 유형, 에일리, ⋯, 지난 일, 시간표, + and 차례로 시작.

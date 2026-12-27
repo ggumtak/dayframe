@@ -169,8 +169,8 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
   }
 
   if (action.kind === 'delete_rotation') {
-    const name = (action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined) ?? '번갈아 집중';
-    return { label: `‘${name}’ 번갈아 집중`, detail: confirmCopy.rotationImpact };
+    const name = action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined;
+    return { label: name ? `‘${name}’ 번갈아 집중` : '번갈아 집중', detail: confirmCopy.rotationImpact };
   }
 
   const title = (action.taskId ? lookup.taskTitle?.(action.taskId) : undefined) ?? '할 일';
@@ -202,8 +202,8 @@ function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): 
     return `@${name} 태그를 삭제할까요?`;
   }
   if (action.kind === 'delete_rotation') {
-    const name = (action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined) ?? '번갈아 집중';
-    return `‘${name}’ 번갈아 집중을 삭제할까요?`;
+    const name = action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined;
+    return name ? `‘${name}’ 번갈아 집중을 삭제할까요?` : '이 번갈아 집중을 삭제할까요?';
   }
   const title = (action.taskId ? lookup.taskTitle?.(action.taskId) : undefined) ?? '할 일';
   return `‘${title}’ 할 일을 삭제할까요?`;

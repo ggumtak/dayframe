@@ -653,6 +653,7 @@ export function HabitBatchBar({
                 icon="repeat"
                 label="번갈아 집중으로 묶기"
                 detail="선택한 습관을 순서대로 번갈아 실행"
+                detailBelow
                 onPress={batchCreateRotation}
               />
             ) : null}
@@ -807,6 +808,7 @@ export function HabitBatchBar({
               icon="repeat"
               label="번갈아 집중으로 묶기"
               detail="선택한 습관을 순서대로 번갈아 실행"
+              detailBelow
               onPress={batchCreateRotation}
             />
           ) : null}

@@ -489,7 +489,9 @@ export default function FocusRecords() {
       <ConfirmSheet
         visible={confirmBatchRecordDelete}
         title={selectedRecords.length === 1 ? '집중 기록을 삭제할까요?' : `선택한 집중 기록 ${selectedRecords.length}개를 삭제할까요?`}
-        message="집중 합계에서도 빠지고 되돌릴 수 없어요."
+        message={selectedRecords.some(({ status }) => status === 'completed')
+          ? '집중 합계에서도 빠지고 되돌릴 수 없어요.'
+          : '삭제한 중단 기록은 되돌릴 수 없어요.'}
         onConfirm={deleteSelectedRecords}
         onClose={() => setConfirmBatchRecordDelete(false)} />
     </Screen>

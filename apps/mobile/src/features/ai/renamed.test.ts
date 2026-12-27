@@ -48,6 +48,49 @@ test('no new name sends the list of installed apps where its old name did not', 
   }
 });
 
+/** What a request sends, and what a bare 응 to the same words sends. */
+const sent = (text: string) => {
+  const apps = needsInstalledApps(text), feedback = needsScheduleFeedback(text, []);
+  assert.equal(needsInstalledApps('응', [{ role: 'assistant', text }]), apps, text);
+  assert.equal(needsScheduleFeedback('응, 그렇게 해 줘', [{ text }]), feedback, text);
+  assert.equal(needsScheduleFeedback('응, 그렇게 해 줘', [{ text, localOnly: true }]), false, text);
+  return [apps, feedback];
+};
+
+test('a new name never hides what stands beside it', () => {
+  for (const [text, apps, feedback] of [
+    // Two topics in one request.
+    ['관찰일기와 일정 돌아보기를 함께 요약해 줘', false, true],
+    ['일기와 일정 돌아보기를 함께 요약해 줘', false, true],
+    ['실수노트랑 어제 돌아보기 비교해 줘', false, true],
+    ['루틴 메모 고치고 일정 돌아보기도 보여 줘', false, true],
+    ['번갈아 집중 만들고 내일 계획 짜 줘', false, true],
+    ['내일 루틴 순서 짜 줘', false, true],
+    ['일정 돌아보기 보고 집중할 때 차단할 앱 골라 줘', true, true],
+    ['번갈아 집중 추가하고 독서 앱도 연결해 줘', true, false],
+    ['AI 연결 키 바꾸고 유튜브 막아 줘', true, false],
+    ['추천 습관 넣고 안키 열어 줘', true, false],
+    // An app's name, or an everyday word, that a new name is only a part of.
+    ['출근 루틴 메모장부터 시작해 줘', true, false],
+    ['루틴 메모장에 적어 줘', true, false],
+    ['번갈아 집중할 수 있게 해 줘', true, false],
+    ['아침 루틴 순서 바꿔 줘', true, false],
+    ['출근 루틴 메모 보여 줘', true, false],
+    ['운동 루틴 순서대로 시작해 줘', true, false],
+    ['연결 키보드 확인해 줘', true, false],
+    ['보관 루틴들 보여 줘', true, false],
+    // Only the name, with what Korean puts after it.
+    ['번갈아 집중을 수정해 줘', false, false],
+    ['번갈아 집중으로도 묶어 줘', false, false],
+    ['AI 연결 키는 어디 있어?', false, false],
+    ['벤치프레스 루틴 메모에 천천히라고 적어 줘', false, false],
+    ['가슴 루틴 순서를 바꿔 줘', false, false],
+    // The switch by its own name says nothing about a plan, and does not hide one either.
+    ['이번 요청에만 일기와 일정 돌아보기 포함', false, false],
+    ['이번 요청에만 일기와 일정 돌아보기 포함하고 내일 일정 짜 줘', false, true],
+  ] as const) assert.deepEqual(sent(text), [apps, feedback], text);
+});
+
 test('no new name sends the schedule feedback where its old name did not', () => {
   // 일정 분산 did, 여러 날에 나누어 배정하기 did not, and both are 여러 날로 나누기 now.
   const less = new Set(['여러 날로 나누기', '지난 할 일 여러 날로 나누기']);
@@ -61,9 +104,9 @@ test('no new name sends the schedule feedback where its old name did not', () =>
 });
 
 test('a request is thought about as long by the new name as by the old one', () => {
-  // Two old names that differed among themselves, or a plain word (모두, 번갈아) that already counted when somebody typed it.
+  // Two old names that differed among themselves, or a plain word (모두, 번갈아, 이어서) that already counted when somebody typed it.
   const differs = new Set(['이어하기', '모두 해제', '하위 작업 체크 모두 해제', '선택한 습관을 순서대로 번갈아 실행', '과목·습관을 번갈아 집중',
-    '번갈아 집중 해제', '습관과 과목을 번갈아 집중', '터치 진동', '추천 습관']);
+    '번갈아 집중 해제', '습관과 과목을 번갈아 집중', '터치 진동', '추천 습관', '이어서 실행하기']);
   for (const [was, now] of pairs) if (!differs.has(now)) assert.equal(pickAskEffort(now), pickAskEffort(was), was + ' → ' + now);
   for (const text of ['스케줄 피드백', '일정 돌아보기', '오늘 피드백', '오늘 돌아보기', '교차 뽀모도로 추가', '번갈아 집중 추가', '습관 갤러리', '추천 습관']) {
     assert.equal(pickAskEffort(text), 'medium', text);
@@ -90,6 +133,58 @@ test('every old screen name leads to its screen, first and also beside found tas
     ['AI 비서', 'organize'], ['AI 비서', 'plan'], ['AI 비서', 'breakdown'], ['AI 비서', 'review'], ['지난 일', 'upcoming'], ['지난 일', 'planning']]) {
     assert.ok(guideMatches(guide, name).some(entry => entry.id === id), name + ' → ' + id);
   }
+});
+
+test('words of the guide before the rewording still find the same screen, on a narrow phone too', () => {
+  for (const [name, id] of [['루틴 순서', 'workout'], ['루틴 순서', 'routines'], ['분할 순서', 'workout'], ['미완료 습관', 'remaining'], ['현재 시각', 'thought'],
+    ['빈 시간 배치', 'plan'], ['빈 시간에 넣기', 'plan'], ['자동으로 넣기', 'plan'], ['번갈아 집중', 'focus'], ['교차 뽀모도로', 'focus'], ['보관 루틴', 'workout']]) {
+    assert.ok(screensForSearch(guide, name, false).some(entry => entry.id === id), name + ' → ' + id);
+  }
+  const narrow = appGuide(DEFAULT_TAB_BAR, true, 320);
+  for (const words of ['하단 더', '아래 탭 더']) {
+    const ids = guideMatches(narrow, words).map(entry => entry.id);
+    assert.ok(ids.length > 0, words);
+    assert.deepEqual(ids, narrow.filter(entry => entry.location === '아래 탭 더').map(entry => entry.id), words);
+  }
+  assert.equal(guideMatches(guide, '하단 1번째')[0]?.id, 'index');
+});
+
+// Where a name on a screen's own menu leads instead, and what names no screen: choices, states and plain actions.
+const ELSEWHERE: Readonly<Record<string, string>> = {
+  '추천 습관': 'routines', '순서 바꾸기': 'habitOrder', '집중 중 앱 차단': 'settings.focusBlock', '하루 집중 목표': 'settings.focus', '쉬는 시간에 할 것': 'settings.focus',
+  '집중 설정': 'settings.focus', '뽀모도로 설정': 'settings.focus', '타이머 설정': 'settings.focus', '설정': 'settings', '에일리': 'settings.aiKey',
+  'AI 주제 받기': 'thought', '본문 복사': 'thought', '이 날짜 일기 삭제': 'thought', '깨달음 전체 복사': 'insight', 'AI로 다시 정리': 'mistake',
+  '이번 주로 이동': 'mistake', '복습 내용 복사': 'mistake', '여러 개 선택': 'inbox', '지난 일': 'upcoming',
+};
+const NOT_A_PLACE = new Set(['지금', '선택 취소', '위로 옮기기', '아래로 옮기기', '할 일 추가', '이름 바꾸기', '전체', '전체 보기', '주', '연', '자세히 보기', '연결 해제',
+  '오늘', '이번 주', '할 일 수정', '메모 수정', '시간 설정으로 돌아가기']);
+
+test('every name in the menus of a screen finds that screen, or the one it opens, on the first screen of results', () => {
+  const files: Readonly<Record<string, string>> = {
+    index: '(tabs)/index', inbox: '(tabs)/inbox', upcoming: '(tabs)/upcoming', habits: '(tabs)/habits', focus: '(tabs)/focus', workout: '(tabs)/workout',
+    growth: '(tabs)/growth', diary: '(tabs)/diary', planning: 'morning-plan', completed: 'completed', routines: 'routines', newHabit: 'habit/new',
+    habitOrder: 'habit-order', habitOverview: 'habit/overview', search: 'search', organize: 'assistant/organize', plan: 'assistant/plan',
+    breakdown: 'assistant/breakdown', review: 'assistant/review',
+  };
+  const lost: string[] = [];
+  let read = 0;
+  for (const [id, file] of Object.entries(files)) {
+    const text = source('../../app/' + file + '.tsx'), names = new Set<string>();
+    for (const [, props] of text.matchAll(/<(?:Row|LinkRow|Header|SectionCard|Sheet|AiScreen)\b([^<]*?)>/g)) {
+      for (const [, value] of props.matchAll(/\b(?:label|title)=("[^"\n]*"|\{[^}\n]*\})/g)) {
+        for (const [, name] of value.matchAll(/['"]([^'"\n]*[가-힣][^'"\n]*)['"]/g)) names.add(name);
+      }
+    }
+    for (const [, name] of text.matchAll(/\blabel: '([^'\n]*[가-힣][^'\n]*)'/g)) names.add(name);
+    for (const name of names) {
+      if (NOT_A_PLACE.has(name) || /없어요\.$/.test(name)) continue;
+      read += 1;
+      const found = guideMatches(guide, name).slice(0, 5).map(entry => entry.id);
+      if (!found.includes(id) && !(ELSEWHERE[name] && found.includes(ELSEWHERE[name]))) lost.push(id + ': ' + name + ' → ' + found.join(' '));
+    }
+  }
+  assert.ok(read > 60, 'only ' + read + ' names were read');
+  assert.deepEqual(lost, []);
 });
 
 // Each setting as it was called on origin/main, with the page it is on.
