@@ -4,6 +4,7 @@ import { Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-nati
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { QuadrantIcon } from '@/components/QuadrantIcon';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Chip, Icon, IconButton, Txt } from '@/components/ui';
 import { type HardwareKeyEvent, matchesCombo, useListCursor, useTaskShortcuts } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -183,8 +184,9 @@ export function EisenhowerView({
 
   return (
     <TaskSelectionContext.Provider value={selection}>
-      <ScrollView
+      <ScreenKeyboardAvoid scroll={scrollRef}><ScrollView
         ref={scrollRef}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingTop: space.xs, paddingBottom: selection.selecting ? 180 : FAB_CLEARANCE }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.scopeRow}>
@@ -267,7 +269,7 @@ export function EisenhowerView({
             ))}
           </View>
         )}
-      </ScrollView>
+      </ScrollView></ScreenKeyboardAvoid>
       <SelectionBatchBar selection={selection} inView={allScopedTasks} />
       <TaskListSheets sheets={sheets} />
     </TaskSelectionContext.Provider>

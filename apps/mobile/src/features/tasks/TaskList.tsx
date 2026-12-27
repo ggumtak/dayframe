@@ -3,7 +3,7 @@ import { useLayout } from '@/lib/layoutContext';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, startTransition } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View, type ViewInstance } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
 import { CheckMark } from '@/components/Checkbox';
@@ -11,6 +11,7 @@ import { SortableList } from '@/components/SortableList';
 import { SubtaskCheck } from '@/components/SubtaskCheck';
 import { TaskRow } from '@/components/TaskRow';
 import { useRowBackground } from '@/components/ui';
+import { useRevealInput } from '@/components/useRevealInput';
 import { nextPosition, useProjects, useSubtaskProgress, useTagNames, useTaskIndex } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
@@ -216,6 +217,9 @@ const InlineSubtaskAdd = memo(function InlineSubtaskAdd({
   const { colors } = useTheme();
   const [draft, setDraft] = useState('');
   const inputRef = useRef<TextInputInstance>(null);
+  const rowRef = useRef<ViewInstance>(null);
+  // Each added subtask moves the field one row down.
+  const { onFocus, onBlur } = useRevealInput(inputRef, rowRef, openSubtasks.length);
 
   const commit = () => {
     const trimmed = draft.trim();
@@ -232,6 +236,7 @@ const InlineSubtaskAdd = memo(function InlineSubtaskAdd({
 
   return (
     <View
+      ref={rowRef}
       style={[
         styles.addSubRow,
         {
@@ -242,6 +247,7 @@ const InlineSubtaskAdd = memo(function InlineSubtaskAdd({
       <Feather name="plus" size={14} color={colors.textFaint} />
       <TextInput
         ref={inputRef}
+        onFocus={onFocus} onBlur={onBlur}
         value={draft}
         onChangeText={setDraft}
         placeholder="하위 작업 바로 추가..."

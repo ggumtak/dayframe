@@ -1,9 +1,10 @@
 import { type Href, router } from 'expo-router';
 import { type ReactNode, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { confirmCopy } from '@/components/confirmCopy';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import {
   AppSwitch, Button, Card, Divider, Header, Icon, type IconName, IconButton, Row, safeBack, Screen, Segmented, Sheet, Txt,
 } from '@/components/ui';
@@ -38,13 +39,13 @@ export function SettingsPage({ title, children, right }: { title: string; childr
   return (
     <Screen>
       <Header title={title} wrapTitle left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} right={right} />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScreenKeyboardAvoid>
         <SpotScroll
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 }}>
           {children}
         </SpotScroll>
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoid>
     </Screen>
   );
 }

@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyn
 import { AppState, Keyboard, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { Button, Card, Icon, Txt } from '@/components/ui';
+import { useRevealInput } from '@/components/useRevealInput';
 import { useSession } from '@/data/session';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
@@ -13,7 +14,6 @@ import { CARD_INSET, radius, space, type as typography, useTheme } from '@/theme
 import * as copy from './feedbackCopy';
 import { dayHold, feedbackEditor } from './feedbackEditor';
 import { feedbackStore, resolveFeedback, saveFeedback } from './feedbackStore';
-import { useFeedbackKeyboard } from './useFeedbackKeyboard';
 
 type Props = {
   date: string;
@@ -50,7 +50,7 @@ function Editor({ owner, date, past, inset, today, onEditingDay, autoFocus }: Pr
   const [focused, setFocused] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [hold] = useState(() => dayHold(onEditingDay));
-  const { margin, reveal } = useFeedbackKeyboard(!!inset && focused, input, actions);
+  const { reveal, ...keyboard } = useRevealInput(input, actions);
 
   useLayoutEffect(() => {
     const next = editor.receive(focused);
@@ -80,7 +80,7 @@ function Editor({ owner, date, past, inset, today, onEditingDay, autoFocus }: Pr
   const copies = entry?.otherTexts ?? [];
   const lines = focused ? { min: 3, max: 7 } : { min: 2, max: 4 };
 
-  return <Card style={[styles.card, inset && styles.inset, margin]}>
+  return <Card style={[styles.card, inset && styles.inset]}>
     <View style={styles.title}>
       <Icon name="edit-3" size={17} color={colors.accentText} />
       <Txt variant="bodyStrong">{copy.title}</Txt>
@@ -88,8 +88,8 @@ function Editor({ owner, date, past, inset, today, onEditingDay, autoFocus }: Pr
     <TextInput ref={input} accessibilityLabel={copy.title} multiline textAlignVertical="top" {...inputProps}
       editable={ready} placeholder={width / fontScale < 350 ? copy.shortHint(past) : past ? copy.pastHint : copy.hint}
       autoFocus={autoFocus} placeholderTextColor={colors.textMuted} underlineColorAndroid="transparent"
-      onFocus={() => { hold(today); setFocused(true); }}
-      onBlur={() => { editor.flush(); setFocused(false); hold(); }}
+      onFocus={() => { hold(today); setFocused(true); keyboard.onFocus(); }}
+      onBlur={() => { keyboard.onBlur(); editor.flush(); setFocused(false); hold(); }}
       onChangeText={next => { hold(today); editor.type(next); typedText(next); }}
       style={[typography.body, styles.field, { color: colors.text, backgroundColor: colors.surfaceMuted,
         borderColor: focused ? colors.accent : colors.surfaceMuted,
