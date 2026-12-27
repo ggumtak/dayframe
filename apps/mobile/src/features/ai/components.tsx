@@ -4,7 +4,9 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
+import { ToastHost } from '@/components/ToastHost';
 import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
+import { useScreenFocused } from '@/features/keyboard/manager';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SpotScroll } from '@/features/settings/Spot';
@@ -36,6 +38,8 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { hasKey } = useAiKeyStatus();
+  const focused = useScreenFocused();
+  const showFooter = !!footer && hasKey;
   return (
     <Screen>
       <Header
@@ -44,10 +48,14 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
       {/* Edge to edge, Android no longer shrinks the window for the keyboard: the body and the pinned footer (an input
           and 보내기 on 자유 부탁) move up above it here, as on the task screen. */}
       <ScreenKeyboardAvoid style={styles.fill}>
-        {scroll ? (
-          <SpotScroll keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</SpotScroll>
-        ) : <View style={styles.fill}>{children}</View>}
-        {footer && hasKey ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
+        <View style={styles.fill}>
+          {scroll ? (
+            <SpotScroll keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</SpotScroll>
+          ) : children}
+          {/* A message stands above the footer, so it never covers 보내기 or the other buttons there. */}
+          {showFooter && focused ? <View pointerEvents="box-none" style={styles.toast}><ToastHost inSheet="above" /></View> : null}
+        </View>
+        {showFooter ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
       </ScreenKeyboardAvoid>
     </Screen>
   );
@@ -196,6 +204,7 @@ export function NoteCard({ icon = 'message-circle', children }: { icon?: IconNam
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  toast: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: space.md, minHeight: 48 },
   body: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.md, flexGrow: 1 },
   footer: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: StyleSheet.hairlineWidth, gap: space.sm },
