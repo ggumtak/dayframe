@@ -123,7 +123,21 @@ class WorkoutStepsTest {
       val after = swapped.with(press(1, button.kind, button.key, now, print = button.print))
       assertEquals(swapped.copy(steps = swapped.steps!!.copy(applied = 1)), after)
     }
+    // One skipped since comes round again by a button of its own.
+    val again = workout().with(press(1, PressKind.SKIP, "a1"))
+    assertEquals(again.copy(steps = again.steps!!.copy(applied = 2)), again.with(done(2, "a1", now)))
+    assertFalse(again.with(press(2, PressKind.DONE, "a1", now, print = "pa1*")).steps!!.open.any { it.id == "a1" })
     assertEquals(WorkoutButton(PressKind.REST, "5"), namedButton(PressKind.REST, WorkoutButton(PressKind.REST, "5").name))
+  }
+
+  @Test fun noTwoPressesHaveTheSameNumberWhateverWasLost() {
+    val first = workout().with(done(start + 5, "a1"))
+    assertEquals(start + 6, nextPress(start + 5, emptyList(), workout(), start))
+    // The count is gone: the presses still there and the workout know.
+    assertEquals(start + 6, nextPress(0, listOf(done(start + 5, "a1"), done(start + 2, "b1")), workout(), start))
+    assertEquals(start + 6, nextPress(0, emptyList(), first, start))
+    // All of it is gone.
+    assertEquals(start + 9, nextPress(0, emptyList(), workout(), start + 9))
   }
 
   @Test fun anIdMayHoldAnyCharacter() {
@@ -133,7 +147,7 @@ class WorkoutStepsTest {
     assertEquals(listOf("b1", odd), steps.steps.skipped)
     val button = workoutButtons(steps, start).first()
     assertEquals(button, namedButton(PressKind.DONE, button.name))
-    val press = press(1, PressKind.DONE, odd, session = "me $odd", print = "p")
+    val press = press(1, PressKind.DONE, odd, session = "me $odd", print = "p*")
     assertEquals(listOf(press), readPresses(writePresses(listOf(press))))
     assertEquals(listOf("b1"), steps.with(press.copy(session = "w1")).steps!!.open.map { it.id })
   }

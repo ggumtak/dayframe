@@ -28,6 +28,12 @@ internal data class Workout(
 internal const val REST_GRACE_MS = 2_000L
 
 /**
+ * The end of a rest that its alert is to ring for, 0 for none. `set`: the one it is set for and has not rung for yet. That
+ * one stays, also a moment late. An end that is over by the time it is heard of does not ring any more.
+ */
+internal fun restAlarm(set: Long, end: Long, now: Long): Long = if (end > now || end == set) end else 0L
+
+/**
  * Android puts off an alarm asked for less than 5 s ahead. What has to be drawn sooner, the running app draws by itself;
  * the alarm still comes, late, should the app be gone by then.
  */

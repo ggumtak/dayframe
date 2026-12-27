@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { accessPrograms, accessWorkoutPair, accessWorkouts, workoutJournal } from '@/features/sync/storage';
@@ -8,24 +8,15 @@ import type { Tips } from '../../../../../../packages/shared/workoutWriting';
 import { Editor } from '../Editor';
 import { RoutineEditor } from '../RoutineEditor';
 import { archive, type Draft, type Entry } from '../model';
-import {
-  type DefaultUndo, finish, liveOf, saveDefault, saveEntry, saveLive, saveProgress, saveTip, undoDefault, type WorkoutBook,
-} from '../state';
-import { presses, savedDraft } from '../useWorkoutPresses';
+import { discardWorkout, finishWorkout, openRunning, readAgain } from '../runningStore';
+import { saveEntry, saveTip, type WorkoutBook } from '../state';
 import { copy } from './copy';
 import { historyEntry, historyIds, initialGroups, supportsGroups } from './live';
 import { ReadinessSheet } from './Measures';
-import { finishRegular, rateProgram, rateRegular, rebindDefault, regularDraft, saveRegularDraft, saveRegularEntry } from './regular';
-import { extraFor, finishProgram, logFromDraft, programDraft, programTemplate, readinessOf, saveProgramDraft, saveSession } from './state';
-import type { ProgramBook } from './replica';
+import { rateProgram, rateRegular, saveRegularEntry } from './regular';
+import { extraFor, logFromDraft, programTemplate, readinessOf, saveSession } from './state';
 import { Condition, Guidance } from './Today';
 import type { usePrograms } from './usePrograms';
-
-/** 오늘 컨디션 can be written while the editor is open, so every save takes it from the stored workout. */
-const rated = (book: ProgramBook) => {
-  const readinessId = programDraft(book)?.readinessId;
-  return readinessId ? { readinessId } : {};
-};
 
 export type WorkoutEditorProps = {
   draft: Draft; live: boolean; owner: string; focused: boolean; logs: Entry[]; plans: Entry[]; tips: Tips;
@@ -42,17 +33,16 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   // Freeze the exact basis the user opened. External updates can never
   // silently move an RPE to a different set while an editor is open.
   const [opened] = useState(() => {
-    const seen = presses.seen();
-    const session = live && view.current?.draft.id === draft.id && !legacy ? view.current : undefined;
-    const origin = session?.program ?? record?.program;
+    const running = live ? openRunning(owner, draft, date) : undefined;
+    const origin = live ? view.current?.draft.id === draft.id && !legacy ? view.current.program : undefined : record?.program;
     const source = draft.source;
     const extra = !live && source?.start && !record ? extraFor(view.readable, source) : undefined;
-    const initial = live ? savedDraft(owner, draft.id) ?? draft : historyIds(draft, record ?? extra);
-    const details = session?.exercises ?? ((!legacy || record) && supportsGroups(initial) && (!live || !view.current) ?
-      initialGroups(initial, undefined, record ?? extra) : undefined);
-    return { initial, details, origin, session, record, basis: extra, date, seen, from: draft };
+    const initial = live ? draft : historyIds(draft, record ?? extra);
+    const details = !live && (!legacy || record) && supportsGroups(initial) ? initialGroups(initial, undefined, record ?? extra) : undefined;
+    return { running, initial, details, origin, record, basis: extra, date };
   });
-  const { details, origin, session, basis } = opened;
+  const { running: workout, details, origin, basis } = opened;
+  useEffect(() => { if (workout && !workout.sure() && !legacy) readAgain(owner, draft.id, date); }, [workout, legacy, owner, draft.id, date]);
   const day = useMemo(() => {
     if (!origin || !live) return;
     try { return programTemplate(view.readable, origin.id).days.find(d => dayKey(d) === dayKey(origin.day)); }
@@ -62,7 +52,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   const guidance = archiveOnly ? copy.archiveOnly :
     day?.items.map(i => i.type === 'exercise' ? '' : i.text).filter(Boolean).join('\n');
   const guide = useMemo(() => new Map(day?.items.flatMap(i => i.type === 'exercise' && i.note ? [[i.id, i.note] as const] : [])), [day]);
-  const running = session && details && view.current?.draft.id === draft.id ? view.current : undefined;
+  const running = live && !legacy && view.current?.draft.id === draft.id ? view.current : undefined;
   const reading = running?.readinessId ? readinessOf(view.readable, running.date).find(row => row.id === running.readinessId) : undefined;
   const [rating, rate] = useState(false);
   const [saving, save] = useState(false);
@@ -84,81 +74,30 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     view.logs.filter(log => log.program?.id === origin.id && log.id !== draft.id).slice(0, 100).map(historyEntry) :
     logs, [logs, view.logs, origin, draft.id]);
   const change = (fn: (book: WorkoutBook) => WorkoutBook) => accessWorkouts(owner, fn).then(() => {});
-  const undo = (saved: DefaultUndo) => {
-    const write = !details ? change(b => undoDefault(b, saved)) : accessWorkoutPair(owner, pair => {
-      const current = regularDraft(pair);
-      const workouts = undoDefault(pair.workouts, saved);
-      return current?.draft.id === saved.session ? rebindDefault(pair, workouts, current) : { ...pair, workouts };
-    });
-    void write.catch(() => showToast(copy.undoError, { tone: 'error' }));
-  };
 
-  return <><Editor initial={live && draft !== opened.from ? draft : opened.initial} seen={opened.seen} {...{ live, focused, plans, tips, journal, details, guide, today, condition }}
+  return <><Editor initial={live ? draft : opened.initial} running={workout} {...{ focused, plans, tips, journal, details, guide, today, condition }}
     program={!!origin} view={view} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
-    persist={async (d, preferred, exercises) => {
-      if (origin && session) {
-        await accessPrograms(owner, b => saveProgramDraft(b, { ...session, ...rated(b), draft: d, exercises }, d.id));
-        return;
-      }
-      let saved: DefaultUndo | undefined;
-      if (!details) {
-        await change(b => {
-          if (!preferred) return saveProgress(b, d);
-          const result = saveDefault(b, d, preferred);
-          saved = result.undo;
-          return result.book;
-        });
-      } else {
-        await accessWorkoutPair(owner, pair => {
-          const value = { version: 1 as const, date: opened.date, ...session, ...rated(pair.programs), draft: d, exercises };
-          if (!preferred) {
-            const source = liveOf(pair.workouts)?.source ?? null;
-            return saveRegularDraft(pair, { ...value, draft: { ...d, source } }, d.id);
-          }
-          const result = saveDefault(pair.workouts, d, preferred);
-          saved = result.undo;
-          return rebindDefault(pair, result.book, value);
-        });
-      }
-      const action = saved;
-      if (action) showToast(action.before ? copy.defaultSaved : copy.defaultCopy, {
-        actionLabel: copy.undo, onAction: () => undo(action),
-      });
-    }}
-    commit={async (d, update, end = Date.now(), exercises) => {
-      if (origin) {
+    commit={async (value, update, last, where) => {
+      const { draft: d, meta } = value, end = d.source?.end || Date.now();
+      if (workout) await finishWorkout(owner, where, value, update, last, archiveOnly);
+      else if (origin) {
         await accessPrograms(owner, book => {
-          if (session) {
-            const next = saveProgramDraft(book, { ...session, ...rated(book), draft: d, exercises }, d.id);
-            return finishProgram(next, d.id, end, undefined, archiveOnly);
-          }
           const old = opened.record;
           if (!old) throw new ProgramError('changed');
-          const value = logFromDraft({ version: 1, draft: { ...d, source: null }, exercises, date: old.date, program: origin,
+          const log = logFromDraft({ version: 1, draft: { ...d, source: null }, exercises: meta, date: old.date, program: origin,
             ...(old.readinessId ? { readinessId: old.readinessId } : {}) }, end);
-          return saveSession(book, value, old);
+          return saveSession(book, log, old);
         });
-      } else if (!details) {
-        await change(b => live ? finish(b, d, update, end) : saveEntry(b, archive(d, !d.start, end), d.source ?? undefined));
-      } else {
-        await accessWorkoutPair(owner, pair => {
-          if (!live) return saveRegularEntry(pair, d, exercises, opened.date, basis);
-          const source = liveOf(pair.workouts)?.source ?? null;
-          const next = saveRegularDraft(pair, { version: 1, date: opened.date, ...session, ...rated(pair.programs), draft: { ...d, source }, exercises }, d.id);
-          return finishRegular(next, d.id, update, end);
-        });
-      }
+      } else if (!details) await change(b => saveEntry(b, archive(d, !d.start, end), d.source ?? undefined));
+      else await accessWorkoutPair(owner, pair => saveRegularEntry(pair, d, meta, opened.date, basis));
       if (!live && d.start) await journal.clearHistory(d.id).catch(() => showToast(copy.failed, { tone: 'error' }));
       close();
     }}
-    close={async () => {
-      if (live) {
-        if (origin) await accessPrograms(owner, b => saveProgramDraft(b, null, draft.id));
-        else if (details) await accessWorkoutPair(owner, pair => saveRegularDraft(pair, null, draft.id));
-        else await change(b => saveLive(b, null, draft.id));
-      } else if (draft.start) await journal.clearHistory(draft.id);
+    close={async where => {
+      if (workout && where) await discardWorkout(owner, where, draft.id);
+      else if (draft.start) await journal.clearHistory(draft.id);
       close();
     }} />
     {rating && <ReadinessSheet hints={view.hints} date={running?.date ?? date} before={reading} busy={saving}

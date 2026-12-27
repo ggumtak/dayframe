@@ -21,7 +21,7 @@ import { AlternativeChips, type Picker, SwapNotice } from './AlternativesPicker'
 import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
 import { ExerciseInfo, MemoField, MemoHistory, RecentRecords, type SaveTip, TipEditor, type Writing } from './ExerciseWriting';
-import { memoBuffer, type WritingJournal } from './memoDraft';
+import type { WritingJournal } from './memoDraft';
 import { FinishSheet } from './FinishSheet';
 import { nextUnweighted } from './bodyweight';
 import type { Issue } from './review';
@@ -32,23 +32,22 @@ import { type Field, nextField, recordTarget, type Target } from './keypad';
 import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
-  exerciseInfo, type Lift, lift, mark, point, pointer, regroup, replaceExercise, setCounts, undoRemaining, type Values, weight,
+  exerciseInfo, type Lift, lift, mark, point, regroup, replaceExercise, undoRemaining, type Values, weight,
 } from './model';
 import { memoIndex, previousByExercise, previousSet, type PreviousSet, type RecentSession, recentSessions } from './previous';
 import { knownPlans, newExercise, type NewExercise, type Plan, restOf } from './register';
 import { copy } from './program/copy';
 import {
-  backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, timeSets, updateResult, warmupIds,
+  backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, timeSets, updateResult,
 } from './program/live';
 import { GroupHeader, SetDetails } from './program/SetControls';
 import type { ProgramView } from './program/view';
-import { presses } from './useWorkoutPresses';
-import { holdDraft } from './runningDraft';
-import { applyPresses } from './workoutPresses';
-import type { WorkoutPress } from '../../../modules/focus-live-notification';
+import type { Where } from './program/runningBooks';
+import { changed, createDraft, type EditedDraft, type Held, hold, type RunningDraft } from './runningDraft';
 
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
-export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
+/** `last`: 마지막 세트 시간에 마치기. */
+export type Commit = (value: Held, update: boolean, last: boolean, where: Where) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 /** One recorded exercise, written like 최근 기록: 42.5×8, 42.5×7. A skipped set is a dash. */
 const performance = (sets: Lift[], unit: (s: Lift) => string) => sets.map(s =>
@@ -63,6 +62,8 @@ function inOrder<T>(now: T[], shown: T[], key: (item: T) => string) {
 }
 /** Only for what a press does, never for what is drawn. */
 const clock = () => Date.now();
+/** Just after `at`. A clock set back since says nothing. */
+const justNow = (at: number) => { const since = clock() - at; return since >= 0 && since < 400; };
 const NUMBER = 36, CHECK = 62, GAP = 4, CARD_PAD = 8, BAR = 72;
 /** The set grid for this width. Last time gets its own column until large text needs the room. */
 function grid(width: number, scale: number, check: boolean) {
@@ -95,7 +96,7 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit, links,
+export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, onRoutineEdit, links,
   unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
   details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
@@ -111,19 +112,17 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
   /** A program's own words for an exercise, by its planned id. */
   guide?: ReadonlyMap<string, string>;
-  initial: Draft; /** What `presses.seen` was as `initial` was read. */ seen?: number; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
+  /** The running workout, which is saved as it changes. Without it a draft of its own is edited, from `initial` and `details`. */
+  running?: RunningDraft;
+  initial: Draft; focused: boolean; logs: Entry[]; plans: Entry[];
   tips: Tips; persistTip: SaveTip; journal: WritingJournal;
-  persist?: (d: Draft, preferred: Entry | undefined, meta: ExerciseGroups[]) => Promise<void>; commit: Commit; close: () => Promise<void>;
+  commit: Commit; close: (where?: Where) => Promise<void>;
 }) {
-  const [own] = useState(() => holdDraft(live ? initial.id : undefined, () => {
-    const meta = details ?? [];
-    const warmups = warmupIds(meta);
-    return { draft: initial, following: links ?? initialFollowing(initial, live), counts: setCounts(live ? initial.blocks : [], warmups),
-      meta, warmups, busy: false };
-  }));
+  const live = !!running;
+  const [own] = useState<EditedDraft>(() => running ?? createDraft(hold(initial, details, false, links), journal.history));
   useLayoutEffect(() => own.open(), [own]);
   // As it was drawn. What a press or a dialog does starts from `own.now()`.
-  const { draft: d, following, counts, meta, warmups, busy } = useSyncExternalStore(own.subscribe, own.now, own.now);
+  const { draft: d, following, counts, meta, warmups, pressed, ending: busy, failed } = useSyncExternalStore(own.subscribe, own.now, own.now);
   const [detailId, showDetail] = useState<string>();
   const detail = detailId && meta.find(ex => ex.sets.some(s => s.id === detailId));
   const [mode, modeTo] = useState<Mode>(unfinished ? 'add' : 'main');
@@ -144,13 +143,15 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   const [remove, ask] = useState<{ title: string; label?: string; run: () => void }>();
   /** The exercise whose remaining sets are asked about. */
   const [confirmAll, askAll] = useState<string>();
-  const [bulk, setBulk] = useState<BulkUndo>();
+  const [bulk, setBulk] = useState<BulkUndo & { pressed: number }>();
+  // Not once a set was done in the status bar.
+  const undoBulk = bulk?.pressed === pressed.at ? bulk : undefined;
   /** The numbers a press on 지난번 replaced, until anything else changes. */
   const [reused, setReused] = useState<{ before: Exercise[][]; after: Exercise[][]; following: Map<string, Following> }>();
   const undoReuse = reused?.after === d.blocks ? reused : undefined;
   /** Finished sets without a weight that the user said were 맨몸. */
   const [confirmed, confirmBodyweight] = useState<ReadonlySet<string>>(() => new Set());
-  const [error, report] = useState(false);
+  const report = () => own.set({ ...own.now(), failed: true });
   const { height, width, fontScale } = useWindowDimensions();
   const [line, measure] = useState(20);
   const scale = Math.max(fontScale, line / 20);
@@ -169,20 +170,15 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   const jump = useRef<Issue | null>(null);
   const [correction, queueCorrection] = useState<Issue | null>(null);
   const [jumpCount, requestJump] = useState(0);
-  const serial = useRef(0);
   const memoInput = useRef<TextInputInstance>(null);
-  const [buffer] = useState(() => memoBuffer(initial.id, value => {
-    const write = live ? journal.live(value) : journal.history(own.now().draft, value);
-    void write.catch(() => report(true));
-  }));
   const writing = useMemo<Writing>(() => ({
     attach: node => { memoInput.current = node; setMemoActive(!!node); },
     begin: () => { memoInput.current?.blur(); showPad(undefined); },
     reveal: () => actions.current.reveal(),
     records: node => actions.current.records(node),
-    flush: () => actions.current.flush(),
-    buffer,
-  }), [buffer, showPad]);
+    flush: () => { void own.save(); },
+    buffer: own.memos,
+  }), [own, showPad]);
   useEffect(() => {
     if (!focused) {
       memoInput.current?.blur();
@@ -196,7 +192,6 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   }, [focused, writing]);
   const appendFrame = useRef<number | undefined>(undefined);
   useEffect(() => () => {
-    serial.current++;
     if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
   }, []);
   const scroll = useRef<FlatList<Exercise[]>>(null);
@@ -311,7 +306,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
       if (historyNames.current?.logs !== logs) historyNames.current = { logs, names: exerciseNames(logs) };
       suggest([...new Set([...d.blocks.flat().map(e => e.name), ...historyNames.current.names, ...exerciseNames(plans), ...common])]);
     }
-    if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(() => report(true));
+    if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(report);
     if (id) select(id);
     if (next === 'finish') setStale(clocks(d).stale);
     if (mode === 'add' && added.length) {
@@ -330,41 +325,26 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   /** `next` comes from `own.now()`, in the same breath. */
   function edit(next: Draft, nextFollowing = own.now().following, valueOnly = false, preferred?: Entry, changes?: ExerciseGroups[]) {
     const now = own.now();
-    if (now.busy) return;
-    if (details && !valueOnly && !supportsGroups(next)) {
+    if (now.ending) return;
+    if (now.noted && !valueOnly && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
       return;
     }
-    const groups = changes ?? (details && !valueOnly && next.blocks !== now.draft.blocks ? reconcile(next, now.meta) : now.meta);
-    const ignore = groups === now.meta ? now.warmups : warmupIds(groups);
-    const recount = live && (!valueOnly || groups !== now.meta);
-    own.set({ ...now, draft: next, following: nextFollowing, meta: groups, warmups: ignore,
-      counts: recount ? setCounts(next.blocks, ignore) : now.counts });
+    const groups = changes ?? (now.noted && !valueOnly && next.blocks !== now.draft.blocks ? reconcile(next, now.meta) : now.meta);
+    const saved = own.update(value => changed(value, next, nextFollowing, groups), preferred && initial.source ? { source: initial.source, next: preferred } : undefined);
     if (!live) return onRoutineEdit?.(next, groups, nextFollowing);
-    if (!valueOnly) {
-      const nextSpot = current(next, ignore);
-      if (nextSpot && nextSpot.set.id !== current(now.draft, now.warmups)?.set.id) expand(new Set([nextSpot.exercise.id]));
-    }
-    return persistDraft(next, preferred, groups);
+    if (!valueOnly) follow(now);
+    if (preferred) void saved.catch(() => showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' }));
   }
-  function persistDraft(next: Draft, preferred: Entry | undefined, groups: ExerciseGroups[]) {
-    if (!persist) return;
-    writing.buffer.cancel();
-    const n = ++serial.current;
-    const write = persist(writing.buffer.apply({ ...next, source: initial.source }), preferred, groups);
-    const saved = journal.checkpoint(write);
-    own.saving(saved);
-    void saved.then(() => { if (n === serial.current) report(false); })
-      .catch(() => {
-        if (preferred) showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' });
-        if (n === serial.current) report(true);
-      });
-    return saved;
+  /** Opens the exercise of the set to do now, if that was another one. */
+  function follow(before: Held) {
+    const now = own.now(), spot = current(now.draft, now.warmups);
+    if (spot && spot.set.id !== current(before.draft, before.warmups)?.set.id) expand(new Set([spot.exercise.id]));
   }
   /** What a program prescribes keeps its unit after a swap. An exercise added by hand takes that of the new one. */
   function swapUnits(next: Draft, id: string, name: string) {
     const { draft: d, meta } = own.now();
-    const groups = program && details && reconcile(next, meta);
+    const groups = program && own.now().noted && reconcile(next, meta);
     const info = groups && groups.find(e => e.id === id);
     if (!info || info.plannedExerciseId) return;
     const old = !live && d.blocks.flat().find(e => e.id === id);
@@ -380,9 +360,9 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   }
   function switchExercise(ex: Exercise, name: string, reuse: boolean, preferred?: Entry) {
     const { draft: d, following, meta } = own.now();
-    const changed = perform(writing.buffer.apply(d), ex, name, previous, reuse);
+    const swapped = perform(own.memos.apply(d), ex, name, previous, reuse);
     const prior = program && meta.find(e => e.id === ex.id);
-    const next = prior && prior.plannedExerciseId ? prescribedSwap(changed, prior) : changed;
+    const next = prior && prior.plannedExerciseId ? prescribedSwap(swapped, prior) : swapped;
     const first = ex.sets.find(s => !s.done);
     if (ex.name === name || !first) {
       if (preferred) edit(d, following, true, preferred);
@@ -410,7 +390,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   }
   function applyChoice(picker: Picker, name: string, save: boolean, reuse: boolean) {
     const ex = find(picker.id);
-    if (own.now().busy || !ex || ex.name !== picker.current) return;
+    if (own.now().ending || !ex || ex.name !== picker.current) return;
     if (!live) {
       replace(ex.id, now => ({ ...now, ...promoteChoice(now, name) }));
       return;
@@ -464,11 +444,11 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
     const here = current(d, warmups)?.exercise.id === confirmAll;
     const result = completeRemaining(here ? d : { ...d, selected: point(d.selected, open.id) }, clock(), warmups);
     if (!result) return;
-    setBulk(result.before);
+    setBulk({ ...result.before, pressed: own.now().pressed.at });
     edit(result.next);
   }
   function undoAll() {
-    if (!bulk) return;
+    if (!bulk || bulk.pressed !== own.now().pressed.at) return;
     edit(undoRemaining(own.now().draft, bulk));
     setBulk(undefined);
   }
@@ -490,22 +470,9 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   // A second press this soon is the same press, and must not finish the next set as well. Android times the touch
   // itself, so a busy screen never makes two presses look closer than they were.
   const recorded = useRef({ touch: 0, wall: 0 });
-  const byPress = useRef({ id: '', wall: 0 });
-  function press(list: WorkoutPress[]): Promise<void> | undefined {
-    const now = own.now();
-    if (now.busy) return;
-    const through = pointer(now.draft.selected).through;
-    const done = list.findLast(row => row.kind === 'done' && row.n > through);
-    if (done) {
-      setBulk(undefined);
-      recorded.current = { touch: 0, wall: clock() };
-      byPress.current = { id: done.key, wall: clock() };
-      // As after a check here, its next digit would change a set that is done.
-      if (pad?.id === done.key) hidePad();
-    }
-    return edit(applyPresses(now.draft, list, now.meta)) ?? undefined;
-  }
   function sameRecordPress(touch: number) {
+    // So is one that follows a press in the status bar.
+    if (justNow(own.now().pressed.at)) return true;
     const wall = clock(), last = recorded.current;
     const since = touch && last.touch ? touch - last.touch : wall - last.wall;
     if (since >= 0 && since < 400) return true;
@@ -534,21 +501,8 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
     }
     showPad(next);
   }
-  function save(update = false, end?: number) {
-    if (own.now().busy) return;
-    // What was pressed up to now belongs to it.
-    const waiting = live ? presses.take(initial.id) : [];
-    if (waiting.length) void press(waiting)?.catch(() => {});
-    const now = own.now();
-    own.set({ ...now, busy: true });
-    writing.buffer.cancel();
-    void commit(writing.buffer.apply(now.draft), update, end, now.meta).then(over, () => { unlock(); if (live) modeTo('main'); });
-  }
-  const over = () => { if (live) presses.over(initial.id); };
-  function unlock() {
-    own.set({ ...own.now(), busy: false });
-    report(true);
-    if (live) presses.retry();
+  function save(update = false, last = false) {
+    void own.end((value, where) => commit(value, update, last, where)).catch(() => { if (live) modeTo('main'); });
   }
   // Sheet calls onExited while scheduling its unmount. Wait for that commit
   // (including the modal's focus restoration) before focusing a number field.
@@ -577,10 +531,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
     else router.navigate(tabBeforeWorkout());
   }
   function cancel() {
-    if (own.now().busy) return;
-    own.set({ ...own.now(), busy: true });
-    writing.buffer.cancel();
-    void close().then(over, unlock);
+    void own.end((_value, where) => close(where)).catch(() => { /* It says so. */ });
   }
   useEffect(() => {
     if (!focused) return;
@@ -636,11 +587,11 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
     const { draft: d, following, meta } = own.now();
     const made = newExercise(name, live ? plan : { ...plan, last: undefined });
     const next = changeBlocks(d, [...d.blocks, [made.exercise]]);
-    if (details && !supportsGroups(next)) {
+    if (own.now().noted && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
       return false;
     }
-    const groups = details && timeSets(reconcile(next, meta), made.exercise.id, plan.seconds);
+    const groups = own.now().noted ? timeSets(reconcile(next, meta), made.exercise.id, plan.seconds) : undefined;
     edit(next, past ? following : new Map(following).set(made.exercise.id, made.following), false, undefined, groups);
     setAdded(ids => [...ids, made.exercise.id]);
     return true;
@@ -651,10 +602,16 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   const advance = useCallback(() => actions.current.nextInput(), []);
   useLayoutEffect(() => {
     actions.current = {
-      draft: () => d, back: () => go(), leave, press,
+      draft: () => d, back: () => go(), leave,
+      pressed: before => {
+        // As after a check here, its next digit would change a set that is done.
+        const { pressed } = own.now();
+        if (pad?.id === pressed.id && pressed.at !== before.pressed.at) hidePad();
+        follow(before);
+      },
       toggle, reveal, addSet, nextInput, correct,
       // The same set checked here and in the status bar at once is one check, not one taken back.
-      check: (id, was) => { if (byPress.current.id !== id || Date.now() - byPress.current.wall >= 400) check(id, was); },
+      check: (id, was) => { const { pressed } = own.now(); if (pressed.id !== id || !justNow(pressed.at)) check(id, was); },
       // The pad may be open on a set that is about to be done: its next digit would change that set.
       all: id => { hidePad(); askAll(id); },
       details: id => { hidePad(); showDetail(id); },
@@ -668,10 +625,6 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
         updateSets(ex.id, (now, auto) => info && backoffHint(now, info, groupId, auto)?.fill());
       },
       records: node => revealBelow(node, large ? 164 : 128, 56),
-      flush: () => {
-        const { draft, meta, busy } = own.now();
-        if (live && !busy) persistDraft(draft, undefined, meta);
-      },
       tip: id => go('tip', id),
       pick: picker => { hidePad(); overlay.current?.pick(picker); },
       menu: (picker, anchor) => {
@@ -725,7 +678,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
       value: (id, setId, change) => {
         const { meta } = own.now(), ex = find(id);
         if (!ex) return;
-        if (details && !('done' in change)) {
+        if (own.now().noted && !('done' in change)) {
           const duration = timed(groupOf(meta.find(row => row.id === id), setId));
           if ((change.field === 'reps' && (change.value.length > 9 || (duration && +change.value > 86400))) ||
             (change.field === 'kg' && change.value.length > 16)) return;
@@ -746,8 +699,13 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
   });
 
   useEffect(() => {
-    if (live) return presses.open(initial.id, seen, list => actions.current.press(list));
-  }, [live, initial.id, seen]);
+    let before = own.now();
+    return own.subscribe(() => {
+      const now = own.now(), last = before;
+      before = now;
+      if (now.pressed !== last.pressed) actions.current.pressed(last);
+    });
+  }, [own]);
 
   const valid = !!d.name.trim() && !!d.blocks.length;
   function panel() {
@@ -831,7 +789,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
         left={<Action label="취소" icon="x" run={cancel} />}
         right={<View style={styles.row}>
           {d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
-          <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save(false, d.source?.end)} />
+          <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save()} />
         </View>} />}
       <FlatList ref={scroll} data={d.blocks} keyExtractor={group => group[0].id}
         onScrollToIndexFailed={({ index, averageItemLength }) =>
@@ -852,7 +810,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
         {!live ? tools : !d.blocks.length ? <Button label={addLabel} icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
             {undoReuse ? <UndoKey what="지난 기록 적용 취소" scale={scale} run={restoreReused} />
-              : bulk ? <UndoKey what="모두 완료 취소" scale={scale} run={undoAll} />
+              : undoBulk ? <UndoKey what="모두 완료 취소" scale={scale} run={undoAll} />
               : <UndoKey what="완료 취소" scale={scale} disabled={!d.undo} run={() => check(d.undo!.id, true)} />}
             <Pressable accessibilityRole="button"
               accessibilityLabel={spot ? [spot.index + 1 + '세트 완료하기', target, spot.exercise.name].filter(Boolean).join(', ') : '마치기'}
@@ -894,7 +852,7 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
           else if (mode !== 'main') go();
           else leave();
         }} />}
-      {error && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => live ? edit(own.now().draft) : save(false, d.source?.end)} />}
+      {failed && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => { if (live) void own.save(); else save(); }} />}
       <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
         {panel()}
         {/* Keep the default-change undo clear of the live action bar. */}
@@ -932,8 +890,8 @@ type EditorActions = {
   draft(): Draft;
   back(): void;
   leave(): void;
-  press(list: WorkoutPress[]): Promise<void> | undefined;
-  flush(): void;
+  /** A button of the status bar was pressed. */
+  pressed(before: Held): void;
   correct(issue: Issue): void;
   records(node: ViewInstance): void;
   tip(id: string): void;

@@ -13,7 +13,7 @@ import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
 import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
-import { presses, useWorkoutPresses } from '@/features/workout/useWorkoutPresses';
+import { useWorkoutPresses } from '@/features/workout/useWorkoutPresses';
 import { restAlert } from '@/features/workout/workoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
@@ -24,6 +24,7 @@ import { isConfigured } from '@/lib/env';
 import type { NewTaskDate, User } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
+import FocusLiveNotification from '../../modules/focus-live-notification';
 import { clearLocalData, queryClient, resumePendingWritesIfReady, setClaimedAccount, trackSessionClaim } from './client';
 import { keys } from './keys';
 
@@ -91,11 +92,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // must not cancel an OS alarm while its local page is still loading.
   useEffect(() => {
     if (!owner) return;
+    // An app that has the buttons sets it by itself, from what the status bar shows. One from before may have left some.
+    if (FocusLiveNotification?.workoutPresses) {
+      void cancelAlert('workout');
+      return;
+    }
     let last: number | undefined;
     function refresh(id: string) {
-      // Android has set or taken back the alert of a rest that a button in the status bar changed. The saved workout
-      // says otherwise until the press is in it.
-      if (presses.waiting(id)) { last = undefined; return; }
       const book = workoutSnapshot(id);
       if (book === undefined) return;
       const routine = book && liveOf(book);
@@ -109,8 +112,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     refresh(owner);
     const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
     const programs = onRecordChange(programDiskPrefix(owner), () => refresh(owner));
-    const pressed = presses.onDone(() => refresh(owner));
-    return () => { regular(); programs(); pressed(); };
+    return () => { regular(); programs(); };
   }, [owner]);
   // After the effect above: drawing holds everything up for a moment, and the alert must not wait for it.
   useWorkoutPill(owner, isLoading);

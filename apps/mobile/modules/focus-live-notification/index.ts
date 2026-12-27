@@ -43,14 +43,14 @@ export interface WorkoutLivePayload {
   until: number;
   /** The open sets, for the buttons (`workoutSteps`). Without them, as for 3.10.0, there are no buttons. */
   steps?: string;
-  /** The alert at the end of a rest that a button starts. */
+  /** The alert at the end of a rest. An app that has the buttons sets it by itself. */
   alertTitle?: string;
   alertBody?: string;
 }
 
 /** A button pressed on the workout's notification. */
 export interface WorkoutPress {
-  /** Counts up with each press. */
+  /** Goes up with each press, and none has that of another. */
   n: number;
   kind: 'done' | 'skip' | 'rest';
   /** The workout it was made in, as `showWorkout` named it. */
@@ -93,7 +93,10 @@ interface FocusLiveNotificationNativeModule {
   /** False: the phone allows no such notification now. */
   showWorkout?(payload: WorkoutLivePayload): boolean;
   dismissWorkout?(): void;
-  /** The presses not yet answered with `workoutPressesDone`, in order. Both missing in 3.10.0 and older. */
+  /**
+   * The presses not yet answered with `workoutPressesDone`, in order. Throws while one is still being saved. Both missing
+   * in 3.10.0 and older.
+   */
   workoutPresses?(): WorkoutPress[];
   /** These are saved in the workout, or their workout is over. */
   workoutPressesDone?(ns: number[]): void;

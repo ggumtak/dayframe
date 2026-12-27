@@ -1,23 +1,22 @@
 import type { WorkoutLivePayload } from '../../../modules/focus-live-notification';
 import type { Draft } from './model.ts';
-import { type ProgramBook, programLiveKey, programPages } from './program/replica.ts';
+import { programLiveKey, programPages } from './program/replica.ts';
+import { readRunning, type RunningBooks, unreadable } from './program/runningBooks.ts';
 import { peekProgram } from './program/state.ts';
-import { liveKey, liveOf, type WorkoutBook, workoutPages } from './state.ts';
-import { runningNotes, sessionName, workoutSteps } from './workoutPresses.ts';
+import { liveKey, liveOf, workoutPages } from './state.ts';
+import { sessionName, workoutSteps } from './workoutPresses.ts';
 
 /** The live screen calls a workout without a checked set for so long forgotten too (`clocks`). */
 const FORGOTTEN_MS = 6 * 3600_000;
 
-/** The alert at the end of a rest. Android sets it by itself for one that a press in the status bar starts. */
+/** The alert at the end of a rest. Android sets it by itself in an app that has the buttons. */
 export const restAlert = { title: '운동 휴식 끝', body: '다음 세트 시간이에요.' };
-
-export interface PillBooks { workouts: WorkoutBook | null | undefined; programs: ProgramBook | null | undefined }
 
 /**
  * What the status bar shows of the running workout, routine or program. Null: none. Undefined: not known yet.
  * `buttons`: whether the installed app has any there.
  */
-export function workoutPill({ workouts, programs }: PillBooks, now: number, buttons = false): WorkoutLivePayload | null | undefined {
+export function workoutPill({ workouts, programs }: RunningBooks, now: number, buttons = false): WorkoutLivePayload | null | undefined {
   if (workouts === undefined) return;
   const routine = workouts && liveOf(workouts);
   // A program still loading may be the one that runs.
@@ -32,19 +31,20 @@ export function workoutPill({ workouts, programs }: PillBooks, now: number, butt
     session: draft.id, title: draft.name, startedAt: draft.start,
     restStart: draft.rest?.start ?? 0, restEnd: draft.rest?.end ?? 0, until,
   };
-  // Which sets are warm-ups may stand in the other book: no buttons before that is known.
-  if (!buttons || programs === undefined) return pill;
+  if (!buttons) return pill;
+  const alert = { ...pill, alertTitle: restAlert.title, alertBody: restAlert.body };
+  // The notes in the program book say which sets are warm-ups or are timed. Both books, or no buttons: nothing is guessed.
+  const kept = workouts && readRunning({ workouts, programs }, draft.id);
   // The lock screen shows it: the set to do now, never a memo.
-  const notes = program ? program.exercises : workouts ? runningNotes({ workouts, programs: programs ?? new Map() }) : [];
-  const steps = workoutSteps(draft, notes, FORGOTTEN_MS);
-  return steps ? { ...pill, steps, alertTitle: restAlert.title, alertBody: restAlert.body } : pill;
+  const steps = kept && kept.sure ? workoutSteps(kept.draft, kept.exercises, FORGOTTEN_MS) : undefined;
+  return steps ? { ...alert, steps } : alert;
 }
 
 /**
  * Both running drafts as they are on the disk, each read on its own: one that fails says nothing about the other.
  * `read` rejects a row whose parts are not all there.
  */
-export async function savedBooks(read: (key: string) => Promise<string | null>, owner: string): Promise<PillBooks> {
+export async function savedBooks(read: (key: string) => Promise<string | null>, owner: string): Promise<RunningBooks> {
   async function book<P>(pages: { prefixFor(owner: string): string; readRow(key: string, raw: string): P }, key: string) {
     const raw = await read(pages.prefixFor(owner) + key);
     return new Map(raw === null ? [] : [[key, pages.readRow(key, raw)]]);
@@ -53,8 +53,7 @@ export async function savedBooks(read: (key: string) => Promise<string | null>, 
   return {
     // It may still run.
     workouts: workouts.status === 'fulfilled' ? workouts.value : null,
-    // An unreadable program runs nothing.
-    programs: programs.status === 'fulfilled' ? programs.value : new Map(),
+    programs: programs.status === 'fulfilled' ? programs.value : unreadable,
   };
 }
 
@@ -66,9 +65,9 @@ type Native = {
 export interface PillRecords {
   owner: string;
   /** What is open of the account's records; undefined once the account is not the open one. */
-  books(): PillBooks | undefined;
+  books(): RunningBooks | undefined;
   /** What the disk says, read without opening the books: on a start no screen may need them, least of all offline. */
-  saved(): Promise<PillBooks>;
+  saved(): Promise<RunningBooks>;
   /** Its listeners run after the one that cancels or plans the alert at the end of the rest. */
   onChange(fn: () => void): () => void;
   /** The app is in front again. */
@@ -103,7 +102,7 @@ export function createPill(native: Native | null, clock: () => number = Date.now
     watch(records: PillRecords) {
       if (!native?.showWorkout || !native.dismissWorkout) return;
       let last: string | undefined;
-      let start: PillBooks | undefined;
+      let start: RunningBooks | undefined;
       let ended = false;
       const refresh = () => {
         if (ended) return;

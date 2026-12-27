@@ -105,7 +105,7 @@ export function current(d: Draft, warmups?: ReadonlySet<string>): ReturnType<typ
   }
   if (first || !skipped.length) return first;
   const again = skipped.find(id => !warmups?.has(id) && d.blocks.some(g => g.some(e => e.sets.some(s => s.id === id && !s.done))));
-  return again ? current({ ...d, selected: again }, warmups) : undefined;
+  return again ? current({ ...d, selected: pointed({ at: again, through: 0, skipped: [] }) }, warmups) : undefined;
 }
 
 /** Goes on to the next set and leaves this one open, to be done later. Only the set to do now can be skipped. */

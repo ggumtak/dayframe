@@ -8,11 +8,13 @@ import {
   archive, changeBlocks, completeRemaining, current, type Draft, type Entry, mark, openDraft, packed, point, pointer, setCounts, skip, undoRemaining,
 } from './model.ts';
 import { warmupIds } from './program/live.ts';
-import { regularDraft, saveRegularDraft, type WorkoutPair } from './program/regular.ts';
-import { programDraft, saveProgramDraft } from './program/state.ts';
-import { finish, history, liveKey, liveOf, saveLive, type WorkoutBook, workoutPages } from './state.ts';
+import { saveRegularDraft, type WorkoutPair } from './program/regular.ts';
+import { dropRunning, finishRunning, keepPreferred, keepRunning, readRunning, undoPreferred, unreadable } from './program/runningBooks.ts';
+import { saveProgramDraft } from './program/state.ts';
+import { changed, createRunning, type RunningDraft } from './runningDraft.ts';
+import { finish, history, liveKey, liveOf, routines, saveEntry, saveLive, workoutPages } from './state.ts';
 import { restAlert, workoutPill } from './workoutPill.ts';
-import { applyPress as apply, createPresses, pressSaved, sessionName, workoutSteps } from './workoutPresses.ts';
+import { applyPress as apply, createPresses, sessionName, workoutSteps } from './workoutPresses.ts';
 
 const start = Date.UTC(2026, 2, 1);
 const HOUR = 3600_000, IDLE = 6 * HOUR;
@@ -39,7 +41,7 @@ const press = (n: number, kind: WorkoutPress['kind'], key: string, when = start 
 const steps = (d: Draft, meta: ExerciseGroups[] = []) => workoutSteps(d, meta, IDLE)!.split('\n').slice(1).map(row => row.split('\t'));
 /** On the button that stands there now. */
 const on = (d: Draft, row: ReturnType<typeof press>, meta: ExerciseGroups[] = []): WorkoutPress =>
-  ({ ...row, print: steps(d, meta).find(([id]) => id === packed(row.key))?.[3] ?? '' });
+  ({ ...row, print: (steps(d, meta).find(([id]) => id === packed(row.key))?.[3] ?? '') + (pointer(d.selected).skipped.includes(row.key) ? '*' : '') });
 const applyPress = (d: Draft, row: ReturnType<typeof press>, meta: ExerciseGroups[] = []) => apply(d, on(d, row, meta), meta);
 const applyPresses = (d: Draft, rows: ReturnType<typeof press>[]) => rows.reduce((next, row) => applyPress(next, row), d);
 /** The draft without what the presses note in it. */
@@ -165,6 +167,16 @@ test('a button records only the exercise and the numbers it showed', () => {
       assert.deepEqual(pointer(after.selected), { at: null, through: 1, skipped: [] });
     }
   }
+  // Two that a short fingerprint could not tell apart, and a set that has become a warm-up.
+  const named = (name: string, kg: string, reps: string) => begin({ [name]: [set(90, kg, reps), set()] });
+  const chest = named('가슴', '40', '20'), legs = named('Leg press', '90', '2');
+  legs.blocks[0][0].sets[0].id = chest.blocks[0][0].sets[0].id;
+  assert.equal(setCounts(apply(legs, on(chest, press(1, 'done', '가슴1'))).blocks).done, 0);
+  assert.equal(isDone(apply(first, on(first, press(1, 'done', 'a1')), notes(first, { a: 1 })), 'a1'), false);
+  // One skipped since comes round again by a button of its own.
+  const skipped = applyPress(first, press(1, 'skip', 'a1'));
+  assert.equal(isDone(apply(skipped, on(first, press(2, 'done', 'a1'))), 'a1'), false);
+  assert.equal(isDone(applyPress(skipped, press(2, 'done', 'a1')), 'a1'), true);
   // Its rest is no matter of what the button said, nor is another set.
   assert.equal(isDone(apply(change({ sets: [{ ...one, seconds: 5 }, { ...two, kg: '1' }] }), on(first, press(1, 'done', 'a1'))), 'a1'), true);
 });
@@ -186,6 +198,16 @@ test('any id a file brings back is told and noted whole', () => {
   assert.equal(workoutSteps(skipped, [], IDLE)!.split('\n')[0].split('\t').length, 5);
   assert.equal(at({ ...d, selected: point(null, odd) }), odd);
   assert.equal(isDone(applyPress({ ...d, selected: point(null, odd) }, press(1, 'done', odd)), odd), true);
+});
+
+test('no id can be taken for the note of a skipped set', () => {
+  let d = begin({ a: [set(), set()] });
+  const odd = 'b#p3:x';
+  d.blocks[0][0].sets.forEach((s, i) => { s.id = [odd, 'b'][i]; });
+  d = applyPresses(d, [press(1, 'skip', odd), press(2, 'skip', 'b')]);
+  assert.deepEqual([at(d), pointer(d.selected).skipped], [odd, [odd, 'b']]);
+  d = applyPress(d, press(3, 'skip', odd));
+  assert.deepEqual([at(d), pointer(d.selected)], ['b', { at: null, through: 3, skipped: ['b', odd] }]);
 });
 
 test('each press counts once: twice, late, together with a check in the app, or after a restart', () => {
@@ -256,26 +278,6 @@ const orb = (draft: Draft, exercises = notes(draft)): ProgramDraft => ({ ...plai
   program: { id: 'orb', day: { block: 1, week: 1, day: 1 }, expectedCursorId: 'p' } });
 const empty = (): WorkoutPair => ({ workouts: new Map(), programs: new Map() });
 
-test('without its screen the saved workout takes the press: plain, with notes, of a program', () => {
-  const d = begin({ a: [set(5), set(10), set(20)] });
-  const presses = [press(1, 'done', 'a2', start + 5, d.id), press(2, 'rest', String(start + 5), start + 9, d.id)].map(row => on(d, row));
-  const noNotes = pressSaved({ ...empty(), workouts: saveLive(new Map(), d, undefined) }, d.id, presses);
-  assert.equal(isDone(liveOf(noNotes.workouts)!, 'a2'), true);
-
-  const meta = notes(d, { a: 1 });
-  const noted = pressSaved(saveRegularDraft(empty(), plain(d, meta)), d.id, presses);
-  // Both books still say the same.
-  assert.equal(at(regularDraft(noted)!.draft, warmupIds(meta)), 'a3');
-  assert.equal(liveOf(noted.workouts)!.rest, null);
-  assert.equal(pointer(liveOf(noted.workouts)!.selected).through, 2);
-
-  const program = pressSaved({ ...empty(), programs: saveProgramDraft(new Map(), orb(d, meta)) }, d.id, presses);
-  assert.equal(isDone(programDraft(program.programs)!.draft, 'a2'), true);
-
-  // Another workout runs, or none.
-  for (const pair of [noted, program, empty()]) assert.deepEqual(pressSaved(pair, 'other', presses), pair);
-});
-
 test('the status bar gets the sets only from an app that has the buttons, and once the warm-ups are known', () => {
   const d = begin({ a: [set(5), set(10)] }), meta = notes(d, { a: 1 });
   const { workouts, programs } = saveRegularDraft(empty(), plain(d, meta));
@@ -284,158 +286,253 @@ test('the status bar gets the sets only from an app that has the buttons, and on
   assert.deepEqual([pill.alertTitle, pill.alertBody], [restAlert.title, restAlert.body]);
   assert.equal(workoutPill({ workouts, programs }, start)!.steps, undefined);
   assert.equal(workoutPill({ workouts, programs: undefined }, start, true)!.steps, undefined);
+  // A book that cannot be read may hold what is a warm-up, or the workout that really runs.
+  assert.equal(workoutPill({ workouts, programs: null }, start, true)!.steps, undefined);
   const running = saveProgramDraft(new Map(), orb(d, meta));
+  assert.equal(workoutPill({ workouts: null, programs: running }, start, true)!.steps, undefined);
+  // Changed by an older app, its notes are of another workout.
+  const other = saveLive(workouts, { ...d, lastAction: start + 1 }, d.id);
+  assert.equal(workoutPill({ workouts: other, programs }, start, true)!.steps, undefined);
   assert.equal(workoutPill({ workouts: new Map(), programs: running }, start, true)!.steps, pill.steps);
 });
 
 /** An app with a saved workout, and Android with its presses. */
-function phone(first = begin({ a: [set(), set(), set()] })) {
-  let list: WorkoutPress[] = [];
+function phone(first = begin({ a: [set(), set(), set()] }), pair: WorkoutPair = { ...empty(), workouts: saveLive(new Map(), first, undefined) }) {
+  const kept = readRunning(pair, first.id)!;
+  let list: WorkoutPress[] = [], held: Promise<void> | undefined;
+  const all = new Map<string, RunningDraft>();
   const it = {
-    first, book: saveLive(new Map(), first, undefined) as WorkoutBook, broken: false, wrote: 0, answered: [] as number[],
-    during: () => {},
+    first, pair, broken: false, deaf: 0, wrote: 0, answered: [] as number[], during: () => {},
     press(...more: ReturnType<typeof press>[]) {
-      list = [...list, ...more.map(row => on(first, { ...row, session: row.session.includes(' ') ? row.session : sessionName('me', row.session === 's' ? first.id : row.session) }))];
+      list = [...list, ...more.map(row => on(kept.draft, { ...row, session: row.session.includes(' ') ? row.session : sessionName('me', row.session === 's' ? first.id : row.session) }, kept.exercises))];
     },
-    draft: () => liveOf(it.book)!,
+    kept: () => readRunning(it.pair, first.id)!,
+    draft: () => it.kept().draft,
     left: () => list.length,
-    presses: createPresses({
-      workoutPresses: () => list,
-      workoutPressesDone(ns) { it.answered.push(...ns); list = list.filter(row => !ns.includes(row.n)); },
-    }),
-    async save(session: string, rows: WorkoutPress[]) {
-      await null;
+    /** Holds each write up until the returned function is called. */
+    hold() {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return () => { held = undefined; resolve(); };
+    },
+    async change(fn: (pair: WorkoutPair) => WorkoutPair) {
+      await held;
       if (it.broken) throw new Error('disk');
       it.wrote++;
-      it.book = pressSaved({ workouts: it.book, programs: new Map() }, session, rows).workouts;
+      it.pair = fn(it.pair);
       it.during();
     },
-    apply: (owner = 'me') => it.presses.apply(owner, it.save),
+    presses: createPresses({
+      workoutPresses() { if (it.deaf) { it.deaf--; throw new Error('busy'); } return list; },
+      workoutPressesDone(ns) { it.answered.push(...ns); list = list.filter(row => !ns.includes(row.n)); },
+    }),
+    /** The workout as each screen and each press gets it (runningStore.ts). */
+    find(id: string) {
+      const kept = readRunning(it.pair, id);
+      if (!kept) return null;
+      const there = all.get(id);
+      there?.refresh(kept);
+      if (there) return there;
+      const made = createRunning(kept, {
+        write: (where, { draft, meta }) => it.change(now => keepRunning(now, where, draft, meta)),
+        note: async () => {},
+        presses: () => it.presses.read('me', id), answer: rows => it.presses.done(rows),
+      }, () => { all.delete(id); }, () => start);
+      all.set(id, made);
+      return made;
+    },
+    open: () => it.find(first.id)!,
+    kepts: () => all.size,
+    apply: (owner = 'me') => it.presses.apply(owner, async () => it.find),
+    finish: (last = false) => it.open().end(({ draft, meta }, where) => it.change(now =>
+      finishRunning(keepRunning(now, where, draft, meta), where.place, draft, last ? draft.lastAction : start + HOUR, false, false))),
+    ended: () => history(it.pair.workouts).find(entry => entry.id === first.id),
   };
   return it;
 }
+const checked = (d: Draft) => d.blocks.flat().flatMap(ex => ex.sets.map(s => s.done));
+const check = (it: RunningDraft, id: string, when = start) => it.update(now => changed(now, mark(now.draft, id, when, now.warmups)));
+
+test('a press goes into the workout wherever that is kept: plain, with notes, in a program', async () => {
+  const d = begin({ a: [set(5), set(10), set(20)] }), meta = notes(d, { a: 1 });
+  for (const pair of [undefined, saveRegularDraft(empty(), plain(d, meta)), { ...empty(), programs: saveProgramDraft(new Map(), orb(d, meta)) }]) {
+    const app = phone(d, pair);
+    app.press(press(1, 'done', 'a2', start + 5), press(2, 'rest', String(start + 5), start + 9));
+    await app.apply();
+    const { draft, exercises, sure } = app.kept();
+    assert.deepEqual([app.left(), isDone(draft, 'a2'), draft.rest, pointer(draft.selected).through, sure], [0, true, null, 2, true]);
+    assert.equal(at(draft, warmupIds(exercises)), pair ? 'a3' : 'a1');
+  }
+});
 
 test('a press is answered only once it is saved, and what cannot be saved waits', async () => {
   const app = phone();
   app.press(press(1, 'done', 'a1'), press(2, 'skip', 'a2'));
   app.broken = true;
   await app.apply();
-  assert.deepEqual([app.answered, app.left(), app.presses.waiting('me')], [[], 2, true]);
+  assert.deepEqual([app.answered, app.left(), app.open().now().failed, checked(app.draft())], [[], 2, true, [false, false, false]]);
   app.broken = false;
-  let told = 0;
-  app.presses.onDone(() => { told++; assert.equal(app.presses.waiting('me'), false); });
   await Promise.all([app.apply(), app.apply()]);
-  assert.deepEqual([app.answered, app.wrote, told, at(app.draft())], [[1, 2], 1, 1, 'a3']);
+  assert.deepEqual([app.answered, app.wrote, at(app.draft())], [[1, 2], 1, 'a3']);
   // One that comes in the middle is not left lying.
-  app.during = () => { app.during = () => {}; app.press(press(4, 'done', 'a2')); void app.apply(); };
+  app.during = () => { app.during = () => {}; app.press({ ...press(4, 'rest', String(start + 180_000)) }); void app.apply(); };
   app.press(press(3, 'done', 'a3'));
   await app.apply();
-  assert.deepEqual([app.answered.at(-1), app.left(), at(app.draft())], [4, 0, undefined]);
+  assert.deepEqual([app.answered.at(-1), app.left(), app.draft().rest, app.kepts()], [4, 0, null, 0]);
 });
 
 test('a press for a workout that is over is dropped, those for the next one are not', async () => {
   const app = phone();
   app.press(press(1, 'done', 'a1', start, 'gone'), press(2, 'done', 'a1'), press(3, 'done', 'a2'));
   await app.apply();
-  assert.deepEqual([app.answered, isDone(app.draft(), 'a1'), isDone(app.draft(), 'a2'), app.left()], [[1, 2, 3], true, true, 0]);
+  assert.deepEqual([app.answered, checked(app.draft()), app.left()], [[1, 2, 3], [true, true, false], 0]);
 });
 
 test('a press waits for the account it was made in', async () => {
   const app = phone();
-  app.press(press(1, 'done', 'a1', start, 'her ' + app.first.id), press(2, 'done', 'a1'), press(3, 'done', 'a2', start, 'her ' + app.first.id));
+  app.press(press(1, 'done', 'a1', start, 'her ' + app.first.id), press(2, 'done', 'a1'));
   await app.apply();
-  assert.deepEqual([app.answered, app.left(), isDone(app.draft(), 'a2')], [[2], 2, false]);
-  assert.deepEqual([app.presses.waiting('me'), app.presses.waiting('her')], [false, true]);
-  assert.deepEqual(app.presses.take(app.first.id), []);
-  app.presses.over(app.first.id);
-  assert.equal(app.left(), 2);
+  assert.deepEqual([app.answered, app.left(), app.presses.read('me'), app.presses.read('her').length], [[2], 1, [], 1]);
+  await app.finish();
+  assert.equal(app.left(), 1);
   await app.apply('her');
-  assert.deepEqual([app.answered, app.left(), isDone(app.draft(), 'a2')], [[2, 1, 3], 0, true]);
+  assert.equal(app.left(), 0);
 });
 
-test('what a screen takes to the end with it is answered once it has ended', async () => {
+test('a check and a press while a save is still going on are both saved, whoever shows the workout', async () => {
   const app = phone();
-  await app.apply();
-  app.press(press(1, 'done', 'a1'), press(2, 'done', 'a2'));
-  assert.deepEqual(app.presses.take(app.first.id).map(row => row.n), [1, 2]);
-  assert.equal(app.left(), 2);
-  let told = 0;
-  app.presses.onDone(() => { told++; });
-  // One more, after the last look: the workout is over.
-  app.press(press(3, 'done', 'a3'));
-  app.presses.over(app.first.id);
-  assert.deepEqual([app.answered, app.left(), told, app.wrote], [[1, 2, 3], 0, 1, 0]);
-});
-
-test('a screen that opened while a press was being saved has to save it as well, before it is answered', async () => {
-  const app = phone();
-  const write = Promise.withResolvers<void>();
   app.press(press(1, 'done', 'a1'));
-  const seen = app.presses.seen();
-  app.during = () => { app.presses.open(app.first.id, seen, () => write.promise); };
+  let release = app.hold();
   const applied = app.apply();
   await new Promise(done => { setImmediate(done); });
-  assert.deepEqual([app.wrote, app.answered], [1, []]);
-  write.resolve();
-  await applied;
-  assert.deepEqual(app.answered, [1]);
-});
-
-test('an open screen takes the press itself, and while it cannot the press waits', async () => {
-  const app = phone();
-  const got: number[][] = [];
-  let ready = false, saved!: () => void;
-  const close = app.presses.open(app.first.id, app.presses.seen(), rows => {
-    if (!ready) return;
-    got.push(rows.map(row => row.n));
-    return new Promise(done => { saved = done; });
-  });
-  app.press(press(1, 'done', 'a1'));
-  await app.apply();
-  assert.deepEqual([got, app.left(), app.wrote], [[], 1, 0]);
-  ready = true;
-  const applied = app.apply();
-  await null;
-  assert.deepEqual([got, app.answered], [[[1]], []]);
-  saved();
-  await applied;
-  assert.deepEqual([app.answered, app.wrote], [[1], 0]);
+  const close = app.open().open();
+  void check(app.open(), 'a2');
   close();
-  app.press(press(2, 'done', 'a2'));
+  release();
+  await applied;
+  assert.deepEqual([app.answered, checked(app.draft())], [[1], [true, true, false]]);
+  // Two screens, of which one goes.
+  const stays = app.open(), one = stays.open();
+  app.open().open()();
+  app.press(press(2, 'skip', 'a3'));
   await app.apply();
-  assert.equal(app.wrote, 1);
+  assert.equal(app.open(), stays);
+  // Changes made while a save goes on are one save after it.
+  release = app.hold();
+  const wrote = app.wrote;
+  void check(stays, 'a3');
+  await new Promise(done => { setImmediate(done); });
+  void check(stays, 'a1');
+  void check(stays, 'a2');
+  release();
+  await stays.save();
+  assert.deepEqual([checked(app.draft()), app.wrote - wrote], [[false, false, true], 2]);
+  one();
+  assert.equal(app.kepts(), 0);
 });
 
-test('a screen that read the workout before a press was saved is told of it', async () => {
-  const told: number[][] = [];
-  const screen = (rows: WorkoutPress[]) => { told.push(rows.map(row => row.n)); return Promise.resolve(); };
-  // It opens while the press is being saved.
+test('what could not be saved outlives its screen, and is saved with the next change', async () => {
+  const app = phone(), close = app.open().open();
+  app.broken = true;
+  await check(app.open(), 'a1').catch(() => {});
+  close();
+  assert.deepEqual([app.open().now().failed, checked(app.open().now().draft)], [true, [true, false, false]]);
+  app.broken = false;
+  await app.open().save();
+  await null;
+  assert.deepEqual([checked(app.draft()), app.kepts()], [[true, false, false], 0]);
+});
+
+test('a workout ends with all that was pressed, and only that is answered', async () => {
+  for (const last of [false, true]) {
+    const app = phone(), close = app.open().open();
+    void check(app.open(), 'a1');
+    app.press(press(1, 'done', 'a2', start + 5 * HOUR));
+    const release = app.hold(), finishing = app.finish(last);
+    await new Promise(done => { setImmediate(done); });
+    release();
+    // One more, after the last look: the workout is over.
+    app.during = () => { if (app.ended()) app.press(press(2, 'done', 'a3')); };
+    await finishing;
+    assert.deepEqual([app.ended()!.blocks[0][0][1].map(s => s[3]), app.ended()!.end], [[true, true, false], last ? start + 5 * HOUR : start + HOUR]);
+    assert.deepEqual([app.answered, app.left()], [[1], 1]);
+    close();
+    await app.apply();
+    assert.deepEqual([app.answered, app.kepts()], [[1, 2], 0]);
+  }
+});
+
+test('while Android cannot say what was pressed, or the disk fails, the workout runs on', async () => {
   const app = phone();
   app.press(press(1, 'done', 'a1'));
-  const seen = app.presses.seen();
-  app.during = () => { app.presses.open(app.first.id, seen, screen); };
+  app.deaf = 2;
+  await assert.rejects(app.finish());
+  app.broken = true;
+  await assert.rejects(app.finish());
+  assert.deepEqual([app.answered, app.ended(), app.open().now().ending, app.open().now().failed], [[], undefined, false, true]);
+  app.broken = false;
+  app.deaf = 1;
+  await app.finish();
+  assert.deepEqual([app.answered, app.ended()!.blocks[0][0][1].map(s => s[3])], [[1], [true, false, false]]);
+  const other = phone();
+  other.deaf = 2;
+  const discard = () => other.open().end((_now, where) => other.change(pair => dropRunning(pair, where.place, other.first.id)));
+  await assert.rejects(discard());
+  assert.equal(other.draft().id, other.first.id);
+  await discard();
+  assert.equal(liveOf(other.pair.workouts), null);
+});
+
+test('without its notes a workout takes no press but at its end, and then only for the same numbers', async () => {
+  const d = begin({ a: [set(5), set(10, '20', '30'), set(20)] }), meta = notes(d, { a: 1 }, ['a']);
+  const app = phone(d, saveRegularDraft(empty(), plain(d, meta))), { pair } = app;
+  app.press(press(1, 'done', 'a2'), press(2, 'done', 'a3'));
+  app.pair = { ...pair, programs: unreadable };
+  const close = app.open().open();
   await app.apply();
-  assert.deepEqual(told, [[1]]);
-  // It read the workout before, and is there only after.
-  const slow = phone();
-  slow.press(press(1, 'done', 'a1'), press(2, 'done', 'a2'));
-  const before = slow.presses.seen();
-  await slow.apply();
-  slow.presses.open(slow.first.id, before, screen);
-  assert.deepEqual(told, [[1], [1, 2]]);
-  // This one has them already.
-  slow.presses.open(slow.first.id, slow.presses.seen(), screen);
-  assert.equal(told.length, 2);
+  assert.deepEqual([app.left(), app.wrote, app.kept().sure], [2, 0, false]);
+  // Its screen stays open, and has them once they can be read again.
+  app.pair = pair;
+  await app.apply();
+  assert.deepEqual([app.left(), checked(app.draft()), app.open().now().noted], [0, [false, true, true], true]);
+  close();
+  // Edited without them, they are of another workout.
+  const lost = phone(d, saveRegularDraft(empty(), plain(d, meta)));
+  lost.press(press(1, 'done', 'a2'), press(2, 'done', 'a3'));
+  lost.pair = { ...lost.pair, programs: unreadable };
+  const shut = lost.open().open();
+  await lost.open().update(now => changed(now, { ...now.draft, blocks: now.draft.blocks.map(g => g.map(ex => ({ ...ex, sets: ex.sets.map(s => s.id === 'a3' ? { ...s, kg: '1' } : s) }))) }));
+  lost.pair = { ...lost.pair, programs: pair.programs };
+  await lost.apply();
+  assert.equal(lost.left(), 2);
+  await lost.finish();
+  assert.deepEqual([lost.left(), lost.ended()!.blocks[0][0][1].map(s => s[3])], [0, [false, true, false]]);
+  shut();
+});
+
+test('a routine changed for good during a workout stays so when the workout is saved again, and can be undone', () => {
+  const plan: Entry = { id: 'plan', start: 0, end: 0, name: '구름', blocks: [[['a', [['20', '8', 90, false]]]]] };
+  const next: Entry = { ...plan, blocks: [[['b', [['20', '8', 90, false]]]]] };
+  const d = openDraft(plan, true, [], start);
+  const pair: WorkoutPair = { ...empty(), workouts: saveLive(saveEntry(new Map(), plan), d, undefined) };
+  for (const where of [{ place: 'plain', date: '' }, { place: 'noted', date: '2026-03-01' }] as const) {
+    const about = where.place === 'noted' ? notes(d) : [];
+    const saved = keepPreferred(keepRunning(pair, where, d, about), where, d, about, { source: plan, next });
+    // The copy in memory still names the routine as it was.
+    const later = keepRunning(saved.pair, where, mark(d, d.blocks[0][0].sets[0].id, start + 5), about);
+    assert.deepEqual([liveOf(later.workouts)!.source, routines(later.workouts)], [next, [next]]);
+    const back = undoPreferred(later, where.place, saved.undo!);
+    assert.deepEqual([liveOf(back.workouts)!.source, routines(back.workouts), checked(liveOf(back.workouts)!)], [plan, [plan], [true]]);
+  }
 });
 
 test('an installed app without the buttons is left alone', async () => {
   const never = () => assert.fail('nothing to save');
   for (const native of [null, {}, { workoutPresses: () => [press(1, 'done', 'a1', 1, 's s')] }]) {
     const presses = createPresses(native as Parameters<typeof createPresses>[0]);
-    assert.equal(presses.waiting('s'), false);
+    assert.deepEqual(presses.read('s'), []);
     await presses.apply('s', never);
-    presses.retry();
-    presses.over('s');
+    presses.done([]);
   }
 });
 

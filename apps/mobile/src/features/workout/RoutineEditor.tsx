@@ -215,7 +215,7 @@ function ReadyRoutine(props: WorkoutEditorProps & { readable: boolean }) {
   }, [edit]);
   useEffect(() => { if (!focused) edit.keep(); }, [focused, edit]);
   return <>
-    <Editor live={false} initial={edit.initial} details={edit.details} links={edit.links} onRoutineEdit={edit.change}
+    <Editor initial={edit.initial} details={edit.details} links={edit.links} onRoutineEdit={edit.change}
       unfinished={edit.unfinished} onNewExercise={edit.newExercise}
       {...{ focused, plans, tips, logs, journal }} view={programs.view}
       openWeeks={name => programs.weeks(name)}

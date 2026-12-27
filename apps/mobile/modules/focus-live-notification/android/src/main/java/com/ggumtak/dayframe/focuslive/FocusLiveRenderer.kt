@@ -361,6 +361,17 @@ internal object FocusLiveRenderer {
    */
   class Leaving(val at: Long, val until: Long, val buttons: List<Pair<String, PendingIntent>>, val told: PendingIntent)
 
+  private fun open(ctx: Context, link: String): PendingIntent = PendingIntent.getActivity(
+    ctx,
+    REQ_OPEN_FOCUS,
+    Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+      setPackage(ctx.packageName)
+      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    },
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+  fun openWorkout(ctx: Context) = open(ctx, "dayframe:///workout")
+
   private fun notification(
     ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null,
   ): Notification {
@@ -370,23 +381,8 @@ internal object FocusLiveRenderer {
     val accentInt = accentInt(ctx, state.accentColor)
     val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
-    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(
-      when {
-        state.workout -> "dayframe:///workout"
-        state.routine -> "dayframe:///"
-        else -> "dayframe:///focus"
-      },
-    )).apply {
-      setPackage(ctx.packageName)
-      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    }
     // One UI hides a Live Update that opens nothing, so this is always an activity.
-    val contentPendingIntent = PendingIntent.getActivity(
-      ctx,
-      REQ_OPEN_FOCUS,
-      openIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
+    val contentPendingIntent = if (state.workout) openWorkout(ctx) else open(ctx, if (state.routine) "dayframe:///" else "dayframe:///focus")
 
     val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
       .setSmallIcon(resolveSmallIcon(ctx))
@@ -443,7 +439,7 @@ internal object FocusLiveRenderer {
     if (leaving != null) {
       for ((words, intent) in leaving.buttons) builder.addAction(0, words, intent)
       // Where the phone hides what notifications say on its lock screen, no exercise and no number shows either.
-      builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicWorkout(ctx, state, leaving, contentPendingIntent))
+      builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicWorkout(ctx, state, contentPendingIntent))
       builder.setContentText(state.subtitle.ifEmpty { state.badgeText }).setSubText(null).setDeleteIntent(leaving.told)
         .setTimeoutAfter((leaving.at - now).coerceAtLeast(1L))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -478,13 +474,12 @@ internal object FocusLiveRenderer {
     return notification
   }
 
-  /** The clock, whether it is a rest, and the buttons. */
-  private fun publicWorkout(ctx: Context, state: LiveState, leaving: Leaving, open: PendingIntent): Notification =
+  /** The clock and whether it is a rest. No buttons: whoever holds the locked phone could press them. */
+  private fun publicWorkout(ctx: Context, state: LiveState, open: PendingIntent): Notification =
     NotificationCompat.Builder(ctx, CHANNEL_ID)
       .setSmallIcon(resolveSmallIcon(ctx)).setColor(accentInt(ctx, state.accentColor)).setContentTitle(state.badgeText)
       .setCategory(CATEGORY_STOPWATCH).setOngoing(true).setSilent(true).setContentIntent(open)
       .setUsesChronometer(true).setChronometerCountDown(state.isCountdown).setWhen(state.targetEpochMs).setShowWhen(true)
-      .apply { for ((words, intent) in leaving.buttons) addAction(0, words, intent) }
       .build()
 
   /** Android 17's timer template: the system itself counts the critical metric down in the status-bar chip. */
@@ -677,7 +672,7 @@ internal object FocusLiveRenderer {
     if (hex.isBlank() || prefs.getString("accentColor", null) == hex) return
     prefs.edit().putString("accentColor", hex).apply()
     runCatching { redraw(app) }
-    runCatching { WorkoutLive.redraw(app) }
+    runCatching { WorkoutLive.recolor(app) }
   }
 
   /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */
@@ -687,7 +682,7 @@ internal object FocusLiveRenderer {
   fun accentInt(context: Context, hex: String): Int =
     runCatching { Color.parseColor(hex) }.getOrElse { ContextCompat.getColor(context, R.color.dayframe_focus_accent) }
 
-  private fun resolveSmallIcon(ctx: Context): Int {
+  fun resolveSmallIcon(ctx: Context): Int {
     val resId = ctx.resources.getIdentifier("notification_icon", "drawable", ctx.packageName)
     return if (resId != 0) resId else ctx.applicationInfo.icon
   }

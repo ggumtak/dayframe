@@ -18,7 +18,7 @@ type ReviewProps = {
   /** Stands above the buttons. */
   extra?: ReactElement;
   width: number; height: number;
-  jump(issue: Issue): void; save(update?: boolean, end?: number): void; discard(): void;
+  jump(issue: Issue): void; save(update?: boolean, last?: boolean): void; discard(): void;
 };
 
 /** Far enough from the moment before to be a press of its own. */
@@ -47,13 +47,13 @@ function Review({ draft, counts, busy, stale, large, width, height, jump: go, sa
   const answered = useRef(0);
   const settled = () => apart(answered.current);
   const jump = (issue: Issue) => { if (settled()) go(issue); };
-  const save = (update?: boolean, end?: number) => { if (settled()) store(update, end); };
+  const save = (update?: boolean, last?: boolean) => { if (settled()) store(update, last); };
   const discard = () => { if (settled()) drop(); };
   const valid = !!draft.name.trim() && (counts.count > 0 || draft.blocks.some(g => g.some(ex => ex.sets.some(s => s.done))));
   const options = <View style={{ gap: 4, marginTop: space.sm }}>
     {draft.source && valid && <Button label="루틴에도 반영" kind="ghost" disabled={busy} onPress={() => save(true)} />}
     {stale && counts.done > 0 && <Button label="마지막 세트 시간에 마치기" kind="ghost" disabled={busy}
-      onPress={() => save(false, draft.lastAction)} />}
+      onPress={() => save(false, true)} />}
     <Link text="기록 없이 끝내기" danger run={discard} />
   </View>;
   const row = (item: Issue, detail: string) => <Pressable accessibilityRole="button" accessibilityLabel={item.name + ', ' + detail}

@@ -10,7 +10,6 @@ test('workout rest has its own Android channel, queue, identifier and cancellati
     export const setNotificationChannelAsync = async () => {};
     export const scheduled = new Map();
     export const scheduleNotificationAsync = async r => scheduled.set(r.identifier, r);
-    export const getAllScheduledNotificationsAsync = async () => [...scheduled.values()];
     export const cancelScheduledNotificationAsync = async id => scheduled.delete(id);
   `;
   const hooks = registerHooks({ resolve(specifier, context, next) {
@@ -27,13 +26,13 @@ test('workout rest has its own Android channel, queue, identifier and cancellati
     const schedule = (key: 'workout' | 'focus' | 'rest', plus = 0) => scheduleAlert(key, at + plus, key, '');
     await Promise.all([schedule('focus'), schedule('rest'), schedule('workout'), schedule('workout', 15000)]);
     assert.equal(scheduled.size, 3);
-    const id = 'dayframe-workout-' + (at + 15000), workout = scheduled.get(id);
+    const workout = scheduled.get('dayframe-workout');
     assert.equal(workout.trigger.date, at + 15000);
     assert.equal(workout.trigger.channelId, 'workout-rest');
     assert.equal(workout.content.sound, true);
     assert.equal(scheduled.get('dayframe-rest').content.sound, false);
     await cancelAlert('rest');
-    assert.equal(scheduled.get(id), workout);
+    assert.equal(scheduled.get('dayframe-workout'), workout);
     await Promise.all([schedule('workout'), cancelAlert('workout')]);
     assert.deepEqual([...scheduled.keys()], ['dayframe-focus']);
   } finally { hooks.deregister(); }

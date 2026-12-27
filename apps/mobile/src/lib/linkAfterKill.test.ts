@@ -10,17 +10,18 @@ const run = async (contents: string): Promise<string> => {
   return (await mods.android.mainActivity({ modResults: { contents }, modRequest: {} })).modResults.contents;
 };
 
-test('a link that comes before the app runs is the one it starts from', async () => {
+test('a link that comes before a screen runs is the one it starts from, also with React started by a widget', async () => {
   const once = await run(activity);
-  assert.match(once, /if \(intent\.data != null && reactHost\?\.currentReactContext == null\) setIntent\(intent\)\n\s+super\.onNewIntent\(intent\)/);
-  assert.equal(once.replace(/ {2}override fun onNewIntent[\s\S]*?\n {2}\}\n\n/, ''), activity);
+  assert.match(once, /if \(intent\.data != null && \(!wasInFront \|\| reactHost\?\.currentReactContext == null\)\) setIntent\(intent\)\n\s+super\.onNewIntent\(intent\)/);
+  assert.match(once, /super\.onResume\(\)\n\s+wasInFront = true/);
+  assert.equal(once.replace(/ {2}private var wasInFront[\s\S]*?\n {2}\}\n\n/, ''), activity);
   assert.equal(await run(once), once);
   assert.equal(await run(activity.replace(/\n/g, '\r\n')), once);
 });
 
 test('a MainActivity that Expo writes otherwise stops the build instead of losing the link', async () => {
   await assert.rejects(run('class MainActivity : AppCompatActivity() {\n}\n'));
-  await assert.rejects(run(activity.replace('fun onCreate', 'fun onNewIntent')));
+  for (const other of ['fun onNewIntent', 'fun onResume']) await assert.rejects(run(activity.replace('fun onCreate', other)));
 });
 
 test('the app uses that plugin', () => {

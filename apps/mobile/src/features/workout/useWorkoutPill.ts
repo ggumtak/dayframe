@@ -2,10 +2,11 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { recordDisk } from '@/features/sync/disk';
-import { onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
+import { onRecordChange, recordOwner } from '@/features/sync/storage';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { programDiskPrefix } from './program/replica';
+import { runningBooks } from './runningStore';
 import { workoutPrefix } from './state';
 import { createPill, savedBooks } from './workoutPill';
 
@@ -25,7 +26,7 @@ export function useWorkoutPill(owner: string | undefined, loading: boolean) {
     if (!owner) return;
     return pill.watch({
       owner,
-      books: () => recordOwner() === owner ? { workouts: workoutSnapshot(owner), programs: programSnapshot(owner) } : undefined,
+      books: () => recordOwner() === owner ? runningBooks(owner) : undefined,
       saved: () => savedBooks(recordDisk.getStrict, owner),
       onChange(fn) {
         const stops = [workoutPrefix(owner), programDiskPrefix(owner)].map(key => onRecordChange(key, fn));

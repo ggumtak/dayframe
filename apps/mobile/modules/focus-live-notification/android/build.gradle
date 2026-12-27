@@ -16,13 +16,5 @@ android {
 
 dependencies {
   implementation 'androidx.core:core:1.17.0'
-  // The alert at the end of a rest goes into its schedule (WorkoutAlert). Expo links the library built or as its source.
-  def notifications = rootProject.findProject(':expo-notifications')
-  if (notifications) {
-    implementation notifications
-  } else {
-    def installed = new groovy.json.JsonSlurper().parse(file('../../../node_modules/expo-notifications/package.json'))
-    implementation "host.exp.exponent:expo.modules.notifications:${installed.version}"
-  }
   testImplementation 'junit:junit:4.13.2'
 }

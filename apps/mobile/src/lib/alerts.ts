@@ -61,49 +61,39 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
   return pending[key];
 }
 
-/**
- * Each rest has an alert of its own name, the same one Android gives it for a button in the status bar (WorkoutAlert.kt).
- * So a late one never sounds for the next rest, and a new one is there before the old one goes.
- */
-const WORKOUT = 'dayframe-workout';
-const named = (key: AlertKey, at: number) => key === 'workout' ? WORKOUT + '-' + at : 'dayframe-' + key;
-/** Set by this run of the app, should Android not say what is waiting. */
-const workoutAlerts = new Set<string>();
-async function clearWorkoutAlerts(keep?: string) {
-  const waiting = await Notifications.getAllScheduledNotificationsAsync().then(rows => rows.map(row => row?.identifier), () => []);
-  // Up to 3.10.0 all had the name alone.
-  const mine = waiting.filter(id => id === WORKOUT || id?.startsWith(WORKOUT + '-'));
-  for (const id of new Set([...mine, ...workoutAlerts])) {
-    if (id === keep) continue;
-    await Notifications.cancelScheduledNotificationAsync(id);
-    workoutAlerts.delete(id);
-  }
+let workoutAlertSet = false;
+async function workoutAlertWaits(at: number) {
+  const requests = await Notifications.getAllScheduledNotificationsAsync();
+  const waiting = requests.find(item => item?.identifier === 'dayframe-workout');
+  return (waiting?.trigger as { value?: unknown } | null | undefined)?.value === at;
 }
 
 /** Schedules the alert for `key`, replacing one already waiting. The system delivers it even if the app is closed. */
 export async function scheduleAlert(key: AlertKey, at: number, title: string, body: string): Promise<void> {
   if (!Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) return;
   const request = ++revision[key];
-  if (!supported) return;
-  const allowed = at > Date.now() && await prepareAlerts();
+  // A start of the app sets the alert of a running rest again. The one already waiting for that moment stays until the
+  // new one takes its place: with little left, the rest could end in between.
+  if (supported && key === 'workout') {
+    // Only an earlier run of the app can have left one for the same moment; a change made now must not wait for the look.
+    const first = !workoutAlertSet;
+    workoutAlertSet = true;
+    await enqueue(key, async () => {
+      if (!first || !await workoutAlertWaits(at).catch(() => false)) await Notifications.cancelScheduledNotificationAsync('dayframe-workout');
+    });
+  }
+  if (!supported || at <= Date.now() || !(await prepareAlerts())) return;
   await enqueue(key, async () => {
-    if (request !== revision[key]) return;
-    if (!allowed || at <= Date.now()) {
-      if (key === 'workout') await clearWorkoutAlerts(named(key, at));
-      return;
-    }
     const silent = key !== 'workout' && quiet;
     const channelId = key === 'workout' ? WORKOUT_CHANNEL : silent ? QUIET_CHANNEL : CHANNEL;
     if (key === 'workout' && Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(WORKOUT_CHANNEL, {
         name: '운동 휴식', importance: AndroidImportance.HIGH, vibrationPattern: [0, 200, 100, 200],
       });
-      if (request !== revision[key]) return;
     }
-    const identifier = named(key, at);
-    if (key === 'workout') workoutAlerts.add(identifier);
+    if (request !== revision[key] || at <= Date.now()) return;
     await Notifications.scheduleNotificationAsync({
-      identifier,
+      identifier: 'dayframe-' + key,
       content: { title, body, sound: !silent },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -111,7 +101,6 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
         ...(Platform.OS === 'android' ? { channelId } : {}),
       },
     });
-    if (key === 'workout') await clearWorkoutAlerts(identifier);
   });
 }
 
@@ -130,5 +119,5 @@ export async function waitingAlerts(): Promise<Partial<Record<AlertKey, { at: nu
 export async function cancelAlert(key: AlertKey): Promise<void> {
   if (!supported) return;
   revision[key]++;
-  await enqueue(key, () => key === 'workout' ? clearWorkoutAlerts() : Notifications.cancelScheduledNotificationAsync('dayframe-' + key));
+  await enqueue(key, () => Notifications.cancelScheduledNotificationAsync('dayframe-' + key));
 }

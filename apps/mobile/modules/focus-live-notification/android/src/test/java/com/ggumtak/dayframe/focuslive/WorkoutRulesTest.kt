@@ -197,4 +197,16 @@ class WorkoutRulesTest {
     // The clock was set back since the workout began.
     assertTrue(nextWorkoutDraw(workout(), start - 5 * min, minutes = true) > start - 5 * min)
   }
+
+  @Test fun theAlertRingsOnceForTheRestThatIsOn() {
+    assertEquals(9_000L, restAlarm(set = 0, end = 9_000, now = 5_000))
+    // Longer, shorter, or over.
+    assertEquals(12_000L, restAlarm(set = 9_000, end = 12_000, now = 5_000))
+    assertEquals(0L, restAlarm(set = 9_000, end = 0, now = 5_000))
+    // Its alarm is on its way: nothing that is heard now takes it back.
+    assertEquals(9_000L, restAlarm(set = 9_000, end = 9_000, now = 9_100))
+    // It has rung, or ended before it was heard of.
+    assertEquals(0L, restAlarm(set = 0, end = 9_000, now = 9_100))
+    assertEquals(0L, restAlarm(set = 9_000, end = 8_000, now = 8_500))
+  }
 }
