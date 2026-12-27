@@ -589,8 +589,6 @@ export function UpcomingScreen({ view, setStoredView }: {
           </Pressable>
         </View>
       ) : null}
-
-      {pasteBanner}
     </>
   ) : null;
 
@@ -637,6 +635,8 @@ export function UpcomingScreen({ view, setStoredView }: {
       ) : (
         <>
           {shortWindow && !isLoading ? null : weekControls}
+          {/* Never in the list: scrolled away, it could not show that something was copied. */}
+          {pasteBanner}
 
           {isLoading ? <Loading /> : (
             <ScreenKeyboardAvoid scroll={listScroll}>
