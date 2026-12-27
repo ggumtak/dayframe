@@ -23,6 +23,20 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
   readPage: (key: string, raw: unknown) => Page,
   receivePages: (book: Book<Page>, rows: Incoming[], sent: Map<string, Change<Page>>, blocked?: Set<string>) => Book<Page>) {
   const protection = '.protected';
+  /** One row from the disk, checked whole. Throws what this version cannot read. */
+  function readRow(key: string, raw: string): ReplicaPage<Page> {
+    const row = JSON.parse(raw);
+    if (!matches(key) || !object(row) || row.version !== 1 || typeof row.revision !== 'number'
+      || Object.keys(row).some(k => !['version', 'revision', 'base', 'pending', 'unconfirmed', 'imported', 'blocked'].includes(k))
+      || !Number.isSafeInteger(row.revision) || row.revision < 0
+      || (!row.base && !row.pending && !(validIds(row.blocked) && row.blocked.length))
+      || (row.revision === 0) !== (row.base === undefined) || (row.imported !== undefined && !validIds(row.imported))
+      || (row.blocked !== undefined && !validIds(row.blocked))) throw new Error('Unreadable account data');
+    if (row.base !== undefined) readPage(key, row.base);
+    if (row.pending !== undefined) readPage(key, row.pending);
+    if (row.unconfirmed !== undefined) readPage(key, row.unconfirmed);
+    return row as ReplicaPage<Page>;
+  }
   async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>(), inventory?: readonly string[], _damaged?: Set<string>): Promise<Book<Page>> {
     const prefix = prefixFor(owner);
     const keys = (inventory ?? await disk.getAllKeys()).filter(key => key.startsWith(prefix));
@@ -30,22 +44,13 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
     if (!keys.length) return book;
     for (const [name, raw] of await disk.multiGet(keys, true)) {
       const key = name.slice(prefix.length);
-      const row = raw && JSON.parse(raw);
       if (key === protection) {
+        const row = raw && JSON.parse(raw);
         if (!validIds(row) || !row.every(matches)) throw new Error('Unreadable protection');
         for (const name of row) blocked.add(name);
         continue;
       }
-      if (!matches(key) || !object(row) || row.version !== 1 || typeof row.revision !== 'number'
-        || Object.keys(row).some(k => !['version', 'revision', 'base', 'pending', 'unconfirmed', 'imported', 'blocked'].includes(k))
-        || !Number.isSafeInteger(row.revision) || row.revision < 0
-        || (!row.base && !row.pending && !(validIds(row.blocked) && row.blocked.length))
-        || (row.revision === 0) !== (row.base === undefined) || (row.imported !== undefined && !validIds(row.imported))
-        || (row.blocked !== undefined && !validIds(row.blocked))) throw new Error('Unreadable account data');
-      if (row.base !== undefined) readPage(key, row.base);
-      if (row.pending !== undefined) readPage(key, row.pending);
-      if (row.unconfirmed !== undefined) readPage(key, row.unconfirmed);
-      const page = row as ReplicaPage<Page>;
+      const page = readRow(key, raw ?? 'null');
       // A process stop can lose the reply to a successful compare-and-set. The
       // first edit after restart is based on this exact pending value. Remember
       // it until the next reply, writing it only alongside an actual edit.
@@ -83,7 +88,7 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
     return result ?? edited;
   }
 
-  return { prefixFor, matches, readPage, receivePages, loadBook, writeBook, writes, duringExchange };
+  return { prefixFor, matches, readPage, readRow, receivePages, loadBook, writeBook, writes, duringExchange };
 }
 
 // The fast path is a single batch. Isolate bad local pages on failure only.

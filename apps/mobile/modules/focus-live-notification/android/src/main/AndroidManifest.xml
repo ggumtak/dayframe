@@ -1,7 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Already asked for by modules/meditation-audio. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <application>
         <receiver
             android:name=".FocusLiveActionReceiver"
             android:exported="false" />
+        <!-- At most 3 minutes, during a workout's rest on a Galaxy with Android 16 (WorkoutLive). -->
+        <service
+            android:name=".WorkoutRestService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
     </application>
 </manifest>

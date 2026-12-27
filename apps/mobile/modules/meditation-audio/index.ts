@@ -43,5 +43,7 @@ export const audio = {
     return JSON.parse(await native.call('pending', JSON.stringify({ owner })));
   },
   pick: () => native?.pick(),
-  stopPreview: () => native?.stopPreview(),
+  async stopPreview() {
+    try { await native?.stopPreview?.(); } catch { /* The activity may already have closed the player. */ }
+  },
 };

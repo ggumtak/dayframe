@@ -117,13 +117,17 @@ internal object FocusOverlay {
       private val screens = ScreenCount()
       override fun onActivityStarted(activity: Activity) {
         screens.started()
-        appVisible = screens.visible
-        refresh(activity.applicationContext)
+        moved(activity)
       }
       override fun onActivityStopped(activity: Activity) {
         screens.stopped()
+        moved(activity)
+      }
+      private fun moved(activity: Activity) {
+        val before = appVisible
         appVisible = screens.visible
         refresh(activity.applicationContext)
+        if (appVisible != before) WorkoutLive.appMoved(activity)
       }
       override fun onActivityCreated(activity: Activity, saved: Bundle?) {}
       override fun onActivityResumed(activity: Activity) {}

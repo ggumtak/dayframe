@@ -61,12 +61,26 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
   return pending[key];
 }
 
+let workoutAlertSet = false;
+async function workoutAlertWaits(at: number) {
+  const requests = await Notifications.getAllScheduledNotificationsAsync();
+  const waiting = requests.find(item => item?.identifier === 'dayframe-workout');
+  return (waiting?.trigger as { value?: unknown } | null | undefined)?.value === at;
+}
+
 /** Schedules the alert for `key`, replacing one already waiting. The system delivers it even if the app is closed. */
 export async function scheduleAlert(key: AlertKey, at: number, title: string, body: string): Promise<void> {
   if (!Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) return;
   const request = ++revision[key];
+  // A start of the app sets the alert of a running rest again. The one already waiting for that moment stays until the
+  // new one takes its place: with little left, the rest could end in between.
   if (supported && key === 'workout') {
-    await enqueue(key, () => Notifications.cancelScheduledNotificationAsync('dayframe-workout'));
+    // Only an earlier run of the app can have left one for the same moment; a change made now must not wait for the look.
+    const first = !workoutAlertSet;
+    workoutAlertSet = true;
+    await enqueue(key, async () => {
+      if (!first || !await workoutAlertWaits(at).catch(() => false)) await Notifications.cancelScheduledNotificationAsync('dayframe-workout');
+    });
   }
   if (!supported || at <= Date.now() || !(await prepareAlerts())) return;
   await enqueue(key, async () => {
