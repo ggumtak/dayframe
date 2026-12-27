@@ -94,7 +94,7 @@ export function rotationCycleMinutes(group: PomodoroRotationGroup): number {
   return pomodoroCycleMinutes({ focus: group.focus, rest: group.rest, subjects: group.items });
 }
 
-/** Human-readable summary matching `pomodoroLabel` (e.g. "일본어 공부 ↔ 독서 · 25분/5분 · 전체 반복"). */
+/** Human-readable summary matching `pomodoroLabel` (e.g. "일본어 공부 ↔ 독서 · 25분/5분 · 계속 반복"). */
 export function rotationSummaryLabel(group: PomodoroRotationGroup): string {
   return pomodoroLabel({
     focus: group.focus,

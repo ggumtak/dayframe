@@ -62,7 +62,7 @@ export function reminderSummary(
   timeFormat: TimeFormat = '12h',
 ): { label: string; off: boolean } {
   if (!settings.enabled) return { label: '알림 꺼짐', off: true };
-  if (own === 'off') return { label: '알림 끔', off: true };
+  if (own === 'off') return { label: '알림 꺼짐', off: true };
   if (allDay) {
     if (settings.allDayHour === null) return { label: '알림 없음', off: true };
     return { label: allDayLeadLabel(typeof own === 'number' ? own : 0, settings.allDayHour, timeFormat), off: false };

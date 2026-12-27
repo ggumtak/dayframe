@@ -3,7 +3,7 @@ export const stepCopy = {
   count: (done: number, total: number) => `하위 목록 ${done}/${total}`,
   fold: (habit: string, open: boolean) => `${habit} 하위 목록 ${open ? '접기' : '펼치기'}`,
   /** The named button on a habit's row; it opens the list there. */
-  start: (n: number) => `${n}단계 시작`,
+  open: '펼치기',
   close: '접기',
   more: (n: number) => `${n}개 더 보기`,
   add: '+ 항목 추가',
@@ -35,7 +35,7 @@ export const stepCopy = {
   record: '체크하기',
   next: '다음 항목 보기',
   included: '습관 하위 목록 포함',
-  detached: '하위 목록과 체크 기록은 따로 보관해요.',
+  detached: '하위 목록과 그 안의 체크 기록은 앱에 따로 남아요.',
   migration: '목표를 바꾸지 못했어요. 다시 시도해 주세요.',
   load: '하위 목록을 불러오지 못했어요.',
   save: '하위 목록을 저장하지 못했어요. 다시 시도해 주세요.',

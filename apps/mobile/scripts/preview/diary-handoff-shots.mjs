@@ -52,16 +52,16 @@ export default [
     path: '/diary?section=thought&date=' + back(1) + '&at=1', steps: [row(false)] })),
   { ...base, ...size(360), name: 'handoff-sheet', steps: [...open, { expectText: '우정잉 일기 기록은 포함되지 않아요.' }] },
   { ...base, ...size(320), name: 'handoff-sheet-320-large', initScript: base.initScript + text13, steps: open },
-  { ...base, ...size(360), name: 'handoff-link', path: '/diary?section=thought&handoff=1', steps: [{ expectText: 'AI랑 같이 읽기' }] },
+  { ...base, ...size(360), name: 'handoff-link', path: '/diary?section=thought&handoff=1', steps: [{ expectText: '우정잉 일기 기록은 포함되지 않아요.' }] },
   { ...base, ...size(360), name: 'handoff-custom', steps: [...open, { click: { text: '직접 선택' } }, { expectText: '담을 첫날' }, { expectText: '담을 마지막 날' }] },
   { ...base, ...size(360), name: 'handoff-start', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '시작일 지우기' }] },
   // Escape (Back on Android) leaves the calendar first, then the sheet.
   { ...base, ...size(360), name: 'handoff-back', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '뒤로' },
-    { press: 'Escape' }, { expectText: 'AI랑 같이 읽기' }, { wait: 300 }] },
+    { press: 'Escape' }, { expectText: '우정잉 일기 기록은 포함되지 않아요.' }, { wait: 300 }] },
   { ...base, ...size(360), name: 'handoff-closed', steps: [...open, { measure: async page => {
       const checked = await page.getByRole('radio').evaluateAll(all => all.map(el => el.getAttribute('aria-checked')));
       assert.deepEqual(checked, ['true', 'false', 'false', 'false']);
-    } }, { press: 'Escape' }, { wait: 600 }, { rejectText: 'AI랑 같이 읽기' }] },
+    } }, { press: 'Escape' }, { wait: 600 }, { rejectText: '우정잉 일기 기록은 포함되지 않아요.' }] },
   { ...base, ...size(360), name: 'handoff-cleared', steps: [...open, { click: { text: '관찰일기 시작일' } }, { click: { text: '시작일 지우기' } },
     { expectText: '정하지 않음' }, { expectText: '최근 90일' }] },
   { ...base, ...size(360), name: 'handoff-empty-after-start', storage: storage(sample.slice(0, 2)), steps: open },
@@ -73,7 +73,7 @@ export default [
   { ...base, ...size(320), name: 'handoff-day-unreadable', storage: { ...storage(), 'dayframe-diary-entries-v1': JSON.stringify({ ...JSON.parse(diary(sample)), [back(1)]: { version: 9 } }) },
     initScript: base.initScript + catchFile, steps: [...open, { expectText: '1일 치 관찰일기는 읽지 못해서 복사하거나 저장할 내용에 들어가지 않아요.' }] },
   { ...base, ...size(360), name: 'handoff-damaged', storage: { ...storage(), 'dayframe-diary-entries-v1': '{"broken' },
-    steps: [...open, { expectText: '저장된 일기 일부를 읽지 못해 복사나 저장을 하지 않았어요. 앱이 지운 것은 없어요.' }] },
+    steps: [...open, { expectText: '저장된 일기 일부를 읽지 못해 복사하거나 저장할 수 없어요. 앱이 지운 것은 없어요.' }] },
   { ...base, ...size(360, 1500), name: 'ai-key-writing', path: '/ai-key', steps: [{ expectText: '언제 AI로 글을 보내나요?' }] },
   { ...base, ...size(320, 1500), name: 'ai-key-writing-320-large', path: '/ai-key', initScript: base.initScript + text13, steps: [{ expectText: '언제 AI로 글을 보내나요?' }] },
   { ...base, ...size(360), name: 'handoff-saved', initScript: base.initScript + catchFile, steps: [...open, { click: { text: '전체 기록' } },

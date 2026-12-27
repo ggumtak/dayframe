@@ -17,7 +17,7 @@ const data = await parseWorkbook(bytes, options);
 const { template } = data;
 const lift = '성운 접기', timer = '빛고리 펴기';
 const target = { block: 1, week: 3, day: 1 };
-const today = '프로그램 1 · 3주차 · 1일차';
+const today = '구간 1 · 3주차 · 1일차';
 const maxDay = (new Date().getFullYear() === 2026 ? '' : '2026년 ') + '1월 2일 (금)';
 for (const day of template.days) {
   if (day.optional) continue;
@@ -114,14 +114,14 @@ export default [
     check(async page => { assert.equal(await clocks(page), baseline); }),
   ]), initScript: offline + rpc + releases + '\n;(' + instrument.toString() + ')();' },
   shot('home', [expect(today), snap('plan'), tap(lift + ' 4주 흐름'), wait(), expect('4주 흐름'), snap('weeks'),
-    tap('프로그램 2'), wait(), snap('block'), closeSheet, wait(), tap('일차 바꾸기'), wait(), snap('days'),
+    tap('구간 2'), wait(), snap('block'), closeSheet, wait(), tap('일차 바꾸기'), wait(), snap('days'),
     { click: { text: '5일차 · 선택' }, noSettle: true }, tap('이 일차로 선택'), wait(), snap('optional'),
-    tap('선택 운동 건너뛰기'), expect('프로그램 1 · 4주차 · 1일차')]),
+    tap('선택 운동 건너뛰기'), expect('구간 1 · 4주차 · 1일차')]),
   shot('library', [tap('루틴 · 프로그램 바꾸기'), wait(), snap('switch'), tap('구름 지도'),
-    expect('프로그램 1 · 1주차 · 1일차'), tap('최고 무게 기록'), wait(), snap('max'),
-    fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('최고 무게 기록'), wait(), snap('new-max'),
+    expect('구간 1 · 1주차 · 1일차'), tap('1회 최고 무게 기록'), wait(), snap('max'),
+    fill('벤치프레스', '45.5'), tap('저장'), wait(), tap('1회 최고 무게 기록'), wait(), snap('new-max'),
     tap(maxDay + ' 1회 최고 무게 수정'), wait(), snap('edit-max'), fill('스쿼트', '15'), tap('저장'),
-    wait(), tap('최고 무게 기록'), wait(), check(async page => {
+    wait(), tap('1회 최고 무게 기록'), wait(), check(async page => {
       assert.equal(await page.getByText(maxDay, { exact: true }).count(), 1);
       assert.ok((await page.locator('body').innerText()).includes('스쿼트 15 kg'));
     })]),
@@ -150,7 +150,7 @@ export default [
       const { logged } = await readLog(page);
       assert.equal(logged.blocks[0][0].sets[1].id, loggedSet);
       assert.equal(logged.blocks[0][0].sets[1].actualRpe, 9);
-    }), tap('운동'), expect('오늘 완료'), expect('프로그램 1 · 3주차 · 2일차')]),
+    }), tap('운동'), expect('오늘 완료'), expect('구간 1 · 3주차 · 2일차')]),
   shot('routine', [tap('전체 루틴'), tap('새벽 안개 수정'), tap('달무리 펴기 1세트 상세'), tap('최고 무게 세트'), inSheet('저장'),
     tap('달무리 펴기 2세트 상세'), tap('감량 세트'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
     tap('새벽 안개 시작'), wait(), next, wait(), ...rate('달무리 펴기 1세트', '8'), snap('rest'), reload, expect('@8'), next, ...finish,
@@ -166,9 +166,9 @@ export default [
       await (await chosen).setFiles({ name: 'invented.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: Buffer.from(bytes) });
     }), expect('읽지 못한 줄 48개'), wait(), snap('preview'), tap('가져와서 시작하기'), wait(),
-    expect('프로그램 1 · 1주차 · 1일차')], base),
+    expect('구간 1 · 1주차 · 1일차')], base),
   shot('warmup', [...begin, tap('워밍업 1×8'), tap(lift + ' 1세트 완료'), wait(),
-    absent('휴식 5초 늘리기'), expect('0/4세트 · 프로그램 1'), snap('checked')]),
+    absent('휴식 5초 늘리기'), expect('0/4세트 · 구간 1'), snap('checked')]),
   shot('protected', [expect('일부 운동 정보를 불러오지 못했어요. 원본은 그대로 두고 있어요.'), snap('notice'),
     tap('새벽 안개 시작'), wait(), expect('0/2세트')],
     { ...storage, [prefix + templateKey(template.id)]: seed('{"version":2}') }),

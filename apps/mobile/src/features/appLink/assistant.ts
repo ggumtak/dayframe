@@ -14,7 +14,7 @@ export const describeApp = (change: AppChange): string[] =>
 
 /** The same for each 과목 of a 뽀모도로 whose app changes. */
 export const describeSubjectApps = (subjects: readonly PomodoroSubject[] | null | undefined): string[] => (subjects ?? []).flatMap(({ name, app, appLabel }) =>
-  describeApp(!app ? undefined : app === 'clear' ? app : { app, appLabel: appLabel ?? app }).map(text => name + ' ' + text));
+  describeApp(!app ? undefined : app === 'clear' ? app : { app, appLabel: appLabel ?? app }).map(text => name + ': ' + text));
 
 /** Applies it, and returns the undo steps. */
 export function applyTaskApp(taskId: string, change: AppChange): (() => void)[] {

@@ -14,7 +14,8 @@ export const recordCopy = {
   nth: (title: string, n: number) => `${title} · ${n}번째`,
   workoutUndo: '이 운동 기록만 삭제되고, 바로 실행 취소로 되돌릴 수 있어요.',
   routineUndo: '저장된 운동 기록은 그대로 둔 채 루틴만 삭제하고, 바로 실행 취소로 되돌릴 수 있어요.',
-  restoreDetail: '지금 루틴은 이전 버전으로 보관',
+  noRoutines: '빈 루틴 목록',
+  restoreDetail: '지금 루틴은 보관본으로 저장',
   skinAdd: (text: string) => `"${text}" 아래에 새 항목을 추가해요.`,
   skinRemove: (text: string) => `"${text}" 항목을 빼요.`,
   week: (day: string, half: string, name: string) => `${day}요일 ${half}을 "${name}" 루틴으로 바꿔요.`,
@@ -26,5 +27,5 @@ export const recordCopy = {
   restoreAlone: '\'운동 루틴 되돌리기\'는 단독으로만 적용할 수 있어요. 아직 적용된 내용은 없으니 이 제안만 선택해 주세요.',
   restoreDone: '이전 운동 루틴으로 돌아왔어요.',
   focusMissing: '에일리가 볼 수 있는 최근 20개 안에 없는 집중 기록이라 삭제 제안은 제외했어요. 집중 탭에서 직접 삭제할 수 있어요.',
-  leftOut: '첨부한 자료에서 맞는 줄이나 루틴, 내역을 정확히 찾지 못해 바꿀 항목 중 하나가 빠졌어요. 자료를 다시 첨부하거나 화면에서 직접 바꿀 수 있어요.',
+  leftOut: '첨부한 자료에서 맞는 내용을 정확히 찾지 못해 바꿀 항목 중 하나가 빠졌어요. 자료를 다시 첨부하거나 화면에서 직접 바꿀 수 있어요.',
 };

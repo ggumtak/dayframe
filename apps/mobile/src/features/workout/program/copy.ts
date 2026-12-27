@@ -26,7 +26,7 @@ export function groupLabel(group: SetGroup) {
   return [kindNames[group.kind], group.sets + (target ? '×' + target : '세트'), effort, rawLabel].filter(Boolean).join(' ');
 }
 
-const block = (n: number) => '프로그램 ' + n;
+const block = (n: number) => '구간 ' + n;
 const week = (n: number) => n + '주차';
 const day = (n: number) => n + '일차';
 const when = (ref: DayRef) => [block(ref.block), week(ref.week), day(ref.day)].join(' · ');
@@ -76,7 +76,7 @@ export const copy = {
     [block(b), week(w), d && day(d), row + '행'].filter(Boolean).join(' · '),
   guidance: '오늘 운동 메모', readiness: '오늘 컨디션', write: '기록', change: '수정', readinessHint: '바꾼 항목만 기록해요. 흐린 숫자는 최근 값이에요.',
   body: '체중', kilogram: 'kg', scores: '1~10점', reset: '비우기', down: '줄이기', up: '늘리기',
-  maximum: '최고 무게 기록', maxTitle: '1회 최고 무게 기록', maxHint: '오늘 측정한 운동만 입력해 주세요.', previous: '지난 기록',
+  maximum: '1회 최고 무게 기록', maxTitle: '1회 최고 무게 기록', maxHint: '오늘 측정한 운동만 입력해 주세요.', previous: '지난 기록',
   editMax: '1회 최고 무게 수정',
   badNumber: '0보다 크고 2,000 이하로 입력해 주세요.',
   maxOf: (n: number) => '1회 최고 무게 ' + n + ' kg',
@@ -90,7 +90,13 @@ export const copy = {
 };
 
 export const programAi = {
-  area: '운동 프로그램', label: '운동 프로그램 수정', saved: '운동 기록에 반영했어요.',
+  area: '운동 프로그램', label: '운동 프로그램 수정',
+  /** What was done, said after it is saved: only some of these change a workout record. */
+  saved: {
+    readiness: '오늘 컨디션을 기록했어요.', max: '1회 최고 무게를 기록했어요.', activate: '사용할 운동 프로그램을 바꿨어요.',
+    advance: '프로그램 진도를 넘겼어요.', jump: '현재 일차를 바꿨어요.', newLog: '새 운동 기록을 저장했어요.', editLog: '운동 기록을 수정했어요.',
+    memo: '한 줄 메모를 저장했어요.',
+  },
   privateHint: '오늘 계획, 4주 기록, 컨디션과 1회 최고 무게를 이번 요청에만 최대 16,000자까지 Anthropic으로 보내요. 대화에는 저장하지 않아요.',
   stale: '운동 자료가 바뀌었어요. 다시 첨부해 주세요.',
   activate: '이 프로그램 사용', advance: '다음 일차로 이동', jump: '일차 바꾸기',

@@ -404,7 +404,7 @@ const HABIT_LOG_LABEL: Record<'completed' | 'skipped' | 'frozen' | 'clear', stri
   completed: '완료',
   skipped: '건너뜀',
   frozen: '쉬어감',
-  clear: '기록 지우기',
+  clear: '기록 취소',
 };
 
 const MESSAGE_STATUS_LABEL: Record<ChatMessageStatus, string> = {
@@ -441,7 +441,7 @@ const SETTING_LABEL: Record<AiSettingKey, string> = {
   focus_keep_awake: '집중 중 화면 켜짐 유지',
   focus_quiet: '집중 · 루틴 중 알림',
   focus_quiet_breaks: '휴식 · 일시정지 중 알림 숨기기',
-  focus_quiet_until_routines_done: '오늘 루틴 완료까지 알림 유지',
+  focus_quiet_until_routines_done: '오늘 루틴 완료까지 알림 숨기기 유지',
   focus_block_until_routines_done: '오늘 루틴 완료까지 앱 차단',
   focus_sound: '집중 끝날 때 소리',
   focus_overlay: '화면 위 타이머',
@@ -453,9 +453,9 @@ const SETTING_LABEL: Record<AiSettingKey, string> = {
   swipe_left: '오른쪽으로 밀기',
   swipe_right_primary: '왼쪽으로 밀기 첫 번째 버튼',
   swipe_right_secondary: '왼쪽으로 밀기 두 번째 버튼',
-  ai_auto_reset_days: 'AI 대화 자동 초기화',
-  today_view: '오늘 화면 보기 방식',
-  today_sort: '오늘 화면 정렬',
+  ai_auto_reset_days: 'AI 자동 새 대화 전환',
+  today_view: '할 일 화면 보기 방식',
+  today_sort: '할 일 화면 정렬',
   today_group: '오늘 화면 그룹 기준',
   today_done: '오늘 화면 완료한 일',
   list_sort: '목록 탭 정렬',
@@ -646,11 +646,9 @@ function formatWeekdayNames(weekdays: readonly number[], startOfWeek: StartOfWee
   return weekdayOrder(startOfWeek).filter((day) => sorted.includes(day)).map(weekdayShortName).join('·');
 }
 
-function formatTaskReminder(value: number | 'off', prefix: 'lead-first' | 'alarm-first'): string {
-  if (value === 'off') return '알림 끔';
-  if (value === 0) return prefix === 'lead-first' ? '정시 알림' : '알림 정시';
-  const label = leadLabel(value);
-  return prefix === 'lead-first' ? `${label} 알림` : `알림 ${label}`;
+function formatTaskReminder(value: number | 'off'): string {
+  if (value === 'off') return '알림 꺼짐';
+  return value === 0 ? '정시 알림' : `${leadLabel(value)} 알림`;
 }
 
 function formatDateTime(dateIso: string | null, minutes: number | null, now: Temporal.PlainDate, timeFormat: TimeFormat): string | null {
@@ -797,7 +795,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       parentTitle ? `↳ ${parentTitle}의 하위 작업` : null,
       formatDateTime(action.date !== 'clear' ? action.date : null, typeof action.minutes === 'number' ? action.minutes : null, now, timeFormat),
       repeatLabel,
-      action.reminderMinutes !== null ? formatTaskReminder(action.reminderMinutes, 'lead-first') : null,
+      action.reminderMinutes !== null ? formatTaskReminder(action.reminderMinutes) : null,
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
       listLabel,
       sectionLabel ? `섹션 ${sectionLabel}` : null,
@@ -826,7 +824,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.recurrenceRule === 'clear') parts.push('반복 해제');
     else if (action.recurrenceRule) parts.push(describeRecurrence(action.recurrenceRule, action.recurrenceMode ?? existing?.recurrence_mode ?? 'schedule') ?? '반복 설정');
     else if (action.recurrenceMode) parts.push(action.recurrenceMode === 'completion' ? '완료 기준 반복' : '일정 기준 반복');
-    if (action.reminderMinutes !== null) parts.push(formatTaskReminder(action.reminderMinutes, 'alarm-first'));
+    if (action.reminderMinutes !== null) parts.push(formatTaskReminder(action.reminderMinutes));
     if (action.durationMinutes === 'clear') parts.push('소요 시간 지우기');
     else if (typeof action.durationMinutes === 'number') parts.push(`소요 ${formatDurationMinutes(action.durationMinutes)}`);
     if (action.priority !== null) parts.push(PRIORITY_LABEL[action.priority]);
@@ -859,12 +857,12 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
 
   if (action.kind === 'complete_task') {
     const existing = action.taskId ? taskById.get(action.taskId) : undefined;
-    return { title: existing?.title ?? '할 일', detail: '완료 처리', priority: null, subtasks: [], danger: false };
+    return { title: existing?.title ?? '할 일', detail: null, priority: null, subtasks: [], danger: false };
   }
 
   if (action.kind === 'reopen_task') {
     const existing = action.taskId ? completedTaskById.get(action.taskId) : undefined;
-    return { title: existing?.title ?? '완료한 할 일', detail: '다시 열기', priority: null, subtasks: [], danger: false };
+    return { title: existing?.title ?? '완료한 할 일', detail: null, priority: null, subtasks: [], danger: false };
   }
 
   if (action.kind === 'skip_task_occurrence') {
@@ -874,7 +872,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
 
   if (action.kind === 'promote_subtask') {
     const existing = action.taskId ? taskById.get(action.taskId) : undefined;
-    return { title: existing?.title ?? '하위 작업', detail: '일반 할 일로 빼기', priority: null, subtasks: [], danger: false };
+    return { title: existing?.title ?? '하위 작업', detail: null, priority: null, subtasks: [], danger: false };
   }
 
   if (action.kind === 'reschedule_overdue') {
@@ -1086,7 +1084,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
     if (action.habitQuote === 'clear') parts.push('응원 문구 지우기');
     else if (action.habitQuote) parts.push(`“${action.habitQuote}”`);
-    if (action.habitReminderTime === 'off') parts.push('알림 끔');
+    if (action.habitReminderTime === 'off') parts.push('알림 꺼짐');
     else if (action.habitReminderTime) parts.push(`${formatClock(action.habitReminderTime, timeFormat)} 알림`);
     return {
       title: existing?.name ?? action.title ?? '습관',
@@ -1162,7 +1160,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
     const kindText = action.dayKind && action.dayKind !== 'default'
       ? dayKindLabel(action.dayKind, dayTypeState.custom, dayTypeState.hiddenBuiltins)
-      : '기본 요일 설정으로 복원';
+      : '요일별 하루 유형으로 복원';
     return {
       title: `${dateLabel} 하루 유형`,
       detail: kindText,
@@ -1173,12 +1171,12 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   }
 
   if (action.kind === 'set_weekday_kind') {
-    const daysLabel = action.dayWeekdays?.length ? formatWeekdayNames(action.dayWeekdays, startOfWeek) : '요일';
+    const daysLabel = action.dayWeekdays?.length ? formatWeekdayNames(action.dayWeekdays, startOfWeek) : '요일별';
     const kindText = action.dayKind && action.dayKind !== 'default'
       ? dayKindLabel(action.dayKind, dayTypeState.custom, dayTypeState.hiddenBuiltins)
       : '';
     return {
-      title: `${daysLabel} 기본 설정`,
+      title: `${daysLabel} 하루 유형`,
       detail: kindText || null,
       priority: null,
       subtasks: [],
@@ -1234,7 +1232,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     }
     if (action.rotationFocus !== null) parts.push(`집중 ${formatDurationMinutes(action.rotationFocus)}`);
     if (action.rotationRest !== null) parts.push(`휴식 ${formatDurationMinutes(action.rotationRest)}`);
-    if (action.rotationRepeatMode === 'loop') parts.push('전체 반복');
+    if (action.rotationRepeatMode === 'loop') parts.push('계속 반복');
     else if (action.rotationRepeatMode === 'cycles' || action.rotationCycles !== null) {
       parts.push(`${action.rotationCycles ?? existing?.cycles ?? 1}바퀴`);
     }
@@ -1324,7 +1322,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   const started = existing && duplicateHabitIds.has(existing.id) ? startDateLabel(existing.start_date, now.year) : null;
   let reminderDetail: string | null = null;
   if (action.habitReminderTime === 'off') {
-    reminderDetail = '알림 끔';
+    reminderDetail = '알림 꺼짐';
   } else if (action.habitReminderTime) {
     const nextLabel = formatClock(action.habitReminderTime, timeFormat);
     reminderDetail = previous && previous !== action.habitReminderTime
@@ -1930,7 +1928,7 @@ export default function AskAssistant() {
     if (autoResetCheckedRef.current || paramRoomId) return;
     autoResetCheckedRef.current = true;
     if (checkAndApplyAutoReset()) {
-      showToast('자동 초기화 주기가 지나 새 대화를 시작했어요.', { why: 'background' });
+      showToast('정한 기간 동안 대화가 없어 새 대화를 시작했어요.', { why: 'background' });
     }
   }, [isFocused, paramRoomId]);
 
@@ -2110,7 +2108,7 @@ export default function AskAssistant() {
       }
       if (!diaryWritesFit(getDiaryMap(), ordered, liveTodayIso)) {
         // Saving would cut the end off. Nothing is applied and the proposal stays.
-        showToast('일기가 너무 길어 할 일까지 하나도 반영하지 않았어요. 에일리 제안은 대화에 남아 있어요.', { why: 'blocked' });
+        showToast('일기가 너무 길어 이번 제안은 아무것도 반영하지 않았어요. 에일리 제안은 대화에 남아 있어요.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
       }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
@@ -2123,7 +2121,7 @@ export default function AskAssistant() {
           });
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
-          showToast(programAi.saved, { why: 'unseen' });
+          showToast(program.saved, { why: 'unseen' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast(programAi.stale, { tone: 'error' });
@@ -2144,7 +2142,7 @@ export default function AskAssistant() {
           say(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
           return { appliedCount: 1, showedToast: true };
         } catch {
-          showToast('최신 운동 자료를 다시 확인해 주세요.', { tone: 'error' });
+          showToast('최신 운동 기록을 다시 확인해 주세요.', { tone: 'error' });
           return { appliedCount: 0, showedToast: true };
         }
       }
@@ -2179,7 +2177,7 @@ export default function AskAssistant() {
           ordered.forEach(action => appliedActions.current.add(action));
           setAskRoomDrafts(targetRoomId, null);
           appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied',
-            text: '반영했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
+            text: '적용했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
           if (pulled) sayDone('하루 유형을 바꿨어요.');
           else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: ordered.length, showedToast: true };
@@ -3920,10 +3918,10 @@ export default function AskAssistant() {
         appendChatToRoom(
           targetRoomId,
           { role: 'user', text: autoChat.userText },
-          { role: 'assistant', text: `${autoChat.assistantReply}\n\n반영했어요.\n${applied.join('\n')}`, status: 'applied' },
+          { role: 'assistant', text: `${autoChat.assistantReply}\n\n적용했어요.\n${applied.join('\n')}`, status: 'applied' },
         );
       } else {
-        appendChatToRoom(targetRoomId, { role: 'assistant', text: '반영했어요.\n' + applied.join('\n'), status: 'applied' });
+        appendChatToRoom(targetRoomId, { role: 'assistant', text: '적용했어요.\n' + applied.join('\n'), status: 'applied' });
       }
 
       navigate?.();
@@ -3935,8 +3933,8 @@ export default function AskAssistant() {
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
       const onlyDeletes = appliedCommands.every(isDeleteAction);
-      const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했어요.` : `${appliedCount}개 반영했어요.`;
-      const madeMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 반영했어요. ${DIARY_KEPT}`;
+      const countMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했어요.` : `${appliedCount}개 적용했어요.`;
+      const madeMessage = !diaryKept ? countMessage : staleCount || onlyDeletes ? countMessage + ' ' + DIARY_KEPT : `에일리의 제안 ${appliedCount}가지를 적용했어요. ${DIARY_KEPT}`;
       const toastMessage = mitRefused.size ? madeMessage + ' ' + MIT_FULL : madeMessage;
       // While the chat is in front its newest message offers the undo, so no toast has to cover the composer.
       const undoInChat = await later.keep(targetRoomId, appliedItems.map((item, index) => ({ ...item, line: applied[index] })), {
@@ -4618,7 +4616,7 @@ export default function AskAssistant() {
   const handleClearCurrentRoom = () => {
     clearChatRoom(roomId);
     setVisibleCount(40);
-    sayDone('현재 대화를 초기화했어요.');
+    sayDone('현재 대화를 비웠어요.');
   };
 
   const handleDeleteRoom = (target: ChatRoom) => {
@@ -4937,7 +4935,7 @@ export default function AskAssistant() {
         />
       </KeyGate>
 
-      {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 초기화, 자동 초기화 주기 */}
+      {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 비우기, 자동 새 대화 전환 */}
       <Sheet visible={picking} onClose={() => setPicking(false)} title="이번 요청에 포함할 자료">
         {attachments.map(name => <Row key={name} icon="paperclip" label={name}
           onPress={() => { setAttachment(name); setPicking(false); }} />)}
@@ -4958,7 +4956,7 @@ export default function AskAssistant() {
                 const pendingCount = roomState.drafts?.length ?? 0;
                 const roomTitle = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '새 대화' : room.title;
                 const metaParts = [
-                  isRunning ? '답변 작성 중…' : pendingCount > 0 ? `적용 대기 ${pendingCount}개` : null,
+                  isRunning ? '답변 작성 중…' : pendingCount > 0 ? `확인 대기 ${pendingCount}개` : null,
                   room.messages.length > 0 ? `메시지 ${room.messages.length}개` : '비어 있음',
                   room.updatedAt > 0 ? formatMessageTime(room.updatedAt, zone, now, todayIso, timeFormat, dayStartHour) : null,
                 ].filter(Boolean);
@@ -5016,8 +5014,8 @@ export default function AskAssistant() {
             <View style={!canClearCurrent ? { opacity: 0.45 } : undefined}>
               <Row
                 icon="rotate-ccw"
-                label="현재 대화 초기화"
-                detail={loading ? '답변 중에는 초기화할 수 없어요.' : undefined}
+                label="현재 대화 비우기"
+                detail={loading ? '답변 중에는 비울 수 없어요.' : undefined}
                 tone={canClearCurrent ? 'danger' : 'default'}
                 onPress={canClearCurrent ? () => {
                   setManageOpen(false);
@@ -5028,7 +5026,7 @@ export default function AskAssistant() {
             <Divider />
 
             <View style={styles.autoResetSection}>
-              <Txt variant="eyebrow" tone="muted">자동 초기화 주기</Txt>
+              <Txt variant="eyebrow" tone="muted">자동 새 대화 전환</Txt>
               <Txt variant="caption" tone="faint">
                 선택한 기간 동안 대화가 없으면 자동으로 새 대화로 바뀌어요.
               </Txt>
@@ -5040,7 +5038,7 @@ export default function AskAssistant() {
                     selected={chatState.autoResetDays === option.days}
                     onPress={() => {
                       setAutoResetDays(option.days);
-                      say(option.days === 0 ? '자동 초기화를 껐어요.' : `${option.label} 자동 초기화로 설정했어요.`);
+                      say(option.days === 0 ? '자동 새 대화 전환을 껐어요.' : `자동 새 대화 전환을 ${option.label}로 설정했어요.`);
                     }} />
                 ))}
               </View>
@@ -5062,12 +5060,12 @@ export default function AskAssistant() {
         }}
         onClose={() => setPendingDeleteActions(null)} />
 
-      {/* 현재 대화 초기화 확인 */}
+      {/* 현재 대화 비우기 확인 */}
       <ConfirmSheet
         visible={confirmClear}
-        title="현재 대화를 초기화할까요?"
+        title="현재 대화를 비울까요?"
         message="이 대화의 기록이 모두 삭제되며 되돌릴 수 없어요."
-        confirmLabel="초기화"
+        confirmLabel="비우기"
         confirmKind="danger"
         icon="rotate-ccw"
         onConfirm={handleClearCurrentRoom}

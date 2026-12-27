@@ -106,7 +106,7 @@ const flows = [
     await visible(page, '휴식 건너뛰기').first().waitFor({ timeout: 5000 });
     // The notice that a set is over lies on any screen for a while; then the page is counted.
     await pass(page, 0.25);
-    await page.getByText('잠시 숨을 고르고 눈을 쉬어 가세요.').first().waitFor({ state: 'hidden', timeout: 8000 });
+    await page.getByText('잠시 숨을 고르고 눈을 쉬게 해 주세요.').first().waitFor({ state: 'hidden', timeout: 8000 });
   }), most(16, 'break'), snap('break'), tap('휴식 1분 늘리기'), tap('휴식 5분 늘리기'), check(async page => {
     const { endsAt } = await stored(page, 'dayframe-focus-rest-v1');
     const now = await page.evaluate(() => Date.now());
@@ -221,7 +221,7 @@ const flows = [
   }, steps: [check(async page => {
     await choose(page, '발표 연습하기');
     await press(page, '타이머 70:00');
-    await see(page, '70분 임시 적용');
+    await see(page, '지금은 70분 적용');
   }), snap('open'), tap('원래대로'), check(async page => {
     await visible(page, '완료').last().click({ timeout: 4000 });
     await rest(900);

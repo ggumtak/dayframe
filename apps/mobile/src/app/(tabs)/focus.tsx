@@ -242,7 +242,7 @@ function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
     <Sheet visible onClose={onClose} title="집중 취소">
       <View style={{ gap: space.sm }}>
         <Txt tone="muted" style={{ marginBottom: space.sm }}>
-          {`${formatMinutes(netSeconds)} 기록은 집중 합계에 포함되지 않아요.`}
+          {`${formatMinutes(netSeconds)} 집중했어요. ‘반영 없이 취소’를 누르면 집중 합계에 포함되지 않아요.`}
         </Txt>
         <Button label="저장 후 완료" icon="check" onPress={onSaveComplete} />
         <Button label="반영 없이 취소" kind="danger" icon="trash-2" onPress={onDiscard} />
@@ -826,7 +826,7 @@ export default function Focus() {
       <SetDots done={completedInCycle} total={rounds} />
       <Txt variant="small" tone="muted" tabular>
         {onBreak
-          ? `${completedInCycle}/${rounds}`
+          ? `${completedInCycle}/${rounds}세트`
           : `${toLongBreak ?? `${completedInCycle}/${rounds}세트 완료`} · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
       </Txt>
     </View>
@@ -1085,7 +1085,7 @@ export default function Focus() {
               showsVerticalScrollIndicator={false}>
               {durationOverride !== null ? (
                 <View style={styles.overrideNote}>
-                  <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>{durationOverride}분 임시 적용</Txt>
+                  <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>지금은 {durationOverride}분 적용</Txt>
                   <Button kind="ghost" label="원래대로" onPress={() => {
                     setDurationOverride(null);
                     if (target) setTargetMode(target.id, null);

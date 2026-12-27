@@ -103,7 +103,7 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
               });
             }} />
         )}
-        <Chip icon="bell-off" label="끄기" selected={own === 'off' && !draft} onPress={() => pick('off')} />
+        <Chip icon="bell-off" label="꺼짐" selected={own === 'off' && !draft} onPress={() => pick('off')} />
       </View>
 
       {draft ? (
@@ -157,7 +157,7 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
       {!settings.enabled
         ? <SettingsLine text="알림 꺼짐" onOpenSettings={openSettings} />
         : settings.enabled && allDayBlocked
-          ? <SettingsLine text="종일 알림 시간 없음" onOpenSettings={openSettings} />
+          ? <SettingsLine text="종일 할 일 알림 꺼짐" onOpenSettings={openSettings} />
           : null}
     </View>
   );
@@ -347,7 +347,7 @@ export function HabitReminderTimeChips({ value, onChange, inputLabel = '습관 �
     <View style={{ gap: space.sm }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Chip
-          icon="bell-off" label="끄기" selected={!value && !customOpen}
+          icon="bell-off" label="꺼짐" selected={!value && !customOpen}
           onPress={() => {
             setCustomOpen(false);
             onChange(null);

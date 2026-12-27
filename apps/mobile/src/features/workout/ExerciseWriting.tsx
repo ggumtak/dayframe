@@ -78,7 +78,7 @@ export function ExerciseInfo({ note, tip, last, scale, width, rest }: {
   const size = { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(20, 26 / scale) };
   const lines = useMemo(() => noteLines(note), [note]);
   const extra: { icon: 'zap' | 'rotate-ccw'; text: string }[] = [];
-  if (tip) extra.push({ icon: 'zap', text: '팁 ' + tip });
+  if (tip) extra.push({ icon: 'zap', text: '팁: ' + tip });
   if (last) extra.push({ icon: 'rotate-ccw', text: '지난번: ' + last });
   if (!lines.length && !extra.length) return null;
   const rows = (list: NoteLine[]) => noteRows(list, width, size.fontSize * scale);
@@ -152,7 +152,7 @@ export const MemoField = memo(function MemoField({ id, name, initial, writing: {
 export function MemoHistory({ name, lines, close }: { name: string; lines?: MemoLine[]; close(): void }) {
   return <View style={styles.fill}>
     <View style={[styles.line, { paddingHorizontal: CARD_INSET }]}>
-      <Txt variant="heading" accessibilityRole="header" style={styles.fill}>메모 기록</Txt>
+      <Txt variant="heading" accessibilityRole="header" style={styles.fill}>지난 메모</Txt>
       <Action label="닫기" icon="x" run={close} />
     </View>
     <FlatList data={lines ?? []} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5}
@@ -208,7 +208,7 @@ export function TipEditor({ name, tips = [], journal, save, close }: {
     catch { if (mounted.current) { fail(true); lock(false); } }
   }
   useSubmitShortcut(submit, { canSubmit: !saving && !newer, field: input });
-  return <Panel title="팁 수정" close={close}>
+  return <Panel title={before[0]?.text ? '팁 수정' : '팁 추가'} close={close}>
     <Txt variant="bodyStrong">{name}</Txt>
     <Txt variant="small" tone="muted">같은 이름의 운동에 모두 표시해요.</Txt>
     <TextInput ref={input} accessibilityLabel={name + ' 팁'} value={text} editable={!saving} maxLength={tipLimit} multiline

@@ -7,7 +7,7 @@ test('break start builds short and long rest copy with optional minute badge', (
   const short = buildBreakPopupContent({ event: 'start', long: false, minutes: 5 });
   assert.equal(short.title, '쉬는 시간 시작');
   assert.equal(short.badge, '5분');
-  assert.equal(short.subtitle, '잠시 숨을 고르고 눈을 쉬어 가세요.');
+  assert.equal(short.subtitle, '잠시 숨을 고르고 눈을 쉬게 해 주세요.');
 
   const long = buildBreakPopupContent({ event: 'start', long: true, minutes: 15 });
   assert.equal(long.title, '긴 휴식 시작');

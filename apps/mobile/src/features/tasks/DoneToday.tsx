@@ -147,7 +147,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
     haptic.tap();
     const message = entries.length === 1
       ? `‘${entries[0].task.title}’${josa(entries[0].task.title, '을/를')} 할 일로 되돌렸어요.`
-      : `완료한 할 일 ${entries.length}개를 다시 열었어요.`;
+      : `완료한 일 ${entries.length}개를 할 일로 되돌렸어요.`;
     showToast(message, {
       actionLabel: '실행 취소',
       onAction: () => {
@@ -204,10 +204,10 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 setSelectedKeys(allSelected ? new Set() : new Set(rows.map((row) => row.entry.key)));
               }}
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="smallStrong" tone="muted" style={styles.strong}>{allSelected ? '해제' : '모두'}</Txt>
+              <Txt variant="smallStrong" tone="muted" style={styles.strong}>{allSelected ? '모두 해제' : '모두 선택'}</Txt>
             </Pressable>
             <Pressable
-              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 다시 열기`}
+              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 완료 취소`}
               disabled={reopenableSelected.length === 0} hitSlop={8}
               onPress={() => {
                 const targets = [...reopenableSelected];
@@ -218,7 +218,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
                 styles.actionPill,
                 { backgroundColor: colors.surfaceMuted, opacity: reopenableSelected.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
               ]}>
-              <Txt variant="smallStrong" tone="default" style={styles.strong}>다시 열기</Txt>
+              <Txt variant="smallStrong" tone="default" style={styles.strong}>완료 취소</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${selectedEntries.length}개 삭제`}
@@ -346,7 +346,7 @@ const styles = StyleSheet.create({
   folded: { backgroundColor: 'transparent' },
   fold: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, minHeight: 48 },
   selectedLead: { flex: 1, paddingLeft: space.lg, minWidth: 0 },
-  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
+  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end' },
   foldBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   strong: { fontWeight: '700' },
   actionPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },

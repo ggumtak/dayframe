@@ -1385,7 +1385,7 @@ function parseMultilineText(value: unknown): string | null {
 
 /** What the reply says about a change left out because this part of it could not be read. */
 const UNREAD = {
-  subjects: (text: string) => `번갈아 집중 과목·시간·앱 연결 목록 ‘${text}’ 내용을 읽지 못했어요. 이 변경은 제외했어요.`,
+  subjects: (text: string) => `번갈아 집중 과목과 연결 앱 ‘${text}’ 형식을 읽지 못했어요. 이 변경은 제외했어요.`,
   pomodoro: (text: string) => `뽀모도로 시간 ‘${text}’ 값을 읽지 못했어요. 이 변경은 제외했어요.`,
 };
 

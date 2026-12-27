@@ -37,7 +37,7 @@ export function buildBreakPopupContent(payload: BreakPopupPayload): BreakPopupCo
       long,
       title: long ? '긴 휴식 시작' : '쉬는 시간 시작',
       badge: minutes !== null ? `${minutes}분` : null,
-      subtitle: customDetail ?? (long ? '잠시 자리에서 일어나 스트레칭해 보세요.' : '잠시 숨을 고르고 눈을 쉬어 가세요.'),
+      subtitle: customDetail ?? (long ? '잠시 자리에서 일어나 스트레칭해 보세요.' : '잠시 숨을 고르고 눈을 쉬게 해 주세요.'),
     };
   }
 

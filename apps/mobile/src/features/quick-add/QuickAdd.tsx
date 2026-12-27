@@ -192,14 +192,14 @@ const timedQuickReminders: { value: TaskReminder | undefined; label: string }[] 
   { value: 30, label: '30분 전' },
   { value: 60, label: '1시간 전' },
   { value: DAY_MINUTES, label: '하루 전' },
-  { value: 'off', label: '알림 끔' },
+  { value: 'off', label: '알림 꺼짐' },
 ];
 const allDayQuickReminders: { value: TaskReminder | undefined; label: string }[] = [
   { value: undefined, label: '기본' },
   { value: 0, label: '당일' },
   { value: DAY_MINUTES, label: '하루 전' },
   { value: 2 * DAY_MINUTES, label: '2일 전' },
-  { value: 'off', label: '알림 끔' },
+  { value: 'off', label: '알림 꺼짐' },
 ];
 
 function normalizeReminderForMode(choice: TaskReminder | undefined, timed: boolean): TaskReminder | undefined {
@@ -210,7 +210,7 @@ function normalizeReminderForMode(choice: TaskReminder | undefined, timed: boole
 function formatReminderChip(choice: TaskReminder | undefined, timed: boolean): string | null {
   const normalized = normalizeReminderForMode(choice, timed);
   if (normalized === undefined) return null;
-  if (normalized === 'off') return '알림 끔';
+  if (normalized === 'off') return '알림 꺼짐';
   if (!timed) {
     if (normalized === 0) return '당일 알림';
     if (normalized === DAY_MINUTES) return '하루 전 알림';
@@ -869,7 +869,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (validAfterChoice && !parent) setTaskLink(createdId, validAfterChoice);
     const when = due_at ? formatDue({ due_at, timezone, all_day: allDay }, personalPrefs.timeFormat, personalPrefs.dayStartHour) : null;
     const seen = !parent && !!due_at && defaults.shownDay === dueDate({ due_at, timezone })?.toString();
-    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn || seen ? undefined : (when ? when + ' · ' + title : title + ' 추가됨')));
+    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn || seen ? undefined : (when ? when + ' · ' + title : title + ' 추가했어요.')));
   };
 
   const effectiveCursor = cursor === null ? text.length : Math.min(cursor, text.length);
@@ -1400,7 +1400,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             parent
               ? '하위 작업'
               : checklistMode
-                ? '제목 (Enter로 항목 추가)'
+                ? '제목 (엔터로 항목 추가)'
                 : '할 일 입력'
           }
           accessibilityLabel="할 일 입력" />
@@ -1440,7 +1440,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               <Icon name="check-square" size={13} color={colors.accentText} />
               <Txt variant="caption" tone="muted" style={{ flex: 1 }} tabular>
                 {multiLines.length >= 2
-                  ? `하위 항목 ${multiLines.length - 1}개`
+                  ? `하위 작업 ${multiLines.length - 1}개`
                   : '체크리스트'}
               </Txt>
               <Pressable hitSlop={6} onPress={appendChecklistLine} accessibilityRole="button" accessibilityLabel="체크리스트 줄 추가">
@@ -1732,7 +1732,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             {validAfterChoice ? (
               <Chip
                 icon="slash"
-                label="조건 없음"
+                label="먼저 끝낼 일 없음"
                 onPress={() => {
                   setAfterChoice(undefined);
                   setOpenPane(null);
@@ -2067,7 +2067,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   styles.barIcon, isKeepOpenOn && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.6 },
                 ]}>
                 <Icon name={isKeepOpenOn ? 'toggle-right' : 'toggle-left'} size={19} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
-                <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} maxFontSizeMultiplier={1.2} style={styles.toolText}>연속</Txt>
+                <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} maxFontSizeMultiplier={1.2} style={[styles.toolText, { textAlign: 'center' }]}>연속 추가</Txt>
               </Pressable>
             </>
           )}

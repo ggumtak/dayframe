@@ -1,10 +1,11 @@
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { closeActiveSwipe } from '@/components/SortableList';
 import { YearCalendar } from '@/components/YearCalendar';
 import { Divider, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, Sheet, Txt } from '@/components/ui';
@@ -291,7 +292,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   useAssistantSource(isFocused, {
     screen: 'upcoming', date: (view === 'week' ? picked : view === 'month' ? monthDay : null) ?? undefined,
     view: view === 'week' ? '주 ' + weekStartDay.toString() + ' ~ ' + weekLastDay.toString()
-      : view === 'month' ? '월 ' + shownMonth : '년 ' + (yearShown ?? now.year),
+      : view === 'month' ? '월 ' + shownMonth : '연 ' + (yearShown ?? now.year),
     taskIds: [...(selection.selectedIds ?? [])], taskRows: activeVisibleTasks.slice(0, 80).map(taskIdOf),
   });
   const canSelect = selecting || (
@@ -629,7 +630,7 @@ export function UpcomingScreen({ view, setStoredView }: {
           {pasteBanner}
 
           {isLoading ? <Loading /> : (
-            <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+            <ScreenKeyboardAvoid scroll={listScroll}>
               <ScrollView
                 ref={listScroll}
                 onScrollBeginDrag={closeActiveSwipe}
@@ -723,7 +724,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                 })}
                 </View>
               </ScrollView>
-            </KeyboardAvoidingView>
+            </ScreenKeyboardAvoid>
           )}
           <SelectionBatchBar selection={selection} inView={weekVisibleTasks} />
         </>
@@ -950,7 +951,7 @@ function MonthView({
 
   return (
     <>
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <ScreenKeyboardAvoid scroll={scrollRef}>
       <ScrollView
         ref={scrollRef}
         onScrollBeginDrag={closeActiveSwipe}
@@ -1014,7 +1015,7 @@ function MonthView({
           </View>
         )}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </ScreenKeyboardAvoid>
     {selection ? <SelectionBatchBar selection={selection} inView={monthVisibleTasks} /> : null}
     </>
   );

@@ -44,7 +44,7 @@ const places = {
   mistake: {
     path: '/diary?section=mistake', label: '실수 내용 수정 입력', saved: '회의 자료를 미리 공유하지 못했다.', draftKey: 'mistake:m1',
     open: async (page) => {
-      await page.getByLabel(/더 보기|메뉴/).filter({ visible: true }).last().click();
+      await page.getByLabel(/실수 더 보기/).filter({ visible: true }).last().click();
       await page.getByText('내용 수정', { exact: true }).click();
     },
     texts: async (page) => (await read(page, mistakes)).entries.map((entry) => entry.rawText),

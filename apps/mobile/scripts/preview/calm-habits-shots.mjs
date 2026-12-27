@@ -118,8 +118,8 @@ export default [
     text('실행 취소'), saved(stretch, 0, yesterday), check(async () => assert.equal(copyOf(), db.before)),
     click('어제 아침 스트레칭 기록'), click('어제 독서 20분 기록'), saved(stretch, 1, yesterday), saved(reading, 1, yesterday), saved(reading, 1),
     { press: 'Escape' }, { wait: 500 }, { rejectText: '어제 빠진 습관 2개' }, { rejectText: '어제 빠진 습관 1개' }]),
-  shot('steps', [text('3단계 시작'), { snap: 'open' }, click('자리 펴기 · 명상 10분 (' + day + ')'), { expectText: '하위 목록 2/3' }, saved(id(4), 0),
-    click('숨 고르기 · 명상 10분 (' + day + ')'), saved(id(4), 1), { rejectText: '3단계 시작' }]),
+  shot('steps', [click('명상 10분 하위 목록 펼치기'), { snap: 'open' }, click('자리 펴기 · 명상 10분 (' + day + ')'), { expectText: '하위 목록 2/3' }, saved(id(4), 0),
+    click('숨 고르기 · 명상 10분 (' + day + ')'), saved(id(4), 1), check(async (page) => assert.equal(await label(page, '명상 10분 하위 목록 펼치기').count(), 0))]),
   shot('resting', [text('오늘 쉬는 습관 1개'), { expectText: '이불 빨래' }, { scroll: 600 }, { snap: 'open' }, text('이불 빨래'),
     check((page) => page.waitForURL(/\/habit\//, { timeout: 5000 }))]),
   shot('view', [click('습관 메뉴'), { snap: 'menu' }, click('출근하는 날 습관 보기'), { wait: 500 }, { snap: 'work' },
@@ -144,7 +144,7 @@ export default [
     text('기록'), { snap: 'records' }]),
   shot('detail-count', [check((page) => page.waitForTimeout(100)), click('물 8잔 마시기 ' + today.month + '월 ' + today.day + '일 일부 달성'),
     { expectText: '목표 채우기' }], { path: '/habit/' + ids.detailHabit }),
-  shot('overview', [check(async (page) => { await page.getByLabel(/^기록 보기, 이번 주 달성률 \d+%$/).first().click(); }),
+  shot('overview', [check(async (page) => { await page.getByLabel(/^한눈에 보기, 이번 주 달성률 \d+%$/).first().click(); }),
     check((page) => page.waitForURL(/\/habit\/overview/, { timeout: 5000 })), { expectText: '이번 주 달성률' }, { snap: 'week' },
     check(async (page) => {
       const d = today.subtract({ days: 1 });
@@ -166,18 +166,18 @@ export default [
     await page.getByText('6/8', { exact: true }).first().waitFor({ timeout: 5000 });
   }), saved(water, 6), saved(stretch, 1), { wait: 1500 }, saved(water, 6)]),
   // A half-typed step stays while another habit's steps are opened and closed, and through Ctrl+N.
-  shot('drafts', [click('명상 10분 3단계 시작'), text('+ 항목 추가'), { fill: { label: '항목 이름', value: '컵 씻기' } },
+  shot('drafts', [click('명상 10분 하위 목록 펼치기'), text('+ 항목 추가'), { fill: { label: '항목 이름', value: '컵 씻기' } },
     { press: 'Control+n' }, { wait: 300 }, check(async (page) => {
       assert.equal(new URL(page.url()).pathname, '/habits');
       assert.equal(await label(page, '항목 이름').inputValue(), '컵 씻기');
-      await label(page, '아침 스트레칭 1단계 시작').click();
+      await label(page, '아침 스트레칭 하위 목록 펼치기').click();
       await label(page, '아침 스트레칭 하위 목록 접기').click();
       assert.equal(await label(page, '항목 이름').inputValue(), '컵 씻기');
     })], { storage: twoSteps }),
   // 오늘 남은 습관 lets a finished habit go, but not while its steps are open with something typed.
   shot('drafts-remaining', [click('습관 메뉴'), { wait: 400 }, check(async (page) => {
     await page.getByText(/^오늘 남은 습관 \d+개$/).click();
-    await label(page, '아침 스트레칭 1단계 시작').click();
+    await label(page, '아침 스트레칭 하위 목록 펼치기').click();
     await page.getByText('+ 항목 추가', { exact: true }).first().click();
     await label(page, '항목 이름').fill('컵 씻기');
     await label(page, '아침 스트레칭 기록').click();

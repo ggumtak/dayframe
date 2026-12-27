@@ -9,19 +9,21 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle,
-  TextInput, type TextInputInstance, useWindowDimensions, View,
+  AppState, Keyboard, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle,
+  TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance,
 } from 'react-native';
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox, CheckMark } from '@/components/Checkbox';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SubtaskCheck } from '@/components/SubtaskCheck';
 import { SortableHandle, SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import {
   Button, Chip, Divider, EmptyState, Icon, IconButton, type IconName, Loading, ProgressBar, Row, safeBack, Screen, SectionCard, Sheet, Txt,
   useRowBackground,
 } from '@/components/ui';
+import { useRevealInput } from '@/components/useRevealInput';
 import {
   attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex,
   useTaskTags,
@@ -105,7 +107,7 @@ export default function TaskDetail() {
   if (isLoading) return <Screen><Loading /></Screen>;
   if (!task && exitingId === id) return <Screen>{null}</Screen>;
   if (!task) {
-    // Completed tasks (either opened from 완료/타임라인 or completed externally while viewing) show read-only with 다시 열기.
+    // Completed tasks (either opened from 완료/타임라인 or completed externally while viewing) show read-only with 완료 취소.
     const done = completed?.find((item) => item.id === id);
     if (done) return <CompletedTask task={done} />;
     if (completedLoading) return <Screen><Loading /></Screen>;
@@ -124,7 +126,7 @@ export default function TaskDetail() {
   return <TaskEditor key={task.id} task={task} onExiting={markExiting} />;
 }
 
-/** A completed one-off task: read-only, with 다시 열기 (the screen then shows the editor for the reopened task). */
+/** A completed one-off task: read-only, with 완료 취소 (the screen then shows the editor for the reopened task). */
 function CompletedTask({ task }: { task: Task }) {
   const { colors, taskTitleFace } = useTheme();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
@@ -140,13 +142,13 @@ function CompletedTask({ task }: { task: Task }) {
           <Icon name="check-circle" size={16} color={colors.textMuted} />
           <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>완료한 할 일</Txt>
           <Pressable
-            accessibilityRole="button" accessibilityLabel="다시 열기" hitSlop={8}
+            accessibilityRole="button" accessibilityLabel="완료 취소" hitSlop={8}
             onPress={() => {
               haptic.tap();
               flow.reopen(task);
             }}
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-            <Txt variant="smallStrong" tone="accent">다시 열기</Txt>
+            <Txt variant="smallStrong" tone="accent">완료 취소</Txt>
           </Pressable>
         </View>
         <View style={styles.doneHero}>
@@ -172,7 +174,7 @@ function CompletedTask({ task }: { task: Task }) {
         </View>
         <View style={styles.doneAction}>
           <Button
-            label="다시 열기" kind="secondary" icon="rotate-ccw"
+            label="완료 취소" kind="secondary" icon="rotate-ccw"
             onPress={() => {
               haptic.tap();
               flow.reopen(task);
@@ -370,6 +372,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const titleInput = useRef<TextInputInstance>(null);
   const notesInput = useRef<TextInputInstance>(null);
   const subtaskInput = useRef<TextInputInstance>(null);
+  const subtaskRow = useRef<ViewInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The subtask list is sortable: holding a row locks this ScrollView so the finger moves the row, not the page.
@@ -380,6 +383,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
 
   const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
   const subtasks = children.get(task.id) ?? [];
+  const { onFocus: onSubtaskFocus, onBlur: onSubtaskBlur } = useRevealInput(subtaskInput, subtaskRow, subtasks.length, scrollRef);
   const completedSubtasks = completedChildren.get(task.id) ?? [];
   const showCompletedSubs = completedSubsOverride ?? (completedSubtasks.length <= 2);
   const totalSubtasks = subtasks.length + completedSubtasks.length;
@@ -1049,7 +1053,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={openMoreMenu} />
       </View>
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><SortScrollContext.Provider value={sortScroll}>
+      <ScreenKeyboardAvoid scroll={scrollRef}><SortScrollContext.Provider value={sortScroll}>
         <GestureScrollView
           ref={scrollRef} scrollEnabled={scrollEnabled} onScroll={onScroll} scrollEventThrottle={16}
           onLayout={onScrollLayout} onContentSizeChange={onContentSizeChange}
@@ -1170,7 +1174,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                     }}
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
                     <Icon name="rotate-ccw" size={12} color={colors.accentText} />
-                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 해제</Txt>
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 체크 해제</Txt>
                   </Pressable>
                 ) : null}
               </View>
@@ -1203,10 +1207,11 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                 )} />
             ) : null}
 
-            <View style={styles.inlineAdd}>
+            <View ref={subtaskRow} style={styles.inlineAdd}>
               <Icon name="plus" size={18} color={colors.textMuted} />
               <TextInput
                 ref={subtaskInput}
+                onFocus={onSubtaskFocus} onBlur={onSubtaskBlur}
                 value={subtaskText}
                 onChangeText={handleSubtaskChange}
                 placeholder="하위 작업 추가"
@@ -1319,7 +1324,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           <View style={{ flex: 1 }} />
           {kindsReady && !checkOnly && <ToolbarButton icon="play" label="집중" accent fixed accessibilityLabel="집중 시작" onPress={() => openFocus(true)} />}
         </View>
-      </SortScrollContext.Provider></KeyboardAvoidingView>
+      </SortScrollContext.Provider></ScreenKeyboardAvoid>
 
       <ScheduleSheet task={sheet === 'schedule' ? task : null} onClose={() => setSheet(null)} onPick={flow.reschedule} />
       <RepeatSheet

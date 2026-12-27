@@ -494,7 +494,7 @@ export function MistakeNoteView({
   const selectedSaturdayIso = selectedSaturday.toString();
   const isCurrentWeek = selectedSaturdayIso === currentSaturdayIso;
   const memo = memos[selectedSaturdayIso]?.content ?? '';
-  const memoTitle = isCurrentWeek ? '이번 주 메모' : '이 주 메모';
+  const memoTitle = isCurrentWeek ? '이번 주 메모' : '선택한 주 메모';
   const isPastWeek = Temporal.PlainDate.compare(selectedSaturday, currentSaturday) < 0;
   const isReviewDay = isSaturday(today) && isCurrentWeek;
   const reviewFocusMode = isReviewDay || isPastWeek;
@@ -600,7 +600,7 @@ export function MistakeNoteView({
       saveWeeklyMemo(selectedSaturdayIso, result.memo, previous);
       showToast(`개선 방법 ${result.added}개를 메모에 옮겼어요.`, { why: 'unseen' });
     } else {
-      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.', { why: 'blocked' });
+      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '선택한 주에 직접 적은 개선 방법이 아직 없어요.', { why: 'blocked' });
     }
   };
 
@@ -612,7 +612,7 @@ export function MistakeNoteView({
     if (result.ok) {
       haptic.success();
       showToast('메모를 AI로 정리했어요.', {
-        actionLabel: '되돌리기',
+        actionLabel: '실행 취소',
         onAction: () => {
           if (claimedAccountId() === owner) saveWeeklyMemo(selectedSaturdayIso, result.previousMemo, result.organizedMemo);
         },
@@ -1014,7 +1014,7 @@ export function MistakeNoteView({
         {weekEntries.length === 0 ? (
           <View style={styles.compactEmpty}>
             <Txt variant="small" tone="faint">
-              {isCurrentWeek ? '이번 주에 기록한 실수가 없어요.' : '이 주에 기록한 실수가 없어요.'}
+              {isCurrentWeek ? '이번 주에 기록한 실수가 없어요.' : '선택한 주에 기록한 실수가 없어요.'}
             </Txt>
           </View>
         ) : (
@@ -1197,13 +1197,13 @@ export function MistakeNoteView({
                 {transferablePlanCount > 0 ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="내가 쓴 개선 방법 그대로 옮기기"
+                    accessibilityLabel="내가 쓴 개선 방법 옮기기"
                     hitSlop={6}
                     onPress={copyPlansToMemo}
                     style={({ pressed }) => [styles.transferLink, pressed && { opacity: 0.65 }]}>
                     <Icon name="clipboard" size={12} color={colors.textMuted} />
                     <Txt variant="caption" tone="muted">
-                      그대로 옮기기
+                      개선 방법 옮기기
                     </Txt>
                   </Pressable>
                 ) : null}
@@ -1357,7 +1357,7 @@ export function MistakeNoteView({
             />
             <Row
               icon={menuEntry.reviewed ? 'circle' : 'check-circle'}
-              label={menuEntry.reviewed ? '복습 완료 해제' : '복습 완료'}
+              label={menuEntry.reviewed ? '복습 완료 취소' : '복습 완료'}
               onPress={() => {
                 toggleMistakeDone(menuEntry.id);
                 setMenuEntry(null);

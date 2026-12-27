@@ -16,7 +16,7 @@ export interface Range { from?: string; to?: string }
 
 export function periodOptions(start: string): { value: Period; label: string }[] {
   return start ? [
-    { value: 'observation', label: '관찰일기 전체' }, { value: 'days30', label: '최근 30일' },
+    { value: 'observation', label: '시작일부터' }, { value: 'days30', label: '최근 30일' },
     { value: 'all', label: '전체 기록' }, { value: 'custom', label: '직접 선택' },
   ] : [
     { value: 'all', label: '전체 기록' }, { value: 'days30', label: '최근 30일' },

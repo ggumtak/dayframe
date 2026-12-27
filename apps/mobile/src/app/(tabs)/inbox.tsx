@@ -4,11 +4,12 @@ import { onlineManager } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View,
+  Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { useChoiceRail } from '@/components/useChoiceRail';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
@@ -1077,7 +1078,7 @@ export default function Inbox() {
 
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
-        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
           ref={scrollRef}
           scrollEventThrottle={16}
@@ -1287,7 +1288,7 @@ export default function Inbox() {
           ) : null}
           </View>
         </ScrollView>
-        </KeyboardAvoidingView>
+        </ScreenKeyboardAvoid>
         </SortScrollContext.Provider>
       )}
 
@@ -1653,14 +1654,14 @@ export default function Inbox() {
               icon="edit-2" label="필터 수정"
               onPress={() => openEditSavedFilter(activeSavedFilter)} />
             <Row
-              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록에 고정'}
+              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록 탭에 고정'}
               onPress={() => {
                 const target = activeSavedFilter;
                 const willPin = !target.pinned;
                 setSavedViewMenu(false);
                 haptic.tap();
                 toggleSavedFilterPin(target.id);
-                say(willPin ? `‘${target.name}’ 필터를 목록에 고정했어요.` : `‘${target.name}’ 고정을 해제했어요.`);
+                say(willPin ? `‘${target.name}’ 필터를 목록 탭에 고정했어요.` : `‘${target.name}’ 고정을 해제했어요.`);
               }} />
             <Row
               icon="trash-2" label="필터 삭제" tone="danger"

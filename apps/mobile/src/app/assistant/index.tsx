@@ -165,7 +165,7 @@ const ToolRow = memo(function ToolRow({
       {needsKey ? (
         <View style={styles.runningBadge}>
           <Icon name="key" size={13} color={colors.textMuted} />
-          <Txt variant="small" tone="muted">연결 키 필요</Txt>
+          <Txt variant="small" tone="muted">AI 연결 키 필요</Txt>
         </View>
       ) : null}
     </Pressable>
@@ -201,7 +201,7 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
     statusText = '답변 작성 중…';
     statusTone = 'accent';
   } else if (pendingDraftCount > 0) {
-    statusText = `적용 대기 ${pendingDraftCount}개`;
+    statusText = `확인 대기 ${pendingDraftCount}개`;
     statusTone = 'accent';
   } else if (status) {
     statusText = ROOM_STATUS_LABEL[status];

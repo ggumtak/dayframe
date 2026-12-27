@@ -16,8 +16,8 @@ const state = (page) => page.evaluate(() => {
 });
 const shot = (name, viewport) => ({ name, path: '/assistant', viewport, storage, initScript: rpc, steps: [
   ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '쉬는 시간이랑 루틴 시간, 앱 연결 정리해 줘' } },
-  { click: { label: '자유 대화' } }, { wait: 800 }, { expectText: '모든 습관에서 선택 가능' }, { snap: 'preview' }, { measure: async (page) => assert.match(await page.locator('body').innerText(), /단어 외우기 책방 연결/) },
-  { click: { label: '선택한 5개 확인 후 적용' } }, { wait: 500 }, { snap: 'confirm' }, { click: { label: '삭제하고 적용' } }, { expectText: '5개 반영했어요.' }, { snap: 'applied' },
+  { click: { label: '자유 대화' } }, { wait: 800 }, { expectText: '모든 습관에서 선택 가능' }, { snap: 'preview' }, { measure: async (page) => assert.match(await page.locator('body').innerText(), /단어 외우기: 책방 앱 연결/) },
+  { click: { label: '선택한 5개 확인 후 적용' } }, { wait: 500 }, { snap: 'confirm' }, { click: { label: '삭제하고 적용' } }, { expectText: '5개 적용했어요.' }, { snap: 'applied' },
   { measure: async (page) => assert.deepEqual(await state(page), { ideas: ['창밖 보기'], lengths: [40], apps: ['com.example.books', ''] }) },
   { click: { text: '실행 취소' } }, { wait: 800 },
   { measure: async (page) => assert.deepEqual(await state(page), { ideas: ['물 한 잔'], lengths: [90], apps: [] }) },
@@ -31,7 +31,7 @@ const subjects = (name, viewport) => ({ name, path: '/assistant', viewport, stor
   ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '교차 과목 앱 바꿔 줘' } }, { click: { label: '자유 대화' } }, { wait: 800 }, { snap: 'preview' },
   { measure: async (page) => {
     const text = await page.locator('body').innerText();
-    for (const part of [/호흡\|25\|없는 앱, 걷기\|25’ 내용을 읽지 못했어요/, /50/, /듣기 책방 연결/]) assert.match(text, part);
+    for (const part of [/호흡\|25\|없는 앱, 걷기\|25’ 형식을 읽지 못했어요/, /50/, /듣기: 책방 앱 연결/]) assert.match(text, part);
   } },
   { click: { label: '선택한 1개 적용' } }, { wait: 800 }, { snap: 'applied' },
   { measure: async (page) => {

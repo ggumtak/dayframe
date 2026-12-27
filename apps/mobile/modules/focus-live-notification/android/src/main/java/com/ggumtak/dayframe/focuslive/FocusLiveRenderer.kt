@@ -283,7 +283,7 @@ internal object FocusLiveRenderer {
     if (existing != null && existing.canBypassDnd()) return
     // IMPORTANCE_DEFAULT keeps the status-bar icon & live chip visible while staying completely silent.
     val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
-      description = "집중·뽀모도로 실행 중 상태바와 알림창에 실시간 타이머를 표시합니다."
+      description = "집중이나 뽀모도로 중에 상태바와 알림창에 실시간 타이머를 보여 줘요."
       setSound(null, null)
       enableVibration(false)
       enableLights(false)
@@ -450,20 +450,20 @@ internal object FocusLiveRenderer {
         .setGroup(WORKOUT_GROUP)
     } else if (state.routine) {
       builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
-      if (isPaused) builder.addAction(0, "다시 시작", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))
+      if (isPaused) builder.addAction(0, "이어하기", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))
       else builder.addAction(0, "일시정지", routinePendingIntent(ctx, ROUTINE_PAUSE, REQ_ROUTINE_TOGGLE))
-      builder.addAction(0, "종료", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
+      builder.addAction(0, "끝내기", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
     } else if (state.isBreak) {
       builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))
     } else if (isPaused) {
-      builder.addAction(0, "계속", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
-      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+      builder.addAction(0, "이어하기", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
+      builder.addAction(0, "끝내기", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
     } else {
       builder.addAction(0, "일시정지", actionPendingIntent(ctx, "pause", REQ_ACTION_TOGGLE))
       if (state.canExtend) {
         builder.addAction(0, "+5분", actionPendingIntent(ctx, "extend5", REQ_ACTION_EXTEND))
       }
-      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+      builder.addAction(0, "끝내기", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
     }
 
     var notification = builder.build()

@@ -1,5 +1,7 @@
 // Keep the Android copy here too. Enrollment saves these strings for cold, offline boots.
 export const planningTitle = '계획 확인 · 짜기';
+// What it was called before: still found by search under these.
+export const planningFormerly = ['계획 검토하기 및 계획 짜기'] as const;
 export const planningDone = '계획 완료';
 export const planningSkip = '오늘 건너뛰기';
 export const planningRelease = '오늘은 방해 금지 해제';

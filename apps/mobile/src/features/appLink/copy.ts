@@ -10,6 +10,6 @@ export const appLinkCopy = {
   linkHabit: '앱 연결',
   missing: (app: string) => app + ' 앱을 열지 못했어요. 설치돼 있는지 확인해 주세요.',
   change: '앱 바꾸기',
-  ai: (app: string) => app + ' 연결',
+  ai: (app: string) => app + ' 앱 연결',
   aiClear: '앱 연결 끊기',
 };

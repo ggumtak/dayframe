@@ -249,7 +249,7 @@ internal object FocusOverlay {
     }
     expanded = next
     extraGroup?.visibility = if (next) View.VISIBLE else View.GONE
-    pill.contentDescription = if (next) "집중 타이머, 컨트롤 접기" else "집중 타이머, 컨트롤 펼치기"
+    pill.contentDescription = if (next) "집중 타이머, 버튼 접기" else "집중 타이머, 버튼 펼치기"
     if (next) {
       scheduleAutoCollapse(context)
       val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -433,8 +433,8 @@ internal object FocusOverlay {
       circleColor = tone.buttonBg
       iconColor = tone.accent
       contentDescription = when (pillButton(state)) {
-        PillButton.END_REST -> "휴식 종료"
-        PillButton.RESUME -> if (state.routine) "다시 시작" else "집중 이어하기"
+        PillButton.END_REST -> "휴식 끝내기"
+        PillButton.RESUME -> if (state.routine) "루틴 이어하기" else "집중 이어하기"
         PillButton.PAUSE -> if (state.routine) "일시정지" else "집중 일시정지"
       }
     }
@@ -449,7 +449,7 @@ internal object FocusOverlay {
       visibility = finishes
       circleColor = tone.buttonBg
       iconColor = tone.danger
-      contentDescription = if (state.routine) "루틴 종료" else "집중 정지"
+      contentDescription = if (state.routine) "루틴 끝내기" else "집중 끝내기"
     }
     openBtn?.apply {
       circleColor = tone.buttonBg
@@ -541,7 +541,7 @@ internal object FocusOverlay {
         cornerRadius = dp(app, 22f).toFloat()
       }
       elevation = dp(app, 3f).toFloat()
-      contentDescription = "집중 타이머, 컨트롤 펼치기"
+      contentDescription = "집중 타이머, 버튼 펼치기"
       alpha = 0.94f
     }
 

@@ -5,6 +5,7 @@ import { type Entry, monthKey, readWorkout } from '../../../../../packages/share
 import { type DayRef, indexKey, logKey, type ProgramTemplate, templateKey } from '../../../../../packages/shared/workoutProgram.ts';
 import { setSessionMemo } from '../../../../../packages/shared/workoutWriting.ts';
 import { history, saveEntry } from '../workout/state.ts';
+import { programAi } from '../workout/program/copy.ts';
 import { type WorkoutPair } from '../workout/program/regular.ts';
 import { programPages } from '../workout/program/replica.ts';
 import { addProgram, createProgramHistorySelector, extraFor, maximaOf, programIndex, readinessOf, saveMax } from '../workout/program/state.ts';
@@ -102,6 +103,19 @@ test('program commands log a partial day, correct timed sets and memo, then adva
   const jump = preview(after, 'orb', 'jump', { block: '2', week: '3', day: '4' }).apply(after, owner, date);
   assert.deepEqual(programIndex(jump.programs).progress[0].next, { block: 2, week: 3, day: 4 });
   assert.equal(sessions(jump.programs).length, 1);
+});
+
+test('what is said after saving names what was done, and only a set speaks of a workout record', () => {
+  const p = fixture(), first = preview(p, 'slot-0', 'set', set), logged = first.apply(p, owner, date);
+  const said = {
+    readiness: preview(p, date, 'readiness', { overall: '6' }), max: preview(p, date, 'max', { squatKg: '50' }),
+    jump: preview(p, 'orb', 'jump', { block: '2', week: '3', day: '4' }), advance: preview(logged, 'orb', 'advance'),
+    newLog: first, editLog: preview(logged, 'slot-0', 'set', { ...set, reps: '6' }), memo: preview(logged, 'slot-0', 'memo', { date, diary_content: '가볍게' }),
+  };
+  for (const [key, op] of Object.entries(said)) {
+    assert.equal(op.saved, programAi.saved[key as keyof typeof said], key);
+    assert.equal(/운동 기록/.test(op.saved), key === 'newLog' || key === 'editLog', key);
+  }
 });
 
 test('invalid fields, hidden targets, unsafe changes and writes crossing accounts or days fail closed', () => {

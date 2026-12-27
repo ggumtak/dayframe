@@ -159,6 +159,34 @@ test('leading directions survive, a marked warm-up stays separate, and adjacent 
   assert.deepEqual(result.maxima, [{ id: 'galaxy/max', date: options.date, squatKg: 12.5, benchKg: 10, deadliftKg: 20.5 }]);
 });
 
+test('the words the app uses now read like the ones before them: set kinds, notes and maxima', async () => {
+  const labelled = (top: string, next: string, note: string) => {
+    const parts = makeParts(1);
+    parts[alpha] = parts[alpha].replace('<c r="C6"', '<c r="B6" t="inlineStr"><is><t>' + top + '</t></is></c><c r="C6"')
+      .replace('<row r="7">', '<row r="7"><c r="B7" t="inlineStr"><is><t>' + next + '</t></is></c>');
+    return parseWorkbook(archive({ ...parts, [alpha]: parts[alpha].replaceAll('>Notes<', '>' + note + '<') }), options);
+  };
+  const before = await labelled('탑세트', '백오프', '비고');
+  const [first] = before.template.days[0].items;
+  assert.equal(first.type, 'exercise');
+  assert.deepEqual(first.groups.map(g => [g.kind, g.rawLabel]), [['top', undefined], ['backoff', undefined]]);
+  assert.deepEqual(await labelled('최고 무게 세트', '감량 세트', '루틴 메모'), before);
+
+  const maxima = async (put: (s: ReturnType<typeof sheetBuilder>) => void) => {
+    const s = sheetBuilder();
+    put(s);
+    return (await parseWorkbook(archive({ ...sample, [home]: s.xml() }), options)).maxima;
+  };
+  const all = [{ id: 'galaxy/max', date: options.date, squatKg: 12.5, benchKg: 10, deadliftKg: 20.5 }];
+  for (const name of ['1RM', '1회 최고 무게']) {
+    for (const heading of [name, name + ' 기록', '현재 ' + name]) {
+      assert.deepEqual(await maxima(s => { s.put(1, 1, heading); s.put(2, 1, '스쿼트', 12.5); s.put(3, 1, '벤치프레스', 10); s.put(4, 1, '데드리프트', 20.5); }), all, heading);
+    }
+    assert.deepEqual(await maxima(s => s.put(1, 1, '스쿼트 ' + name, 12.5, '벤치 (' + name + ')', 10, name + ' 데드리프트', 20.5)), all, name);
+    assert.deepEqual(await maxima(s => { s.put(1, 1, '스쿼트 ' + name + ' (kg)', '벤치 ' + name, '데드 ' + name); s.put(2, 1, 12.5, 10, 20.5); }), all, name);
+  }
+});
+
 test('Home ignores unlabelled maxes, conflicting dates and ambiguous header columns', async () => {
   const s = sheetBuilder();
   s.put(1, 1, 'squat', 15);

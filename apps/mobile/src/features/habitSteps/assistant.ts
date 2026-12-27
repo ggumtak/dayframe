@@ -40,7 +40,7 @@ export function parseStepOperation(item: Record<string, unknown>, resolve: StepC
   }
   if (source.archived || date > today || (kind !== 'set_habit_step' && requested !== undefined)) return;
   if (kind === 'add_habit_step' && fields.size === 1 && stepTitle(title)) {
-    return { ...base, title: label(title), detail: copy.add_habit_step, change: { kind: 'add', title, name, step: source.uuid() } };
+    return { ...base, title: label(title), detail: '', change: { kind: 'add', title, name, step: source.uuid() } };
   }
   if (!step || index < 0) return;
   const target = rows[index];
@@ -58,7 +58,7 @@ export function parseStepOperation(item: Record<string, unknown>, resolve: StepC
   }
   const checked = fields.get('checked');
   if (kind === 'set_habit_step' && fields.size === 2 + Number(!!requested) && (checked === 'true' || checked === 'false')) {
-    return { ...preview, detail: checked === 'true' ? copy.set_habit_step : copy.uncheck,
+    return { ...preview, detail: checked === 'true' ? '' : copy.uncheck,
       change: { kind: 'set', step, checked: checked === 'true' } };
   }
 }

@@ -206,7 +206,7 @@ export default [...cards, ...rollover, {
     const changed = Object.values(await readMap(page)).filter(entry => entry.content === 'fixture-alternate');
     assert.equal(changed.length, 1);
     assert.match(changed[0].otherTexts.join(), /^fixture-feedback-[-\d]+$/);
-  } }, { click: { label: discard } }, { measure: async page => {
+  } }, { measure: page => page.getByText(discard, { exact: true }).filter({ visible: true }).last().click({ timeout: 5000 }) }, { measure: async page => {
     assert.ok(Object.values(await readMap(page)).some(entry => entry.content === 'fixture-alternate' && !entry.otherTexts));
   } }],
 }, {
@@ -246,8 +246,8 @@ export default [...cards, ...rollover, {
     { click: { label: '선택한 1개 삭제 확인' } }, { snap: 'confirmation' },
     { measure: async page => {
       assert.ok((await readSaved(page)).every(Boolean));
-      await page.getByText(/\d{4}-\d{2}-\d{2} 기록 지우기.*‘다른 기록’에 남아요/).first().waitFor({ timeout: 3000 });
-      assert.equal(await page.getByText(/기록 지우기.*되돌릴 수 없어요/).count(), 0);
+      await page.getByText(/\d{4}-\d{2}-\d{2} 기록 삭제.*‘다른 기록’에 남아요/).first().waitFor({ timeout: 3000 });
+      assert.equal(await page.getByText(/기록 삭제.*되돌릴 수 없어요/).count(), 0);
     } },
     { click: { label: '삭제' } },
     { measure: async page => {

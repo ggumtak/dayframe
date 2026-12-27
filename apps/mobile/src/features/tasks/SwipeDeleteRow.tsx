@@ -62,7 +62,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 
 /**
  * Wraps a row so swiping right-to-left reveals a red [삭제] button that deletes only when tapped (UX law 4: a swipe
- * alone never deletes). With `onSwipeRight`, swiping left-to-right runs that positive action at once (다시 열기 on a
+ * alone never deletes). With `onSwipeRight`, swiping left-to-right runs that positive action at once (완료 취소 on a
  * finished task); the caller's toast carries the undo. Off while multi-select is active so taps stay unambiguous.
  */
 export function SwipeDeleteRow({
@@ -70,7 +70,7 @@ export function SwipeDeleteRow({
   label = '삭제',
   onDelete,
   onSwipeRight,
-  rightLabel = '다시 열기',
+  rightLabel = '완료 취소',
   rightIcon = 'rotate-ccw',
   children,
 }: {

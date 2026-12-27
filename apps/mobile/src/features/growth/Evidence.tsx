@@ -51,8 +51,8 @@ export function Evidence({ custom, reset, rows, open, history, choose }: {
         ))}
       </View>
       <View style={styles.actionRow}>
-        <Action label={custom ? '앞 기록 바꾸기' : '처음 고르기'} onPress={() => choose(0)} />
-        <Action label={custom ? '뒤 기록 바꾸기' : '지금 고르기'} onPress={() => choose(1)} />
+        <Action label={custom ? '앞 기록 바꾸기' : '앞 기록 고르기'} onPress={() => choose(0)} />
+        <Action label={custom ? '뒤 기록 바꾸기' : '뒤 기록 고르기'} onPress={() => choose(1)} />
       </View>
     </Card>
   );

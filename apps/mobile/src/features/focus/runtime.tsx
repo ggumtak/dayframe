@@ -8,6 +8,7 @@ import { router } from 'expo-router';
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, View } from 'react-native';
 
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
@@ -105,6 +106,9 @@ type RestOutcome = 'resting' | 'restarted' | 'skipped' | 'none';
 const holdsPlan = (rest: FocusRestState) => rest.remainingRounds !== undefined && !!rest.taskId && followsPlan(taskPomos.get()[rest.taskId], rest);
 /** The Do Not Disturb permission hint is shown once per app launch. */
 let dndAccessAsked = false;
+const openListenerAccess = () => {
+  try { guard?.openListenerSettings?.(); } catch { /* The same button is in 집중 설정. */ }
+};
 
 /** The popup at the top says that a break ended. Only a sheet in front of it leaves that to a toast. */
 function tellBreakEnd(message: string): void {
@@ -406,7 +410,7 @@ function PendingSwitchSheet({
     <Sheet visible onClose={onClose} title="진행 중인 집중을 바꿀까요?">
       <View style={{ gap: space.md }}>
         <Txt tone="muted">
-          {`현재 ‘${currentSwitchName}’ 집중이 진행 중이에요. `}
+          {`현재 ‘${currentSwitchName}’ 진행 중이에요. `}
           {switchWillSave
             ? `지금까지 ${formatMinutes(netSeconds)} 집중을 기록하고 ‘${nextSwitchName}’${josa(nextSwitchName, '으로/로')} 바꿀까요?`
             : `지금 집중을 취소하고 ‘${nextSwitchName}’${josa(nextSwitchName, '으로/로')} 바꿀까요?`}
@@ -508,6 +512,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
   const [pendingTaskComplete, setPendingTaskComplete] = useState<PendingTaskComplete | null>(null);
   const [pickTargetPending, setPickTargetPending] = useState(false);
+  const [listenerAsked, setListenerAsked] = useState(false);
   const finishedRef = useRef(new Set<string>());
   const handledTaskCompletionsRef = useRef(new Set<string>());
   const pendingStartMetaRef = useRef<{
@@ -1011,15 +1016,17 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const listening = guard?.listenerEnabled?.() ?? false;
     if (quiet !== 'off' && guard?.openListenerSettings && !dndAccessAsked && !listening && !(quiet === 'dnd' && dnd?.hasAccess())) {
       dndAccessAsked = true;
-      showToast(quiet === 'dnd' ? '방해 금지 권한을 허용하면 집중 중에 자동으로 켜져요.' : '알림 읽기 권한을 허용하면 집중 중에 다른 앱 알림을 숨겨요.', {
-        actionLabel: '허용',
-        onAction: () => {
-          try {
-            if (quiet === 'dnd') dnd?.openAccessSettings();
-            else guard?.openListenerSettings?.();
-          } catch { /* The same button is in 집중 설정. */ }
-        },
-      });
+      if (quiet === 'dnd') {
+        showToast('방해 금지 권한을 허용하면 집중 중에 자동으로 켜져요.', {
+          actionLabel: '허용',
+          onAction: () => {
+            try { dnd?.openAccessSettings(); } catch { /* The same button is in 집중 설정. */ }
+          },
+        });
+      } else {
+        // What happens to the notifications is too long for a toast beside the task list, so a sheet says it all first.
+        showToast('알림을 치워 두려면 권한이 필요해요.', { actionLabel: '알아보기', onAction: () => setListenerAsked(true) });
+      }
     }
     return true;
   }, [actions, durationOverride, endRest, habits, openSets, personalPrefs.focusQuiet, plan, planSkipped, pomodoroRoundsToday, metaReady, prefs, restoring, savedPrefs, scheduleRunningAlert, setCountReady, target, todayKey]);
@@ -1837,6 +1844,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     setPickTargetPending(true);
     router.navigate('/focus');
   }, [setTarget]);
+  const closeListenerAsk = useCallback(() => setListenerAsked(false), []);
   const finishBothTaskAndFocus = useCallback(() => {
     const completedAt = activePendingTaskComplete?.completedAt ?? Date.now();
     const completedId = activePendingTaskComplete?.taskId;
@@ -1854,6 +1862,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         </TaskRunProvider>
         </TaskKinds.Provider>
         <RoutineLockBridge onLongBreak={onLongBreak} />
+        <ConfirmSheet visible={listenerAsked} onClose={closeListenerAsk} title="알림 읽기 권한을 허용할까요?"
+          message="Dayframe이 휴대폰에 온 알림을 읽고, 집중이나 루틴 중에는 잠시 치워 둬요. 치운 알림 내용은 이 휴대폰에만 저장했다가 끝나면 다시 보여 줘요."
+          confirmKind="primary" confirmLabel="휴대폰 설정 열기" cancelLabel="나중에" icon="external-link" onConfirm={openListenerAccess} />
         {linkedTaskId && linkedSince ? (
           <TaskFocusCompletion taskId={linkedTaskId} startedAt={linkedSince} onComplete={finishLinkedTask} />
         ) : null}

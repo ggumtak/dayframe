@@ -188,7 +188,7 @@ export default [
     ] },
   { ...shared, name: 'records-clock', path: '/diary?section=thought', steps: [
     { measure: async page => {
-      await page.locator('[aria-label^="현재 시각 "][aria-label$=" 넣기"]').first().click({ timeout: 3000 });
+      await page.locator('[aria-label^="현재 시간 "][aria-label$=" 넣기"]').first().click({ timeout: 3000 });
       const body = page.getByLabel('관찰일기 본문', { exact: true });
       if (!/\d{2}:\d{2}/.test(await body.inputValue())) throw Error('Missing timestamp');
     } },

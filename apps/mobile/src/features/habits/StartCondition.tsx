@@ -185,7 +185,7 @@ export function StartCondition(props: {
         ) : null}
       </View>
 
-      <Sheet visible={picking} title="어떤 루틴 뒤에 이어서 할까요?" onClose={() => setPicking(false)}>
+      <Sheet visible={picking} title="어떤 습관 뒤에 이어서 할까요?" onClose={() => setPicking(false)}>
         {filterCaption ? (
           <View style={[styles.filterBanner, { backgroundColor: colors.surfaceMuted }]}>
             <Icon name="filter" size={13} color={colors.textMuted} />

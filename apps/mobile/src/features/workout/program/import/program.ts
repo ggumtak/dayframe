@@ -5,7 +5,8 @@ import { ensure, type Yield } from './limits.ts';
 import type { Cells, Sheet } from './sheet.ts';
 
 const compact = (s = '') => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
-const isNote = (s: string) => /^(?:notes?|비고|노트|참고사항)[:：]?$/.test(compact(s));
+// Every word the app ever used for these stays: a file written with the old ones reads as it always did.
+const isNote = (s: string) => /^(?:notes?|비고|루틴메모|노트|참고사항)[:：]?$/.test(compact(s));
 const number = (text: string, max: number) => {
   const n = Number(text);
   return /^\d+(?:\.0+)?$/.test(text) && n > 0 && n <= max ? n : undefined;
@@ -139,8 +140,8 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
       }
       const type = compact(heading);
       const kind = /^(?:warm-?up|워밍업|웜업|준비)(?:세트|set)?$/.test(type) ? 'warmup' :
-        /^(?:top|탑|톱)(?:세트|set)?$/.test(type) ? 'top' :
-        /^(?:back-?off|백오프)(?:세트|set)?$/.test(type) ? 'backoff' : 'work';
+        /^(?:top|탑|톱|최고무게)(?:세트|set)?$/.test(type) ? 'top' :
+        /^(?:back-?off|백오프|감량)(?:세트|set)?$/.test(type) ? 'backoff' : 'work';
       const group: SetGroup = { id: 'g' + n, kind, ...target };
       if (kind === 'work' && heading) group.rawLabel = heading;
       if (title) {

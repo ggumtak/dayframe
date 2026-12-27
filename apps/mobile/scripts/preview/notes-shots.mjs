@@ -75,8 +75,8 @@ export default [
   { ...base, ...size(320), name: 'notes-editor-320', path: open(4), steps: [see('본문은 짧아요.'), fits] },
   { ...base, name: 'notes-menu', path: open(1), steps: [tap('이 글 관리'), see('이 글 삭제')] },
   { ...base, name: 'notes-book', path: open(2), steps: [tap('이 글 관리'), { click: { text: '책 연결' } }, see(book.title), { snap: 'pick' }, { click: { text: book.title } }, see('연결한 책: ' + book.title)] },
-  { ...base, name: 'notes-copies', path: open(5), steps: [see('다른 기기에서 쓴 글 2개'), { snap: 'editor' }, { click: { text: '다른 기기에서 쓴 글 2개' } }, see('아래에 이어 붙이기')] },
-  { ...base, ...size(320), ...large, name: 'notes-copies-320-large', path: open(5), steps: [{ click: { text: '다른 기기에서 쓴 글 2개' } }, see('이 글로 바꾸기'), fits] },
+  { ...base, name: 'notes-copies', path: open(5), steps: [see('다른 기록 2개'), { snap: 'editor' }, { click: { text: '다른 기록 2개' } }, see('아래에 이어 붙이기')] },
+  { ...base, ...size(320), ...large, name: 'notes-copies-320-large', path: open(5), steps: [{ click: { text: '다른 기록 2개' } }, see('이 글로 바꾸기'), fits] },
   { ...base, name: 'notes-delete', path: '/diary?section=note', steps: [{ click: { text: '오늘 떠오른 문장' } }, tap('이 글 관리'), { click: { text: '이 글 삭제' } }, see('글을 삭제했어요. 30일 동안 복원할 수 있어요.'), { snap: 'gone' }, { click: { text: '실행 취소' } }, see('오늘 떠오른 문장')] },
   { ...base, name: 'notes-search', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '걸어간 이유' } }, { wait: 300 }, { measure: async page => {
     assert.equal(await page.getByText(/^….*걸어간 이유/).count(), 1);
@@ -97,6 +97,6 @@ export default [
         .filter(value => value.includes('에일리가 적은 글') && value.includes('둘째 문단이에요.')).length);
       assert.equal(stored, 1);
       // The chat keeps that a note was added, never its text.
-      assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('ask-chat') && /반영했어요[^"]*둘째 문단/.test(localStorage[key])).length), 0);
+      assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('ask-chat') && /적용했어요[^"]*둘째 문단/.test(localStorage[key])).length), 0);
     } }, { click: { text: '실행 취소' } }, { wait: 600 }, tap('뒤로'), tap('뒤로'), see('최근 삭제한 글 3개')] },
 ];

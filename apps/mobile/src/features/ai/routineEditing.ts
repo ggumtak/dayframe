@@ -3,6 +3,8 @@ import {
 } from '../../../../../packages/shared/workout.ts';
 import { same } from '../sync/records.ts';
 import { history, orderRoutines, restoreEntry, routines, saveEntry, type WorkoutBook } from '../workout/state.ts';
+import { timed } from '../workout/program/live.ts';
+import { groupsFor, type ProgramBook } from '../workout/program/state.ts';
 import { recordCopy as c } from './recordCopy.ts';
 import { RoutineChanged } from './skinEditing.ts';
 
@@ -10,7 +12,7 @@ import { RoutineChanged } from './skinEditing.ts';
 // the stored one must still be the one the request was made from.
 type Saved = Entry['blocks'][number][number];
 type Sets = Saved[1];
-type Place = { plan: Entry; block: number; exercise: number };
+type Place = { plan: Entry; block: number; exercise: number; timed?: boolean[] };
 export type Previous = { revision: number; page: ReturnType<typeof readWorkout> };
 export type RoutineTargets = {
   owner: string; plans: Entry[]; logs: Map<string, { entry: Entry; view: { target_id: string; date: string; time: string; workout: string } }>;
@@ -28,21 +30,25 @@ type Edit =
 export type RoutineEdit = Edit & { routineOwner: string; title: string; detail: string };
 
 const setText = (sets: Sets) => sets.map(([kg, reps]) => kg + 'x' + reps).join(', ');
+/** The same on a card, where a set held for a time or without a weight says what its number is, and an empty one says nothing. */
+const shownSets = (sets: Sets, timed?: boolean[]) => sets.map(([kg, reps], i) => !reps ? kg && kg + 'kg'
+  : (kg && kg + 'x') + reps + (timed?.[i] ? '초' : kg ? '' : '회')).filter(Boolean).join(', ');
 const restText = (sets: Sets) => [...new Set(sets.map(set => set[2]))].length > 1 ? sets.map(set => set[2]).join(', ') : String(sets[0][2]);
-const summary = ([label, sets]: Saved) => {
+const summary = ([label, sets]: Saved, timed?: boolean[]) => {
   const { name, note } = exerciseInfo(label);
-  return [name, setText(sets), c.rest(restText(sets)), note].filter(Boolean).join(' · ');
+  return [name, shownSets(sets, timed), c.rest(restText(sets)), note].filter(Boolean).join(' · ');
 };
 
 /** Each routine and exercise whole, under its own target. */
-export function routineViews(plans: Entry[]) {
+export function routineViews(plans: Entry[], programs?: ProgramBook) {
   const targets: RoutineTargets['targets'] = new Map();
   const views = plans.map((plan, i) => {
-    const target_id = 'plan-' + i;
+    const target_id = 'plan-' + i, slots = programs && groupsFor(programs, plan)?.slots;
     const exercises = plan.blocks.flatMap((group, block) => group.map(([label, sets], exercise) => {
       const { name, note } = exerciseInfo(label), id = target_id + '-' + block + '-' + exercise;
       const view = { target_id: id, name, sets: setText(sets), rest: restText(sets), ...(note && { note }), ...(group.length > 1 && { superset: block + 1 }) };
-      targets.set(id, { plan, block, exercise, view });
+      const groups = slots?.find(slot => slot.block === block && slot.exercise === exercise)?.groups;
+      targets.set(id, { plan, block, exercise, view, timed: groups?.flatMap(group => Array<boolean>(group.sets).fill(!!timed(group))) });
       return view;
     }));
     const view = { target_id, name: plan.name, exercises };
@@ -108,7 +114,7 @@ export function parseRoutineEdit(kind: Edit['kind'], id: string, fields: Readonl
   }
   if (kind === 'restore_workout_routines') {
     if (id !== 'previous' || fields.size || !w.previous || !shown(previousView(w.previous))) return null;
-    return { ...base, kind, previous: w.previous, title: names(w.previous.page).join(' → '), detail: c.restoreDetail };
+    return { ...base, kind, previous: w.previous, title: names(w.previous.page).join(' → ') || c.noRoutines, detail: c.restoreDetail };
   }
   if (kind === 'reorder_workout_routines') {
     const order = get('ordered_ids').split(',').map(key => w.targets.get(key.trim())).flatMap(t => t && !('block' in t) && shown(t.view) ? [t.plan] : []);
@@ -119,7 +125,7 @@ export function parseRoutineEdit(kind: Edit['kind'], id: string, fields: Readonl
   if (lines === null || title.length > 200 || /[\r\n\0]/.test(title)) return null;
   if (kind === 'add_workout_routine') {
     if (id || !only('title', 'exercise_lines') || !title || !lines || w.plans.some(plan => plan.name === title)) return null;
-    return { ...base, kind, added: { id: uid(), name: title, start: 0, end: 0, blocks: lines.map(line => [line]) }, title, detail: lines.map(summary).join('\n') };
+    return { ...base, kind, added: { id: uid(), name: title, start: 0, end: 0, blocks: lines.map(line => [line]) }, title, detail: lines.map(line => summary(line)).join('\n') };
   }
   const target = w.targets.get(id);
   if (!target || !shown(target.view)) return null;
@@ -146,7 +152,9 @@ export function parseRoutineEdit(kind: Edit['kind'], id: string, fields: Readonl
   if ((name !== old.name && !plainName(name)) || !plainNote(note ?? '') || !next) return null;
   const exercise: Saved = [exerciseLabel(name, note, old.memo), next];
   if (same(exercise, [label, sets])) return null;
-  return { ...base, kind, plan, place, exercise, title: plan.name, detail: summary([label, sets]) + ' → ' + summary(exercise) };
+  // Saving keeps the unit only with the same name and number of sets (matchGroups).
+  const kept = name === old.name && next.length === sets.length ? target.timed : undefined;
+  return { ...base, kind, plan, place, exercise, title: plan.name, detail: summary([label, sets], target.timed) + ' → ' + summary(exercise, kept) };
 }
 
 export const isRoutineEdit = (op: object): op is RoutineEdit => 'routineOwner' in op;

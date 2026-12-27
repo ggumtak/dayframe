@@ -172,7 +172,7 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
       if (e instanceof InvalidRoutine) {
         const index = /^(routines|references)\[(\d+)\]/.exec(e.message);
         const name = index ? (index[1] === 'routines' ? '루틴 ' : '참고 ') + (Number(index[2]) + 1)
-          : e.message.startsWith('exercise') ? '운동 루틴' : e.message.startsWith('alternative') ? '다른 순서'
+          : e.message.startsWith('exercise') ? '운동하는 날 루틴' : e.message.startsWith('alternative') ? '다른 순서'
           : e.message.startsWith('intro') ? '시작 글' : '전체';
         report(e.message.includes('exceeds') || e.message.includes('–100') ? name + ' 분량을 줄여 주세요.'
           : name + '의 제목과 빈칸, 단계 구성을 확인해 주세요.');
@@ -193,7 +193,7 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
         <WeekEditor doc={doc} patch={patch} />
         {doc.routines.map((s, i) => <SectionEditor key={s.id} value={s} label={'루틴 ' + (i + 1)} initial={!i}
           set={v => patch({ routines: doc.routines.map(a => a === s ? v : a) })}
-          message={doc.week.some(pair => pair.includes(s.id)) ? '이 루틴을 쓰는 시간은 남은 첫 루틴으로 바뀌어요.' : undefined}
+          message={doc.week.some(pair => pair.includes(s.id)) ? '이 루틴을 쓰던 아침·저녁에는 남은 첫 루틴이 들어가요.' : undefined}
           remove={doc.routines.length > 1 ? () => {
             const routines = doc.routines.filter(a => a !== s);
             const keep = (id: string) => id === s.id ? routines[0].id : id;
@@ -206,8 +206,8 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
           <BlocksEditor blocks={exercise.before} set={before => patch({ exercise: { ...exercise, before } })} />
           <Txt variant="bodyStrong">운동 후</Txt>
           <BlocksEditor blocks={exercise.after} set={after => patch({ exercise: { ...exercise, after } })} />
-          <Remove name="운동 루틴" remove={() => patch({ exercise: undefined })} />
-        </Fold> : <Button label="운동 루틴 추가" kind="secondary" onPress={() =>
+          <Remove name="운동하는 날 루틴" remove={() => patch({ exercise: undefined })} />
+        </Fold> : <Button label="운동하는 날 루틴 추가" kind="secondary" onPress={() =>
           patch({ exercise: { title: '', before: [{ steps: [step()] }], after: [{ steps: [step()] }] } })} />}
         {doc.alternative ? <SectionEditor label="다른 순서" value={doc.alternative} set={alternative => patch({ alternative })}
           remove={() => patch({ alternative: undefined })} /> : <Button label="다른 순서 추가" kind="secondary"

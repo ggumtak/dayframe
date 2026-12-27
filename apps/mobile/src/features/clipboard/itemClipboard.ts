@@ -134,7 +134,7 @@ export function copyTasksToClipboard(
 
   setPayload({ kind: 'tasks', items, copiedAt: Date.now() });
   haptic.light();
-  const message = items.length === 1 ? `‘${items[0].title}’ 복사했어요.` : `할 일 ${items.length}개를 복사했어요.`;
+  const message = items.length === 1 ? `‘${items[0].title}’ 할 일을 복사했어요.` : `할 일 ${items.length}개를 복사했어요.`;
   if (barsInView) say(message);
   else showToast(message, { why: 'unseen' });
 }
@@ -222,7 +222,7 @@ export function pasteTasksFromClipboard(
   const location = deps.locationLabel?.trim();
   const suffix = location ? ` (${location})` : '';
   const message = current.items.length === 1
-    ? `‘${current.items[0].title}’ 붙여넣었어요${suffix}.`
+    ? `‘${current.items[0].title}’ 할 일을 붙여넣었어요${suffix}.`
     : `할 일 ${current.items.length}개를 붙여넣었어요${suffix}.`;
 
   showToast(message, {

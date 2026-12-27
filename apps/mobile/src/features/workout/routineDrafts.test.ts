@@ -24,7 +24,7 @@ const original: Entry = {
   id: 'one', name: 'A', start: 0, end: 0, blocks: [[['Lift', [['12', '7', 45, false], ['15', '6', 60, false]]]]],
 };
 const other = { ...original, id: 'two', name: 'B' };
-const resumed = '작성 중이던 기록을 불러왔어요.';
+const resumed = '작성 중이던 루틴 초안을 불러왔어요.';
 
 test('repeating the same save against a changed source reuses its conflict copy', () => {
   const draft = { ...openDraft(original, false, []), name: 'mine' };
@@ -239,7 +239,7 @@ test('routine drafts on the phone', async t => {
       if (name.endsWith('/modules/focus-live-notification')) return { shortCircuit: true, url: statusBar };
       if (name === 'react-native' || name === 'expo-router' || name === 'react-native-safe-area-context' ||
         name === 'expo-keep-awake' || name === '@react-native-async-storage/async-storage' || /\/(Measures|ProgramHome|usePrograms)$/.test(name) ||
-        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage|settings\/accountPreferences))/.test(name))) {
+        (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|josa|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage|settings\/accountPreferences))/.test(name))) {
         return { shortCircuit: true, url: mock };
       }
       if (name.startsWith('@/') || (name.startsWith('.') && context.parentURL?.startsWith(src.href))) {

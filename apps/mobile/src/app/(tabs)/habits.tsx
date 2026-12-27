@@ -4,6 +4,7 @@ import { Fragment, lazy, memo, type ReactNode, Suspense, useCallback, useEffect,
 import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import {
   Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, SelectBox,
@@ -823,7 +824,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       {switcher}
       {isFocused && !selecting ? <RunningRoutineBar /> : null}
       {isLoading ? <Loading /> : (
-        <SortScrollContext.Provider value={sortScroll}>
+        <SortScrollContext.Provider value={sortScroll}><ScreenKeyboardAvoid scroll={scrollRef}>
           <ScrollView
             ref={scrollRef}
             scrollEventThrottle={16}
@@ -863,8 +864,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
               ) : selecting ? null : (
                 <View>
                   <TextLine
-                    label="기록 보기" detail={`이번 주 ${missingHistory ? '–' : `${weeklyPct}%`}`}
-                    a11y={`기록 보기, 이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}`}
+                    label="한눈에 보기" detail={`이번 주 ${missingHistory ? '–' : `${weeklyPct}%`}`}
+                    a11y={`한눈에 보기, 이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}`}
                     onPress={() => router.push('/habit/overview')} />
                   {missed.length ? (
                     <TextLine label={`어제 빠진 습관 ${missed.length}개`} onPress={() => {
@@ -1201,7 +1202,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             </SectionCard>
           ) : null}
           </ScrollView>
-        </SortScrollContext.Provider>
+        </ScreenKeyboardAvoid></SortScrollContext.Provider>
       )}
 
       {isFocused && selecting ? (
@@ -1337,7 +1338,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             <Row
               leading={<Icon name="repeat" size={20} color={colors.accentText} />}
               label="번갈아 집중 만들기"
-              detail="습관과 과목을 번갈아 집중"
+              detail="습관과 과목을 번갈아 집중" detailBelow
               onPress={() => fromMenu(() => {
                 haptic.tap();
                 openNewRotation();
@@ -1346,7 +1347,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             {hasWakeRoutine ? (
               <Row
                 leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
-                label="기상 루틴"
+                label="기상 후 루틴"
                 onPress={() => fromMenu(() => {
                   haptic.tap();
                   router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });

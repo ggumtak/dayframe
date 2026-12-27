@@ -111,7 +111,7 @@ const WeekRow = memo(function WeekRow({ habit, logs, days, todayKey, onToggle }:
               accessibilityState={{ selected: state === 'met', disabled: outside }}
               accessibilityLabel={outside
                 ? `${date.month}월 ${date.day}일`
-                : `${habit.name} ${date.month}월 ${date.day}일 ${DAY_STATE_LABEL[state]}, ${state === 'met' ? '기록 지우기' : '기록하기'}`}
+                : `${habit.name} ${date.month}월 ${date.day}일 ${DAY_STATE_LABEL[state]}, ${state === 'met' ? '기록 취소' : '기록하기'}`}
               onPress={() => onToggle(habit, date, log, state)}
               style={({ pressed }) => [
                 styles.weekCell,
@@ -266,7 +266,7 @@ export default function HabitOverview() {
       count: met ? 0 : weekly ? 1 : habit.target_count,
     });
     const dateText = key === todayKey ? '오늘' : `${date.month}월 ${date.day}일`;
-    showHabitUndoToast(`‘${habit.name}’ ${dateText} 기록을 ${met ? '지웠어요.' : '남겼어요.'}`, () => {
+    showHabitUndoToast(`‘${habit.name}’ ${dateText} 기록을 ${met ? '취소했어요.' : '남겼어요.'}`, () => {
       actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
   }, [actions, todayKey]);

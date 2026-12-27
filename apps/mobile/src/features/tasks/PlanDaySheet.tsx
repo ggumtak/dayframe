@@ -345,7 +345,7 @@ function PlanDaySheetInner({
                 <Txt variant="smallStrong" style={{ flex: 1 }}>자동 나누기</Txt>
               </View>
               <View style={styles.bannerActions}>
-                <Button label={`${balanced.size}개 날짜 옮기기`} disabled={!balanced.size} onPress={applyBalanced} style={{ flexGrow: 1, minHeight: 44 }} />
+                <Button label={`${balanced.size}개 나눠 옮기기`} disabled={!balanced.size} onPress={applyBalanced} style={{ flexGrow: 1, minHeight: 44 }} />
                 <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={{ flexGrow: 1, minHeight: 44 }} />
               </View>
             </View>

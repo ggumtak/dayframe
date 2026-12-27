@@ -406,7 +406,7 @@ adb shell input swipe "$x" "$y" "$x" "$y" 800
 drag_expect checklist "open=true menu=true" "complete run=" "holding a child opens only its menu"
 checklist_dump menu
 adb exec-out screencap -p > "$out/checklist-menu.png"
-grep -q "이름 수정" "$out/checklist-menu.xml" && grep -q "세부 설정 열기" "$out/checklist-menu.xml" || fail "Missing child edit actions."
+grep -q "이름 바꾸기" "$out/checklist-menu.xml" && grep -q "세부 설정 열기" "$out/checklist-menu.xml" || fail "Missing child edit actions."
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 adb shell input tap "$x" "$y"

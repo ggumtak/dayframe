@@ -267,7 +267,7 @@ export default [
       assert.deepEqual(sets(), after);
     })],
   })),
-  // 종료 on the notification, answered 40 seconds later: the break counts from the tap, like the set.
+  // 끝내기 on the notification, answered 40 seconds later: the break counts from the tap, like the set.
   { ...base, name: 'timer-late-stop-break', initScript: base.initScript + phone, steps: [check(async page => {
     await start(page);
     const at = await tapped(page, 'stop', 12, 40);

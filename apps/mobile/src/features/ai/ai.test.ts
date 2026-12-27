@@ -1332,6 +1332,8 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   assert.match(tagCopy.message, /되돌릴 수 없어요./);
 
   const rotationCopy = buildDeleteConfirmCopy([makeAction('delete_rotation', { rotationId: 'rot1' })], lookup);
+  // Its name could not be found: said without one, not twice.
+  assert.equal(buildDeleteConfirmCopy([makeAction('delete_rotation', { rotationId: 'gone' })], {}).title, '이 번갈아 집중을 삭제할까요?');
   assert.match(rotationCopy.title, /일본어·독서 교차/);
   assert.match(rotationCopy.message, /‘일본어·독서 교차’ 번갈아 집중 그룹이 삭제돼요/);
   assert.equal(rotationCopy.confirmLabel, '삭제');
@@ -1386,7 +1388,7 @@ test('list deletion shares only identical impacts', () => {
   assert.deepEqual(same.items, ['목록 #a', '목록 #b']);
   assert.match(same.message, /할 일 2개/);
   const different = buildDeleteConfirmCopy(actions, { listName: id => id, listTaskCount: id => id === 'b' ? 1 : 0 });
-  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제돼요']);
+  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제돼요.']);
   assert.equal(different.message, '되돌릴 수 없어요.');
 });
 

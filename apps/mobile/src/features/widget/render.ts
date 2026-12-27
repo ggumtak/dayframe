@@ -726,7 +726,7 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
   if (!owner) {
     // Not sent, since nobody is known to have typed it. The app asks on 할 일 whose it is.
     const saved = await changePendingAdds(items => [...items, item], true).then(() => true, () => false);
-    await update(current => ({ ...current, notice: saved ? unclaimedCopy.saved : '추가하지 못했어요.' }));
+    await update(current => ({ ...current, notice: saved ? unclaimedCopy.saved : '추가하지 못했어요. 다시 시도해 주세요.' }));
     externalChange();
     return;
   }

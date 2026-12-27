@@ -26,7 +26,7 @@ export default [
     { expectText: quickAddCopy.defaultDate('오늘') },
   ] },
   { name: 'quick-add-checklist', path: '/', viewport, steps: [
-    open, type('장보기 오늘\n- 우유\n- 계란'), { click: { text: '체크리스트 (2)' } }, { expectText: '하위 항목 2개' },
+    open, type('장보기 오늘\n- 우유\n- 계란'), { click: { text: '체크리스트 (2)' } }, { expectText: '하위 작업 2개' },
   ] },
   { name: 'quick-add-plain', path: '/', viewport, steps: [
     open, type('오늘 저녁 7시 회의'), tap('더 많은 설정'), { click: { text: '입력 자동 인식 끄기' } },

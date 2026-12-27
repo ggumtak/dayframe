@@ -24,7 +24,7 @@ type Picking = 'start' | 'from' | 'to';
 const PICK_TITLES: Record<Picking, string> = { start: '관찰일기 시작일', from: '담을 첫날', to: '담을 마지막 날' };
 const UNREADABLE = {
   failed: '일기를 불러오지 못해 복사나 저장을 하지 않았어요.',
-  damaged: '저장된 일기 일부를 읽지 못해 복사나 저장을 하지 않았어요. 앱이 지운 것은 없어요.',
+  damaged: '저장된 일기 일부를 읽지 못해 복사하거나 저장할 수 없어요. 앱이 지운 것은 없어요.',
 };
 type Unreadable = keyof typeof UNREADABLE;
 const whyUnreadable = (error: unknown): Unreadable => error instanceof DamagedRecord ? 'damaged' : 'failed';
@@ -80,7 +80,7 @@ async function handOver(action: 'copy' | 'save', { flush, start, range, dayStart
   }
 }
 
-/** 'AI랑 같이 읽기': her diary as one text, handed over only by the two buttons here. */
+/** 'AI랑 읽기': her diary as one text, handed over only by the two buttons here. */
 export function HandoffSheet({ visible, onClose, today, flush }: {
   visible: boolean; onClose: () => void; today: PlainDate; flush: () => void;
 }) {
@@ -91,7 +91,7 @@ export function HandoffSheet({ visible, onClose, today, flush }: {
     if (visible) setPicking(null);
   }
   return (
-    <Sheet visible={visible} onClose={onClose} onBack={picking ? () => setPicking(null) : undefined} title={picking ? PICK_TITLES[picking] : 'AI랑 같이 읽기'}>
+    <Sheet visible={visible} onClose={onClose} onBack={picking ? () => setPicking(null) : undefined} title={picking ? PICK_TITLES[picking] : 'AI랑 읽기'}>
       {visible ? <Handoff today={today} flush={flush} onClose={onClose} picking={picking} setPicking={setPicking} /> : null}
     </Sheet>
   );
@@ -193,7 +193,7 @@ function Handoff({ today, flush, onClose, picking, setPicking }: {
         </View>
         <View style={{ gap: space.xs }}>
           <Txt variant="small" tone="muted">우정잉 일기 기록은 포함되지 않아요.</Txt>
-          <Txt variant="small" tone="muted">노트 사진은 파일과 함께, 많으면 몇 장씩 나눠 올려 주세요.</Txt>
+          <Txt variant="small" tone="muted">노트 사진은 파일과 함께 AI에 올리고, 많으면 몇 장씩 나눠 올려 주세요.</Txt>
         </View>
       </ScrollView>
       <View style={styles.actions}>

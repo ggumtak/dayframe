@@ -5,12 +5,13 @@ import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
+  Pressable, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInLeft, SlideInRight } from 'react-native-reanimated';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
 import { Button, EmptyState, Loading, Screen, SectionCard, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
@@ -410,7 +411,7 @@ export default function Today() {
 
   // What 전체 counts beyond the three slots: past tasks, and tasks and habits without a time.
   const untimed = timeCounts.all - timeCounts.morning - timeCounts.afternoon - timeCounts.evening - overdue.length;
-  const outsideSlots = [overdue.length ? '지난 일 ' + overdue.length : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
+  const outsideSlots = [overdue.length ? `지난 일 ${overdue.length}개` : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
 
   const slotDue = useMemo(
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
@@ -872,7 +873,7 @@ export default function Today() {
       : slotOverdue.length > 0
         ? null
         : done.length > 0
-          ? '모두 끝냈어요.'
+          ? '할 일을 모두 끝냈어요.'
           : isToday
             ? '오늘 할 일이 없어요.'
             : '할 일이 없어요.';
@@ -907,7 +908,7 @@ export default function Today() {
   ) : null;
   const list = (
     <TaskElapsedContext.Provider value={elapsed}>
-    <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><KeyboardAvoidingView behavior="padding" style={styles.single}>
+    <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><ScreenKeyboardAvoid scroll={scrollRef} style={styles.single}>
       <ScrollView
         ref={scrollRef}
         scrollEventThrottle={16}
@@ -1020,7 +1021,7 @@ export default function Today() {
           </View>
         </Animated.View>
       </ScrollView>
-    </KeyboardAvoidingView></SortScrollContext.Provider></TaskWaitContext.Provider>
+    </ScreenKeyboardAvoid></SortScrollContext.Provider></TaskWaitContext.Provider>
     </TaskElapsedContext.Provider>
   );
 

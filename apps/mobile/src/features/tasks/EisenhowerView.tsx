@@ -4,6 +4,7 @@ import { Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-nati
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { QuadrantIcon } from '@/components/QuadrantIcon';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Chip, Icon, IconButton, Txt } from '@/components/ui';
 import { type HardwareKeyEvent, matchesCombo, useListCursor, useTaskShortcuts } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -183,7 +184,7 @@ export function EisenhowerView({
 
   return (
     <TaskSelectionContext.Provider value={selection}>
-      <ScrollView
+      <ScreenKeyboardAvoid scroll={scrollRef}><ScrollView
         ref={scrollRef}
         contentContainerStyle={{ paddingTop: space.xs, paddingBottom: selection.selecting ? 180 : FAB_CLEARANCE }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
@@ -267,7 +268,7 @@ export function EisenhowerView({
             ))}
           </View>
         )}
-      </ScrollView>
+      </ScrollView></ScreenKeyboardAvoid>
       <SelectionBatchBar selection={selection} inView={allScopedTasks} />
       <TaskListSheets sheets={sheets} />
     </TaskSelectionContext.Provider>
@@ -277,7 +278,7 @@ export function EisenhowerView({
 function AddButton({ meta, color, onAdd }: { meta: QuadrantMeta; color: string; onAdd: (meta: QuadrantMeta) => void }) {
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={meta.title.replace(/에$/, '') + '에 할 일 추가'} hitSlop={10}
+      accessibilityRole="button" accessibilityLabel={meta.title + ' 칸에 할 일 추가'} hitSlop={10}
       onPress={() => onAdd(meta)}
       style={({ pressed }) => [styles.addBtn, { opacity: pressed ? 0.6 : 1 }]}>
       <Icon name="plus" size={17} color={color} />

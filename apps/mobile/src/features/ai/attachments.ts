@@ -17,7 +17,7 @@ import { reading } from '../reading/copy';
 import { getPreference } from '../settings/accountPreferences';
 import type { StartOfWeek } from '../settings/prefs';
 import { checksOf, fileOf } from '../skin/state';
-import { accessBucket, accessEbooks, accessGrowth, accessNotes, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, notesProtection, programProtection, recoveryRow } from '../sync/storage';
+import { accessBucket, accessEbooks, accessGrowth, accessNotes, accessPrograms, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, notesProtection, programProtection, recoveryRow } from '../sync/storage';
 import { programAi } from '../workout/program/copy';
 import { programAttachment } from './programWriting';
 import { previousRoutines } from './routineEditing';
@@ -89,7 +89,9 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
   }
   if (area === '운동') {
     const book = await accessWorkouts(owner);
-    return workoutAttachment(book, owner, date, zone, dayStart, previousRoutines(book.get(routinesKey), recoveryRow(owner, workoutBackupKey)));
+    // Only to tell seconds from repetitions on a card.
+    const programs = await accessPrograms(owner).catch(() => undefined);
+    return workoutAttachment(book, owner, date, zone, dayStart, previousRoutines(book.get(routinesKey), recoveryRow(owner, workoutBackupKey)), programs);
   }
   return { area, date, record, writing };
 }

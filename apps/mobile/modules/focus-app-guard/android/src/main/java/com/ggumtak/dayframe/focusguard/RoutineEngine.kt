@@ -324,7 +324,7 @@ internal object RoutineEngine {
         context = context,
         title = "쉬는 시간 시작",
         badge = "${mins}분",
-        subtitle = if (step.name.isNotBlank()) "${step.name} · 잠시 숨을 고르고 쉬어 가세요" else "잠시 숨을 고르고 눈을 쉬어 가세요",
+        subtitle = if (step.name.isNotBlank()) "${step.name} · 잠시 숨을 고르고 쉬어 가세요." else "잠시 숨을 고르고 눈을 쉬게 해 주세요.",
         isStart = true,
       )
     } else if (wasResting && !resting) {
@@ -332,7 +332,7 @@ internal object RoutineEngine {
         context = context,
         title = "쉬는 시간 끝",
         badge = "",
-        subtitle = if (step.name.isNotBlank()) "‘${step.name}’ 집중을 시작합니다" else "다시 집중을 시작할 시간이에요",
+        subtitle = if (step.name.isNotBlank()) "‘${step.name}’ 집중을 시작해요." else "다시 집중을 시작할 시간이에요.",
         isStart = false,
       )
       step.app?.let { launch(context, it) }
@@ -373,7 +373,7 @@ internal object RoutineEngine {
   /**
    * Pauses the routine in progress: a timed one keeps its time left, the alarm that would end it is cancelled, apps
    * are no longer closed (the owner needs the phone for something else) and notifications follow 휴식 · 일시정지 중에도
-   * 숨기기. A pause left for `GuardRules.ROUTINE_PAUSE_MS` ends the run, as 종료 does.
+   * 숨기기. A pause left for `GuardRules.ROUTINE_PAUSE_MS` ends the run, as 끝내기 does.
    */
   @Synchronized
   fun pause(context: Context) {
@@ -418,7 +418,7 @@ internal object RoutineEngine {
     runCatching { onChange?.invoke() }
   }
 
-  /** The pause ran out (`forPausedAt` tells the pause apart from a later one): the run ends, as 종료 ends it. */
+  /** The pause ran out (`forPausedAt` tells the pause apart from a later one): the run ends, as 끝내기 ends it. */
   fun onPauseExpired(context: Context, forPausedAt: Long) {
     load(context)
     if (!isActive(context) || pausedAt == 0L || pausedAt != forPausedAt) return
@@ -484,8 +484,8 @@ internal object RoutineEngine {
       val nextName = steps.getOrNull(index + 1)?.name
       val subtitle = when {
         !nextName.isNullOrBlank() -> "다음: $nextName"
-        step.isLongBreakStep -> "잠시 자리에서 일어나 스트레칭해 보세요"
-        else -> "잠시 숨을 고르고 눈을 쉬어 가세요"
+        step.isLongBreakStep -> "잠시 자리에서 일어나 스트레칭해 보세요."
+        else -> "잠시 숨을 고르고 눈을 쉬게 해 주세요."
       }
       sendBreakBanner(
         context = context,
@@ -500,7 +500,7 @@ internal object RoutineEngine {
         context = context,
         title = if (prevStep.isLongBreakStep) "긴 휴식 끝" else "쉬는 시간 끝",
         badge = "",
-        subtitle = if (step.name.isNotBlank()) "‘${step.name}’ 시작" else "다시 집중을 시작할 시간이에요",
+        subtitle = if (step.name.isNotBlank()) "‘${step.name}’ 시작" else "다시 집중을 시작할 시간이에요.",
         isStart = false,
       )
     }

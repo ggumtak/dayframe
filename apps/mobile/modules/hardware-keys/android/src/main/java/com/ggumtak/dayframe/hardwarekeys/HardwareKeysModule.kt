@@ -302,9 +302,9 @@ class HardwareKeysModule : Module() {
             "Dayframe",
             listOf(
               KeyboardShortcutInfo("빠른 할 일 추가", KeyEvent.KEYCODE_N, KeyEvent.META_CTRL_ON),
-              KeyboardShortcutInfo("커맨드 팔레트", KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON),
+              KeyboardShortcutInfo("빠른 검색", KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON),
               KeyboardShortcutInfo("검색", KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON),
-              KeyboardShortcutInfo("단축키 도움말", KeyEvent.KEYCODE_SLASH, KeyEvent.META_CTRL_ON)
+              KeyboardShortcutInfo("단축키 안내", KeyEvent.KEYCODE_SLASH, KeyEvent.META_CTRL_ON)
             )
           )
         )

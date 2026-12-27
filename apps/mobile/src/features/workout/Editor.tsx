@@ -684,10 +684,10 @@ export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, pe
         const max = times.reduce((a, b) => Math.max(a, b), 0);
         const items: MenuItem[] = [
           { icon: 'repeat', label: '운동 바꾸기', run: () => past ? freeSwap(picker) : actions.current.pick(picker) },
-          { icon: 'book-open', label: '메모 기록', run: () => go('memos', ex.id) },
+          { icon: 'book-open', label: '지난 메모', run: () => go('memos', ex.id) },
           { icon: 'clock', label: '휴식 타이머', detail: (min === max ? min : min + '–' + max) + '초', run: () => go('rest', ex.id) },
         ];
-        if (!program) items.splice(2, 0, { icon: 'zap', label: '팁 수정', run: () => go('tip', ex.id) });
+        if (!program) items.splice(2, 0, { icon: 'zap', label: tips.get(clean(ex.name))?.[0]?.text ? '팁 수정' : '팁 추가', run: () => go('tip', ex.id) });
         if (openWeeks) items.splice(1, 0, { icon: 'bar-chart-2', label: copy.four,
           run: () => openWeeks(ex.name, meta.find(m => m.id === ex.id)?.plannedExerciseId) });
         if (ex.sets.length > 1) items.push(
@@ -1075,10 +1075,10 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         swap={live || (!past && names.length) ? select : undefined} all={all ? () => actions.current.all(ex.id) : undefined} />
       {!live && !program && <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
       {!live && !past && <>
-        <Pressable accessibilityRole="button" accessibilityLabel={ex.name + ' 팁 수정'} onPress={() => actions.current.tip(ex.id)}
+        <Pressable accessibilityRole="button" accessibilityLabel={ex.name + (tip ? ' 팁 수정' : ' 팁 추가')} onPress={() => actions.current.tip(ex.id)}
           style={[styles.line, { paddingHorizontal: 6 }]}>
           <Icon name="zap" size={15} color={colors.textMuted} />
-          <Txt variant="small" tone="muted" numberOfLines={2} style={styles.fill}>{tip ? '팁 ' + tip : '팁 추가'}</Txt>
+          <Txt variant="small" tone="muted" numberOfLines={2} style={styles.fill}>{tip ? '팁: ' + tip : '팁 추가'}</Txt>
           <Icon name="edit-3" size={15} color={colors.textMuted} />
         </Pressable>
         <AlternativeChips name={ex.name} names={names} focus={() => actions.current.reveal()}

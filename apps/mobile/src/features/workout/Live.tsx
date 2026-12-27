@@ -48,7 +48,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
   const now = useNow(focused);
   // A check can land between ticks. Never display an extra second at start.
   const { total, rest, stale } = clocks(draft, Math.max(now, draft.rest?.start ?? 0));
-  // A program names its workout 프로그램 1 · 3주차 · 1일차. The day comes first, the block goes with the count.
+  // A program names its workout 구간 1 · 3주차 · 1일차. The day comes first, the block goes with the count.
   const names = program ? draft.name.split(' · ') : [];
   const [title, block] = names.length > 1 ? [names.slice(1).join(' · '), names[0]] : [draft.name];
   const progress = left ? counts.done + '/' + counts.count + '세트' : draft.blocks.length ? '모든 세트 완료' : '운동을 추가해 주세요';
@@ -76,13 +76,13 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
       <Txt variant="display" tone="accent" tabular numberOfLines={1} accessibilityLabel={'휴식 ' + remaining}
         style={[limit(52, 54), { flexShrink: 0 }]}>{remaining}</Txt>
       <Txt variant="small" tone="muted" tabular style={[limit(13, 15), styles.fill]}>
-        {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초'}
+        {rest.left === null ? '휴식' : '휴식\n' + rest.elapsed + '초 지남'}
       </Txt>
     </View>
     <View style={[styles.row, { gap: 6 }]}>
       {steps.map(delta => <Pressable key={delta} {...step(delta)}
         style={({ pressed }) => [styles.action, styles.fill, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
-        <Txt variant="bodyStrong" tabular style={limit(17, 20)}>{delta > 0 ? '+5' : '−5'}</Txt>
+        <Txt variant="bodyStrong" tabular style={limit(17, 20)}>{delta > 0 ? '+5초' : '−5초'}</Txt>
       </Pressable>)}
       <Pressable accessibilityRole="button" accessibilityLabel={copy.skip} onPress={() => change(null)}
         style={({ pressed }) => [styles.action, styles.fill, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
@@ -102,7 +102,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
     {steps.map(delta =>
       <Pressable key={delta} {...step(delta)}
         style={({ pressed }) => [styles.action, { minWidth: 50, backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderRadius: radius.lg }]}>
-        <Txt variant="bodyStrong" tabular style={limit(17, 18)}>{delta > 0 ? '+5' : '−5'}</Txt>
+        <Txt variant="bodyStrong" tabular style={limit(17, 18)}>{delta > 0 ? '+5초' : '−5초'}</Txt>
       </Pressable>)}
     <Pressable accessibilityRole="button" accessibilityLabel="건너뛰기"
       onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}

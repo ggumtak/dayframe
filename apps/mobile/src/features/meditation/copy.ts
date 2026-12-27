@@ -11,7 +11,7 @@ export const credits = [
 ] as const;
 export const copy = {
   title: '명상', start: '명상 시작', playing: '명상 중', pause: '일시정지', resume: '이어하기', time: '시간 설정',
-  sound: '배경 소리', bell: '종소리', target: '할 일·습관', none: '설정 안 함', unbind: '연결 안 함',
+  sound: '배경 소리', bell: '종소리', target: '할 일·습관', none: '정하지 않음', unbind: '연결 안 함',
   mine: '내 음악', import: '파일 가져오기', rename: '이름 바꾸기', remove: '삭제', listen: '미리 듣기',
   privacy: '가져온 음악은 이 기기에만 저장돼요. 동기화되거나 백업되지 않아요.',
   limits: '곡마다 앞부분 40분까지만 가져오고, 모두 30곡까지 넣어 둘 수 있어요.',

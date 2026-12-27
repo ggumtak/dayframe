@@ -153,7 +153,7 @@ function TaskResult({ item, id, schedule }: { item: Commitment; id: string; sche
     onPress={() => router.push({ pathname: '/task/[id]', params: { id } })} />;
   if (item.plan && !item.plan.queued) return <Action label="시간 다시 고르기" onPress={schedule} />;
   if (checking || isLoading) return <Txt variant="small" tone="muted">할 일 확인 중</Txt>;
-  return <Row icon="refresh-cw" label="연결한 할 일을 확인할 수 없어요" detail="다시 확인" detailBelow
+  return <Row icon="refresh-cw" label="연결한 할 일을 확인할 수 없어요." detail="다시 확인" detailBelow
     onPress={() => { void refetch(); void refreshDone(); }} />;
 }
 

@@ -488,11 +488,11 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
             <View style={[styles.barInner, styles.splitBar]}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`기상 루틴 바로 시작, ${wakeOpen}개 남음`}
+                accessibilityLabel={`기상 후 루틴 바로 시작, ${wakeOpen}개 남음`}
                 onPress={startWakeRoutine}
                 style={({ pressed }) => [styles.barMain, pressed && { opacity: 0.7 }]}>
                 <Icon name="sunrise" size={16} color={colors.accentText} />
-                <Txt variant="smallStrong" numberOfLines={1}>기상 루틴</Txt>
+                <Txt variant="smallStrong" numberOfLines={1}>기상 후 루틴</Txt>
                 <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>{`${wakeOpen}개 남음`}</Txt>
                 {!showOtherChooser ? <Icon name="chevron-right" size={16} color={colors.textFaint} /> : null}
               </Pressable>
@@ -608,7 +608,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
             <Row
               icon="layers"
               label="오늘 남은 루틴 모두 이어서 시작"
-              detail={`${visibleChoiceRows.length}개 순서대로`}
+              detail={`${visibleChoiceRows.length}개 순서대로`} detailBelow
               onPress={() => {
                 setChoosing(false);
                 if (startAllOpenRoutines(longBreakRule)) haptic.success();
@@ -616,7 +616,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           ) : null}
           {wakeOpen ? (
             <Row
-              icon="sunrise" label="기상 루틴" detail={`${wakeOpen}개 남음`}
+              icon="sunrise" label="기상 후 루틴" detail={`${wakeOpen}개 남음`}
               onPress={() => {
                 setChoosing(false);
                 startWakeRoutine();
@@ -662,7 +662,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
             <Row
               icon="repeat"
               label="번갈아 집중 만들기"
-              detail="과목·습관을 번갈아 집중"
+              detail="과목·습관을 번갈아 집중" detailBelow
               onPress={() => {
                 haptic.tap();
                 setChoosing(false);

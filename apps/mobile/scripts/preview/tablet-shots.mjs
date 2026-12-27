@@ -41,7 +41,7 @@ const screens = [
   { name: 'focus', path: '/focus' },
   { name: 'ai-hub', path: '/assistant', steps: saveKey },
   { name: 'ai-organize-preview', path: '/assistant', steps: [
-    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
   ] },
 ];
 

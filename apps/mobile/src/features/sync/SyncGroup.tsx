@@ -41,8 +41,8 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
 
   useEffect(() => () => syncAbortRef.current?.abort(), []);
 
-  const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}` : '')
-    : stalled ? '동기화 지연' : pending > 0 ? `보내는 중 ${pending}` : '최신';
+  const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}개` : '')
+    : stalled ? '동기화 지연' : pending > 0 ? `${pending}개 동기화 중` : '최신';
 
   const handleSyncNow = async () => {
     if (syncing) return;
@@ -129,7 +129,7 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
         return;
       }
       if (refetchSettled.value.timedOut) {
-        showToast('시간이 오래 걸려 동기화하지 못했어요. 잠시 후 다시 시도해 주세요.', { tone: 'error' });
+        showToast('시간이 오래 걸려 동기화가 끝났는지 확인하지 못했어요. 일부만 반영됐거나 마저 끝날 수 있어요.', { tone: 'error' });
         return;
       }
       if (recordsSettled.status === 'rejected') {

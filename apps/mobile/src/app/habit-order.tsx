@@ -41,7 +41,7 @@ const TO_GROUP_LABEL: Record<HabitTimeOfDay, string> = {
   morning: '아침으로',
   afternoon: '오후로',
   evening: '저녁으로',
-  anytime: '언제든으로',
+  anytime: '‘언제든’으로',
 };
 
 function GroupHeaderRow({
@@ -267,7 +267,7 @@ export default function HabitOrder() {
         } else {
           const parentName = plan.previousAfter ? nameById.get(plan.previousAfter) : undefined;
           message = parentName
-            ? `‘${habitName}’ ‘${parentName}’ 연결을 해제하고 ${toGroup} 옮겼어요.`
+            ? `‘${habitName}’의 ‘${parentName}’ 연결을 해제하고 ${toGroup} 옮겼어요.`
             : `‘${habitName}’ ${toGroup} 옮겼어요.`;
         }
       } else if (plan.groupChanged) {

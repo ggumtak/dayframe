@@ -257,7 +257,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
                         <View style={styles.row}>
                           <View style={styles.title}>
                             <Icon name="check-circle" size={17} color={colors.accentText} />
-                            <Txt variant="section">{saved.length > 1 ? `다시 쓴 글 · ${index + 1}` : '다시 쓴 하루'}</Txt>
+                            <Txt variant="section">{saved.length > 1 ? `다시 쓴 글 · ${index + 1}` : '다시 쓴 글'}</Txt>
                           </View>
                           <View style={styles.tools}>
                             <Chip icon="edit-2" label={modify} onPress={() => begin(item)}

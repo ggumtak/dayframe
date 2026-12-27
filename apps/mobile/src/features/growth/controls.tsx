@@ -125,7 +125,7 @@ export function SourcePicker({ link, onChange, excluded }: {
   const matches = kind ? list?.filter(v => !excluded?.has(kind + ':' + v.id) && v.name.includes(query.trim())) : undefined;
   return (
     <View style={styles.section}>
-      {link ? <Row icon="link" label={selected ?? '연결을 확인할 수 없어요'} detail="연결 해제" detailBelow
+      {link ? <Row icon="link" label={selected ?? '연결을 확인할 수 없어요.'} detail="연결 해제" detailBelow
         onPress={() => { onChange(); set(undefined); }} /> : null}
       <View style={styles.wrap}>
         {(['habit', 'task'] as const).map(k => (

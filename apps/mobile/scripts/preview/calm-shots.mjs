@@ -64,7 +64,7 @@ const shots = [
   { name: 'appearance', path: '/appearance' },
   { name: 'ai-hub', path: '/assistant', steps: saveKey },
   { name: 'ai-organize-preview', path: '/assistant', steps: [
-    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
   ] },
   { name: 'ai-plan-preview', now: MORNING, path: '/assistant', steps: [...saveKey, { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
   { name: 'ai-review-result', path: '/assistant', steps: [

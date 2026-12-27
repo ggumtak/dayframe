@@ -166,7 +166,7 @@ internal object GuardRules {
 
   /**
    * The longest a routine may stay paused. A pause left longer means the owner is away from the routine: the run is
-   * ended as 종료 ends it (the routine in progress is not counted), so nothing stays armed or quiet.
+   * ended as 끝내기 ends it (the routine in progress is not counted), so nothing stays armed or quiet.
    */
   const val ROUTINE_PAUSE_MS = 60 * 60_000L
 

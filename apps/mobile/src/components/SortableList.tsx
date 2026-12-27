@@ -11,6 +11,7 @@ import { elevation, useTheme } from '@/theme';
 import {
   applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, HOLD_INPUT_GRACE_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, releaseMotion, resolvePendingMove, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
+import { holdReveal } from './useRevealInput';
 
 /** A swipeable row handle that can be closed programmatically when another row opens or a drag begins. */
 export interface CloseableSwipe {
@@ -107,12 +108,12 @@ export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>, option
   const setScrollEnabled = useCallback((enabled: boolean) => {
     if (!enabled) {
       scrollLockCount.current += 1;
-      if (scrollLockCount.current === 1) setScrollEnabledState(false);
+      if (scrollLockCount.current === 1) { setScrollEnabledState(false); holdReveal(scrollRef, true); }
     } else {
       scrollLockCount.current = Math.max(0, scrollLockCount.current - 1);
-      if (scrollLockCount.current === 0) setScrollEnabledState(true);
+      if (scrollLockCount.current === 0) { setScrollEnabledState(true); holdReveal(scrollRef, false); }
     }
-  }, []);
+  }, [scrollRef]);
 
   const setAutoScrolling = useCallback((active: boolean) => {
     autoScrolling.current = active;

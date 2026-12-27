@@ -232,7 +232,7 @@ def verify():
 def bucket_probe():
     # The self-check route renders the real local store with two synthetic IDs.
     field, edit = "버킷리스트 입력", "버킷리스트 수정"
-    empty, todo, done = "첫 번째 소망을 적어보세요", "Stars 완료", "Stars 완료 해제"
+    empty, todo, done = "첫 번째 버킷리스트를 적어 보세요.", "Stars 완료", "Stars 완료 취소"
 
     def open_user(run):
         shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d",
@@ -276,14 +276,14 @@ def bucket_probe():
 
     open_user("bucket")
     tap(screen("a-empty", field, empty), field)
-    screen("input", field, input_text="해보고 싶은 일")
+    screen("input", field, input_text="버킷리스트 입력")
     shell("input", "text", "Moon")
     submit("add", "추가", "Moon")
-    tap(screen("added", "Moon 수정", "소망 1개"), "Moon 수정")
+    tap(screen("added", "Moon 수정", "버킷리스트 1개"), "Moon 수정")
     # Keyboards differ in how they handle selectTextOnFocus. Clear the four original letters explicitly.
     screen("edit", edit, input_text="Moon")
     shell("input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 4)
-    screen("cleared", edit, input_text="해보고 싶은 일")
+    screen("cleared", edit, input_text="버킷리스트 입력")
     shell("input", "text", "Stars")
     submit("save", "저장", "Stars")
     tap(screen("edited", todo, photo=True, absent=("Moon 수정",)), todo)
@@ -307,20 +307,20 @@ def bucket_probe():
         offline()
         open_user("transfer-export")
         screen("transfer-export", "합성 파일 저장 완료")
-        first, second = "바다 보기 완료 해제", "등산하기 완료"
+        first, second = "바다 보기 완료 취소", "등산하기 완료"
         for step in ("transfer-import", "transfer-restart"):
             shell("am", "force-stop", APP)
             offline()
             shell("am", "start", "-W", "-n", APP + "/.MainActivity")
             screen(step + "-signed-out", "계정 만들기로 전환")
             open_user(step)
-            root = screen(step, field, "소망 2개", "1개 완료", first, second,
+            root = screen(step, field, "버킷리스트 2개", "1개 완료", first, second,
                           photo=True, absent=(todo, done, "가방 챙기기", "삭제한 소망 수정"))
             require(int(point(root, first)[1]) < int(point(root, second)[1]), "Changed bucket order")
         open_user("transfer-rows")
         screen("transfer-rows", "가방 챙기기", photo=True, absent=(first, second, "바다 보기", "등산하기"))
         open_user("bucket")
-        screen("a-after-transfer", todo, "소망 1개", absent=(first, second))
+        screen("a-after-transfer", todo, "버킷리스트 1개", absent=(first, second))
         print("Offline synthetic file export, duplicate-safe bucket import, restart and isolation passed")
 
 
