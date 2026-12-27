@@ -42,6 +42,8 @@ const cursorIn = label => ({ measure: async page => {
 } });
 const typed = value => ({ measure: page => page.keyboard.type(value) });
 const selected = name => ({ measure: page => page.locator('[role=tab][aria-selected=true]', { hasText: name }).filter({ visible: true }).first().waitFor({ timeout: 3000 }) });
+// The modes of 집중 do not carry aria-selected on the web, so its saved choice is read.
+const mode = value => ({ measure: page => page.waitForFunction(v => JSON.parse(localStorage.getItem('dayframe-focus-prefs') ?? '{}').mode === v, value, { timeout: 3000 }) });
 const singleOff = { ...storage, 'dayframe-personal-prefs-v1': JSON.stringify({ singleKeyShortcuts: false }) };
 const editor = workout.find(shot => shot.name === 'workout-360-history');
 const openMenu = [tap('저녁별 A 수정'), tap('별 접기 펼치기'), tap('별 접기 메뉴'), { measure: page => page.getByLabel('운동 메뉴', { exact: true }).waitFor({ timeout: 3000 }) }];
@@ -68,8 +70,8 @@ export default [
     press(']'), { wait: 400 }, text('차례로 시작'), press('Control+BracketRight'), { wait: 400 }, { rejectText: '차례로 시작' }, press('Control+BracketLeft'), text('차례로 시작'),
     ...walk('Tab', '/inbox', '/upcoming'), press('Control+BracketRight'), selected('월'), press('Control+BracketLeft'), selected('주'),
     ...walk('Tab', '/habits'), press('Control+BracketRight'), selected('피부'), press('Control+BracketLeft'), selected('습관'),
-    ...walk('Tab', '/focus'), press('Control+BracketRight'), selected('타이머'), press('Control+BracketLeft'), selected('뽀모도로'),
-    ...walk('Tab', '/growth', '/workout', '/diary'), press('Control+BracketRight'), selected('실수노트'), press('Control+BracketLeft'), selected('관찰일기')] },
+    ...walk('Tab', '/focus'), press('Control+BracketRight'), mode('timer'), press('Control+BracketLeft'), mode('pomodoro'),
+    ...walk('Tab', '/growth', '/workout', '/diary'), press('Control+BracketRight'), selected('우정잉 일기'), press('Control+BracketLeft'), selected('관찰일기')] },
   ...[[360, false], [320, true]].flatMap(([width, large]) => [['', 'today'], ['upcoming', 'upcoming'], ['diary', 'diary']].map(([path, name]) => (
     { ...base, name: 'keys-help-' + name + '-' + width, path: '/' + path, viewport: { width, height: 760 }, initScript: base.initScript + (large ? '\n' + largeText : ''),
       steps: [{ wait: 400 }, press('Shift+Slash'), text('보기 전환')] }))),
