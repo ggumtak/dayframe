@@ -13,6 +13,8 @@ import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
 import { saveWidget } from '@/features/widget/render';
 import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
+import { presses, useWorkoutPresses } from '@/features/workout/useWorkoutPresses';
+import { restAlert } from '@/features/workout/workoutPill';
 import { api, errorMessage } from '@/lib/api';
 import { liveOf, workoutPrefix } from '@/features/workout/state';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
@@ -91,6 +93,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!owner) return;
     let last: number | undefined;
     function refresh(id: string) {
+      // Android has set or taken back the alert of a rest that a button in the status bar changed. The saved workout
+      // says otherwise until the press is in it.
+      if (presses.waiting()) return;
       const book = workoutSnapshot(id);
       if (book === undefined) return;
       const routine = book && liveOf(book);
@@ -99,15 +104,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (end == null) return;
       if (end === last) return;
       last = end;
-      void (end > Date.now() ? scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.') : cancelAlert('workout'));
+      void (end > Date.now() ? scheduleAlert('workout', end, restAlert.title, restAlert.body) : cancelAlert('workout'));
     }
     refresh(owner);
     const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
     const programs = onRecordChange(programDiskPrefix(owner), () => refresh(owner));
-    return () => { regular(); programs(); };
+    const pressed = presses.onDone(() => refresh(owner));
+    return () => { regular(); programs(); pressed(); };
   }, [owner]);
   // After the effect above: drawing holds everything up for a moment, and the alert must not wait for it.
   useWorkoutPill(owner, isLoading);
+  useWorkoutPresses(owner);
 
   useEffect(() => {
     if (!isConfigured) {

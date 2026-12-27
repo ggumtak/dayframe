@@ -3,28 +3,41 @@ import type { Draft } from './model.ts';
 import { type ProgramBook, programLiveKey, programPages } from './program/replica.ts';
 import { peekProgram } from './program/state.ts';
 import { liveKey, liveOf, type WorkoutBook, workoutPages } from './state.ts';
+import { runningNotes, workoutSteps } from './workoutPresses.ts';
 
 /** The live screen calls a workout without a checked set for so long forgotten too (`clocks`). */
 const FORGOTTEN_MS = 6 * 3600_000;
 
+/** The alert at the end of a rest. Android sets it by itself for one that a press in the status bar starts. */
+export const restAlert = { title: '운동 휴식 끝', body: '다음 세트 시간이에요.' };
+
 export interface PillBooks { workouts: WorkoutBook | null | undefined; programs: ProgramBook | null | undefined }
 
-/** What the status bar shows of the running workout, routine or program. Null: none. Undefined: not known yet. */
-export function workoutPill({ workouts, programs }: PillBooks, now: number): WorkoutLivePayload | null | undefined {
+/**
+ * What the status bar shows of the running workout, routine or program. Null: none. Undefined: not known yet.
+ * `buttons`: whether the installed app has any there.
+ */
+export function workoutPill({ workouts, programs }: PillBooks, now: number, buttons = false): WorkoutLivePayload | null | undefined {
   if (workouts === undefined) return;
   const routine = workouts && liveOf(workouts);
   // A program still loading may be the one that runs.
   if (!routine && programs === undefined) return;
-  const draft: Draft | null | undefined = routine || (programs && peekProgram(programs)?.draft);
+  const program = routine ? null : programs && peekProgram(programs);
+  const draft: Draft | null | undefined = routine || program?.draft;
   // An unreadable book may hold the running workout. Both are gone only once the account's records are erased.
   if (!draft && !workouts && programs) return;
   const until = draft ? draft.lastAction + FORGOTTEN_MS : 0;
   if (!draft || until <= now) return null;
-  // No exercise, set or memo: the lock screen shows it.
-  return {
+  const pill = {
     session: draft.id, title: draft.name, startedAt: draft.start,
     restStart: draft.rest?.start ?? 0, restEnd: draft.rest?.end ?? 0, until,
   };
+  // Which sets are warm-ups may stand in the other book: no buttons before that is known.
+  if (!buttons || programs === undefined) return pill;
+  // The lock screen shows it: the set to do now, never a memo.
+  const notes = program ? program.exercises : workouts ? runningNotes({ workouts, programs: programs ?? new Map() }) : [];
+  const steps = workoutSteps(draft, notes, FORGOTTEN_MS);
+  return steps ? { ...pill, steps, alertTitle: restAlert.title, alertBody: restAlert.body } : pill;
 }
 
 /**
@@ -45,7 +58,11 @@ export async function savedBooks(read: (key: string) => Promise<string | null>, 
   };
 }
 
-type Native = { showWorkout?(pill: WorkoutLivePayload): boolean | void; dismissWorkout?(): void };
+type Native = {
+  showWorkout?(pill: WorkoutLivePayload): boolean | void; dismissWorkout?(): void;
+  /** Missing before the buttons. */
+  workoutPresses?(): unknown;
+};
 export interface PillRecords {
   /** What is open of the account's records; undefined once the account is not the open one. */
   books(): PillBooks | undefined;
@@ -97,7 +114,7 @@ export function createPill(native: Native | null, clock: () => number = Date.now
           const pill = workoutPill({
             workouts: open.workouts === undefined ? start?.workouts : open.workouts,
             programs: open.programs === undefined ? start?.programs : open.programs,
-          }, clock());
+          }, clock(), !!native.workoutPresses);
           if (pill === undefined) return;
           const key = JSON.stringify(pill);
           if (key === last) return;

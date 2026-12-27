@@ -12,6 +12,8 @@ internal data class Workout(
   val restEnd: Long,
   /** A workout nobody touched for so long is forgotten, not running: it leaves the status bar by itself. */
   val until: Long,
+  /** The sets, for the buttons. Null where the app told nothing about them. */
+  val steps: Steps? = null,
 ) {
   fun rests(now: Long) = restEnd > now
 
@@ -92,7 +94,7 @@ internal fun workoutFace(workout: Workout, now: Long, accentColor: String = ""):
   return LiveState(
     phase = if (rests) "break" else "focus", isCountdown = counts,
     targetEpochMs = if (counts) workout.restEnd else workout.countsFrom, pausedText = "", title = workout.title,
-    badgeText = if (rests) "휴식" else "운동", subtitle = "", progress = 0, progressMax = 1000, canExtend = false,
+    badgeText = if (rests) "휴식" else "운동", subtitle = workoutLine(workout, now), progress = 0, progressMax = 1000, canExtend = false,
     accentColor = accentColor, workout = true,
   )
 }

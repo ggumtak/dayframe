@@ -8,9 +8,10 @@ import ts from 'typescript';
 import { groupsKey, programLimits, type SessionLog } from '../../../../../packages/shared/workoutProgram.ts';
 import { transferableDeviceKey } from '../backup/device.ts';
 import { recordKeys } from '../sync/records.ts';
-import { archive, type Entry, openDraft } from './model.ts';
+import type { WorkoutPress } from '../../../modules/focus-live-notification/index.ts';
+import { archive, type Entry, openDraft, pointer } from './model.ts';
 import { initialGroups, reconcile, updateResult } from './program/live.ts';
-import { saveRegularDraft, type WorkoutPair } from './program/regular.ts';
+import { finishRegular, saveRegularDraft, type WorkoutPair } from './program/regular.ts';
 import { programDiskPrefix } from './program/replica.ts';
 import { groupsFor, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
 import { createProgramView } from './program/view.ts';
@@ -165,6 +166,14 @@ const native = {
     createElement(Fragment, null, ListHeaderComponent, ...data.map((item: unknown, index: number) => renderItem({ item, index })), ListFooterComponent),
   event,
 };
+/** The buttons in the status bar: `phone.presses` waits there until it is answered. */
+const statusBar = 'data:text/javascript,' + encodeURIComponent(`
+  const { phone, native } = globalThis.routineTest;
+  export default {
+    workoutPresses: () => phone.presses, addListener: native.event,
+    workoutPressesDone(n) { phone.answered.push(n); phone.presses = phone.presses.filter(row => row.n > n); },
+  };
+`);
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   const { phone, native } = globalThis.routineTest;
   const noop = () => null;
@@ -182,7 +191,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const useNavigation = () => navigation;
   export const useSafeAreaInsets = () => ({ left: 0, right: 0, bottom: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
   export const useSession = () => ({ account: phone.owner && { id: phone.owner } }), claimedAccountId = () => phone.owner;
-  export const usePrograms = () => ({ view: phone.view(), date: '2026-12-20', sheets: noop, legacy: phone.legacy });
+  export const usePrograms = () => ({ view: phone.view(), date: '2026-12-20', sheets: noop, legacy: phone.legacy, pending: phone.pending });
   export const useScreenFocused = () => phone.focused, useLocalSearchParams = () => ({ session: phone.session }), KEY_PRIORITY = {};
   export { noop as useScreenContext, noop as useKeyHandler, noop as useAddShortcut, noop as useTabScrollTop,
     noop as useAssistantSource, noop as AssistantButton, noop as safeBack, noop as BackToRecords, noop as elevation,
@@ -212,9 +221,9 @@ test('routine drafts on the phone', async t => {
   let storage: typeof import('../sync/storage.ts');
   let local: typeof import('../../lib/localStore.ts');
   const phone = {
-    owner: 'first' as string | null, disk: new Map<string, string>(), writes: [] as string[], fail: '', focused: true, legacy: false,
+    owner: 'first' as string | null, disk: new Map<string, string>(), writes: [] as string[], fail: '', focused: true, legacy: false, pending: false,
     failRead: '', loseReply: '', hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
-    keyboard: false, exits: 0, session: '',
+    keyboard: false, exits: 0, session: '', presses: [] as WorkoutPress[], answered: [] as number[],
     view: () => createProgramView()(storage.programSnapshot(phone.owner!), undefined, '2026-12-20'),
   };
   const win = { HTMLIFrameElement: class {} };
@@ -226,6 +235,7 @@ test('routine drafts on the phone', async t => {
   let boot = 0;
   const hooks = registerHooks({
     resolve(name, context, next) {
+      if (name.endsWith('/modules/focus-live-notification')) return { shortCircuit: true, url: statusBar };
       if (name === 'react-native' || name === 'expo-router' || name === 'react-native-safe-area-context' ||
         name === 'expo-keep-awake' || name === '@react-native-async-storage/async-storage' || /\/(Measures|ProgramHome|usePrograms)$/.test(name) ||
         (name.startsWith('@/') && !/^@\/(lib\/(back|inUse|localStore|toast)|components\/(ConfirmSheet|confirmCopy)|features\/(workout\/|sync\/storage|settings\/accountPreferences))/.test(name))) {
@@ -234,7 +244,7 @@ test('routine drafts on the phone', async t => {
       if (name.startsWith('@/') || (name.startsWith('.') && context.parentURL?.startsWith(src.href))) {
         const base = name.startsWith('@/') ? new URL(name.slice(2), src) : new URL(name, context.parentURL);
         if (!/\.tsx?$/.test(base.pathname)) base.pathname += existsSync(new URL(base.href + '.ts')) ? '.ts' : '.tsx';
-        if (/\/(workout|WorkoutEditor|RoutineEditor)\.tsx$|\/(localStore|storage|disk)\.ts$/.test(base.pathname)) base.search = 'boot=' + boot;
+        if (/\/(workout|WorkoutEditor|RoutineEditor|Editor)\.tsx$|\/(localStore|storage|disk|useWorkoutPresses)\.ts$/.test(base.pathname)) base.search = 'boot=' + boot;
         return next(base.href, context);
       }
       return next(name, context);
@@ -251,9 +261,11 @@ test('routine drafts on the phone', async t => {
   const host = () => ({ nodeType: 1, tagName: 'DIV', addEventListener() {},
     ownerDocument: { nodeType: 9, defaultView: win, addEventListener() {}, documentElement: {} } });
   let root: ReturnType<typeof createRoot>, Tab: typeof import('../../app/(tabs)/workout.tsx').default;
+  /** The app as a whole also listens to the status bar. */
+  let shell: (() => ReturnType<typeof createElement>) | undefined;
   const book = () => storage.workoutSnapshot(phone.owner!)!;
   const plans = () => routines(book());
-  const render = () => act(async () => root.render(createElement(Tab)));
+  const render = () => act(async () => root.render(createElement(shell ?? Tab)));
   const unmount = () => act(async () => root.unmount());
   async function launch() {
     boot++;
@@ -263,7 +275,13 @@ test('routine drafts on the phone', async t => {
     await storage.bindRecords(phone.owner!, phone.owner);
     await storage.accessWorkoutPair(phone.owner!);
     root = createRoot(host());
+    if (shell) await listen();
     await render();
+  }
+  async function listen() {
+    const { useWorkoutPresses } = await import('./useWorkoutPresses.ts');
+    const tab = Tab;
+    shell = function Shell() { useWorkoutPresses(phone.owner ?? undefined); return createElement(tab); };
   }
   async function restart() {
     // Abrupt stop: only what made it to disk BEFORE cleanup can reach the next JS runtime.
@@ -302,7 +320,7 @@ test('routine drafts on the phone', async t => {
   });
   t.beforeEach(async () => {
     Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
-      legacy: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '' });
+      legacy: false, pending: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '', presses: [], answered: [] });
     await launch();
     await act(async () => {
       await storage.accessWorkouts('first', book => saveEntry(saveEntry(book, original), other));
@@ -967,6 +985,150 @@ test('routine drafts on the phone', async t => {
       await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises: initialGroups(draft) }));
     });
   }
+
+  // The buttons in the status bar, against the screen that holds the workout.
+  let pressed = 0;
+  /** Android keeps the press and says so. Sets are named by exercise and place. */
+  const wait = (kind: WorkoutPress['kind'], exerciseAt: number, setAt: number, at = Date.now()) => {
+    const d = live();
+    phone.presses = [...phone.presses, { n: ++pressed, kind, session: d.id, at,
+      key: kind === 'rest' ? String(d.rest?.start) : d.blocks.flat()[exerciseAt].sets[setAt].id }];
+  };
+  const ring = () => { for (const fn of listeners.get('onWorkoutPress') ?? []) fn(); };
+  const press = (...what: Parameters<typeof wait>) => act(async () => { wait(...what); ring(); });
+  const checks = () => live().blocks.flat().flatMap(ex => ex.sets.map(s => s.done));
+  const lift3 = (): Entry['blocks'] => [[['Lift', [['12', '7', 45, false], ['15', '6', 60, false], ['15', '', 0, false]]]]];
+  const inShell = (name: string, run: () => Promise<void>) => t.test(name, async () => {
+    await listen();
+    await render();
+    try { await run(); } finally { shell = undefined; }
+  });
+
+  await inShell('a press in the status bar goes through the open screen, and nothing written there is lost', async () => {
+    await start(lift3());
+    await act(async () => get('Lift 1세트 무게 kg').onFocus());
+    await type('Lift 1세트 무게 kg', '99');
+    get('숫자판 닫기');
+    await press('done', 0, 0);
+    assert.deepEqual(checks(), [true, false, false]);
+    assert.equal(live().blocks[0][0].sets[0].kg, '99');
+    assert.equal(live().rest?.end, live().rest!.start + 45_000);
+    assert.deepEqual([phone.answered, phone.presses], [[pressed], []]);
+    // The pad on that set is gone, as after a check on the screen.
+    assert.equal(find('숫자판 닫기'), undefined);
+    get('2세트 완료하기, 15 kg × 6회, Lift');
+    await press('rest', 0, 0);
+    assert.equal(live().rest, null);
+    await press('skip', 0, 1);
+    get('3세트 완료하기, 15 kg, Lift');
+    // What the screen writes next holds all of it.
+    await tap('Lift 3세트 완료');
+    assert.deepEqual(checks(), [true, false, true]);
+    assert.deepEqual(pointer(live().selected), { at: null, through: pressed, skipped: [live().blocks[0][0].sets[1].id] });
+    get('2세트 완료하기, 15 kg × 6회, Lift');
+    await tap('되돌리기, 완료 취소');
+    assert.deepEqual(checks(), [true, false, false]);
+  });
+
+  await inShell('pressed there and on the screen at once, only one set is done', async () => {
+    await start(lift3());
+    const big = get('1세트 완료하기, 12 kg × 7회, Lift').onPress, row = get('Lift 1세트 완료').onPress;
+    await act(async () => { wait('done', 0, 0); ring(); big({ nativeEvent: {} }); row(); });
+    assert.deepEqual(checks(), [true, false, false]);
+    await tap('Lift 1세트 완료');
+    assert.deepEqual(checks(), [true, false, false]);
+    // First on the screen, then there.
+    t.mock.method(Date, 'now', () => 9e12);
+    await act(async () => { get('Lift 2세트 완료').onPress(); wait('done', 0, 1); ring(); });
+    assert.deepEqual(checks(), [true, true, false]);
+    assert.deepEqual(phone.presses, []);
+    t.mock.restoreAll();
+  });
+
+  await inShell('while the screen is not drawn, every change still holds what was pressed', async () => {
+    await start(lift3());
+    const choose = get('Lift 2세트 선택').onPress;
+    // All of it before the screen is drawn again, as behind another tab.
+    await act(async () => {
+      wait('done', 0, 0); ring();
+      await null;
+      phone.presses = phone.presses.filter(row => row.n > pressed);
+      wait('rest', 0, 0); ring();
+      wait('skip', 0, 1); ring();
+      choose();
+    });
+    assert.deepEqual(checks(), [true, false, false]);
+    assert.deepEqual(phone.presses, []);
+    assert.equal(pointer(live().selected).through, pressed);
+  });
+
+  await inShell('a press is answered only once the screen has saved it', async () => {
+    await start(lift3());
+    phone.fail = workoutPrefix('first') + '.active';
+    await press('done', 0, 0);
+    assert.deepEqual([phone.answered, phone.presses.length], [[], 1]);
+    get('저장하지 못했어요 · 다시 시도');
+    phone.fail = '';
+    await emit('change', 'active');
+    assert.deepEqual([phone.answered, checks()], [[pressed], [true, false, false]]);
+  });
+
+  await inShell('presses made while the app was gone are in the workout as it opens, each at its own time', async () => {
+    await start(lift3());
+    wait('done', 0, 0, 6_000);
+    wait('rest', 0, 0);
+    phone.presses.at(-1)!.key = '6000';
+    wait('done', 0, 1, 50_000);
+    await restart();
+    assert.deepEqual(checks(), [true, true, false]);
+    assert.deepEqual([live().rest?.start, live().rest?.end, live().lastAction], [50_000, 110_000, 50_000]);
+    get('3세트 완료하기, 15 kg, Lift');
+    // It ended after saving them, before Android heard of it.
+    const kept = [...phone.presses];
+    assert.deepEqual(kept, []);
+    wait('done', 0, 2, 200_000);
+    const again = phone.presses;
+    await act(async () => ring());
+    phone.presses = again;
+    await tap('되돌리기, 완료 취소');
+    await restart();
+    assert.deepEqual(checks(), [true, true, false]);
+    assert.deepEqual(phone.presses, []);
+  });
+
+  await inShell('a screen that opens after a press was saved starts from it', async () => {
+    // The tab has read the workout, but still waits for the programs.
+    phone.pending = true;
+    await render();
+    // One without a routine: for a set of it, what the tab has read is not read again.
+    const draft = { ...openDraft({ ...original, blocks: lift3() }, true, [], 5000), source: null };
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises: initialGroups(draft) }));
+    });
+    assert.equal(find('Lift 1세트 완료'), undefined);
+    await press('done', 0, 0);
+    assert.deepEqual(checks(), [true, false, false]);
+    phone.pending = false;
+    await render();
+    get('2세트 완료하기, 15 kg × 6회, Lift');
+    await tap('Lift 2세트 완료');
+    assert.deepEqual(checks(), [true, true, false]);
+  });
+
+  await inShell('a skipped set is not recorded, and a press after the end changes nothing', async () => {
+    await start(lift3());
+    await press('skip', 0, 0);
+    await press('done', 0, 1);
+    const id = live().blocks[0][0].sets[0].id, session = live().id;
+    await act(async () => { await storage.accessWorkoutPair('first', pair => finishRegular(pair, session, false, 99_000)); });
+    const log = history(book()).find(entry => entry.id === session)!;
+    assert.deepEqual(log.blocks[0][0][1].map(s => s[3]), [false, true, false]);
+    phone.presses = [{ n: ++pressed, kind: 'done', session, key: id, at: 100_000 }];
+    await act(async () => ring());
+    assert.deepEqual(phone.presses, []);
+    assert.equal(liveOf(book()), null);
+    assert.deepEqual(history(book()).find(entry => entry.id === session), log);
+  });
 
   const rowLog = (start: number, count: number, kg: string, rest: number): Entry => ({
     id: 'row' + start, name: 'Rows', start, end: start + 1,

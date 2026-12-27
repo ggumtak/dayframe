@@ -27,6 +27,11 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       runCatching { WorkoutLive.redraw(context) }
       return
     }
+    val press = intent?.action?.removePrefix(ACTION_WORKOUT_PRESS)?.let { word -> PressKind.entries.find { it.word == word } }
+    if (press != null) {
+      runCatching { WorkoutLive.press(context, press, intent) }
+      return
+    }
     if (intent?.action == ACTION_WORKOUT_LEFT) {
       runCatching { WorkoutLive.left(context, intent) }
       return
@@ -85,6 +90,8 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
     const val EXTRA_ACTION = "dayframe_focus_live_action"
     const val ACTION_TICK = "com.ggumtak.dayframe.focuslive.TICK"
     const val ACTION_WORKOUT_TICK = "com.ggumtak.dayframe.focuslive.WORKOUT_TICK"
+    /** Followed by the word of its PressKind. */
+    const val ACTION_WORKOUT_PRESS = "com.ggumtak.dayframe.focuslive.WORKOUT_PRESS_"
     const val ACTION_WORKOUT_LEFT = "com.ggumtak.dayframe.focuslive.WORKOUT_LEFT"
     const val ACTION_CHIME = "com.ggumtak.dayframe.focuslive.CHIME"
     const val ACTION_ROUTINE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"

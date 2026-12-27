@@ -357,9 +357,9 @@ internal object FocusLiveRenderer {
 
   /**
    * How a workout's notification goes: the system takes it away at `at`, and `told` is sent then or when it is swiped.
-   * `until`: when the workout itself is given up.
+   * `until`: when the workout itself is given up. `buttons`: their words and what they send.
    */
-  class Leaving(val at: Long, val until: Long, val told: PendingIntent)
+  class Leaving(val at: Long, val until: Long, val buttons: List<Pair<String, PendingIntent>>, val told: PendingIntent)
 
   private fun notification(
     ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null,
@@ -441,8 +441,8 @@ internal object FocusLiveRenderer {
 
     // Native notification shade action buttons.
     if (leaving != null) {
-      // A set is marked and a rest changed in the workout itself, one tap away.
-      builder.setContentText(state.badgeText).setSubText(null).setDeleteIntent(leaving.told)
+      for ((words, intent) in leaving.buttons) builder.addAction(0, words, intent)
+      builder.setContentText(state.subtitle.ifEmpty { state.badgeText }).setSubText(null).setDeleteIntent(leaving.told)
         .setTimeoutAfter((leaving.at - now).coerceAtLeast(1L))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setGroup(WORKOUT_GROUP)

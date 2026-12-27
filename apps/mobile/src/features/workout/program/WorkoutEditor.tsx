@@ -11,6 +11,7 @@ import { archive, type Draft, type Entry } from '../model';
 import {
   type DefaultUndo, finish, liveOf, saveDefault, saveEntry, saveLive, saveProgress, saveTip, undoDefault, type WorkoutBook,
 } from '../state';
+import { presses, savedDraft } from '../useWorkoutPresses';
 import { copy } from './copy';
 import { historyEntry, historyIds, initialGroups, supportsGroups } from './live';
 import { ReadinessSheet } from './Measures';
@@ -41,14 +42,15 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   // Freeze the exact basis the user opened. External updates can never
   // silently move an RPE to a different set while an editor is open.
   const [opened] = useState(() => {
+    const seen = presses.seen();
     const session = live && view.current?.draft.id === draft.id && !legacy ? view.current : undefined;
     const origin = session?.program ?? record?.program;
     const source = draft.source;
     const extra = !live && source?.start && !record ? extraFor(view.readable, source) : undefined;
-    const initial = historyIds(draft, record ?? extra);
+    const initial = live ? savedDraft(owner, draft.id) ?? draft : historyIds(draft, record ?? extra);
     const details = session?.exercises ?? ((!legacy || record) && supportsGroups(initial) && (!live || !view.current) ?
       initialGroups(initial, undefined, record ?? extra) : undefined);
-    return { initial, details, origin, session, record, basis: extra, date };
+    return { initial, details, origin, session, record, basis: extra, date, seen, from: draft };
   });
   const { details, origin, session, basis } = opened;
   const day = useMemo(() => {
@@ -91,7 +93,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     void write.catch(() => showToast(copy.undoError, { tone: 'error' }));
   };
 
-  return <><Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, guide, today, condition }}
+  return <><Editor initial={live && draft !== opened.from ? draft : opened.initial} seen={opened.seen} {...{ live, focused, plans, tips, journal, details, guide, today, condition }}
     program={!!origin} view={view} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}

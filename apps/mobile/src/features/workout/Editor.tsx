@@ -32,7 +32,7 @@ import { type Field, nextField, recordTarget, type Target } from './keypad';
 import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
-  exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, undoRemaining, type Values, weight,
+  exerciseInfo, type Lift, lift, mark, point, regroup, replaceExercise, setCounts, undoRemaining, type Values, weight,
 } from './model';
 import { memoIndex, previousByExercise, previousSet, type PreviousSet, type RecentSession, recentSessions } from './previous';
 import { knownPlans, newExercise, type NewExercise, type Plan, restOf } from './register';
@@ -42,6 +42,9 @@ import {
 } from './program/live';
 import { GroupHeader, SetDetails } from './program/SetControls';
 import type { ProgramView } from './program/view';
+import { presses } from './useWorkoutPresses';
+import { latePresses } from './workoutPresses';
+import type { WorkoutPress } from '../../../modules/focus-live-notification';
 
 type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
 export type Commit = (d: Draft, update: boolean, end: number | undefined, meta: ExerciseGroups[]) => Promise<void>;
@@ -84,7 +87,7 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit, links,
+export function Editor({ initial, seen = 0, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close, onRoutineEdit, links,
   unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
   details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
@@ -100,7 +103,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   openWeeks?: (name: string, plannedExerciseId?: string) => void;
   /** A program's own words for an exercise, by its planned id. */
   guide?: ReadonlyMap<string, string>;
-  initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
+  initial: Draft; /** What `presses.seen` was as `initial` was read. */ seen?: number; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
   tips: Tips; persistTip: SaveTip; journal: WritingJournal;
   persist?: (d: Draft, preferred: Entry | undefined, meta: ExerciseGroups[]) => Promise<void>; commit: Commit; close: () => Promise<void>;
 }) {
@@ -311,8 +314,17 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (next === 'add') setAdded([]);
     modeTo(next);
   }
+  const [late] = useState(latePresses);
+  /** The workout with what was pressed since it was drawn. */
+  function latest(): [Draft, ExerciseGroups[]] {
+    const next = late.into(d, warmups);
+    return [next, details && next !== d ? reconcile(next, meta) : meta];
+  }
   function edit(next: Draft, nextFollowing = following, valueOnly = false, preferred?: Entry, changes?: ExerciseGroups[]) {
     if (busy) return;
+    const pressed = late.into(next, changes ? warmupIds(changes) : warmups);
+    if (pressed !== next) valueOnly = false;
+    next = pressed;
     if (details && !valueOnly && !supportsGroups(next)) {
       showToast(copy.limit, { tone: 'error' });
       return;
@@ -326,18 +338,20 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       const nextSpot = current(next, ignore);
       if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
     }
-    persistDraft(next, preferred, groups);
+    return persistDraft(next, preferred, groups);
   }
   function persistDraft(next: Draft, preferred?: Entry, groups = meta) {
     if (!persist) return;
     writing.buffer.cancel();
     const n = ++serial.current;
     const write = persist(writing.buffer.apply({ ...next, source: initial.source }), preferred, groups);
-    void journal.checkpoint(write).then(() => { if (n === serial.current) report(false); })
+    const saved = journal.checkpoint(write);
+    void saved.then(() => { if (n === serial.current) report(false); })
       .catch(() => {
         if (preferred) showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' });
         if (n === serial.current) report(true);
       });
+    return saved;
   }
   /** What a program prescribes keeps its unit after a swap. An exercise added by hand takes that of the new one. */
   function swapUnits(next: Draft, id: string, name: string) {
@@ -449,6 +463,19 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   // A second press this soon is the same press, and must not finish the next set as well. Android times the touch
   // itself, so a busy screen never makes two presses look closer than they were.
   const recorded = useRef({ touch: 0, wall: 0 });
+  const byPress = useRef({ id: '', wall: 0 });
+  function press(list: WorkoutPress[]): Promise<void> | undefined {
+    if (busy) return;
+    const done = late.add(list, d).findLast(row => row.kind === 'done');
+    if (done) {
+      setBulk(undefined);
+      recorded.current = { touch: 0, wall: Date.now() };
+      byPress.current = { id: done.key, wall: Date.now() };
+      // As after a check here, its next digit would change a set that is done.
+      if (pad?.id === done.key) hidePad();
+    }
+    return edit(d) ?? undefined;
+  }
   function sameRecordPress(touch: number) {
     const wall = Date.now(), last = recorded.current;
     const since = touch && last.touch ? touch - last.touch : wall - last.wall;
@@ -469,7 +496,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const next = pad && nextField(d.blocks, pad, past, warmups);
     if (!next) return hidePad();
     if (next.id !== pad?.id) {
-      if (live) edit({ ...d, selected: next.id });
+      if (live) edit({ ...d, selected: point(d.selected, next.id) });
       if (!live || next.id === activeId) {
         const ex = d.blocks.flat().find(e => e.sets.some(s => s.id === next.id));
         if (ex && !expanded.has(ex.id)) expand(ids => new Set(ids).add(ex.id));
@@ -481,7 +508,8 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (busy) return;
     lock(true);
     writing.buffer.cancel();
-    void commit(writing.buffer.apply(d), update, end, meta).catch(() => { lock(false); report(true); if (live) modeTo('main'); });
+    const [last, groups] = latest();
+    void commit(writing.buffer.apply(last), update, end, groups).catch(() => { lock(false); report(true); if (live) modeTo('main'); });
   }
   // Sheet calls onExited while scheduling its unmount. Wait for that commit
   // (including the modal's focus restoration) before focusing a number field.
@@ -499,7 +527,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const set = ex?.sets.find(s => s.id === issue.first.id);
     if (!ex || !set) return;
     expand(ids => new Set(ids).add(ex.id));
-    if (!set.done) edit({ ...d, selected: set.id }, following, true);
+    if (!set.done) edit({ ...d, selected: point(d.selected, set.id) }, following, true);
     if (issue.field || !set.reps) showPad({ id: set.id, field: issue.field ?? 'reps' });
     requestJump(n => n + 1);
   }
@@ -577,16 +605,19 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   // never write an old copy of the draft over a more recent set edit.
   const advance = useCallback(() => actions.current.nextInput(), []);
   useLayoutEffect(() => {
+    late.drawn(d);
     const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
     actions.current = {
-      draft: () => d, back: () => go(), leave,
-      toggle, reveal, check, addSet, nextInput, correct,
+      draft: () => d, back: () => go(), leave, press,
+      toggle, reveal, addSet, nextInput, correct,
+      // The same set checked here and in the status bar at once is one check, not one taken back.
+      check: id => { if (byPress.current.id !== id || Date.now() - byPress.current.wall >= 400) check(id); },
       // The pad may be open on a set that is about to be done: its next digit would change that set.
       all: () => { hidePad(); askAll(true); },
       details: id => { hidePad(); showDetail(id); },
       skip: (ex, groupId) => {
         hidePad();
-        edit({ ...d, selected: null }, following, false, undefined, skipWarmup(meta, ex, groupId));
+        edit({ ...d, selected: point(d.selected, null) }, following, false, undefined, skipWarmup(meta, ex, groupId));
       },
       fill: (ex, groupId) => {
         const info = meta.find(entry => entry.id === ex.id);
@@ -594,7 +625,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         if (hint) updateSets(ex, hint.fill());
       },
       records: node => revealBelow(node, large ? 164 : 128, 56),
-      flush: () => { if (live && !busy) persistDraft(d); },
+      flush: () => {
+        if (!live || busy) return;
+        const [last, groups] = latest();
+        persistDraft(last, undefined, groups);
+      },
       tip: id => go('tip', id),
       pick: picker => { hidePad(); overlay.current?.pick(picker); },
       menu: (picker, anchor) => {
@@ -637,7 +672,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         } });
         overlay.current?.menu(anchor, items);
       },
-      choose: selected => edit({ ...d, selected }),
+      choose: id => { edit({ ...d, selected: point(d.selected, id) }); },
       note: (id, text, names) => {
         const ex = find(id);
         if (ex) replace({ ...ex, note: writeAlternatives(ex.name, text, names) });
@@ -668,6 +703,10 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       },
     };
   });
+
+  useEffect(() => {
+    if (live) return presses.open(initial.id, seen, list => actions.current.press(list));
+  }, [live, initial.id, seen]);
 
   const valid = !!d.name.trim() && !!d.blocks.length;
   function panel() {
@@ -847,6 +886,7 @@ type EditorActions = {
   draft(): Draft;
   back(): void;
   leave(): void;
+  press(list: WorkoutPress[]): Promise<void> | undefined;
   flush(): void;
   correct(issue: Issue): void;
   records(node: ViewInstance): void;
