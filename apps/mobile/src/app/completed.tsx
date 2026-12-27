@@ -300,7 +300,7 @@ export default function Completed() {
     }
     haptic.tap();
     for (const entry of targets) taskActions.reopen(entry.task);
-    showToast(`할 일 ${targets.length}개를 다시 열었어요.`, {
+    showToast(`완료한 일 ${targets.length}개를 할 일로 되돌렸어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -509,7 +509,7 @@ export default function Completed() {
                   selected={projectFilter !== 'all'}
                   onPress={() => setPickingProject(true)} />
                 <Chip
-                  icon="layers" label="하위 포함" selected={!hideSubtasks}
+                  icon="layers" label="하위 작업 포함" selected={!hideSubtasks}
                   onPress={() => setHideSubtasks((prev) => !prev)} />
               </PlainScroll>
             </View>
@@ -576,7 +576,7 @@ export default function Completed() {
                 },
               ]}>
               <Button
-                label={reopenableEntries.length > 0 ? `다시 열기 (${reopenableEntries.length})` : '다시 열기'}
+                label={reopenableEntries.length > 0 ? `완료 취소 (${reopenableEntries.length})` : '완료 취소'}
                 kind="secondary"
                 icon="rotate-ccw"
                 disabled={reopenableEntries.length === 0}

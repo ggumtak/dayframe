@@ -107,7 +107,7 @@ export default function TaskDetail() {
   if (isLoading) return <Screen><Loading /></Screen>;
   if (!task && exitingId === id) return <Screen>{null}</Screen>;
   if (!task) {
-    // Completed tasks (either opened from 완료/타임라인 or completed externally while viewing) show read-only with 다시 열기.
+    // Completed tasks (either opened from 완료/타임라인 or completed externally while viewing) show read-only with 완료 취소.
     const done = completed?.find((item) => item.id === id);
     if (done) return <CompletedTask task={done} />;
     if (completedLoading) return <Screen><Loading /></Screen>;
@@ -126,7 +126,7 @@ export default function TaskDetail() {
   return <TaskEditor key={task.id} task={task} onExiting={markExiting} />;
 }
 
-/** A completed one-off task: read-only, with 다시 열기 (the screen then shows the editor for the reopened task). */
+/** A completed one-off task: read-only, with 완료 취소 (the screen then shows the editor for the reopened task). */
 function CompletedTask({ task }: { task: Task }) {
   const { colors, taskTitleFace } = useTheme();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
@@ -142,13 +142,13 @@ function CompletedTask({ task }: { task: Task }) {
           <Icon name="check-circle" size={16} color={colors.textMuted} />
           <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>완료한 할 일</Txt>
           <Pressable
-            accessibilityRole="button" accessibilityLabel="다시 열기" hitSlop={8}
+            accessibilityRole="button" accessibilityLabel="완료 취소" hitSlop={8}
             onPress={() => {
               haptic.tap();
               flow.reopen(task);
             }}
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-            <Txt variant="smallStrong" tone="accent">다시 열기</Txt>
+            <Txt variant="smallStrong" tone="accent">완료 취소</Txt>
           </Pressable>
         </View>
         <View style={styles.doneHero}>
@@ -174,7 +174,7 @@ function CompletedTask({ task }: { task: Task }) {
         </View>
         <View style={styles.doneAction}>
           <Button
-            label="다시 열기" kind="secondary" icon="rotate-ccw"
+            label="완료 취소" kind="secondary" icon="rotate-ccw"
             onPress={() => {
               haptic.tap();
               flow.reopen(task);
@@ -1174,7 +1174,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                     }}
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
                     <Icon name="rotate-ccw" size={12} color={colors.accentText} />
-                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 해제</Txt>
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 체크 해제</Txt>
                   </Pressable>
                 ) : null}
               </View>

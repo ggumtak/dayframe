@@ -912,7 +912,7 @@ test('모두 오늘로 sent a day late leaves what was due on the day of the tap
   assert.deepEqual(calls.map(call => call.request), ['GET /rest/v1/tasks_with_kind', 'PATCH /tasks/late']);
 });
 
-test('taking back 다시 열기 keeps the time a task was done', async () => {
+test('taking back 완료 취소 keeps the time a task was done', async () => {
   const { completionVars } = await import('./tasks.ts');
   const doneAt = '2026-12-01T03:00:00Z';
   assert.equal(completionVars(row('t', { completed_at: doneAt })).completed_at, doneAt);

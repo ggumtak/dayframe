@@ -203,7 +203,7 @@ const day = [
       await page.waitForTimeout(1200);
       await page.reload();
       // Finished tasks are not kept on the device, so without a connection only the queue tells of the check.
-      await page.getByText('대기 1').filter({ visible: true }).first().waitFor({ timeout: 6000 });
+      await page.getByText('대기 1개').filter({ visible: true }).first().waitFor({ timeout: 6000 });
       await row(page, FIRST);
       await gone(page, OTHER + ' 완료');
       await page.unroute('**/preview-backend.invalid/**', cut);

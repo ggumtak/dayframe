@@ -33,7 +33,7 @@ interface CompletedInspectSheetProps {
 
 /**
  * What tapping a finished task shows (the shared sheet of every "완료한 일" list): when it was done, its list, repeat,
- * priority, parent, tags and note, then 다시 열기 (a one-off, or an undoable recurring completion) or 할 일 열기 (a repeat
+ * priority, parent, tags and note, then 완료 취소 (a one-off, or an undoable recurring completion) or 할 일 열기 (a repeat
  * that is still open), and 삭제. The host passes the actions (usually `useCompletedEntryActions`), so their undo toasts
  * are the host's.
  */
@@ -105,7 +105,7 @@ function CompletedInspectSheetInner({ entry, undoable = false, onClose, onReopen
       ) : null}
       <View style={styles.buttons}>
         {canReopen && onReopen ? (
-          <Button label="다시 열기" kind="secondary" icon="rotate-ccw" style={{ flex: 1 }} onPress={() => act(onReopen)} />
+          <Button label="완료 취소" kind="secondary" icon="rotate-ccw" style={{ flex: 1 }} onPress={() => act(onReopen)} />
         ) : entry.isRecurring && stillOpen ? (
           <Button
             label="할 일 열기" kind="secondary" icon="external-link" style={{ flex: 1 }}

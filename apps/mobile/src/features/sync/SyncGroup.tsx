@@ -41,8 +41,8 @@ export function SyncGroup({ lastSync, note }: { lastSync: string; note?: string 
 
   useEffect(() => () => syncAbortRef.current?.abort(), []);
 
-  const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}` : '')
-    : stalled ? '동기화 지연' : pending > 0 ? `보내는 중 ${pending}` : '최신';
+  const sync = !online ? '오프라인' + (pending > 0 ? ` · 대기 ${pending}개` : '')
+    : stalled ? '동기화 지연' : pending > 0 ? `${pending}개 동기화 중` : '최신';
 
   const handleSyncNow = async () => {
     if (syncing) return;

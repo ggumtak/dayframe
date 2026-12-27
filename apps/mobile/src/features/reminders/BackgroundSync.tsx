@@ -284,7 +284,7 @@ export function BackgroundSync() {
         subtaskLabel: (taskId) => {
           const p = progressMap.get(taskId);
           if (!p || p.total === 0) return undefined;
-          return p.completed > 0 ? `${p.completed}/${p.total}` : `하위 ${p.open}`;
+          return p.completed > 0 ? `${p.completed}/${p.total}` : `하위 작업 ${p.open}`;
         },
       });
     }, 800);

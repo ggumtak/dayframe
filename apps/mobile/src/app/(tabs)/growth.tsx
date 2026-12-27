@@ -180,7 +180,7 @@ function PracticeSection({ owner, log, wishes, practiceId, wishId, entryId, acti
       {!p ? (
         <Card style={local.welcome}>
           <Branch count={0} />
-          <Txt variant="heading" style={styles.center}>뭘 키워 볼까요?</Txt>
+          <Txt variant="heading" style={styles.center}>무엇을 연습해 볼까요?</Txt>
           <NewPractice owner={owner} wish={wish} onDone={pick} />
         </Card>
       ) : (

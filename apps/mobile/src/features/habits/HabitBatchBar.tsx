@@ -234,7 +234,7 @@ export function HabitBatchBar({
     showToast(
       single
         ? `${subject} 시간대를 ${withJosa(groupLabel, '으로/로')} 바꿨어요.`
-        : `습관 ${count}개를 ${withJosa(groupLabel, '으로/로')} 묶었어요.`,
+        : `습관 ${count}개의 시간대를 ${withJosa(groupLabel, '으로/로')} 바꿨어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -374,7 +374,7 @@ export function HabitBatchBar({
   const batchPriority = (priority: Priority) => {
     const before = getHabitMetaMap();
     for (const { id } of selected) setHabitMeta(id, { priority });
-    showToast(`습관 ${count}개 · 우선순위 ${priorityLabel(priority)}`, {
+    showToast(`습관 ${count}개의 우선순위를 바꿨어요. (${priorityLabel(priority)})`, {
       actionLabel: '실행 취소',
       onAction: () => {
         for (const { id } of selected) setHabitMeta(id, { priority: before[id]?.priority });

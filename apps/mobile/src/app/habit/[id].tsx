@@ -258,7 +258,7 @@ export default function HabitDetail() {
       date,
       isMet ? null : 'completed',
       isMet ? 0 : perDay,
-      `${label} 기록을 ${isMet ? '지웠어요.' : '남겼어요.'}`,
+      `${label} 기록을 ${isMet ? '취소했어요.' : '남겼어요.'}`,
     );
   };
 
@@ -518,7 +518,7 @@ export default function HabitDetail() {
     const prefix = daySheetLabel === '오늘' ? '' : `${daySheetLabel} `;
     if (nextCount === 0) {
       haptic.light();
-      setDayStatus(daySheetDate, null, 0, `${daySheetLabel} 기록을 지웠어요.`);
+      setDayStatus(daySheetDate, null, 0, `${daySheetLabel} 기록을 취소했어요.`);
       return;
     }
     if (nextCount >= habit.target_count && daySheetCount < habit.target_count) haptic.success();
@@ -992,7 +992,7 @@ export default function HabitDetail() {
                     style={{ flex: 1, minHeight: 42 }}
                   />
                   <Button
-                    label="초기화"
+                    label="기록 지우기"
                     kind="secondary"
                     icon="rotate-ccw"
                     disabled={!daySheetLog}
@@ -1051,13 +1051,13 @@ export default function HabitDetail() {
             {!isMultiDaily && daySheetLog ? (
               <Row
                 icon="rotate-ccw"
-                label="기록 지우기"
+                label="기록 취소"
                 onPress={() => {
                   haptic.light();
                   const target = daySheetDate;
                   const label = daySheetLabel;
                   setDaySheetDate(null);
-                  setDayStatus(target, null, 0, `${label} 기록을 지웠어요.`);
+                  setDayStatus(target, null, 0, `${label} 기록을 취소했어요.`);
                 }}
               />
             ) : null}

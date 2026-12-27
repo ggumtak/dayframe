@@ -18,7 +18,7 @@ export interface TaskSelection {
   /** "여러 개 선택" from a menu: selection mode with nothing selected. */
   enter: () => void;
   clear: () => void;
-  /** "전체 선택" / "선택 해제" over the tasks in view. */
+  /** "모두 선택" / "모두 해제" over the tasks in view. */
   toggleAll: (inView: readonly Task[]) => void;
 }
 

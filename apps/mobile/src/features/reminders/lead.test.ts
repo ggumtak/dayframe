@@ -47,7 +47,7 @@ test('the summary follows the task, then the settings', () => {
   assert.deepEqual(reminderSummary(undefined, settings, false), { label: '정시 알림', off: false });
   assert.deepEqual(reminderSummary(10, settings, false), { label: '10분 전', off: false });
   assert.deepEqual(reminderSummary(1440, settings, false), { label: '1일 전', off: false });
-  assert.deepEqual(reminderSummary('off', settings, false), { label: '알림 끔', off: true });
+  assert.deepEqual(reminderSummary('off', settings, false), { label: '알림 꺼짐', off: true });
   assert.deepEqual(reminderSummary(1440, settings, true), { label: '하루 전 오전 9시', off: false });
   assert.deepEqual(reminderSummary(undefined, { ...settings, allDayHour: null }, true), { label: '알림 없음', off: true });
   assert.deepEqual(reminderSummary(30, { ...settings, enabled: false }, false), { label: '알림 꺼짐', off: true });

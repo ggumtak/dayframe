@@ -104,7 +104,7 @@ export function WeekBars({ bars, pct, today }: { bars: WeekBar<Habit>[]; pct: nu
                       count: met ? 0 : weekly ? 1 : habit.target_count,
                     });
                     showHabitUndoToast(
-                      `${selected.date.month}월 ${selected.date.day}일 ‘${habit.name}’ 기록을 ${met ? '지웠어요.' : '남겼어요.'}`,
+                      `${selected.date.month}월 ${selected.date.day}일 ‘${habit.name}’ 기록을 ${met ? '취소했어요.' : '남겼어요.'}`,
                       () => {
                         setLog({ habitId: habit.id, date: selected.key, status: prevStatus, count: prevCount });
                       },

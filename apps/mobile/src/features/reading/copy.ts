@@ -105,7 +105,7 @@ export const manualHelp = '잘 모르면 비워 둬도 돼요. 나중에 적을 
 export const initial = '추가 전에 이미 읽은 쪽수';
 export const startDay = '읽기 시작한 날';
 export const initialHelp = '이 쪽수는 오늘 읽은 분량에 포함되지 않아요.';
-export const initialError = '읽기 시작한 날과 이미 읽은 쪽수는 이후 기록보다 앞서야 해요.';
+export const initialError = '읽기 시작한 날은 이후 기록보다 늦을 수 없고, 이미 읽은 쪽수는 이후 기록을 넘을 수 없어요.';
 export const extraFields = '출판 정보·시작 기록';
 export const findBook = '책 찾기';
 export const findCost = 'AI가 온라인 서점에서 책을 찾아봐요. 직접 저장한 AI 연결 키로 한 번 찾을 때마다 100~200원 정도 들어요.';
@@ -123,9 +123,9 @@ export const aiSettings = '에일리 설정';
 export const findErrors = {
   offline: '인터넷에 연결되어 있지 않아요. 연결한 뒤 다시 시도하거나 직접 입력해 주세요.',
   timeout: '찾는 데 시간이 오래 걸렸어요. 다시 시도하거나 직접 입력해 주세요.',
-  no_key: 'AI 연결 키가 필요해요. 에일리 설정에서 저장하거나 직접 입력해 주세요.',
+  no_key: 'AI 연결 키가 필요해요. 에일리 설정에서 키를 저장하거나 책 정보를 직접 입력해 주세요.',
   bad_key: '저장된 AI 연결 키가 맞지 않아요. 에일리 설정에서 다시 확인해 주세요.',
-  no_credit: 'AI 사용 잔액이 부족해요. 키를 발급한 Anthropic 사이트에서 충전하거나 직접 입력해 주세요.',
+  no_credit: 'AI 사용 잔액이 부족해요. 키를 발급한 Anthropic 사이트에서 충전하거나 책 정보를 직접 입력해 주세요.',
   server: '지금은 검색이 어려워요. 잠시 뒤 다시 시도하거나 직접 입력해 주세요.',
   web_search_disabled: '웹 검색이 꺼져 있어요. 키를 발급한 Anthropic 사이트의 Settings → Capabilities에서 켜 주세요.',
   default: '책 정보를 찾지 못했어요. 직접 입력하거나 쪽수 없이도 추가할 수 있어요.',
@@ -151,7 +151,7 @@ export const resume = '이 책 이어서 읽기';
 export const reread = '처음부터 다시 읽기';
 export const remove = '목록에서 빼기';
 export const removeCheck = '이 책을 계획과 기록에서 뺄까요? 완독 권수가 달라질 수 있어요.';
-export const retry = '다시 해보기';
+export const retry = '다시 시도';
 export const loading = '독서 기록을 열고 있어요';
 export const protectedTitle = '독서 기록을 그대로 지키고 있어요';
 export const retryQueued = '다음에 동기화할 때 독서 기록을 다시 확인해요';

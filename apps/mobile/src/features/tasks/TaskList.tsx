@@ -404,7 +404,7 @@ export function useTaskRowRenderers({
           <>
             {doneSubtasks.map((child) => (
               <SubtaskCheck
-                key={child.id} checked label={child.title + ' 완료 해제'}
+                key={child.id} checked label={child.title + ' 완료 취소'}
                 onToggle={() => reopen(child)} onMenu={() => setMenu(child)}
                 style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                 <CheckMark checked done size={18} priority={child.priority} />

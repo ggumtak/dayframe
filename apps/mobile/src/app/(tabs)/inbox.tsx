@@ -1654,14 +1654,14 @@ export default function Inbox() {
               icon="edit-2" label="필터 수정"
               onPress={() => openEditSavedFilter(activeSavedFilter)} />
             <Row
-              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록에 고정'}
+              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록 탭에 고정'}
               onPress={() => {
                 const target = activeSavedFilter;
                 const willPin = !target.pinned;
                 setSavedViewMenu(false);
                 haptic.tap();
                 toggleSavedFilterPin(target.id);
-                say(willPin ? `‘${target.name}’ 필터를 목록에 고정했어요.` : `‘${target.name}’ 고정을 해제했어요.`);
+                say(willPin ? `‘${target.name}’ 필터를 목록 탭에 고정했어요.` : `‘${target.name}’ 고정을 해제했어요.`);
               }} />
             <Row
               icon="trash-2" label="필터 삭제" tone="danger"

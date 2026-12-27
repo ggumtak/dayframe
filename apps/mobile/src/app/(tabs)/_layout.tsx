@@ -197,7 +197,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   }
   const moreFocused = more.some(n => n === focusedName);
   // `stalled`: a queued write the server keeps failing (details in 설정's error log); it keeps retrying.
-  const syncNote = !online ? '오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '') : stalled ? '동기화 지연' : '';
+  const syncNote = !online ? '오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}개` : '') : stalled ? '동기화 지연' : '';
   // A running workout asks for the whole screen (app/(tabs)/workout.tsx). The effects above keep following the tabs.
   const hidden = StyleSheet.flatten(focusedKey ? descriptors[focusedKey]?.options.tabBarStyle : undefined)?.display === 'none';
   useEffect(() => { if (hidden) clearTabBarHeight(); }, [hidden]);

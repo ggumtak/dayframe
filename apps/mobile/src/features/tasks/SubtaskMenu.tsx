@@ -268,7 +268,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose, onRename }: Subtas
       </View>
       {isCompleted ? (
         <>
-          <Row icon="rotate-ccw" label="다시 열기" onPress={reopen} />
+          <Row icon="rotate-ccw" label="완료 취소" onPress={reopen} />
           <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />
         </>
       ) : (

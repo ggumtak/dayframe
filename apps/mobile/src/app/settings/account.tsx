@@ -128,7 +128,7 @@ export default function Account() {
 
       <SettingsGroup list>
         <LinkRow
-          icon="log-out" label="로그아웃" tone="danger" detail={leaving && pending > 0 ? `보내는 중 ${pending}` : undefined}
+          icon="log-out" label="로그아웃" tone="danger" detail={leaving && pending > 0 ? `${pending}개 동기화 중` : undefined}
           disabled={leaving} onPress={() => setConfirm(true)} />
       </SettingsGroup>
 

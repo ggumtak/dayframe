@@ -28,7 +28,7 @@ const pairs: readonly (readonly [string, string])[] = [...RENAMED_NAMES, ...guid
 const asked = (check: (text: string) => boolean, name: string) => [check(name), check(name + ' 알려 줘'), check('  ' + name.replace(/ /g, '  '))];
 
 // The old name sent something, the new one does not. Nothing may be added the other way round.
-const APPS_LESS = new Set(['화면 위 타이머', '추천 습관', '습관과 과목을 번갈아 집중']);
+const APPS_LESS = new Set(['완료 취소', '화면 위 타이머', '추천 습관', '습관과 과목을 번갈아 집중']);
 
 test('no new name sends the list of installed apps where its old name did not', () => {
   assert.ok(examples.length >= 7 && pairs.length > 400);
@@ -141,10 +141,10 @@ test('words of the guide before the rewording still find the same screen, on a n
     assert.ok(screensForSearch(guide, name, false).some(entry => entry.id === id), name + ' → ' + id);
   }
   const narrow = appGuide(DEFAULT_TAB_BAR, true, 320);
-  for (const words of ['하단 더', '아래 탭 더']) {
+  for (const words of ['하단 더', '아래 탭 더', '아래 탭 → 더 보기']) {
     const ids = guideMatches(narrow, words).map(entry => entry.id);
     assert.ok(ids.length > 0, words);
-    assert.deepEqual(ids, narrow.filter(entry => entry.location === '아래 탭 더').map(entry => entry.id), words);
+    assert.deepEqual(ids, narrow.filter(entry => entry.location === '아래 탭 → 더 보기').map(entry => entry.id), words);
   }
   assert.equal(guideMatches(guide, '하단 1번째')[0]?.id, 'index');
 });

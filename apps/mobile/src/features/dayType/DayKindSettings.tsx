@@ -195,7 +195,7 @@ function DayKindManageSheetInner({
               }} />
             {view.types.length === 0 ? (
               <View style={styles.emptyManage}>
-                <Txt variant="small" tone="muted">사용 중인 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 복원할 수 있어요.</Txt>
+                <Txt variant="small" tone="muted">사용 중인 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 다시 추가할 수 있어요.</Txt>
               </View>
             ) : (
               view.types.map((type, idx) => (
@@ -220,7 +220,7 @@ function DayKindManageSheetInner({
                 {hiddenOptions.map((opt) => (
                   <Chip
                     key={opt.id}
-                    label={`${opt.label} 복원`}
+                    label={`${opt.label} 다시 추가`}
                     icon={opt.icon}
                     accessibilityLabel={`${opt.label} 다시 추가`}
                     onPress={() => {
@@ -407,7 +407,7 @@ function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boo
                   return (
                     <Pressable
                       key={column} accessibilityRole="button"
-                      accessibilityLabel={`${date.month}월 ${date.day}일 ${label}${tooOld ? ', 변경 불가' : set ? '' : ', 요일 기본값'}`}
+                      accessibilityLabel={`${date.month}월 ${date.day}일 ${label}${tooOld ? ', 바꿀 수 없음' : set ? '' : ', 요일 기본값'}`}
                       onPress={() => {
                         if (tooOld) {
                           haptic.light();

@@ -126,7 +126,7 @@ test('upsertRotationGroup, deleteRotationGroup, summary label, and cycle minutes
   assert.equal(list[0].focus, 50);
   assert.equal(list[0].cycles, 3);
 
-  assert.equal(rotationSummaryLabel(g1), '일본어 공부 ↔ 독서 · 25분/5분 · 전체 반복');
+  assert.equal(rotationSummaryLabel(g1), '일본어 공부 ↔ 독서 · 25분/5분 · 계속 반복');
   assert.equal(rotationCycleMinutes(g1), 75);
   assert.equal(rotationSummaryLabel(g2), '일본어 외 2과목 · 25분/5분 · 2바퀴');
   assert.equal(rotationCycleMinutes(g2), 90);

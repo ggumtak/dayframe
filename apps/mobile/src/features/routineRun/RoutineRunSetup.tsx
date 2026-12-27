@@ -426,7 +426,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
               {POMODORO_ROUNDS.map((rounds) => {
                 const selected = pomodoro.rounds === rounds;
                 const label = isInterleaved
-                  ? (rounds ? `${rounds}바퀴` : '전체 반복')
+                  ? (rounds ? `${rounds}바퀴` : '계속 반복')
                   : (rounds ? `${rounds}회` : '계속');
                 return (
                   <Chip
@@ -529,7 +529,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
 
       {mode === 'pomodoro' && pomodoro && !isInterleaved ? (
         <Txt variant="small" tone="muted">
-          {`${minutesLabel(pomodoro.focus)} 집중, ${pomodoro.rest > 0 ? `${minutesLabel(pomodoro.rest)} 휴식` : '휴식 없이'} `
+          {`${minutesLabel(pomodoro.focus)} 집중, ${pomodoro.rest > 0 ? `${minutesLabel(pomodoro.rest)} 휴식으로` : '휴식 없이'} `
             + (pomodoro.rounds ? `${pomodoro.rounds}회 하면 완료되고 다음 루틴으로 넘어가요.` : '완료할 때까지 이어 가요.')}
         </Txt>
       ) : null}
@@ -684,7 +684,7 @@ export function RotationFlowStrip({
   const endless = !rounds;
   const flowText = buildRotationFlowText(subjects, focus, rest, { endless, repeatSuffix });
   const cycleMin = pomodoroCycleMinutes({ focus, rest, subjects: [...subjects] });
-  const summaryText = `1바퀴 ${minutesLabel(cycleMin)} · ${rounds ? `${rounds}바퀴 진행` : '완료할 때까지 전체 반복'}`;
+  const summaryText = `1바퀴 ${minutesLabel(cycleMin)} · ${rounds ? `${rounds}바퀴 진행` : '완료할 때까지 계속 반복'}`;
 
   return (
     <View

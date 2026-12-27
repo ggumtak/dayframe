@@ -119,7 +119,7 @@ test('이번 주 연습 다짐: one per week, and a past week only takes its tex
   assert.equal(run('set_practice_pledge', 'z', { pledge_result: 'done' }, linked), null);
   const moved = run('set_practice_pledge', 'z', { pledge_text: '한 바퀴 돌기' }, linked);
   assert.ok(moved?.kind === 'set_practice_pledge' && moved.after.practiceId === 'z' && !moved.after.link);
-  assert.match(moved.detail, /기타 연습에서.*습관·할 일 연결 비움/);
+  assert.match(moved.detail, /기타 연습에서.*습관·할 일 연결 해제/);
   for (const at of [growth, held]) assert.equal(run('set_practice_pledge', 'p', { pledge_text: 'clear' }, at), null);
   const past = { ...held, week: '2026-12-07', pledge: { ...pledge, week: '2026-12-07' } };
   assert.ok(run('set_practice_pledge', 'p', { pledge_result: 'closed' }, past));

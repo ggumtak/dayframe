@@ -26,7 +26,7 @@ export function groupLabel(group: SetGroup) {
   return [kindNames[group.kind], group.sets + (target ? '×' + target : '세트'), effort, rawLabel].filter(Boolean).join(' ');
 }
 
-const block = (n: number) => '프로그램 ' + n;
+const block = (n: number) => '구간 ' + n;
 const week = (n: number) => n + '주차';
 const day = (n: number) => n + '일차';
 const when = (ref: DayRef) => [block(ref.block), week(ref.week), day(ref.day)].join(' · ');
@@ -76,7 +76,7 @@ export const copy = {
     [block(b), week(w), d && day(d), row + '행'].filter(Boolean).join(' · '),
   guidance: '오늘 운동 메모', readiness: '오늘 컨디션', write: '기록', change: '수정', readinessHint: '바꾼 항목만 기록해요. 흐린 숫자는 최근 값이에요.',
   body: '체중', kilogram: 'kg', scores: '1~10점', reset: '비우기', down: '줄이기', up: '늘리기',
-  maximum: '최고 무게 기록', maxTitle: '1회 최고 무게 기록', maxHint: '오늘 측정한 운동만 입력해 주세요.', previous: '지난 기록',
+  maximum: '1회 최고 무게 기록', maxTitle: '1회 최고 무게 기록', maxHint: '오늘 측정한 운동만 입력해 주세요.', previous: '지난 기록',
   editMax: '1회 최고 무게 수정',
   badNumber: '0보다 크고 2,000 이하로 입력해 주세요.',
   maxOf: (n: number) => '1회 최고 무게 ' + n + ' kg',

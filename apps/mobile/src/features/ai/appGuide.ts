@@ -42,7 +42,7 @@ const guides: Record<TabName, string> = {
   upcoming: '위쪽에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 할 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '하루 유형 관리에서 기본·추가 유형을 보고 에일리가 합치거나 삭제한 유형과 연결을 되돌려요. 오른쪽 위 더 보기에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 뽀모도로·타이머·스톱워치·명상을 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 기록을 봐요.',
-  workout: '운동 루틴 · 세트 · 휴식 · 묶음 운동. 한 줄 메모는 운동 기록에서 수정해요. 운동 메뉴에서 메모 기록과 루틴 공통 팁을 열어요. 에일리에게는 자료 → 운동을 첨부해요. 대체 운동은 루틴 메모 마지막 줄에 “대체: 가짜 운동 A, 가짜 운동 B”처럼 쉼표로 구분해요. ' + programGuide,
+  workout: '운동 루틴 · 세트 · 휴식 · 묶음 운동. 한 줄 메모는 운동 기록에서 수정해요. 운동 메뉴에서 지난 메모(메모 기록)와 루틴 공통 팁을 열어요. 에일리에게는 자료 → 운동을 첨부해요. 대체 운동은 루틴 메모 마지막 줄에 “대체: 운동 A, 운동 B”처럼 쉼표로 구분해 적어요. ' + programGuide,
   growth: '연습 기록 · 이번 주 한 가지 · 처음과 지금 · 자기계발 · 목표',
   diary: SECTION_LABELS,
 };
@@ -53,12 +53,12 @@ const other: GuideEntry[] = [
   { id: 'settings', title: '설정', icon: 'settings', location: '왼쪽 메뉴 · 오른쪽 위 톱니바퀴', search: '왼쪽 위 서랍', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
   { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', search: '왼쪽 위 서랍 · 오래 미룬 일 · 하위 작업 · 반복 · 날짜 없음', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'recordsSearch', title: recordsCopy.title, icon: 'search', location: '기록 → 노트함 → ' + recordsCopy.title, description: recordsCopy.about, route: '/records-search' },
-  { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', search: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
+  { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', search: '왼쪽 위 서랍 · 완료 취소 · 다시 열기', description: '완료 기록을 확인하고 할 일로 되돌려요.', route: '/completed' },
   { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: SKIN_KEYWORDS.join(' '), route: '/habits?section=skin' },
   { id: 'routines', title: '추천 습관', icon: 'play', location: '습관', formerly: ['루틴', '습관 갤러리'], search: '정해 둔 루틴 순서로 실행', description: '미리 준비된 습관을 골라 바로 추가해요.', route: '/routines' },
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', search: '매일 매주', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', search: '순서 바꾸기', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
-  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 기록 보기', search: '주간 월간', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
+  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 한눈에 보기', search: '주간 월간 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
   { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 더 보기 → 하루 한눈에', search: '진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
   { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', search: '미완료 습관', description: '남은 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
@@ -82,7 +82,7 @@ const other: GuideEntry[] = [
 // Not named in the descriptions above: names on the screens and in their menus, and words from before.
 const TAB_SEARCH: Partial<Record<TabName, string>> = {
   index: '진행률 타임라인 주간 달력 매트릭스 위에서부터 시작',
-  inbox: '저장된 필터 · 필터 관리 · 태그 관리 · 목록 관리 · 목록 수정 · 목록 삭제 · 섹션 추가 · 체크리스트 템플릿 · 템플릿 추가 · 보기 옵션 · 여러 개 선택 · 목록에 고정 · 고정 해제 · 필터 해제',
+  inbox: '저장된 필터 · 필터 관리 · 태그 관리 · 목록 관리 · 목록 수정 · 목록 삭제 · 섹션 추가 · 체크리스트 템플릿 · 템플릿 추가 · 보기 옵션 · 여러 개 선택 · 목록 탭에 고정 · 목록에 고정 · 고정 해제 · 필터 해제',
   upcoming: '지난 일 · 일정 정리 · 오늘로 이동 · 상단',
   focus: '하루 목표 · 오늘의 추천 · 집중 추천 · 집중 기록 보기 · 집중할 일 · 집중 취소 · 집중 시간 5분 늘리기 · 집중 시간 5분 줄이기 · 번갈아 집중 · 교차 뽀모도로',
   workout: '슈퍼세트 · 비고 · 종목 · 1RM · 실제 RPE · 컨디션 · 루틴 순서 · 분할 순서 · 보관 루틴 · 보관본',
@@ -95,9 +95,9 @@ export function appGuide(config: TabBarConfig, android: boolean, width = Infinit
   const { bar, more } = fitTabs(shown, width, fontScale);
   const tabs: GuideEntry[] = [...bar, ...more, ...hiddenTabs(config)].map((id, index) => ({
     id, title: TAB_LABELS[id], icon: TAB_ICONS[id], description: guides[id],
-    location: index < bar.length ? '아래 탭 ' + (index + 1) + '번째' : index < shown.length ? '아래 탭 더' : '숨긴 탭 · 설정에서 열기',
+    location: index < bar.length ? '아래 탭 ' + (index + 1) + '번째' : index < shown.length ? '아래 탭 → 더 보기' : '숨긴 탭 · 설정에서 열기',
     route: id === 'index' ? '/' : '/' + id,
-    search: [TAB_SEARCH[id], index < bar.length ? '하단 ' + (index + 1) + '번째' : index < shown.length ? '하단 더' : ''].filter(Boolean).join(' · '),
+    search: [TAB_SEARCH[id], index < bar.length ? '하단 ' + (index + 1) + '번째' : index < shown.length ? '하단 더 · 아래 탭 더' : ''].filter(Boolean).join(' · '),
   }));
   return [...tabs, ...other, ...availableScreens(android).map(screen => {
     const domain = SETTINGS_DOMAINS.find(d => d.id === screen.domain);

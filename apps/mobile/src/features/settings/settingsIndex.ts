@@ -9,7 +9,7 @@ import { matchScore } from '../../lib/search.ts';
 import * as planning from '../planning/copy.ts';
 
 export const SETTINGS_DOMAINS = [
-  { id: 'display', title: '화면 · 탐색' },
+  { id: 'display', title: '화면 · 이동' },
   { id: 'tasks', title: '할 일 · 오늘' },
   { id: 'focus', title: '집중 · 루틴' },
   { id: 'alerts', title: '알림' },
@@ -119,7 +119,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
 
   { screen: 'focusBlock', label: '집중 중 차단할 앱', keywords: ['차단', '유튜브', '인스타그램', '접근성', 'block', '차단할 앱', '차단할 앱 모두 선택', '차단할 앱 모두 해제', '차단할 때', '접근성 설정 열기'], androidOnly: true },
   { screen: 'focusBlock', label: '오늘 루틴 완료까지 계속 차단', keywords: ['루틴 완료까지 차단'], androidOnly: true },
-  { screen: 'focusBlock', label: '허용 앱', at: '허용 앱 · 집중 · 루틴 중 알림', keywords: ['루틴 실행', '루틴 허용 앱', 'routine', '루틴 중에 열어도 되는 앱', '앱 추가'], androidOnly: true },
+  { screen: 'focusBlock', label: '허용 앱', at: '허용 앱 · 집중·루틴 중 알림', keywords: ['허용 앱 · 집중 · 루틴 중 알림', '루틴 실행', '루틴 허용 앱', 'routine', '루틴 중에 열어도 되는 앱', '앱 추가'], androidOnly: true },
   { screen: 'focusBlock', label: '집중 · 루틴 중 알림', keywords: ['알림 읽기 권한', '알림 접근', '알림 숨기기', '방해 금지', '방해 금지 권한 허용', '알림 읽기 권한 허용', '알림 읽기 권한 열기'], androidOnly: true },
   { screen: 'focusBlock', label: '휴식 · 일시정지 중에도 숨기기', keywords: ['휴식 중 알림', '일시정지 알림'], androidOnly: true },
   { screen: 'focusBlock', label: '오늘 루틴 완료까지 유지', keywords: ['루틴 완료까지 알림 숨기기'], androidOnly: true },

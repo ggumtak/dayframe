@@ -78,6 +78,8 @@ const snippet = (text: string) => { const line = text.replace(/\s+/g, ' '); retu
 /** Text for the prompt. A beginning says that it is one, so it is never taken for the whole. */
 export const cutText = (text: string, limit: number) => text.length > limit ? text.slice(0, limit) + '…(cut)' : text;
 const lines = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
+const sentences = (...parts: (string | false)[]) => parts.filter(Boolean).join(' ');
+const weekName = (week: string) => { const [, month, day] = week.split('-').map(Number); return `${month}월 ${day}일 주`; };
 
 /** Null for anything that names no live item, breaks a limit or changes nothing. Text is never shortened to fit. */
 export function parseWritingOperation(kind: Kind, id: string, fields: ReadonlyMap<string, unknown>, w: WritingContext, today: string):
@@ -106,7 +108,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
     return { kind: type as Link['kind'], id: target, since };
   };
   const sourceName = (value: Link | undefined) => value && (value.kind === 'habit' ? w.habits : w.tasks).find(item => item.id === value.id)?.name;
-  const changed = (key: string, name: string, value?: string) => fields.has(key) && (fields.get(key) === 'clear' ? copy.cleared(name) : name + ' ' + (value ?? fields.get(key)));
+  const changed = (key: string, name: string, value?: string) => fields.has(key) && (fields.get(key) === 'clear' ? copy.cleared(name) : name + ': ' + (value ?? fields.get(key)));
 
   switch (kind) {
     case 'choose_resolution':
@@ -140,7 +142,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       const before = held?.wishes?.find(wish => wish.id === id);
       if (!before || !w.shown({ id: before.id, title: before.title, done: before.done })) return null;
       const other = before.alternatives?.length ?? 0;
-      if (kind === 'delete_wish') return { kind, before, title: before.title, detail: lines(copy.deleteWish, other > 0 && copy.otherTitles(other)) };
+      if (kind === 'delete_wish') return { kind, before, title: before.title, detail: sentences(copy.deleteWish, other > 0 && copy.otherTitles(other)) };
       const after = { ...before, title: fields.has('title') ? wholeText(fields.get('title'), 'title', 300) : before.title, done: flag('wish_done') ?? before.done };
       if (after.title === before.title && after.done === before.done) return null;
       return { kind, before, after, title: before.title,
@@ -171,7 +173,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       if (after === before) return null;
       return { kind, before, after, title: (before ?? after).name, detail: lines(before && before.name !== after.name && '→ ' + after.name,
         changed('goal', copy.goal), changed('target_date', copy.target), changed('unit', copy.unit), changed('wish', copy.wish),
-        fields.has('source') && (sourceName(after.link) ?? copy.cleared(copy.source)), fields.has('pinned') && (after.pinned ? copy.pin : copy.unpin), state && copy.states[state]) };
+        fields.has('source') && (sourceName(after.link) ?? copy.unlinked), fields.has('pinned') && (after.pinned ? copy.pin : copy.unpin), state && copy.states[state]) };
     }
     case 'log_practice':
     case 'update_practice_log': {
@@ -201,18 +203,18 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       const after = before ? editPledge(before, { practiceId: id, ...(text ? { text } : {}), ...source, ...(result ? { result: result === 'clear' ? undefined : result } : {}) }, now)
         : newPledge(w.newId(), week, id, wholeText(text, 'pledge_text', TEXT_LIMIT), source.link, now);
       if (after === before) return null;
-      return { kind, before, after, title: practice.name + ' ' + week, detail: lines(after.text, before && before.text !== after.text && copy.replaces(snippet(before.text)), from && copy.moved(from),
-        fields.has('source') ? sourceName(after.link) ?? copy.cleared(copy.source) : before?.link && !after.link && copy.cleared(copy.source), result && (result === 'clear' ? copy.cleared(copy.result) : copy.results[result])) };
+      return { kind, before, after, title: practice.name + ' · ' + weekName(week), detail: lines(after.text, before && before.text !== after.text && copy.replaces(snippet(before.text)), from && copy.moved(from),
+        fields.has('source') ? sourceName(after.link) ?? copy.unlinked : before?.link && !after.link && copy.unlinked, result && (result === 'clear' ? copy.cleared(copy.result) : copy.results[result])) };
     }
     case 'delete_practice_log': {
       const before = held?.sessions?.find(item => item.id === id), other = held?.versions?.(id) ?? [];
       if (!before || before.pending || !w.shown(before)) return null;
-      return { kind, before, other, title: lines(before.day, before.did && snippet(before.did)), detail: lines(copy.deleteLog, !!other.length && copy.otherVersions(other.length)) };
+      return { kind, before, other, title: lines(before.day, before.did && snippet(before.did)), detail: sentences(copy.deleteLog, !!other.length && copy.otherVersions(other.length)) };
     }
     case 'delete_practice_pledge': {
       const before = held?.pledge, other = held?.versions?.(id) ?? [];
       if (before?.id !== id || !w.shown(before)) return null;
-      return { kind, before, other, title: snippet(before.text), detail: lines(copy.deletePledge, !!other.length && copy.otherVersions(other.length)) };
+      return { kind, before, other, title: snippet(before.text), detail: sentences(copy.deletePledge, !!other.length && copy.otherVersions(other.length)) };
     }
     case 'check_skin': {
       if (!held?.skin || link?.date !== today) return null;

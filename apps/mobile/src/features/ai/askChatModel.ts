@@ -42,9 +42,9 @@ const MAX_ROOM_TITLE_LENGTH = 26;
 
 export const AUTO_RESET_OPTIONS: readonly { days: AutoResetDays; label: string }[] = [
   { days: 0, label: '사용 안 함' },
-  { days: 1, label: '매일 (1일)' },
-  { days: 7, label: '7일마다' },
-  { days: 30, label: '30일마다' },
+  { days: 1, label: '1일' },
+  { days: 7, label: '7일' },
+  { days: 30, label: '30일' },
 ];
 
 export function isAutoResetDays(value: unknown): value is AutoResetDays {

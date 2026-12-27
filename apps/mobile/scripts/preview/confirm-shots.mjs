@@ -38,7 +38,7 @@ const footer = label => ({ noSettle: true, measure: async page => {
 export default [[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
   const ai = count === 36;
   const check = footer(ai ? '36개 삭제' : '삭제');
-  const more = '외 ' + (count - 4) + '개';
+  const more = '외 ' + (count - 4) + '개 더 보기';
   return {
     name: 'confirm-' + count, path: ai ? '/assistant' : '/habits',
     viewport: { width, height: 720 }, prepare: habits(count), initScript: rpc + releases + (width === 320 ? largeText : ''),

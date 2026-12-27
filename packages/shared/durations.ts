@@ -120,7 +120,7 @@ export function normalizePomodoro(value: unknown): PomodoroStep | null {
   return result;
 }
 
-/** "25분 집중 · 5분 휴식" (with " · 4회" when capped), or "일본어 ↔ 독서 · 25분/5분 · 전체 반복" for multi-subject rotations. */
+/** "25분 집중 · 5분 휴식" (with " · 4회" when capped), or "일본어 ↔ 독서 · 25분/5분 · 계속 반복" for multi-subject rotations. */
 export function pomodoroLabel(pomodoro: PomodoroStep): string {
   const subjects = pomodoro.subjects && pomodoro.subjects.length >= 2 ? normalizePomodoroSubjects(pomodoro.subjects) : [];
   if (subjects.length >= 2) {
@@ -128,7 +128,7 @@ export function pomodoroLabel(pomodoro: PomodoroStep): string {
       ? `${subjects[0].name} ↔ ${subjects[1].name}`
       : `${subjects[0].name} 외 ${subjects.length - 1}과목`;
     const cadence = `${minutesLabel(pomodoro.focus)}/${minutesLabel(pomodoro.rest)}`;
-    const repeat = pomodoro.rounds ? `${pomodoro.rounds}바퀴` : '전체 반복';
+    const repeat = pomodoro.rounds ? `${pomodoro.rounds}바퀴` : '계속 반복';
     return `${head} · ${cadence} · ${repeat}`;
   }
   return `${minutesLabel(pomodoro.focus)} 집중 · ${minutesLabel(pomodoro.rest)} 휴식` + (pomodoro.rounds ? ` · ${pomodoro.rounds}회` : '');

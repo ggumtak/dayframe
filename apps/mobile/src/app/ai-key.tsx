@@ -77,7 +77,7 @@ function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?:
       <View style={[styles.field, { backgroundColor: colors.surfaceMuted, borderColor: problem ? colors.danger : 'transparent' }]}>
         <TextInput
           value={text} onChangeText={(value) => { onEdit?.(); setText(value); setProblem(null); }}
-          placeholder="sk-ant-로 시작하는 AI 연결 키" placeholderTextColor={colors.textFaint} accessibilityLabel="AI 연결 키"
+          placeholder="sk-ant-로 시작하는 키" placeholderTextColor={colors.textFaint} accessibilityLabel="AI 연결 키"
           secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no"
           spellCheck={false} textContentType="password" returnKeyType="done" onSubmitEditing={() => void save()}
           style={[styles.input, { color: colors.text, fontFamily }]} />

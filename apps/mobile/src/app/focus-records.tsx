@@ -427,7 +427,7 @@ export default function FocusRecords() {
                   )}
                   {filteredRecent.length > 5 ? (
                     <Button
-                      label={showAllRecent ? '접기' : `더 보기 (${Math.min(filteredRecent.length, 30) - 5}개 더)`}
+                      label={showAllRecent ? '접기' : `${Math.min(filteredRecent.length, 30) - 5}개 더 보기`}
                       kind="ghost"
                       onPress={() => setShowAllRecent((v) => !v)}
                       style={{ minHeight: 40 }} />

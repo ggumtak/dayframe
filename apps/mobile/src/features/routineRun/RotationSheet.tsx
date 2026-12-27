@@ -393,7 +393,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
                   value={repeatMode}
                   onChange={setRepeatMode}
                   options={[
-                    { value: 'loop', label: '전체 반복', icon: 'repeat' },
+                    { value: 'loop', label: '계속 반복', icon: 'repeat' },
                     { value: 'cycles', label: '바퀴 수 지정' },
                   ]}
                 />

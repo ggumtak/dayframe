@@ -411,7 +411,7 @@ export default function Today() {
 
   // What 전체 counts beyond the three slots: past tasks, and tasks and habits without a time.
   const untimed = timeCounts.all - timeCounts.morning - timeCounts.afternoon - timeCounts.evening - overdue.length;
-  const outsideSlots = [overdue.length ? '지난 일 ' + overdue.length : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
+  const outsideSlots = [overdue.length ? `지난 일 ${overdue.length}개` : '', untimed ? planningUntimed(untimed) : ''].filter(Boolean).join(' · ');
 
   const slotDue = useMemo(
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
@@ -873,7 +873,7 @@ export default function Today() {
       : slotOverdue.length > 0
         ? null
         : done.length > 0
-          ? '모두 끝냈어요.'
+          ? '할 일을 모두 끝냈어요.'
           : isToday
             ? '오늘 할 일이 없어요.'
             : '할 일이 없어요.';

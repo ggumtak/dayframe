@@ -864,8 +864,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
               ) : selecting ? null : (
                 <View>
                   <TextLine
-                    label="기록 보기" detail={`이번 주 ${missingHistory ? '–' : `${weeklyPct}%`}`}
-                    a11y={`기록 보기, 이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}`}
+                    label="한눈에 보기" detail={`이번 주 ${missingHistory ? '–' : `${weeklyPct}%`}`}
+                    a11y={`한눈에 보기, 이번 주 달성률 ${missingHistory ? '–' : `${weeklyPct}%`}`}
                     onPress={() => router.push('/habit/overview')} />
                   {missed.length ? (
                     <TextLine label={`어제 빠진 습관 ${missed.length}개`} onPress={() => {
@@ -1347,7 +1347,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             {hasWakeRoutine ? (
               <Row
                 leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
-                label="기상 루틴"
+                label="기상 후 루틴"
                 onPress={() => fromMenu(() => {
                   haptic.tap();
                   router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });

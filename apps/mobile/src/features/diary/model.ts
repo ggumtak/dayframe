@@ -377,7 +377,7 @@ export function insertPromptIntoContent(current: string, prompt: string): string
 export const FALLBACK_DIARY_PROMPTS: readonly string[] = [
   '오늘 하루 중 유독 마음에 오래 남은 장면은 무엇인가요?',
   '요즘 자꾸 미루게 되는 일 뒤에는 어떤 마음이 숨어 있을까요?',
-  '오늘 나에게 가장 에너지를 많이 쓴 순간과 반대로 채워준 순간은 언제였나요?',
+  '오늘 에너지를 가장 많이 쓴 순간과 반대로 채워 준 순간은 언제였나요?',
   '최근 누군가의 말이나 행동 중 자꾸 곱씹게 되는 일이 있나요?',
   '지금 머릿속에서 가장 큰 자리를 차지하는 고민을 한 문장으로 적어보면 어떨까요?',
   '오늘 스스로에게 고마웠던 작은 선택 하나를 떠올려 볼까요?',

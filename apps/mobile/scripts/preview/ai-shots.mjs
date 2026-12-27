@@ -41,7 +41,7 @@ export default [
     ...workoutRequest('오늘 종이별 돌리기 메모: ', '별빛이 고르게 번졌다.'),
     ...workoutRequest('종이별 돌리기 팁: ', '별을 천천히 돌리기'),
     { click: { label: '뒤로' } }, { click: { label: '뒤로' } }, { click: { label: '종이행성 시작' } },
-    { expectText: '지난번: 별빛이 고르게 번졌다.' }, { expectText: '팁 별을 천천히 돌리기' },
+    { expectText: '지난번: 별빛이 고르게 번졌다.' }, { expectText: '팁: 별을 천천히 돌리기' },
   ] },
   { name: 'ai-hub-no-key', path: '/assistant' },
   { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()] },

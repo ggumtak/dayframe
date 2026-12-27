@@ -30,6 +30,7 @@ import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, logicalDateForInstant, type PlainDate, Temporal } from '@/lib/dates';
 import { useTabScrollTop } from '@/lib/tabScroll';
+import { withJosa } from '@/lib/josa';
 import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
@@ -70,7 +71,7 @@ const RestoreRotation = memo(function RestoreRotation({ owner, book }: { owner: 
   return <>
     <Option label="AI가 바꾸기 전 루틴 복원" run={() => { if (!busy) setConfirm(row.revision); }} />
     <ConfirmSheet visible={confirm === row.revision} title="이전 루틴으로 바꿀까요?"
-      message={(names.join(' → ') || '빈 루틴 목록') + '으로 되돌리고 현재 목록을 보관해요.'}
+      message={withJosa(names.join(' → ') || '빈 루틴 목록', '으로/로') + ' 되돌리고 현재 목록을 보관해요.'}
       confirmLabel="복원" confirmKind="primary" icon="rotate-ccw" onClose={() => setConfirm(undefined)} onConfirm={() => void restore()} />
   </>;
 });

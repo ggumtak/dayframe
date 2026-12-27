@@ -37,7 +37,7 @@ export function TodayHeader({
   const shortDate = !isToday || effectiveWidth < 445;
   // Another day carries the 오늘 chip as well.
   const tight = !isToday && effectiveWidth < 330;
-  const subtitle = shortDate ? `${date.month}/${date.day} ${weekday}` : `${date.month}월 ${date.day}일 ${weekday}`;
+  const subtitle = shortDate ? `${date.month}/${date.day} ${weekday}` : `${date.month}월 ${date.day}일 (${weekday})`;
   return (
     <Header
       menu title="할 일" subtitle={subtitle}

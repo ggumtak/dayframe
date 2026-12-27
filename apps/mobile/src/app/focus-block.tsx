@@ -129,7 +129,7 @@ export default function FocusBlock() {
             onValueChange={(next) => setPersonalPrefs({ focusBlockUntilRoutinesDone: next })} />
         </Card>
 
-        <Section title="허용 앱 · 집중 · 루틴 중 알림" />
+        <Section title="허용 앱 · 집중·루틴 중 알림" />
         <Card style={styles.card}>
           <View style={styles.cardHead}>
             <Txt variant="bodyStrong">허용 앱</Txt>

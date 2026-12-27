@@ -65,7 +65,7 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   add_task: '추가',
   update_task: '수정',
   complete_task: '완료',
-  reopen_task: '다시 열기',
+  reopen_task: '완료 취소',
   skip_task_occurrence: '이번만 건너뛰기',
   promote_subtask: '일반 할 일로 빼기',
   reschedule_overdue: '지난 일 오늘로',
@@ -151,7 +151,7 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
     const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
     const label = `습관 ‘${name}’`;
     return sameKind ? { label, warning: confirmCopy.habitWarning }
-      : { label, detail: confirmCopy.habitImpact + ' · ' + stepCopy.detached, warning: confirmCopy.permanent };
+      : { label, detail: confirmCopy.habitImpact + ' ' + stepCopy.detached, warning: confirmCopy.permanent };
   }
 
   if (action.kind === 'delete_section') {
@@ -231,15 +231,15 @@ export function buildDeleteConfirmCopy(
   const commonWarning = lines.length > 1 && lines.every(row => row.warning === lines[0].warning) ? lines[0].warning : undefined;
   const commonDetail = lines.length > 1 && lines.every(row => row.detail === lines[0].detail) ? lines[0].detail : undefined;
   const items = lines.map(({ label, detail, warning }, index) => {
-    const impact = [!commonDetail && detail, !commonWarning && warning].filter(Boolean).join(' · ');
+    const impact = [!commonDetail && detail, !commonWarning && warning].filter(Boolean).join(' ');
     if (!impact) return label;
     return label + (deletes[index].kind === 'delete_rotation' ? ' ' : ' — ') + impact;
   });
   const message = [
     lines.length === 1 && '• ' + items[0],
-    [commonDetail, commonWarning].filter(Boolean).join(' · '),
+    [commonDetail, commonWarning].filter(Boolean).join(' '),
     otherCount > 0 && `그 외 변경 ${otherCount}건도 함께 적용돼요.`,
-    mayLoseUndo && (otherCount > 0 || !commonWarning) && '함께 적용하면 다른 변경도 실행 취소할 수 없을 수 있어요.',
+    mayLoseUndo && (otherCount > 0 || !commonWarning) && '함께 적용하면 다른 변경도 실행 취소하지 못할 수 있어요.',
   ].filter(Boolean).join('\n\n');
   const body = lines.length === 1 ? { message } : { message, items };
   if (!otherCount && deletes.some(a => a.kind === 'merge_day_type')) {

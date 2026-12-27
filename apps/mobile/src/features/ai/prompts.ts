@@ -165,7 +165,7 @@ export const COMMAND_SYSTEM = OWNER
   + 'delete_day_type: target_id = unused type ID, no params. Refuse if assigned, offer merge. Built-ins are hidden. '
   + 'Only on explicit request, submit all such changes alone together, one action per source, never a second delete after merge. Preview counts and names, mention undo in 습관 → 하루 유형 관리.\n'
   + dayTypeInstructions
-  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (an active category ID from `<day_schedule>`, or `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
+  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (an active category ID from `<day_schedule>`, or `"default"` 요일별 하루 유형으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
   + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (active category ID from `<day_schedule>`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
   + 'App Settings (`update_setting`, `target_id: ""`; emit one action per changed setting with `setting_key` + `setting_value`):\n'
   + '- Appearance: `theme_mode` (`"system"`|`"light"`|`"dark"`), `accent` (`"blue"`|`"indigo"`|`"teal"`|`"amber"`|`"mono"`), `density` (`"compact"`|`"default"`|`"comfortable"`), `completion_effect` (완료 효과, `"ailey"` 에일리|`"spark"` 반짝임만|`"off"` 끄기).\n'

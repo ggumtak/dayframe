@@ -341,7 +341,7 @@ export function parseWorkspaceOperation(
     if (mode === 'stopwatch' ? !!duration : (!duration || !/^\d+$/.test(duration) || +duration < 1 || +duration > FOCUS_LIMITS.focus.max)) return null;
     return { kind, mode, minutes: duration ? Number(duration) : null,
       target: id ? { kind: task ? 'task' : 'habit', id } : null,
-      title: modeNames[mode] + (duration ? ' ' + Number(duration) + '분' : ''), detail: task?.name ?? habit?.name ?? '연결 없이 시작' };
+      title: modeNames[mode] + (duration ? ' ' + Number(duration) + '분' : ''), detail: task?.name ?? habit?.name ?? '집중할 일 없이 시작' };
   }
   if (kind === 'pause_focus' || kind === 'resume_focus' || kind === 'finish_focus') {
     if (!only() || id || !w.focus.id || w.focus.rest) return null;
@@ -351,7 +351,7 @@ export function parseWorkspaceOperation(
   }
   if (kind === 'delete_diary') {
     const entry = w.diaries.find(row => row.date === id);
-    return only() && entry ? { kind, entry, title: entry.date + ' 관찰일기', detail: '이 날짜 관찰일기와 이 글의 ‘다른 기록’만 모두 삭제해요.' } : null;
+    return only() && entry ? { kind, entry, title: entry.date + ' 관찰일기', detail: '이 날짜 관찰일기와 이 글의 ‘다른 기록’만 삭제해요.' } : null;
   }
   if (kind === 'update_insight' || kind === 'delete_insight') {
     const entry = w.insights.find(row => row.id === id);

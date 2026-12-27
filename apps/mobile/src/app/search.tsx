@@ -648,7 +648,7 @@ export default function Search() {
           {typed.length > 0 || quickFilters.size > 0 ? (
             <IconButton
               name="x"
-              label={typed.length > 0 ? '검색어 지우기' : '필터 지우기'}
+              label={typed.length > 0 ? '검색어 지우기' : '필터 해제'}
               size={18}
               color={colors.textMuted}
               onPress={() => {
@@ -893,10 +893,10 @@ export default function Search() {
                                 setDoneSelectedKeys(allDoneSelected ? new Set() : new Set(completedEntries.map((entry) => entry.key)));
                               }}
                               style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '해제' : '모두'}</Txt>
+                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '모두 해제' : '모두 선택'}</Txt>
                             </Pressable>
                             <Pressable
-                              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneReopenableEntries.length}개 다시 열기`}
+                              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneReopenableEntries.length}개 완료 취소`}
                               disabled={doneReopenableEntries.length === 0} hitSlop={8}
                               onPress={() => {
                                 const targets = [...doneReopenableEntries];
@@ -907,7 +907,7 @@ export default function Search() {
                                 styles.doneActionPill,
                                 { backgroundColor: colors.surfaceMuted, opacity: doneReopenableEntries.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
                               ]}>
-                              <Txt variant="caption" tone="default" style={styles.doneStrong}>다시 열기</Txt>
+                              <Txt variant="caption" tone="default" style={styles.doneStrong}>완료 취소</Txt>
                             </Pressable>
                             <Pressable
                               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneSelectedEntries.length}개 삭제`}
@@ -1012,7 +1012,7 @@ export default function Search() {
             </View>
           </View>
           <Row
-            icon="bookmark" label="목록에 고정"
+            icon="bookmark" label="목록 탭에 고정"
             trailing={(
               <AppSwitch value={viewPinned} onValueChange={setViewPinned} />
             )} />
@@ -1063,7 +1063,7 @@ const styles = StyleSheet.create({
   doneHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 38 },
   doneHeaderLead: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   doneTitle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.lg },
-  doneSelectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
+  doneSelectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end' },
   doneTextBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   doneStrong: { fontWeight: '700' },
   doneActionPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },

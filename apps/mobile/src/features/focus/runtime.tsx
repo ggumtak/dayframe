@@ -410,7 +410,7 @@ function PendingSwitchSheet({
     <Sheet visible onClose={onClose} title="진행 중인 집중을 바꿀까요?">
       <View style={{ gap: space.md }}>
         <Txt tone="muted">
-          {`현재 ‘${currentSwitchName}’ 집중이 진행 중이에요. `}
+          {`현재 ‘${currentSwitchName}’ 진행 중이에요. `}
           {switchWillSave
             ? `지금까지 ${formatMinutes(netSeconds)} 집중을 기록하고 ‘${nextSwitchName}’${josa(nextSwitchName, '으로/로')} 바꿀까요?`
             : `지금 집중을 취소하고 ‘${nextSwitchName}’${josa(nextSwitchName, '으로/로')} 바꿀까요?`}

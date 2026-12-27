@@ -9,7 +9,7 @@ const ask = [
   { snap: 'preview' },
 ];
 const shot = (name, viewport) => ({ name, path: '/assistant', viewport, steps: [
-  ...ask, { click: { label: '선택한 4개 적용' } }, { expectText: '4개 반영했어요.' }, { snap: 'applied' },
+  ...ask, { click: { label: '선택한 4개 적용' } }, { expectText: '4개 적용했어요.' }, { snap: 'applied' },
   { measure: async (page) => assert.deepEqual(await state(page), ['주말 청소']) },
   { click: { text: '실행 취소' } }, { wait: 800 },
   { measure: async (page) => assert.deepEqual(await state(page), []) },

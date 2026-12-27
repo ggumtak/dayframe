@@ -1388,7 +1388,7 @@ test('list deletion shares only identical impacts', () => {
   assert.deepEqual(same.items, ['목록 #a', '목록 #b']);
   assert.match(same.message, /할 일 2개/);
   const different = buildDeleteConfirmCopy(actions, { listName: id => id, listTaskCount: id => id === 'b' ? 1 : 0 });
-  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제돼요']);
+  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제돼요.']);
   assert.equal(different.message, '되돌릴 수 없어요.');
 });
 

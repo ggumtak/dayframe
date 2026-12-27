@@ -826,7 +826,7 @@ export default function Focus() {
       <SetDots done={completedInCycle} total={rounds} />
       <Txt variant="small" tone="muted" tabular>
         {onBreak
-          ? `${completedInCycle}/${rounds}`
+          ? `${completedInCycle}/${rounds}세트`
           : `${toLongBreak ?? `${completedInCycle}/${rounds}세트 완료`} · 집중 ${effectiveMinutes}분 · 휴식 ${shortBreakMinutes}분`}
       </Txt>
     </View>
@@ -1085,7 +1085,7 @@ export default function Focus() {
               showsVerticalScrollIndicator={false}>
               {durationOverride !== null ? (
                 <View style={styles.overrideNote}>
-                  <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>{durationOverride}분 임시 적용</Txt>
+                  <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>이번만 {durationOverride}분 적용</Txt>
                   <Button kind="ghost" label="원래대로" onPress={() => {
                     setDurationOverride(null);
                     if (target) setTargetMode(target.id, null);

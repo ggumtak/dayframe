@@ -133,7 +133,7 @@ function HabitAdjustSheetBody({
     if (nextCount === todayCount) return;
     if (nextCount === 0) {
       haptic.light();
-      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 지웠어요.`, false);
+      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 취소했어요.`, false);
       return;
     }
     if (nextCount >= habit.target_count && todayCount < habit.target_count) haptic.success();
@@ -167,7 +167,7 @@ function HabitAdjustSheetBody({
       commit('frozen', 0, `‘${habit.name}’ ${dateLabel} 쉬어가기로 표시했어요.`);
     } else {
       haptic.light();
-      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 지웠어요.`);
+      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 ${isMultiDaily ? '지웠어요.' : '취소했어요.'}`);
     }
   };
 
@@ -267,7 +267,7 @@ function HabitAdjustSheetBody({
               style={{ flex: 1, minHeight: 42 }}
             />
             <Button
-              label="초기화"
+              label="기록 지우기"
               kind="secondary"
               icon="rotate-ccw"
               disabled={!todayLog}
@@ -336,7 +336,7 @@ function HabitAdjustSheetBody({
         trailing={todayLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
         onPress={() => mark('skipped')}
       />
-      {!isMultiDaily && todayLog ? <Row icon="rotate-ccw" label="기록 지우기" onPress={() => mark(null)} /> : null}
+      {!isMultiDaily && todayLog ? <Row icon="rotate-ccw" label="기록 취소" onPress={() => mark(null)} /> : null}
       {showNavigation ? (
         <>
           <Divider />
@@ -571,7 +571,7 @@ export const HabitWeek = memo(function HabitWeek({ habit, logs, day, weekdays, s
           };
           setLog(written);
           const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
-          showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠어요.' : '남겼어요.'}`, () => {
+          showHabitUndoToast(`${dateText} 기록을 ${met ? '취소했어요.' : '남겼어요.'}`, () => {
             setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
           }, !met);
         };
@@ -697,7 +697,7 @@ export const HabitCard = memo(function HabitCard({
         {!selectable && (stepsOpen || (steps.total > 0 && !settled)) ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={stepsOpen ? stepCopy.fold(habit.name, true) : `${habit.name} ${stepCopy.start(steps.total)}`}
+            accessibilityLabel={stepCopy.fold(habit.name, !!stepsOpen)}
             aria-expanded={!!stepsOpen}
             hitSlop={4}
             onPress={() => {
@@ -706,7 +706,7 @@ export const HabitCard = memo(function HabitCard({
               onToggleSteps?.(habit);
             }}
             style={({ pressed }) => [styles.steps, { borderColor: colors.control }, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="smallStrong" tone="accent">{stepsOpen ? stepCopy.close : stepCopy.start(steps.total)}</Txt>
+            <Txt variant="smallStrong" tone="accent">{stepsOpen ? stepCopy.close : stepCopy.open}</Txt>
           </Pressable>
         ) : null}
       </View>
@@ -719,7 +719,7 @@ export const HabitCard = memo(function HabitCard({
             haptic.tap();
             adjust(false);
           }}
-          label={taskA11yLabel(excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 지우기` : checkInLabel(habit, done, weeklyGoalMet), priority)} />
+          label={taskA11yLabel(excused ? `${habit.name} ${DAY_STATE_LABEL[excused]}, 기록 취소` : checkInLabel(habit, done, weeklyGoalMet), priority)} />
       )}
     </Pressable>
   );

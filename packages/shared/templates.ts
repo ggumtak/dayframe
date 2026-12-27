@@ -47,7 +47,7 @@ export const builtinTemplates: ChecklistTemplate[] = [
     title: '주간 돌아보기',
     icon: 'compass',
     builtin: true,
-    items: ['미분류 할 일 모두 정리하기', '기한이 지난 할 일 일정 다시 정리하기', '다음 주 달력 일정 확인', '이번 주 완료한 일 돌아보기', '다음 주 핵심 목표 3가지 정하기'],
+    items: ['미분류 할 일 모두 정리하기', '지난 할 일 날짜 다시 정하기', '다음 주 달력 일정 확인', '이번 주 완료한 일 돌아보기', '다음 주 핵심 목표 3가지 정하기'],
   },
   {
     id: 'builtin-deploy',

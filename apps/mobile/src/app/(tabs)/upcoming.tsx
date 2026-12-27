@@ -292,7 +292,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   useAssistantSource(isFocused, {
     screen: 'upcoming', date: (view === 'week' ? picked : view === 'month' ? monthDay : null) ?? undefined,
     view: view === 'week' ? '주 ' + weekStartDay.toString() + ' ~ ' + weekLastDay.toString()
-      : view === 'month' ? '월 ' + shownMonth : '년 ' + (yearShown ?? now.year),
+      : view === 'month' ? '월 ' + shownMonth : '연 ' + (yearShown ?? now.year),
     taskIds: [...(selection.selectedIds ?? [])], taskRows: activeVisibleTasks.slice(0, 80).map(taskIdOf),
   });
   const canSelect = selecting || (

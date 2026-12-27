@@ -813,7 +813,7 @@ test('after a refused skip the returning message says only what happened, and un
   assert.equal(said(), '실패');
   refresh();
   toast.dismissToast();
-  assert.equal(said(), '1개를 삭제했어요. 반복 할 일은 다음 일정에 남아요.');
+  assert.equal(said(), '1개를 삭제했어요. 반복 할 일의 다음 일정은 남아요.');
   assert.ok(toast.triggerActiveToastAction());
   await tick();
   assert.deepEqual([shown(), server.get('conflict')?.due_at, server.get('ok')?.due_at], [ids, day(5), day(-2)]);
@@ -825,7 +825,7 @@ test('일정 분산 distributes, moves and counts the rows it was given (review3
   load(...tasks);
   const ui = controls();
   const buttons = ui.render('PlanDaySheet', base(tasks));
-  assert.ok(buttons.has('2개 날짜 옮기기'));
+  assert.ok(buttons.has('2개 나눠 옮기기'));
   assert.ok(buttons.has(copy.allLabel(2)));
   buttons.get('모두 오늘로')!.onPress();
   assert.match(ui.feedback[0].message, / 2개를/);
@@ -1100,7 +1100,7 @@ test('multi-select hides both buttons of the bar on 할 일 and 예정, and keep
 test('multi-select hides both buttons of 일정 분산 too', () => {
   const ui = controls();
   load(row('a'), daily('r'));
-  const labels = [copy.allLabel(2), copy.pick, '모두 오늘로', '2개 날짜 옮기기'];
+  const labels = [copy.allLabel(2), copy.pick, '모두 오늘로', '2개 나눠 옮기기'];
   const offered = () => labels.map(label => ui.render('PlanDaySheet', data.useTasks().data!).has(label));
   assert.deepEqual(offered(), [true, true, true, true]);
   ui.select(true);

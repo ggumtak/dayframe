@@ -33,7 +33,7 @@ export function checkInDay(
   if (prevStatus === 'skipped' || prevStatus === 'frozen') {
     haptic.light();
     setLog({ habitId: habit.id, date, status: null, count: 0 });
-    showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 기록을 지웠어요.`, restore);
+    showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 기록을 취소했어요.`, restore);
     return;
   }
   const next = nextCheckIn(habit, todayCount, progress);

@@ -250,11 +250,11 @@ export default function Plan() {
       if (didUpdate) appliedCount += 1;
     }
     if (!appliedCount) {
-      showToast('반영할 수 있는 할 일이 없어요.', { why: 'blocked' });
+      showToast('적용할 수 있는 할 일이 없어요.', { why: 'blocked' });
       return;
     }
     haptic.success();
-    showToast(`할 일 ${appliedCount}개의 일정을 반영했어요.`, {
+    showToast(`할 일 ${appliedCount}개의 일정을 적용했어요.`, {
       actionLabel: '실행 취소', onAction: () => undo.forEach((step) => step()),
     });
     cachedPlanContext = null;
@@ -500,7 +500,7 @@ export default function Plan() {
             {noRoomRecovery ?? (
               span ? (
                 <Txt variant="caption" tone="faint" tabular>
-                  {formatClockMinutes(span.start, timeFormat)}–{formatClockMinutes(span.end, timeFormat)} 넣을 할 일
+                  {formatClockMinutes(span.start, timeFormat)}–{formatClockMinutes(span.end, timeFormat)}에 넣을 할 일
                 </Txt>
               ) : null
             )}

@@ -246,8 +246,8 @@ export default [...cards, ...rollover, {
     { click: { label: '선택한 1개 삭제 확인' } }, { snap: 'confirmation' },
     { measure: async page => {
       assert.ok((await readSaved(page)).every(Boolean));
-      await page.getByText(/\d{4}-\d{2}-\d{2} 기록 지우기.*‘다른 기록’에 남아요/).first().waitFor({ timeout: 3000 });
-      assert.equal(await page.getByText(/기록 지우기.*되돌릴 수 없어요/).count(), 0);
+      await page.getByText(/\d{4}-\d{2}-\d{2} 기록 삭제.*‘다른 기록’에 남아요/).first().waitFor({ timeout: 3000 });
+      assert.equal(await page.getByText(/기록 삭제.*되돌릴 수 없어요/).count(), 0);
     } },
     { click: { label: '삭제' } },
     { measure: async page => {

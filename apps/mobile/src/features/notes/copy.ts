@@ -35,8 +35,8 @@ export const actionFailed = '잘 되지 않았어요. 다시 시도해 주세요
 export const unsaved = '아직 저장하지 못한 글';
 export const leaveTitle = '글을 아직 저장하지 못했어요';
 export const leaveAnyway = '저장하지 않고 나가기';
-export const others = (n: number) => '다른 기기에서 쓴 글 ' + n + '개';
-export const othersTitle = '다른 기기에서 쓴 글';
+export const others = (n: number) => '다른 기록 ' + n + '개';
+export const othersTitle = '다른 기록';
 export const othersHint = '두 기기에서 따로 수정해서 빠짐없이 남겨 두었어요. 아래 글을 어떻게 할지 골라 주세요.';
 export const otherTitleOnly = '제목만 달라요.';
 export const useOther = '이 글로 바꾸기';

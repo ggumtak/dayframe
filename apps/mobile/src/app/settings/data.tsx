@@ -21,7 +21,7 @@ export default function DataSettings() {
   return (
     <SettingsPage title="데이터 · 백업 · 동기화">
       <SettingsGroup title="백업과 복원" list
-        note="파일을 가진 사람은 누구나 볼 수 있으니 안전한 곳에 보관하세요. 인터넷이 없으면 이 휴대폰 기록만 담겨요.">
+        note="파일을 가진 사람은 누구나 볼 수 있으니 안전한 곳에 보관하세요. 인터넷이 없으면 이 기기 기록만 담겨요.">
         <LinkRow
           icon="upload" label="백업 내보내기"
           detail={backup.busy === 'export' ? '저장 중' : backup.lastBackup === undefined ? undefined

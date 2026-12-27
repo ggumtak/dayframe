@@ -289,7 +289,7 @@ function CommandPaletteOverlay() {
         keywords: ['density', '밀도', '표시 밀도 변경', '컴팩트', '좁게', '여유롭게', '간격', '외관'],
         run: () => {
           setPersonalPrefs({ density: nextDensity });
-          showToast(`화면 간격을 '${DENSITY_LABELS[nextDensity]}'(으)로 바꿨어요.`, { why: 'unseen' });
+          showToast(`화면 간격을 '${DENSITY_LABELS[nextDensity]}' 보기로 바꿨어요.`, { why: 'unseen' });
         },
       },
       {

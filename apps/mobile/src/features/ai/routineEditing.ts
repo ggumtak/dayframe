@@ -28,10 +28,12 @@ type Edit =
 export type RoutineEdit = Edit & { routineOwner: string; title: string; detail: string };
 
 const setText = (sets: Sets) => sets.map(([kg, reps]) => kg + 'x' + reps).join(', ');
+/** The same on a card, where a set without a weight says what its number is. */
+const shownSets = (sets: Sets) => sets.map(([kg, reps]) => kg ? kg + 'x' + reps : reps + '회').join(', ');
 const restText = (sets: Sets) => [...new Set(sets.map(set => set[2]))].length > 1 ? sets.map(set => set[2]).join(', ') : String(sets[0][2]);
 const summary = ([label, sets]: Saved) => {
   const { name, note } = exerciseInfo(label);
-  return [name, setText(sets), c.rest(restText(sets)), note].filter(Boolean).join(' · ');
+  return [name, shownSets(sets), c.rest(restText(sets)), note].filter(Boolean).join(' · ');
 };
 
 /** Each routine and exercise whole, under its own target. */

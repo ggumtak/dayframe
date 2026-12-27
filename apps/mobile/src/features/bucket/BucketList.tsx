@@ -226,7 +226,7 @@ function WishRow({ item, editing, onToggle, onEdit, onDelete, linked }: {
   const { pressBlocked } = useSortableRow();
   return (
     <View ref={linked} collapsable={!linked} style={[styles.row, { backgroundColor: editing ? colors.accentSoft : colors.surface }]}>
-      <Checkbox checked={item.done} size={22} label={item.title + (item.done ? ' 완료 해제' : ' 완료')}
+      <Checkbox checked={item.done} size={22} label={item.title + (item.done ? ' 완료 취소' : ' 완료')}
         canPress={() => !pressBlocked()} onPress={onToggle} />
       <View style={styles.flex}>
         <Pressable accessibilityRole="button" accessibilityLabel={item.title + ' 제목 수정'}

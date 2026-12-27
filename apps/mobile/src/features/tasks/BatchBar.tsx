@@ -31,7 +31,7 @@ import {
   logicalToday, type PlainDate, sameInstant, weekdayName,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { josa } from '@/lib/josa';
+import { josa, withJosa } from '@/lib/josa';
 import type { Priority, RecurrenceMode, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useMotion, useTheme } from '@/theme';
@@ -102,7 +102,7 @@ function restore(update: (id: string, patch: TaskPatch) => void, snapshot: reado
  * - one task: 집중 · 일정 (full date sheet) · 우선순위 · 이동 · 더보기 · 삭제
  * - none or several: 완료 · 일정 · 우선순위 · 이동 · 더보기 · 삭제
  * Every change has a 1-tap 실행 취소 undo in its toast; delete hides at once and deletes when the toast goes.
- * Above the buttons: "N개 선택됨" · 전체 선택/선택 해제 · 닫기.
+ * Above the buttons: "N개 선택됨" · 모두 선택/모두 해제 · 닫기.
  */
 export function BatchBar({
   selected, totalCount, allSelected, onSelectAll, onCancel, insideTabs,
@@ -1402,7 +1402,7 @@ export function BatchBar({
           <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
           <View style={{ flex: 1 }} />
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onSelectAll}>
-            <Txt variant="smallStrong" tone="muted">{everything ? '선택 해제' : '모두 선택'}</Txt>
+            <Txt variant="smallStrong" tone="muted">{everything ? '모두 해제' : '모두 선택'}</Txt>
           </Pressable>
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onCancel} style={{ marginLeft: space.md }}>
             <Txt variant="smallStrong">닫기</Txt>
@@ -1446,7 +1446,7 @@ export function BatchBar({
           {batchTime !== 'keep' ? (
             <Button
               kind="secondary"
-              label={batchTime === 'all_day' ? '시간만 종일로 바꾸기' : `시간만 ${formatTime(batchTime, timeFormat)}로 바꾸기`}
+              label={batchTime === 'all_day' ? '시간만 종일로 바꾸기' : `시간만 ${withJosa(formatTime(batchTime, timeFormat), '으로/로')} 바꾸기`}
               onPress={batchApplyTimeOnly}
               style={{ minHeight: 40, marginBottom: space.sm }} />
           ) : null}
