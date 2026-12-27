@@ -20,7 +20,6 @@ import { feedbackContext } from '@/features/planning/feedbackContext';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { placementClock, placementFits } from '@/features/tasks/placement';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
-import { occurrenceBack } from '@/features/tasks/scheduleUndo';
 import { usePlacementGuard } from '@/features/tasks/usePlacementGuard';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, logicalToday, sameInstant, Temporal } from '@/lib/dates';
@@ -228,8 +227,8 @@ export default function Plan() {
         // so only emit the occurrence move when the target instant actually differs.
         if (!sameInstant(task.due_at, dueAt)) {
           flow.update(task.id, { due_at: dueAt, expected_due_at: task.due_at, preserve_recurrence: true });
-          const back = occurrenceBack({ due_at: task.due_at, occurrence_at: task.occurrence_at }, dueAt);
-          undo.push(() => back.forEach(patch => flow.update(task.id, patch)));
+          const previous = task.due_at;
+          undo.push(() => flow.update(task.id, { due_at: previous, expected_due_at: dueAt, preserve_recurrence: true }));
           didUpdate = true;
         }
       }

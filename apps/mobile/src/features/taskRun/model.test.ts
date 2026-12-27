@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { arrangeToday, partitionKinds } from '../tasks/todayOrder.ts';
-import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, skip, type TaskRun, waitingStep } from './model.ts';
+import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
 
 const row = (id: string) => ({ id, due_at: '2026-12-20T00:00:00Z', parent_task_id: null, completed_at: null });
 const rows = ['a', 'b', 'c', 'd'].map(row);
@@ -30,26 +30,6 @@ test('a future repeat, removal or check-off cannot become the next step', () => 
   const done = nextOpen(offered, changed);
   assert.equal(done.index, run.steps.length);
   assert.equal(nextOpen(done, tasks), done);
-});
-
-test('건너뛰기 does not start a task that still waits for a skipped one', () => {
-  const after = (id: string) => ({ kind: 'task' as const, id });
-  const at = (links: Parameters<typeof skip>[3], from = run, open = tasks) => skip(from, open, new Set(), links).index;
-  const b = { b: after('a') };
-  assert.equal(at({}), 1);
-  assert.equal(at(b), 2);
-  assert.equal(at({ ...b, c: after('b') }), 3, 'a chain waits with its first task');
-  assert.equal(at({ c: after('a') }, { ...run, index: 1 }), 3, 'also for one skipped earlier');
-  assert.equal(at({ b: { kind: 'habit', id: 'a' } }), 1);
-  assert.equal(at({ b: after('d') }), 1, 'only what the run has left behind counts');
-  // Checked off, or a repeat already moved to its next day: no longer waiting.
-  const done = new Map(tasks);
-  done.delete('a');
-  assert.equal(at(b, run, done), 1);
-  assert.equal(at(b, run, new Map(tasks).set('a', { ...row('a'), due_at: '2026-12-21T00:00:00Z' })), 1);
-  // Nothing else is left: nothing starts, and the run waits as at the end of any step.
-  assert.equal(at({ ...b, c: after('b'), d: after('c') }), 4);
-  assert.equal(advance(run, tasks).index, 1);
 });
 
 test('a task added offline stays the next step once the server writes its time its own way', () => {

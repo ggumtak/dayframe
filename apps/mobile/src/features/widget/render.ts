@@ -632,9 +632,8 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
     if (!running || (id && running.id !== id) || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return current;
     const existingMod = await readFocusMod(running.id);
     const mod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
-    // Not saved, the timer would end when it did before: then the widget and the alarm keep that end too.
-    try { await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(mod)); } catch { return current; }
     setFocusSessionMod(mod);
+    await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(mod)).catch(() => {});
     const plannedSeconds = running.plannedSeconds + delta;
     extended = {
       id: running.id, startedAt: running.startedAt, plannedSeconds, mod, addedMs: delta * 1000,

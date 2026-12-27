@@ -15,7 +15,7 @@ import { getToastSnapshot, showToast } from '@/lib/toast';
 
 import { completionPlan } from '../../../../../packages/shared/completionPlan';
 import { deferDelete } from './pendingDeletes';
-import { occurrenceBack, postponeTarget, restoredSchedule, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo';
+import { postponeTarget, restoredSchedule, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo';
 import { taskWindow } from './nextTask';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -136,7 +136,7 @@ export function useTaskFlow() {
         ? expectedNextDueAt
         : null;
     if (!expected) return;
-    for (const back of occurrenceBack({ due_at: occurrenceDueAt, occurrence_at: task.occurrence_at }, expected)) actions.update(task.id, back);
+    actions.update(task.id, { due_at: occurrenceDueAt, expected_due_at: expected, preserve_recurrence: true });
     patchCachedOccurrenceAt(task.id, task.occurrence_at ?? null, occurrenceDueAt);
   }, [actions]);
 
@@ -317,8 +317,11 @@ export function useTaskFlow() {
     const undo = () => {
       if (usedPreserve && previousSnapshot.due_at) {
         const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
-        const before = { due_at: previousSnapshot.due_at, occurrence_at: previousSnapshot.occurrence_at };
-        for (const back of occurrenceBack(before, current?.due_at ?? movedDueAt ?? before.due_at)) actions.update(task.id, back);
+        actions.update(task.id, {
+          due_at: previousSnapshot.due_at,
+          expected_due_at: current?.due_at ?? movedDueAt ?? previousSnapshot.due_at,
+          preserve_recurrence: true,
+        });
         patchCachedOccurrenceAt(task.id, previousSnapshot.occurrence_at ?? null, previousSnapshot.due_at);
         if (durationChanged) {
           actions.update(task.id, { duration_minutes: previousSnapshot.duration_minutes });
@@ -396,8 +399,11 @@ export function useTaskFlow() {
       actionLabel: '실행 취소',
       onAction: () => {
         const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
-        const before = { due_at: previousDueAt, occurrence_at: previousOccurrenceAt };
-        for (const back of occurrenceBack(before, current?.due_at ?? nextDueAt)) actions.update(task.id, back);
+        actions.update(task.id, {
+          due_at: previousDueAt,
+          expected_due_at: current?.due_at ?? nextDueAt,
+          preserve_recurrence: true,
+        });
         patchCachedOccurrenceAt(task.id, previousOccurrenceAt ?? null, previousDueAt);
       },
     });

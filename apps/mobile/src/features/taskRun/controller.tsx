@@ -4,7 +4,6 @@ import { liveKinds, refreshKinds, useTaskKinds } from '@/features/tasks/useTaskK
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dueMinutes, formatTime, sameInstant, logicalToday, deviceTimeZone } from '@/lib/dates';
 import { roundsToday } from '@/features/tasks/pomoRounds';
-import { taskLinks } from '@/features/tasks/taskLinks';
 import { taskPomos } from '@/features/tasks/taskPomo';
 import { splitToday } from '@/features/tasks/todayList';
 import { byPosition, isTaskHidden } from '@/data/tasks';
@@ -27,7 +26,7 @@ import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { runCopy as copy, type runLabels } from './copy';
-import { advance, begin, follow, planningBlock, reconcile, type RunPreview, runSteps, skip, type TaskRun, waitingStep } from './model';
+import { advance, begin, follow, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
 import { habitModalOpen, lendRunTap, taskRun } from './store';
 
 type Action = keyof typeof runLabels;
@@ -67,7 +66,6 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const restReady = restStore.useHydrated();
   const pomos = taskPomos.useValue();
-  const links = taskLinks.useValue();
   const step = stored?.steps[stored.index]?.id;
   const plan = step ? pomos[step] : undefined;
   const saved = stored && plan ? follow(stored, focus.running ?? undefined, focus.rest, plan.rounds) : stored;
@@ -102,7 +100,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       errands: items.filter(t => t.all_day).length, occurrences: items.map(t => [t.id, t.due_at, t.all_day]) };
   }, [tasks, checks, dayStartHour, timeFormat, queue, now]);
   const current = tasks?.get(queue.steps[queue.index]?.id);
-  const following = tasks && active && run.session ? skip(run, tasks, checks, links) : queue;
+  const following = tasks && active && run.session ? advance(run, tasks, checks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
   const meditating = useOccupied();
   const blocked = meditating ? 'busy' : pending || (next && !focusable.has(next.id)) ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
@@ -156,7 +154,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     }
     // On the last skip let the finish mutation settle before showing the summary.
     if (!next) {
-      if (resting && tasks) taskRun.set(advance(run, tasks, checks));
+      if (resting) taskRun.set(following);
       return !!queue.session;
     }
     const session = uuid();

@@ -15,7 +15,6 @@ import type { Habit, HabitInput, HabitLog, HabitLogStatus, HabitStats } from '@/
 import { hold, queryClient, settle } from './client';
 import { availableHistory, historyFrom, inheritHistory, markHistory } from './habitHistory';
 import { replaceHabit, type ReplaceHabitVars } from './habitReplace';
-import { noteDayWrite, takenBack, type TakeBackMarks } from './habitTakeBack';
 import { keys, writes } from './keys';
 import { applyOptimisticHabitLog, applyOptimisticHabitStats } from './optimistic';
 
@@ -104,16 +103,13 @@ queryClient.setMutationDefaults(writes.replaceHabit, {
 });
 
 /** Sets one day's total. A null status clears the day. */
-export interface SetHabitLogVars extends TakeBackMarks { habitId: string; date: string; status: HabitLogStatus | null; count: number }
+export interface SetHabitLogVars { habitId: string; date: string; status: HabitLogStatus | null; count: number }
 
 queryClient.setMutationDefaults(writes.setHabitLog, {
   scope,
-  mutationFn: async (vars: SetHabitLogVars) => {
-    if (takenBack(queryClient, vars)) return;
-    return vars.status === null
-      ? api.deleteHabitLog(vars.habitId, vars.date)
-      : api.setHabitLog(vars.habitId, vars.date, { status: vars.status, count: vars.count });
-  },
+  mutationFn: (vars: SetHabitLogVars) => (vars.status === null
+    ? api.deleteHabitLog(vars.habitId, vars.date)
+    : api.setHabitLog(vars.habitId, vars.date, { status: vars.status, count: vars.count })),
   onMutate: async (vars: SetHabitLogVars) => {
     // Update optimistic logs and stats synchronously BEFORE yielding to `hold(...)`, so rapid taps on multi-count
     // habits always read the already-incremented cache instead of dropping increments.
@@ -122,7 +118,6 @@ queryClient.setMutationDefaults(writes.setHabitLog, {
     // the revert cannot erase the tap or its coverage while an offline refetch is paused.
     const held = hold(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId));
     const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId));
-    noteDayWrite(queryClient, vars, before);
     if (!before) return held;
     const after = applyOptimisticHabitLog(before, vars);
     const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.habitId), after);
@@ -319,8 +314,7 @@ export function useHabitActions() {
     setLog: (vars: SetHabitLogVars, _continueChain = false) => {
       void _continueChain;
       if (!requireHabitHistory(vars.habitId, vars.date)) return false;
-      // A copy: the queue adds its own marks to it, and a caller may hold on to what it wrote.
-      setLog({ habitId: vars.habitId, date: vars.date, status: vars.status, count: vars.count });
+      setLog(vars);
       return true;
     },
   }), [create, update, remove, setLog]);

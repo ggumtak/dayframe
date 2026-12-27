@@ -6,7 +6,7 @@ import { before, beforeEach, test } from 'node:test';
 const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const state = {};
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
-  const write = async (key, value) => { if (state.unwritable === key) throw new Error('SQLITE_FULL'); state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
+  const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   const native = name => value => { state.android[name] = value; };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
     configure: (apps, scopes) => { state.android.choices = { apps, scopes }; }, setFocusUntil: native('block'), setFocusQuietUntil: native('quiet'), setChimes: native('chimes'), setBreakBanners: native('banners'),
@@ -59,7 +59,7 @@ const saved = (key: string) => JSON.parse(state.disk.get(key) ?? 'null');
 function beforeRound() {
   startedAt = Date.now() - 10 * MIN;
   const running = { id: 'f', startedAt: new Date(startedAt).toISOString(), plannedSeconds: 1500, taskId: null };
-  Object.assign(state, { unreadable: '', unwritable: '', waiting: null, api: { finishFocus: async () => {} }, alerts: {}, android: {}, disk: new Map([
+  Object.assign(state, { unreadable: '', waiting: null, api: { finishFocus: async () => {} }, alerts: {}, android: {}, disk: new Map([
     ['dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], focus: { date: '', count: 0, seconds: 0, running } })],
   ]) });
 }
@@ -70,19 +70,6 @@ test('two quick taps on +5분 add ten minutes', async () => {
   assert.equal(saved('dayframe-focus-session-mod').extraSeconds, 600);
   assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 2100);
   assert.equal(state.alerts.focus.at, at(35));
-});
-
-test('a +5분 that cannot be saved moves neither the widget nor the alert', async () => {
-  state.unwritable = 'dayframe-focus-session-mod';
-  const { getSessionModSnapshot } = await import('./prefs.ts');
-  const before = getSessionModSnapshot().extraSeconds;
-  await tap('EXTEND_FOCUS');
-  assert.equal(saved('dayframe-focus-session-mod'), null);
-  assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1500);
-  assert.deepEqual([state.alerts, state.android, getSessionModSnapshot().extraSeconds], [{}, {}, before]);
-  state.unwritable = '';
-  await tap('EXTEND_FOCUS');
-  assert.equal(saved('dayframe-widget').focus.running.plannedSeconds, 1800, 'a later tap works');
 });
 
 const MOD = { id: 'f', pausedAt: null, pausedMs: 0, extraSeconds: 0 };
