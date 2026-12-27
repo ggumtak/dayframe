@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  alertPreview, allDayLeadLabel, cleanReminder, joinLead, leadAhead, leadLabel, reminderSummary, splitLead, taskReminderBadge,
+  alertPreview, allDayLeadLabel, askedReminderLabel, cleanReminder, joinLead, leadAhead, leadLabel, reminderSummary, splitLead, taskReminderBadge,
 } from './lead.ts';
 import { alertTime, defaultReminderSettings, planReminders, type ReminderTask } from './plan.ts';
 
@@ -23,6 +23,18 @@ test('lead labels read naturally for presets, stored values and custom amounts',
   assert.equal(allDayLeadLabel(2 * 1440, 20), '2일 전 오후 8시');
   // A lead left over from when the task had a time still rings on its day.
   assert.equal(allDayLeadLabel(30, 8), '오전 8시');
+});
+
+test('an alert asked of 에일리 for an all-day task names neither minutes nor an hour that the same proposal can change', () => {
+  assert.deepEqual([30, 0].map(lead => askedReminderLabel(lead, false)), ['30분 전 알림', '정시 알림']);
+  assert.deepEqual([0, 30, 1439, 1440, 3000].map(lead => askedReminderLabel(lead, true)), ['알림', '알림', '알림', '하루 전 알림', '2일 전 알림']);
+  assert.equal(askedReminderLabel('off', true), '알림 꺼짐');
+  // The words stay true whichever hour the settings end up with: it rings on that many days before.
+  const task = { all_day: true, timezone: 'Asia/Seoul' };
+  for (const allDayHour of [9, 17]) {
+    const at = alertTime(task, '2026-12-28T00:00:00+09:00', { leadMinutes: 0, allDayHour }, 1440);
+    assert.equal(at, Date.parse(`2026-12-27T${String(allDayHour).padStart(2, '0')}:00:00+09:00`));
+  }
 });
 
 test('custom leads split into days, hours and minutes and back', () => {

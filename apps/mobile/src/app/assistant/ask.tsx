@@ -85,6 +85,7 @@ import {
   useAskGlobalSummary,
   useAskRoomRuntime,
 } from '@/features/ai/askRuntime';
+import { askedReminder } from '@/features/ai/askedReminder';
 import { runAi } from '@/features/ai/client';
 import {
   buildDeleteConfirmCopy,
@@ -646,11 +647,6 @@ function formatWeekdayNames(weekdays: readonly number[], startOfWeek: StartOfWee
   return weekdayOrder(startOfWeek).filter((day) => sorted.includes(day)).map(weekdayShortName).join('·');
 }
 
-function formatTaskReminder(value: number | 'off'): string {
-  if (value === 'off') return '알림 꺼짐';
-  return value === 0 ? '정시 알림' : `${leadLabel(value)} 알림`;
-}
-
 function formatDateTime(dateIso: string | null, minutes: number | null, now: Temporal.PlainDate, timeFormat: TimeFormat): string | null {
   const date = parseIsoDate(dateIso);
   if (!date) return minutes !== null ? formatTime(minutes, timeFormat) : null;
@@ -743,7 +739,8 @@ function actionHistory(action: CommandAction, summary: ActionSummary): string {
   return [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
 }
 
-function describeAction(action: CommandAction, context: DescribeContext): ActionSummary {
+/** `proposal`: every change offered with it, also those not selected, so the card and the history say the same. */
+function describeAction(action: CommandAction, context: DescribeContext, proposal: readonly CommandAction[]): ActionSummary {
   if (action.stepProposal) {
     const { title, detail } = action.stepProposal;
     return { title, detail, priority: null, subtasks: [], danger: isDeleteAction(action) };
@@ -795,7 +792,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       parentTitle ? `↳ ${parentTitle}의 하위 작업` : null,
       formatDateTime(action.date !== 'clear' ? action.date : null, typeof action.minutes === 'number' ? action.minutes : null, now, timeFormat),
       repeatLabel,
-      action.reminderMinutes !== null ? formatTaskReminder(action.reminderMinutes) : null,
+      askedReminder(action, proposal),
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
       listLabel,
       sectionLabel ? `섹션 ${sectionLabel}` : null,
@@ -824,7 +821,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.recurrenceRule === 'clear') parts.push('반복 해제');
     else if (action.recurrenceRule) parts.push(describeRecurrence(action.recurrenceRule, action.recurrenceMode ?? existing?.recurrence_mode ?? 'schedule') ?? '반복 설정');
     else if (action.recurrenceMode) parts.push(action.recurrenceMode === 'completion' ? '완료 기준 반복' : '일정 기준 반복');
-    if (action.reminderMinutes !== null) parts.push(formatTaskReminder(action.reminderMinutes));
+    const reminder = askedReminder(action, proposal, existing && { due_at: existing.due_at, minutes: dueMinutes(existing) });
+    if (reminder) parts.push(reminder);
     if (action.durationMinutes === 'clear') parts.push('소요 시간 지우기');
     else if (typeof action.durationMinutes === 'number') parts.push(`소요 ${formatDurationMinutes(action.durationMinutes)}`);
     if (action.priority !== null) parts.push(PRIORITY_LABEL[action.priority]);
@@ -1957,6 +1955,7 @@ export default function AskAssistant() {
 
   const drafts = runtime.drafts;
   const chosen = useMemo(() => drafts?.filter((draft) => draft.include) ?? [], [drafts]);
+  const proposal = useMemo(() => drafts?.map((draft) => draft.action) ?? [], [drafts]);
   const loading = runtime.status === 'loading';
   const showDrafts = !loading && !!drafts?.length;
 
@@ -2052,11 +2051,14 @@ export default function AskAssistant() {
     applyingRef.current = true;
 
     try {
+      const owner = claimedAccountId();
       const [liveOverrides, loadedFocusPrefs, loadedReminderSettings] = await Promise.all([
         loadReminderOverrides(),
         loadFocusPrefs(),
         loadReminderSettings(),
       ]);
+      // Signed out while the settings loaded.
+      if (claimedAccountId() !== owner) return { appliedCount: 0, showedToast: false };
       overridesRef.current = liveOverrides;
 
       const livePrefs = getPersonalPrefs();
@@ -2309,12 +2311,13 @@ export default function AskAssistant() {
       };
 
       const describeCtx = buildLiveDescribeContext(todayNow, liveOverrides);
+      const proposal = [...new Set([...getAskRoomRuntime(targetRoomId).drafts?.map((draft) => draft.action) ?? [], ...actions])];
 
       for (const action of ordered) {
         const countBefore = appliedCount, stepsBefore = undoSteps.length;
         describeCtx.habitMeta = getHabitMetaMap();
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
-        const summary = describeAction(action, describeCtx);
+        const summary = describeAction(action, describeCtx, proposal);
 
         if (action.operation && 'meditation' in action.operation) {
           if (ordered.length !== 1 || !await applyMeditation(action.operation).catch(() => false)) { staleCount++; continue; }
@@ -3887,7 +3890,7 @@ export default function AskAssistant() {
             id: madeIds.get(action) ?? (action.habitId ? resolveActiveHabitId(action.habitId) : action.taskId ?? '') });
           appliedActions.current.add(action);
           appliedCommands.push(action);
-          applied.push(actionHistory(action, mitRefused.has(action) ? describeAction({ ...action, isMit: null }, describeCtx) : summary));
+          applied.push(actionHistory(action, mitRefused.has(action) ? describeAction({ ...action, isMit: null }, describeCtx, proposal) : summary));
         }
       }
 
@@ -4479,7 +4482,7 @@ export default function AskAssistant() {
         if (actions.length > 0) {
           const describeCtx = buildLiveDescribeContext(currentToday, overridesRef.current);
           const summaries = actions.map((action) => {
-            const summary = describeAction(action, describeCtx);
+            const summary = describeAction(action, describeCtx, actions);
             return actionHistory(action, summary);
           });
           appendChatToRoom(
@@ -4840,7 +4843,7 @@ export default function AskAssistant() {
               draft={draft}
               now={now}
               listNames={editableListNames}
-              summary={describeAction(draft.action, describeContext)}
+              summary={describeAction(draft.action, describeContext, proposal)}
               onToggleKey={handleToggleDraftKey}
               onChangeKeyAction={handleChangeDraftAction} />
           ))}
