@@ -1732,6 +1732,62 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual([rated(), checks(), phone.presses.length], ['rated', [true, false, false], 0]);
   });
 
+  await inShell('a rest that ends between two seconds never counts below zero', async () => {
+    await start([[['Lift', [['12', '7', 0, false], ['15', '6', 60, false]]]]]);
+    let at = 10_000;
+    t.mock.method(Date, 'now', () => at);
+    await tap('Lift 1세트 완료');
+    at += 600;
+    await tap('휴식 5초 늘리기');
+    const shown = async (ms: number) => { at = 10_000 + ms; await emit('change', 'active'); return [...controls].find(p => /^휴식 .*:/.test(p.accessibilityLabel))!.accessibilityLabel; };
+    assert.deepEqual([await shown(5500), await shown(5600), await shown(5999), await shown(7100)], ['휴식 0:01', '휴식 +0:00', '휴식 +0:00', '휴식 +0:01']);
+    t.mock.restoreAll();
+  });
+
+  /** The sheet of the first set with an RPE chosen, or that of the rests with 25 typed. */
+  const chosen = async (sheet: string) => {
+    if (sheet === 'rpe') { await tap('Lift 1세트 상세'); return tap(copy.rpeValue(8.5)); }
+    await tap('Lift 메뉴');
+    await act(async () => [...controls].find(p => p.onPress && p.accessibilityLabel?.startsWith('휴식 타이머')).onPress());
+    await type('휴식 시간(초)', '25');
+  };
+  const sheetOpen = () => !!find(copy.rpeValue(8.5)) || !!find('휴식 시간(초)');
+  const kept = () => [notesOf()[0].actualRpe, ...live().blocks[0][0].sets.map(s => s.seconds)];
+
+  for (const [sheet, button] of [['rpe', copy.save], ['rest', '모두 적용']]) {
+    const taken = (before: unknown[]) => sheet === 'rpe' ? [8.5, ...before.slice(1)] : [null, before[1], 25, 25];
+    await inShell('the choice in the sheet stays while Android cannot say what was pressed: ' + sheet, async () => {
+      await start(lift3());
+      await tap('Lift 1세트 완료');
+      const before = kept();
+      await chosen(sheet);
+      phone.deaf = 2;
+      await tap(button);
+      assert.deepEqual([kept(), sheetOpen()], [before, true]);
+      if (sheet === 'rest') assert.equal(input('휴식 시간(초)'), '25');
+      await tap(button);
+      assert.deepEqual([kept(), sheetOpen()], [taken(before), false]);
+    });
+    // As before the sheets could stay open. `unheard` is a press the app was not told of.
+    for (const how of ['works', 'lost', 'fails', 'pressed', 'unheard']) await inShell('the sheet closes: ' + sheet + ' ' + how, async () => {
+      await start(lift3());
+      await tap('Lift 1세트 완료');
+      const before = kept();
+      await chosen(sheet);
+      if (how === 'lost') phone.loseReply = page;
+      if (how === 'fails') phone.fail = page;
+      if (how === 'pressed') await press('done', 0, 1);
+      if (how === 'unheard') wait('done', 0, 1);
+      if (how !== 'pressed') await tap(button);
+      phone.fail = '';
+      const first = how === 'pressed' || how === 'unheard';
+      assert.equal(sheetOpen(), false);
+      if (how === 'fails') await tap('저장하지 못했어요 · 다시 시도');
+      await restart();
+      assert.deepEqual([kept(), checks()], [first ? before : taken(before), [true, first, false]]);
+    });
+  }
+
   await inShell('a new exercise half typed stays in a workout of an older app, before anything of it was saved', async () => {
     const draft = openDraft({ ...original, blocks: lift3() }, true, [], 5000);
     await act(async () => { await storage.accessWorkouts('first', b => saveLive(b, draft, undefined)); });
@@ -2472,6 +2528,28 @@ test('routine drafts on the phone', async t => {
     await type('Hold 1세트 초', '45');
     await back();
     assert.equal(overlay(), true);
+  });
+
+  await t.test('a skipped warm-up checked in an older workout is saved as done, and unchecked again it is as it was', async () => {
+    const older: SessionLog = { ...prior, id: 'older', start: 3000, end: 4000, blocks: [prior.blocks[1]] };
+    await storage.accessPrograms('first', book => saveSession(book, older));
+    const saved = () => phone.view().logs.find(log => log.id === older.id)!;
+    const was = saved();
+    assert.equal(was.blocks[0][0].sets[0].skipped, true);
+    // Two taps before the next render, two apart, and none.
+    for (const taps of ['rapid', 'apart', 'none']) {
+      await reopen(older.id);
+      const check = get('Lift 1세트 완료');
+      if (taps === 'rapid') await act(async () => { check.onPress(); check.onPress(); });
+      if (taps === 'apart') { await tap('Lift 1세트 완료'); await tap('Lift 1세트 완료'); }
+      await tap('저장');
+      assert.deepEqual(saved(), was, taps);
+    }
+    await reopen(older.id);
+    await tap('Lift 1세트 완료');
+    await tap('저장');
+    const { skipped, ...rest } = was.blocks[0][0].sets[0];
+    assert.deepEqual(saved(), { ...was, blocks: [[{ ...was.blocks[0][0], sets: [{ ...rest, done: true }, ...was.blocks[0][0].sets.slice(1)] }]] });
   });
 
   for (const paired of [false, true]) await t.test('rating a completed set keeps the chosen set' + (paired ? ' in a superset' : ''), async () => {
