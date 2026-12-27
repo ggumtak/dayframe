@@ -133,7 +133,7 @@ export default function Account() {
       </SettingsGroup>
 
       <ConfirmSheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?"
-        message="동기화 전 할 일, 습관 추가·이름·체크, 집중 기록, 저장 전 실수노트·깨달음·하루의 다짐과 운동 루틴 수정은 삭제돼요. 요일·시간대 등 습관 설정, 진행 중인 운동, 버킷리스트, 이 기기로 가져온 기록은 남아 같은 계정으로 다시 로그인하면 볼 수 있어요."
+        message="저장 안 한 글과 계정에 아직 반영 안 된 내용은 지워질 수 있어요. 나머지는 같은 계정으로 다시 로그인하면 볼 수 있어요."
         confirmLabel="로그아웃" icon="log-out" onConfirm={() => void handleSignOut()} />
       <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ left }) => ({ open: false, left }))}
         title={unsentCopy.title(unsent.left)} message={unsentCopy.message(unsent.left)}

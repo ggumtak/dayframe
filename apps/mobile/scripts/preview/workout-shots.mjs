@@ -65,7 +65,7 @@ shots.push({
   initScript: rpc + releases, storage, steps: [
     tap('새벽별 A 수정'), fill('루틴 이름', '새벽별 B'), fill('별 접기 루틴 메모', '세 번씩 천천히'),
     tap('취소'), tap('새벽별 A 수정'), { expectText: '작성 중이던 루틴 초안을 불러왔어요.' }, snap('resumed'),
-    tap('삭제'), snap('confirm'), tap('삭제'), tap('새벽별 A 수정'), { rejectText: '작성 중이던 루틴 초안을 불러왔어요.' },
+    tap('삭제'), snap('confirm'), { measure: page => page.getByLabel('삭제', { exact: true }).filter({ visible: true }).last().click({ timeout: 5000 }) }, tap('새벽별 A 수정'), { rejectText: '작성 중이던 루틴 초안을 불러왔어요.' },
   ],
 });
 const moon = { id: 'moon', name: '별빛 코스', start: 0, end: 0, blocks: [[

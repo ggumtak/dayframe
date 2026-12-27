@@ -48,7 +48,7 @@ export default [360, 320].flatMap(width => [
       assert.equal(await page.getByText('발표 첫 이 분을 원고 없이 녹음하기').count(), 0);
     } }]),
   shot('ai-wish', width, [...ask('버킷리스트', '발표는 이뤘고 바다는 지워 줘'), { click: { label: '선택한 2개 확인 후 적용' } }, { wait: 500 }, { snap: 'confirm' }]),
-  shot('ai-pledge-moved', width, [...ask('성장', '이번 주 다짐은 그림으로 바꿔 줘'), says(/연습에서 이번 주 다짐을 옮겨요.*연결 해제/)], pledged),
+  shot('ai-pledge-moved', width, [...ask('성장', '이번 주 다짐은 그림으로 바꿔 줘'), says(/연습에서 .*다짐을 옮겨요.*연결 해제/)], pledged),
   // 일기·피드백 is off, so the present 다짐 was not in the request.
   shot('ai-unseen', width, [...saveKey(), { click: { label: '자유 대화' } }, { fill: { label: '자유 대화 메시지', value: '다음 주 한 가지 다짐 바꿔 줘' } },
     { click: { label: '보내기' } }, says(/제안은 뺐어요/), { wait: 400 }], committed),

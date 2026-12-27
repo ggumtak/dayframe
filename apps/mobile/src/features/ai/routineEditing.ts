@@ -30,13 +30,14 @@ type Edit =
 export type RoutineEdit = Edit & { routineOwner: string; title: string; detail: string };
 
 const setText = (sets: Sets) => sets.map(([kg, reps]) => kg + 'x' + reps).join(', ');
-/** The same on a card, where a set held for a time or without a weight says what its number is, and an empty one says nothing. */
-const shownSets = (sets: Sets, timed?: boolean[]) => sets.map(([kg, reps], i) => !reps ? kg && kg + 'kg'
-  : (kg && kg + 'x') + reps + (timed?.[i] ? '초' : kg ? '' : '회')).filter(Boolean).join(', ');
+/** The same on a card, where a set held for a time or without a weight says what its number is, and an empty one says nothing.
+ *  Not `sure`: whether a held set stays one is only known once everything chosen is saved, so its number has no unit. */
+const shownSets = (sets: Sets, timed?: boolean[], sure = true) => sets.map(([kg, reps], i) => !reps ? kg && kg + 'kg'
+  : (kg && kg + 'x') + reps + (timed?.[i] ? sure ? '초' : '' : kg ? '' : '회')).filter(Boolean).join(', ') || sets.length + '세트';
 const restText = (sets: Sets) => [...new Set(sets.map(set => set[2]))].length > 1 ? sets.map(set => set[2]).join(', ') : String(sets[0][2]);
-const summary = ([label, sets]: Saved, timed?: boolean[]) => {
+const summary = ([label, sets]: Saved, timed?: boolean[], sure?: boolean) => {
   const { name, note } = exerciseInfo(label);
-  return [name, shownSets(sets, timed), c.rest(restText(sets)), note].filter(Boolean).join(' · ');
+  return [name, shownSets(sets, timed, sure), c.rest(restText(sets)), note].filter(Boolean).join(' · ');
 };
 
 /** Each routine and exercise whole, under its own target. */
@@ -152,9 +153,9 @@ export function parseRoutineEdit(kind: Edit['kind'], id: string, fields: Readonl
   if ((name !== old.name && !plainName(name)) || !plainNote(note ?? '') || !next) return null;
   const exercise: Saved = [exerciseLabel(name, note, old.memo), next];
   if (same(exercise, [label, sets])) return null;
-  // Saving keeps the unit only with the same name and number of sets (matchGroups).
+  // Saving keeps the unit only with the same name and number of sets, and not when the exercise is there once more (matchGroups).
   const kept = name === old.name && next.length === sets.length ? target.timed : undefined;
-  return { ...base, kind, plan, place, exercise, title: plan.name, detail: summary([label, sets], target.timed) + ' → ' + summary(exercise, kept) };
+  return { ...base, kind, plan, place, exercise, title: plan.name, detail: summary([label, sets], target.timed) + ' → ' + summary(exercise, kept, false) };
 }
 
 export const isRoutineEdit = (op: object): op is RoutineEdit => 'routineOwner' in op;

@@ -158,10 +158,12 @@ test('운동 · a card says 초 for a timed set, and nothing for a set without a
     groups: [{ id: 'g', kind: 'work', sets: 2, reps: { seconds: 30 }, targetRpe: null }] }] });
   const w = { ...base, attachment: workoutAttachment(saveEntry(new Map(), core), owner, day, 'UTC', 0, undefined, programs) };
   const detail = (id: string, params: Record<string, string>) => ask(w, ['edit_workout_routine', id, params]).actions[0].operation!.detail;
-  assert.equal(detail('plan-0-0-0', { exercise_sets: 'x45, x45' }), '플랭크 · 30초, 30초 · 세트 사이 휴식 60초 → 플랭크 · 45초, 45초 · 세트 사이 휴식 60초');
+  assert.equal(detail('plan-0-0-0', { exercise_sets: 'x45, x45' }), '플랭크 · 30초, 30초 · 세트 사이 휴식 60초 → 플랭크 · 45, 45 · 세트 사이 휴식 60초');
   // With another number of sets the saved routine counts repetitions again.
   assert.match(detail('plan-0-0-0', { exercise_sets: 'x45' }), /30초, 30초 .* → 플랭크 · 45회 /);
-  assert.equal(detail('plan-0-1-0', { exercise_rest: '90' }), '빈 운동 · 세트 사이 휴식 60초 → 빈 운동 · 세트 사이 휴식 90초');
+  assert.equal(detail('plan-0-1-0', { exercise_rest: '90' }), '빈 운동 · 2세트 · 세트 사이 휴식 60초 → 빈 운동 · 2세트 · 세트 사이 휴식 90초');
+  // The same exercise once more may turn the held one into repetitions, so the card promises no unit.
+  assert.match(detail('plan-0-0-0', { exercise_note: '배에 힘' }), /30초, 30초 .* → 플랭크 · 30, 30 /);
 });
 
 test('운동 · routines cut out of a long request cannot be named', () => {

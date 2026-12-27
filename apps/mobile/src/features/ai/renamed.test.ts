@@ -94,7 +94,18 @@ test('a new name never hides what stands beside it', () => {
     // The switch by its own name says nothing about a plan, and does not hide one either.
     ['이번 요청에만 일기와 일정 돌아보기 포함', false, false],
     ['이번 요청에만 일기와 일정 돌아보기 포함하고 내일 일정 짜 줘', false, true],
-    ['이번 요청에만 일기와 일정 돌아보기 포함해서 요약해 줘', false, true],
+    ['이번 요청에만 일기와 일정 돌아보기 포함해서 요약해 줘', false, false],
+    ['이번 요청에만 일기와 일정 돌아보기 포함시켜서 일정 돌아보기 요약해 줘', false, true],
+    ['이번 요청에만 일기와 일정 돌아보기 포함 해제하는 법만 알려 줘', false, false],
+    ["일기에서 '내일 루틴 메모'라는 문장만 찾아 줘", false, false],
+    ['내일 루틴 짜 줘', true, true],
+    // What stands after a name, and an app whose name begins like one.
+    ['운동에서 루틴 메모라는 게 뭐야?', false, false],
+    ['루틴 메모마다 다르게 적어 줘', false, false],
+    ['루틴 순서인데 바꿔 줘', false, false],
+    ['등원 확인 습관 연결 키즈노트로 바꿔 줘', true, false],
+    ['습관에 연결 키움증권', true, false],
+    ['연결 키마다 이름이 있어?', false, false],
     ['이번 요청에만 일기와 일정 돌아보기 포함이 뭐야?', false, false],
   ] as const) assert.deepEqual(sent(text), [apps, feedback], text);
 });
