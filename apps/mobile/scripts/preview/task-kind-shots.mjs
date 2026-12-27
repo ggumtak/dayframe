@@ -47,7 +47,7 @@ const overdue = checks => db => {
 };
 const open = path => ({ measure: page => page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path) });
 const left = (waiting, rejected, unreadable = false) => ({ waiting: Array(waiting).fill('w'), rejected: Array(rejected).fill('r'), unreadable });
-const signOut = left => [tap('로그아웃'), { measure: page => page.getByRole('button', { name: '로그아웃', exact: true }).last().click() },
+const signOut = left => [{ click: { label: '로그아웃', position: { x: 40, y: 10 } } }, { measure: page => page.getByRole('button', { name: '로그아웃', exact: true }).last().click() },
   { measure: page => page.getByText(unsentCopy.title(left)).waitFor({ timeout: 12000 }) },
   { measure: async page => assert.ok((await page.locator('body').innerText()).includes(unsentCopy.message(left).split('\n')[0])) }];
 const mine = [{ ...old[0], owner: USER_ID }, old[1], { ...old[0], id: 'c', owner: USER_ID, created: true }];
@@ -100,7 +100,7 @@ const cases = [
     { measure: page => page.getByRole('button', { name: unclaimedCopy.add, exact: true }).click() }, { rejectText: unclaimedCopy.left(2) },
     queue(items => assert.deepEqual(items, old.map(item => ({ ...item, owner: USER_ID }))))] },
   { name: 'unclaimed-discard', storage: unclaimed, steps: [{ click: { text: unclaimedCopy.open } },
-    { click: { text: unclaimedCopy.discard } }, queue(items => assert.deepEqual(items, [])),
+    { measure: page => page.getByRole('button', { name: unclaimedCopy.discard, exact: true }).last().click({ timeout: 5000 }) }, queue(items => assert.deepEqual(items, [])),
     { click: { text: unclaimedCopy.undo } }, asked, queue(items => assert.deepEqual(items, old))] },
   { name: 'list-override', storage: { ...base.storage, ...listKindSteps.storage }, steps: listKindSteps.steps },
   { name: 'mixed', steps: [{ expectText: '약속 · 간단 체크' }, verify(2)] },
