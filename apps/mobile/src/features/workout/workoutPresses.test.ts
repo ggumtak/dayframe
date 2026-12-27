@@ -537,26 +537,6 @@ test('a check and a press while a save is still going on are both saved', async 
   assert.deepEqual([it.shown().failed, app.wrote - wrote], [false, 4]);
 });
 
-test('the first letter counts in an editor that was made after the last letter of another', async () => {
-  const app = phone(), memo = () => app.draft().blocks[0][0].memo, it = app.open(), id = app.first.blocks[0][0].id;
-  const type = (screen: Screen, text: string) => screen.memos.update(id, text, () => {});
-  const before = it.screen();
-  type(before, 'A');
-  app.press(press(1, 'done', 'a1'));
-  await app.apply();
-  const after = it.screen();
-  app.press(press(2, 'rest', String(start)));
-  it.now();
-  assert.equal(after.stale(), true);
-  type(after, 'AB');
-  await it.catchUp();
-  assert.equal(memo(), 'AB');
-  // The one before it knows nothing of that.
-  type(before, 'AC');
-  await it.catchUp();
-  assert.equal(memo(), 'AB');
-});
-
 test('what could not be saved outlives its screen, and is saved with the next change', async () => {
   const app = phone();
   app.broken = true;
@@ -764,7 +744,7 @@ test('any course of presses and things done in the app gives the record of doing
    * the last render and of one before it. `saw`, `through`: the newest there was as it was drawn or changed it, by the
    * test's own count. `taps`: those since it was drawn.
    */
-  type Editor = { made: number; screen: Screen; frozen: boolean; saw: number; through: number; taps: number; pad?: string; bulk?: BulkUndo; now: Screen; old: Screen };
+  type Editor = { screen: Screen; frozen: boolean; saw: number; through: number; taps: number; pad?: string; bulk?: BulkUndo; now: Screen; old: Screen };
   const seen = { presses: 0, closed: 0, kills: 0, broken: 0, unread: 0, damaged: 0, stale: 0, taken: 0, dropped: 0, returned: 0, renewed: 0, undone: 0, digits: 0, together: 0, memos: 0, lateMemos: 0, others: 0 };
   for (let course = 0; course < COURSES; course++) {
     const names = ['a', 'b', 'c'].slice(0, 1 + random(3)), groups: Record<string, Row[]>[] = [];
@@ -793,12 +773,11 @@ test('any course of presses and things done in the app gives the record of doing
     app.writes = () => { const all = did, count = did.length; return () => { if (all === did) saved = count; }; };
     const through = () => pointer(app.open().shown().draft.selected).through;
     let editors: Editor[] = [];
-    /** Which editor typed each memo last, and when that was, in the order of all letters and all editors made. */
-    const writers = new Map<string, { screen: Screen; at: number }>();
-    let order = 0;
+    /** Which editor typed each memo last. */
+    const writers = new Map<string, Screen>();
     function draw(ed: Editor) {
       if (ed.screen.stale()) {
-        Object.assign(ed, { made: ++order, screen: app.open().screen(), pad: undefined, bulk: undefined });
+        Object.assign(ed, { screen: app.open().screen(), pad: undefined, bulk: undefined });
         seen.renewed++;
       }
       Object.assign(ed, { saw: version, through: through(), old: ed.now });
@@ -810,7 +789,7 @@ test('any course of presses and things done in the app gives the record of doing
       if (editors[at]) return editors[at];
       const screen = app.open().screen();
       app.open().now();
-      editors[at] = { made: ++order, screen, frozen: false, saw: 0, through: 0, taps: 0, now: screen, old: screen };
+      editors[at] = { screen, frozen: false, saw: 0, through: 0, taps: 0, now: screen, old: screen };
       draw(editors[at]);
       return editors[at];
     };
@@ -909,12 +888,12 @@ test('any course of presses and things done in the app gives the record of doing
       } else if (kind === 14) {
         // A letter counts wherever it is typed, unless that memo has been typed somewhere else since this editor was made.
         const ed = show(random(2)), { screen } = ed, name = names[random(names.length)], text = 'm' + i;
-        const newest = ed.saw === version && ed.through === through(), last = writers.get(name);
+        const newest = ed.saw === version && ed.through === through(), other = writers.get(name) ?? screen;
         if (app.open().shown().closed) continue;
         screen.memos.update(first.blocks.flat().find(ex => ex.name === name)!.id, text, () => {});
         if (!newest) seen.lateMemos++;
-        if (!newest && last && last.screen !== screen && last.at > ed.made) continue;
-        writers.set(name, { screen, at: ++order });
+        if (!newest && other !== screen) continue;
+        writers.set(name, screen);
         did.push({ id: name, what: 'memo', text, when: now });
         version++;
         if (newest) ed.saw = version;

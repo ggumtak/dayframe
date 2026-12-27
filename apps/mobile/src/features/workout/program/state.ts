@@ -1,6 +1,6 @@
 import { equalData } from '../../../../../../packages/shared/dayChanges.ts';
 import { matchRegular } from '../../../../../../packages/shared/workoutActions.ts';
-import { archive, type Draft, type Entry, exerciseInfo } from '../../../../../../packages/shared/workout.ts';
+import { archive, type Entry, exerciseInfo } from '../../../../../../packages/shared/workout.ts';
 import {
   bytesOf, dayKey, encodeProgramDraft, groupsKey, indexKey, type Item, logKey, maxKey, type OneRM, type ProgramDraft,
   ProgramError, type ProgramIndex, programKeyKind, programLimits, type ProgramRows, type ProgramTemplate, type Readiness,
@@ -8,7 +8,7 @@ import {
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import { afterFinish, emptyIndex, registerProgram } from '../../../../../../packages/shared/workoutProgress.ts';
 import { archiveBlocks } from '../rounds.ts';
-import { groupOf, timed } from './live.ts';
+import { timed } from './live.ts';
 import { pageOf, type ProgramBook, programLiveKey, writePage } from './replica.ts';
 
 export type { ProgramBook } from './replica.ts';
@@ -67,23 +67,6 @@ export function matchGroups(row: RoutineGroups | undefined, routine: Entry): Rou
       return slot ? [{ ...place, groups: slot.groups }] : [];
     });
   });
-  // Seconds are not kinds: without them "30" would be done as 30 repetitions. An exercise that was timed throughout stays so.
-  type Place = { block: number; exercise: number };
-  const all = (entry: Entry) => entry.blocks.flatMap((group, block) =>
-    group.map(([label, sets], exercise) => ({ block, exercise, name: exerciseInfo(label).name, sets })));
-  const at = (place: Place) => (one: Place) => one.block === place.block && one.exercise === place.exercise;
-  const was = all(row.basis), is = all(routine);
-  const alike = equalData(row.basis.blocks.map(b => b.length), routine.blocks.map(b => b.length));
-  for (const now of is) {
-    if (slots.some(at(now))) continue;
-    let old = was.filter(ex => ex.name === now.name);
-    // Only another name, over the very same sets in the same place.
-    if (!old.length && alike) old = was.filter(ex => at(now)(ex) && equalData(ex.sets, now.sets) && !is.some(e => e.name === ex.name));
-    const groups = old.flatMap(ex => row.slots.find(at(ex))?.groups ?? [undefined]);
-    const from = groups.find(g => g?.kind === 'work') ?? groups[0];
-    if (from && groups.every(timed)) slots.push({ block: now.block, exercise: now.exercise,
-      groups: [{ id: from.id, kind: 'work', sets: now.sets.length, reps: from.reps, targetRpe: null }] });
-  }
   const view = { id: row.id, basis: routine, slots };
   originalGroups.set(view, row);
   return view;
@@ -233,16 +216,10 @@ export function saveProgramDraft(book: ProgramBook, value: ProgramDraft | null, 
   return new Map(book).set(programLiveKey, row);
 }
 
-/** The seconds of a timed set are in its notes. The shared record keeps its repetitions empty, as a connection does. */
-export function withoutSeconds(blocks: Draft['blocks'], exercises: ProgramDraft['exercises']): Draft['blocks'] {
-  const metadata = new Map(exercises.map(ex => [ex.id, ex]));
-  return blocks.map(block => block.map(ex => ({ ...ex,
-    sets: ex.sets.map(s => s.reps && timed(groupOf(metadata.get(ex.id), s.id)) ? { ...s, reps: '' } : s) })));
-}
 export function logFromDraft(live: ProgramDraft, end: number): SessionLog | SessionExtra {
   const { draft, date, program, readinessId } = live;
   const blocks = archiveBlocks(draft.blocks);
-  const basis = archive({ ...draft, blocks: program ? blocks : withoutSeconds(blocks, live.exercises) }, false, end);
+  const basis = archive({ ...draft, blocks }, false, end);
   const metadata = new Map(live.exercises.map(ex => [ex.id, ex]));
   const result: SessionLog = {
     id: basis.id, name: basis.name, date, start: basis.start, end: basis.end,
@@ -254,13 +231,12 @@ export function logFromDraft(live: ProgramDraft, end: number): SessionLog | Sess
       const { name, memo } = exerciseInfo(label);
       return {
         ...meta, name, ...(memo ? { memo } : {}),
-        sets: sets.map(([kg, , restSeconds, done], k) => {
+        sets: sets.map(([kg, reps, restSeconds, done], k) => {
           if (meta.sets[k]?.id !== ex.sets[k].id) throw new ProgramError();
-          const { reps } = ex.sets[k];
           const result = { ...meta.sets[k], kg, reps, restSeconds, done };
           if (timed(meta.groups.find(g => g.id === result.groupId))) {
             if (reps) result.actualSeconds = Number(reps);
-            // Those of a regular record come from a connection, or their field was never seen filled: they were not erased.
+            // A regular record cannot show its seconds in the field, so an empty one there was not erased.
             else if (program || !done) delete result.actualSeconds;
             result.reps = '';
           }

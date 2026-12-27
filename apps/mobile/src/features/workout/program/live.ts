@@ -1,11 +1,10 @@
-import { equalData } from '../../../../../../packages/shared/dayChanges.ts';
 import {
   type DayRef, type ExerciseGroups, type LoggedExercise, type OneRM, type PlanExercise, type ProgramDay,
-  type ProgramDraft, type ProgramOrigin, programLimits, type RoutineGroups, type Rpe, type SessionExtra, type SessionLog,
+  type ProgramDraft, type ProgramOrigin, programLimits, type RoutineGroups, type Rpe, type SessionLog,
   type SetGroup, type SetKind, type SetResult,
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import type { Following } from '../carry.ts';
-import { archive, clean, type Draft, type Entry, type Exercise, exerciseLabel, type Lift, lift, openDraft, uid } from '../model.ts';
+import { clean, type Draft, type Entry, type Exercise, exerciseLabel, type Lift, lift, openDraft, uid } from '../model.ts';
 import { copy } from './copy.ts';
 
 export const dayRef = ({ block, week, day }: DayRef): DayRef => ({ block, week, day });
@@ -98,26 +97,14 @@ export function historyEntry(log: SessionLog): Entry {
   };
 }
 
-type SavedSets = Entry['blocks'][number][number][1];
-/** The seconds of a regular record are only in its notes. This puts them where all other numbers are, to be seen. */
-export const withSeconds = (sets: SavedSets, noted?: LoggedExercise): SavedSets => sets.map((set, k) => {
-  const [kg, reps, rest, done] = set, seconds = noted?.sets[k]?.actualSeconds;
-  return reps || seconds == null ? set : [kg, String(seconds), rest, done];
-});
-
 // Opening a history row creates temporary v1 editor IDs. Keep the real
 // session IDs across edits so two devices can merge disjoint set changes.
-export function historyIds(draft: Draft, log?: SessionLog | SessionExtra): Draft {
+export function historyIds(draft: Draft, log?: SessionLog): Draft {
   if (!log || draft.id !== log.id || draft.start !== log.start) return draft;
-  // The seconds of a regular record are only in its notes. An edit that is resumed may have emptied the field: it stays.
-  const source = 'basis' in log && draft.source, fill = source && equalData(archive(draft, false, source.end), source);
   return { ...draft, blocks: draft.blocks.map((block, i) => block.map((ex, j) => {
     const row = log.blocks[i]?.[j];
     if (!row || row.name !== ex.name || row.sets.length !== ex.sets.length) return ex;
-    return { ...ex, id: row.id, sets: ex.sets.map((s, k) => {
-      const { id, actualSeconds } = row.sets[k];
-      return { ...s, id, ...(fill && !s.reps && actualSeconds != null ? { reps: String(actualSeconds) } : {}) };
-    }) };
+    return { ...ex, id: row.id, sets: ex.sets.map((s, k) => ({ ...s, id: row.sets[k].id })) };
   })) };
 }
 
@@ -132,7 +119,7 @@ export const supportsGroups = (draft: Draft) => {
 // Only callers with an exact basis match may bind positional v1 records.
 // After this step all changes are by stable set ID, including a mid-set swap.
 // The same draft always gets the same ones: a running workout is read again before they are saved.
-export function initialGroups(draft: Draft, routine?: RoutineGroups, log?: SessionLog | SessionExtra): ExerciseGroups[] {
+export function initialGroups(draft: Draft, routine?: RoutineGroups, log?: SessionLog): ExerciseGroups[] {
   return draft.blocks.flatMap((block, i) => block.map((ex, j) => {
     const candidate = log?.blocks[i]?.[j];
     const old = candidate?.name === ex.name && candidate.sets.length === ex.sets.length ? candidate : undefined;
@@ -145,8 +132,7 @@ export function initialGroups(draft: Draft, routine?: RoutineGroups, log?: Sessi
         const prev = old?.sets[k];
         return {
           id: set.id, groupId: prev?.groupId ?? ids[k], actualRpe: prev?.actualRpe ?? null,
-          // Those of a regular record that its field shows go with the field, also when that is emptied.
-          ...(prev?.actualSeconds != null && !(set.reps && 'basis' in log!) ? { actualSeconds: prev.actualSeconds } : {}),
+          ...(prev?.actualSeconds != null ? { actualSeconds: prev.actualSeconds } : {}),
           ...(prev?.skipped ? { skipped: true as const } : {}),
         };
       }),

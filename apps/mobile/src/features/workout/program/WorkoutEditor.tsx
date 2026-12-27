@@ -38,8 +38,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     const running = live ? openRunning(owner, draft, date) : undefined;
     const origin = live ? view.current?.draft.id === draft.id && !legacy ? view.current.program : undefined : record?.program;
     const source = draft.source;
-    // Without the notes only the numbers are saved, so nothing of the notes may be among them.
-    const extra = !live && !legacy && source?.start && !record ? extraFor(view.readable, source) : undefined;
+    const extra = !live && source?.start && !record ? extraFor(view.readable, source) : undefined;
     const initial = live ? draft : historyIds(draft, record ?? extra);
     const details = !live && (!legacy || record) && supportsGroups(initial) ? initialGroups(initial, undefined, record ?? extra) : undefined;
     return { running, initial, details, origin, record, basis: extra, date };
@@ -52,10 +51,6 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   // What was pressed while it was away is in it before anything is seen.
   useLayoutEffect(() => { workout?.now(); }, [workout]);
   useEffect(() => { if (workout?.shown().closed && !legacy) readAgain(owner, draft.id, date); }, [workout, legacy, owner, draft.id, date]);
-  // One an older app had saved gets its first notes as it opens. Not in the middle of a save, so once more after that.
-  useEffect(() => {
-    if (workout && !workout.date()) void workout.catchUp().then(() => readAgain(owner, draft.id, date));
-  }, [workout, owner, draft.id, date]);
   const day = useMemo(() => {
     if (!origin || !live) return;
     try { return programTemplate(view.readable, origin.id).days.find(d => dayKey(d) === dayKey(origin.day)); }
@@ -67,19 +62,18 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   const guide = useMemo(() => new Map(day?.items.flatMap(i => i.type === 'exercise' && i.note ? [[i.id, i.note] as const] : [])), [day]);
   const running = live && !legacy && view.current?.draft.id === draft.id ? view.current : undefined;
   const reading = running?.readinessId ? readinessOf(view.readable, running.date).find(row => row.id === running.readinessId) : undefined;
-  /** While its sheet is open: what stood there as it opened. One written since is not written over. */
-  const [rating, rate] = useState<{ before?: Readiness }>();
+  const [rating, rate] = useState(false);
   const [saving, save] = useState(false);
   const saveRating = (value: Readiness) => {
     // Like any other change: what was pressed comes first, and nothing is written while that cannot be said.
     if (workout?.now().closed || workout?.shown().ending) return showToast(copy.failed, { tone: 'error' });
     save(true);
-    void (origin ? accessPrograms(owner, b => rateProgram(b, draft.id, value, rating?.before))
-      : accessWorkoutPair(owner, pair => rateRegular(pair, draft.id, value, rating?.before)))
-      .then(() => rate(undefined)).catch(() => showToast(copy.failed, { tone: 'error' })).finally(() => save(false));
+    void (origin ? accessPrograms(owner, b => rateProgram(b, draft.id, value, reading))
+      : accessWorkoutPair(owner, pair => rateRegular(pair, draft.id, value, reading)))
+      .then(() => rate(false)).catch(() => showToast(copy.failed, { tone: 'error' })).finally(() => save(false));
   };
   const written = !!reading, offered = !!running;
-  const openRating = useCallback(() => rate({ before: reading }), [reading]);
+  const openRating = useCallback(() => rate(true), []);
   const today = useCallback((rest?: string) => !guidance && (rest || !offered) ? undefined : <View>
     {guidance ? <Guidance text={guidance} rest={rest} /> : null}
     {offered && !rest && <Condition written={written} inset={12} run={openRating} />}
@@ -117,7 +111,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
       else if (draft.start) await journal.clearHistory(draft.id);
       close();
     }} />
-    {rating && <ReadinessSheet hints={view.hints} date={running?.date ?? date} before={rating.before} busy={saving}
-      close={() => rate(undefined)} save={saveRating} />}
+    {rating && <ReadinessSheet hints={view.hints} date={running?.date ?? date} before={reading} busy={saving}
+      close={() => rate(false)} save={saveRating} />}
   </>;
 }

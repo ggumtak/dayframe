@@ -7,7 +7,7 @@ import { archiveBlocks } from '../rounds.ts';
 import { sourceSlot } from '../alternatives.ts';
 import { finish, history, liveOf, routines, saveEntry, saveLive, type WorkoutBook } from '../state.ts';
 import { reconcile } from './live.ts';
-import { extraFor, groupsFor, logFromDraft, type ProgramBook, programDraft, readinessOf, saveGroups, saveProgramDraft, saveReadiness, saveSession, withoutSeconds } from './state.ts';
+import { extraFor, groupsFor, logFromDraft, type ProgramBook, programDraft, saveGroups, saveProgramDraft, saveReadiness, saveSession } from './state.ts';
 
 export type WorkoutPair = { workouts: WorkoutBook; programs: ProgramBook };
 
@@ -38,21 +38,15 @@ export function saveRegularDraft(pair: WorkoutPair, value: ProgramDraft | null, 
   };
 }
 
-/** One written on another screen since `before` was read is not replaced. */
-function sameReading(book: ProgramBook, { date, readinessId }: ProgramDraft, before?: Readiness) {
-  if (readinessOf(book, date).find(row => row.id === readinessId)?.id !== before?.id) throw new ProgramError('changed');
-}
 // 오늘 컨디션 joins the workout as it is stored at that moment, so a set recorded meanwhile stays.
 export function rateProgram(book: ProgramBook, expectedId: string, value: Readiness, before?: Readiness): ProgramBook {
   const running = programDraft(book);
   if (!running?.program) throw new ProgramError('changed');
-  sameReading(book, running, before);
   return saveProgramDraft(saveReadiness(book, value, before), { ...running, readinessId: value.id }, expectedId);
 }
 export function rateRegular(pair: WorkoutPair, expectedId: string, value: Readiness, before?: Readiness): WorkoutPair {
   const running = regularDraft(pair);
   if (!running) throw new ProgramError('changed');
-  sameReading(pair.programs, running, before);
   return saveRegularDraft({ ...pair, programs: saveReadiness(pair.programs, value, before) }, { ...running, readinessId: value.id }, expectedId);
 }
 
@@ -81,9 +75,8 @@ export function finishRegular(pair: WorkoutPair, expectedId: string, updateRouti
   const live = regularDraft(pair);
   if (!live || live.draft.id !== expectedId) throw new ProgramError('changed');
   const extra = logFromDraft(live, end);
-  if (!('basis' in extra)) throw new ProgramError('changed');
-  const workouts = finish(pair.workouts, live.draft, updateRoutine, end, extra.basis);
-  if (!equalData(extra.basis, history(workouts).find(row => row.id === extra.id)))
+  const workouts = finish(pair.workouts, live.draft, updateRoutine, end);
+  if (!('basis' in extra) || !equalData(extra.basis, history(workouts).find(row => row.id === extra.id)))
     throw new ProgramError('changed');
   const record = live.readinessId || annotated(live.exercises) ? saveSession(pair.programs, extra) : pair.programs;
   let programs = saveProgramDraft(record, null, expectedId);
@@ -117,8 +110,7 @@ function writeRoutine(book: ProgramBook, basis: Entry, meta: ExerciseGroups[], b
 export function saveRegularEntry(pair: WorkoutPair, draft: Draft, meta: ExerciseGroups[], date: string,
   before?: RoutineGroups | SessionExtra): WorkoutPair {
   const historyEdit = !!draft.start;
-  const { blocks } = draft;
-  const entry = archive({ ...draft, blocks: historyEdit ? withoutSeconds(blocks, meta) : blocks }, !historyEdit, draft.source?.end ?? 0);
+  const entry = archive(draft, !historyEdit, draft.source?.end ?? 0);
   const workouts = saveEntry(pair.workouts, entry, draft.source ?? undefined);
   const list = historyEdit ? history : routines;
   const saved = list(workouts).find(e => e.id === entry.id);

@@ -166,9 +166,8 @@ export function undoDefault(book: WorkoutBook, { session, before, saved }: Defau
   return write(next, liveKey, readPage(liveKey, { version: 1, live: { ...live, source: before } }));
 }
 
-export function finish(book: WorkoutBook, d: Draft, update: boolean, end: number,
-  entry = archive({ ...d, blocks: archiveBlocks(d.blocks) }, false, end)) {
-  const recorded = saveEntry(book, entry);
+export function finish(book: WorkoutBook, d: Draft, update: boolean, end: number) {
+  const recorded = saveEntry(book, archive({ ...d, blocks: archiveBlocks(d.blocks) }, false, end));
   const source = storedLive(book)?.source;
   let next = recorded;
   if (update && source) {
