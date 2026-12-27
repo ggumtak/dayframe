@@ -24,6 +24,7 @@ const onDisk = (book: WorkoutBook | ProgramBook) => {
   return row ? JSON.stringify({ ...row, version: 1 }) : null;
 };
 /** Both rows as they stand on the disk; an error instead of a row is one whose parts are not all there. */
+const parts = Object.assign(new Error('parts'), { name: 'IncompleteRecord' });
 const savedRows = (workout: string | null | Error, program: string | null | Error = null) => savedBooks(async key => {
   const row = key === workoutPrefix('me') + liveKey ? workout : key === programDiskPrefix('me') + programLiveKey ? program : null;
   if (row instanceof Error) throw row;
@@ -297,7 +298,7 @@ test('an unreadable workout may still run, an unreadable program may not hide th
   await app.open(savedRows(onDisk(book), null));
   await app.open(savedRows('{"broken', null));
   await app.open(savedRows('{"version":1,"revision":0,"pending":{"live":3}}', 'null'));
-  await app.open(savedRows(new Error('parts'), null));
+  await app.open(savedRows(parts, null));
   // A newer version's envelope is not guessed at, neither to show it nor to take one down.
   await app.open(savedRows(onDisk(book)!.replace('"version":1}', '"version":2}')));
   await app.open(savedRows(onDisk(book)!.replace('{"rev', '{"later":1,"rev')));
@@ -310,12 +311,31 @@ test('an unreadable workout may still run, an unreadable program may not hide th
   const broken: ProgramBook = new Map([[programLiveKey, { revision: 0, pending: 'broken' }]]);
   await app.save(saveLive(book, null, draft.id), broken);
   assert.equal(shown.at(-1), null);
-  for (const page of ['{"broken', 'null', onDisk(broken), new Error('parts')]) {
+  for (const page of ['{"broken', 'null', onDisk(broken), parts]) {
     await app.open(savedRows(onDisk(book), page));
     assert.ok(shown.at(-1));
     await app.open(savedRows(onDisk(saveLive(book, null, draft.id)), page));
     assert.equal(shown.at(-1), null);
   }
+});
+
+test('a disk that fails at the start costs nothing that is there, and is asked again on the way back', async () => {
+  const { app, shown } = phone();
+  const program = saveProgramDraft(new Map(), programSession(check(begin(), start)));
+  await app.open(savedRows(null, onDisk(program)));
+  assert.equal(shown.length, 1);
+  // A rest of a program is on, and its alarm set: the app starts anew and cannot read that row.
+  await app.open(savedRows(null, new Error('disk')));
+  await app.open(savedRows(new Error('disk'), null));
+  assert.equal(shown.length, 1);
+  app.now += 100_000;
+  app.disk = savedRows(null, onDisk(program));
+  app.comeBack();
+  await settled();
+  assert.deepEqual(shown.slice(1), [shown[0]]);
+  // With nothing running any more it goes as before.
+  await app.open(savedRows(null, null));
+  assert.equal(shown.at(-1), null);
 });
 
 test('erased records take it away', async () => {

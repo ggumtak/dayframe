@@ -385,7 +385,12 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
         const damaged = new Set<string>();
         let answered = true;
         const loaded = await loadBook(owner, watchedDisk(() => { answered = false; }), blocked, state.needsRead ? undefined : r.initialKeys, damaged)
-          .catch(error => { state.broken = answered; throw error; });
+          .catch(error => {
+            const told = state.broken;
+            state.broken = answered;
+            if (answered && !told) publish(prefixFor(owner), null);
+            throw error;
+          });
         state.broken = false;
         state.damaged = damaged;
         if (replica !== r || state.erased) throw new Error('Record account changed');

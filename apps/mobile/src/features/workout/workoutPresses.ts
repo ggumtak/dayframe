@@ -23,12 +23,12 @@ const AGAIN = '*';
 /**
  * All that Android needs to go on from set to set by itself (WorkoutSteps.kt): one line about the draft, then one for
  * each open set in the order of the screen. `idle`: how long after its last action a workout is forgotten.
+ * That line begins with 0 where there are no sets at all: nothing is left to rest from.
  */
-export function workoutSteps(d: Draft, meta: ExerciseGroups[], idle: number): string | undefined {
-  if (!d.blocks.length) return;
+export function workoutSteps(d: Draft, meta: ExerciseGroups[], idle: number): string {
   const warmups = warmupIds(meta);
   const { at, through, skipped } = pointer(d.selected);
-  const lines = [[1, through, idle, packed(at ?? ''), skipped.map(packed).join(',')].join('\t')];
+  const lines = [[d.blocks.length ? 1 : 0, through, idle, packed(at ?? ''), skipped.map(packed).join(',')].join('\t')];
   const add = (spot: ReturnType<typeof sequence>[number], turn: string) => {
     const { exercise, set, index } = spot;
     const unit = unitOf(meta, exercise, set);
@@ -51,7 +51,7 @@ export function workoutSteps(d: Draft, meta: ExerciseGroups[], idle: number): st
  * set cannot say that it is another.
  */
 export function applyPress(d: Draft, { n, kind, key, print, at }: WorkoutPress, meta: ExerciseGroups[] = [], sure = true, warmups = warmupIds(meta)): Draft {
-  const { through, skipped } = pointer(d.selected);
+  const { at: now, through, skipped } = pointer(d.selected);
   if (n <= through) return d;
   let next = d;
   if (kind === 'rest') {
@@ -60,8 +60,9 @@ export function applyPress(d: Draft, { n, kind, key, print, at }: WorkoutPress, 
     const exercise = d.blocks.flat().find(e => e.sets.some(s => s.id === key)), set = exercise?.sets.find(s => s.id === key);
     const said = (text: string) => sure ? text + (skipped.includes(key) ? AGAIN : '') === print :
       text.split(',', 3).join() === print.split(',', 3).join();
-    // Done in the app meanwhile, it stays done. Changed there, it is not what the button said.
-    if (exercise && set && !set.done && said(textOf(exercise, set, meta, warmups))) {
+    // Done in the app meanwhile, it stays done. Changed there, it is not what the button said. A warm-up has a button only
+    // while it is the set to do.
+    if (exercise && set && !set.done && (now === key || !warmups.has(key)) && said(textOf(exercise, set, meta, warmups))) {
       next = kind === 'skip' ? skip(d, key) : mark(d, key, at, warmups);
     }
   }

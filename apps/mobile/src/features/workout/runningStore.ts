@@ -30,17 +30,18 @@ function disk(owner: string, id: string, program: boolean): Disk {
   const journal = workoutJournal(owner, program);
   return {
     async write(where, { draft, meta }, preferred) {
-      let undo: DefaultUndo | undefined;
+      let undo: DefaultUndo | undefined, kept: Kept | undefined;
       await journal.checkpoint(access(owner, where.place, pair => {
-        if (!preferred) return keepRunning(pair, where, draft, meta);
-        const saved = keepPreferred(pair, where, draft, meta, preferred);
+        const saved = preferred ? keepPreferred(pair, where, draft, meta, preferred) : { pair: keepRunning(pair, where, draft, meta), undo };
         undo = saved.undo;
+        kept = readRunning(saved.pair, id, where.date);
         return saved.pair;
       }));
       const saved = undo;
       if (saved) showToast(saved.before ? copy.defaultSaved : copy.defaultCopy, { actionLabel: copy.undo, onAction: () => {
         void access(owner, where.place, pair => undoPreferred(pair, where.place, saved)).catch(() => showToast(copy.undoError, { tone: 'error' }));
       } });
+      return { draft: kept!.draft, exercises: where.place === 'plain' ? [] : kept!.exercises };
     },
     note: value => journal.live(value),
     presses: () => presses.read(owner, id),
@@ -48,53 +49,47 @@ function disk(owner: string, id: string, program: boolean): Disk {
   };
 }
 
+/** The running workouts, each once, from when it is first asked for until it is over. */
 const running = new Map<string, RunningDraft>();
 function create(owner: string, kept: Kept) {
   const key = owner + ' ' + kept.draft.id;
-  const it: RunningDraft = createRunning(kept, disk(owner, kept.draft.id, kept.place === 'program'), () => {
-    if (running.get(key) === it) running.delete(key);
-  });
+  const it = createRunning(kept, disk(owner, kept.draft.id, kept.place === 'program'), () => { running.delete(key); });
   running.set(key, it);
-  // One drawn and only then shown may have been put away in between, and the workout gone on without it.
-  const { open } = it;
-  it.open = () => {
-    if (running.get(key) !== it) {
-      running.set(key, it);
-      const now = readRunning(runningBooks(owner), kept.draft.id, kept.date);
-      if (now) it.refresh(now);
-    }
-    return open();
-  };
   return it;
 }
 /** The running workout `id`, the same one for all who ask. Null: it runs no more. Undefined: that cannot be said now. */
 function find(owner: string, id: string, date?: string) {
-  const books = runningBooks(owner), kept = readRunning(books, id, date), it = running.get(owner + ' ' + id);
+  const key = owner + ' ' + id, it = running.get(key);
+  const books = runningBooks(owner), kept = readRunning(books, id, it?.date() || date);
   if (kept) {
-    if (!it) return create(owner, kept);
-    it.refresh(kept);
-    return it;
+    it?.reread(kept);
+    return it ?? create(owner, kept);
   }
-  return !books.workouts || !books.programs || books.programs === unreadable ? undefined : null;
+  if (!books.workouts || !books.programs || books.programs === unreadable) return;
+  running.delete(key);
+  return null;
 }
 /** For its screen, which was given `draft`. `date`: the day of its first notes. */
-export const openRunning = (owner: string, draft: Draft, date: string) =>
-  find(owner, draft.id, date) ?? create(owner, { place: 'plain', date, draft, exercises: [], sure: false, locked: true });
+export const openRunning = (owner: string, draft: Draft, date: string) => find(owner, draft.id, date) ??
+  running.get(owner + ' ' + draft.id) ?? create(owner, { place: 'plain', date, draft, exercises: [], sure: false, locked: true });
 
 /** Its notes could not be read as its screen opened. They may be now. */
 export const readAgain = (owner: string, id: string, date: string) => void find(owner, id, date)?.now();
+
+/** The account is being left. Only what could not be saved stays. */
+export function leaveRunning(owner: string) {
+  for (const [key, it] of running) if (key.startsWith(owner + ' ') && it.clean()) running.delete(key);
+}
 
 /**
  * Takes in what was pressed in the status bar, saves what could not be saved before, and opens what is closed: at once
  * for a workout that is there already, so nothing done on its screen comes before it.
  */
 export async function catchUp(owner: string) {
-  const here = () => [...running].filter(([key]) => key.startsWith(owner + ' '));
-  const again = () => {
-    for (const [key, it] of here()) if (find(owner, it.shown().draft.id) === null) running.delete(key); else void it.catchUp();
-  };
+  const here = () => [...running].filter(([key]) => key.startsWith(owner + ' ')).map(([, it]) => it);
+  const again = () => here().forEach(it => { if (find(owner, it.shown().draft.id) !== null) void it.catchUp(); });
   again();
-  if (here().some(([, it]) => it.shown().closed === 'notes')) {
+  if (here().some(it => it.shown().closed === 'notes')) {
     await accessWorkoutPair(owner).catch(() => {});
     again();
   }

@@ -29,6 +29,8 @@ internal data class Steps(
   /** To be done after all others. */
   val skipped: List<String>,
   val open: List<Step>,
+  /** There are none at all, not even done ones. */
+  val none: Boolean = false,
 ) {
   val current: Step? = open.find { it.id == at } ?: open.find { !it.isWarmup && it.id !in skipped }
     ?: skipped.firstNotNullOfOrNull { id -> open.find { !it.isWarmup && it.id == id } }
@@ -48,13 +50,13 @@ internal fun unpacked(id: String) = id.replace(Regex("%([0-9a-f]{2})")) { it.gro
 internal fun parseSteps(text: String?): Steps? {
   val lines = text?.split('\n')?.map { it.split('\t') } ?: return null
   val head = lines[0]
-  if (head.size != 5 || head[0] != "1") return null
+  if (head.size != 5 || (head[0] != "0" && head[0] != "1")) return null
   val open = lines.drop(1).map {
     if (it.size != 5 || it[0].isEmpty()) return null
     Step(unpacked(it[0]), it[1], it[2].toLongOrNull()?.takeIf { s -> s >= 0L } ?: return null, it[3], it[4])
   }
   return Steps(head[1].toLongOrNull() ?: return null, head[2].toLongOrNull() ?: return null,
-    unpacked(head[3]).ifEmpty { null }, if (head[4].isEmpty()) emptyList() else head[4].split(',').map(::unpacked), open)
+    unpacked(head[3]).ifEmpty { null }, if (head[4].isEmpty()) emptyList() else head[4].split(',').map(::unpacked), open, none = head[0] == "0")
 }
 
 /** What a button of the workout does. The words are those the app knows it by. */
@@ -154,7 +156,7 @@ internal fun workoutButtons(workout: Workout, now: Long): List<WorkoutButton> {
 
 /** The set to do now or after the rest. Empty where the app told nothing about its sets. */
 internal fun workoutLine(workout: Workout, now: Long): String {
-  val steps = workout.steps ?: return ""
+  val steps = workout.steps?.takeIf { !it.none } ?: return ""
   val set = steps.current?.label ?: "모든 세트 완료"
   return if (workout.rests(now) || workout.openRest) "휴식 · $set" else set
 }

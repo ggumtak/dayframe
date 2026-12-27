@@ -36,17 +36,18 @@ export function workoutPill({ workouts, programs }: RunningBooks, now: number, b
   // The notes in the program book say which sets are warm-ups or are timed. Both books, or no buttons: nothing is guessed.
   const kept = workouts && readRunning({ workouts, programs }, draft.id);
   // The lock screen shows it: the set to do now, never a memo.
-  const steps = kept && kept.sure ? workoutSteps(kept.draft, kept.exercises, FORGOTTEN_MS) : undefined;
-  return steps ? { ...alert, steps } : alert;
+  return kept && kept.sure ? { ...alert, steps: workoutSteps(kept.draft, kept.exercises, FORGOTTEN_MS) } : alert;
 }
 
 /**
  * Both running drafts as they are on the disk, each read on its own: one that fails says nothing about the other.
- * `read` rejects a row whose parts are not all there.
+ * `read` rejects a row whose parts are not all there. Where the disk itself fails nothing is known of a book: what the
+ * status bar has, with its alert, stays until it is.
  */
 export async function savedBooks(read: (key: string) => Promise<string | null>, owner: string): Promise<RunningBooks> {
   async function book<P>(pages: { prefixFor(owner: string): string; readRow(key: string, raw: string): P }, key: string) {
-    const raw = await read(pages.prefixFor(owner) + key);
+    const raw = await read(pages.prefixFor(owner) + key).catch((error: Error) => { if (error.name === 'IncompleteRecord') throw error; });
+    if (raw === undefined) return;
     return new Map(raw === null ? [] : [[key, pages.readRow(key, raw)]]);
   }
   const [workouts, programs] = await Promise.allSettled([book(workoutPages, liveKey), book(programPages, programLiveKey)]);
@@ -140,6 +141,8 @@ export function createPill(native: Native | null, clock: () => number = Date.now
         // Notifications may have been allowed meanwhile, or this one stopped with the app.
         if (last !== 'null') last = undefined;
         refresh();
+        // What the disk could not say at the start it may now.
+        if (start?.workouts === undefined || start.programs === undefined) begin();
       })];
       restart = begin;
       refresh();

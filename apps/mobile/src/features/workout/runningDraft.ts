@@ -1,7 +1,8 @@
+import { equalData } from '../../../../../packages/shared/dayChanges.ts';
 import type { ExerciseGroups } from '../../../../../packages/shared/workoutProgram.ts';
 import type { WorkoutPress } from '../../../modules/focus-live-notification';
 import { type Following, initialFollowing } from './carry.ts';
-import { memoBuffer, type MemoDraft } from './memoDraft.ts';
+import { type MemoBuffer, memoBuffer, type MemoDraft } from './memoDraft.ts';
 import { type Draft, pointer, setCounts } from './model.ts';
 import { reconcile, warmupIds } from './program/live.ts';
 import type { Kept, Preferred, Where } from './program/runningBooks.ts';
@@ -13,8 +14,6 @@ export interface Held {
   meta: ExerciseGroups[]; warmups: ReadonlySet<string>;
   /** Its sets have notes (warm-up, seconds, effort), which are kept with it. */
   noted: boolean;
-  /** The set done last in the status bar, when that was taken in, and how many were in all. */
-  pressed: { id: string; at: number; count: number };
   /** Being finished or discarded: nothing changes it any more. */
   ending: boolean;
   /** The last save did not work. */
@@ -28,17 +27,73 @@ const count = (draft: Draft, warmups: ReadonlySet<string>, before?: Held['counts
 };
 export function hold(draft: Draft, meta: ExerciseGroups[] | undefined, live: boolean, following = initialFollowing(draft, live)): Held {
   const warmups = warmupIds(meta ?? []);
-  return { draft, following, meta: meta ?? [], warmups, noted: !!meta, counts: count(draft, warmups), pressed: { id: '', at: 0, count: 0 },
-    ending: false, failed: false, closed: '' };
+  return { draft, following, meta: meta ?? [], warmups, noted: !!meta, counts: count(draft, warmups), ending: false, failed: false, closed: '' };
 }
 export function changed(now: Held, draft: Draft, following = now.following, meta = now.meta): Held {
   const warmups = meta === now.meta ? now.warmups : warmupIds(meta);
   return { ...now, draft, following, meta, warmups, counts: count(draft, warmups, now.counts) };
 }
 
+/** What an editor has of its workout. */
+export interface Edited {
+  shown(): Held;
+  subscribe(fn: () => void): () => void;
+  /** Whether a tap on what was drawn from `drawn` may do anything. Asked first, and in the same breath as it is done. */
+  fresh(drawn: Held): boolean;
+  update(fn: (now: Held) => Held, preferred?: Preferred): Promise<void>;
+  /** What is not saved yet. */
+  save(): Promise<unknown>;
+  /** Saves it for good with `write`, or leaves it: nothing changes it any more, unless that fails. */
+  end(write: (value: Held, where: Where) => Promise<void>): Promise<void>;
+  fail(): void;
+  memos: MemoBuffer;
+}
+
+function box(first: Held) {
+  let now = first;
+  const listeners = new Set<() => void>();
+  const tell = () => listeners.forEach(fn => fn());
+  return {
+    tell,
+    /** As it is drawn. */
+    shown: () => now,
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    set(next: Partial<Held>) {
+      now = { ...now, ...next };
+      tell();
+    },
+  };
+}
+
+/** A draft that is saved by its own button only: a routine, or an older workout. */
+export function createDraft(first: Held, note: (draft: Draft, value: MemoDraft) => Promise<void>): Edited {
+  const { shown, subscribe, set } = box(first);
+  const fail = () => set({ failed: true });
+  const memos = memoBuffer(first.draft.id, value => { void note(shown().draft, value).catch(fail); });
+  return {
+    shown, subscribe, memos, fail,
+    fresh: () => !shown().ending,
+    update: async fn => set(fn(shown())),
+    save: async () => {},
+    async end(write) {
+      set({ ending: true });
+      memos.cancel();
+      try { await write({ ...shown(), draft: memos.apply(shown().draft) }, { place: 'plain', date: '' }); }
+      catch (error) {
+        set({ ending: false, failed: true });
+        throw error;
+      }
+    },
+  };
+}
+
 /** Where a running workout is written, and where its presses come from. */
 export interface Disk {
-  write(where: Where, value: Held, preferred?: Preferred): Promise<void>;
+  /** Gives it back as it is kept from then on. */
+  write(where: Where, value: Held, preferred?: Preferred): Promise<Pick<Kept, 'draft' | 'exercises'>>;
   /** Each letter of a memo, until the workout is written with it. */
   note(value: MemoDraft): Promise<void>;
   /** What was pressed in the status bar and is not answered yet. Throws where Android cannot say. */
@@ -46,74 +101,41 @@ export interface Disk {
   answer(presses: WorkoutPress[]): void;
 }
 
-/** A draft that is saved by its own button only: a routine, or an older workout. */
-export function createDraft(first: Held, note: (draft: Draft, value: MemoDraft) => Promise<void>) {
-  let now = first;
-  const listeners = new Set<() => void>();
-  const it = {
-    /** What any change starts from, always asked for in the same breath as it is made. */
-    now: () => now,
-    /** As it is drawn. */
-    shown: () => now,
-    subscribe(fn: () => void) {
-      listeners.add(fn);
-      return () => { listeners.delete(fn); };
-    },
-    set(next: Held) {
-      now = next;
-      listeners.forEach(fn => fn());
-    },
-    update(fn: (now: Held) => Held, _preferred?: Preferred): Promise<void> {
-      if (!now.ending) it.set(fn(now));
-      return Promise.resolve();
-    },
-    save: (): Promise<void> => Promise.resolve(),
-    /** Saves it for good with `write`, or leaves it: nothing changes it any more, unless that fails. */
-    async end(write: (value: Held, where: Where) => Promise<void>): Promise<void> {
-      if (now.ending) return;
-      it.set({ ...now, ending: true });
-      it.memos.cancel();
-      try { await write({ ...now, draft: it.memos.apply(now.draft) }, { place: 'plain', date: '' }); }
-      catch (error) {
-        it.set({ ...now, ending: false, failed: true });
-        throw error;
-      }
-    },
-    memos: memoBuffer(first.draft.id, value => { void note(now.draft, value).catch(() => it.set({ ...now, failed: true })); }),
-    open: () => () => {},
-  };
-  return it;
-}
-export type EditedDraft = ReturnType<typeof createDraft>;
-
 /**
- * The one copy of a running workout, whoever shows or changes it: any number of screens, or none. All changes go through
- * `update`, at once and one after the other. Saves follow one after the other as well, and each writes what is there as
- * it begins, so none can bring back an older state. `free` is called whenever nothing here is newer than on the disk.
+ * The one copy of a running workout, for as long as it runs. All changes go through it, at once and one after the other.
+ * Saves follow one after the other as well, and each writes what is there as it begins, so none can bring back an older
+ * state. `over` is called at its end.
  *
- * What was pressed in the status bar always comes first: `now` takes it in before it says anything, so whatever is done
- * in the app sees its result, and no press can undo it later. That is one short question to Android. While it cannot be
- * answered, or the notes of the workout cannot be read, nothing changes it. Nothing keeps it closed but the last answer:
- * each new question can open it again.
+ * What was pressed in the status bar always comes first: `now` takes it in before it says anything. That is one short
+ * question to Android. While it cannot be answered, or the notes of the workout cannot be read, nothing changes it.
+ * Nothing keeps it closed but the last answer: each new question can open it again.
+ *
+ * Each change has a number. An editor (`screen`) holds only for as long as all changes since it was made are its own.
+ * After any other, a press or one from another screen or the disk, it is made anew, and a tap on the old one does nothing.
  */
-export function createRunning(kept: Kept, disk: Disk, free: () => void, clock = () => Date.now()) {
-  let where: Kept = kept;
-  let screens = 0, changes = 0, written = 0, jobs = 0, over = false;
+export function createRunning(kept: Kept, disk: Disk, gone: () => void) {
+  let where = kept, stored: Pick<Kept, 'draft' | 'exercises'> = kept;
+  let changes = 0, written = 0, over = false;
   let last: Promise<unknown> = Promise.resolve();
   /** The save that was asked for and has not begun. */
   let next: { preferred?: Preferred; done: Promise<void> } | undefined;
-  /** What Android still keeps. `asked`: in this breath, in which every answer is the same. */
-  let waiting: WorkoutPress[] = [], asked = false;
+  /** What Android still keeps. */
+  let waiting: WorkoutPress[] = [];
   const first = (value: Kept): Held => ({ ...hold(value.draft, value.place === 'plain' ? undefined : value.exercises, true), closed: value.locked ? 'notes' : '' });
-  const base = createDraft(first(kept), (_draft, value) => { changes++; return disk.note(value); });
-  const { shown, set, memos } = base;
+  const { shown, subscribe, set, tell } = box(first(kept));
+  const fail = () => set({ failed: true });
+  const memos = memoBuffer(kept.draft.id, value => { void disk.note(value).catch(fail); });
   const whole = () => ({ ...shown(), draft: memos.apply(shown().draft) });
-  const clean = () => !next && !shown().ending && changes === written;
-  const idle = () => !screens && (over || clean());
+  const clean = () => !shown().ending && !shown().failed && changes === written;
+  function change(by: { seen: number } | undefined, to?: Held) {
+    const own = by?.seen === changes;
+    changes++;
+    if (own) by!.seen = changes;
+    if (to) set(to); else tell();
+  }
   function queue(job: () => Promise<void>) {
-    jobs++;
-    const done = last.then(job).finally(() => { jobs--; });
-    last = done.catch(() => {}).then(() => { if (idle()) free(); });
+    const done = last.then(job);
+    last = done.catch(() => {});
     return done;
   }
   function save(preferred?: Preferred): Promise<void> {
@@ -126,12 +148,12 @@ export function createRunning(kept: Kept, disk: Disk, free: () => void, clock = 
     const mine = next = { preferred, done: Promise.resolve() };
     mine.done = queue(async () => {
       if (next === mine) next = undefined;
-      if (over) return;
+      if (over || clean()) return;
       const upTo = changes, value = whole();
-      try { await disk.write(where, value, mine.preferred); }
-      catch (error) { set({ ...shown(), failed: true }); throw error; }
+      try { stored = await disk.write(where, value, mine.preferred); }
+      catch (error) { fail(); throw error; }
       written = upTo;
-      if (shown().failed) set({ ...shown(), failed: false });
+      if (shown().failed) set({ failed: false });
       answer(value.draft);
     });
     mine.done.catch(() => { /* It shows on the screen, and is tried again. */ });
@@ -145,78 +167,92 @@ export function createRunning(kept: Kept, disk: Disk, free: () => void, clock = 
   }
   function read() {
     try { waiting = disk.presses(); } catch { waiting = disk.presses(); }
-    const { draft, following, meta, noted, pressed } = shown(), { through } = pointer(draft.selected);
+    const { draft, following, meta, noted } = shown(), { through } = pointer(draft.selected);
     const fresh = waiting.filter(press => press.n > through);
-    if (!fresh.length) return false;
-    const after = applyPresses(draft, fresh, meta, where.sure), done = fresh.filter(press => press.kind === 'done');
-    changes++;
-    set({ ...changed(shown(), after, following, noted ? reconcile(after, meta) : meta),
-      pressed: done.length ? { id: done.at(-1)!.key, at: clock(), count: pressed.count + done.length } : { ...pressed } });
-    return true;
+    if (!fresh.length) return;
+    const after = applyPresses(draft, fresh, meta, where.sure);
+    change(undefined, changed(shown(), after, following, noted ? reconcile(after, meta) : meta));
   }
   function now(): Held {
-    if (asked || over || shown().ending) return shown();
-    asked = true;
-    void Promise.resolve().then(() => { asked = false; });
-    let closed: Held['closed'] = where.locked ? 'notes' : '', fresh = false;
-    if (!closed) try { fresh = read(); } catch { closed = 'presses'; }
-    if (shown().closed !== closed) set({ ...shown(), closed });
+    if (over || shown().ending) return shown();
+    let closed: Held['closed'] = where.locked ? 'notes' : '';
+    if (!closed) try { read(); } catch { closed = 'presses'; }
+    if (shown().closed !== closed) set({ closed });
     if (closed) return shown();
-    if (clean() && !shown().failed) answer(shown().draft);
-    else if (fresh || !jobs) void save();
+    if (clean()) answer(shown().draft);
+    else void save();
     return shown();
   }
-  return {
-    ...base, now,
-    update(fn: (now: Held) => Held, preferred?: Preferred) {
-      if (now().ending || shown().closed) return Promise.resolve();
-      set(fn(shown()));
-      changes++;
-      return save(preferred);
-    },
-    save: () => save(),
-    /** Takes in what was pressed, and saves what could not be saved before. Resolves once that is over, however it went. */
-    catchUp(): Promise<unknown> {
-      now();
-      return last;
-    },
-    /** As it is on the disk now: before a screen shows it, or once its notes can be read again. */
-    refresh(value: Kept) {
-      if (idle() || (where.locked && !value.locked) || (!where.sure && value.sure && clean())) {
-        where = value;
-        asked = false;
-        set({ ...first(value), pressed: shown().pressed });
+  /** Finishes or discards it with everything pressed up to now. If Android cannot say what that is, or `write` fails, it runs on. */
+  async function end(write: (value: Held, where: Where) => Promise<void>) {
+    set({ ending: true });
+    memos.cancel();
+    await queue(async () => {
+      let closed: Held['closed'] = 'presses';
+      try {
+        // The buttons stand until it is over.
+        read();
+        closed = '';
+        await write(whole(), where);
+      } catch (error) {
+        set({ ending: false, closed, failed: shown().failed || !closed });
+        throw error;
       }
+      over = true;
+      gone();
+      disk.answer(waiting);
+    });
+  }
+  /** Takes in what was pressed, and saves what is not saved yet. Resolves once that is over, however it went. */
+  function catchUp(): Promise<unknown> {
+    now();
+    return last;
+  }
+  /** Whose the last letter of each memo was. */
+  const writers = new Map<string, object>();
+  return {
+    shown, subscribe, now, catchUp,
+    /** The day its first notes are for. */
+    date: () => where.date,
+    /** Nothing here is newer than on the disk. */
+    clean,
+    /** It was read again. Whatever else changed it there, that is how it is from now on. */
+    reread(value: Kept) {
+      const plain = ({ draft, exercises }: Pick<Kept, 'draft' | 'exercises'>, { place, sure, locked }: Kept) =>
+        ({ draft: { ...draft, source: null }, exercises, place, sure, locked });
+      if (value.locked || !(clean() || where.locked) || equalData(plain(value, value), plain(stored, where))) return;
+      if (clean()) { memos.clear(); written++; }
+      where = stored = value;
+      change(undefined, first(value));
     },
-    /**
-     * Finishes or discards it with everything pressed up to now. If Android cannot say what that is, or `write` fails, it
-     * runs on.
-     */
-    async end(write: (value: Held, where: Where) => Promise<void>): Promise<void> {
-      if (now().ending) return;
-      if (shown().closed) throw new Error('Workout closed');
-      set({ ...shown(), ending: true });
-      memos.cancel();
-      await queue(async () => {
-        let closed: Held['closed'] = 'presses';
-        try {
-          // The buttons stand until it is over.
-          read();
-          closed = '';
-          await write(whole(), where);
-        } catch (error) {
-          set({ ...shown(), ending: false, closed, failed: shown().failed || !closed });
-          throw error;
-        }
-        over = true;
-        written = changes;
-        disk.answer(waiting);
-      });
-    },
-    open() {
-      screens++;
-      return () => { screens--; if (idle()) free(); };
+    /** For one editor, made from what is there now. */
+    screen(): Edited & { id: number; stale(): boolean } {
+      const me = { seen: changes };
+      const stale = () => me.seen !== changes;
+      return {
+        id: changes, shown, subscribe, stale, end, fail,
+        fresh({ draft, meta }) {
+          const it = now();
+          return it.draft === draft && it.meta === meta && !stale() && !it.ending && !it.closed;
+        },
+        update(fn, preferred) {
+          change(me, fn(shown()));
+          return save(preferred);
+        },
+        save: catchUp,
+        memos: {
+          ...memos,
+          update(id, text, flush) {
+            // A letter is kept also where the editor is no longer the newest, unless the memo is another's by now.
+            if (stale() && (writers.get(id) ?? me) !== me) return;
+            writers.set(id, me);
+            change(me);
+            memos.update(id, text, flush);
+          },
+        },
+      };
     },
   };
 }
 export type RunningDraft = ReturnType<typeof createRunning>;
+export type Screen = ReturnType<RunningDraft['screen']>;

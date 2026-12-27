@@ -1453,19 +1453,24 @@ test('a program book that cannot be understood is told from one the disk did not
       await disk.setItem('simulate-unreadable', refused);
       const phone = await loadStorage('device=broken&start=' + n++);
       await phone.bindRecords('owner', 'owner');
+      const told: string[] = [];
+      phone.onRecordChange(programDiskPrefix('owner'), () => { told.push(text); });
       await phone.accessPrograms('owner').catch(() => {});
-      return { phone, disk };
+      return { phone, disk, told };
     };
     for (const text of ['{"broken', '{"version":2}', '~dayframe-record-parts:2', '~dayframe-record-parts:99999']) {
-      const { phone, disk } = await start(text, '');
+      const { phone, disk, told } = await start(text, '');
       assert.deepEqual([phone.programSnapshot('owner'), phone.programsBroken('owner'), phone.programsBroken('other')], [undefined, true, false], text);
+      // Whoever goes by the book hears of it, once: the status bar has no buttons without it.
+      await assert.rejects(phone.accessPrograms('owner'));
+      assert.equal(told.length, 1);
       // An update or a repair can still open it.
       await disk.setItem(row, good);
       await phone.accessPrograms('owner');
       assert.equal(phone.programsBroken('owner'), false);
     }
-    const { phone, disk } = await start('{"broken', row);
-    assert.equal(phone.programsBroken('owner'), false);
+    const { phone, disk, told } = await start('{"broken', row);
+    assert.deepEqual([phone.programsBroken('owner'), told], [false, []]);
     await disk.setItem('simulate-unreadable', '');
     await assert.rejects(phone.accessPrograms('owner'));
     assert.equal(phone.programsBroken('owner'), true);

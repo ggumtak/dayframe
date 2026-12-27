@@ -8,7 +8,7 @@ import { memoLimit, tipLimit } from '../../../../../packages/shared/workout';
 import type { Tip } from '../../../../../packages/shared/workoutWriting';
 
 import { Action, Link, Panel, styles } from './Controls';
-import { type memoBuffer, writingInput, type WritingJournal } from './memoDraft';
+import { type MemoBuffer, writingInput, type WritingJournal } from './memoDraft';
 import { longText, type NoteLine, noteLines, noteRows } from './notes';
 import type { MemoLine, RecentSession } from './previous';
 
@@ -46,7 +46,7 @@ export function RecentRecords({ rows, scale }: { rows: RecentSession[]; scale: n
 const inputStyle = Platform.select({ web: { outlineStyle: 'none' } as object, default: {} });
 
 export type Writing = {
-  buffer: ReturnType<typeof memoBuffer>;
+  buffer: MemoBuffer;
   attach(input: TextInputInstance | null): void;
   begin(): void;
   reveal(): void;

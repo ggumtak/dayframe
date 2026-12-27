@@ -199,14 +199,22 @@ class WorkoutRulesTest {
   }
 
   @Test fun theAlertRingsOnceForTheRestThatIsOn() {
-    assertEquals(9_000L, restAlarm(set = 0, end = 9_000, now = 5_000))
+    assertEquals(9_000L, restAlarm(set = 0, end = 9_000, now = 5_000, rung = 0))
     // Longer, shorter, or over.
-    assertEquals(12_000L, restAlarm(set = 9_000, end = 12_000, now = 5_000))
-    assertEquals(0L, restAlarm(set = 9_000, end = 0, now = 5_000))
+    assertEquals(12_000L, restAlarm(set = 9_000, end = 12_000, now = 5_000, rung = 0))
+    assertEquals(0L, restAlarm(set = 9_000, end = 0, now = 5_000, rung = 0))
     // Its alarm is on its way: nothing that is heard now takes it back.
-    assertEquals(9_000L, restAlarm(set = 9_000, end = 9_000, now = 9_100))
+    assertEquals(9_000L, restAlarm(set = 9_000, end = 9_000, now = 9_100, rung = 0))
     // It has rung, or ended before it was heard of.
-    assertEquals(0L, restAlarm(set = 0, end = 9_000, now = 9_100))
-    assertEquals(0L, restAlarm(set = 9_000, end = 8_000, now = 8_500))
+    assertEquals(0L, restAlarm(set = 0, end = 9_000, now = 9_100, rung = 0))
+    assertEquals(0L, restAlarm(set = 9_000, end = 8_000, now = 8_500, rung = 0))
+    // The clock set back makes nothing of that rest ring again. One made longer since is another.
+    assertEquals(0L, restAlarm(set = 0, end = 9_000, now = 5_000, rung = 9_000))
+    assertEquals(14_000L, restAlarm(set = 0, end = 14_000, now = 9_100, rung = 9_000))
+  }
+
+  @Test fun whatCouldNotBeWrittenIsTriedAgainEverLessOftenAndNotForEver() {
+    assertEquals(listOf(1_000L, 2_000L, 4_000L), (0..2).map(::retryWait))
+    assertNull(retryWait(7))
   }
 }

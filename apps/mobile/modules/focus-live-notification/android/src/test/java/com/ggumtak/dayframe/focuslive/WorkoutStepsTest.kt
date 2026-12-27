@@ -118,6 +118,17 @@ class WorkoutStepsTest {
     assertEquals(bare, bare.over(null, listOf(skip)))
   }
 
+  @Test fun aWorkoutWhoseLastExerciseWasDeletedIsNoOneThatCouldNotBeRead() {
+    val now = start + min
+    val check = listOf(done(1, "a1", now), done(2, "b1", now))
+    val rests = workout().with(check)
+    // Neither the rest nor its alert stays, though the app has not answered the presses yet.
+    val empty = workout("0\t0\t$idle\t\t")
+    val next = empty.over(rests, check).with(check)
+    assertEquals(listOf(0L, 0L), listOf(next.restStart, next.restEnd))
+    assertEquals(listOf("", emptyList<WorkoutButton>()), listOf(workoutLine(next, now), workoutButtons(next, now)))
+  }
+
   @Test fun whatTheWorkoutHoldsAlreadyIsNotDoneTwice() {
     val presses = listOf(press(1, PressKind.SKIP, "a1"), press(2, PressKind.SKIP, "b1"))
     val here = workout().with(presses)

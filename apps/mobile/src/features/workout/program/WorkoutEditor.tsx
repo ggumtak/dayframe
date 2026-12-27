@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 
 import { accessPrograms, accessWorkoutPair, accessWorkouts, workoutJournal } from '@/features/sync/storage';
@@ -28,6 +28,8 @@ export function WorkoutEditor(props: WorkoutEditorProps) {
   return <SessionEditor {...props} />;
 }
 
+const nothing = () => () => {};
+
 function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close }: WorkoutEditorProps) {
   const { date, view, legacy, weeks } = programs;
   // Freeze the exact basis the user opened. External updates can never
@@ -42,6 +44,12 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     return { running, initial, details, origin, record, basis: extra, date };
   });
   const { running: workout, details, origin, basis } = opened;
+  // Once somebody else changed the running workout, its editor is thrown away for a new one, with all that was open in it.
+  const [screen, renew] = useState(() => workout?.screen());
+  const stale = useSyncExternalStore(workout?.subscribe ?? nothing, () => !!screen?.stale(), () => false);
+  if (stale) renew(workout!.screen());
+  // What was pressed while it was away is in it before anything is seen.
+  useLayoutEffect(() => { workout?.now(); }, [workout]);
   useEffect(() => { if (workout?.shown().closed && !legacy) readAgain(owner, draft.id, date); }, [workout, legacy, owner, draft.id, date]);
   const day = useMemo(() => {
     if (!origin || !live) return;
@@ -75,7 +83,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     logs, [logs, view.logs, origin, draft.id]);
   const change = (fn: (book: WorkoutBook) => WorkoutBook) => accessWorkouts(owner, fn).then(() => {});
 
-  return <><Editor initial={live ? draft : opened.initial} running={workout} {...{ focused, plans, tips, journal, details, guide, today, condition }}
+  return <><Editor key={screen?.id} initial={live ? draft : opened.initial} running={screen} {...{ focused, plans, tips, journal, details, guide, today, condition }}
     program={!!origin} view={view} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
