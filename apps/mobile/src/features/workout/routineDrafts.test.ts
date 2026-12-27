@@ -1596,6 +1596,15 @@ test('routine drafts on the phone', async t => {
     await tap('저장');
     const { note } = exerciseInfo(plans().find(p => p.id === original.id)!.blocks[0][0][0]);
     assert.deepEqual(parseAlternatives('Lift', note), { text: 'slowly', names: ['Row', 'Pullup'] });
+    // Deleted as the sheet that still offers it opens.
+    await tap('A 수정');
+    await atOnce(['Row 대체 운동 삭제'], ['Lift 운동 바꾸기']);
+    const radio = (name: string) => [...controls].find(p => p.accessibilityRole === 'radio' && p.accessibilityLabel.split(', ')[0] === name)!.onPress;
+    await act(async () => radio('Pullup')());
+    const row = radio('Row'), swap = later('기본 운동 바꾸기');
+    await act(async () => { row(); void swap(); });
+    await tap('저장');
+    assert.equal(exerciseInfo(plans().find(p => p.id === original.id)!.blocks[0][0][0]).name, 'Lift');
   });
 
   await inShell('a set of an older workout tapped twice before the next render is as it was', async () => {

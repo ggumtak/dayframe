@@ -53,6 +53,12 @@ export function writeAlternatives(name: string, note: string | undefined, values
   return (text ? text + newline : '') + '대체: ' + names.join(', ');
 }
 
+/** Whether it can still take the place of `info`: deleted from its names meanwhile, it cannot. */
+export function promotable(info: { name: string; note?: string }, choice: string) {
+  const { names } = parseAlternatives(info.name, info.note);
+  return validAlternative(info.name) && (names.length ? names.includes(choice) : validAlternative(choice) && clean(choice) !== clean(info.name));
+}
+
 export function promote(info: { name: string; note?: string }, choice: string) {
   const { names } = parseAlternatives(info.name, info.note);
   if (!names.includes(choice) || !validAlternative(info.name)) throw new Error('Invalid alternative');

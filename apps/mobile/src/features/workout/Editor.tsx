@@ -18,7 +18,7 @@ import type { ExerciseGroups, OneRM, SetResult } from '../../../../../packages/s
 import { Action, Input, Link, Note, Option, Panel, Parts, revealInput, SortPanel, styles, Tile, useNewest } from './Controls';
 import { AddExercise } from './AddExercise';
 import { AlternativeChips, type Picker, SwapNotice } from './AlternativesPicker';
-import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
+import { changeDefault, parseAlternatives, perform, promotable, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
 import { ExerciseInfo, MemoField, MemoHistory, RecentRecords, type SaveTip, TipEditor, type Writing } from './ExerciseWriting';
 import type { WritingJournal } from './memoDraft';
@@ -386,7 +386,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     const ex = find(picker.id);
     if (!ex || ex.name !== picker.current) return;
     if (!live) {
-      replace({ ...ex, ...promoteChoice(ex, name) });
+      if (promotable(ex, name)) replace({ ...ex, ...promoteChoice(ex, name) });
       return;
     }
     const source = initial.source;
