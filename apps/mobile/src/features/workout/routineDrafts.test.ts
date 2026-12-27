@@ -16,7 +16,7 @@ import { initialGroups, reconcile, updateResult } from './program/live.ts';
 import { readRunning } from './program/runningBooks.ts';
 import { finishRegular, regularDraft, saveRegularDraft, type WorkoutPair } from './program/regular.ts';
 import { programDiskPrefix } from './program/replica.ts';
-import { groupsFor, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
+import { extraFor, groupsFor, readinessOf, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
 import { createProgramView } from './program/view.ts';
 import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, saveRoutineEdit, snapshotRoutine } from './routineDraftsModel.ts';
 import { history, liveOf, routines, routinesKey, saveEntry, saveLive, workoutPrefix } from './state.ts';
@@ -2472,6 +2472,54 @@ test('routine drafts on the phone', async t => {
     await type('Hold 1세트 초', '45');
     await back();
     assert.equal(overlay(), true);
+  });
+
+  await t.test('seconds of a workout without a program are saved, seen again, changed and erased', async () => {
+    const plan: Entry = { ...original, blocks: [[['Hold', [['', '30', 90, false], ['', '30', 90, false], ['', '30', 90, false]]]]] };
+    await update(plan);
+    const draft = openDraft(plan, true, [], 5000);
+    const exercises = initialGroups(draft);
+    exercises[0].groups[0].reps = { seconds: 30 };
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft, exercises }));
+    });
+    await type('Hold 1세트 초', '45');
+    await tap('Hold 1세트 완료');
+    await tap('Hold 2세트 완료');
+    await tapFinish();
+    // Into the routine as well, which keeps its numbers in the fields.
+    await tap('루틴에도 반영');
+    const entry = () => history(book()).find(log => log.id.startsWith(draft.id))!;
+    const extra = () => extraFor(storage.programSnapshot('first')!, entry())!;
+    const seconds = () => extra().blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.done]);
+    assert.deepEqual(seconds(), [[45, '', true], [30, '', true], [30, '', false]]);
+    assert.deepEqual(entry().blocks[0][0][1].map(s => s[1]), ['', '', '']);
+    assert.deepEqual(plans()[0].blocks[0][0][1].map(s => s[1]), ['45', '30', '30']);
+    await reopen(entry().id);
+    assert.deepEqual([1, 2, 3].map(n => input('Hold ' + n + '세트 초')), ['45', '30', '30']);
+    await type('Hold 1세트 초', '50');
+    await type('Hold 2세트 초', '');
+    await tap('저장');
+    assert.deepEqual(seconds(), [[50, '', true], [undefined, '', true], [30, '', false]]);
+    await reopen(entry().id);
+    assert.equal(input('Hold 1세트 초'), '50');
+    assert.equal(input('Hold 2세트 초'), '');
+    const same = [entry(), extra()];
+    await tap('저장');
+    assert.deepEqual([entry(), extra()], same);
+    // The next workout has them as the last time, for its own sets and for one added by hand.
+    phone.session = '';
+    await restart();
+    const next = openDraft(plan, true, history(book()), Date.now() + 60_000);
+    await act(async () => {
+      await storage.accessWorkoutPair('first', pair => saveRegularDraft(pair, { version: 1, date, draft: next, exercises: initialGroups(next, groupsFor(pair.programs, plans()[0])) }));
+    });
+    await tap([...controls].find(p => /^Hold 1세트 지난번 .* 50초 적용$/.test(p.accessibilityLabel))!.accessibilityLabel);
+    assert.equal(input('Hold 1세트 초'), '50');
+    await tap('운동 추가');
+    await tap('Hold');
+    await back();
+    assert.deepEqual(live().blocks.map(b => b[0].sets.map(s => s.reps)), [['50', '30', '30'], ['50', '50', '50']]);
   });
 
   for (const paired of [false, true]) await t.test('rating a completed set keeps the chosen set' + (paired ? ' in a superset' : ''), async () => {

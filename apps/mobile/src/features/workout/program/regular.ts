@@ -7,7 +7,7 @@ import { archiveBlocks } from '../rounds.ts';
 import { sourceSlot } from '../alternatives.ts';
 import { finish, history, liveOf, routines, saveEntry, saveLive, type WorkoutBook } from '../state.ts';
 import { reconcile } from './live.ts';
-import { extraFor, groupsFor, logFromDraft, type ProgramBook, programDraft, saveGroups, saveProgramDraft, saveReadiness, saveSession } from './state.ts';
+import { extraFor, groupsFor, logFromDraft, type ProgramBook, programDraft, readinessOf, saveGroups, saveProgramDraft, saveReadiness, saveSession, withoutSeconds } from './state.ts';
 
 export type WorkoutPair = { workouts: WorkoutBook; programs: ProgramBook };
 
@@ -75,8 +75,9 @@ export function finishRegular(pair: WorkoutPair, expectedId: string, updateRouti
   const live = regularDraft(pair);
   if (!live || live.draft.id !== expectedId) throw new ProgramError('changed');
   const extra = logFromDraft(live, end);
-  const workouts = finish(pair.workouts, live.draft, updateRoutine, end);
-  if (!('basis' in extra) || !equalData(extra.basis, history(workouts).find(row => row.id === extra.id)))
+  if (!('basis' in extra)) throw new ProgramError('changed');
+  const workouts = finish(pair.workouts, live.draft, updateRoutine, end, extra.basis);
+  if (!equalData(extra.basis, history(workouts).find(row => row.id === extra.id)))
     throw new ProgramError('changed');
   const record = live.readinessId || annotated(live.exercises) ? saveSession(pair.programs, extra) : pair.programs;
   let programs = saveProgramDraft(record, null, expectedId);
@@ -110,7 +111,8 @@ function writeRoutine(book: ProgramBook, basis: Entry, meta: ExerciseGroups[], b
 export function saveRegularEntry(pair: WorkoutPair, draft: Draft, meta: ExerciseGroups[], date: string,
   before?: RoutineGroups | SessionExtra): WorkoutPair {
   const historyEdit = !!draft.start;
-  const entry = archive(draft, !historyEdit, draft.source?.end ?? 0);
+  const { blocks } = draft;
+  const entry = archive({ ...draft, blocks: historyEdit ? withoutSeconds(blocks, meta) : blocks }, !historyEdit, draft.source?.end ?? 0);
   const workouts = saveEntry(pair.workouts, entry, draft.source ?? undefined);
   const list = historyEdit ? history : routines;
   const saved = list(workouts).find(e => e.id === entry.id);

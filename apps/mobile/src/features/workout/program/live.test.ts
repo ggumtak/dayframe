@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  type DayRef, encodeProgramDraft, indexKey, logKey, type ProgramDay, type ProgramDraft, type ProgramTemplate,
-  type Readiness, readinessFields, readProgramDraft, type SessionLog, templateKey,
+  type DayRef, encodeProgramDraft, encodeProgramPage, indexKey, logKey, type ProgramDay, type ProgramDraft, type ProgramTemplate,
+  type Readiness, readinessFields, readProgramDraft, type SessionExtra, type SessionLog, templateKey,
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import { firstDay, jumpTo } from '../../../../../../packages/shared/workoutProgress.ts';
 import { perform } from '../alternatives.ts';
@@ -15,13 +15,13 @@ import { finishIssues } from '../review.ts';
 import { finish, history, liveOf, routines, saveEntry, saveProgress } from '../state.ts';
 import { groupLabel } from './copy.ts';
 import {
-  backoffHint, dayRef, historyEntry, historyIds, initialGroups, materialiseDay, prescribedSwap, reconcile, relevantMax,
-  sameGroup, skipWarmup, supportsGroups, updateResult, warmupIds,
+  backoffHint, dayRef, groupOf, historyEntry, historyIds, initialGroups, materialiseDay, prescribedSwap, reconcile, relevantMax,
+  sameGroup, skipWarmup, supportsGroups, timed, updateResult, warmupIds,
 } from './live.ts';
 import { finishRegular, rateProgram, rateRegular, recoverRegular, regularDraft, saveRegularDraft, saveRegularEntry } from './regular.ts';
 import { type ProgramBook, programLiveKey, programPages } from './replica.ts';
 import {
-  addProgram, createProgramHistorySelector, extraFor, finishProgram, groupsFor, logFromDraft,
+  addProgram, createProgramHistorySelector, extraFor, finishProgram, groupsFor, logFromDraft, matchGroups,
   programDraft, programIndex, programRestEnd, readinessOf, saveIndex, saveProgramDraft, saveSession,
 } from './state.ts';
 import { createProgramSelector, createProgramView, programToday, recentValues } from './view.ts';
@@ -245,6 +245,57 @@ test('set groups stay with their exercise when only the routine was written, and
   assert.deepEqual(stored.slots.map(s => s.groups[0].kind), ['warmup', 'top', 'top']);
   // A copy opened before another save is still refused.
   assert.throws(() => saveRegularEntry(saved, again, initialGroups(again, info), date, info));
+});
+
+test('a timed exercise stays timed when only the routine was written: another name, more or fewer sets, or a second time', () => {
+  const sets = (n: number, reps = '30'): Entry['blocks'][number][number][1] => Array.from({ length: n }, () => ['', reps, 60, false]);
+  const basis: Entry = { id: 'sun', name: '해 뜨는 정원', start: 0, end: 0,
+    blocks: [[['바람 넘기기', sets(3)]], [['별 줍기', sets(3, '8')]], [['달 밀기', sets(2)]]] };
+  const hold = { id: 'hold', kind: 'top' as const, sets: 3, reps: { seconds: 30 }, targetRpe: 8 as const };
+  const row = { id: 'sun', basis, slots: [{ block: 0, exercise: 0, groups: [hold] },
+    // Its first set counts repetitions, so that of another number of sets is not known.
+    { block: 2, exercise: 0, groups: [{ ...hold, id: 'up', sets: 1, reps: 10 }, { ...hold, id: 'rest', sets: 1 }] }] };
+  const [wind, star, moon] = basis.blocks;
+  const units = (blocks: Entry['blocks']) => {
+    const now = { ...basis, blocks }, view = matchGroups(row, now)!;
+    assert.deepEqual(matchGroups(row, now), view);
+    return initialGroups(openDraft(now, false, []), view).map(ex => ex.sets.map(set => {
+      const group = groupOf(ex, set.id)!;
+      return group.kind + ' ' + (timed(group) ?? group.reps ?? '');
+    }));
+  };
+  const same = units(basis.blocks), work = (n: number, seconds: number | string = 30) => Array<string>(n).fill('work ' + seconds);
+  assert.deepEqual(units([[['바람 넘기기', sets(4, '40')]], star, moon]), [work(4), same[1], same[2]]);
+  assert.deepEqual(units([[['바람 넘기기', sets(1)]], star, moon]), [work(1), same[1], same[2]]);
+  assert.deepEqual(units([wind, star, moon, wind]), [work(3), same[1], same[2], work(3)]);
+  assert.deepEqual(units([[['바람 버티기', sets(3)]], star, moon]), [work(3), same[1], same[2]]);
+  // Another exercise with numbers of its own, or not only the name changed.
+  assert.deepEqual(units([[['구름 밀기', sets(3, '12')]], star, moon])[0], work(3, ''));
+  assert.deepEqual(units([[['구름 밀기', sets(3)]], star])[0], work(3, ''));
+  assert.deepEqual(units([[['구름 밀기', sets(3)]], wind, moon]), [work(3, ''), same[0], same[2]]);
+  assert.deepEqual(units([wind, star, [['달 밀기', sets(3)]]])[2], work(3, ''));
+});
+
+test('an older record shows its seconds, but not again where an edit that is resumed has emptied the field', () => {
+  const source: Entry = { id: 'old', name: '해 뜨는 정원', start: now, end: now + 1000, blocks: [[['바람 넘기기', [['', '', 60, true], ['', '', 60, false]]]]] };
+  const extra: SessionExtra = { id: 'old', name: source.name, date, start: source.start, end: source.end, basis: source, blocks: [[{
+    id: 'e', name: '바람 넘기기', groups: [{ id: 'g', kind: 'work', sets: 2, reps: { seconds: 30 }, targetRpe: null }],
+    sets: [true, false].map((done, i) => ({ id: 's' + i, groupId: 'g', actualRpe: null, kg: '', reps: '', restSeconds: 60, done, actualSeconds: 40 + i })),
+  }]] };
+  const opened = historyIds(openDraft(source, false, []), extra);
+  assert.deepEqual(opened.blocks[0][0].sets.map(s => [s.id, s.reps]), [['s0', '40'], ['s1', '41']]);
+  const seconds = (draft: typeof opened) => {
+    const log = logFromDraft({ version: 1, date, draft, exercises: initialGroups(draft, undefined, extra) }, source.end);
+    encodeProgramPage(logKey(now, 0, true), { version: 1, rows: [log] });
+    return log.blocks[0][0].sets.map(s => s.actualSeconds);
+  };
+  assert.deepEqual(seconds(opened), [40, 41]);
+  const other = openDraft(source, false, []);
+  other.blocks[0][0].memo = '느리게';
+  const resumed = historyIds(other, extra);
+  assert.deepEqual(resumed.blocks[0][0].sets.map(s => s.reps), ['', '']);
+  // Emptied, or never seen by an older app: that of a finished set is not thrown away.
+  assert.deepEqual(seconds(resumed), [40, undefined]);
 });
 
 test('regular routine groups and annotations survive edits, work with v1 and never touch program progress', () => {

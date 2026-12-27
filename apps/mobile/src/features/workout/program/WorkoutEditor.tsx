@@ -38,7 +38,8 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     const running = live ? openRunning(owner, draft, date) : undefined;
     const origin = live ? view.current?.draft.id === draft.id && !legacy ? view.current.program : undefined : record?.program;
     const source = draft.source;
-    const extra = !live && source?.start && !record ? extraFor(view.readable, source) : undefined;
+    // Without the notes only the numbers are saved, so nothing of the notes may be among them.
+    const extra = !live && !legacy && source?.start && !record ? extraFor(view.readable, source) : undefined;
     const initial = live ? draft : historyIds(draft, record ?? extra);
     const details = !live && (!legacy || record) && supportsGroups(initial) ? initialGroups(initial, undefined, record ?? extra) : undefined;
     return { running, initial, details, origin, record, basis: extra, date };

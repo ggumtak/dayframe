@@ -39,8 +39,10 @@ import { knownPlans, newExercise, type NewExercise, type Plan, restOf } from './
 import { copy } from './program/copy';
 import {
   backoffHint, groupOf, prescribedSwap, reconcile, relevantMax, sameGroup, skipWarmup, supportsGroups, timed, timeSets, updateResult,
+  withSeconds,
 } from './program/live';
 import { GroupHeader, SetDetails } from './program/SetControls';
+import { extraFor } from './program/state';
 import type { ProgramView } from './program/view';
 import type { Preferred, Where } from './program/runningBooks';
 import { changed, createDraft, type Edited, type Held, hold } from './runningDraft';
@@ -214,7 +216,13 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   const memos = useMemo(() => memoIndex(logs, memoBefore), [logs, memoBefore]);
   const routineId = initial.source?.id;
   const sessions = useMemo(() => past ? [] : recentSessions(logs, before, routineId), [past, logs, before, routineId]);
-  const previous = useMemo(() => previousByExercise(sessions, routineId), [sessions, routineId]);
+  // As it was on opening: it is another one after each check, while the workouts before stay as they are.
+  const [book] = useState(view.readable);
+  const previous = useMemo(() => previousByExercise(program ? sessions : sessions.map(entry => {
+    const extra = extraFor(book, entry);
+    return extra ? { ...entry, blocks: entry.blocks.map((block, i) => block.map(([label, sets], j) =>
+      [label, withSeconds(sets, extra.blocks[i][j])])) } : entry;
+  }), routineId), [program, sessions, book, routineId]);
   const spot = useMemo(() => live ? current(d, warmups) : undefined, [live, d, warmups]);
   const exercise = mode !== 'main' && target ? d.blocks.flat().find(e => e.id === target) : undefined;
   const group = exercise && d.blocks.find(g => g.includes(exercise));

@@ -2,7 +2,7 @@ import type { SessionLog, SetGroup } from '../../../../../packages/shared/workou
 import { addedSet, type Following } from './carry.ts';
 import { clean, type Entry, type Exercise, exerciseInfo, lift, uid } from './model.ts';
 import { previousSet } from './previous.ts';
-import { groupOf, timed } from './program/live.ts';
+import { groupOf, timed, withSeconds } from './program/live.ts';
 import { extraFor, groupsFor, type ProgramBook } from './program/state.ts';
 
 type SavedSets = Entry['blocks'][number][number][1];
@@ -48,7 +48,7 @@ export function knownPlans(logs: Entry[], plans: Entry[], book?: ProgramBook, se
         const [, , rest] = work.find(s => !done || s[3]) ?? work[0] ?? sets[0];
         const plan: Plan = { sets: Math.min(mostSets, sets.length), rest };
         const seconds = sets.map((_, k) => timed(group(k)));
-        if (done) plan.last = sets;
+        if (done) plan.last = withSeconds(sets, logged);
         if (seconds.some(Boolean)) plan.seconds = seconds;
         known.set(key, plan);
       }
