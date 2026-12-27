@@ -5,12 +5,13 @@ import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
+  Pressable, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInLeft, SlideInRight } from 'react-native-reanimated';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
 import { Button, EmptyState, Loading, Screen, SectionCard, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
@@ -907,7 +908,7 @@ export default function Today() {
   ) : null;
   const list = (
     <TaskElapsedContext.Provider value={elapsed}>
-    <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><KeyboardAvoidingView behavior="padding" style={styles.single}>
+    <TaskWaitContext.Provider value={waitLabels}><SortScrollContext.Provider value={sortScroll}><ScreenKeyboardAvoid scroll={scrollRef} style={styles.single}>
       <ScrollView
         ref={scrollRef}
         scrollEventThrottle={16}
@@ -1020,7 +1021,7 @@ export default function Today() {
           </View>
         </Animated.View>
       </ScrollView>
-    </KeyboardAvoidingView></SortScrollContext.Provider></TaskWaitContext.Provider>
+    </ScreenKeyboardAvoid></SortScrollContext.Provider></TaskWaitContext.Provider>
     </TaskElapsedContext.Provider>
   );
 

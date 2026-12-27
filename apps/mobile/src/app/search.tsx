@@ -2,12 +2,13 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
+  Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { EmptySearch } from '@/components/art';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { closeActiveSwipe } from '@/components/SortableList';
 import {
   AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, safeBack, Screen, SectionCard, Sheet, Txt,
@@ -716,7 +717,7 @@ export default function Search() {
 
       {openSelection.selecting || doneSelecting ? null : <RecordsLink query={typed} onOpen={() => recordRecent(typed)} />}
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
           ref={scrollRef} onScrollBeginDrag={closeActiveSwipe} keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
@@ -976,7 +977,7 @@ export default function Search() {
               ) : undefined} />
           )}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoid>
 
       <Sheet visible={savingView} onClose={() => setSavingView(false)} title="필터 저장">
         <View style={{ gap: space.md }}>

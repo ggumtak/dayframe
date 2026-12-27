@@ -4,6 +4,7 @@ import { Fragment, lazy, memo, type ReactNode, Suspense, useCallback, useEffect,
 import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import {
   Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, SelectBox,
@@ -823,7 +824,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       {switcher}
       {isFocused && !selecting ? <RunningRoutineBar /> : null}
       {isLoading ? <Loading /> : (
-        <SortScrollContext.Provider value={sortScroll}>
+        <SortScrollContext.Provider value={sortScroll}><ScreenKeyboardAvoid scroll={scrollRef}>
           <ScrollView
             ref={scrollRef}
             scrollEventThrottle={16}
@@ -1201,7 +1202,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             </SectionCard>
           ) : null}
           </ScrollView>
-        </SortScrollContext.Provider>
+        </ScreenKeyboardAvoid></SortScrollContext.Provider>
       )}
 
       {isFocused && selecting ? (

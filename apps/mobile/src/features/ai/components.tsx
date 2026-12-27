@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -42,12 +43,12 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
         left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       {/* Edge to edge, Android no longer shrinks the window for the keyboard: the body and the pinned footer (an input
           and 보내기 on 자유 부탁) move up above it here, as on the task screen. */}
-      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+      <ScreenKeyboardAvoid style={styles.fill}>
         {scroll ? (
           <SpotScroll keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</SpotScroll>
         ) : <View style={styles.fill}>{children}</View>}
         {footer && hasKey ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoid>
     </Screen>
   );
 }

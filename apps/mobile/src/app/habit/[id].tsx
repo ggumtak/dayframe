@@ -3,13 +3,14 @@ import { stepCopy } from '@/features/habitSteps/copy';
 import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import {
   Button, Card, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Segmented, Sheet, Txt,
 } from '@/components/ui';
@@ -162,6 +163,7 @@ export default function HabitDetail() {
   const [draftTarget, setDraftTarget] = useState<number>(habit?.target_count ?? 1);
   const [savingGoal, setSavingGoal] = useState(false);
   const mountedRef = useRef(true);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -576,8 +578,9 @@ export default function HabitDetail() {
             </Pressable>
           </View>
         )} />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={{
             padding: CARD_INSET,
             paddingTop: space.xs,
@@ -929,7 +932,7 @@ export default function HabitDetail() {
             </>
           )}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoid>
 
       <Sheet
         visible={daySheetDate !== null}
