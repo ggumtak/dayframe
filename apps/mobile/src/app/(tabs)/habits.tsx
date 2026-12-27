@@ -833,7 +833,6 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             onScrollBeginDrag={onScrollBeginDrag}
             onLayout={onLayout}
             onContentSizeChange={onContentSizeChange}
-            keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: selecting ? 230 : FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
             <HabitHistoryRetry details={details} />

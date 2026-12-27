@@ -186,7 +186,6 @@ export function EisenhowerView({
     <TaskSelectionContext.Provider value={selection}>
       <ScreenKeyboardAvoid scroll={scrollRef}><ScrollView
         ref={scrollRef}
-        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingTop: space.xs, paddingBottom: selection.selecting ? 180 : FAB_CLEARANCE }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.scopeRow}>
