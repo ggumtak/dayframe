@@ -57,12 +57,12 @@ export async function refreshedToken(owner?: string): Promise<string | null> {
 export function authMessage(error: { message?: string; code?: string; status?: number }): string {
   const code = error.code ?? '';
   const text = (error.message ?? '').toLowerCase();
-  if (code === 'invalid_credentials' || text.includes('invalid login')) return '이메일 또는 비밀번호가 올바르지 않습니다.';
-  if (code === 'email_not_confirmed' || text.includes('not confirmed')) return '이메일 인증이 필요합니다. 받은 메일의 링크를 눌러 주세요.';
-  if (code === 'user_already_exists' || text.includes('already registered')) return '이미 가입된 이메일입니다. 로그인해 주세요.';
-  if (code === 'weak_password' || text.includes('password should')) return '비밀번호는 6자 이상이어야 합니다.';
-  if (code === 'over_email_send_rate_limit' || error.status === 429) return '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.';
+  if (code === 'invalid_credentials' || text.includes('invalid login')) return '이메일이나 비밀번호가 맞지 않아요.';
+  if (code === 'email_not_confirmed' || text.includes('not confirmed')) return '이메일 인증이 필요해요. 받은 메일의 링크를 눌러 주세요.';
+  if (code === 'user_already_exists' || text.includes('already registered')) return '이미 가입된 이메일이에요. 로그인해 주세요.';
+  if (code === 'weak_password' || text.includes('password should')) return '비밀번호는 6자 이상이어야 해요.';
+  if (code === 'over_email_send_rate_limit' || error.status === 429) return '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.';
   if (code === 'validation_failed' || text.includes('invalid format')) return '이메일 형식을 확인해 주세요.';
-  if (text.includes('network') || text.includes('fetch')) return '연결할 수 없습니다. 인터넷 연결을 확인해 주세요.';
-  return '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  if (text.includes('network') || text.includes('fetch')) return '연결할 수 없어요. 인터넷 연결을 확인해 주세요.';
+  return '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
 }

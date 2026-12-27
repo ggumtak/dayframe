@@ -74,7 +74,7 @@ function Action({ label, onPress, selected = false, primary = false, disabled = 
 
 function Link({ url, children }: { url: string; children: string }) {
   return <Txt variant="caption" tone="muted" accessibilityRole="link" style={{ textDecorationLine: 'underline' }}
-    onPress={() => void Linking.openURL(url).catch(() => showToast('링크를 열지 못했습니다.', { tone: 'error' }))}>{children}</Txt>;
+    onPress={() => void Linking.openURL(url).catch(() => showToast('링크를 열지 못했어요.', { tone: 'error' }))}>{children}</Txt>;
 }
 
 export function ModePicker({ value, pick, onBreak }: { value: Choice; pick(mode: Choice): void; onBreak: boolean }) {

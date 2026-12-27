@@ -334,8 +334,8 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
     const message = typeof toastHint === 'string' && toastHint.trim()
       ? toastHint
       : hasDrafts
-        ? 'AI 제안이 준비되었습니다.'
-        : 'AI 비서 답변이 도착했습니다.';
+        ? 'AI 제안이 준비됐어요.'
+        : '에일리 답변이 도착했어요.';
     showToast(message, {
       actionLabel: hasDrafts ? '확인' : '열기',
       onAction: () => openAskRoom(roomId),

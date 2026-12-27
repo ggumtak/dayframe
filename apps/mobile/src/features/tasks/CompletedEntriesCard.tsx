@@ -85,13 +85,13 @@ export const CompletedEntriesCard = memo(function CompletedEntriesCard({ entries
           </View>
           <View style={styles.selectActions}>
             <Pressable
-              accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
+              accessibilityRole="button" accessibilityLabel={allSelected ? '모두 해제' : '모두 선택'} hitSlop={8}
               onPress={() => {
                 haptic.tap();
                 setSelectedKeys(allSelected ? new Set() : new Set(entries.map((entry) => entry.key)));
               }}
               style={({ pressed }) => [styles.textBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '해제' : '전체'}</Txt>
+              <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '해제' : '모두'}</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 다시 열기`}

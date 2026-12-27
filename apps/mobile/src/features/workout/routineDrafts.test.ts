@@ -310,14 +310,14 @@ test('routine drafts on the phone', async t => {
 
   for (const removed of [false, true]) await t.test('returning to the old source keeps an edit after a remote ' +
     (removed ? 'deletion' : 'change'), async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'in progress');
     await tick(1000);
     await update(removed ? null : { ...original, name: 'theirs' });
     await type(name, 'A');
     await back();
     await restart();
-    await tap(removed ? '이 초안 이어 쓰기 · A' : 'theirs 편집');
+    await tap(removed ? '이 초안 이어 쓰기 · A' : 'theirs 수정');
     get(resumed);
     assert.equal(input(), 'A');
     await tap('저장');
@@ -325,13 +325,13 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('a failed draft read blocks writes until the saved slots can be merged', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'kept');
     await back();
     const before = phone.disk.get(key);
     phone.failRead = key;
     await restart();
-    await tap('B 편집');
+    await tap('B 수정');
     await type(name, 'typing');
     await tick(1000);
     assert.equal(input(), 'typing');
@@ -344,12 +344,12 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('the first write after a read error never erases an unseen draft in the same slot', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'unseen');
     await back();
     phone.failRead = key;
     await restart();
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(), 'A');
     phone.failRead = '';
     await type(name, 'separate');
@@ -357,12 +357,12 @@ test('routine drafts on the phone', async t => {
     await tap('저장');
     assert.equal(plans()[0].name, 'separate');
     await restart();
-    await tap('separate 편집');
+    await tap('separate 수정');
     assert.equal(input(), 'unseen');
   });
 
   await t.test('a failed autosave retries without another keystroke on background and leaving', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     for (const event of ['background', 'back']) {
       phone.fail = key;
       await type(name, event);
@@ -376,11 +376,11 @@ test('routine drafts on the phone', async t => {
   });
 
   for (const trigger of ['background', 'blur', 'reopen']) await t.test('a failed discard retries on ' + trigger, async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'discard me');
     await back();
-    await tap('A 편집');
-    await tap('지우기');
+    await tap('A 수정');
+    await tap('삭제');
     phone.fail = key;
     await tap('삭제');
     assert.ok(drafts()['routine:one']);
@@ -388,7 +388,7 @@ test('routine drafts on the phone', async t => {
     if (trigger === 'background') await emit('change', 'background');
     if (trigger === 'blur') { phone.focused = false; await render(); }
     if (trigger === 'reopen') {
-      await tap('A 편집');
+      await tap('A 수정');
       assert.equal(input(), 'A');
       await back();
     }
@@ -422,22 +422,22 @@ test('routine drafts on the phone', async t => {
     await type('운동 이름', '');
     await tap('닫기');
     await tap('취소');
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'A+');
     await type(name, 'A');
     await back();
     assert.ok(!phone.writes.includes(key));
-    await tap('A 편집');
-    await type('Lift 비고', 'temporary');
+    await tap('A 수정');
+    await type('Lift 메모', 'temporary');
     await tick(1000);
     assert.ok(drafts()['routine:one']);
-    await type('Lift 비고', '');
+    await type('Lift 메모', '');
     await back();
     assert.deepEqual(drafts(), {});
   });
 
   await t.test('fast typing and ✕ in one batch keep the final value, separately for each routine', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await act(async () => {
       for (let i = 1; i <= 100; i++) get(name).onChangeText('A' + i);
       assert.ok(!phone.writes.includes(key));
@@ -445,11 +445,11 @@ test('routine drafts on the phone', async t => {
     });
     assert.equal(drafts()['routine:one'].edited.name, 'A100');
     assert.equal(plans()[0].name, 'A');
-    await tap('B 편집');
+    await tap('B 수정');
     assert.equal(find(resumed), undefined);
     await type(name, 'B edit');
     await back();
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(), 'A100');
     get(resumed);
     await tap('취소');
@@ -473,12 +473,12 @@ test('routine drafts on the phone', async t => {
     await tap('추가');
     await tap('닫기');
     await tap('Pull 메뉴');
-    await tap('슈퍼세트로 묶기');
+    await tap('묶음 운동 만들기');
     await tap('Row');
     await type('Row 대체 운동 이름', 'Alternate');
     await tap('Row 대체 운동 추가');
     await tick(990);
-    await type('Row 비고', 'one\ntwo');
+    await type('Row 메모', 'one\ntwo');
     await tick(999);
     assert.equal(phone.disk.has(key), false);
     await tick(1);
@@ -488,7 +488,7 @@ test('routine drafts on the phone', async t => {
     await tap('새 루틴');
     get(resumed);
     assert.equal(input(), '');
-    assert.equal(input('Row 비고'), 'one\ntwo');
+    assert.equal(input('Row 메모'), 'one\ntwo');
     get('Alternate 대체 운동 삭제');
     get('워밍업 1세트');
     assert.equal(input('Row 1세트 무게 kg'), '21.5');
@@ -506,7 +506,7 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('Back dismisses the menu, panel, keypad and keyboard before leaving the editor', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'kept');
     await tap('Lift 메뉴');
     get('메뉴 닫기');
@@ -526,7 +526,7 @@ test('routine drafts on the phone', async t => {
     await back();
     assert.equal(find(name), undefined);
     await restart();
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(), 'kept');
   });
 
@@ -557,55 +557,55 @@ test('routine drafts on the phone', async t => {
     await tap('새 루틴');
     await type(name, 'another draft');
     await tap('취소');
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'before');
     await tick(1000);
     await type(name, 'after');
     phone.fail = workoutPrefix('first') + routinesKey;
     await tap('저장');
-    get('저장 실패 · 다시 시도');
+    get('저장하지 못했어요 · 다시 시도');
     assert.equal(drafts()['routine:one'].edited.name, 'after');
     assert.equal(plans()[0].name, 'A');
     phone.fail = '';
     await restart();
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(), 'after');
     await tap('저장');
     await tick(2000);
     assert.equal(plans()[0].name, 'after');
     assert.deepEqual(Object.keys(drafts()), ['new']);
-    await tap('after 편집');
+    await tap('after 수정');
     assert.equal(find(resumed), undefined);
   });
 
   await t.test('a note too long to save with its groups still reopens for correction', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await tap('Lift 1세트 상세');
     await tap('워밍업');
     await tap('저장');
     const note = 'n'.repeat(programLimits.pageBytes);
-    await type('Lift 비고', note);
+    await type('Lift 메모', note);
     await tap('저장');
-    get('저장 실패 · 다시 시도');
+    get('저장하지 못했어요 · 다시 시도');
     await restart();
-    await tap('A 편집');
-    assert.equal(input('Lift 비고').length, note.length);
+    await tap('A 수정');
+    assert.equal(input('Lift 메모').length, note.length);
     get('워밍업 1세트');
-    await type('Lift 비고', 'shortened');
+    await type('Lift 메모', 'shortened');
     await tap('저장');
     assert.ok(plans()[0].blocks[0][0][0].includes('shortened'));
     assert.deepEqual(drafts(), {});
   });
 
   await t.test('Back while saving cannot let the first save close or erase a later edit', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'submitted');
     const write = Promise.withResolvers<void>();
     phone.hold = { key: workoutPrefix('first') + routinesKey, write };
     await tap('저장');
     assert.equal(drafts()['routine:one'].edited.name, 'submitted');
     await back();
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'still typing');
     await tick(1000);
     await act(async () => { write.resolve(); });
@@ -627,7 +627,7 @@ test('routine drafts on the phone', async t => {
     if (lost) phone.loseReply = page;
     else phone.hold = { key: page, write };
     await tap('저장');
-    if (lost) get('저장 실패 · 다시 시도');
+    if (lost) get('저장하지 못했어요 · 다시 시도');
     else {
       await back();
       await tap('새 루틴');
@@ -641,27 +641,27 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('only explicit confirmation discards, even with a pending keystroke', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'A+');
     await tap('취소');
-    await tap('A 편집');
-    await tap('지우기');
-    get('삭제한 초안은 되돌릴 수 없어요.');
+    await tap('A 수정');
+    await tap('삭제');
+    get('이 초안을 삭제할까요? 삭제하면 되돌릴 수 없어요.');
     await tap('취소');
     assert.equal(input(), 'A+');
     await type(name, 'A++');
-    await tap('지우기');
+    await tap('삭제');
     await tap('삭제');
     await tick(2000);
     await restart();
     assert.deepEqual(drafts(), {});
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(), 'A');
     assert.equal(find(resumed), undefined);
   });
 
   for (const removed of [false, true]) await t.test('a routine ' + (removed ? 'deleted' : 'edited') + ' elsewhere stays that way, with the edit saved apart', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'mine');
     await tap('Lift 1세트 상세');
     await tap('워밍업');
@@ -669,9 +669,9 @@ test('routine drafts on the phone', async t => {
     await back();
     await update(removed ? null : { ...original, name: 'theirs' });
     await restart();
-    await tap(removed ? '이 초안 이어 쓰기 · mine' : 'theirs 편집');
+    await tap(removed ? '이 초안 이어 쓰기 · mine' : 'theirs 수정');
     assert.equal(input(), 'mine');
-    await type('Lift 비고', 'more');
+    await type('Lift 메모', 'more');
     await tap('저장');
     assert.equal(plans().find(p => p.id === 'one')?.name, removed ? undefined : 'theirs');
     const copy = plans().find(p => p.name === 'mine · 보관본')!;
@@ -685,14 +685,14 @@ test('routine drafts on the phone', async t => {
     const group = (kind: 'top' | 'backoff') => ({ id: 'one', basis: original, slots: [{ block: 0, exercise: 0,
       groups: [{ id: 'g', kind, sets: 2, reps: null, targetRpe: null }] }] });
     await storage.accessPrograms('first', book => saveGroups(book, group('top')));
-    await tap('A 편집');
+    await tap('A 수정');
     await tap('Lift 1세트 상세');
     await tap('워밍업');
     await tap('저장');
     await back();
     await storage.accessPrograms('first', book => saveGroups(book, group('backoff'), group('top')));
     await restart();
-    await tap('A 편집');
+    await tap('A 수정');
     get('워밍업 1세트');
     await tap('저장');
     const programs = storage.programSnapshot('first')!;
@@ -702,11 +702,11 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('a draft now identical to the saved routine is not offered', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'both');
     await back();
     await update({ ...original, name: 'both' });
-    await tap('both 편집');
+    await tap('both 수정');
     assert.equal(input(), 'both');
     assert.equal(find(resumed), undefined);
     assert.deepEqual(drafts(), {});
@@ -733,7 +733,7 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('only the saved conflict copy clears its draft after a stop before cleanup', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'mine');
     await back();
     const draft = phone.disk.get(key)!;
@@ -756,10 +756,10 @@ test('routine drafts on the phone', async t => {
     phone.disk.set(key, JSON.stringify({ version: 1, owner: 'first', drafts: { 'routine:one': legacy } }));
     await update({ ...original, name: 'theirs' });
     await restart();
-    await tap('theirs 편집');
+    await tap('theirs 수정');
     phone.loseReply = workoutPrefix('first') + routinesKey;
     await tap('저장');
-    get('저장 실패 · 다시 시도');
+    get('저장하지 못했어요 · 다시 시도');
     await restart();
     assert.deepEqual(plans().map(p => p.name), ['theirs', 'B', 'mine · 보관본']);
     assert.deepEqual(drafts(), {});
@@ -767,15 +767,15 @@ test('routine drafts on the phone', async t => {
 
   for (const conflict of [false, true]) await t.test('retry after losing the reply for ' +
     (conflict ? 'a conflict copy' : 'a group edit') + ' saves once', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await tap('Lift 1세트 상세');
     await tap('워밍업');
     await tap('저장');
     if (conflict) await update({ ...original, name: 'theirs' });
     phone.loseReply = programDiskPrefix('first') + groupsKey;
     await tap('저장');
-    get('저장 실패 · 다시 시도');
-    await tap('저장 실패 · 다시 시도');
+    get('저장하지 못했어요 · 다시 시도');
+    await tap('저장하지 못했어요 · 다시 시도');
     assert.equal(plans().length, conflict ? 3 : 2);
     const saved = plans().find(p => p.name === (conflict ? 'A · 보관본' : 'A'))!;
     assert.equal(groupsFor(storage.programSnapshot('first')!, saved)?.slots[0].groups[0].kind, 'warmup');
@@ -783,14 +783,14 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('a second editor saving the same draft while the first copy is in flight makes only one', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'mine');
     await update({ ...original, name: 'theirs' });
     const write = Promise.withResolvers<void>();
     phone.hold = { key: workoutPrefix('first') + routinesKey, write };
     await tap('저장');
     await back();
-    await tap('theirs 편집');
+    await tap('theirs 수정');
     assert.equal(input(), 'mine');
     await tap('Lift 1세트 상세');
     await tap('저장');
@@ -805,14 +805,14 @@ test('routine drafts on the phone', async t => {
     await update(source);
     phone.legacy = true;
     await render();
-    await tap('A 편집');
+    await tap('A 수정');
     await tap('Lift 세트 추가');
-    await type('Row 비고', 'keep');
+    await type('Row 메모', 'keep');
     await tap('Press 메뉴');
-    await tap('교체');
+    await tap('운동 바꾸기');
     await tap('다른 운동 찾기');
     await type('운동 이름', 'Curl');
-    await tap('교체');
+    await tap('운동 바꾸기');
     await back();
     assert.equal(drafts()['routine:one'].slots, null);
     const group = { id: 'g', kind: 'warmup' as const, sets: 1, reps: null, targetRpe: null };
@@ -824,7 +824,7 @@ test('routine drafts on the phone', async t => {
       slots: [{ block: 0, exercise: 0, groups: [{ ...group, sets: 2 }] }, slot, { ...slot, block: 2 }] }));
     phone.legacy = false;
     await restart();
-    await tap('A 편집');
+    await tap('A 수정');
     get('워밍업 1세트');
     get('Lift 3세트 상세');
     get('Curl 1세트 상세');
@@ -843,11 +843,11 @@ test('routine drafts on the phone', async t => {
     await storage.accessPrograms('first', b => saveGroups(b, { id: original.id, basis: original, slots: [slot] }));
     const renamed = { ...original, name: 'renamed' };
     await update(renamed);
-    await tap('renamed 편집');
-    await type('Lift 비고', 'after rename');
+    await tap('renamed 수정');
+    await type('Lift 메모', 'after rename');
     await back();
     await restart();
-    await tap('renamed 편집');
+    await tap('renamed 수정');
     await tap('저장');
     assert.equal(plans().length, 2);
     const saved = plans()[0];
@@ -858,12 +858,12 @@ test('routine drafts on the phone', async t => {
   await t.test('the legacy editor without group support keeps its original save path', async () => {
     phone.legacy = true;
     await render();
-    await tap('A 편집');
+    await tap('A 수정');
     await type(name, 'legacy');
     await back();
     assert.equal(drafts()['routine:one'].slots, null);
     await restart();
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(), 'legacy');
     await tap('저장');
     assert.deepEqual(plans()[0], { ...original, name: 'legacy' });
@@ -871,7 +871,7 @@ test('routine drafts on the phone', async t => {
   });
 
   const blocksOf = (routine: string) => plans().find(p => p.name === routine)!.blocks.map(([[label, sets]]) => [label, sets.length, sets[0][2]]);
-  const exercise = '운동 이름', restField = '새 운동 휴식 초';
+  const exercise = '운동 이름', restField = '새 운동 휴식 시간(초)';
 
   await t.test('a double tap on undo removes only the last addition, and a later tap still works', async t => {
     let now = 5000;
@@ -1028,7 +1028,7 @@ test('routine drafts on the phone', async t => {
       assert.equal(order.filter(p => p.accessibilityLabel?.endsWith(' 추가 되돌리기')).length, 1);
     };
     await log(rowLog(1000, 2, '15', 60));
-    await tap('B 편집');
+    await tap('B 수정');
     await tap('운동 추가');
     for (const add of ['Row', '추가']) {
       if (add === '추가') {
@@ -1087,7 +1087,7 @@ test('routine drafts on the phone', async t => {
     await back();
     await tap('Hold 모두 완료');
     await tap('모두 완료');
-    await tap('종료');
+    await tap('끝내기');
     await tap('기록만 저장');
     const saved = phone.view().logs.find(log => log.id !== prior.id)!;
     assert.deepEqual(saved.blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.actualRpe]), [[30, '', null], [31, '', null], [32, '', null]]);
@@ -1095,7 +1095,7 @@ test('routine drafts on the phone', async t => {
 
   const saved = () => phone.view().logs.find(log => log.id !== prior.id)!;
   async function finish() {
-    await tap('종료');
+    await tap('끝내기');
     await tap(find('이대로 저장') ? '이대로 저장' : '기록만 저장');
   }
   async function reopen(id: string) {
@@ -1123,11 +1123,11 @@ test('routine drafts on the phone', async t => {
   });
 
   async function swapTo(from: string, to: string, reuse: boolean) {
-    await tap(from + ' 운동 교체');
+    await tap(from + ' 운동 바꾸기');
     await tap('다른 운동 찾기');
     await type(exercise, to);
-    if (reuse) await tap('지난 값 사용');
-    await tap('교체');
+    if (reuse) await tap('지난 기록 사용');
+    await tap('운동 바꾸기');
   }
   await t.test('an added exercise takes the unit of the one it is swapped for', async () => {
     await startProgram();
@@ -1155,7 +1155,7 @@ test('routine drafts on the phone', async t => {
     await storage.accessPrograms('first', book => saveSession(saveSession(book, prior), older));
     await reopen(older.id);
     await tap('Hold 메뉴');
-    await act(async () => find('교체').onPress());
+    await act(async () => find('운동 바꾸기').onPress());
     await tap('Lift');
     await type('Lift 2세트 횟수', '8');
     await tap('저장');
@@ -1175,9 +1175,9 @@ test('routine drafts on the phone', async t => {
     await reopen(older.id);
     const to = async (from: string, name: string) => {
       await tap(from + ' 메뉴');
-      await act(async () => find('교체').onPress());
+      await act(async () => find('운동 바꾸기').onPress());
       await type(exercise, name);
-      await tap('교체');
+      await tap('운동 바꾸기');
     };
     await to('Bench', 'Hold');
     get('Hold 1세트 초');
@@ -1249,7 +1249,7 @@ test('routine drafts on the phone', async t => {
     await tap('Row ' + row + '세트 선택');
     if (find('Lift 펼치기')) await tap('Lift 펼치기');
     await tap('Lift 1세트 상세');
-    await tap('RPE 8');
+    await tap('체감 강도 8');
     await tap('저장');
     assert.equal(phone.view().current?.exercises[0].sets[0].actualRpe, 8);
     assert.equal(live().selected, live().blocks.flat()[1].sets[row - 1].id);
@@ -1294,18 +1294,18 @@ test('routine drafts on the phone', async t => {
   await t.test('the empty weight question comes back after replacing the exercise', async () => {
     await start([[['Pushup', [['', '8', 90, false]]]]]);
     await tap('Pushup 1세트 완료');
-    await tap('종료');
+    await tap('끝내기');
     await tap('다 맨몸 맞아요');
     assert.equal(find('다 맨몸 맞아요'), undefined);
     await back();
     await tap('Pushup 1세트 완료');
-    await tap('Pushup 운동 교체');
+    await tap('Pushup 운동 바꾸기');
     await tap('다른 운동 찾기');
     await type(exercise, 'Bench');
-    await tap('교체');
+    await tap('운동 바꾸기');
     await type('Bench 1세트 횟수', '5');
     await tap('Bench 1세트 완료');
-    await tap('종료');
+    await tap('끝내기');
     get('Bench, 1세트');
   });
 
@@ -1335,7 +1335,7 @@ test('routine drafts on the phone', async t => {
   await t.test('a second press on a choice does not add the one that moved under it', async () => {
     let now = 9000;
     t.mock.method(Date, 'now', () => now);
-    await tap('B 편집');
+    await tap('B 수정');
     await tap('운동 추가');
     await type(exercise, '풀');
     await tap('풀업');
@@ -1352,7 +1352,7 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('a new exercise left half-typed comes back after a kill, also over an untouched routine', async () => {
-    for (const open of ['새 루틴', 'A 편집']) {
+    for (const open of ['새 루틴', 'A 수정']) {
       await tap(open);
       await tap('운동 추가');
       await type(exercise, 'Half ro');
@@ -1369,7 +1369,7 @@ test('routine drafts on the phone', async t => {
       get('운동 추가 · Half ro');
       await back();
     }
-    await tap('A 편집');
+    await tap('A 수정');
     await type(exercise, 'Half row');
     await tap('추가');
     await back();
@@ -1386,7 +1386,7 @@ test('routine drafts on the phone', async t => {
   });
 
   await t.test('a half-typed exercise is retried after a failed write, and goes with the routine it was saved with', async () => {
-    await tap('A 편집');
+    await tap('A 수정');
     await tap('운동 추가');
     phone.fail = key;
     await type(exercise, 'Half ro');
@@ -1398,7 +1398,7 @@ test('routine drafts on the phone', async t => {
     await restart();
     // The list has looked through the drafts by now. The routine itself is as it was saved.
     assert.ok(drafts()['routine:one']);
-    await tap('A 편집');
+    await tap('A 수정');
     assert.equal(input(exercise), 'Half ro');
     await tap('닫기');
     await type(name, 'A+');
@@ -1434,7 +1434,7 @@ test('routine drafts on the phone', async t => {
     await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, {
       ...original, id: 'log', start: 1000, end: 2000, blocks: [[['Known', Array.from({ length: 5 }, () => ['20', '8', 150, true])]]],
     })); });
-    await tap('A 편집');
+    await tap('A 수정');
     await tap('운동 추가');
     get('기본 휴식 90초');
     await type(exercise, 'Before');
@@ -1470,7 +1470,7 @@ test('routine drafts on the phone', async t => {
     await act(unbindPreferences);
     assert.equal(phone.disk.has('dayframe-workout-rest'), false);
     await act(() => bindPreferences('second', 'first'));
-    await tap('B 편집');
+    await tap('B 수정');
     await tap('운동 추가');
     get('기본 휴식 90초');
     await act(() => writePreference('dayframe-workout-rest', 'damaged'));
@@ -1487,7 +1487,7 @@ test('routine drafts on the phone', async t => {
     for (const broken of ['{', '{"version":0,"owner":"first","drafts":{"new":{}}}', 'null']) {
       phone.disk.set(key, broken);
       await restart();
-      await tap('A 편집');
+      await tap('A 수정');
       assert.equal(input(), 'A');
       await back();
       await tap('새 루틴');

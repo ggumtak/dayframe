@@ -530,7 +530,7 @@ export default function Search() {
       pinned: viewPinned,
     });
     setSavingView(false);
-    showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`, { why: 'unseen' });
+    showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했어요.` : `‘${trimmed}’ 필터를 저장했어요.`, { why: 'unseen' });
   };
 
   const anySheetOpen = !!managingTag || !!inspectingDone || !!sheets.scheduling || !!sheets.menu || savingView;
@@ -885,14 +885,14 @@ export default function Search() {
                           </View>
                           <View style={styles.doneSelectActions}>
                             <Pressable
-                              accessibilityRole="button" accessibilityLabel={allDoneSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
+                              accessibilityRole="button" accessibilityLabel={allDoneSelected ? '모두 해제' : '모두 선택'} hitSlop={8}
                               onPress={() => {
                                 haptic.tap();
                                 rawSelection.clear();
                                 setDoneSelectedKeys(allDoneSelected ? new Set() : new Set(completedEntries.map((entry) => entry.key)));
                               }}
                               style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '해제' : '전체'}</Txt>
+                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '해제' : '모두'}</Txt>
                             </Pressable>
                             <Pressable
                               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneReopenableEntries.length}개 다시 열기`}
@@ -968,7 +968,7 @@ export default function Search() {
           ) : (
             <EmptyState
               icon="search" art={<EmptySearch size={EMPTY_ART} />}
-              title="검색 결과 없음"
+              title="검색 결과가 없어요."
               action={filterList.length > 0 && !query.trim() && includeCompleted ? (
                 <Button label="필터 해제" kind="secondary" onPress={() => setQuickFilters(new Set())} />
               ) : !includeCompleted ? (

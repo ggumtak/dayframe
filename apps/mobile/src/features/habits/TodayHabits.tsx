@@ -268,7 +268,7 @@ export function useHabitDays(
         const prevCount = todayLog?.count ?? 0;
         haptic.tap();
         actions.setLog({ habitId: habit.id, date, status: 'skipped', count: 0 });
-        showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 건너뛰었습니다.`, () => {
+        showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 건너뛰었어요.`, () => {
           actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
         });
       };
@@ -307,7 +307,7 @@ export function useHabitDays(
       const partialSetBadge = formatHabitSetBadge(setProgress);
       const durationPart = pomodoro
         ? pomodoro.subjects && pomodoro.subjects.length >= 2
-          ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
+          ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 집중 (${pomodoro.subjects.length}과목)`
           : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
         : meta?.minutes
           ? minutesLabel(meta.minutes)
@@ -427,7 +427,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
       return { key: 'focus', icon: 'play', label: '집중', color: colors.accent, foreground: colors.onAccent };
     }
     if (kind === 'schedule' || kind === 'tomorrow') {
-      return { key: 'adjust', icon: 'sliders', label: '조절', color: colors.textMuted, foreground: colors.background };
+      return { key: 'adjust', icon: 'sliders', label: '기록 조절', color: colors.textMuted, foreground: colors.background };
     }
     if (kind === 'delete' && allowSkip) {
       return { key: 'skip', icon: 'skip-forward', label: '건너뛰기', color: colors.textMuted, foreground: colors.background };
@@ -573,7 +573,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
             ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${habit.name} 단일 시작`}
+              accessibilityLabel={`${habit.name}만 시작`}
               hitSlop={compact ? 0 : 6}
               onPressIn={() => closeOtherOpenSwipe(swipeToken)}
               onPress={() => {

@@ -51,7 +51,7 @@ const RestoreRotation = memo(function RestoreRotation({ owner, book }: { owner: 
   }, [copy]);
   if (!row?.base || !previous || !copy) return null;
   if (row.pending || Number(copy.revision) !== row.revision - 1) {
-    return <Txt variant="small" tone="muted">새로 편집한 루틴이 있어 이전판으로 덮어쓸 수 없어요.</Txt>;
+    return <Txt variant="small" tone="muted">새로 수정한 루틴이 있어 이전 루틴으로 되돌릴 수 없어요.</Txt>;
   }
   const names = previous.rows.flatMap(r => 'deleted' in r ? [] : [r.name]).slice(0, 12);
   async function restore() {
@@ -68,7 +68,7 @@ const RestoreRotation = memo(function RestoreRotation({ owner, book }: { owner: 
     finally { setBusy(false); }
   }
   return <>
-    <Option label="비서가 바꾸기 전 루틴 복원" run={() => { if (!busy) setConfirm(row.revision); }} />
+    <Option label="에일리가 바꾸기 전 루틴 복원" run={() => { if (!busy) setConfirm(row.revision); }} />
     <ConfirmSheet visible={confirm === row.revision} title="이전 루틴으로 바꿀까요?"
       message={(names.join(' → ') || '빈 루틴 목록') + '으로 되돌리고 현재 목록을 보관해요.'}
       confirmLabel="복원" confirmKind="primary" icon="rotate-ccw" onClose={() => setConfirm(undefined)} onConfirm={() => void restore()} />
@@ -163,7 +163,7 @@ function Workout({ owner }: { owner: string }) {
   const remove = useCallback((entry: Entry) => {
     expand('');
     void change(b => saveEntry(b, null, entry)).then(() => {
-      showToast(past ? '운동 기록 삭제' : '루틴 삭제', {
+      showToast(past ? '운동 기록을 삭제했어요.' : '루틴을 삭제했어요.', {
         actionLabel: '실행 취소',
         onAction: () => { void change(b => restoreEntry(b, entry)).catch(error); },
       });
@@ -172,7 +172,7 @@ function Workout({ owner }: { owner: string }) {
   const create = () => { selectLog(undefined); open(openDraft(null, false, [])); };
   useAddShortcut(book && !pending && !active && !edit && !sort && showRoutines ? create : undefined);
   if (!book) return <Screen><Header title="운동" />{book === null || failed ? <Card style={styles.stack}>
-    <Txt accessibilityRole="alert">운동 기록을 읽을 수 없어 원본을 보호하고 있어요.</Txt>
+    <Txt accessibilityRole="alert">운동 기록을 불러오지 못했어요. 원본은 그대로 두고 있어요.</Txt>
     <Option label="다시 시도" run={() => { fail(false); retryWorkouts(owner); retry(n => n + 1); }} />
   </Card> : <Loading />}</Screen>;
   if (pending) return <Screen><Header title={programCopy.workout} /><Loading /></Screen>;
@@ -229,7 +229,7 @@ function Workout({ owner }: { owner: string }) {
         <Txt tone="muted">{past ? '아직 운동 기록이 없어요.' : '아직 저장한 루틴이 없어요.'}</Txt>
         {!past && <Button icon="plus" label="새 루틴" onPress={create} />}
       </Card> : showRoutines && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'space-between' }]}>
-        <Txt variant="section" accessibilityRole="header">분할 순서</Txt>
+        <Txt variant="section" accessibilityRole="header">루틴 순서</Txt>
         <View style={[styles.wrap, { flexShrink: 1 }]}>
           <Link text="+ 새 루틴" label="새 루틴" run={create} />
           {plans.length > 1 && <Link text="순서 바꾸기" label="루틴 순서 바꾸기" run={() => sorting(true)} />}
@@ -273,7 +273,7 @@ const ProgramLog = memo(function ProgramLog({ log, today, open }: { log: Session
   </Card>;
 });
 const names = (entry: Entry) => entry.blocks.flat().slice(0, 20).map(([label]) => exerciseInfo(label).name).join(' · ');
-const size = (entry: Entry) => [entry.blocks.flat().length + '종목', entry.blocks.flat().flatMap(e => e[1]).length + '세트'];
+const size = (entry: Entry) => [entry.blocks.flat().length + '가지 운동', entry.blocks.flat().flatMap(e => e[1]).length + '세트'];
 const minutes = ({ start, end }: { start: number; end: number }) => Math.floor((end - start) / 60000) + '분';
 const progress = (sets: { done: boolean }[]) => sets.filter(s => s.done).length + '/' + sets.length + '세트';
 
@@ -286,7 +286,7 @@ type RoutineProps = {
 
 function RoutineLinks({ entry, past, remove, change, expand, open }: Pick<RoutineProps, 'entry' | 'remove' | 'change' | 'expand' | 'open'> & { past?: boolean }) {
   return <View style={[styles.wrap, { justifyContent: 'flex-end' }]}>
-    <Link text="편집" run={() => { expand(''); open(entry); }} />
+    <Link text="수정" run={() => { expand(''); open(entry); }} />
     {!past && <Link text="복제" run={() => {
       expand('');
       void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' })).catch(error);
@@ -300,7 +300,7 @@ function NextRoutine({ entry, place, expanded, start, ...row }: RoutineProps) {
   const { fontScale } = useWindowDimensions();
   return <Card style={{ paddingVertical: 12, gap: 6 }}>
     <View style={[styles.row, { alignItems: 'flex-start', marginRight: -8 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + ' 편집'} accessibilityValue={{ text: ['다음 운동', ...size(entry)].join(', ') }}
+      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + ' 수정'} accessibilityValue={{ text: ['다음 운동', ...size(entry)].join(', ') }}
         onPress={() => { row.expand(''); row.open(entry); }} style={[styles.fill, { gap: 2, minHeight: 48 }]}>
         <View style={[styles.wrap, { rowGap: 0 }]}>
           <Txt variant="smallStrong" tone="accent">다음 운동</Txt>
@@ -332,7 +332,7 @@ const RoutineRow = memo(function RoutineRow({ entry, place, past, today, dayStar
   const free = past && entry.name === programCopy.free ? names(entry) : '';
   return <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
     <View style={styles.row}>
-      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (past ? ' 기록 열기' : ' 편집')}
+      <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (past ? ' 기록 열기' : ' 수정')}
         accessibilityValue={{ text: [...summary, free].filter(Boolean).join(', ') }}
         onPress={() => { row.expand(''); row.open(entry); }} style={[styles.fill, styles.line, { paddingLeft: 4, paddingVertical: 4 }]}>
         {place !== undefined && <Txt variant="section" tone="muted" tabular style={{ minWidth: 20 }}>{place}</Txt>}

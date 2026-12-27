@@ -50,9 +50,9 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
   );
 }
 
-const MARKER_FAILED = '다짐이 바뀌어 표시를 변경하지 못했어요.';
+const MARKER_FAILED = '다짐이 바뀌어 표시를 바꾸지 못했어요.';
 /** Only one 다짐 stands on 할 일 at a time. Taking it off keeps the 다짐. */
-const TODAY_LABEL = { off: '할 일에 띄우기', on: '할 일에서 내리기' };
+const TODAY_LABEL = { off: '할 일에 표시', on: '할 일에서 숨기기' };
 
 /** Drawn again only when it changes itself: the list can hold years of entries. */
 const InsightRow = memo(function InsightRow({
@@ -400,7 +400,7 @@ export function InsightView({
           ) : null}
           {!all.length ? (
             <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>
-              깨달음·다짐 없음
+              아직 깨달음이나 다짐이 없어요.
             </Txt>
           ) : !shown.length ? (
             <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>찾는 기록이 없어요.</Txt>
@@ -425,7 +425,7 @@ export function InsightView({
             <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
             <View style={{ flex: 1 }} />
             <Pressable accessibilityRole="button" hitSlop={8} onPress={toggleAll}>
-              <Txt variant="smallStrong" tone="muted">{allSelected ? '선택 해제' : '전체 선택'}</Txt>
+              <Txt variant="smallStrong" tone="muted">{allSelected ? '모두 해제' : '모두 선택'}</Txt>
             </Pressable>
             <Pressable accessibilityRole="button" hitSlop={8} onPress={exitSelecting} style={{ marginLeft: space.md }}>
               <Txt variant="smallStrong">닫기</Txt>
@@ -441,8 +441,8 @@ export function InsightView({
             />
             <BatchButton
               icon="repeat"
-              label="유형 변경"
-              accessibilityLabel="깨달음 또는 다짐으로 유형 변경"
+              label="유형 바꾸기"
+              accessibilityLabel="깨달음 또는 다짐으로 유형 바꾸기"
               onPress={() => {
                 haptic.tap();
                 setKindSheetOpen(true);
@@ -463,7 +463,7 @@ export function InsightView({
         </View>
       ) : null}
 
-      <Sheet visible={selecting && kindSheetOpen} onClose={() => setKindSheetOpen(false)} title="유형 변경">
+      <Sheet visible={selecting && kindSheetOpen} onClose={() => setKindSheetOpen(false)} title="유형 바꾸기">
         {KINDS.map((value) => (
           <Row
             key={value}
@@ -543,7 +543,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                 setCanSave(Boolean(next.trim()));
               }}
               multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
-              accessibilityLabel="내용 고치기"
+              accessibilityLabel="내용 수정"
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
             <View style={styles.row}>
               {item.kind === 'resolve' ? (

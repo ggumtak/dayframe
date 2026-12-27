@@ -146,8 +146,8 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
     for (const done of restored) flow.uncomplete(done.completion.task, done.completion.occurrence_due_at);
     haptic.tap();
     const message = entries.length === 1
-      ? `‘${entries[0].task.title}’${josa(entries[0].task.title, '을/를')} 할 일로 되돌렸습니다.`
-      : `완료한 할 일 ${entries.length}개를 다시 열었습니다.`;
+      ? `‘${entries[0].task.title}’${josa(entries[0].task.title, '을/를')} 할 일로 되돌렸어요.`
+      : `완료한 할 일 ${entries.length}개를 다시 열었어요.`;
     showToast(message, {
       actionLabel: '실행 취소',
       onAction: () => {
@@ -198,13 +198,13 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
           </View>
           <View style={styles.selectActions}>
             <Pressable
-              accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
+              accessibilityRole="button" accessibilityLabel={allSelected ? '모두 해제' : '모두 선택'} hitSlop={8}
               onPress={() => {
                 haptic.tap();
                 setSelectedKeys(allSelected ? new Set() : new Set(rows.map((row) => row.entry.key)));
               }}
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="smallStrong" tone="muted" style={styles.strong}>{allSelected ? '해제' : '전체'}</Txt>
+              <Txt variant="smallStrong" tone="muted" style={styles.strong}>{allSelected ? '해제' : '모두'}</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 다시 열기`}

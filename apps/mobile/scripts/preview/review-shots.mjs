@@ -34,9 +34,9 @@ const largeReview = largeText + `document.addEventListener('DOMContentLoaded', (
 
 export default [
   { name: 'review-summary', ...review, steps: [
-    ...past, { snap: 'compact' }, expand, tap('원문 보기'), { expectText: rawText }, { snap: 'both' },
+    ...past, { snap: 'compact' }, expand, tap('원래 글 보기'), { expectText: rawText }, { snap: 'both' },
     tap('1번 실수 개선 방법'), { fill: { label: '1번 실수 개선 방법', value: '일어나면 루틴부터 확인하기' } },
-    collapse, { expectText: rawText }, tap('원문 접기'), { expectText: '일어나면 루틴부터 확인하기' },
+    collapse, { expectText: rawText }, tap('원래 글 접기'), { expectText: '일어나면 루틴부터 확인하기' },
   ] },
   { name: 'review-summary-large', ...review, viewport: { width: 320, height: 780 },
     initScript: rpc + largeReview, steps: [...past, { scroll: 250 }, { snap: 'compact' }, expand] },
@@ -60,7 +60,7 @@ export default [
       await page.getByText(/^최근 확인/).first().waitFor({ timeout: 8000 });
       await new Promise(done => setTimeout(done, 300));
       const rows = await page.evaluate(() => [...document.querySelectorAll('[aria-label]')].filter(el => el.children.length === 3
-        && /^(이메일|시간대|할 일 · 습관|마지막 동기화|일기 · 개인 기록) /.test(el.ariaLabel)).map(el => {
+        && /^(이메일|표준 시간대|할 일 · 습관|마지막 동기화|일기 · 개인 기록) /.test(el.ariaLabel)).map(el => {
         const [name, value] = [...el.children].slice(1).map(child => child.getBoundingClientRect()), text = el.children[2];
         return { row: el.ariaLabel, cut: text.scrollWidth > text.clientWidth || value.right > innerWidth || name.right > innerWidth,
           narrow: value.height > 100, beside: Math.abs(name.top + name.bottom - value.top - value.bottom) < 4 };

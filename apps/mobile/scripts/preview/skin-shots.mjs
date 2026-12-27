@@ -49,7 +49,7 @@ const simple = [{ expectText: '솜별 워터', noSettle: true }, { expectText: '
   { rejectText: '둥근 거품으로', noSettle: true }, { rejectText: '보라색 병부터', noSettle: true }];
 const bottomTab = name => ({ measure: page => page.getByRole('tab', { name, exact: true }).last().click({ timeout: 4000 }) });
 const verifyReturn = { measure: async page => {
-  if (await page.getByText("'출근하는 날' 습관을 보고 있어요", { exact: true }).count() !== 1) throw Error('Day filter reset');
+  if (await page.getByText("'출근하는 날' 습관을 보고 있어요.", { exact: true }).count() !== 1) throw Error('Day filter reset');
   if (!await page.evaluate(() => window.habitList?.isConnected && window.habitList.scrollTop === window.habitOffset)) {
     throw Error('Habit scroll position changed');
   }
@@ -77,7 +77,7 @@ const scrollReader = { measure: page => page.getByText('자세히', { exact: tru
 }) };
 const screens = [
   ['draft', '/skin', [
-    tap('루틴 편집'), { fill: { label: '전체 제목', value: '달빛 정원' } },
+    tap('루틴 수정'), { fill: { label: '전체 제목', value: '달빛 정원' } },
     bottomTab('습관'), { rejectText: '달빛 정원' }, section('피부'),
     { measure: async page => {
       if (await page.getByLabel('전체 제목').inputValue({ timeout: 3000 }) !== '달빛 정원') throw Error('Draft lost');
@@ -103,7 +103,7 @@ const screens = [
   ['week', '/habits?section=skin', [tap('저녁 1. 별사탕 폼'), snap('evening'), text('일주일')]],
   ['grid', '/skin', [text('자세히'), tap('구름섬 목록'), scrollReader]],
   ['table', '/skin', [text('자세히'), tap('바구니 목록'), scrollReader]],
-  ['edit', '/skin', [tap('루틴 편집'), snap('top'), { scroll: 540 }]],
+  ['edit', '/skin', [tap('루틴 수정'), snap('top'), { scroll: 540 }]],
 ];
 const broken = { ...storage, ['local/skin-v1/' + USER_ID + '/dayframe-skin-v1']: '{' };
 const views = [360, 320].flatMap(width => [false, true].flatMap(large => screens.filter(([name]) =>

@@ -104,7 +104,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   }, [canCancel, cancelEdit]);
 
   const failed = useCallback((reason: unknown) => {
-    setError(reason instanceof StaleWishError ? '다른 기기에서 변경됐어요. 최신 내용을 확인해 주세요.'
+    setError(reason instanceof StaleWishError ? '다른 기기에서 수정됐어요. 최신 내용을 확인해 주세요.'
       : '저장하지 못했어요. 기기 저장 공간을 확인해 주세요.');
   }, []);
 
@@ -138,7 +138,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
   // With nothing to save yet, the key puts the cursor where the text goes.
   useAddShortcut(!rows || editing ? undefined : text.trim() ? save : () => input.current?.focus(), { typing: 'any' });
 
-  const note = editing?.alternatives?.length ? '저장하면 지금 편집 중인 제목만 남아요.'
+  const note = editing?.alternatives?.length ? '저장하면 지금 수정 중인 제목만 남아요.'
     : owner.startsWith('self-check-') ? '이 기기에만 저장'
       : syncStatus === SYNC_OFFLINE || syncStatus === SYNC_RETRY ? syncStatus : '';
   const completed = rows?.filter(row => row.done).length ?? 0;
@@ -175,7 +175,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
               <TextInput ref={input}
                 key={editing?.id ?? 'new'} autoFocus={!!editing} selectTextOnFocus={!!editing}
                 accessibilityLabel={editing ? '버킷리스트 수정' : '버킷리스트 입력'}
-                value={text} placeholder="해보고 싶은 일"
+                value={text} placeholder="버킷리스트 입력"
                 onChangeText={value => { draftVersion.current++; (editing ? setEdited : setDraft)(value); }}
                 placeholderTextColor={colors.textMuted} maxLength={300}
                 style={[type.body, styles.field, { color: colors.text }]}
@@ -189,7 +189,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
             </View> : null}
             {rows.length > 0 && (
               <View style={styles.summary}>
-                <Txt variant="smallStrong" tone="muted">소망 {rows.length}개</Txt>
+                <Txt variant="smallStrong" tone="muted">버킷리스트 {rows.length}개</Txt>
                 <Txt variant="smallStrong" tone="accent" tabular>{completed}개 완료</Txt>
               </View>
             )}
@@ -203,7 +203,7 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
                     <View style={[styles.star, { backgroundColor: colors.accentSoft }]}>
                       <Icon name="star" size={26} color={colors.accentText} />
                     </View>
-                    <Txt variant="bodyStrong" style={styles.center}>첫 번째 소망을 적어보세요</Txt>
+                    <Txt variant="bodyStrong" style={styles.center}>첫 번째 버킷리스트를 적어 보세요.</Txt>
                   </View>
                 )}
               </ScrollView>
@@ -211,8 +211,8 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
           </>
         )}
       </ScreenKeyboardAvoid>
-      <ConfirmSheet visible={!!deleting} title="소망을 삭제할까요?"
-        message={`‘${deleting?.title}’을 같은 계정의 모든 기기에서 삭제해요. 되돌릴 수 없어요.`}
+      <ConfirmSheet visible={!!deleting} title="이 버킷리스트를 삭제할까요?"
+        message={`‘${deleting?.title}’ 항목을 같은 계정의 모든 기기에서 삭제해요. 삭제하면 되돌릴 수 없어요.`}
         onClose={() => setDeleting(undefined)} onConfirm={confirmDelete} />
     </>
   );
@@ -238,7 +238,7 @@ function WishRow({ item, editing, onToggle, onEdit, onDelete, linked }: {
         {item.alternatives?.map(title => (
           <Pressable key={title} accessibilityRole="button" onPress={() => { if (!pressBlocked()) onEdit(title); }}
             style={styles.alternative}>
-            <Txt variant="small" tone="accent">다른 수정본으로 편집</Txt>
+            <Txt variant="small" tone="accent">다른 기기 기록으로 수정</Txt>
             <Txt variant="small">{title}</Txt>
           </Pressable>
         ))}

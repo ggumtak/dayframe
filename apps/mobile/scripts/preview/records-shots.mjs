@@ -75,7 +75,7 @@ export default [
   })),
   // A diary the phone can't read, or one day of it, is missing from a backup. The owner hears of it.
   ...[
-    ['ok', diaryDays({}), /백업 파일을 저장했어요|기기에 있는 자료만 저장했어요/],
+    ['ok', diaryDays({}), /백업 파일을 저장했어요|기기에 있는 데이터만 저장했어요/],
     ['day', diaryDays({ '2026-01-02': { version: 9 } }), /일부 글은 읽을 수 없어/],
     ['damaged', '{"broken', /일부 글은 읽을 수 없어/],
   ].map(([name, diary, said]) => ({

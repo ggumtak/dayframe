@@ -12,8 +12,8 @@ const WRONG_KEY = 'sk-ant-api03-wrong' + 'x'.repeat(60) + 'zzzz';
 const NO_FALLBACK_KEY = 'sk-ant-api03-nofallback' + 'x'.repeat(60) + 'abcd';
 
 export const saveKey = (key = KEY) => [
-  { click: { label: '먼저 키를 저장해 주세요' } },
-  { fill: { label: 'Anthropic 키', value: key } },
+  { click: { label: '먼저 AI 연결 키를 저장해 주세요' } },
+  { fill: { label: 'AI 연결 키', value: key } },
   { click: { label: '저장' } },
   { wait: 300 },
   { click: { label: '뒤로' } },
@@ -27,8 +27,8 @@ const log = { ...paper, id: 'moon', start: Date.now() - 1000, end: Date.now() };
 const prefix = 'local/workout-v1/' + USER_ID + '/dayframe-workout-v1';
 const page = row => JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows: [row] } });
 const workoutRequest = (message, text) => [
-  { click: { label: '자료' } }, { click: { label: '운동' } },
-  { fill: { label: '자유 부탁 메시지', value: message + text } }, { click: { label: '보내기' } },
+  { click: { label: '기록' } }, { click: { label: '운동' } },
+  { fill: { label: '자유 대화 메시지', value: message + text } }, { click: { label: '보내기' } },
   { expectText: text }, { click: { label: '선택한 1개 적용' } },
 ];
 
@@ -37,75 +37,75 @@ export default [
     'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
     [prefix]: page(paper), [prefix + '-' + new Date(log.start).toISOString().slice(0, 7)]: page(log),
   }, steps: [
-    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(), { click: { label: '자유 부탁' } },
+    { click: { label: 'AI 비서 에일리 열기' } }, ...saveKey(), { click: { label: '자유 대화' } },
     ...workoutRequest('오늘 종이별 돌리기 메모: ', '별빛이 고르게 번졌다.'),
     ...workoutRequest('종이별 돌리기 팁: ', '별을 천천히 돌리기'),
     { click: { label: '뒤로' } }, { click: { label: '뒤로' } }, { click: { label: '종이행성 시작' } },
     { expectText: '지난번: 별빛이 고르게 번졌다.' }, { expectText: '팁 별을 천천히 돌리기' },
   ] },
   { name: 'ai-hub-no-key', path: '/assistant' },
-  { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: '에일리 AI 비서 열기' } }, ...saveKey()] },
+  { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()] },
   { name: 'ai-find-screen', path: '/assistant', steps: [
     { click: { label: '화면 찾기' } }, { fill: { label: '기능 또는 설정 검색', value: '알림' } },
   ] },
   { name: 'ai-change-tabs', path: '/', steps: [
-    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(),
+    { click: { label: 'AI 비서 에일리 열기' } }, ...saveKey(),
     { fill: { label: '무엇을 도와드릴까요?', value: '집중 탭을 두 번째로 옮기고 설정 열어 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
   ] },
   { name: 'ai-tabs-applied', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '집중 탭을 두 번째로 옮기고 설정 열어 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 }, { click: { label: '선택한 2개 적용' } }, { wait: 500 },
+    { click: { label: '자유 대화' } }, { wait: 600 }, { click: { label: '선택한 2개 적용' } }, { wait: 500 },
   ] },
   { name: 'ai-focus-preview', path: '/focus', viewport: { width: 320, height: 700 }, steps: [
-    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(), { click: { text: '집중 시작' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: 'AI 비서 에일리 열기' } }, ...saveKey(), { click: { text: '집중 시작' } },
+    { click: { label: '자유 대화' } }, { wait: 600 },
   ] },
   { name: 'ai-view-settings', path: '/assistant', viewport: { width: 320, height: 900 }, steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '화면 보기 설정을 정리해 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 }, { expectText: '→ 오전 8:30 ~ 자정' },
+    { click: { label: '자유 대화' } }, { wait: 600 }, { expectText: '→ 오전 8:30 ~ 자정' },
   ] },
   { name: 'ai-view-settings-applied', path: '/', steps: [
-    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(),
+    { click: { label: 'AI 비서 에일리 열기' } }, ...saveKey(),
     { fill: { label: '무엇을 도와드릴까요?', value: '화면 보기 설정을 정리해 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 }, { click: { label: '선택한 7개 적용' } }, { wait: 700 },
+    { click: { label: '자유 대화' } }, { wait: 600 }, { click: { label: '선택한 7개 적용' } }, { wait: 700 },
     { click: { label: '뒤로' } }, { click: { label: '뒤로' } }, { wait: 400 }, { expectText: '이번 주' },
   ] },
   { name: 'ai-key-empty', path: '/ai-key' },
-  { name: 'ai-key-saved', path: '/ai-key', steps: [{ fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }] },
+  { name: 'ai-key-saved', path: '/ai-key', steps: [{ fill: { label: 'AI 연결 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }] },
   { name: 'ai-key-checked', path: '/ai-key', steps: [
-    { fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }, { click: { label: '연결 확인' } }, { wait: 400 },
+    { fill: { label: 'AI 연결 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }, { click: { label: '연결 확인' } }, { wait: 400 },
   ] },
   { name: 'ai-hub', path: '/assistant', steps: saveKey() },
   { name: 'ai-ask-long', path: '/assistant', viewport: { width: 320, height: 800 }, steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '아침 루틴을 지키는 다짐을 제안해 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 }, { scroll: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 }, { scroll: 600 },
   ] },
   { name: 'ai-ask-preview', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
   ] },
   { name: 'ai-ask-delete-habit', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '이불 빨래 습관 삭제해줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
   ] },
   { name: 'ai-ask-delete-list-confirm', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '업무 목록 삭제해줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
     { click: { label: '선택한 1개 삭제 확인' } }, { wait: 400 },
   ] },
   { name: 'ai-ask-pomodoro-chain', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '아침 발성연습 뽀모도로 25/5 2세트 넣고 다음 루틴으로 독서 연결해줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
   ] },
   { name: 'ai-ask-manage-sheet', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
     { click: { label: '대화 관리' } }, { wait: 400 },
   ] },
   { name: 'ai-hub-with-chat', path: '/assistant', steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '자유 대화' } }, { wait: 600 },
     { click: { label: '뒤로' } }, { wait: 400 },
   ] },
   { name: 'ai-organize-need-key', path: '/assistant/organize' },
@@ -115,7 +115,7 @@ export default [
   ] },
   { name: 'ai-organize-edit', path: '/assistant', steps: [
     ...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
-    { click: { label: '치과 예약 전화하기 고치기' } }, { wait: 500 },
+    { click: { label: '치과 예약 전화하기 수정' } }, { wait: 500 },
   ] },
   { name: 'ai-plan-input', path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }] },
   { name: 'ai-plan-preview', now: MORNING, path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
@@ -151,9 +151,9 @@ export default [
   { name: 'entry-plan-day-sheet', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'entry-task-menu', path: '/', steps: [{ hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 }, { scroll: 300 }] },
   { name: 'entry-task-menu-breakdown', path: '/assistant', steps: [
-    // A long press on 오늘 selects the row (DESIGN.md law 2); AI로 쪼개기 is under the BatchBar's 더보기.
+    // A long press on 오늘 selects the row (DESIGN.md law 2); AI로 쪼개기 is under the BatchBar's 더 보기.
     ...saveKey(), { click: { label: '뒤로' } }, { hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 },
-    { click: { label: '더 많은 작업' } }, { wait: 400 }, { click: { text: 'AI로 쪼개기' } }, { wait: 800 },
+    { click: { label: '더 많은 기능' } }, { wait: 400 }, { click: { text: 'AI로 쪼개기' } }, { wait: 800 },
   ] },
   { name: 'entry-task-detail-more', path: '/task/' + ids.detailTask, steps: [{ click: { label: '더 보기' } }, { wait: 500 }] },
   { name: 'entry-task-detail-breakdown', path: '/task/' + ids.detailTask, steps: [

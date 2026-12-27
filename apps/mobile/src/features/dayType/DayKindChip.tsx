@@ -24,7 +24,7 @@ export function applyDayKindWithUndo(isoDate: string, next: DayKind, dayLabel = 
   const usual = weekdayKind(isoWeekday(isoDate), state.week, state.custom, state.hiddenBuiltins);
   setDayKind(isoDate, next === usual ? null : next);
   const label = dayKindLabel(next, state.custom, state.hiddenBuiltins);
-  showToast(`${dayLabel}${josa(dayLabel, '을/를')} ${label}${josa(label, '으로/로')} 했어요.`, {
+  showToast(`${dayLabel}${josa(dayLabel, '을/를')} ${label}${josa(label, '으로/로')} 정했어요.`, {
     actionLabel: '실행 취소',
     onAction: () => setDayKind(isoDate, before),
   });

@@ -10,7 +10,7 @@ export const exceeds = (left: Left, agreed: Left) => left.waiting.some((id) => !
 
 export const unsentCopy = {
   title: ({ waiting, rejected }: Left) => (waiting.length ? `바뀐 내용 ${waiting.length + rejected.length}개를 보내지 못했어요`
-    : rejected.length ? `빠른 추가 할 일 ${rejected.length}개는 고쳐야 저장돼요` : '위젯에서 보낼 할 일 확인이 안 돼요'),
+    : rejected.length ? `빠른 추가 할 일 ${rejected.length}개는 고쳐야 저장돼요` : '위젯에서 보낼 할 일을 확인하지 못했어요'),
   message: ({ waiting, rejected, unreadable }: Left) => [
     waiting.length ? '지금 로그아웃하면 이 내용은 영영 사라져요. 인터넷 연결을 확인하고 잠시 뒤에 다시 시도해 주세요.' : null,
     rejected.length ? waiting.length ? '일부 할 일은 그대로 저장할 수 없어 빠른 추가에서 고쳐야 하고, 로그아웃하면 사라져요.'

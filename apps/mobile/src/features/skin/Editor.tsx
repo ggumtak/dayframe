@@ -65,13 +65,13 @@ function List<T>({ items, name, set, children, minimum = 0 }: {
 function TableEditor({ rows, set }: { rows: string[][]; set: (rows: string[][]) => void }) {
   const width = rows[0].length;
   return <>
-    <List items={rows} name="행" set={set} minimum={2}>{(row, change, i) => row.map((value, j) =>
-      <Field key={j} label={i ? (i + 1) + '행 ' + (j + 1) + '열' : '열 제목 ' + (j + 1)} value={value}
+    <List items={rows} name="가로줄" set={set} minimum={2}>{(row, change, i) => row.map((value, j) =>
+      <Field key={j} label={i ? '가로줄 ' + (i + 1) + ' 세로줄 ' + (j + 1) : '세로줄 제목 ' + (j + 1)} value={value}
         change={v => change(row.map((cell, k) => j === k ? v : cell))} />)}</List>
     <View style={styles.wrap}>
-      <Button label="행 추가" kind="secondary" onPress={() => set([...rows, rows[0].map(() => '')])} />
-      {width < maxTableColumns && <Button label="열 추가" kind="secondary" onPress={() => set(rows.map(row => [...row, '']))} />}
-      {width > 2 && <Remove name="마지막 열" remove={() => set(rows.map(r => r.slice(0, -1)))} />}
+      <Button label="가로줄 추가" kind="secondary" onPress={() => set([...rows, rows[0].map(() => '')])} />
+      {width < maxTableColumns && <Button label="세로줄 추가" kind="secondary" onPress={() => set(rows.map(row => [...row, '']))} />}
+      {width > 2 && <Remove name="마지막 세로줄" remove={() => set(rows.map(r => r.slice(0, -1)))} />}
     </View>
   </>;
 }
@@ -79,7 +79,7 @@ function TableEditor({ rows, set }: { rows: string[][]; set: (rows: string[][]) 
 function BlocksEditor({ blocks, set }: { blocks: Block[]; set: (next: Block[]) => void }) {
   const add = (block: Block) => set([...blocks, block]);
   return <>
-    <List items={blocks} name="블록" set={set}>{(b, update) => {
+    <List items={blocks} name="내용" set={set}>{(b, update) => {
       if ('paragraph' in b) return <Field label="문단" value={b.paragraph} change={paragraph => update({ paragraph })} />;
       if ('table' in b) return <TableEditor rows={b.table} set={table => update({ table })} />;
       if ('bullets' in b) return <>
@@ -94,7 +94,7 @@ function BlocksEditor({ blocks, set }: { blocks: Block[]; set: (next: Block[]) =
       </>;
     }}</List>
     <Divider />
-    <Txt variant="smallStrong" tone="muted">블록 추가</Txt>
+    <Txt variant="smallStrong" tone="muted">내용 추가</Txt>
     <View style={styles.wrap}>
       <Button kind="secondary" label="문단" onPress={() => add({ paragraph: '' })} />
       <Button kind="secondary" label="목록" onPress={() => add({ bullets: [''] })} />
@@ -181,7 +181,7 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
     }
   }
   return <>
-    <Header title="편집" left={<IconButton name="x" label="닫기" onPress={() => { if (!busy) confirm(true); }} />}
+    <Header title="수정" left={<IconButton name="x" label="닫기" onPress={() => { if (!busy) confirm(true); }} />}
       right={<Button label="저장" kind="ghost" onPress={submit} loading={busy} />} />
     {error ? <Txt accessibilityRole="alert" tone="danger" style={{ padding: space.sm }}>{error}</Txt> : null}
     <ScreenKeyboardAvoid>
@@ -193,7 +193,7 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
         <WeekEditor doc={doc} patch={patch} />
         {doc.routines.map((s, i) => <SectionEditor key={s.id} value={s} label={'루틴 ' + (i + 1)} initial={!i}
           set={v => patch({ routines: doc.routines.map(a => a === s ? v : a) })}
-          message={doc.week.some(pair => pair.includes(s.id)) ? '이 루틴이 있는 시간은 남은 첫 루틴으로 바뀌어요.' : undefined}
+          message={doc.week.some(pair => pair.includes(s.id)) ? '이 루틴을 쓰는 시간은 남은 첫 루틴으로 바뀌어요.' : undefined}
           remove={doc.routines.length > 1 ? () => {
             const routines = doc.routines.filter(a => a !== s);
             const keep = (id: string) => id === s.id ? routines[0].id : id;
@@ -219,7 +219,7 @@ export function Editor({ owner, doc, base, close, saved, onDraft }: {
         <Card><Field label="마무리 글 (선택)" value={doc.closing} change={closing => patch({ closing })} /></Card>
       </ScrollView>
     </ScreenKeyboardAvoid>
-    {ask && <ConfirmSheet visible title="편집을 그만둘까요?" message="저장하지 않은 내용은 사라져요." confirmLabel="그만두기"
+    {ask && <ConfirmSheet visible title="수정을 그만둘까요?" message="저장하지 않은 내용은 사라져요." confirmLabel="그만두기"
       onConfirm={close} onClose={() => confirm(false)} />}
   </>;
 }

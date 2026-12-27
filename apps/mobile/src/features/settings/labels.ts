@@ -28,29 +28,29 @@ export const TODAY_HABITS_OPTIONS: Options<TodayHabitsPosition> = [
 ];
 
 export const TODAY_BADGE_OPTIONS: Options<TodayBadgeMode> = [
-  { value: 'overdue', label: '지난 일 있을 때' },
+  { value: 'overdue', label: '지난 할 일 있을 때' },
   { value: 'off', label: '끄기' },
 ];
 
-export const DENSITY_LABELS: Record<Density, string> = { compact: '컴팩트', default: '기본', comfortable: '여유롭게' };
+export const DENSITY_LABELS: Record<Density, string> = { compact: '좁게', default: '기본', comfortable: '여유롭게' };
 
 export const STARTUP_LABELS: Record<StartupTab, string> = {
   ...TAB_LABELS,
-  last: '마지막 탭',
+  last: '마지막에 연 탭',
 };
 
 /** The action a swipe to the right runs at once (`swipeLeft`: the side it uncovers). */
 export const SWIPE_RIGHT_OPTIONS: Options<SwipeAction> = [
   { value: 'complete', label: '완료' },
   { value: 'tomorrow', label: '내일로' },
-  { value: 'schedule', label: '일정 변경' },
+  { value: 'schedule', label: '일정 바꾸기' },
   { value: 'focus', label: '집중 시작' },
   { value: 'none', label: '끄기' },
 ];
 
 /** The first button a swipe to the left uncovers (`swipeRightPrimary`). */
 export const SWIPE_BUTTON_1_OPTIONS: Options<SwipeAction> = [
-  { value: 'schedule', label: '일정 변경' },
+  { value: 'schedule', label: '일정 바꾸기' },
   { value: 'tomorrow', label: '내일로' },
   { value: 'focus', label: '집중 시작' },
   { value: 'complete', label: '완료' },
@@ -61,7 +61,7 @@ export const SWIPE_BUTTON_1_OPTIONS: Options<SwipeAction> = [
 export const SWIPE_BUTTON_2_OPTIONS: Options<SwipeRightSecondary> = [
   { value: 'delete', label: '삭제' },
   { value: 'tomorrow', label: '내일로' },
-  { value: 'schedule', label: '일정 변경' },
+  { value: 'schedule', label: '일정 바꾸기' },
   { value: 'focus', label: '집중 시작' },
   { value: 'none', label: '끄기' },
 ];
@@ -88,7 +88,7 @@ export const FOCUS_SOUND_OPTIONS: Options<FocusSound> = [
 ];
 
 // The view choices, by the words of the screens that offer them.
-export const TODAY_VIEW_LABELS = { list: '목록', timeline: '시간표', matrix: '매트릭스' };
+export const TODAY_VIEW_LABELS = { list: '목록', timeline: '시간표', matrix: '우선순위표' };
 export const TODAY_SORT_LABELS = { schedule: '일정순', smart: '추천순', priority: '우선순위순', manual: '직접 정렬' };
 export const TODAY_GROUP_LABELS = { none: '그룹 없음', project: '목록별', time: '시간대별', priority: '우선순위별' };
 export const LIST_SORT_LABELS = { manual: '직접 정렬', smart: '추천순', schedule: '일정순', priority: '우선순위순', title: '이름순' };

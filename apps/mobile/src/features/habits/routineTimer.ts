@@ -295,7 +295,7 @@ export function advanceTimerPhase(mode: TimerMode): TimerAdvanceResult {
           cycle: nextCycle,
           ...(longBreakEnabled ? { accumulatedFocusSeconds: nextAccumulated, isLongRest: false } : {}),
         },
-        toast: `‘${currentSubject.name}’ 집중 완료 · ‘${nextSubject.name}’ 집중을 시작합니다.`,
+        toast: `‘${currentSubject.name}’ 집중 완료 · ‘${nextSubject.name}’ 집중을 시작해요.`,
         completedSubject: currentSubject,
       };
     }
@@ -314,7 +314,7 @@ export function advanceTimerPhase(mode: TimerMode): TimerAdvanceResult {
         cycle: nextCycle,
         ...(mode.isLongRest !== undefined ? { isLongRest: false } : {}),
       },
-      toast: `${restLabel} 끝 · ‘${nextSubject.name}’ 집중을 시작합니다.`,
+      toast: `${restLabel} 끝 · ‘${nextSubject.name}’ 집중을 시작해요.`,
     };
   }
 
@@ -331,7 +331,7 @@ export function advanceTimerPhase(mode: TimerMode): TimerAdvanceResult {
           accumulatedFocusSeconds: 0,
           isLongRest: true,
         },
-        toast: '긴 휴식 시간입니다. 충분히 쉬고 다음으로 넘어가세요.',
+        toast: '긴 휴식 시간이에요. 충분히 쉬고 다음으로 넘어가세요.',
       };
     }
     if (mode.restSeconds > 0) {
@@ -342,7 +342,7 @@ export function advanceTimerPhase(mode: TimerMode): TimerAdvanceResult {
           phase: 'rest',
           ...(longBreakEnabled ? { accumulatedFocusSeconds: nextAccumulated, isLongRest: false } : {}),
         },
-        toast: '집중을 마쳤습니다. 잠시 휴식하세요.',
+        toast: '집중을 마쳤어요. 잠시 쉬세요.',
       };
     }
     const nextRound = mode.round + 1;
@@ -354,7 +354,7 @@ export function advanceTimerPhase(mode: TimerMode): TimerAdvanceResult {
         round: nextRound,
         ...(longBreakEnabled ? { accumulatedFocusSeconds: nextAccumulated, isLongRest: false } : {}),
       },
-      toast: mode.rounds ? `집중 ${nextRound}/${mode.rounds}회차를 시작합니다.` : `집중 ${nextRound}회차를 시작합니다.`,
+      toast: mode.rounds ? `집중 ${nextRound}/${mode.rounds}회차를 시작해요.` : `집중 ${nextRound}회차를 시작해요.`,
     };
   }
   const nextRound = mode.round + 1;
@@ -367,6 +367,6 @@ export function advanceTimerPhase(mode: TimerMode): TimerAdvanceResult {
       round: nextRound,
       ...(mode.isLongRest !== undefined ? { isLongRest: false } : {}),
     },
-    toast: mode.rounds ? `${restLabel} 끝 · 집중 ${nextRound}/${mode.rounds}회차를 시작합니다.` : `${restLabel} 끝 · 집중 ${nextRound}회차를 시작합니다.`,
+    toast: mode.rounds ? `${restLabel} 끝 · 집중 ${nextRound}/${mode.rounds}회차를 시작해요.` : `${restLabel} 끝 · 집중 ${nextRound}회차를 시작해요.`,
   };
 }

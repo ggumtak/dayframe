@@ -53,7 +53,7 @@ function DraftRow({ draft, now, timeFormat, onToggle, onEdit }: {
   return (
     <View style={[styles.row, { borderBottomColor: colors.border, opacity: draft.include ? 1 : 0.55 }]}>
       <Toggle on={draft.include} onPress={onToggle} label={`${draft.title} 포함`} />
-      <Pressable accessibilityRole="button" accessibilityLabel={`${draft.title} 고치기`} onPress={onEdit} style={{ flex: 1, gap: 4 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${draft.title} 수정`} onPress={onEdit} style={{ flex: 1, gap: 4 }}>
         <Txt variant="bodyStrong">{draft.title}</Txt>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: 2 }}>
           {draft.priority < 4 ? (
@@ -131,7 +131,7 @@ function EditSheetForm({ draft, lists, now, onClose, onSave }: {
           value={time} onChangeText={setTime} accessibilityLabel="시간" placeholder="예: 19:00, 오후 7시 (비워 두면 시간 없음)"
           placeholderTextColor={colors.textFaint} keyboardType="numbers-and-punctuation"
           style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily, borderColor: timeBad ? colors.danger : 'transparent' }]} />
-        {timeBad ? <Txt variant="small" tone="danger">시간 형식이 올바르지 않습니다. 19:00처럼 입력해 주세요.</Txt> : null}
+        {timeBad ? <Txt variant="small" tone="danger">시간 형식이 올바르지 않아요. 19:00처럼 입력해 주세요.</Txt> : null}
         <Txt variant="smallStrong" tone="muted">우선순위</Txt>
         <PriorityPicker
           value={priority}
@@ -272,9 +272,9 @@ export default function Organize() {
     try {
       const text = await Clipboard.getStringAsync();
       if (text.trim()) setMemo((current) => (current.trim() ? current.trimEnd() + '\n' + text : text));
-      else showToast('복사된 내용이 없습니다.', { why: 'blocked' });
+      else showToast('복사된 내용이 없어요.', { why: 'blocked' });
     } catch {
-      showToast('내용을 붙여넣지 못했습니다.', { tone: 'error' });
+      showToast('내용을 붙여넣지 못했어요.', { tone: 'error' });
     }
   };
 
@@ -307,7 +307,7 @@ export default function Organize() {
       });
     }
     haptic.success();
-    showToast(`할 일 ${chosen.length}개를 추가했습니다.`, {
+    showToast(`할 일 ${chosen.length}개를 추가했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         createdIds.forEach((id) => taskActions.remove(id));
@@ -343,14 +343,14 @@ export default function Organize() {
       <Button label={chosen.length ? `${chosen.length}개 추가` : '선택한 할 일 없음'} icon="plus" disabled={!chosen.length} onPress={add} style={{ flex: 2 }} />
     </View>
   ) : (
-    <Button label="정리하기" leading={<AiIcon size={16} color={colors.onAccent} />} disabled={!memo.trim()} onPress={() => void organize()} />
+    <Button label="정리" leading={<AiIcon size={16} color={colors.onAccent} />} disabled={!memo.trim()} onPress={() => void organize()} />
   );
 
   return (
     <AiScreen title="메모 정리" footer={footer}>
       <KeyGate>
         {state.status === 'loading' ? (
-          <AiLoading message="메모를 할 일로 정리하고 있습니다" onCancel={request.cancel} />
+          <AiLoading message="메모를 할 일로 정리하고 있어요." onCancel={request.cancel} />
         ) : state.status === 'error' ? (
           <AiErrorView
             kind={state.kind}
@@ -361,7 +361,7 @@ export default function Organize() {
         ) : preview ? (
           <>
             {!drafts.length ? (
-              <Txt variant="small" tone="muted">메모에서 할 일을 찾지 못했습니다.</Txt>
+              <Txt variant="small" tone="muted">메모에서 할 일을 찾지 못했어요.</Txt>
             ) : null}
             {drafts.map((draft) => (
               <DraftRow

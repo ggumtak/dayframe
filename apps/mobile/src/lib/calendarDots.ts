@@ -23,7 +23,7 @@ export function calendarDots({ real = 0, preview = 0, overdue = false }: DayDotM
 }
 
 export function calendarDotLabel({ real = 0, preview = 0, overdue = false }: DayDotMeta = {}): string {
-  const scheduled = real ? `, ${overdue ? '기한 지난 ' : ''}일정 ${real}개` : '';
+  const scheduled = real ? `, ${overdue ? '지난 할 일' : '일정'} ${real}개` : '';
   return preview ? scheduled + `, 반복 예정 ${preview}개` : scheduled;
 }
 

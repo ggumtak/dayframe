@@ -24,19 +24,19 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 
 const messages: Record<string, string> = {
   INVALID_INPUT: '입력한 내용을 확인해 주세요.',
-  INVALID_SCHEDULE: '날짜나 시간 형식이 올바르지 않습니다.',
-  INVALID_REFERENCE: '연결된 목록이나 할 일을 찾을 수 없습니다.',
-  NOT_FOUND: '항목을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.',
-  CONFLICT: '이미 같은 항목이 있거나 진행 중입니다.',
-  STALE_RESOURCE: '다른 곳에서 내용이 변경되었습니다. 화면을 당겨 새로고침한 뒤 다시 시도해 주세요.',
-  UNAUTHORIZED: '로그인이 만료되었습니다. 다시 로그인해 주세요.',
-  SERVER: '일시적인 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.',
-  NETWORK: '연결할 수 없습니다. 네트워크 상태를 확인해 주세요.',
+  INVALID_SCHEDULE: '날짜나 시간 형식이 올바르지 않아요.',
+  INVALID_REFERENCE: '연결된 목록이나 할 일을 찾을 수 없어요.',
+  NOT_FOUND: '항목을 찾을 수 없어요. 이미 삭제됐을 수 있어요.',
+  CONFLICT: '이미 같은 항목이 있거나 진행 중이에요.',
+  STALE_RESOURCE: '다른 곳에서 내용이 바뀌었어요. 화면을 당겨 새로고침한 뒤 다시 시도해 주세요.',
+  UNAUTHORIZED: '로그인이 만료됐어요. 다시 로그인해 주세요.',
+  SERVER: '일시적인 문제가 생겼어요. 잠시 후 다시 시도해 주세요.',
+  NETWORK: '연결할 수 없어요. 인터넷 연결을 확인해 주세요.',
 };
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiFailure) {
-    return messages[error.code] ?? (error.status >= 500 ? messages.SERVER : '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    return messages[error.code] ?? (error.status >= 500 ? messages.SERVER : '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.');
   }
   return messages.NETWORK;
 }

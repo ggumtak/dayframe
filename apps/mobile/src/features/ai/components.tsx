@@ -72,8 +72,8 @@ export function TimeStepper({ label, value, onChange, min, max }: { label: strin
 export function NeedKey({ onLeave }: { onLeave?: () => void }) {
   return (
     <EmptyState
-      icon="key" title="Anthropic 키 필요"
-      action={<Button label="AI 비서 설정" icon="key" onPress={() => { onLeave?.(); router.push(AI_ROUTES.key); }} style={{ marginTop: space.sm }} />} />
+      icon="key" title="AI 연결 키가 필요해요."
+      action={<Button label="에일리 설정" icon="key" onPress={() => { onLeave?.(); router.push(AI_ROUTES.key); }} style={{ marginTop: space.sm }} />} />
   );
 }
 
@@ -113,9 +113,9 @@ export function ErrorDetail({ detail, align = 'center' }: { detail: string | nul
     try {
       const Clipboard = await import('expo-clipboard');
       await Clipboard.setStringAsync(detail);
-      showCopied('오류 정보를 복사했습니다.');
+      showCopied('오류 정보를 복사했어요.');
     } catch {
-      showToast('복사하지 못했습니다. 내용을 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
+      showToast('복사하지 못했어요. 내용을 길게 눌러 직접 복사해 주세요.', { tone: 'error' });
     }
   };
   return (
@@ -150,7 +150,7 @@ export function AiErrorView({ kind, detail, onRetry, onLeave, secondaryAction }:
       icon={icon} title={text.title} message={text.message}
       action={(
         <View style={{ gap: space.sm, marginTop: space.sm, alignSelf: 'stretch', paddingHorizontal: space.xl }}>
-          {KEY_PROBLEMS.includes(kind) ? <Button label="AI 비서 설정" icon="key" onPress={() => { onLeave?.(); router.push(AI_ROUTES.key); }} /> : null}
+          {KEY_PROBLEMS.includes(kind) ? <Button label="에일리 설정" icon="key" onPress={() => { onLeave?.(); router.push(AI_ROUTES.key); }} /> : null}
           <Button label="다시 시도" icon="refresh-cw" kind={KEY_PROBLEMS.includes(kind) ? 'secondary' : 'primary'} onPress={onRetry} />
           {secondaryAction ? (
             <Button label={secondaryAction.label} icon={secondaryAction.icon} kind="secondary" onPress={secondaryAction.onPress} />

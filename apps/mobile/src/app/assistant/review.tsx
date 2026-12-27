@@ -166,7 +166,7 @@ export default function Review() {
     if (!completions.isSuccess || completions.data === undefined) {
       const refetched = await completions.refetch();
       if (refetched.isError || !refetched.data) {
-        showToast('완료 기록을 불러오지 못했습니다. 연결을 확인해 주세요.', { tone: 'error' });
+        showToast('완료 기록을 불러오지 못했어요. 연결을 확인해 주세요.', { tone: 'error' });
         return;
       }
       freshFacts = buildFacts(refetched.data);
@@ -215,7 +215,7 @@ export default function Review() {
     });
     setAdded((current) => new Set(current).add(key));
     haptic.success();
-    showToast(`${formatKoreanDate(date)} 할 일로 추가했습니다.`, {
+    showToast(`${formatKoreanDate(date)} 할 일로 추가했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         taskActions.remove(createdId);
@@ -235,9 +235,9 @@ export default function Review() {
     if (!shown) return;
     try {
       await Clipboard.setStringAsync(formatReviewCopyText(shown.range, shown.review));
-      showCopied('주간 돌아보기를 복사했습니다.');
+      showCopied('주간 돌아보기를 복사했어요.');
     } catch {
-      showToast('복사하지 못했습니다.', { tone: 'error' });
+      showToast('복사하지 못했어요.', { tone: 'error' });
     }
   };
 
@@ -245,13 +245,13 @@ export default function Review() {
     <View style={styles.stats}>
       <Stat label="완료" value={completions.data ? `${facts.completed.length}개` : '–'} />
       <Stat label="집중" value={focusSessions ? formatMinutes(facts.focusSeconds) : '–'} />
-      <Stat label="지연" value={openTasks ? `${facts.overdue.length}개` : '–'} />
+      <Stat label="지난 일" value={openTasks ? `${facts.overdue.length}개` : '–'} />
       <Stat label="습관" value={habits ? `${facts.habits.length}개` : '–'} />
     </View>
   );
 
   let body;
-  if (state.status === 'loading') body = <AiLoading message="지난 7일의 기록을 정리하고 있습니다" onCancel={request.cancel} />;
+  if (state.status === 'loading') body = <AiLoading message="지난 7일의 기록을 정리하고 있어요." onCancel={request.cancel} />;
   else if (!shown && cached === undefined) body = <Loading />;
   else if (state.status === 'error' && !shown) body = <AiErrorView kind={state.kind} detail={state.detail} onRetry={() => void make()} />;
   else if (shown) {
@@ -273,7 +273,7 @@ export default function Review() {
             <Txt variant="small" tone="muted">{AI_ERROR_TEXT[state.kind].message}</Txt>
             <View style={styles.inlineErrorActions}>
               {KEY_PROBLEM_KINDS.has(state.kind) ? (
-                <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                <Chip label="에일리 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
               ) : null}
               <Chip label="다시 시도" icon="refresh-cw" onPress={() => void make()} />
             </View>
@@ -320,7 +320,7 @@ export default function Review() {
     body = (
       <EmptyState
         icon="wifi-off"
-        title="완료 기록을 불러오지 못했습니다"
+        title="완료 기록을 불러오지 못했어요."
         message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
         action={<Button label="다시 시도" icon="refresh-cw" onPress={() => void completions.refetch()} />} />
     );

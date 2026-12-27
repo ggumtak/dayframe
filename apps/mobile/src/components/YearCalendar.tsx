@@ -181,7 +181,7 @@ export function YearCalendar({
           {showLegend ? (
             <View
               accessible
-              accessibilityLabel="일정 밀도 범례, 적음에서 많음까지 4단계"
+              accessibilityLabel="일정 수 안내, 적음에서 많음까지 4단계"
               style={styles.legend}>
               <Txt variant="caption" tone="faint">적음</Txt>
               <View style={[styles.swatch, { backgroundColor: colors.surfaceMuted }]} />

@@ -244,7 +244,7 @@ test('모두 삭제 is one tap: hidden at once, sent only when the 10-second toa
   await reminders.loadReminderOverrides();
   reminders.setTaskReminder('a1', 10);
   clearAll(['a', 'b']);
-  assert.equal(said(), '지난 할 일 2개를 삭제했어요');
+  assert.equal(said(), '지난 할 일 2개를 삭제했어요.');
   assert.equal(toast.getToastSnapshot().toast?.duration, 10_000);
   assert.deepEqual(shown(), ['other']);
   await tick();
@@ -265,7 +265,7 @@ test('mixed selection skips immediately and one undo restores both, even offline
   clearAll(['a', 'r', 'e']);
   const first = toast.getToastSnapshot().toast;
   await tick();
-  assert.equal(said(), copy.done(1, 1) + ' · ' + copy.kept(1));
+  assert.equal(said(), copy.done(1, 1) + ' ' + copy.kept(1));
   assert.equal(first?.duration, 10_000);
   assert.equal(first?.actionLabel, '실행 취소');
   assert.deepEqual([shown(), waiting(), cached('r')!.due_at], [['r', 'e', 'unlisted'], ['a'], TOMORROW]);
@@ -356,9 +356,9 @@ test('what cannot go is left alone and said so: no next date, or a repeating sub
 test('the message names what was deleted, or skipped when that was all', async () => {
   load(row('a'), row('b'), daily('r'));
   clearAll(['a']);
-  assert.deepEqual([said(), shown()], ['지난 할 일 1개를 삭제했어요', ['b', 'r']]);
+  assert.deepEqual([said(), shown()], ['지난 할 일 1개를 삭제했어요.', ['b', 'r']]);
   clearAll(['r']);
-  assert.equal(said(), '반복 할 일 1개는 이번만 넘겼어요');
+  assert.equal(said(), '반복 할 일 1개는 이번만 건너뛰었어요.');
   await tick();
 });
 
@@ -387,7 +387,7 @@ test('a task being saved, or one above or below it, is kept', async t => {
   saving(writes.createTask, { id: 'x', copyOf: 'copy', input: {} });
   saving(writes.createTask, { id: 'y', input: { parent_task_id: 'fresh' } });
   clearAll(ids);
-  assert.equal(said(), copy.done(1) + ' · ' + copy.kept(6));
+  assert.equal(said(), copy.done(1) + ' ' + copy.kept(6));
   assert.deepEqual(waiting(), ['free']);
   assert.deepEqual(shown(), tasks.filter(t => !t.completed_at && t.id !== 'free').map(t => t.id));
   assert.ok(toast.triggerActiveToastAction());
@@ -426,7 +426,7 @@ test('the last check keeps what is gone, finished, hidden, moved, being saved, c
   refresh();
   run();
   assert.deepEqual([waiting(), calls], [['edit', 'waiting', 'lost-child'], []]);
-  assert.equal(said(), copy.done(3) + ' · ' + copy.kept(11));
+  assert.equal(said(), copy.done(3) + ' ' + copy.kept(11));
   assert.ok(toast.triggerActiveToastAction());
   stop();
   data.unhideTasks(['hidden']);
@@ -734,7 +734,7 @@ test('a skip never becomes a delete, or a delete a skip, when the rule changes w
     refresh();
     // Pressed between the refresh and the next drawing.
     stale.onPress();
-    assert.deepEqual([waiting(), said()], [['one'], copy.done(1) + ' · ' + copy.kept(1)]);
+    assert.deepEqual([waiting(), said()], [['one'], copy.done(1) + ' ' + copy.kept(1)]);
     toast.triggerActiveToastAction();
     const again = ui.open(data.useTasks().data!);
     again();
@@ -813,7 +813,7 @@ test('after a refused skip the returning message says only what happened, and un
   assert.equal(said(), '실패');
   refresh();
   toast.dismissToast();
-  assert.equal(said(), '1개 삭제, 반복은 다음 날짜예요');
+  assert.equal(said(), '1개를 삭제했어요. 반복 할 일은 다음 일정에 남아요.');
   assert.ok(toast.triggerActiveToastAction());
   await tick();
   assert.deepEqual([shown(), server.get('conflict')?.due_at, server.get('ok')?.due_at], [ids, day(5), day(-2)]);
@@ -994,7 +994,7 @@ for (const screen of ['OverdueBar', 'PlanDaySheet']) {
     load(row('safe'), row('tree'), row('skip'), row('new'), row('child', { parent_task_id: 'tree' }));
     render().onPress({ nativeEvent: { touches: [] } });
     assert.deepEqual(waiting(), ['safe']);
-    assert.equal(said(), copy.done(1) + ' · ' + copy.kept(2));
+    assert.equal(said(), copy.done(1) + ' ' + copy.kept(2));
     toast.dismissToast();
     await tick();
     assert.deepEqual(calls, ['DELETE /tasks/safe']);
@@ -1142,7 +1142,7 @@ test('a repeat with another rule or mode is not skipped, from the picker or 모�
     assert.ok(draw().has(copy.confirm(1)));
     assert.deepEqual([ui.ticked(), ui.checkbox('r')!.disabled], [['one'], true]);
     stale.onPress();
-    assert.deepEqual([said(), calls, waiting()], [copy.done(1) + ' · ' + copy.kept(1), [], ['one']]);
+    assert.deepEqual([said(), calls, waiting()], [copy.done(1) + ' ' + copy.kept(1), [], ['one']]);
     toast.triggerActiveToastAction();
   }
 });
@@ -1203,7 +1203,7 @@ test('random selections match the batch bar’s own delete and skip handlers, in
             ? event !== 'saving' || (target !== root && target.parent_task_id) : !['saving', 'series'].includes(event)));
         const skips = selected.filter(t => t.root.recurrence_rule).map(t => t.root);
         const deletes = selected.filter(t => !t.root.recurrence_rule).map(t => t.root);
-        bar.render('BatchBar', skips).get('이번 반복 건너뛰기')!.onPress();
+        bar.render('BatchBar', skips).get('이번만 건너뛰기')!.onPress();
         if (deletes.length) bar.render('BatchBar', deletes).get('삭제')!.onPress();
       } else clearAll([...ticked]);
       await tick();

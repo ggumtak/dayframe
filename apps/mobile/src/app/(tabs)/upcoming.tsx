@@ -432,7 +432,7 @@ export function UpcomingScreen({ view, setStoredView }: {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           void refresh();
-          say('새로고침 중입니다.');
+          say('새로고침 중이에요.');
         }
         return true;
       }
@@ -515,7 +515,7 @@ export function UpcomingScreen({ view, setStoredView }: {
 
   const compareButton = !selecting && !isLoading ? (
     <Pressable accessibilityRole="button" accessibilityLabel="주간 비교" hitSlop={{ top: 6, bottom: 6 }}
-      accessibilityHint="요일별 남은 일정과 예상 시간을 비교하고 원하는 날짜로 이동합니다."
+      accessibilityHint="요일별 남은 일정과 예상 시간을 비교하고 원하는 날짜로 이동해요."
       onPress={() => { haptic.tap(); setComparing(true); }}
       style={({ pressed }) => [styles.compare, compareBelow && styles.compareBelow, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
       <Icon name="bar-chart-2" color={colors.accentText} size={14} />
@@ -642,13 +642,13 @@ export function UpcomingScreen({ view, setStoredView }: {
                     <OverdueBar
                       count={overdue.length} open={selecting || overdueOpen}
                       onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayKey)}
-                      onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
+                      onSpread={() => setShowPlanDay(true)} spreadLabel="지난 할 일 여러 날로 나누기"
                       onMoveToday={() => {
                         haptic.success();
                         const undo = flow.moveOverdueToday(overdue);
-                        showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
+                        showToast(`지난 할 일 ${overdue.length}개를 오늘로 옮겼어요.`, { actionLabel: '실행 취소', onAction: undo });
                       }}
-                      moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기"
+                      moveTodayLabel="지난 할 일 모두 오늘로 옮기기"
                       onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
                   )}>
                     {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
@@ -656,7 +656,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                 ) : null}
 
                 {!selected && plannerDays.every(day => !day.real.length && !day.previews.length) ? (
-                  <EmptyTaskCard title={weekOffset === 0 ? '이번 주 남은 할 일 없음' : '이 주에 할 일 없음'} />
+                  <EmptyTaskCard title={weekOffset === 0 ? '이번 주 남은 할 일이 없어요.' : '이 주에는 할 일이 없어요.'} />
                 ) : null}
                 {plannerDays.map((day) => {
                   const date = Temporal.PlainDate.from(day.key);
@@ -816,7 +816,7 @@ function EmptyDay({ date, today, onAdd }: {
 }) {
   const offset = today.until(date).days;
   return (
-    <EmptyTaskCard title={`${dayWord(date, offset)} 할 일 없음`}
+    <EmptyTaskCard title={`${dayWord(date, offset)} 할 일이 없어요.`}
       action={offset >= 0 ? {
         label: '할 일 추가', accessibilityLabel: `${dayTitle(date, today)}, 할 일 추가`, icon: 'plus', onPress: () => onAdd(date),
       } : undefined} />
@@ -985,7 +985,7 @@ function MonthView({
         </View>
         {pasteBanner}
         {listed.length === 0 ? (
-          <EmptyTaskCard title={`${isCurrentMonth ? '이번 달' : monthLabel} 할 일 없음`} />
+          <EmptyTaskCard title={`${isCurrentMonth ? '이번 달' : monthLabel} 할 일이 없어요.`} />
         ) : (
           <View style={styles.cards}>
             {listed.map((key) => {

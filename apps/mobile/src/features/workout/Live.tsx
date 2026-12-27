@@ -124,15 +124,15 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, l
           </Txt>
         </View>}
         {combined ? restBar : <Txt variant="title" tabular style={limit(24, total >= 6000 ? 20 : 25)}>{clock(total)}</Txt>}
-        {(!combined || width >= 480) && <Pressable accessibilityRole="button" accessibilityLabel="종료" onPress={finish}
+        {(!combined || width >= 480) && <Pressable accessibilityRole="button" accessibilityLabel="끝내기" onPress={finish}
           style={({ pressed }) => [styles.action, { paddingHorizontal: 14, borderRadius: radius.pill,
             backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
-          <Txt variant="bodyStrong" style={limit(15, 17)}>종료</Txt>
+          <Txt variant="bodyStrong" style={limit(15, 17)}>끝내기</Txt>
         </Pressable>}
       </View>
       {!short && <ProgressBar value={counts.count ? counts.done / counts.count : 0} height={3} />}
       {!combined && (compact ? restBar : restBlock)}
     </View>
-    {stale && !compact && <Txt tone="muted" variant="small">마지막 세트 시각으로 저장할 수 있어요.</Txt>}
+    {stale && !compact && <Txt tone="muted" variant="small">마지막 세트 시간으로 저장할 수 있어요.</Txt>}
   </View>;
 }

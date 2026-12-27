@@ -58,8 +58,8 @@ export default function TodaySettings() {
       <SettingsGroup title="시간 기준" list>
         <ChoiceBlock
           icon="clock"
-          label="하루 시작 시각" options={DAY_START_OPTIONS} value={prefs.dayStartHour}
-          description="이 시각 전까지는 전날로 쳐요. 늦게 자는 날에도 오늘이 그대로예요."
+          label="하루 시작 시간" options={DAY_START_OPTIONS} value={prefs.dayStartHour}
+          description="이 시간 전까지는 전날로 쳐요. 늦게 자는 날에도 오늘이 그대로예요."
           onChange={(dayStartHour) => {
             setPersonalPrefs({ dayStartHour });
             redrawSoon();
@@ -122,25 +122,25 @@ export default function TodaySettings() {
         <ChoiceBlock
           icon="check-circle"
           label="습관 표시" options={TODAY_HABITS_OPTIONS} value={prefs.todayHabitsPosition}
-          description="‘한 줄’은 남은 개수만 표시되고 누르면 ‘습관’ 탭이 열리며, ‘할 일 목록’은 할 일 아래에 습관이 한 줄씩 보여요."
+          description="‘한 줄’은 남은 개수만 보여 주고 누르면 ‘습관’ 탭이 열려요. ‘할 일 목록’은 할 일 아래에 습관이 한 줄씩 보여요."
           onChange={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })} />
         <Divider />
         <ChoiceBlock
           icon="bell"
-          label="할 일 탭 빨간 점" options={TODAY_BADGE_OPTIONS} value={prefs.todayBadgeMode}
-          description="기한이 지난 할 일이 남아 있으면 아래 탭의 할 일 아이콘에 작은 점이 붙어요."
+          label="할 일 탭 알림 표시" options={TODAY_BADGE_OPTIONS} value={prefs.todayBadgeMode}
+          description="지난 할 일이 남아 있으면 아래 탭의 할 일 아이콘에 작은 점이 표시돼요."
           onChange={(todayBadgeMode) => setPersonalPrefs({ todayBadgeMode })} />
       </SettingsGroup>
 
       <ResetDefaults
         screen="할 일 · 시간 기준"
-        items={['하루 시작 시각', '주 시작 요일', '시간 표시 형식', '출근하는 요일', '날짜별 출근 · 쉬는 날', '습관 표시', '할 일 탭 빨간 점']}
+        items={['하루 시작 시간', '주 시작 요일', '시간 표시 형식', '출근하는 요일', '날짜별 출근 · 쉬는 날', '습관 표시', '할 일 탭 알림 표시']}
         isDefault={groupIsDefault(prefs, 'today') && usualWeek && customDaysCount === 0}
         onReset={() => {
           setPersonalPrefs(groupDefaults('today'));
           dayTypes.set((previous) => ({ ...previous, week: {}, kinds: {} }));
           redrawSoon();
-          sayDone('할 일 · 시간 기준을 기본값으로 되돌렸습니다.');
+          sayDone('할 일 · 시간 기준 설정을 기본값으로 되돌렸어요.');
         }} />
       <DayKindCalendarSheet visible={calendarOpen} onClose={() => setCalendarOpen(false)} />
       <DayKindManageSheet visible={manageOpen} onClose={() => setManageOpen(false)} />

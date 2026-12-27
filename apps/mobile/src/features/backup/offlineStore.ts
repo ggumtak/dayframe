@@ -75,7 +75,7 @@ async function read(disk: Disk, owner: string, mode: Mode) {
   const raw = await disk.getItem(key);
   if (raw === null) return { manifest: null, data };
   const manifest: Manifest = JSON.parse(raw);
-  const damaged = new Error('이 기기에 보관한 자료를 읽지 못했습니다. 원본 파일을 보관해 주세요.');
+  const damaged = new Error('이 기기에 보관한 데이터를 읽지 못했어요. 원본 파일을 보관해 주세요.');
   if (!Number.isSafeInteger(manifest.revision) || ![0, 1].includes(manifest.slot)
     || !Number.isSafeInteger(manifest.pages) || manifest.pages < 0
     || !Number.isInteger(manifest.historyStart) || !Number.isInteger(manifest.historyEnd)

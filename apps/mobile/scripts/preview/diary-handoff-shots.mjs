@@ -54,7 +54,7 @@ export default [
   { ...base, ...size(320), name: 'handoff-sheet-320-large', initScript: base.initScript + text13, steps: open },
   { ...base, ...size(360), name: 'handoff-link', path: '/diary?section=thought&handoff=1', steps: [{ expectText: 'AI랑 같이 읽기' }] },
   { ...base, ...size(360), name: 'handoff-custom', steps: [...open, { click: { text: '직접 선택' } }, { expectText: '담을 첫날' }, { expectText: '담을 마지막 날' }] },
-  { ...base, ...size(360), name: 'handoff-start', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '시작일 없애기' }] },
+  { ...base, ...size(360), name: 'handoff-start', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '시작일 지우기' }] },
   // Escape (Back on Android) leaves the calendar first, then the sheet.
   { ...base, ...size(360), name: 'handoff-back', steps: [...open, { click: { text: '관찰일기 시작일' } }, { expectText: '뒤로' },
     { press: 'Escape' }, { expectText: 'AI랑 같이 읽기' }, { wait: 300 }] },
@@ -62,12 +62,12 @@ export default [
       const checked = await page.getByRole('radio').evaluateAll(all => all.map(el => el.getAttribute('aria-checked')));
       assert.deepEqual(checked, ['true', 'false', 'false', 'false']);
     } }, { press: 'Escape' }, { wait: 600 }, { rejectText: 'AI랑 같이 읽기' }] },
-  { ...base, ...size(360), name: 'handoff-cleared', steps: [...open, { click: { text: '관찰일기 시작일' } }, { click: { text: '시작일 없애기' } },
+  { ...base, ...size(360), name: 'handoff-cleared', steps: [...open, { click: { text: '관찰일기 시작일' } }, { click: { text: '시작일 지우기' } },
     { expectText: '정하지 않음' }, { expectText: '최근 90일' }] },
   { ...base, ...size(360), name: 'handoff-empty-after-start', storage: storage(sample.slice(0, 2)), steps: open },
   { ...base, ...size(360), name: 'handoff-empty', storage: storage([]), steps: [...open, { expectText: '아직 쓴 기록이 없어요.' }] },
   { ...base, ...size(320), name: 'handoff-long', storage: storage([0, 1, 2].map(n => [back(n), '긴 예시 글이에요. '.repeat(3700)])),
-    steps: [...open, { expectText: '기록이 길어 AI가 일부만 읽을 수 있어요. 기간을 1~2개월로 줄여 보세요.' }, { click: { text: '복사하기' } },
+    steps: [...open, { expectText: '기록이 길어 AI가 일부만 읽을 수 있어요. 기간을 1~2개월로 줄여 보세요.' }, { click: { text: '복사' } },
       { expectText: '기록이 길어서 복사할 수 없어요. 파일로 저장해 주세요.' }] },
   // A broken day is named, never shown as a day without writing. A broken diary hands over nothing.
   { ...base, ...size(320), name: 'handoff-day-unreadable', storage: { ...storage(), 'dayframe-diary-entries-v1': JSON.stringify({ ...JSON.parse(diary(sample)), [back(1)]: { version: 9 } }) },

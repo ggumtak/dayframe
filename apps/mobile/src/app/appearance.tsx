@@ -45,8 +45,8 @@ export default function Appearance() {
   };
 
   return (
-    <SettingsPage title="테마 및 화면">
-      <SettingsGroup title="화면 모드">
+    <SettingsPage title="화면 테마 · 표시">
+      <SettingsGroup title="화면 테마">
         <Segmented<ThemeMode> wrap
           value={mode} onChange={setMode}
           options={[
@@ -83,12 +83,12 @@ export default function Appearance() {
         </View>
       </SettingsGroup>
 
-      <SettingsGroup title="목록 밀도">
+      <SettingsGroup title="화면 간격">
         <Segmented<Density> wrap
           value={prefs.density}
           onChange={(density) => setPersonalPrefs({ density })}
           options={[
-            { value: 'compact', label: '컴팩트' },
+            { value: 'compact', label: '좁게' },
             { value: 'default', label: '기본' },
             { value: 'comfortable', label: '여유롭게' },
           ]} />
@@ -105,14 +105,14 @@ export default function Appearance() {
       </SettingsGroup>
 
       <ResetDefaults
-        screen="테마 및 화면"
-        items={['화면 모드', '강조색', '목록 밀도', '완료 효과']}
+        screen="화면 테마 · 표시"
+        items={['화면 테마', '강조색', '화면 간격', '완료 효과']}
         isDefault={mode === DEFAULT_MODE && accent === DEFAULT_ACCENT && groupIsDefault(prefs, 'appearance')}
         onReset={() => {
           setMode(DEFAULT_MODE);
           applyAccent(DEFAULT_ACCENT);
           setPersonalPrefs(groupDefaults('appearance'));
-          sayDone('테마 및 화면을 기본값으로 되돌렸습니다.');
+          sayDone('화면 테마 · 표시 설정을 기본값으로 되돌렸어요.');
         }}
       />
     </SettingsPage>
@@ -144,7 +144,7 @@ function Preview({ density, timeFormat }: { density: Density; timeFormat: TimeFo
           <Checkbox checked={doneSecond} priority={3} label="두 번째 미리보기 할 일 완료" onPress={() => { if (!doneSecond) setCheers(c => c + 1); setDoneSecond(!doneSecond); }} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
-              <PriorityMark priority={3} muted={doneSecond} />주간 회고 작성하기
+              <PriorityMark priority={3} muted={doneSecond} />주간 돌아보기 쓰기
             </Txt>
             <Txt variant="small" tone="muted">{formatTime(21 * 60, timeFormat)}</Txt>
           </View>

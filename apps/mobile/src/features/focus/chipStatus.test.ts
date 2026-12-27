@@ -15,7 +15,7 @@ test('the summary names the first condition that keeps the timer out of the stat
   assert.deepEqual(chipSummary({ ...ok, notificationsOn: false, liveAllowed: false }), { label: '알림 권한 꺼짐', fixable: true });
   assert.deepEqual(chipSummary({ ...ok, channelOn: false }), { label: '타이머 알림 꺼짐', fixable: true });
   assert.deepEqual(chipSummary({ ...ok, liveAllowed: false }), { label: '실시간 알림 꺼짐', fixable: true });
-  assert.deepEqual(chipSummary({ ...ok, promotable: false }), { label: '표시 조건 미충족', fixable: false });
+  assert.deepEqual(chipSummary({ ...ok, promotable: false }), { label: '표시할 수 없는 환경이에요', fixable: false });
   assert.deepEqual(chipSummary(ok), { label: '사용 가능', fixable: false });
   // No timer has run yet: nothing is known to be wrong.
   assert.deepEqual(chipSummary({ ...ok, promotable: null }), { label: '사용 가능', fixable: false });

@@ -34,7 +34,7 @@ export default [320, 360].flatMap(width => {
     shot('form', '/habit/new', {}, 'top', {}, [click('우선순위 높음')]),
     shot('batch', '/habits', mix, 'top', {}, [
       click('습관 메뉴'), { wait: 450 }, click('여러 개 선택'), { wait: 450 },
-      { click: { text: '전체 선택' } },
+      { click: { text: '모두 선택' } },
       { snap: 'mixed' }, click('우선순위 높음'),
     ]),
     shot('runner', '/habits?remaining=1&at=1', mix, 'top', {}, [{ click: { text: '차례로 시작' } }]),

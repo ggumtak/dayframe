@@ -106,8 +106,8 @@ const flows = [
     await visible(page, '휴식 건너뛰기').first().waitFor({ timeout: 5000 });
     // The notice that a set is over lies on any screen for a while; then the page is counted.
     await pass(page, 0.25);
-    await page.getByText('잠시 숨을 고르고 눈을 쉬어 가세요').first().waitFor({ state: 'hidden', timeout: 8000 });
-  }), most(16, 'break'), snap('break'), tap('휴식 1분 연장'), tap('휴식 5분 연장'), check(async page => {
+    await page.getByText('잠시 숨을 고르고 눈을 쉬어 가세요.').first().waitFor({ state: 'hidden', timeout: 8000 });
+  }), most(16, 'break'), snap('break'), tap('휴식 1분 늘리기'), tap('휴식 5분 늘리기'), check(async page => {
     const { endsAt } = await stored(page, 'dayframe-focus-rest-v1');
     const now = await page.evaluate(() => Date.now());
     assert.ok(endsAt - now > 10 * min && endsAt - now < 11 * min, String((endsAt - now) / min));
@@ -116,19 +116,19 @@ const flows = [
   { ...empty, name: 'task', steps: [check(async page => {
     const task = pickTask();
     await choose(page, task.title);
-    await visible(page, `${task.title}, 집중 대상 변경`).first().waitFor({ timeout: 4000 });
+    await visible(page, `${task.title}, 집중할 일 바꾸기`).first().waitFor({ timeout: 4000 });
     await visible(page, task.title + ' 완료').first().waitFor({ timeout: 4000 });
   }), most(17, 'linked'), snap('linked'), tap('집중 시작'), check(() => assert.equal(rows()[0][0], pickTask().id)), check(async page => {
     // The box of the task is a row's own, beside the five.
     const { press: names } = await look(page);
     assert.deepEqual(names.filter(name => !name.endsWith(' 완료')).length, 5, names.join(' | '));
     const task = pickTask();
-    await press(page, `${task.title}, 집중 대상 변경`);
+    await press(page, `${task.title}, 집중할 일 바꾸기`);
   }), snap('sheet'), check(async page => {
-    await press(page, '대상 연결 해제');
+    await press(page, '연결 해제');
     await visible(page, link).first().waitFor({ timeout: 4000 });
     await choose(page, pickTask().title);
-    await press(page, `${pickTask().title}, 집중 대상 변경`);
+    await press(page, `${pickTask().title}, 집중할 일 바꾸기`);
     await press(page, '자세히 보기, ' + pickTask().title);
     assert.ok(new URL(page.url()).pathname.endsWith(pickTask().id));
   })] },
@@ -139,29 +139,29 @@ const flows = [
     await press(page, title + ' 완료');
     await visible(page, '다른 할 일 연결').first().waitFor({ timeout: 4000 });
     await press(page, title + ' 완료 취소');
-    await visible(page, `${title}, 집중 대상 변경`).first().waitFor({ timeout: 4000 });
+    await visible(page, `${title}, 집중할 일 바꾸기`).first().waitFor({ timeout: 4000 });
   })] },
   { ...empty, name: 'habit', steps: [check(async page => {
     const habit = db.habits.find(item => !item.archived_at && item.cadence === 'daily' && item.target_count === 1);
     await choose(page, habit.name);
-    await visible(page, `${habit.name}, 집중 대상 변경`).first().waitFor({ timeout: 4000 });
-    await press(page, `${habit.name}, 집중 대상 변경`);
+    await visible(page, `${habit.name}, 집중할 일 바꾸기`).first().waitFor({ timeout: 4000 });
+    await press(page, `${habit.name}, 집중할 일 바꾸기`);
     await press(page, '자세히 보기, ' + habit.name);
     assert.ok(new URL(page.url()).pathname.endsWith(habit.id));
   })] },
-  { ...empty, name: 'cancel', steps: [tap('집중 시작'), check(page => pass(page, 3)), tap('일시정지'), tap('취소'), snap('ask'), tap('기록 삭제'),
+  { ...empty, name: 'cancel', steps: [tap('집중 시작'), check(page => pass(page, 3)), tap('일시정지'), tap('취소'), snap('ask'), tap('저장 없이 취소'),
     planned([[null, 25, 'cancelled']]), check(page => visible(page, '집중 시작').first().waitFor({ timeout: 4000 }))] },
-  { ...empty, name: 'plus', steps: [tap('집중 시작'), tap('집중 시간 5분 연장'), check(async page => assert.equal((await mod(page)).extraSeconds, 300)),
+  { ...empty, name: 'plus', steps: [tap('집중 시작'), tap('집중 시간 5분 늘리기'), check(async page => assert.equal((await mod(page)).extraSeconds, 300)),
     tap('더 보기'), snap('menu'), tap('집중 시간 5분 줄이기'),
     check(async page => assert.equal((await mod(page)).extraSeconds, 0)),
-    tap('일시정지'), tap('더 보기'), tap('집중 시간 5분 연장'), check(async page => {
+    tap('일시정지'), tap('더 보기'), tap('집중 시간 5분 늘리기'), check(async page => {
       const now = await mod(page);
       assert.equal(now.extraSeconds, 300);
       assert.ok(now.pausedAt);
     }), planned([[null, 25, 'running']])] },
   { ...empty, name: 'finish', steps: [tap('집중 시작'), check(page => pass(page, 15)), tap('완료'), planned([[null, 25, 'completed']])] },
   // Everything ⋯ keeps while it runs leads somewhere.
-  ...[['집중 기록', '/focus-records'], ['에일리 도우미', '/assistant'], ['설정', '/settings'], ['집중 설정', '/settings/focus']].map(([label, path], i) => ({
+  ...[['집중 기록 보기', '/focus-records'], ['에일리', '/assistant'], ['설정', '/settings'], ['집중 설정', '/settings/focus']].map(([label, path], i) => ({
     ...empty, name: 'menu-' + i, steps: [tap('집중 시작'), tap('더 보기'), tap(label), check(page => assert.equal(new URL(page.url()).pathname, path)),
       check(async page => {
         await page.goBack();
@@ -185,7 +185,7 @@ const flows = [
     await rest(700);
     assert.equal(db.focusSessions.length, before, 'Closing the question deletes nothing');
     await press(page, '집중 기록 여러 개 선택');
-    await press(page, '전체 선택');
+    await press(page, '모두 선택');
     await page.getByText(/\d개 삭제/).filter({ visible: true }).first().waitFor({ timeout: 3000 });
     await press(page, '선택 취소');
     await page.getByText('이번 달', { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
@@ -222,7 +222,7 @@ const flows = [
     await choose(page, '발표 연습하기');
     await press(page, '타이머 70:00');
     await see(page, '70분 임시 적용');
-  }), snap('open'), tap('초기화'), check(async page => {
+  }), snap('open'), tap('원래대로'), check(async page => {
     await visible(page, '완료').last().click({ timeout: 4000 });
     await rest(900);
     await visible(page, dial).first().waitFor({ timeout: 4000 });
@@ -236,13 +236,13 @@ const flows = [
     await page.getByRole('tab', { name: '스톱워치', exact: true }).last().click({ timeout: 4000 });
     await choose(page, '발표 연습하기');
     await press(page, '타이머 70:00');
-    await press(page, '초기화');
+    await press(page, '원래대로');
     await rest(600);
     assert.equal(await page.getByText('타이머 설정', { exact: true }).filter({ visible: true }).count(), 0, 'No length to choose for a stopwatch');
     await gone(page, '25분');
     await gone(page, '시간 설정');
     // Kept as a timer it starts one, with the length chosen in the sheet.
-    await press(page, '발표 연습하기, 집중 대상 변경');
+    await press(page, '발표 연습하기, 집중할 일 바꾸기');
     await page.getByText('발표 연습하기', { exact: true }).filter({ visible: true }).last().click({ timeout: 4000 });
     await rest(700);
     await press(page, '타이머 70:00');
@@ -252,11 +252,11 @@ const flows = [
     await press(page, '집중 시작');
   }), check(() => assert.deepEqual(rows().map(row => row.slice(1)), [[30, 'running']])), tap('일시정지'), tap('취소'), check(async page => {
     // And after a reset, what starts is the stopwatch that shows.
-    await press(page, '발표 연습하기, 집중 대상 변경');
+    await press(page, '발표 연습하기, 집중할 일 바꾸기');
     await page.getByText('발표 연습하기', { exact: true }).filter({ visible: true }).last().click({ timeout: 4000 });
     await rest(700);
     await press(page, '타이머 70:00');
-    await press(page, '초기화');
+    await press(page, '원래대로');
     await press(page, '집중 시작');
     assert.deepEqual(rows()[0].slice(1), [480, 'running']);
   })] },
@@ -306,7 +306,7 @@ const flows = [
     await page.evaluate(async () => { localStorage.clear(); for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name); });
     await page.evaluate(user => { localStorage.setItem('dayframe-account', user); localStorage.setItem('account-sync/mirror-owner', user); }, USER_ID);
     await reload(page);
-    await see(page, '불러오지 못했습니다');
+    await see(page, '불러오지 못했어요.');
     assert.equal(await page.getByText('아직 집중 기록이 없어요.').count(), 0);
   }), snap('failed')] },
   // Suggestions wait in the sheet and link nothing by themselves.

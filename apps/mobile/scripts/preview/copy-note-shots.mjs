@@ -1,4 +1,4 @@
-// 상위 할 일로 분리 and 그룹으로 묶기 while the other device writes in the note: before the copy, and before the original is deleted.
+// 일반 할 일로 빼기 and 그룹으로 묶기 while the other device writes in the note: before the copy, and before the original is deleted.
 // One that got a subtask there meanwhile stays beside its copy.
 //   node scripts/preview/run.mjs --shots scripts/preview/copy-note-shots.mjs --out <dir>
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ export default [{
     await page.getByLabel('메모', { exact: true }).click();
     await page.keyboard.press('Control+End');
     await page.keyboard.type(' 두 개', { delay: 20 });
-    await page.getByText('상위 할 일로 분리', { exact: true }).filter({ visible: true }).first().click();
+    await page.getByText('일반 할 일로 빼기', { exact: true }).filter({ visible: true }).first().click();
     await page.waitForTimeout(1500);
     const copy = () => db.tasks.find(task => !known.has(task.id));
     assert.deepEqual([copy()?.notes, copy()?.title, copy()?.parent_task_id], ['우유 두 개\n달걀', original.title, null]);
@@ -45,7 +45,7 @@ export default [{
   storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID, 'dayframe-reminder-overrides': JSON.stringify({ tasks: { [old]: 10 }, habits: {} }) },
   steps: [{ click: { label: '장보기 하위 작업 메뉴' } }, { wait: 500 }, { measure: async page => {
     const known = new Set(db.tasks.map(task => task.id));
-    await page.getByText('상위 할 일로 분리', { exact: true }).filter({ visible: true }).first().click();
+    await page.getByText('일반 할 일로 빼기', { exact: true }).filter({ visible: true }).first().click();
     await page.waitForTimeout(1500);
     const copy = db.tasks.find(task => !known.has(task.id));
     assert.equal(copy?.title, '장보기');
@@ -72,7 +72,7 @@ export default [{
   },
   steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '하위 별사탕 이름 바꾸고 구슬 끝내고 떼어 내 줘' } },
-    { click: { label: '자유 부탁' } }, { wait: 600 }, { click: { label: '선택한 3개 적용' } }, { wait: 1500 },
+    { click: { label: '자유 대화' } }, { wait: 600 }, { click: { label: '선택한 3개 적용' } }, { wait: 1500 },
     { measure: async page => {
       const copy = db.tasks.find(task => task.title === '주말 별사탕' && task.id !== old);
       assert.equal(copy?.parent_task_id, null);
@@ -87,7 +87,7 @@ export default [{
   prepare: store => { db = store; db.tasks.find(task => task.id === ids.detailTask).notes = '우유'; },
   steps: [
     { drag: { text: '디자인 리뷰 피드백 정리', hold: 800, steps: 0, release: true } }, { expectText: '1개 선택됨' },
-    { click: { label: '더 많은 작업' } }, { wait: 500 }, { click: { label: '그룹으로 묶기' } }, { wait: 500 },
+    { click: { label: '더 많은 기능' } }, { wait: 500 }, { click: { label: '그룹으로 묶기' } }, { wait: 500 },
     { fill: { label: '새 상위 할 일 이름', value: '새 묶음' } },
     { measure: async page => {
       const original = db.tasks.find(task => task.id === ids.detailTask), known = new Set(db.tasks.map(task => task.id));

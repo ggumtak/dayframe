@@ -60,7 +60,7 @@ const GroupSection = memo(function GroupSection({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
-          `${name} ${count}개` + (hiddenOverdue > 0 ? `, 기한 지남 ${hiddenOverdue}개` : '') + ` ${folded ? '펼치기' : '접기'}`
+          `${name} ${count}개` + (hiddenOverdue > 0 ? `, 지난 할 일 ${hiddenOverdue}개` : '') + ` ${folded ? '펼치기' : '접기'}`
         }
         accessibilityState={{ expanded: !folded }}
         onPress={() => {

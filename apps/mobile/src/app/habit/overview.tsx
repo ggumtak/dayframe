@@ -266,7 +266,7 @@ export default function HabitOverview() {
       count: met ? 0 : weekly ? 1 : habit.target_count,
     });
     const dateText = key === todayKey ? '오늘' : `${date.month}월 ${date.day}일`;
-    showHabitUndoToast(`‘${habit.name}’ ${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
+    showHabitUndoToast(`‘${habit.name}’ ${dateText} 기록을 ${met ? '지웠어요.' : '남겼어요.'}`, () => {
       actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
   }, [actions, todayKey]);
@@ -279,7 +279,7 @@ export default function HabitOverview() {
       </View>
       <HabitHistoryRetry details={details} />
       {isLoading ? <Loading /> : !habits.length ? (
-        <EmptyState title="습관 없음" />
+        <EmptyState title="습관이 없어요." />
       ) : mode === 'week' ? (
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.sm }}>
           <Stepper

@@ -13,7 +13,7 @@ export const SETTINGS_DOMAINS = [
   { id: 'tasks', title: '할 일 · 오늘' },
   { id: 'focus', title: '집중 · 루틴' },
   { id: 'alerts', title: '알림' },
-  { id: 'ai', title: 'AI · 연동' },
+  { id: 'ai', title: 'AI · 연결' },
   { id: 'data', title: '데이터 · 앱' },
 ] as const;
 export type SettingsDomain = (typeof SETTINGS_DOMAINS)[number]['id'];
@@ -39,21 +39,21 @@ export const SETTINGS_HUB_ROUTE = '/settings';
 export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
   { id: 'planning', title: planning.planningSettingsTitle, route: '/settings/planning', icon: 'sunrise', domain: 'tasks', keywords: [planning.planningTitle] },
   { id: 'account', title: '계정', route: '/settings/account', icon: 'user', domain: null, keywords: ['계정', '프로필', 'account'] },
-  { id: 'appearance', title: '테마 및 화면', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance'] },
-  { id: 'tabBar', title: '탭 바 및 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar'] },
+  { id: 'appearance', title: '화면 테마 · 표시', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', '테마 및 화면', 'theme', 'appearance'] },
+  { id: 'tabBar', title: '아래 탭 · 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '탭 바 및 시작 화면', '하단 탭', 'tab bar'] },
   { id: 'today', title: '할 일 · 시간 기준', route: '/settings/today', icon: 'sun', domain: 'tasks', keywords: ['오늘', '할 일', '시간', '날짜', '출근', '쉬는 날'] },
-  { id: 'gestures', title: '빠른 추가 · 제스처', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'] },
+  { id: 'gestures', title: '빠른 추가 · 밀기 동작', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'] },
   { id: 'focus', title: '집중 타이머 · 소리 · 알림', route: '/settings/focus', icon: 'target', domain: 'focus', keywords: ['집중', '타이머', 'focus', 'timer'] },
   {
     id: 'focusBlock', title: '앱 차단 · 루틴 허용 앱', route: '/focus-block', icon: 'shield', domain: 'focus', androidOnly: true,
     keywords: ['집중 앱 차단', '앱 차단', 'block'],
   },
   { id: 'reminders', title: '할 일 · 습관 알림', route: '/settings/reminders', icon: 'bell', domain: 'alerts', keywords: ['알림', '리마인더', 'reminder', 'notification'] },
-  { id: 'aiKey', title: 'AI 비서 설정', route: '/ai-key', icon: 'key', domain: 'ai', keywords: ['AI 비서', 'API 키', 'Anthropic', 'Claude'] },
-  { id: 'mcp', title: '외부 AI 연동 (MCP)', route: '/ai', icon: 'link', domain: 'ai', keywords: ['MCP', 'AI 연결', '커넥터', 'ChatGPT', 'Claude', '외부 AI 변경 되돌리기', '지난 일 이동', '습관 기록 복원'] },
+  { id: 'aiKey', title: '에일리 설정', route: '/ai-key', icon: 'key', domain: 'ai', keywords: ['AI 비서', 'AI 비서 설정', 'API 키', 'Anthropic', 'Claude'] },
+  { id: 'mcp', title: '외부 AI 연결', route: '/ai', icon: 'link', domain: 'ai', keywords: ['MCP', 'AI 연결', '외부 AI 연동 (MCP)', '커넥터', 'ChatGPT', 'Claude', '외부 AI 변경 되돌리기', '지난 일 이동', '지난 할 일 옮기기', '습관 기록 복원'] },
   { id: 'data', title: '데이터 · 백업 · 동기화', route: '/settings/data', icon: 'database', domain: 'data', keywords: ['데이터', '백업', '동기화', 'backup', 'sync'] },
   { id: 'keyboard', title: '키보드 단축키', route: '/settings/keyboard', icon: 'command', domain: 'data', keywords: ['키보드', '단축키', 'shortcut', 'keyboard'] },
-  { id: 'appUpdate', title: '앱 업데이트 및 정보', route: '/app-update', icon: 'download', domain: 'data', keywords: ['업데이트', '버전', '앱 정보', 'update', 'version'] },
+  { id: 'appUpdate', title: '앱 업데이트 · 정보', route: '/app-update', icon: 'download', domain: 'data', keywords: ['업데이트', '버전', '앱 정보', '앱 업데이트 및 정보', 'update', 'version'] },
 ];
 
 export interface SettingsEntry {
@@ -71,34 +71,34 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'planning', label: planning.planningBoot },
   { screen: 'planning', label: planning.planningCutoff },
   { screen: 'account', label: '이메일', keywords: ['계정', '로그인', 'email'] },
-  { screen: 'account', label: '시간대', keywords: ['타임존', 'timezone', '지역'] },
+  { screen: 'account', label: '표준 시간대', keywords: ['타임존', 'timezone', '지역'] },
   { screen: 'account', label: '로그아웃', keywords: ['sign out', 'logout', '계정 전환'] },
 
-  { screen: 'appearance', label: '화면 모드', keywords: ['다크 모드', '라이트 모드', '시스템', '밤', '어둡게', 'dark', 'light', '어두운 화면', '밝은 화면'] },
-  { screen: 'appearance', label: '강조색', keywords: ['색상', '포인트 색', '블루', '인디고', '민트', '앰버', '모노', 'accent', 'color'] },
+  { screen: 'appearance', label: '화면 테마', keywords: ['화면 모드', '다크 모드', '라이트 모드', '시스템', '밤', '어둡게', 'dark', 'light', '어두운 화면', '밝은 화면'] },
+  { screen: 'appearance', label: '강조색', keywords: ['색상', '포인트 색', '파랑', '남색', '노랑', '무채색', '블루', '인디고', '민트', '앰버', '모노', 'accent', 'color'] },
   { screen: 'appearance', label: '완료 효과', keywords: ['에일리', '체크', '반짝임', '축하', '애니메이션'] },
-  { screen: 'appearance', label: '목록 밀도', keywords: ['표시 밀도', '컴팩트', '여유롭게', '간격', 'density'] },
+  { screen: 'appearance', label: '화면 간격', keywords: ['목록 밀도', '표시 밀도', '컴팩트', '좁게', '여유롭게', '간격', 'density'] },
 
   { screen: 'tabBar', label: '탭 표시 · 숨김', at: '탭 구성', keywords: ['숨긴 탭', '탭 숨기기', '하단 메뉴'] },
   { screen: 'tabBar', label: '탭 순서', at: '탭 구성', keywords: ['순서 바꾸기', '탭 이동'] },
-  { screen: 'tabBar', label: '시작 화면', keywords: ['앱 시작', '첫 화면', '마지막 탭', 'startup'] },
+  { screen: 'tabBar', label: '시작 화면', keywords: ['앱 시작', '첫 화면', '마지막 탭', '마지막에 연 탭', 'startup'] },
 
-  { screen: 'today', label: '하루 시작 시각', keywords: ['자정', '새벽', '야행성', '날짜 바뀜', 'day start', '하루 시작 시간'] },
+  { screen: 'today', label: '하루 시작 시간', keywords: ['자정', '새벽', '야행성', '날짜 바뀜', 'day start', '하루 시작 시각'] },
   { screen: 'today', label: '주 시작 요일', keywords: ['월요일', '일요일', '달력', 'week'] },
   { screen: 'today', label: '시간 표시 형식', keywords: ['12시간', '24시간', '오전 오후', 'time format'] },
   { screen: 'today', label: '하루 유형 관리', keywords: ['카테고리', '출근', '쉬는 날', '근무', '교대', '비번', '주간', '야간', '유형 추가', '유형 삭제'] },
   { screen: 'today', label: '출근하는 요일', keywords: ['출근', '쉬는 날', '근무', '휴일', '주말', '요일', 'work day'] },
   { screen: 'today', label: '날짜별 출근 · 쉬는 날', at: '날짜별', keywords: ['출근', '쉬는 날', '휴가', '연차', '근무표', '달력', '미리', '하루 유형'] },
   { screen: 'today', label: '할 일 화면 습관 표시', at: '습관 표시', keywords: ['습관 위치', '한 줄', '동그라미', '습관 숨기기'] },
-  { screen: 'today', label: '할 일 탭 빨간 점', keywords: ['배지', '뱃지', '지난 일', '기한 지남', 'badge'] },
+  { screen: 'today', label: '할 일 탭 알림 표시', keywords: ['빨간 점', '할 일 탭 빨간 점', '배지', '뱃지', '지난 일', '기한 지남', 'badge'] },
 
-  { screen: 'gestures', label: '빠른 추가 기본 마감일', at: '기본 마감일', keywords: ['새 할 일', '기본 날짜', '오늘로 추가'] },
+  { screen: 'gestures', label: '빠른 추가 기본 날짜', at: '기본 날짜', keywords: ['새 할 일', '기본 마감일', '빠른 추가 기본 마감일', '오늘로 추가'] },
   { screen: 'gestures', label: '빠른 추가 기본 목록', at: '기본 목록', keywords: ['미분류', '기본 프로젝트', '#목록'] },
   { screen: 'gestures', label: '연속 추가', keywords: ['계속 추가', '여러 개 추가', 'keep open'] },
-  { screen: 'gestures', label: '빠른 입력 버튼', keywords: ['프리셋', '자주 쓰는 입력', 'preset', '버튼'] },
-  { screen: 'gestures', label: '오른쪽 스와이프', keywords: ['스와이프', '완료', 'swipe right'] },
-  { screen: 'gestures', label: '왼쪽 스와이프 버튼', at: '왼쪽 스와이프 · 첫 번째 버튼', keywords: ['스와이프', '삭제 버튼', '일정 버튼', 'swipe left'] },
-  { screen: 'gestures', label: '진동 피드백', keywords: ['햅틱', '진동', 'haptics', 'vibration'] },
+  { screen: 'gestures', label: '빠른 추가 버튼', keywords: ['프리셋', '빠른 입력 버튼', '자주 쓰는 입력', 'preset', '버튼'] },
+  { screen: 'gestures', label: '오른쪽으로 밀기', keywords: ['스와이프', '오른쪽 스와이프', '완료', 'swipe right'] },
+  { screen: 'gestures', label: '왼쪽으로 밀기 버튼', at: '왼쪽으로 밀기 · 첫 번째 버튼', keywords: ['스와이프', '왼쪽 스와이프 버튼', '삭제 버튼', '일정 버튼', 'swipe left'] },
+  { screen: 'gestures', label: '터치 진동', keywords: ['햅틱', '진동', '진동 피드백', '촉감', 'haptics', 'vibration'] },
 
   { screen: 'focus', label: '뽀모도로 시간', at: '뽀모도로', keywords: ['집중 시간', '짧은 휴식', '긴 휴식', '긴 휴식 주기', '세트', '25분', 'pomodoro', '휴식 시간', '쉬는 시간'] },
   { screen: 'focus', label: '타이머 기본 시간', at: '타이머', keywords: ['일반 타이머', 'timer'] },
@@ -106,10 +106,10 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'focus', label: '쉬는 시간에 할 것', keywords: ['휴식', '스트레칭', 'break'] },
   { screen: 'focus', label: '화면 켜짐 유지', keywords: ['화면 꺼짐', 'keep awake', '잠금'] },
   { screen: 'focus', label: '집중 · 루틴 중 알림', keywords: ['방해금지', '방해 금지', 'DND', '무음', '알림 숨기기', '허용 앱 알림만 받기', '전부 조용히', 'do not disturb'] },
-  { screen: 'focus', label: '휴대폰 방해금지 설정', keywords: ['방해 금지 예외', '예외 앱'], androidOnly: true },
+  { screen: 'focus', label: '휴대폰 방해 금지 설정', keywords: ['방해 금지 예외', '예외 앱'], androidOnly: true },
   { screen: 'focus', label: '휴식 · 일시정지 중에도 숨기기', keywords: ['휴식 중 알림', '일시정지 알림', '쉬는 시간'] },
   { screen: 'focus', label: '상태바 타이머', keywords: ['실시간 알림', '상태 표시줄', 'live update'], androidOnly: true },
-  { screen: 'focus', label: '다른 앱 위에 타이머', keywords: ['오버레이', '떠 있는 타이머', 'overlay'], androidOnly: true },
+  { screen: 'focus', label: '화면 위 타이머', keywords: ['다른 앱 위에 타이머', '오버레이', '떠 있는 타이머', 'overlay'], androidOnly: true },
   { screen: 'focus', label: '끝날 때 소리', keywords: ['알림음', '이어폰', '미리 듣기', '소리', 'sound', 'chime', '종료음'] },
   { screen: 'planning', label: planning.planningQuiet, keywords: planning.planningKeywords },
 
@@ -120,12 +120,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
 
   { screen: 'reminders', label: '할 일 알림', keywords: ['알림 켜기', '알림 끄기', 'notification', '알람'] },
   { screen: 'reminders', label: '기본 알림 시점', at: '기본 알림', keywords: ['미리 알림', '5분 전', '10분 전', '정시', '알림 시간', '알람 시간'] },
-  { screen: 'reminders', label: '종일 할 일 알림 시각', at: '종일 할 일', keywords: ['종일', '하루 종일', 'all day', '알림 시간', '알람 시간'] },
-  { screen: 'reminders', label: '오늘 요약 브리핑', at: '오늘 요약', keywords: ['아침 요약', '브리핑', 'briefing', '저녁 알림', '아침 알림'] },
+  { screen: 'reminders', label: '종일 할 일 알림 시간', at: '종일 할 일', keywords: ['종일', '종일 할 일 알림 시각', '하루 종일', 'all day', '알림 시간', '알람 시간'] },
+  { screen: 'reminders', label: '오늘 요약', at: '오늘 요약', keywords: ['아침 요약', '브리핑', '오늘 요약 브리핑', 'briefing', '저녁 알림', '아침 알림'] },
   { screen: 'reminders', label: '습관 알림', at: '습관', keywords: ['습관별 알림', '습관 시간', 'habit reminder', '습관 알림 시간', '습관 알람'] },
-  { screen: 'reminders', label: '알림 팝업 및 소리', keywords: ['알림 채널', '시스템 알림 설정', '진동', '알림 소리', '알람 소리'] },
+  { screen: 'reminders', label: '알림 팝업과 소리', keywords: ['알림 팝업 및 소리', '알림 채널', '시스템 알림 설정', '진동', '알림 소리', '알람 소리'] },
 
-  { screen: 'aiKey', label: 'Anthropic API 키', at: 'API 키', keywords: ['API 키', '키 변경', '연결 확인', 'api key', '키 입력'] },
+  { screen: 'aiKey', label: 'AI 연결 키', keywords: ['API 키', 'Anthropic API 키', 'Anthropic 키', '키 변경', '연결 확인', 'api key', '키 입력'] },
   { screen: 'aiKey', label: 'AI 모델', at: '모델', keywords: ['모델', 'Sonnet', 'Haiku', 'Opus', 'model'] },
   { screen: 'aiKey', label: 'AI 하루 계획 활동 시간', keywords: ['하루 계획', '시작 시간', '종료 시간', '활동 시간'] },
 
@@ -139,12 +139,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'data', label: '완료한 일', keywords: ['완료 기록', '끝낸 일', 'completed'] },
   { screen: 'data', label: '오류 기록 복사', keywords: ['오류', '버그', '로그', 'error log'] },
 
-  { screen: 'keyboard', label: '단일 키 단축키', keywords: ['한 글자 단축키', '단축키 끄기'] },
+  { screen: 'keyboard', label: '한 글자 단축키', keywords: ['단일 키 단축키', '단축키 끄기'] },
   { screen: 'keyboard', label: '단축키 안내', at: '어디서나', keywords: ['단축키 목록', '키보드', 'shortcuts', 'help'] },
 
   { screen: 'appUpdate', label: '앱 버전', at: '버전', keywords: ['버전', 'version', '빌드'] },
-  { screen: 'appUpdate', label: '업데이트 확인', keywords: ['새 버전', '업데이트', 'OTA', 'update'] },
-  { screen: 'appUpdate', label: '업데이트 기록', keywords: ['릴리스', 'GitHub', 'release notes'] },
+  { screen: 'appUpdate', label: '업데이트 확인', keywords: ['새 버전', '업데이트', '빠른 업데이트', '추가 업데이트', 'OTA', 'update'] },
+  { screen: 'appUpdate', label: '업데이트 내역', keywords: ['업데이트 기록', '릴리스', 'GitHub', 'release notes'] },
 ];
 
 const SCREEN_BY_ID = new Map(SETTINGS_SCREENS.map((screen) => [screen.id, screen]));

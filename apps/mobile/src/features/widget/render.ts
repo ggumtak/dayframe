@@ -406,7 +406,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
         },
         subtaskLabel: (id) => {
           const openCount = childCounts.get(id) ?? 0;
-          return openCount > 0 ? `하위 ${openCount}` : undefined;
+          return openCount > 0 ? `하위 작업 ${openCount}` : undefined;
         },
       }),
       doneToday,
@@ -486,7 +486,7 @@ async function checkInHabit(id: string): Promise<void> {
       const rollback = habitConfirmed.get(id) ?? habit;
       await update((current) => ({
         ...current,
-        notice: '연결되지 않아 기록하지 못했습니다',
+        notice: '연결되지 않아 기록하지 못했어요.',
         habits: current.habits?.map((item) => (item.id === id ? rollback : item)),
       }));
     }
@@ -562,7 +562,7 @@ async function startFocus(minutes: number): Promise<void> {
       await start();
     }
   } catch (error) {
-    await update((current) => ({ ...current, notice: error instanceof ApiFailure ? '시작하지 못했습니다. 앱에서 확인해 주세요' : '연결되지 않아 시작하지 못했습니다' }));
+    await update((current) => ({ ...current, notice: error instanceof ApiFailure ? '시작하지 못했어요. 앱에서 확인해 주세요.' : '연결되지 않아 시작하지 못했어요.' }));
     return;
   }
   await update((current) => ({
@@ -589,7 +589,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   try {
     await api.finishFocus(id, { status: finish.status, ended_at: new Date(finish.endedAt).toISOString() });
   } catch {
-    await update((current) => ({ ...current, notice: '연결되지 않아 중단하지 못했습니다' }));
+    await update((current) => ({ ...current, notice: '연결되지 않아 중단하지 못했어요.' }));
     return;
   }
   endedFocus = id;
@@ -661,7 +661,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
     await api.finishFocus(running.id, { status: counts ? 'completed' : 'cancelled', ended_at: new Date(end).toISOString() });
   } catch (error) {
     if (!(error instanceof ApiFailure && error.status === 409)) {
-      await update((current) => ({ ...current, notice: '연결되지 않아 집중을 종료하지 못했습니다' }));
+      await update((current) => ({ ...current, notice: '연결되지 않아 집중을 끝내지 못했어요.' }));
     }
     externalChange();
     return;
@@ -726,7 +726,7 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
   if (!owner) {
     // Not sent, since nobody is known to have typed it. The app asks on 할 일 whose it is.
     const saved = await changePendingAdds(items => [...items, item], true).then(() => true, () => false);
-    await update(current => ({ ...current, notice: saved ? unclaimedCopy.saved : '추가하지 못했습니다' }));
+    await update(current => ({ ...current, notice: saved ? unclaimedCopy.saved : '추가하지 못했어요.' }));
     externalChange();
     return;
   }
@@ -848,7 +848,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     if (fresh) {
       await updateOwned((current) => ({
         ...current,
-        notice: again && saved ? unclaimedCopy.later : '추가하지 못했습니다',
+        notice: again && saved ? unclaimedCopy.later : '추가하지 못했어요.',
         tasks: current.tasks.filter((task) => task.id !== id),
         calendar: optimistic ? adjustCalendar(current.calendar, optimistic, null) : current.calendar,
       }));
@@ -896,7 +896,7 @@ async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderP
   } catch {
     await update((current) => ({
       ...current,
-      notice: '연결되지 않아 추가하지 못했습니다',
+      notice: '연결되지 않아 추가하지 못했어요.',
       habits: current.habits?.filter((habit) => habit.id !== id),
     }));
   }
@@ -959,7 +959,7 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
     }
     await update((current) => ({
       ...current,
-      notice: '연결되지 않아 미루지 못했습니다',
+      notice: '연결되지 않아 미루지 못했어요.',
       tasks: existing
         ? [...current.tasks.filter((task) => task.id !== id), existing].sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!))
         : current.tasks,
@@ -1028,7 +1028,7 @@ async function rescheduleOverdueTasks(prefs: WidgetRenderPrefs): Promise<void> {
   } catch {
     await update((current) => ({
       ...current,
-      notice: '연결되지 않아 일정을 옮기지 못했습니다',
+      notice: '연결되지 않아 일정을 옮기지 못했어요.',
       tasks: before.tasks,
       calendar: before.calendar,
     }));
@@ -1072,7 +1072,7 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
         : current.doneToday;
       return {
         ...current,
-        notice: '연결되지 않아 완료하지 못했습니다',
+        notice: '연결되지 않아 완료하지 못했어요.',
         tasks: restoredTasks,
         calendar: exists ? current.calendar : adjustCalendar(current.calendar, undefined, removed),
         ...(doneToday ? { doneToday } : {}),
@@ -1145,7 +1145,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         return (await auth.getSession()).data.session?.user.id;
       }, () => startFocus(validMinutes));
       if (problem) await update((current) => ({ ...current,
-        notice: problem === 'offline' ? '연결되지 않아 시작하지 못했습니다' : '시작하지 못했습니다. 앱에서 확인해 주세요' }));
+        notice: problem === 'offline' ? '연결되지 않아 시작하지 못했어요.' : '시작하지 못했어요. 앱에서 확인해 주세요.' }));
     } else if (clickAction === ACTIONS.stopFocus) await stopFocus(String(data.id ?? ''), prefs);
     else if (clickAction === ACTIONS.extendFocus) {
       await extendFocus(String(data.id ?? ''), Number(data.addSeconds) || 300);

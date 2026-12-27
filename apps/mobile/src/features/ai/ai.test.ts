@@ -158,7 +158,7 @@ test('error details keep status, type, message and request id, and never a key',
   assert.equal(scrubSecrets('fallbacks: Extra inputs are not permitted'), 'fallbacks: Extra inputs are not permitted');
   const long = describeHttpFailure({ status: 400, message: '가'.repeat(500) });
   assert.ok(long.length < 230 && long.endsWith('…'));
-  assert.equal(describeHttpFailure({ requestId: 'not-a-request-id' }), '자세한 정보 없음');
+  assert.equal(describeHttpFailure({ requestId: 'not-a-request-id' }), '자세한 정보가 없어요.');
   assert.equal(describeHttpFailure({ type: 'APIConnectionError', message: 'Network request failed' }), 'APIConnectionError · Network request failed');
 });
 
@@ -297,7 +297,7 @@ test('the checked plan keeps fixed times, clamps into the window and refuses ove
     ['a', 850, 50, false], ['fixed', 960, 60, true], ['c', 1290, 30, false],
   ]);
   assert.deepEqual(plan.leftOut.map((l) => [l.candidate.id, l.reason]), [
-    ['d', '오늘 남은 시간이 부족합니다'], ['b', '다른 일과 시간이 겹칩니다'], ['e', '내일로 미루는 편이 낫습니다'],
+    ['d', '오늘 남은 시간이 부족해요'], ['b', '다른 일과 시간이 겹쳐요'], ['e', '내일로 미루는 편이 낫습니다'],
   ]);
   assert.equal(plan.note, '보고서부터 시작합니다.');
   assert.deepEqual(blockChanges(plan.blocks[0]), { time: true, duration: false });
@@ -1314,7 +1314,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   const listCopy = buildDeleteConfirmCopy([makeAction('delete_list', { projectId: 'p1' })], lookup);
   assert.match(listCopy.title, /#업무/);
   assert.match(listCopy.message, /할 일 5개/);
-  assert.match(listCopy.message, /섹션 2개/);
+  assert.match(listCopy.message, /구분 2개/);
   assert.match(listCopy.message, /되돌릴 수 없어요./);
   assert.equal(listCopy.confirmLabel, '삭제');
 
@@ -1328,12 +1328,12 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   assert.match(sectionCopy.message, /되돌릴 수 없어요./);
 
   const tagCopy = buildDeleteConfirmCopy([makeAction('delete_tag', { tagId: 'tag1' })], lookup);
-  assert.match(tagCopy.message, /모든 할 일에서 빠지며/);
+  assert.match(tagCopy.message, /모든 할 일에서 빠져요/);
   assert.match(tagCopy.message, /되돌릴 수 없어요./);
 
   const rotationCopy = buildDeleteConfirmCopy([makeAction('delete_rotation', { rotationId: 'rot1' })], lookup);
   assert.match(rotationCopy.title, /일본어·독서 교차/);
-  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 교차 뽀모도로 그룹이 삭제돼요/);
+  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 번갈아 집중 그룹이 삭제돼요/);
   assert.equal(rotationCopy.confirmLabel, '삭제');
 
   const taskWithSubs = buildDeleteConfirmCopy([makeAction('delete_task', { taskId: 't1' })], lookup);
@@ -1349,7 +1349,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
     makeAction('set_day_kind', { dayKind: 'rest' }),
   ], lookup);
   assert.match(mixed.title, /2개 삭제/);
-  assert.match(mixed.items![0], /#업무.*할 일 5개.*섹션 2개/);
+  assert.match(mixed.items![0], /#업무.*할 일 5개.*구분 2개/);
   assert.match(mixed.items![1], /아침 운동.*습관 기록/);
   assert.match(mixed.message, /되돌릴 수 없어요./);
   assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);
@@ -1364,7 +1364,7 @@ test('large habit confirmations preserve every name and state the shared warning
     const copy = buildDeleteConfirmCopy(actions, { habitName });
     assert.equal(copy.confirmLabel, count + '개 삭제');
     assert.deepEqual(copy.items, actions.map(action => '습관 ‘' + habitName(action.habitId!) + '’'));
-    assert.equal(copy.message, '습관 기록이 사라지며 되돌릴 수 없어요. ' + stepCopy.detached);
+    assert.equal(copy.message, '습관 기록이 사라져요. 되돌릴 수 없어요. ' + stepCopy.detached);
   }
 });
 
@@ -1373,7 +1373,7 @@ test('completed tasks share one warning without dropping different subtask count
   const copy = buildDeleteConfirmCopy([...actions, makeAction('add_task')], {
     completedTask: () => true, taskTitle: id => id, taskSubtaskCount: id => id === 'a' ? 0 : 3,
   });
-  assert.deepEqual(copy.items, ['할 일 ‘a’', '할 일 ‘b’ — 하위 작업 3개도 함께 삭제됩니다']);
+  assert.deepEqual(copy.items, ['할 일 ‘a’', '할 일 ‘b’ — 하위 작업 3개도 함께 삭제돼요.']);
   assert.match(copy.message, /완료 기록 삭제는 되돌릴 수 없어요./);
   assert.match(copy.message, /그 외 변경 1건/);
   assert.match(copy.message, /다른 변경도 실행 취소/);

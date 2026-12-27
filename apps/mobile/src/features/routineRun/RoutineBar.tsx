@@ -22,6 +22,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDuration, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { josa } from '@/lib/josa';
 import type { HabitLog } from '@/lib/shared';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
@@ -260,9 +261,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     const blockActive = blockUntil > 0 && !!guard?.setDayBlockUntil;
     if (!quietActive && !blockActive) return null;
     const modeLabel = quietActive && blockActive
-      ? '방해금지 · 앱 차단 유지 중'
+      ? '방해 금지 · 앱 차단 유지 중'
       : quietActive
-        ? '방해금지 유지 중'
+        ? '방해 금지 유지 중'
         : '앱 차단 유지 중';
     return {
       icon: (blockActive ? 'shield' : 'moon') as IconName,
@@ -339,7 +340,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                 </View>
               </View>
               {resume ? (
-                <RunAction icon="play" label="재개" a11y="루틴 다시 시작" accent onPress={togglePause} />
+                <RunAction icon="play" label="이어하기" a11y="루틴 이어하기" accent onPress={togglePause} />
               ) : (
                 <>
                   {canPause ? <IconButton name="pause" label="루틴 일시정지" onPress={togglePause} size={17} color={colors.textMuted} /> : null}
@@ -347,7 +348,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                   {resting ? null : finish}
                 </>
               )}
-              <Pressable accessibilityRole="button" accessibilityLabel="루틴 추가 동작" aria-expanded={expanded}
+              <Pressable accessibilityRole="button" accessibilityLabel="루틴 더 보기" aria-expanded={expanded}
                 onPress={() => { haptic.tap(); setExpandedRun(expanded ? null : run.startedAt); }}
                 style={({ pressed }) => [styles.more, pressed && { backgroundColor: colors.surfaceMuted }]}>
                 <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
@@ -371,8 +372,8 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               ) : null}
               <View style={styles.actions}>
                 {!compact && canPause ? (
-                  <RunAction icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'}
-                    a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'} onPress={togglePause} />
+                  <RunAction icon={paused ? 'play' : 'pause'} label={paused ? '이어하기' : '일시정지'}
+                    a11y={paused ? '루틴 이어하기' : '루틴 일시정지'} onPress={togglePause} />
                 ) : null}
                 {canSkip && !skipOnLine ? (
                   <RunAction icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`} onPress={skip} />
@@ -382,7 +383,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                     onPress={() => { setExpandedRun(null); haptic.tap(); setContinuing(true); }} />
                 ) : null}
                 {!compact || resume || resting ? finish : null}
-                <RunAction icon="square" label="종료" a11y="루틴 종료"
+                <RunAction icon="square" label="끝내기" a11y="루틴 끝내기"
                   onPress={() => { setExpandedRun(null); haptic.tap(); setConfirmStop(true); }} />
               </View>
             </>
@@ -394,7 +395,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               <View key={habit.id} style={styles.continueRow}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={taskA11yLabel(`${habit.name} 뒤에 이어붙이기`, habitPriority(meta[habit.id]))}
+                  accessibilityLabel={taskA11yLabel(`${habit.name} 이어서 실행하기`, habitPriority(meta[habit.id]))}
                   onPress={() => {
                     setContinuing(false);
                     if (appendRoutineRun(habit.id, longBreakRule)) haptic.success();
@@ -404,7 +405,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                   <View style={styles.continueText}>
                     <Txt variant="body" numberOfLines={1}><PriorityMark priority={habitPriority(meta[habit.id])} />{habit.name}</Txt>
                     <Txt variant="small" tone="muted" numberOfLines={1}>
-                      {isQueued ? detail : (detail ? `뒤에 이어붙이기 · ${detail}` : '뒤에 이어붙이기')}
+                      {isQueued ? detail : (detail ? `이어서 실행하기 · ${detail}` : '이어서 실행하기')}
                     </Txt>
                   </View>
                 </Pressable>
@@ -430,9 +431,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
         </Sheet>
         <ConfirmSheet
           visible={confirmStop}
-          title="루틴을 종료할까요?"
-          message={run.next ? `진행 중인 ‘${headline}’과 남은 루틴이 중단됩니다.` : `진행 중인 ‘${headline}’ 루틴이 중단됩니다.`}
-          confirmLabel="종료"
+          title="루틴을 끝낼까요?"
+          message={run.next ? `진행 중인 ‘${headline}’${josa(headline, '와/과')} 남은 루틴이 중단돼요.` : `진행 중인 ‘${headline}’ 루틴이 중단돼요.`}
+          confirmLabel="끝내기"
           confirmKind="danger"
           icon="square"
           onConfirm={() => {
@@ -515,12 +516,12 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               accessibilityRole="button"
               accessibilityLabel={startable.length > 0
                 ? `루틴 시작, ${startable.length}개 남음`
-                : `번갈아 뽀모도로, ${savedRotations.length}개 그룹`}
+                : `번갈아 집중, ${savedRotations.length}개 그룹`}
               onPress={openChooser}
               style={({ pressed }) => [styles.barInner, pressed && { opacity: 0.7 }]}>
               <Icon name={startable.length > 0 ? 'play-circle' : 'repeat'} size={16} color={colors.accentText} />
               <Txt variant="smallStrong" numberOfLines={1}>
-                {startable.length > 0 ? '루틴 시작' : '번갈아 뽀모도로'}
+                {startable.length > 0 ? '루틴 시작' : '번갈아 집중'}
               </Txt>
               <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>
                 {startable.length > 0 ? `${startable.length}개 남음` : `${savedRotations.length}개 그룹`}
@@ -541,7 +542,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           {renderToday && lockRow ? <>{lockRow}<Divider /></> : null}
           {savedRotations.length > 0 ? (
             <>
-              <Txt variant="eyebrow" tone="muted" style={styles.sheetSectionHead}>번갈아 뽀모도로</Txt>
+              <Txt variant="eyebrow" tone="muted" style={styles.sheetSectionHead}>번갈아 집중</Txt>
               {savedRotations.map((group) => {
                 const progress = getGroupProgress(pomodoroProgress, todayKey, group);
                 const progressSummary = formatGroupProgressSummary(progress);
@@ -586,7 +587,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                     <IconButton
                       name="sliders"
                       size={16}
-                      label={`${group.name} 편집`}
+                      label={`${group.name} 수정`}
                       color={colors.textFaint}
                       onPress={() => {
                         haptic.tap();
@@ -606,7 +607,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           {visibleChoiceRows.length >= 2 ? (
             <Row
               icon="layers"
-              label="오늘 남은 루틴 모두 연속 실행"
+              label="오늘 남은 루틴 모두 이어서 시작"
               detail={`${visibleChoiceRows.length}개 순서대로`}
               onPress={() => {
                 setChoosing(false);
@@ -639,7 +640,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${habit.name} 단일 시작`}
+                accessibilityLabel={`${habit.name}만 시작`}
                 hitSlop={ACTION_HIT_SLOP}
                 onPress={() => {
                   setChoosing(false);
@@ -650,7 +651,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                   { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
                 ]}>
                 <Icon name="play" size={12} color={colors.accentText} />
-                <Txt variant="metaStrong" tone="accent">단일</Txt>
+                <Txt variant="metaStrong" tone="accent">이것만</Txt>
               </Pressable>
             </View>
           ))}
@@ -660,8 +661,8 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           {habits.length >= 2 ? (
             <Row
               icon="repeat"
-              label="번갈아 뽀모도로 만들기"
-              detail="과목·습관 교차 순환"
+              label="번갈아 집중 만들기"
+              detail="과목·습관을 번갈아 집중"
               onPress={() => {
                 haptic.tap();
                 setChoosing(false);
@@ -675,7 +676,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           )}
         </ScrollView>
         {choosing && guard?.listenerEnabled && !guard.listenerEnabled() ? (
-          <Txt variant="small" tone="muted">다른 앱 알림을 숨기려면 설정 &gt; 앱 차단 · 루틴 허용 앱에서 알림 접근을 허용해 주세요.</Txt>
+          <Txt variant="small" tone="muted">다른 앱 알림을 숨기려면 설정 &gt; 앱 차단 · 루틴 허용 앱에서 알림 읽기 권한을 허용해 주세요.</Txt>
         ) : null}
       </Sheet>
       {rotationSheetOpen ? (

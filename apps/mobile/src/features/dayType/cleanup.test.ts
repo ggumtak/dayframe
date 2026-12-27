@@ -114,7 +114,7 @@ test('preview runs the shared transaction without saving and lists exact effects
   assert.equal(lines[0], '‘주말’ → ‘평일’');
   assert.ok(lines.includes('습관 1개: 물 마시기'));
   assert.ok(lines.includes('보관한 습관 1개: 스트레칭'));
-  assert.ok(lines.includes('삭제된 습관 연결 1개도 함께 옮겨요'));
+  assert.ok(lines.includes('삭제된 습관 연결 1개도 함께 옮겨요.'));
   assert.ok(lines.includes('날짜 2일: 12월 2일, 12월 9일'));
   assert.ok(lines.includes('기본 요일: 토'));
   // Same rows → same preview: reproducible from the same revisions.

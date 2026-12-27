@@ -234,7 +234,7 @@ export default function NewHabit() {
         </View>
       </KeyboardAvoidingView>
 
-      <Sheet visible={sameName} onClose={() => setSameName(false)} title={`‘${name.trim()}’ 습관이 이미 있습니다`}>
+      <Sheet visible={sameName} onClose={() => setSameName(false)} title={`‘${name.trim()}’ 습관이 이미 있어요.`}>
         <View style={{ gap: space.sm }}>
           <Button label="하나 더 만들기" kind="secondary" onPress={() => {
             setSameName(false);

@@ -203,7 +203,7 @@ export function EisenhowerView({
           return (
             <View style={[styles.enlarged, { backgroundColor: colors.surface, borderColor: colors.border }, items.length > 0 && styles.cardBottomPad]}>
               <View style={[styles.cardHead, { backgroundColor: tone.soft }]}>
-                <IconButton name="arrow-left" label="매트릭스로 돌아가기" size={20} color={tone.text} onPress={backToGrid} />
+                <IconButton name="arrow-left" label="우선순위표로 돌아가기" size={20} color={tone.text} onPress={backToGrid} />
                 <View style={styles.cardTitle} accessible accessibilityRole="header" accessibilityLabel={`${meta.a11y} ${items.length}개`}>
                   <QuadrantIcon quadrant={meta.key} color={tone.mark} />
                   <Txt variant="bodyStrong" style={[styles.headTitle, { color: tone.text }]}>{meta.title}</Txt>
@@ -214,7 +214,7 @@ export function EisenhowerView({
               {items.length ? (
                 <TaskRows model={model} tasks={items} focusedTaskId={cursor.focusedId} onSurface />
               ) : (
-                <Txt variant="small" tone="faint" style={styles.empty}>할 일 없음</Txt>
+                <Txt variant="small" tone="faint" style={styles.empty}>할 일이 없어요.</Txt>
               )}
             </View>
           );
@@ -249,7 +249,7 @@ export function EisenhowerView({
                       {shown.length ? (
                         <TaskRows model={model} tasks={shown} focusedTaskId={cursor.focusedId} onSurface hideProject variant="matrix" />
                       ) : (
-                        <Txt variant="small" tone="faint" style={styles.empty}>할 일 없음</Txt>
+                        <Txt variant="small" tone="faint" style={styles.empty}>할 일이 없어요.</Txt>
                       )}
                       {more > 0 ? (
                         <Pressable

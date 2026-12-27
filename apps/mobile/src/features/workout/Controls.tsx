@@ -74,9 +74,9 @@ export function Note({ name, value, change, focus }: {
 }) {
   const { colors } = useTheme();
   return <View style={{ flexDirection: 'row', paddingHorizontal: 6, gap: 8, minHeight: 48 }}>
-    {!!value && <Txt variant="body" tone="muted" style={{ paddingTop: 10 }}>비고</Txt>}
-    <TextInput accessibilityLabel={name + ' 비고'} multiline value={value} onFocus={focus} onChangeText={change}
-      placeholder="비고" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' ? (value ? 4 : 1) : undefined}
+    {!!value && <Txt variant="body" tone="muted" style={{ paddingTop: 10 }}>메모</Txt>}
+    <TextInput accessibilityLabel={name + ' 메모'} multiline value={value} onFocus={focus} onChangeText={change}
+      placeholder="메모" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' ? (value ? 4 : 1) : undefined}
       style={[styles.fill, type.body, { paddingVertical: 10, paddingHorizontal: 0, textAlignVertical: 'top', maxHeight: 150, color: colors.text }]} />
   </View>;
 }
@@ -90,7 +90,7 @@ export function SortPanel<T>({ title, items, keyOf, describe, change, close }: {
   return <SortScrollContext.Provider value={context}>
     <View style={[styles.line, { paddingHorizontal: CARD_INSET }]}>
       <Txt variant="heading" style={styles.fill}>{title}</Txt>
-      <Link text="완료" label="순서 변경 완료" run={close} />
+      <Link text="완료" label="순서 바꾸기 완료" run={close} />
     </View>
     <ScrollView {...{ ref, onLayout, onScroll, onScrollBeginDrag, scrollEnabled, onContentSizeChange }} scrollEventThrottle={16}
       contentContainerStyle={styles.pad}>

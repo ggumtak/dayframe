@@ -181,7 +181,7 @@ const quickRepeatPresets = [
   { label: '매일', word: '매일', rule: 'FREQ=DAILY' },
   { label: '평일', word: '평일마다', rule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' },
   { label: '매주', word: '매주', rule: 'FREQ=WEEKLY' },
-  { label: '매월', word: '매월', rule: 'FREQ=MONTHLY' },
+  { label: '매달', word: '매달', rule: 'FREQ=MONTHLY' },
 ] as const;
 
 const timedQuickReminders: { value: TaskReminder | undefined; label: string }[] = [
@@ -795,7 +795,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       rest.forEach((line, index) => createSingleLine(line, index, null, parentId));
       acknowledge(() => afterSubmit(
         [parentId], head.rawLine, 1,
-        isKeepOpenOn ? undefined : `‘${head.rawLine}’${josa(head.rawLine, '와/과')} 하위 작업 ${rest.length}개를 추가했습니다.`,
+        isKeepOpenOn ? undefined : `‘${head.rawLine}’${josa(head.rawLine, '와/과')} 하위 작업 ${rest.length}개를 추가했어요.`,
       ));
       return;
     }
@@ -811,7 +811,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         input.current?.focus();
         return;
       }
-      afterSubmit(ids, `할 일 ${ids.length}개`, ids.length, isKeepOpenOn ? undefined : `할 일 ${ids.length}개를 추가했습니다.`);
+      afterSubmit(ids, `할 일 ${ids.length}개`, ids.length, isKeepOpenOn ? undefined : `할 일 ${ids.length}개를 추가했어요.`);
     });
   };
 
@@ -1214,7 +1214,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (matchesCombo(event, 'alt+k')) {
       const next = !isKeepOpenOn;
       toggleKeepOpen();
-      say(next ? '연속 추가를 켰습니다.' : '연속 추가를 껐습니다.');
+      say(next ? '연속 추가를 켰어요.' : '연속 추가를 껐어요.');
       return true;
     }
     if (matchesCombo(event, 'alt+t')) {
@@ -1359,9 +1359,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               parentTaskId: rejected.parentTaskId ?? undefined,
               projectId: rejected.projectId, sectionId: rejected.sectionId,
             })}>
-              <Txt variant="small" tone="accent" numberOfLines={1}>추가하지 못한 항목 편집 · {rejected.text}</Txt>
+              <Txt variant="small" tone="accent" numberOfLines={1}>추가하지 못한 항목 수정 · {rejected.text}</Txt>
             </Pressable>
-            <IconButton name="x" label="추가하지 못한 항목 지우기" size={16} onPress={() => discardRejectedLine(rejected)} />
+            <IconButton name="x" label="추가하지 못한 항목 삭제" size={16} onPress={() => discardRejectedLine(rejected)} />
           </View>
         ) : null}
         {!hasAnyInput && !restored && otherDraft && !parent && !defaults.initialText ? (
@@ -1417,9 +1417,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {plainText ? (
           <View style={[styles.plainHint, { backgroundColor: colors.surfaceMuted }]}>
             <Icon name="type" size={13} color={colors.textMuted} />
-            <Txt variant="caption" tone="muted" style={{ flex: 1 }}>자동 인식 꺼짐</Txt>
+            <Txt variant="caption" tone="muted" style={{ flex: 1 }}>날짜·시간 자동 인식 꺼짐</Txt>
             <Pressable hitSlop={8} onPress={() => setPlainText(false)}>
-              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>해제</Txt>
+              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>켜기</Txt>
             </Pressable>
           </View>
         ) : null}
@@ -1477,7 +1477,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             <Txt variant="small" tone="danger" style={{ flex: 1 }} accessibilityLiveRegion="polite">{result.error}</Txt>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="자동 인식 끄기"
+              accessibilityLabel="날짜·시간 자동 인식 끄기"
               hitSlop={8}
               onPress={() => {
                 haptic.tap();
@@ -1485,7 +1485,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 closePane();
                 input.current?.focus();
               }}>
-              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>자동 인식 끄기</Txt>
+              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>날짜·시간 자동 인식 끄기</Txt>
             </Pressable>
           </View>
         ) : null}
@@ -1617,7 +1617,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   onPress={() => applyPickedDuration(dp.word, dp.minutes)} />
               ))}
               {draft?.duration_minutes ? (
-                <Chip icon="slash" label="소요 없음" onPress={() => applyPickedDuration(null)} />
+                <Chip icon="slash" label="소요 시간 없음" onPress={() => applyPickedDuration(null)} />
               ) : null}
             </ScrollView>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
@@ -1655,7 +1655,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             {availableSections.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6, paddingTop: 4 }}>
                 <Chip
-                  icon="minus" label="섹션 없음" selected={!effectiveSectionId}
+                  icon="minus" label="구분 없음" selected={!effectiveSectionId}
                   onPress={() => setChosenSectionId(null)} />
                 {availableSections.map((section) => (
                   <Chip
@@ -1774,7 +1774,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               {hasRawTokens ? (
                 <Chip
                   icon="type"
-                  label={plainText ? '자동 인식 켜기' : '자동 인식 끄기'}
+                  label={plainText ? '날짜·시간 자동 인식 켜기' : '날짜·시간 자동 인식 끄기'}
                   selected={plainText}
                   onPress={() => {
                     haptic.tap();
@@ -1835,7 +1835,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   icon="calendar"
                   label={due}
                   active={openPane === 'calendar'}
-                  editLabel={`일정 ${due} 수정`}
+                  editLabel={`일정 ${due} 바꾸기`}
                   clearLabel="일정 지우기"
                   onEdit={toggleCalendarPane}
                   onClear={() => {
@@ -1862,7 +1862,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 icon="calendar"
                 label={quickAddCopy.defaultDate(defaultLabel)}
                 active={openPane === 'calendar'}
-                editLabel={`${defaultLabel} 일정 변경`}
+                editLabel={`${defaultLabel} 일정 바꾸기`}
                 clearLabel={`${defaultLabel} 기본 일정 해제`}
                 onEdit={toggleCalendarPane}
                 onClear={() => {
@@ -1876,7 +1876,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 <EditablePill
                   icon="clock"
                   label={durationLabel}
-                  editLabel={`소요 시간 ${durationLabel} 변경`}
+                  editLabel={`소요 시간 ${durationLabel} 바꾸기`}
                   clearLabel="소요 시간 지우기"
                   onEdit={toggleCalendarPane}
                   onClear={() => {
@@ -1891,7 +1891,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 <EditablePill
                   icon="repeat"
                   label={repeat}
-                  editLabel={`반복 ${repeat} 변경`}
+                  editLabel={`반복 ${repeat} 바꾸기`}
                   clearLabel="반복 지우기"
                   onEdit={toggleCalendarPane}
                   onClear={() => stripToken((token) => token.kind === 'recurrence')} />
@@ -1915,7 +1915,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   icon="link"
                   label={afterName + ' 완료 후'}
                   active={openPane === 'after'}
-                  editLabel="시작 조건 수정"
+                  editLabel="시작 조건 바꾸기"
                   clearLabel="시작 조건 지우기"
                   onEdit={() => togglePane('after')}
                   onClear={() => setAfterChoice(undefined)} />
@@ -1928,7 +1928,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   icon="hash"
                   label={draft.project + (selectedSectionName ? ` · ${selectedSectionName}` : '') + (isNewProject ? ' · 새 목록' : '')}
                   active={openPane === 'project'}
-                  editLabel={`목록 ${draft.project} 변경`}
+                  editLabel={`목록 ${draft.project} 바꾸기`}
                   clearLabel="목록 지우기"
                   onEdit={() => togglePane('project')}
                   onClear={() => {
@@ -1943,7 +1943,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 icon="hash"
                 label={selectedSectionName ? `${defaultProjectName} · ${selectedSectionName}` : defaultProjectName}
                 active={openPane === 'project'}
-                editLabel={`기본 목록 ${defaultProjectName} 변경`}
+                editLabel={`기본 목록 ${defaultProjectName} 바꾸기`}
                 clearLabel="기본 목록 해제"
                 onEdit={() => togglePane('project')}
                 onClear={() => {
@@ -1959,7 +1959,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   icon="tag"
                   label={tag}
                   active={openPane === 'tag'}
-                  editLabel={`태그 ${tag} 편집`}
+                  editLabel={`태그 ${tag} 바꾸기`}
                   clearLabel={`태그 ${tag} 지우기`}
                   onEdit={() => togglePane('tag')}
                   onClear={() => stripToken((token) => token.kind === 'tag' && token.text.replace(/^@"?|"?$/g, '').toLowerCase() === tag.toLowerCase())} />
@@ -1978,7 +1978,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     foreground: draftPriorityTone.text,
                     icon: draftPriorityTone.mark,
                   }}
-                  editLabel="우선순위 변경"
+                  editLabel="우선순위 바꾸기"
                   clearLabel="우선순위 지우기"
                   onEdit={() => togglePane('priority')}
                   onClear={() => stripToken((token) => token.kind === 'priority')} />
@@ -2057,7 +2057,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 priority={draftPriorityTone} onPress={() => togglePane('priority')} />
               <AddTool name="메모 입력" label="메모" icon="align-left" active={showNotes || !!notes.trim()}
                 onPress={() => { haptic.tap(); toggleNotes(); }} />
-              <AddTool name="더 많은 옵션" label="더 보기" icon="more-horizontal"
+              <AddTool name="더 많은 설정" label="더 보기" icon="more-horizontal"
                 active={openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length}
                 onPress={() => togglePane('more')} />
               <Pressable

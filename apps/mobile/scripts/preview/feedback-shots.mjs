@@ -143,8 +143,8 @@ const verifyPrompt = (button, count) => ({ measure: async page => {
   assert.doesNotMatch(body, /fixture-alternate|fixture-private-reply/);
 } });
 const ask = (value, share = false, count = 0) => [
-  { fill: { label: '자유 부탁 메시지', value } },
-  ...(share ? [{ click: { label: '이번 요청에만 일기와 피드백 포함' } }] : []),
+  { fill: { label: '자유 대화 메시지', value } },
+  ...(share ? [{ click: { label: '이번 요청에만 일기와 일정 돌아보기 포함' } }] : []),
   verifyPrompt('보내기', count),
 ];
 
@@ -242,7 +242,7 @@ export default [...cards, ...rollover, {
   } }],
 }, {
   name: 'feedback-clear', path: '/assistant', storage: privateStorage, initScript: rpc + releases,
-  steps: [...saveKey(), { click: { label: '자유 부탁' } }, ...ask('오늘 스케줄 피드백 지워 줘', true, 2),
+  steps: [...saveKey(), { click: { label: '자유 대화' } }, ...ask('오늘 스케줄 피드백 지워 줘', true, 2),
     { click: { label: '선택한 1개 삭제 확인' } }, { snap: 'confirmation' },
     { measure: async page => {
       assert.ok((await readSaved(page)).every(Boolean));
@@ -257,7 +257,7 @@ export default [...cards, ...rollover, {
 }, {
   name: 'feedback-replace', path: '/assistant', storage: privateStorage, viewport: { width: 360, height: 800 }, deviceScaleFactor: 1,
   initScript: rpc + releases,
-  steps: [...saveKey(), { click: { label: '자유 부탁' } }, ...ask('오늘 스케줄 피드백에 오전 산책을 기록해 줘', true, 2),
+  steps: [...saveKey(), { click: { label: '자유 대화' } }, ...ask('오늘 스케줄 피드백에 오전 산책을 기록해 줘', true, 2),
     { measure: async page => {
       await page.getByText(/^원래 글은 ‘다른 기록’에 남아요\.\s+오전에 산책했어요\.$/).first().waitFor({ timeout: 3000 });
     } },
@@ -268,13 +268,13 @@ export default [...cards, ...rollover, {
     } }],
 }, {
   name: 'feedback-ask-sharing', path: '/assistant', storage: privateStorage, initScript: rpc + releases,
-  steps: [...saveKey(), { click: { label: '자유 부탁' } },
+  steps: [...saveKey(), { click: { label: '자유 대화' } },
     ...ask('plant care'), ...ask('plant care', true), ...ask('코드 리뷰'), ...ask('코드 리뷰', true), ...ask('코드에 피드백 줘', true), ...ask('오늘 일기를 편지 초안으로 바꿔 줘', true), ...ask('내일 계획'), ...ask('내일 계획', true, 2),
     ...ask('응 그대로 해 줘'), ...ask('응 그대로 해 줘', true, 2)],
 }, {
   name: 'feedback-plan-sharing', path: '/assistant', storage: privateStorage, initScript: rpc + releases,
   steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }, { click: { text: '내일 ·' } },
-    { click: { label: '이번 요청에만 스케줄 피드백 포함' } }, { snap: 'attached' }, verifyPrompt('내일 계획 세우기', 2), verifyPrompt('다시 만들기', 0)],
+    { click: { label: '이번 요청에만 일정 돌아보기 포함' } }, { snap: 'attached' }, verifyPrompt('내일 계획 세우기', 2), verifyPrompt('다시 만들기', 0)],
 }, {
   name: 'feedback-task-retry', path: '/', storage, viewport: { width: 360, height: 800 }, deviceScaleFactor: 1,
   initScript: rpc + releases + ';(' + holdTasks.toString() + ')();',
@@ -339,9 +339,9 @@ export default [...cards, ...rollover, {
   initScript: rpc + releases,
   steps: [
     ...saveKey(),
-    { click: { label: '자유 부탁' } },
-    { fill: { label: '자유 부탁 메시지', value: '오늘 스케줄 피드백에 오전 산책을 기록해 줘' } },
-    { click: { label: '이번 요청에만 일기와 피드백 포함' } }, { snap: 'attached' },
+    { click: { label: '자유 대화' } },
+    { fill: { label: '자유 대화 메시지', value: '오늘 스케줄 피드백에 오전 산책을 기록해 줘' } },
+    { click: { label: '이번 요청에만 일기와 일정 돌아보기 포함' } }, { snap: 'attached' },
     { click: { label: '보내기' } }, { wait: 600 },
     { measure: async page => {
       assert.deepEqual(await readSaved(page), []);

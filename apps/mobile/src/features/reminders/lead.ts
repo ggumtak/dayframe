@@ -124,5 +124,5 @@ export function alertPreview(
   const day = (local.year === thisYear ? '' : local.year + '년 ') + local.month + '월 ' + local.day + '일';
   const text = day + ' ' + clockLabel(local.hour * 60 + local.minute, timeFormat) + '에 알림';
   if (at > now) return text;
-  return text + (repeats ? ' · 이미 지난 시각이어서 다음 반복부터 울립니다' : ' · 이미 지난 시각이어서 울리지 않습니다');
+  return text + (repeats ? ' · 이미 지난 시간이라 다음 반복부터 울려요' : ' · 이미 지난 시간이라 울리지 않아요');
 }

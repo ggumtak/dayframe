@@ -23,7 +23,7 @@ function spoken(load: Load) {
     `일정 ${load.count}개`,
     load.previews ? `반복 예정 ${load.previews}개 포함` : '',
     load.minutes ? '예상 ' + formatDurationMinutes(load.minutes) : '',
-    load.unknown ? `소요 시간 미입력 ${load.unknown}개` : '',
+    load.unknown ? `소요 시간 없는 일정 ${load.unknown}개` : '',
   ].filter(Boolean).join(', ');
 }
 
@@ -124,7 +124,7 @@ export function AssignDate({ task, projectName, remaining, today, allOpenTasks, 
       </ScrollView>
       <View style={styles.actions}>
         <Button kind="secondary" label={remaining > 1 ? '건너뛰기' : '닫기'} onPress={onSkip} style={{ paddingHorizontal: space.md }} />
-        <Button label={picked ? day + '로 정하기' : '날짜를 고르세요'} disabled={!picked}
+        <Button label={picked ? day + '로 정하기' : '날짜를 골라 주세요'} disabled={!picked}
           style={{ flex: 1, paddingHorizontal: space.sm }} onPress={() => { if (picked) onAssign(picked); }} />
       </View>
     </>

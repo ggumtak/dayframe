@@ -147,7 +147,7 @@ const undone = async page => {
 };
 const insight = async page => {
   await page.getByLabel('깨달음: 걸으면 생각이 정리된다.', { exact: true }).click();
-  await last(page, '내용 고치기').fill('아침에 걸으면 생각이 정리된다.');
+  await last(page, '내용 수정').fill('아침에 걸으면 생각이 정리된다.');
   await elsewhere(page, insights, "value[0].text = '비 오는 날 걸으면 생각이 정리된다.'; return value;", false);
   await save(page);
   await settled(page, insights, value => value.map(item => item.text).join('|'), '아침에 걸으면 생각이 정리된다.\n비 오는 날 걸으면 생각이 정리된다.');

@@ -37,7 +37,7 @@ export function routineCompletion(habit: Pick<CheckInHabit, 'cadence' | 'target_
   const count = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
   const label = count > 1
     ? (last ? `${count}회까지 채우기` : `${count}회까지 채우고 다음`)
-    : (last ? '완료하기' : '완료하고 다음');
+    : (last ? '완료' : '완료하고 다음');
   return { count, label };
 }
 
@@ -46,20 +46,20 @@ export function checkInMessage(
   habit: CheckInHabit, progressBefore: number, nextCount: number, dateLabel = '오늘',
 ): string {
   const name = `‘${habit.name}’`;
-  if (nextCount === 0) return `${name} ${dateLabel} 기록을 취소했습니다.`;
+  if (nextCount === 0) return `${name} ${dateLabel} 기록을 취소했어요.`;
   if (habit.cadence === 'weekly') {
     const total = progressBefore + 1;
     const prefix = dateLabel === '오늘' ? '' : `${dateLabel} · `;
     if (progressBefore >= habit.target_count) return `${name} ${prefix}목표 달성 후 추가 기록 · 이번 주 ${total}회`;
     if (total >= habit.target_count) return `${name} ${prefix}주간 목표 달성 · ${total}/${habit.target_count}회`;
-    return `${name} ${prefix}이번 주 ${total}/${habit.target_count}회 기록했습니다.`;
+    return `${name} ${prefix}이번 주 ${total}/${habit.target_count}회 기록했어요.`;
   }
-  if (habit.target_count === 1) return `${name} ${dateLabel} 기록을 남겼습니다.`;
+  if (habit.target_count === 1) return `${name} ${dateLabel} 기록을 남겼어요.`;
   return nextCount >= habit.target_count
-    ? `${name} ${dateLabel} 목표(${habit.target_count}회)를 달성했습니다!`
+    ? `${name} ${dateLabel} 목표(${habit.target_count}회)를 달성했어요!`
     : dateLabel === '오늘'
-      ? `${name} ${nextCount}/${habit.target_count}회 기록했습니다.`
-      : `${name} ${dateLabel} ${nextCount}/${habit.target_count}회 기록했습니다.`;
+      ? `${name} ${nextCount}/${habit.target_count}회 기록했어요.`
+      : `${name} ${dateLabel} ${nextCount}/${habit.target_count}회 기록했어요.`;
 }
 
 /**

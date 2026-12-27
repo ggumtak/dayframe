@@ -146,7 +146,7 @@ export function groupByTimeOfDay(
   }
   const groups: TodayGroup[] = [];
   if (overdue.length > 0) {
-    groups.push({ key: 'time-overdue', projectId: null, title: '기한 지남', icon: 'alert-circle', danger: true, overdue: [...overdue], due: [] });
+    groups.push({ key: 'time-overdue', projectId: null, title: '지난 할 일', icon: 'alert-circle', danger: true, overdue: [...overdue], due: [] });
   }
   return groups.concat(Object.values(slots).filter(group => group.due.length || group.beforeTasks?.length));
 }
@@ -502,7 +502,7 @@ export function buildShareText({ date, overdue, due, doneTitles, projectName, ti
   if (!overdue.length && !due.length && !doneTitles.length) return null;
   const line = (task: Task, late: boolean) => {
     let text = '☐ ' + task.title;
-    if (late) text += ' (기한 지남)';
+    if (late) text += ' (지난 할 일)';
     const minutes = late ? null : dueParts(task).minutes;
     if (minutes !== null) text += ' · ' + clock(minutes, timeFormat);
     const project = task.project_id ? projectName(task.project_id) : undefined;

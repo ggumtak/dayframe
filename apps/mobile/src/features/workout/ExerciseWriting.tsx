@@ -87,10 +87,10 @@ export function ExerciseInfo({ note, tip, last, scale, width, rest }: {
   const cut = resting || rows(lines) > noteLimit || extra.some(line => rows([line]) > lineLimit);
   const expanded = resting ? opened === rest : unfolded;
   const toggle = () => resting ? open(expanded ? undefined : rest) : unfold(!unfolded);
-  const title = lines.length ? '비고' : tip ? '팁' : '지난번 메모';
+  const title = lines.length ? '메모' : tip ? '팁' : '지난번 메모';
   const shown = lines.map((line, i) => ({ line, left: expanded || !cut ? undefined : noteLimit - rows(lines.slice(0, i)) }))
     .filter(({ left }) => left === undefined || left > 0);
-  const names = [lines.length && '비고', tip && '팁', last && '지난번 메모'].filter(Boolean).join(' · ');
+  const names = [lines.length && '메모', tip && '팁', last && '지난번 메모'].filter(Boolean).join(' · ');
   if (resting && !expanded) return <Pressable accessibilityRole="button" accessibilityLabel={title + ' 펼치기'} accessibilityState={{ expanded }}
     accessibilityValue={{ text: names }} onPress={toggle} style={{ paddingHorizontal: 4 }}><FoldLine name={names} open={false} scale={scale} /></Pressable>;
   const content = <>
@@ -208,7 +208,7 @@ export function TipEditor({ name, tips = [], journal, save, close }: {
     catch { if (mounted.current) { fail(true); lock(false); } }
   }
   useSubmitShortcut(submit, { canSubmit: !saving && !newer, field: input });
-  return <Panel title="팁 편집" close={close}>
+  return <Panel title="팁 수정" close={close}>
     <Txt variant="bodyStrong">{name}</Txt>
     <Txt variant="small" tone="muted">같은 이름의 운동에 모두 표시해요.</Txt>
     <TextInput ref={input} accessibilityLabel={name + ' 팁'} value={text} editable={!saving} maxLength={tipLimit} multiline

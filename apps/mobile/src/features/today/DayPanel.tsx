@@ -57,8 +57,8 @@ export function DayPanel({
     action(String(Date.now()));
   };
   const date = day.month + '월 ' + day.day + '일 ' + weekdayName(day) + '요일';
-  const summary = finished ? '할 일을 모두 마쳤어요' : done ? '할 일 ' + done + '개 완료'
-    : remaining ? '할 일 ' + remaining + '개 남음' : previews ? '반복 예정 ' + previews + '개' : '예정된 할 일 없음';
+  const summary = finished ? '할 일을 모두 마쳤어요.' : done ? '할 일 ' + done + '개 완료'
+    : remaining ? '할 일 ' + remaining + '개 남음' : previews ? '반복 예정 ' + previews + '개' : '예정된 할 일이 없어요.';
   const detail = [
     finished ? done + '개 완료' : done && remaining ? remaining + '개 남음' : '',
     (done || remaining) && previews ? '반복 예정 ' + previews + '개' : '',
@@ -110,7 +110,7 @@ export function DayPanel({
           onPress={openDiary} />
       ) : null}
       {today && remaining > 0 ? (
-        <Shortcut icon="compass" label="오늘 정리" detail={overdue ? '지난 일 ' + overdue + '개 일정 분산하기' : '핵심 할 일과 순서 정하기'}
+        <Shortcut icon="compass" label="오늘 정리" detail={overdue ? '지난 할 일 ' + overdue + '개 여러 날로 나누기' : '핵심 할 일과 순서 정하기'}
           onPress={() => { close(); plan(); }} />
       ) : null}
       <Shortcut icon="calendar" label="예정에서 보기" detail="달력에서 다른 날과 비교하기"

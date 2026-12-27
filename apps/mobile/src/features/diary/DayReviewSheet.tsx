@@ -76,7 +76,7 @@ export function DayReview({ date, today, timeZone, dayStartHour, onCancel, onApp
             onPress={onRewrite} style={{ alignSelf: 'flex-start', minHeight: 40 }} />
         ) : null}
         {groups.length === 0 ? (
-          <Txt variant="small" tone="muted">{loading ? '기록을 불러오는 중…' : '이날 가져올 수 있는 기록이 없습니다.'}</Txt>
+          <Txt variant="small" tone="muted">{loading ? '기록을 불러오는 중…' : '이날 가져올 수 있는 기록이 없어요.'}</Txt>
         ) : null}
         {groups.map(group => (
           <View key={group.title}>

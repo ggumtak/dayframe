@@ -46,10 +46,10 @@ function CrashBody({ error, retry }: ErrorBoundaryProps) {
         <View style={[styles.icon, { backgroundColor: colors.surfaceMuted }]}>
           <Icon name="alert-circle" size={26} color={colors.textMuted} />
         </View>
-        <Txt variant="heading" style={styles.center} accessibilityRole="header">문제가 생겼습니다</Txt>
+        <Txt variant="heading" style={styles.center} accessibilityRole="header">문제가 생겼어요.</Txt>
         <View style={styles.actions}>
           <Button label="다시 시도" icon="rotate-cw" onPress={() => void retry()} />
-          <Button label={copied ? '복사했습니다' : '오류 복사'} kind="secondary" icon={copied ? 'check' : 'copy'} onPress={() => void copy()} />
+          <Button label={copied ? '복사했어요' : '오류 복사'} kind="secondary" icon={copied ? 'check' : 'copy'} onPress={() => void copy()} />
         </View>
       </View>
     </Screen>

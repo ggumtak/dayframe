@@ -17,7 +17,7 @@ test('beside found tasks only screens named like the search show, two at most', 
 });
 
 test('with no task found it offers what 화면 찾기 finds', () => {
-  assert.deepEqual(found('다크', false), ['테마 및 화면']);
+  assert.deepEqual(found('다크', false), ['화면 테마 · 표시']);
   assert.ok(found('백업', false).includes('데이터 · 백업 · 동기화'));
   assert.ok(found('알림', false).length <= 5);
   assert.deepEqual(found('없는말', false), []);
@@ -45,4 +45,5 @@ test('names that left the 할 일 screen still lead to where the thing is now', 
   assert.equal(ids('타임라인')[0], 'timeline');
   assert.deepEqual(found('타임라인', true), ['시간표']);
   assert.deepEqual(found('시간표', true), ['시간표']);
+  assert.equal(ids('매트릭스')[0], 'matrix');
 });

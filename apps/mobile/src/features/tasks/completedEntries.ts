@@ -41,4 +41,4 @@ export function completedDeletePlan(
 }
 
 /** Toast line for a completed-record delete. */
-export const completedDeleteMessage = (count: number) => (count === 1 ? '완료 기록을 삭제했습니다.' : `완료 기록 ${count}개를 삭제했습니다.`);
+export const completedDeleteMessage = (count: number) => (count === 1 ? '완료 기록을 삭제했어요.' : `완료 기록 ${count}개를 삭제했어요.`);

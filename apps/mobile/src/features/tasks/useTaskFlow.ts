@@ -174,10 +174,10 @@ export function useTaskFlow() {
     const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour) : null;
     const message = !task.recurrence_rule
-      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : task.title + ' · 완료')
+      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했어요.` : task.title + ' · 완료')
       : completedChildren.length > 0
-        ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 초기화` : `완료했습니다. 하위 작업 ${completedChildren.length}개를 초기화했습니다.`)
-        : (when ? `다음 일정: ${when}` : '완료했습니다. 다음 일정으로 넘어갑니다.');
+        ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 체크 해제` : `완료했어요. 하위 작업 ${completedChildren.length}개의 체크를 풀었어요.`)
+        : (when ? `다음 일정: ${when}` : '완료했어요. 다음 일정으로 넘어가요.');
     // A task set to start after this one is named, so finishing one hands over to the next.
     const gone = new Set([task.id, ...openDescendants.map((child) => child.id)]);
     const followerId = followersOf(task.id, openTasks.filter((item) => !gone.has(item.id)).map((item) => item.id), taskLinks.get())[0];
@@ -219,7 +219,7 @@ export function useTaskFlow() {
       taskLinks.set((links) => withoutLinks(links, 'task', deletedSet));
       for (const id of ids) setTaskReminder(id, null);
     };
-    showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했습니다.` : '삭제했습니다.', {
+    showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했어요.` : '삭제했어요.', {
       actionLabel: '실행 취소',
       onAction: () => {
         pending.undo();
@@ -341,7 +341,7 @@ export function useTaskFlow() {
 
     if (!date) {
       if (previousSnapshot.due_at || durationChanged) {
-        showToast(previousSnapshot.due_at ? '일정을 지웠습니다.' : '소요 시간을 바꿨습니다.', {
+        showToast(previousSnapshot.due_at ? '일정을 지웠어요.' : '소요 시간을 바꿨어요.', {
           actionLabel: '실행 취소',
           onAction: undo,
         });
@@ -353,7 +353,7 @@ export function useTaskFlow() {
     const when = movedDueAt
       ? formatDue({ due_at: movedDueAt, timezone: task.timezone, all_day: movedAllDay }, timeFormat, dayStartHour)
       : null;
-    showToast(when ? `일정을 ‘${when}’${josa(when, '으로/로')} 바꿨습니다.` : '일정을 바꿨습니다.', {
+    showToast(when ? `일정을 ‘${when}’${josa(when, '으로/로')} 바꿨어요.` : '일정을 바꿨어요.', {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -364,7 +364,7 @@ export function useTaskFlow() {
     const today = logicalToday(task.timezone, getPersonalPrefs().dayStartHour);
     const target = postponeTarget(dueDate(task), today);
     const word = datePhrase(target, today);
-    reschedule(task, target, undefined, { toastMessage: `${word}${josa(word, '으로/로')} 옮겼습니다.` });
+    reschedule(task, target, undefined, { toastMessage: `${word}${josa(word, '으로/로')} 옮겼어요.` });
   }, [reschedule]);
 
   const skipOccurrence = useCallback((task: Task) => {
@@ -395,7 +395,7 @@ export function useTaskFlow() {
     });
     const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = formatDue({ due_at: nextDueAt, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour);
-    showToast(when ? `이번 반복을 건너뛰었습니다 · 다음: ${when}` : '이번 반복을 건너뛰었습니다', {
+    showToast(when ? `이번만 건너뛰었어요 · 다음: ${when}` : '이번만 건너뛰었어요.', {
       actionLabel: '실행 취소',
       onAction: () => {
         const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
@@ -415,8 +415,8 @@ export function useTaskFlow() {
     if (!newId) return;
     showToast(
       allChildren.length
-        ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했습니다.`
-        : `‘${task.title}’${josa(task.title, '을/를')} 복제했습니다.`,
+        ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했어요.`
+        : `‘${task.title}’${josa(task.title, '을/를')} 복제했어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => actions.remove(newId),
@@ -429,7 +429,7 @@ export function useTaskFlow() {
     if (!completedSubtasks.length) return;
     const targets = [...completedSubtasks];
     for (const sub of targets) actions.reopen(sub);
-    showToast(`완료한 하위 작업 ${targets.length}개의 체크를 해제했습니다.`, {
+    showToast(`완료한 하위 작업 ${targets.length}개의 체크를 풀었어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];

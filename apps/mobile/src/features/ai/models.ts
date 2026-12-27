@@ -7,7 +7,7 @@ export const DEFAULT_MODEL: AiModelId = 'claude-sonnet-5-6';
 
 export const AI_MODELS: { id: AiModelId; name: string; note: string }[] = [
   { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', note: '균형 잡힌 성능 · 기본' },
-  { id: 'claude-opus-5-6', name: 'Opus 5.6', note: '가장 정교함 · 두 배 비용' },
+  { id: 'claude-opus-5-6', name: 'Opus 5.6', note: '가장 정교함 · 비용 2배' },
   { id: 'claude-haiku-5-5', name: 'Haiku 5.5', note: '가장 빠르고 저렴함' },
 ];
 

@@ -19,7 +19,7 @@ type Apply = (name: string, save: boolean, reuse: boolean) => void;
 export function AlternativesPicker({ picker, live, close, apply, swap }: {
   picker?: Picker; live: boolean; close: () => void; swap: () => void; apply: Apply;
 }) {
-  return <Sheet visible={!!picker} title={live ? '운동 교체' : '기본 운동 선택'} onClose={close}>
+  return <Sheet visible={!!picker} title={live ? '운동 바꾸기' : '기본 운동 선택'} onClose={close}>
     {picker && <Choices {...{ picker, live, apply, swap, close }} />}
   </Sheet>;
 }
@@ -47,11 +47,11 @@ function Choices({ picker, live, apply, swap, close }: {
       scale={picker.scale} prior={picker.previous(choice)} reuse={reuse} toggle={() => setReuse(!reuse)} />}
     {live && items.length > 1 && !finished && <Button label="이번 운동만" accessibilityLabel="이번 운동에만 적용" disabled={choice === current}
       onPress={() => apply(choice, false, reuse)} />}
-    {canSave && !!options.length && <Button kind={live ? 'secondary' : 'primary'} label={live ? '기본으로 저장' : '기본 운동 변경'}
+    {canSave && !!options.length && <Button kind={live ? 'secondary' : 'primary'} label={live ? '기본으로 저장' : '기본 운동 바꾸기'}
       disabled={!representable || !options.includes(choice)} onPress={() => apply(choice, true, reuse)} />}
     {!finished && <Button label="다른 운동 찾기" kind="ghost" onPress={swap} />}
     {finished && <Button label="닫기" kind="ghost" onPress={close} />}
-    {canSave && !representable && <Txt variant="small" tone="muted">기본 이름은 쉼표나 줄바꿈 없이 60자까지 가능해요.</Txt>}
+    {canSave && !representable && <Txt variant="small" tone="muted">기본 운동 이름은 쉼표나 줄바꿈 없이 60자까지 쓸 수 있어요.</Txt>}
   </View>;
   // On short screens the warning can crowd the selected name out of view.
   // Keep it with the actions in one scrollable confirmation.
@@ -101,18 +101,18 @@ export function SwapNotice({ done, remaining, prior, reuse, toggle, scale }: {
 }) {
   const { colors } = useTheme();
   const size = { fontSize: Math.min(14, 18 / scale), lineHeight: Math.min(21, 26 / scale) };
-  if (!remaining) return <Txt tone="muted" variant="small" style={size}>모든 세트를 마쳤어요. 새 세트를 추가하면 교체할 수 있어요.</Txt>;
+  if (!remaining) return <Txt tone="muted" variant="small" style={size}>모든 세트를 마쳤어요. 새 세트를 추가하면 바꿀 수 있어요.</Txt>;
   const result = prior?.slice(0, remaining).find(s => s[3]);
   return <View>
-    {done > 0 && <Txt tone="muted" variant="small" style={size}>완료 {done}세트는 기존 이름으로 남아요.</Txt>}
+    {done > 0 && <Txt tone="muted" variant="small" style={size}>완료 {done}세트는 원래 이름으로 남아요.</Txt>}
     <Txt tone="muted" variant="small" style={size}>
       {reuse ? '지난 기록이 없는 칸은 비워요.' : '남은 ' + remaining + '세트의 무게와 횟수를 비워요.'}
     </Txt>
-    {result && <Pressable accessibilityRole="checkbox" accessibilityLabel="지난 값 사용" accessibilityState={{ checked: reuse }}
+    {result && <Pressable accessibilityRole="checkbox" accessibilityLabel="지난 기록 사용" accessibilityState={{ checked: reuse }}
       onPress={toggle} style={styles.line}>
       <Icon name={reuse ? 'check-square' : 'square'} size={19} color={reuse ? colors.accentText : colors.control} />
       <Txt variant="smallStrong" style={[styles.fill, size]} tone={reuse ? 'accent' : 'default'}>
-        지난 값 사용 · {weight(result[0])} × {result[1] || '–'}회
+        지난 기록 사용 · {weight(result[0])} × {result[1] || '–'}회
       </Txt>
     </Pressable>}
   </View>;

@@ -59,7 +59,7 @@ export function deleteOverdue(actions: Actions, rows: readonly OverdueRow[]) {
   haptic.warning();
   const pending = remove.length ? deferOneOffs(remove, actions) : undefined;
   const done = copy.done(remove.length, skipped.count);
-  showToast(left ? `${done} · ${copy.kept(left)}` : done, {
+  showToast(left ? `${done} ${copy.kept(left)}` : done, {
     duration: 10_000, actionLabel: '실행 취소',
     onAction: () => { pending?.undo(); skipped.undo(); },
     onDismiss: pending?.commit,

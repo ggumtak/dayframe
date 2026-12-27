@@ -234,7 +234,7 @@ export default function DiaryTab() {
       await Clipboard.setStringAsync(text);
       showCopied(doneMessage);
     } catch {
-      showToast('복사하지 못했습니다.', { tone: 'error' });
+      showToast('복사하지 못했어요.', { tone: 'error' });
     }
   }, []);
 
@@ -270,7 +270,7 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.discard(deleteTargetDateIso);
     removeDiaryEntry(deleteTargetDateIso);
     setDeleteTargetDateIso(null);
-    sayDone('일기를 삭제했습니다.');
+    sayDone('일기를 삭제했어요.');
   }, [deleteTargetDateIso]);
 
   useKeyHandler(
@@ -434,7 +434,7 @@ export default function DiaryTab() {
                     setMenuOpen(false);
                     thoughtActionsRef.current?.flush();
                     const content = getDiaryMap()[targetDiaryDateIso]?.content ?? '';
-                    void copyText(content, '일기를 복사했습니다.');
+                    void copyText(content, '일기를 복사했어요.');
                   }}
                 />
               ) : null}
@@ -474,7 +474,7 @@ export default function DiaryTab() {
                     setMenuOpen(false);
                     const text = sortInsights(insights.get())
                       .map(item => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
-                    void copyText(text || '기록 없음', '깨달음을 복사했습니다.');
+                    void copyText(text || '기록 없음', '깨달음을 복사했어요.');
                   }}
                 />
               ) : null}
@@ -513,7 +513,7 @@ export default function DiaryTab() {
                     const freshEntries = mistakesForWeek(freshStore, activeWeekSatIso);
                     const sat = parsePlainDate(activeWeekSatIso) ?? weekSaturdayFor(today);
                     const text = buildSaturdayReviewCopyText(sat, freshEntries, freshStore.reviews[activeWeekSatIso]);
-                    void copyText(text, '실수노트를 복사했습니다.');
+                    void copyText(text, '실수노트를 복사했어요.');
                   }}
                 />
               ) : null}
@@ -527,7 +527,7 @@ export default function DiaryTab() {
       <ConfirmSheet
         visible={!!deleteTargetDateIso}
         title={`${deleteTargetLabel} 일기를 삭제할까요?`}
-        message="삭제한 일기는 되돌릴 수 없습니다."
+        message="삭제한 일기는 되돌릴 수 없어요."
         onConfirm={handleDeleteCurrentDiary}
         onClose={() => setDeleteTargetDateIso(null)}
       />

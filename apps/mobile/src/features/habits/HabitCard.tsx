@@ -133,7 +133,7 @@ function HabitAdjustSheetBody({
     if (nextCount === todayCount) return;
     if (nextCount === 0) {
       haptic.light();
-      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 초기화했습니다.`, false);
+      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 지웠어요.`, false);
       return;
     }
     if (nextCount >= habit.target_count && todayCount < habit.target_count) haptic.success();
@@ -142,8 +142,8 @@ function HabitAdjustSheetBody({
       'completed',
       nextCount,
       nextCount >= habit.target_count
-        ? `‘${habit.name}’ ${datePrefix}${nextCount}/${habit.target_count}회 기록했습니다.`
-        : `‘${habit.name}’ ${datePrefix}${nextCount}/${habit.target_count}회로 조절했습니다.`,
+        ? `‘${habit.name}’ ${datePrefix}${nextCount}/${habit.target_count}회 기록했어요.`
+        : `‘${habit.name}’ ${datePrefix}${nextCount}/${habit.target_count}회로 조절했어요.`,
       false,
     );
   };
@@ -154,20 +154,20 @@ function HabitAdjustSheetBody({
     if (!amount) mark(null);
     else {
       haptic.success();
-      commit('completed', amount, `‘${habit.name}’ ${datePrefix}${amount}/${habit.target_count}회 기록했습니다.`);
+      commit('completed', amount, `‘${habit.name}’ ${datePrefix}${amount}/${habit.target_count}회 기록했어요.`);
     }
   };
 
   const mark = (status: 'skipped' | 'frozen' | null) => {
     if (status === 'skipped') {
       haptic.tap();
-      commit('skipped', 0, `‘${habit.name}’ ${dateLabel} 건너뛰었습니다.`);
+      commit('skipped', 0, `‘${habit.name}’ ${dateLabel} 건너뛰었어요.`);
     } else if (status === 'frozen') {
       haptic.tap();
-      commit('frozen', 0, `‘${habit.name}’ ${dateLabel} 쉬어가기로 표시했습니다.`);
+      commit('frozen', 0, `‘${habit.name}’ ${dateLabel} 쉬어가기로 표시했어요.`);
     } else {
       haptic.light();
-      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 초기화했습니다.`);
+      commit(null, 0, `‘${habit.name}’ ${dateLabel} 기록을 지웠어요.`);
     }
   };
 
@@ -262,7 +262,7 @@ function HabitAdjustSheetBody({
               disabled={todayCount >= habit.target_count}
               onPress={() => {
                 haptic.success();
-                commit('completed', habit.target_count, `‘${habit.name}’ ${dateLabel} 목표(${habit.target_count}회)를 채웠습니다.`);
+                commit('completed', habit.target_count, `‘${habit.name}’ ${dateLabel} 목표(${habit.target_count}회)를 채웠어요.`);
               }}
               style={{ flex: 1, minHeight: 42 }}
             />
@@ -362,7 +362,7 @@ function HabitDeleteConfirm({ target, onClose }: { target: Habit | null; onClose
         const deleting = target;
         onClose();
         actions.remove(deleting.id);
-        sayDone(`‘${deleting.name}’ 습관을 삭제했습니다.`);
+        sayDone(`‘${deleting.name}’ 습관을 삭제했어요.`);
       }}
     />
   );
@@ -474,7 +474,7 @@ export const CheckIn = memo(function CheckIn({ priority, progress, target, missi
   return (
     <Pressable
       accessibilityRole="checkbox" aria-checked={done || (progress > 0 ? 'mixed' : false)}
-      accessibilityLabel={label} accessibilityHint="길게 눌러 기록 조절이나 건너뛰기를 선택할 수 있습니다" hitSlop={6}
+      accessibilityLabel={label} accessibilityHint="길게 누르면 기록을 조절하거나 건너뛸 수 있어요." hitSlop={6}
       delayLongPress={350}
       onPressIn={() => blockHold(true)}
       onPressOut={() => blockHold(false)}
@@ -571,7 +571,7 @@ export const HabitWeek = memo(function HabitWeek({ habit, logs, day, weekdays, s
           };
           setLog(written);
           const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
-          showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
+          showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠어요.' : '남겼어요.'}`, () => {
             setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
           }, !met);
         };

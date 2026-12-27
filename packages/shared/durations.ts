@@ -126,7 +126,7 @@ export function pomodoroLabel(pomodoro: PomodoroStep): string {
   if (subjects.length >= 2) {
     const head = subjects.length === 2
       ? `${subjects[0].name} ↔ ${subjects[1].name}`
-      : `${subjects[0].name} 외 ${subjects.length - 1}과목 순환`;
+      : `${subjects[0].name} 외 ${subjects.length - 1}과목 번갈아 집중`;
     const cadence = `${minutesLabel(pomodoro.focus)}/${minutesLabel(pomodoro.rest)}`;
     const repeat = pomodoro.rounds ? `${pomodoro.rounds}바퀴` : '전체 반복';
     return `${head} · ${cadence} · ${repeat}`;

@@ -303,7 +303,7 @@ export function BackgroundSync() {
         projectName: (task: Task) => (task.project_id ? names.get(task.project_id) : undefined),
         openSubtasks: (task: Task) => kids.get(task.id)?.length ?? 0,
       }, { overrides: own, habits: loaded ? alerts : undefined, timeFormat: fmt, rewriteDoneOn, list: { at: listAt.current, known: knownTasks.current } }).catch(() => {
-        showToast('알림 일정을 변경하지 못했어요. 알림 설정을 확인해 주세요.', { tone: 'error' });
+        showToast('알림 일정을 바꾸지 못했어요. 알림 설정을 확인해 주세요.', { tone: 'error' });
       });
     }, 800);
     return () => clearTimeout(timer);

@@ -226,7 +226,7 @@ function restoreTransferIfReady(): void {
     const { hydrateTransfer } = await import('../features/backup/offline');
     await hydrateTransfer(owner);
   }).catch(() => {
-    if (claimedAccountId() === owner) showToast('가져온 자료를 열지 못했습니다. 원본 파일을 보관해 주세요.', { tone: 'error' });
+    if (claimedAccountId() === owner) showToast('가져온 데이터를 열지 못했어요. 원본 파일을 보관해 주세요.', { tone: 'error' });
   });
 }
 

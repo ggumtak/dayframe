@@ -69,7 +69,7 @@ export function AppPickerSheet({ visible, title, selected, multi = false, onPick
         {!apps.length ? (
           <Txt tone="muted" style={styles.empty}>Android 앱의 새 버전에서 고를 수 있어요.</Txt>
         ) : !shown.length ? (
-          <Txt tone="muted" style={styles.empty}>검색 결과 없음</Txt>
+          <Txt tone="muted" style={styles.empty}>검색 결과가 없어요.</Txt>
         ) : null}
       </ScrollView>
       {multi ? <Button label="완료" kind="secondary" onPress={handleClose} style={{ marginTop: space.sm }} /> : null}

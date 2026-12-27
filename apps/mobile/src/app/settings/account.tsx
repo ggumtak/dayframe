@@ -89,14 +89,14 @@ export default function Account() {
   const handleUpdateTimeZone = async () => {
     if (updatingZone) return;
     if (!online) {
-      showToast('오프라인 상태에서는 시간대를 변경할 수 없습니다.', { tone: 'error' });
+      showToast('오프라인 상태에서는 표준 시간대를 바꿀 수 없어요.', { tone: 'error' });
       return;
     }
     setUpdatingZone(true);
     try {
       const updated = await api.updateMe({ timezone: device });
       queryClient.setQueryData(keys.me, updated);
-      say(`시간대를 ${withJosa(device, '으로/로')} 변경했습니다.`);
+      say(`표준 시간대를 ${withJosa(device, '으로/로')} 바꿨어요.`);
     } catch (error) {
       showToast(errorMessage(error), { tone: 'error' });
     } finally {
@@ -109,14 +109,14 @@ export default function Account() {
       <SettingsGroup title="계정" list>
         <InfoRow icon="mail" label="이메일" value={account?.email ?? ''} />
         <Divider inset={48} />
-        <InfoRow icon="globe" label="시간대" value={zone === device ? zone : `${zone} (이 기기 ${device})`} />
+        <InfoRow icon="globe" label="표준 시간대" value={zone === device ? zone : `${zone} (이 기기 ${device})`} />
         {profile && zone !== device ? (
           <>
             <Divider inset={48} />
             <LinkRow
               icon="compass"
-              label="이 기기 시간대로 변경"
-              detail={updatingZone ? '변경 중' : device}
+              label="이 기기 표준 시간대로 바꾸기"
+              detail={updatingZone ? '바꾸는 중' : device}
               disabled={updatingZone}
               onPress={() => void handleUpdateTimeZone()}
             />
@@ -133,7 +133,7 @@ export default function Account() {
       </SettingsGroup>
 
       <ConfirmSheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?"
-        message="로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다. 버킷리스트와 가져오기 보관분은 이 기기에 남고 같은 계정으로 다시 로그인하면 볼 수 있습니다."
+        message="로그아웃하면 이 기기에서 아직 동기화되지 않은 데이터와 임시 저장 내용이 지워져요. 버킷리스트와 이 기기에 가져온 기록은 남고, 같은 계정으로 다시 로그인하면 볼 수 있어요."
         confirmLabel="로그아웃" icon="log-out" onConfirm={() => void handleSignOut()} />
       <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ left }) => ({ open: false, left }))}
         title={unsentCopy.title(unsent.left)} message={unsentCopy.message(unsent.left)}

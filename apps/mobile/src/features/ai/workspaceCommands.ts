@@ -51,7 +51,7 @@ export const WORKSPACE_LABELS = {
   ...dayTypeLabels,
   open_screen: '화면 열기', open_task: '할 일 열기', open_list: '목록 열기', open_habit: '습관 열기',
   search_tasks: '할 일 검색', open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
-  hide_tab: '탭 숨기기', show_tab: '탭 표시', reorder_tabs: '탭 순서',
+  hide_tab: '탭 숨기기', show_tab: '탭 표시', reorder_tabs: '탭 순서 바꾸기',
   start_focus: '집중 시작', pause_focus: '일시정지', resume_focus: '이어하기', finish_focus: '집중 완료',
   delete_diary: '일기 삭제', update_insight: '깨달음·다짐 수정', delete_insight: '깨달음·다짐 삭제',
   add_mistake: '실수 추가', update_mistake: '실수 수정', delete_mistake: '실수 삭제',
@@ -299,7 +299,7 @@ export function parseWorkspaceOperation(
   }
   if (kind === 'show_tab' || kind === 'hide_tab') {
     if (!only() || !isMovableTab(id) || w.tabs.hidden.includes(id) === (kind === 'hide_tab')) return null;
-    return { kind, tab: id, title: TAB_LABELS[id], detail: kind === 'show_tab' ? '하단에 표시' : '설정에서 다시 열 수 있어요' };
+    return { kind, tab: id, title: TAB_LABELS[id], detail: kind === 'show_tab' ? '아래 탭에 표시' : '설정에서 다시 표시할 수 있어요' };
   }
   if (kind === 'reorder_tabs') {
     if (id || !only('ordered_ids')) return null;
@@ -307,7 +307,7 @@ export function parseWorkspaceOperation(
     if (order[0] === 'index') order.shift();
     if (order.length !== MOVABLE_TABS.length || new Set(order).size !== order.length || !order.every(isMovableTab)) return null;
     if (order.join() === w.tabs.order.join()) return null;
-    return { kind, order, previous: w.tabs.order, title: '하단 탭 순서', detail: labels(order) + (w.tabs.hidden.length ? ' (숨김 유지)' : '') };
+    return { kind, order, previous: w.tabs.order, title: '아래 탭 순서', detail: labels(order) + (w.tabs.hidden.length ? ' (숨김 유지)' : '') };
   }
   if (kind === 'start_run_focus' || kind === 'advance_run_focus' || kind === 'stop_run_focus') {
     const run = w.taskRun;
@@ -347,7 +347,7 @@ export function parseWorkspaceOperation(
     if (!only() || id || !w.focus.id || w.focus.rest) return null;
     if (kind !== 'finish_focus' && w.focus.paused !== (kind === 'resume_focus')) return null;
     return { kind, session: w.focus.id, title: w.focus.name || modeNames[w.focus.mode],
-      detail: kind === 'finish_focus' ? '여기까지 기록하고 종료' : WORKSPACE_LABELS[kind] };
+      detail: kind === 'finish_focus' ? '여기까지 기록하고 끝내기' : WORKSPACE_LABELS[kind] };
   }
   if (kind === 'delete_diary') {
     const entry = w.diaries.find(row => row.date === id);
@@ -365,7 +365,7 @@ export function parseWorkspaceOperation(
     if ((fields.has('insight_text') && !text) || (type && !['insight', 'commitment'].includes(type)) || (pinned && !['true', 'false'].includes(pinned))) return null;
     return { kind, entry, title, patch: { ...(text ? { text } : {}),
       ...(type ? { kind: type === 'commitment' ? 'resolve' : 'insight' } : {}), ...(pinned ? { pinned: pinned === 'true' } : {}) },
-      detail: [text, type && (type === 'insight' ? '깨달음으로 변경' : '다짐으로 변경'), pinned && (pinned === 'true' ? '상단 고정' : '고정 해제')].filter(Boolean).join(' · ') };
+      detail: [text, type && (type === 'insight' ? '깨달음으로 바꾸기' : '다짐으로 바꾸기'), pinned && (pinned === 'true' ? '맨 위에 고정' : '고정 해제')].filter(Boolean).join(' · ') };
   }
   if (kind === 'add_mistake') {
     const date = get('date') ?? today;

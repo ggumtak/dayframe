@@ -16,7 +16,7 @@ import { heldPress } from './taskRemoval';
  * a line of their own, and with `open`/`onToggle` the label folds the overdue rows below it.
  */
 export function OverdueBar({
-  count, moveText, onOpen, openLabel, onSpread, onMoveToday, onDeleteAll, onPickDelete, spreadLabel = '여러 날에 나누어 배정하기', moveTodayLabel = '모두 오늘로 옮기기',
+  count, moveText, onOpen, openLabel, onSpread, onMoveToday, onDeleteAll, onPickDelete, spreadLabel = '여러 날로 나누기', moveTodayLabel = '모두 오늘로 옮기기',
   open, onToggle, separator = false, plain = false,
 }: {
   /** 할 일: the screen's own two text sizes and outlined buttons. */
@@ -58,7 +58,7 @@ export function OverdueBar({
   if (onOpen) {
     return (
       <Pressable
-        accessibilityRole="button" accessibilityLabel={openLabel ?? `기한 지난 할 일 ${count}개 정리`}
+        accessibilityRole="button" accessibilityLabel={openLabel ?? `지난 할 일 ${count}개 정리`}
         onPress={() => {
           haptic.tap();
           onOpen();
@@ -74,7 +74,7 @@ export function OverdueBar({
     <View style={[styles.line, onCard && styles.cardRow]}>
       {foldable ? (
         <Pressable
-          accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
+          accessibilityRole="button" accessibilityLabel={`지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
           accessibilityState={{ expanded: !!open }} hitSlop={LABEL_HIT}
           onPress={() => {
             haptic.tap();
@@ -91,7 +91,7 @@ export function OverdueBar({
       ) : null}
       {/* Last, so it is the one that wraps where the line is too short. */}
       {onSpread ? (
-        <BarAction quiet plain={plain} label="일정 분산" accessibilityLabel={spreadLabel}
+        <BarAction quiet plain={plain} label="자동 나누기" accessibilityLabel={spreadLabel}
           onPress={() => {
             haptic.tap();
             onSpread();

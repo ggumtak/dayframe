@@ -169,7 +169,7 @@ export function refreshRun(): void {
       const minutes = next.endsAt > now ? Math.max(1, Math.round((next.endsAt - now) / 60_000)) : undefined;
       const nextDetail = isBreakStepId(next.id)
         ? (next.next ? `다음: ${next.next}` : undefined)
-        : (next.name ? `${next.name} · 잠시 숨을 고르고 쉬어 가세요` : undefined);
+        : (next.name ? `${next.name} · 잠시 숨을 고르고 쉬어 가세요.` : undefined);
       showBreakPopup({
         event: 'start',
         long: isLongBreakStepId(next.id),
@@ -484,7 +484,7 @@ export function startCustomRotationRun(
     ...(opts.syntheticIdPrefix ? { syntheticIdPrefix: opts.syntheticIdPrefix } : {}),
   });
   if (!steps.length) {
-    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.', { why: 'blocked' });
+    showToast('번갈아 집중할 과목을 2개 이상 선택해 주세요.', { why: 'blocked' });
     return false;
   }
   return launchRunSteps(steps, opts.runMeta ?? null);
@@ -495,7 +495,7 @@ export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongB
   const today = todayKeyNow();
   const subjects = normalizePomodoroSubjects(group.items);
   if (subjects.length < 2) {
-    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.', { why: 'blocked' });
+    showToast('번갈아 집중할 과목을 2개 이상 선택해 주세요.', { why: 'blocked' });
     return false;
   }
   let progress = getGroupProgressToday(today, group);
@@ -584,7 +584,7 @@ export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEF
   try {
     guard.routineAppend(JSON.stringify(steps));
   } catch {
-    showToast('루틴을 이어 붙이지 못했어요.', { tone: 'error' });
+    showToast('다음 루틴을 이어서 예약하지 못했어요.', { tone: 'error' });
     return false;
   }
   if (!state.active) {
@@ -605,7 +605,7 @@ export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEF
     return false;
   }
   const name = steps[0].name;
-  showToast(`‘${name}’ 루틴을 뒤에 이어 붙였어요.`, { why: 'unseen' });
+  showToast(`‘${name}’ 루틴을 이어서 실행하도록 예약했어요.`, { why: 'unseen' });
   return true;
 }
 

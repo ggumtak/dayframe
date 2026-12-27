@@ -39,11 +39,11 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
   }
   shot('empty', []);
   // The numbers in the fields are last time's, so no press offers to fill them in again.
-  shot('history', [snap('split-list'), tap('저녁별 A 편집'), snap('collapsed'),
+  shot('history', [snap('split-list'), tap('저녁별 A 수정'), snap('collapsed'),
     tap('별 접기 펼치기'), { rejectText: '32.5 kg × 10회 적용' }, snap('editor'), tap('별 접기 메뉴'), snap('menu'), outside, tap('취소'), tap('기록')]);
   shot('keyboard', [tap('저녁별 A 시작'), { rejectText: '32.5 kg × 10회 적용' }, snap('active'), tap('별 접기 접기'), snap('collapsed'),
     tap('별 접기 펼치기'), record, snap('partner'), record,
-    snap('rest'), tap('운동 순서'), snap('reorder'), tap('순서 변경 완료'),
+    snap('rest'), tap('운동 순서'), snap('reorder'), tap('순서 바꾸기 완료'),
     tap('별 접기 2세트 무게 kg'), tap('3'), tap('7'), tap('소수점'), tap('5')]);
   const live = { id: 'local', name: plan.name, source: plan, selected: null, undo: null,
     blocks: plan.blocks.map((g, i) => g.map(([name, sets], j) => ({ id: 'e' + i + j, name,
@@ -63,9 +63,9 @@ const fill = (label, value) => ({ fill: { label, value } });
 shots.push({
   name: 'workout-routine-draft', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
-    tap('새벽별 A 편집'), fill('루틴 이름', '새벽별 B'), fill('별 접기 비고', '세 번씩 천천히'),
-    tap('취소'), tap('새벽별 A 편집'), { expectText: '작성 중이던 기록을 불러왔어요.' }, snap('resumed'),
-    tap('지우기'), snap('confirm'), tap('삭제'), tap('새벽별 A 편집'), { rejectText: '작성 중이던 기록을 불러왔어요.' },
+    tap('새벽별 A 수정'), fill('루틴 이름', '새벽별 B'), fill('별 접기 메모', '세 번씩 천천히'),
+    tap('취소'), tap('새벽별 A 수정'), { expectText: '작성 중이던 기록을 불러왔어요.' }, snap('resumed'),
+    tap('삭제'), snap('confirm'), tap('삭제'), tap('새벽별 A 수정'), { rejectText: '작성 중이던 기록을 불러왔어요.' },
   ],
 });
 const moon = { id: 'moon', name: '별빛 코스', start: 0, end: 0, blocks: [[
@@ -81,14 +81,14 @@ for (const width of [320, 360]) {
     name: 'workout-choices-' + width, path: '/workout', viewport: { width, height: 780 }, deviceScaleFactor: 1,
     initScript: rpc + releases, storage: { ...storage, [prefix + key]: page([moon]), [prefix + key + '-2026-05']: page([sample]) },
     steps: [
-      tap('별빛 코스 편집'), fill('달빛 모으기 대체 운동 이름', '반달 그리기'), tap('달빛 모으기 대체 운동 추가'),
+      tap('별빛 코스 수정'), fill('달빛 모으기 대체 운동 이름', '반달 그리기'), tap('달빛 모으기 대체 운동 추가'),
       tap('은하수 건너기 대체 운동 삭제'), snap('chips'),
-      tap('달빛 모으기 운동 교체'), tap('별빛 감기'), tap('기본 운동 변경'), snap('editor-default'),
-      tap('별빛 감기 운동 교체'), tap('달빛 모으기'), tap('기본 운동 변경'), tap('저장'), tap('별빛 코스 시작'),
-      tap('달빛 모으기 운동 교체'), snap('sheet'), tap('구름 펴기'), tap('이번 운동에만 적용'),
+      tap('달빛 모으기 운동 바꾸기'), tap('별빛 감기'), tap('기본 운동 바꾸기'), snap('editor-default'),
+      tap('별빛 감기 운동 바꾸기'), tap('달빛 모으기'), tap('기본 운동 바꾸기'), tap('저장'), tap('별빛 코스 시작'),
+      tap('달빛 모으기 운동 바꾸기'), snap('sheet'), tap('구름 펴기'), tap('이번 운동에만 적용'),
       labelled('구름 펴기 1세트 지난번 21 kg × 8회 적용'), labelled('구름 펴기 2세트 지난번 22 kg × 6회 적용'), snap('performed'),
-      tap('구름 펴기 운동 교체'), snap('current'), tap('기본으로 저장'), tap('실행 취소'),
-      tap('구름 펴기 운동 교체'), tap('달빛 모으기, 기본'), tap('이번 운동에만 적용'),
+      tap('구름 펴기 운동 바꾸기'), snap('current'), tap('기본으로 저장'), tap('실행 취소'),
+      tap('구름 펴기 운동 바꾸기'), tap('달빛 모으기, 기본'), tap('이번 운동에만 적용'),
       { expectText: '세 번씩 천천히' },
     ],
   });
@@ -110,7 +110,7 @@ shots.push({
   initScript: rpc + releases, storage, steps: [
     tap('저녁별 A 시작'), tap('별 접기 1세트 무게 kg'), tap('4'), tap('0'), tap('다음 입력칸'), tap('9'),
     snap('last-field'), tap('세트 완료'), snap('recorded'),
-    tap('노을 감기 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'), tap('별 접기 메뉴'), tap('휴식 타이머, 60–90초'), tap('휴식 초'), tap('6'), tap('0'),
+    tap('노을 감기 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'), tap('별 접기 메뉴'), tap('휴식 타이머, 60–90초'), tap('휴식 시간(초)'), tap('6'), tap('0'),
   ],
 });
 const partial = { ...prior, blocks: [[['꽃별 쌓기\n비고\u2063 · 천천히', [
@@ -120,7 +120,7 @@ shots.push({
   name: 'workout-previous', path: '/workout', viewport: { width: 320, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage: { ...storage, [prefix + key]: page([blankPlan]), [prefix + key + '-2026-05']: page([partial]) },
   steps: [
-    tap('새벽별 A 편집'), snap('before'), tap('꽃별 쌓기 1세트 지난번 20 kg × 10회 적용'), snap('routine'),
+    tap('새벽별 A 수정'), snap('before'), tap('꽃별 쌓기 1세트 지난번 20 kg × 10회 적용'), snap('routine'),
     tap('취소'), tap('새벽별 A 시작'), labelled('지난번 맨몸 × 12회'), { rejectText: '맨몸 × 12회 적용' }, { rejectText: '15 kg × 8회' },
     fill('꽃별 쌓기 1세트 무게 kg', '15'), tap('꽃별 쌓기 1세트 지난번 20 kg × 10회 적용'),
   ],
@@ -138,8 +138,8 @@ shots.push({
 shots.push({
   name: 'workout-cards', path: '/workout', viewport: { width: 320, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
-    tap('저녁별 A 편집'), tap('운동 추가'), fill('운동 이름', '새벽 접기'), tap('추가'), tap('닫기'), snap('added'), tap('새벽 접기 세트 추가'),
-    tap('새벽 접기 메뉴'), tap('교체'), tap('다른 운동 찾기'), fill('운동 이름', '무지개 넘기'), tap('교체'), tap('무지개 넘기 메뉴'), tap('세트 삭제'), tap('2세트, 맨몸 · –회'),
+    tap('저녁별 A 수정'), tap('운동 추가'), fill('운동 이름', '새벽 접기'), tap('추가'), tap('닫기'), snap('added'), tap('새벽 접기 세트 추가'),
+    tap('새벽 접기 메뉴'), tap('운동 바꾸기'), tap('다른 운동 찾기'), fill('운동 이름', '무지개 넘기'), tap('운동 바꾸기'), tap('무지개 넘기 메뉴'), tap('세트 삭제'), tap('2세트, 맨몸 · –회'),
     tap('삭제'), tap('저장'), tap('저녁별 A 시작'), tap('구름 말기 펼치기'), tap('구름 말기 2세트 선택'),
     record, tap('되돌리기, 완료 취소'), fill('구름 말기 2세트 횟수', '9'),
   ],
@@ -154,17 +154,17 @@ shots.push({
 shots.push({
   name: 'workout-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, steps: [
-    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'), fill('달 굴리기 비고', '천천히'),
+    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'), fill('달 굴리기 메모', '천천히'),
     fill('달 굴리기 1세트 무게 kg', '32.5'), fill('달 굴리기 1세트 횟수', '8'), snap('routine'), tap('달 굴리기 메뉴'),
-    tap('휴식 타이머, 90초'), fill('휴식 초', '45'), tap('모두 적용'),
-    tap('달 굴리기 메뉴'), tap('휴식 타이머, 45초'), tap('1세트, 45초'), fill('휴식 초', '60'), tap('적용'),
+    tap('휴식 타이머, 90초'), fill('휴식 시간(초)', '45'), tap('모두 적용'),
+    tap('달 굴리기 메뉴'), tap('휴식 타이머, 45초'), tap('1세트, 45초'), fill('휴식 시간(초)', '60'), tap('적용'),
     tap('달 굴리기 메뉴'), tap('휴식 타이머, 45–60초'), snap('override'), tap('닫기'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('세트 수 줄이기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'),
-    tap('별걸음 메뉴'), tap('슈퍼세트로 묶기'), tap('달 굴리기'), tap('저장'),
+    tap('별걸음 메뉴'), tap('묶음 운동 만들기'), tap('달 굴리기'), tap('저장'),
     tap('달빛 시작'), { expectText: '천천히' }, record, record, tap('휴식 5초 늘리기'), tap('되돌리기, 완료 취소'),
     record, tap('건너뛰기'), tap('달 굴리기 메뉴'), tap('세트 순서'),
-    tap('2세트 · 32.5 kg · 8회 · 45초 위로'), tap('순서 변경 완료'), fill('달 굴리기 1세트 무게 kg', '35'), tap('숫자판 닫기'),
-    record, tap('종료'), tap('루틴에도 반영'), tap('기록'), tap('달빛 기록 열기'),
-    fill('달 굴리기 1세트 횟수', '7'), tap('저장'), tap('운동'), tap('달빛 편집'),
+    tap('2세트 · 32.5 kg · 8회 · 45초 위로'), tap('순서 바꾸기 완료'), fill('달 굴리기 1세트 무게 kg', '35'), tap('숫자판 닫기'),
+    record, tap('끝내기'), tap('루틴에도 반영'), tap('기록'), tap('달빛 기록 열기'),
+    fill('달 굴리기 1세트 횟수', '7'), tap('저장'), tap('운동'), tap('달빛 수정'),
   ],
 });
 
@@ -189,18 +189,18 @@ for (const width of [360, 320]) for (const large of [false, true]) {
       tap(dawn.name + ' 시작'), clean, { expectText: '마지막에는 잠시 멈춰요.' }, clean, snap('empty'),
       tap(mist + ' 2세트 무게 kg'), tap('2'), tap('5'), tap('다음 입력칸'), tap('8'), tap('숫자판 닫기'),
       { scroll: -600 }, snap('values'), tap(mist + ' 메뉴'), snap('top'), outside,
-      tap(mist + ' 운동 교체'), snap('picker'), tap('초승별 돌리기'), tap('이번 운동에만 적용'), clean,
+      tap(mist + ' 운동 바꾸기'), snap('picker'), tap('초승별 돌리기'), tap('이번 운동에만 적용'), clean,
       tap('초승별 돌리기 접기'), clean, snap('folded'), tap('유리별 모으기 펼치기'), snap('superset'),
-      tap(tail + ' 메뉴'), snap('bottom'), tap('교체'), snap('add'),
+      tap(tail + ' 메뉴'), snap('bottom'), tap('운동 바꾸기'), snap('add'),
       fill(tail + ' 대체 운동 이름', '이슬 그리기'), tap(tail + ' 대체 운동 추가'), tap('이번 운동에만 적용'),
-      tap('이슬 그리기 펼치기'), tap('이슬 그리기 운동 교체'), tap(tail + ', 기본'), tap('이번 운동에만 적용'), clean, tap(tail + ' 접기'),
+      tap('이슬 그리기 펼치기'), tap('이슬 그리기 운동 바꾸기'), tap(tail + ', 기본'), tap('이번 운동에만 적용'), clean, tap(tail + ' 접기'),
     ],
   });
 }
 shots.push({ name: 'workout-read-editor', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   storage: { ...storage, [prefix + key]: page([dawn]), [prefix + key + '-2026-05']: page([log]) },
   initScript: rpc + releases, steps: [
-    clean, tap(dawn.name + ' 편집'), clean, snap('folded'), tap(mist + ' 펼치기'), clean, snap('edit'),
+    clean, tap(dawn.name + ' 수정'), clean, snap('folded'), tap(mist + ' 펼치기'), clean, snap('edit'),
     tap(mist + ' 메뉴'), snap('menu'), outside, tap('취소'), tap('기록'), clean, snap('history'),
     tap(dawn.name + ' 기록 열기'), clean,
   ],
@@ -240,21 +240,21 @@ for (const width of [360, 320]) for (const large of [false, true]) {
       snap('typing'), { viewport: { width, height: 510 } }, snap('keyboard'), { viewport },
       large ? tap('메모 입력 완료') : { press: 'Enter' },
       tap(cueName + ' 메뉴'), snap('menu'), tap('메모 기록'), { expectText: lines[0] }, snap('history'), tap('닫기'),
-      tap(cueName + ' 메뉴'), tap('팁 편집'), fill(cueName + ' 팁', '가운데 선을 먼저 맞추고 양쪽 끝을 가볍게 펴요.'), snap('tip'),
+      tap(cueName + ' 메뉴'), tap('팁 수정'), fill(cueName + ' 팁', '가운데 선을 먼저 맞추고 양쪽 끝을 가볍게 펴요.'), snap('tip'),
       tap('팁 저장'), { expectText: '은빛 끝부터' }, clean,
     ] });
 }
 shots.push({ name: 'workout-memo-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   storage: writingStorage, initScript: rpc + releases, steps: [
-    tap(flight.name + ' 편집'), tap(cueName + ' 팁 편집'), fill(cueName + ' 팁', '빛나는 선부터'), tap('팁 저장'),
+    tap(flight.name + ' 수정'), tap(cueName + ' 팁 수정'), fill(cueName + ' 팁', '빛나는 선부터'), tap('팁 저장'),
     tap('저장'), tap(flight.name + ' 시작'), { expectText: '팁 빛나는 선부터' },
-    tap(cueName + ' 운동 교체'), tap(swapName), tap('이번 운동에만 적용'), { expectText: '팁 가느다란 물결부터 펼쳐요.' },
+    tap(cueName + ' 운동 바꾸기'), tap(swapName), tap('이번 운동에만 적용'), { expectText: '팁 가느다란 물결부터 펼쳐요.' },
     { rejectText: lines[0] }, tap(swapName + ' 1세트 무게 kg'), tap(swapName + ' 한 줄 메모'),
     fill(swapName + ' 한 줄 메모', '세 번째 물결이 밝았다.'), { rejectText: '숫자판 닫기' },
-    tap('종료'), tap('루틴에도 반영'), tap('기록'), tap(flight.name + ' 기록 열기'),
+    tap('끝내기'), tap('루틴에도 반영'), tap('기록'), tap(flight.name + ' 기록 열기'),
     { expectText: '세 번째 물결이 밝았다.' }, tap(swapName + ' 한 줄 메모'), fill(swapName + ' 한 줄 메모', '네 번째 물결이 밝았다.'),
     tap('저장'), tap(flight.name + ' 기록 열기'), { expectText: '네 번째 물결이 밝았다.' }, tap('취소'),
-    tap('운동'), tap(flight.name + ' 시작'), tap(cueName + ' 운동 교체'), tap(swapName), tap('이번 운동에만 적용'),
+    tap('운동'), tap(flight.name + ' 시작'), tap(cueName + ' 운동 바꾸기'), tap(swapName), tap('이번 운동에만 적용'),
     { expectText: '지난번: 네 번째 물결이 밝았다.' }, clean,
   ] });
 

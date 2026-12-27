@@ -22,7 +22,7 @@ const snap = snap => ({ snap });
 const run = measure => ({ measure, noSettle: true });
 const at = (page, label) => page.locator(`[aria-label="${label}"]:visible`).first();
 const read = (page, name) => page.evaluate(k => JSON.parse(localStorage.getItem(k) ?? 'null'), name);
-const NAME = '운동 이름', REST = '새 운동 휴식 초', five = ['별 접기', '구름 말기', '꽃비 받기', '달 굴리기', '물결 말기'];
+const NAME = '운동 이름', REST = '새 운동 휴식 시간(초)', five = ['별 접기', '구름 말기', '꽃비 받기', '달 굴리기', '물결 말기'];
 const shape = blocks => blocks.map(([[name, rows]]) => [name, rows.length, rows[0][2]]);
 
 const shots = [];
@@ -83,10 +83,10 @@ shot('default', [wait(), tap('새 루틴'), typed('루틴 이름', '저녁별'),
   saved('새벽별 A', [['별 접기', 3, 60], ['노을 감기', 3, 60]]), run(async page => {
     assert.equal(await page.evaluate(k => localStorage.getItem(k), standard), '75');
     await page.reload();
-  }), wait(1500), tap('새벽별 A 편집'), tap('운동 추가'), holds(REST, '75')]);
+  }), wait(1500), tap('새벽별 A 수정'), tap('운동 추가'), holds(REST, '75')]);
 
 // An existing routine: two presses that come together, a choice, and taking it back.
-shot('edit', [wait(), tap('새벽별 A 편집'), wait(), snap('before'), tap('운동 추가'), typed(NAME, '구름 말기'), run(async page => {
+shot('edit', [wait(), tap('새벽별 A 수정'), wait(), snap('before'), tap('운동 추가'), typed(NAME, '구름 말기'), run(async page => {
   await at(page, '추가').evaluate(node => { node.click(); node.click(); });
   await page.waitForTimeout(500);
   await at(page, '달 굴리기').evaluate(node => { node.click(); node.click(); });
@@ -99,7 +99,7 @@ const twice = label => run(async page => {
   await page.mouse.dblclick(box.x + box.width - 30, box.y + box.height / 2);
   await page.waitForTimeout(500);
 });
-shot('twice', [wait(), tap('새벽별 A 편집'), wait(), tap('운동 추가'), wait(), twice('달 굴리기'), shows('달 굴리기 추가 되돌리기'), typed(NAME, '구름 말기'), ...Array(3).fill(tap('새 운동 휴식 5초 늘리기')),
+shot('twice', [wait(), tap('새벽별 A 수정'), wait(), tap('운동 추가'), wait(), twice('달 굴리기'), shows('달 굴리기 추가 되돌리기'), typed(NAME, '구름 말기'), ...Array(3).fill(tap('새 운동 휴식 5초 늘리기')),
   shows('기본 휴식, 105초를 기본으로 저장'), twice('추가'), shows('구름 말기 추가 되돌리기'), holds(REST, '90'), snap('kept'), tap('닫기'), wait(), tap('저장'),
   saved('새벽별 A', [['별 접기', 3, 60], ['노을 감기', 3, 60], ['달 굴리기', 4, 120], ['구름 말기', 3, 105]])]);
 
@@ -153,7 +153,7 @@ const empty = name => run(async page => {
   await page.waitForTimeout(500);
 });
 shot('finish', [wait(), tap('자유 운동 시작'), wait(), tap('운동 추가'), ...['달 굴리기', '구름 말기'].flatMap(name => [typed(NAME, name), tap('추가'), holds(NAME, '')]),
-  tap('닫기'), wait(), snap('first'), empty('달 굴리기'), snap('rest'), empty('구름 말기'), tap('종료'), wait(700), { expectText: '무게를 비워 둔 세트는 맨몸인가요?', noSettle: true },
+  tap('닫기'), wait(), snap('first'), empty('달 굴리기'), snap('rest'), empty('구름 말기'), tap('끝내기'), wait(700), { expectText: '무게를 비워 둔 세트는 맨몸인가요?', noSettle: true },
   shows('달 굴리기, 1세트'), shows('구름 말기, 1세트')]);
 
 // Out in the middle of a name and back: Back closes the place first, then leaves, and the name waits on its key.
@@ -163,7 +163,7 @@ shot('leave', [wait(), tab('습관'), tab('운동'), ...resting, back, wait(), s
   tab('운동'), wait(), run(async page => assert.deepEqual((await running(page)).rest, before.rest)), snap('again'), tap('운동 추가 · 구름 말기'), holds(NAME, '구름 말기'), tap('추가'), tap('닫기'), wait()], { init: androidBack });
 
 // Sizes: a small phone, the height left by its keyboard, double text, and a tablet both ways.
-const open = [wait(), tap('새벽별 A 편집'), tap('운동 추가'), wait(), typed(NAME, '달'), wait(), fits];
+const open = [wait(), tap('새벽별 A 수정'), tap('운동 추가'), wait(), typed(NAME, '달'), wait(), fits];
 const added = [snap('typed'), run(page => at(page, '추가').scrollIntoViewIfNeeded()), tap('추가'), wait()];
 for (const [name, size] of Object.entries({
   '320': { width: 320, height: 640 }, '320-keyboard': { width: 320, height: 360 }, '360-keyboard': { width: 360, height: 470 },

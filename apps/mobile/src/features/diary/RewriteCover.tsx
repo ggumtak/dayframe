@@ -76,7 +76,7 @@ function OriginalRow({ number, original, onToggle, onEnd }: {
   onEnd?: () => void;
 }) {
   const { colors } = useTheme();
-  const label = original ? '다시 가리기' : '원문 보기';
+  const label = original ? '다시 가리기' : '원래 글 보기';
   return (
     <View style={styles.row}>
       {original ? (

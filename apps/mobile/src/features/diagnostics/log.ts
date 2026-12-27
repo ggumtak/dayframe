@@ -86,7 +86,7 @@ export function parseEntries(raw: string | null): ErrorEntry[] {
 /** Plain text for the clipboard: the versions first, then each entry, newest first. */
 export function formatReport(entries: readonly ErrorEntry[], versionLines: readonly string[], now: Date,
   requests: readonly RequestTrace[] = []): string {
-  const head = ['Dayframe 오류 기록', ...versionLines, '복사한 시각 ' + now.toISOString(), '오류 ' + entries.length + '개'];
+  const head = ['Dayframe 오류 기록', ...versionLines, '복사한 시간 ' + now.toISOString(), '오류 ' + entries.length + '개'];
   const body = [...entries].reverse().map((entry) => [
     entry.at + ' [' + entry.kind + ']' + (entry.screen ? ' ' + entry.screen : ''),
     entry.message,

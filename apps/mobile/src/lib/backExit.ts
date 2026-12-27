@@ -1,6 +1,6 @@
 import { dismissToast, endUndo, getToastSnapshot, showToast } from './toast.ts';
 
-export const BACK_EXIT_MESSAGE = '한 번 더 뒤로 가면 앱이 종료돼요';
+export const BACK_EXIT_MESSAGE = '한 번 더 뒤로 가면 앱이 닫혀요.';
 
 /** Android's Back gesture starts this close to a side edge (dp); the app sees its first touch, but never its end. */
 const BACK_GESTURE_EDGE = 48;

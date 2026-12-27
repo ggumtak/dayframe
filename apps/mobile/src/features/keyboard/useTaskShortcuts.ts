@@ -123,7 +123,7 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
         const previousPriority = task.priority;
         haptic.tap();
         flow.update(task.id, { priority: nextPriority });
-        showToast(`우선순위를 ‘${priorityLabel(nextPriority)}’으로 바꿨습니다.`, {
+        showToast(`우선순위를 ‘${priorityLabel(nextPriority)}’으로 바꿨어요.`, {
           actionLabel: '실행 취소',
           onAction: () => flow.update(task.id, { priority: previousPriority }),
         });

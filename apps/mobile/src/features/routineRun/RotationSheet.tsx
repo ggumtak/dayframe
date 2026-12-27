@@ -38,7 +38,7 @@ type SubView =
 const CYCLE_CHOICES = [1, 2, 3, 4] as const;
 
 function defaultRotationName(items: readonly PomodoroSubject[]): string {
-  if (items.length === 0) return '번갈아 뽀모도로';
+  if (items.length === 0) return '번갈아 집중';
   if (items.length === 1) return `${items[0].name} 뽀모도로`.slice(0, 60).trim();
   if (items.length === 2) return `${items[0].name} ↔ ${items[1].name}`.slice(0, 60).trim();
   return `${items[0].name} 외 ${items.length - 1}과목`.slice(0, 60).trim();
@@ -204,10 +204,10 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
     : subView.kind === 'addSubject'
       ? '과목 직접 입력'
       : subView.kind === 'editSubject'
-        ? '과목 편집'
+        ? '과목 수정'
         : subView.kind === 'timing'
           ? '집중 · 휴식 시간'
-          : (initialGroup ? '번갈아 뽀모도로 편집' : '번갈아 뽀모도로');
+          : (initialGroup ? '번갈아 집중 수정' : '번갈아 집중');
 
   return (
     <>
@@ -417,7 +417,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
               <Button label="바로 시작" icon="play" disabled={!canRun} onPress={handleStart} />
               <View style={styles.secondaryRow}>
                 <Button
-                  label={initialGroup ? '변경 저장' : '그룹으로 저장'}
+                  label={initialGroup ? '저장' : '그룹으로 저장'}
                   icon="bookmark"
                   kind="secondary"
                   disabled={!canRun}
@@ -469,7 +469,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
       <ConfirmSheet
         visible={confirmDelete}
         title="그룹을 삭제할까요?"
-        message={initialGroup ? `‘${initialGroup.name}’ 번갈아 뽀모도로 그룹이 삭제됩니다.` : undefined}
+        message={initialGroup ? `‘${initialGroup.name}’ 번갈아 집중 그룹이 삭제돼요.` : undefined}
         confirmLabel="삭제"
         confirmKind="danger"
         onConfirm={handleDelete}

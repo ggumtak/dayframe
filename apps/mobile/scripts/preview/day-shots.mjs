@@ -81,15 +81,15 @@ const failingTasks = `(() => {
 })();`;
 const failed = (name, view, viewport) => ({ name: 'day-failed-' + name, path: '/', viewport, initScript: failingTasks,
   storage: { ...storage, 'dayframe-today-view': view }, steps: [{ measure: async page => {
-    await page.getByText('불러오지 못했습니다').first().waitFor({ timeout: 5000 });
+    await page.getByText('불러오지 못했어요.').first().waitFor({ timeout: 5000 });
     const before = await page.evaluate(() => window.loads);
     await page.waitForTimeout(1500);
     assert.equal(await page.evaluate(() => window.loads), before);
-    assert.equal(await page.getByText('불러오지 못했습니다').filter({ visible: true }).count(), 1);
+    assert.equal(await page.getByText('불러오지 못했어요.').filter({ visible: true }).count(), 1);
   }, noSettle: true }, { snap: 'error' }, { measure: async page => {
     await page.evaluate(() => { window.online = true; });
     await page.getByRole('button', { name: '다시 시도' }).first().click();
-    await page.getByText('불러오지 못했습니다').first().waitFor({ state: 'detached', timeout: 5000 });
+    await page.getByText('불러오지 못했어요.').first().waitFor({ state: 'detached', timeout: 5000 });
   }, noSettle: true }] });
 
 export default [
@@ -121,15 +121,15 @@ export default [
   failed('wide', 'list', { width: 1280, height: 800 }),
   { name: 'day-360-tomorrow', path: '/', storage, viewport: SMALL, steps: [swipe(-150), { wait: 600 }] },
   { name: 'day-kinds', path: '/', storage, steps: [{ hold: { label: '오늘은 출근하는 날' } }, { wait: 600 }] },
-  { name: 'habits-filter-rest', path: '/habits', storage, steps: [{ click: { label: '습관 메뉴' } }, { wait: 450 }, { click: { label: '쉬는 날 습관 보기' } }, { wait: 300 }, { expectText: "'쉬는 날' 습관을 보고 있어요" }] },
+  { name: 'habits-filter-rest', path: '/habits', storage, steps: [{ click: { label: '습관 메뉴' } }, { wait: 450 }, { click: { label: '쉬는 날 습관 보기' } }, { wait: 300 }, { expectText: "'쉬는 날' 습관을 보고 있어요." }] },
   { name: 'settings-today', path: '/settings/today', storage },
   cleanup('day-cleanup-list', [{ expectText: '이름이 같은 유형이 있어요. 하나로 합칠 수 있어요.' }, { expectText: '없는 유형에 연결된 습관' }]),
   cleanup('day-cleanup-panel', [openRow(/^주말, 습관 1개/), { wait: 300 }, { expectText: '연결된 습관' }]),
   cleanup('day-type-edit', [
     openRow(/^야간, 쓰는 곳 없음/), { wait: 300 }, { snap: 'panel' },
-    { fill: { label: '하루 유형 이름', value: '주말' } }, button('저장하기'), { wait: 200 },
+    { fill: { label: '하루 유형 이름', value: '주말' } }, button('저장'), { wait: 200 },
     { expectText: '이미 있는 이름이에요. 다른 이름을 써 주세요.' }, { snap: 'taken' },
-    { fill: { label: '하루 유형 이름', value: '야간 근무' } }, button('아이콘 moon'), button('저장하기'), { wait: 300 },
+    { fill: { label: '하루 유형 이름', value: '야간 근무' } }, button('아이콘 moon'), button('저장'), { wait: 300 },
     button('위로 한 칸 옮기기'), { wait: 700 },
     { measure: async (page) => {
       const calendar = await page.evaluate(() => JSON.parse(localStorage.getItem('dayframe-day-type-v1')));

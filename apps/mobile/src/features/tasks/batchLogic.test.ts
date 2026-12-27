@@ -134,8 +134,8 @@ test('deleting completed entries hides one-off trees and dismisses repeat occurr
   assert.deepEqual(new Set(plan.hiddenIds), new Set(['done', 'done-sub']));
   assert.deepEqual(plan.dismissKeys, ['repeat|2026-11-30T01:00:00Z']);
   assert.equal(completedEntryKey('repeat', '2026-11-30T01:00:00Z'), plan.dismissKeys[0]);
-  assert.equal(completedDeleteMessage(1), '완료 기록을 삭제했습니다.');
-  assert.equal(completedDeleteMessage(3), '완료 기록 3개를 삭제했습니다.');
+  assert.equal(completedDeleteMessage(1), '완료 기록을 삭제했어요.');
+  assert.equal(completedDeleteMessage(3), '완료 기록 3개를 삭제했어요.');
 });
 
 test('an open subtask under a finished one is copied with its nearest open ancestor, not lost with the original', () => {

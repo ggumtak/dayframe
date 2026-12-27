@@ -37,7 +37,7 @@ export function buildBreakPopupContent(payload: BreakPopupPayload): BreakPopupCo
       long,
       title: long ? '긴 휴식 시작' : '쉬는 시간 시작',
       badge: minutes !== null ? `${minutes}분` : null,
-      subtitle: customDetail ?? (long ? '잠시 자리에서 일어나 스트레칭해 보세요' : '잠시 숨을 고르고 눈을 쉬어 가세요'),
+      subtitle: customDetail ?? (long ? '잠시 자리에서 일어나 스트레칭해 보세요.' : '잠시 숨을 고르고 눈을 쉬어 가세요.'),
     };
   }
 
@@ -46,7 +46,7 @@ export function buildBreakPopupContent(payload: BreakPopupPayload): BreakPopupCo
     long,
     title: long ? '긴 휴식 끝' : '쉬는 시간 끝',
     badge: null,
-    subtitle: customDetail ?? '다시 집중을 시작할 시간이에요',
+    subtitle: customDetail ?? '다시 집중을 시작할 시간이에요.',
   };
 }
 
@@ -84,8 +84,8 @@ export function breakBannerSchedule(
       isStart: true,
     });
     const endDetail = options?.autoNextFocus !== false
-      ? '다음 집중을 자동으로 시작합니다'
-      : '준비되면 다음 집중을 시작해 보세요';
+      ? '다음 집중을 자동으로 시작해요.'
+      : '준비되면 다음 집중을 시작해 보세요.';
     const endContent = buildBreakPopupContent({ event: 'end', long: earned.long, detail: endDetail });
     banners.push({
       at: breakStartsAt + earned.seconds * 1000,
@@ -96,8 +96,8 @@ export function breakBannerSchedule(
     });
   } else if (rest) {
     const endDetail = rest.autoNextFocus !== false
-      ? '다음 집중을 자동으로 시작합니다'
-      : '준비되면 다음 집중을 시작해 보세요';
+      ? '다음 집중을 자동으로 시작해요.'
+      : '준비되면 다음 집중을 시작해 보세요.';
     const endContent = buildBreakPopupContent({ event: 'end', long: rest.long, detail: endDetail });
     banners.push({
       at: rest.endsAt,

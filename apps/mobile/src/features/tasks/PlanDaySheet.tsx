@@ -56,7 +56,7 @@ export function PlanDaySheet(props: PlanDaySheetProps) {
   return (
     <>
       <Sheet visible={props.visible} onClose={props.onClose}
-        title={props.initialTab === 'overdue' && props.overdue.length ? '일정 분산' : '오늘 정리'}>
+        title={props.initialTab === 'overdue' && props.overdue.length ? '여러 날로 나누기' : '오늘 정리'}>
         {props.visible ? <PlanDaySheetInner {...props} deletes={deletes} /> : null}
       </Sheet>
       {layer}
@@ -180,7 +180,7 @@ function PlanDaySheetInner({
   const rescheduleWithUndo = (task: Task, targetDate: PlainDate, label: string) => {
     haptic.tap();
     const undo = flow.reschedule(task, targetDate, undefined, { silent: true });
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼어요.`, {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -211,7 +211,7 @@ function PlanDaySheetInner({
     if (!overdue.length) return;
     haptic.success();
     const undo = flow.moveOverdueToday(overdue);
-    showToast(`기한이 지난 할 일 ${overdue.length}개를 모두 오늘로 옮겼습니다.`, {
+    showToast(`지난 할 일 ${overdue.length}개를 모두 오늘로 옮겼어요.`, {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -228,7 +228,7 @@ function PlanDaySheetInner({
     }
     haptic.success();
     const undos = autoSlotPlan.map((item) => flow.reschedule(item.task, now, item.minutes, { silent: true, occurrenceOnly: true }));
-    showToast(`오늘 할 일 ${autoSlotPlan.length}개를 빈 시간에 배치했습니다.`, {
+    showToast(`오늘 할 일 ${autoSlotPlan.length}개를 빈 시간에 넣었어요.`, {
       actionLabel: '실행 취소',
       onAction: runAll(undos),
     });
@@ -238,7 +238,7 @@ function PlanDaySheetInner({
   const addSuggestionToToday = (task: Task) => {
     haptic.success();
     const undo = flow.reschedule(task, now, undefined, { silent: true });
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} 오늘로 옮겼습니다.`, {
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} 오늘로 옮겼어요.`, {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -342,7 +342,7 @@ function PlanDaySheetInner({
             <View style={[styles.banner, { backgroundColor: colors.surfaceMuted }]}>
               <View style={styles.bannerHeader}>
                 <Icon name="zap" size={14} color={colors.textMuted} />
-                <Txt variant="smallStrong" style={{ flex: 1 }}>자동 분산</Txt>
+                <Txt variant="smallStrong" style={{ flex: 1 }}>자동 나누기</Txt>
               </View>
               <View style={styles.bannerActions}>
                 <Button label={`${balanced.size}개 날짜 옮기기`} disabled={!balanced.size} onPress={applyBalanced} style={{ flexGrow: 1, minHeight: 44 }} />
@@ -416,7 +416,7 @@ function PlanDaySheetInner({
               <View style={[styles.banner, { backgroundColor: colors.surfaceMuted }]}>
                 <View style={styles.bannerHeader}>
                   <Icon name="clock" size={14} color={colors.textMuted} />
-                  <Txt variant="smallStrong" style={{ flex: 1 }}>빈 시간 배치</Txt>
+                  <Txt variant="smallStrong" style={{ flex: 1 }}>빈 시간에 넣기</Txt>
                   <Txt variant="caption" tone="faint" tabular>{autoSlotPlan.length}개</Txt>
                 </View>
                 <View style={{ gap: 3 }}>
@@ -436,7 +436,7 @@ function PlanDaySheetInner({
                     </Txt>
                   ) : null}
                 </View>
-                <Button label="자동 배치" icon="clock" onPress={applyAutoSlots} style={{ minHeight: 38, marginTop: 2 }} />
+                <Button label="자동으로 넣기" icon="clock" onPress={applyAutoSlots} style={{ minHeight: 38, marginTop: 2 }} />
               </View>
             ) : null}
 
@@ -504,7 +504,7 @@ function PlanDaySheetInner({
             ) : autoSlotPlan.length === 0 ? (
               <View style={styles.emptySuggest}>
                 <Icon name="check-circle" size={24} color={colors.textFaint} />
-                <Txt variant="bodyStrong">추천 할 일 없음</Txt>
+                <Txt variant="bodyStrong">추천 할 일이 없어요.</Txt>
               </View>
             ) : null}
           </>

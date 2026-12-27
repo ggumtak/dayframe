@@ -127,7 +127,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const active = current(initial, warmups);
     return new Set(active ? [active.exercise.id] : []);
   });
-  const [remove, ask] = useState<{ title: string; run: () => void }>();
+  const [remove, ask] = useState<{ title: string; label?: string; run: () => void }>();
   const [confirmAll, askAll] = useState(false);
   const [bulk, setBulk] = useState<BulkUndo>();
   /** The numbers a press on 지난번 replaced, until anything else changes. */
@@ -605,11 +605,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         const min = times.reduce((a, b) => Math.min(a, b), times[0] ?? 0);
         const max = times.reduce((a, b) => Math.max(a, b), 0);
         const items: MenuItem[] = [
-          { icon: 'repeat', label: '교체', run: () => past ? freeSwap(picker) : actions.current.pick(picker) },
+          { icon: 'repeat', label: '운동 바꾸기', run: () => past ? freeSwap(picker) : actions.current.pick(picker) },
           { icon: 'book-open', label: '메모 기록', run: () => go('memos', ex.id) },
           { icon: 'clock', label: '휴식 타이머', detail: (min === max ? min : min + '–' + max) + '초', run: () => go('rest', ex.id) },
         ];
-        if (!program) items.splice(2, 0, { icon: 'zap', label: '팁 편집', run: () => go('tip', ex.id) });
+        if (!program) items.splice(2, 0, { icon: 'zap', label: '팁 수정', run: () => go('tip', ex.id) });
         if (openWeeks) items.splice(1, 0, { icon: 'bar-chart-2', label: copy.four,
           run: () => openWeeks(ex.name, meta.find(m => m.id === ex.id)?.plannedExerciseId) });
         if (ex.sets.length > 1) items.push(
@@ -625,13 +625,13 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         const turns = roundMembers(members);
         const grouped = turns.length > 1;
         const other = d.blocks.length > 1;
-        if (other) items.push({ icon: 'link', divider: true, label: grouped ? '슈퍼세트에 추가' : '슈퍼세트로 묶기',
+        if (other) items.push({ icon: 'link', divider: true, label: grouped ? '묶음 운동에 추가' : '묶음 운동 만들기',
           run: () => go('group', ex.id) });
         if (grouped) items.push(
-          { icon: 'move', divider: !other, label: '슈퍼세트 순서', run: () => go('members', ex.id) },
-          { icon: 'minus', label: '이 운동만 분리', run: () => { hidePad(); blocks(regroup(d.blocks, ex.id)); } },
+          { icon: 'move', divider: !other, label: '묶음 운동 순서', run: () => go('members', ex.id) },
+          { icon: 'minus', label: '이 운동만 빼기', run: () => { hidePad(); blocks(regroup(d.blocks, ex.id)); } },
         );
-        if (turns.length > 2) items.push({ icon: 'layers', label: '슈퍼세트 해제', run: () => {
+        if (turns.length > 2) items.push({ icon: 'layers', label: '묶음 운동 풀기', run: () => {
           hidePad();
           blocks(d.blocks.flatMap(g => g === members ? turns.map(e => e.parts ?? [e]) : [g]));
         } });
@@ -677,10 +677,10 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (mode === 'sort') return <SortPanel title="운동 순서" items={d.blocks} keyOf={g => g[0].id} change={blocks}
       describe={g => {
         const members = roundMembers(g);
-        return (members.length > 1 ? '슈퍼세트 · ' : '') +
+        return (members.length > 1 ? '묶음 운동 · ' : '') +
           members.map(e => e.parts?.map(p => p.name).join(' → ') ?? e.name).join(' + ');
       }} close={() => go()} />;
-    if (mode === 'members' && group) return <SortPanel title="슈퍼세트 순서" items={roundMembers(group)} keyOf={byId}
+    if (mode === 'members' && group) return <SortPanel title="묶음 운동 순서" items={roundMembers(group)} keyOf={byId}
       describe={e => e.parts?.map(p => p.name).join(' → ') ?? e.name}
       change={next => blocks(d.blocks.map(g => g === group ? next.flatMap(e => e.parts ?? [e]) : g))} close={() => go()} />;
     if (mode === 'sets' && exercise) return <SortPanel title="세트 순서" items={exercise.sets} keyOf={byId}
@@ -698,18 +698,18 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       const swapping = live && exercise;
       const remaining = swapping ? exercise.sets.filter(s => !s.done).length : 0;
       const pickName = (value: string) => { typeName(value); setReuseSwap(false); };
-      return <Panel title="운동 교체" close={() => go()}>
+      return <Panel title="운동 바꾸기" close={() => go()}>
         <Input auto label="운동 이름" value={query} change={pickName} />
         {swapping && !!query.trim() && query.trim() !== swapping.name && <SwapNotice done={swapping.sets.length - remaining}
           scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseSwap)} />}
         <Button disabled={!query.trim() || (!!swapping && (!remaining || swapping.name === query.trim()))}
-          label="교체" onPress={() => swap(query)} />
+          label="운동 바꾸기" onPress={() => swap(query)} />
         {suggestions.filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
           <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line}
             onPress={() => swapping ? pickName(n) : swap(n)}><Txt>{n}</Txt></Pressable>)}
       </Panel>;
     }
-    if (mode === 'group' && group && exercise) return <Panel title="슈퍼세트로 묶기" close={() => go()}>
+    if (mode === 'group' && group && exercise) return <Panel title="묶음 운동 만들기" close={() => go()}>
       {d.blocks.filter(g => g !== group).flatMap(g => roundMembers(group).length === 1 ? [g] : roundMembers(g).map(e => [e])).map(g =>
         <Option key={g[0].id} label={g.map(e => e.name).join(' + ')} run={() => {
           blocks(roundMembers(group).length === 1 ? regroup(d.blocks, exercise.id, g[0].id)
@@ -743,7 +743,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const tools = <View style={styles.wrap}>
       <Tile icon="plus" text={addLabel} scale={scale} run={addExercise} />
       {live && d.blocks.length > 1 && <Tile icon="move" text="운동 순서" scale={scale} run={() => go('sort')} />}
-      {!live && undoReuse && <Tile icon="rotate-ccw" text="되돌리기" label="되돌리기, 지난번 적용 취소" scale={scale} run={restoreReused} />}
+      {!live && undoReuse && <Tile icon="rotate-ccw" text="되돌리기" label="되돌리기, 지난 기록 적용 취소" scale={scale} run={restoreReused} />}
     </View>;
     return <>
       <Txt accessible={false} aria-hidden onLayout={e => measure(e.nativeEvent.layout.height)}
@@ -772,7 +772,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label={addLabel} icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
-            {undoReuse ? <UndoKey what="지난번 적용 취소" scale={scale} run={restoreReused} />
+            {undoReuse ? <UndoKey what="지난 기록 적용 취소" scale={scale} run={restoreReused} />
               : bulk ? <UndoKey what="모두 완료 취소" scale={scale} run={undoAll} />
               : <UndoKey what="완료 취소" scale={scale} disabled={!d.undo} run={() => check(d.undo!.id)} />}
             <Pressable accessibilityRole="button"
@@ -810,7 +810,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           else if (mode !== 'main') go();
           else leave();
         }} />}
-      {error && <Link danger text="저장 실패 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
+      {error && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
       <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
         {panel()}
         {/* Keep the default-change undo clear of the live action bar. */}
@@ -827,11 +827,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
       confirm={rows => confirmBodyweight(ids => new Set([...ids, ...rows.flatMap(row => row.ids)]))}
       close={() => { if (!busy) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
       jump={issue => { jump.current = issue; go(); }}
-      discard={() => { if (!busy) { go(); ask({ title: '진행 중인 운동을 버릴까요?', run: cancel }); } }} />}
+      discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: cancel }); } }} />}
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
       message={confirmAll && spot ? bulkMessage(spot.exercise, warmups) : undefined}
       confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
-    <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
+    <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} confirmLabel={remove?.label} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
   </ScreenKeyboardAvoid></PadContext.Provider>;
 }
 
@@ -889,7 +889,7 @@ const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, follo
   return <Card style={{ paddingHorizontal: CARD_PAD, paddingVertical: 2 }}>
     {turns.length > 1 && <View style={[styles.row, { marginTop: 6, paddingHorizontal: space.xs }]}>
       <Icon name="link" size={14} color={colors.accentText} />
-      <Parts tone="accent" variant="smallStrong" parts={round < rounds ? ['슈퍼세트', round + 1 + '/' + rounds + '라운드'] : ['슈퍼세트']} />
+      <Parts tone="accent" variant="smallStrong" parts={round < rounds ? ['묶음 운동', round + 1 + '/' + rounds + '바퀴'] : ['묶음 운동']} />
     </View>}
     {group.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)} all={all === ex.id} rest={rest}
       info={meta.find(e => e.id === ex.id)} guide={guide} maximum={max && relevantMax(ex.name, max)} program={program}
@@ -989,7 +989,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         swap={live || (!past && names.length) ? select : undefined} all={all ? () => actions.current.all() : undefined} />
       {!live && !program && <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
       {!live && !past && <>
-        <Pressable accessibilityRole="button" accessibilityLabel={ex.name + ' 팁 편집'} onPress={() => actions.current.tip(ex.id)}
+        <Pressable accessibilityRole="button" accessibilityLabel={ex.name + ' 팁 수정'} onPress={() => actions.current.tip(ex.id)}
           style={[styles.line, { paddingHorizontal: 6 }]}>
           <Icon name="zap" size={15} color={colors.textMuted} />
           <Txt variant="small" tone="muted" numberOfLines={2} style={styles.fill}>{tip ? '팁 ' + tip : '팁 추가'}</Txt>
@@ -1015,7 +1015,7 @@ function CardFoot({ name, scale, recent, reveal, add, swap, all }: {
       <Tile text="세트 추가" scale={scale} label={name + ' 세트 추가'} run={add} />
       {recent && <Tile text="최근 기록" scale={scale} label={name + ' 최근 기록 ' + (show ? '접기' : '펼치기')} selected={show}
         run={() => { Keyboard.dismiss(); expand(!show); }} />}
-      {swap && <Tile text="교체" scale={scale} label={name + ' 운동 교체'} run={swap} />}
+      {swap && <Tile text="운동 바꾸기" scale={scale} label={name + ' 운동 바꾸기'} run={swap} />}
       {all && <Tile text="모두 완료" scale={scale} label={name + ' 모두 완료'} run={all} />}
     </View>
     {show && recent && <View ref={history} collapsable={false}
@@ -1123,7 +1123,7 @@ function RestPanel({ exercise, large, past, active, hide, apply, close }: {
   const all = index === undefined;
   return <Panel key={index ?? 'all'} title="휴식" close={close}>
     <Txt variant="bodyStrong">{all ? '전체 세트' : index + 1 + '세트'} (초)</Txt>
-    <NumberInput label="휴식 초" id="" field="seconds" active={active} value={seconds} change={type} />
+    <NumberInput label="휴식 시간(초)" id="" field="seconds" active={active} value={seconds} change={type} />
     <Button label={all ? '모두 적용' : '적용'} disabled={!seconds || (!past && !all && exercise.sets[index]?.done)}
       onPress={() => apply(+seconds, all ? undefined : exercise.sets[index].id)} />
     {exercise.sets.length > 1 && <View>

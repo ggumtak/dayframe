@@ -36,7 +36,7 @@ export function DaySummary({ view, other, onView, dayLabel, remaining, done, est
         <Txt variant="smallStrong" tabular accessibilityLabel={view === 'matrix' ? undefined : spoken}>{shown}</Txt>
       ) : null}
       {overdue?.count ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${overdue.count}개 ${overdue.opensSheet ? '정리' : '펼치기'}`}
+        <Pressable accessibilityRole="button" accessibilityLabel={`지난 할 일 ${overdue.count}개 ${overdue.opensSheet ? '정리' : '펼치기'}`}
           aria-expanded={overdue.opensSheet ? undefined : false} onPress={() => { haptic.tap(); overdue.onPress(); }}
           style={({ pressed }) => [styles.past, pressed && styles.pressed]}>
           <Txt variant="smallStrong" tone="danger" tabular>지난 일 {overdue.count}</Txt>

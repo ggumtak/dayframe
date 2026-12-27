@@ -167,7 +167,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
           ))}
         </View>
       ) : null}
-      <Button label={covered ? editing ? '수정 저장' : '한 줄 남기기' : '검게 덮기'}
+      <Button label={covered ? editing ? '수정 저장' : '한 줄 남기기' : '내용 가리기'}
         disabled={!canSubmit} onPress={finish} />
       {editing ? <Button kind="ghost" label="닫기" onPress={() => { flush(); onCloseEdit(); }} /> : null}
     </>

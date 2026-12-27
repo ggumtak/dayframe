@@ -16,7 +16,7 @@ export function patchCachedOccurrenceAt(taskId: string, occurrenceAt: string | n
 
 type SkipPatch = Extract<UpdateTaskVars['patch'], { preserve_recurrence: true }>;
 
-/** 이번 반복 건너뛰기. The caller shows the toast, possibly together with a deferred delete. */
+/** 이번만 건너뛰기. The caller shows the toast, possibly together with a deferred delete. */
 export function batchSkip(recurringSelected: readonly Task[], actions: Pick<ReturnType<typeof useTaskActions>, 'update'>) {
   const skipped: { id: string; previousOccurrenceAt: string | null; patch: SkipPatch }[] = [];
   for (const task of recurringSelected) {

@@ -224,9 +224,9 @@ function ReadyRoutine(props: WorkoutEditorProps & { readable: boolean }) {
       commit={async () => { if (await edit.save() && mounted.current) close(); }}
       top={edit.resumed ? <View style={styles.line}>
         <Txt variant="small" tone="muted" style={styles.fill}>작성 중이던 기록을 불러왔어요.</Txt>
-        <Button label="지우기" kind="secondary" onPress={() => ask(true)} />
+        <Button label="삭제" kind="secondary" onPress={() => ask(true)} />
       </View> : undefined} />
-    <ConfirmSheet visible={discard} title="삭제한 초안은 되돌릴 수 없어요."
+    <ConfirmSheet visible={discard} title="이 초안을 삭제할까요? 삭제하면 되돌릴 수 없어요."
       onClose={() => ask(false)} onConfirm={() => { edit.finish(); close(); }} />
   </>;
 }

@@ -62,7 +62,7 @@ export function ScreenFinder({ guide }: { guide: GuideEntry[] }) {
               Platform.select({ web: { outlineStyle: 'none' } as object, default: {} })]} />
           {query ? <IconButton name="x" label="검색어 지우기" onPress={() => setQuery('')} /> : null}
         </View>
-        {matches.length === 0 ? <Txt tone="muted" style={{ paddingVertical: space.xl }}>일치하는 기능이 없습니다.</Txt> : null}
+        {matches.length === 0 ? <Txt tone="muted" style={{ paddingVertical: space.xl }}>일치하는 기능이 없어요.</Txt> : null}
         {matches.map(item => <GuideRow key={item.id} item={item} onPress={() => go(item)} />)}
       </Sheet>
     </>

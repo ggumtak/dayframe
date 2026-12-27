@@ -7,7 +7,7 @@ export const appLinkCopy = {
   open: (app: string) => app + ' 열기',
   openOnly: '타이머 없이 앱만 열려요',
   openLabel: (app: string) => '타이머 없이 ' + app + ' 열기',
-  linkHabit: '앱 연결하기',
+  linkHabit: '앱 연결',
   missing: (app: string) => app + ' 앱을 열지 못했어요. 설치돼 있는지 확인해 주세요.',
   change: '앱 바꾸기',
   ai: (app: string) => app + ' 연결',

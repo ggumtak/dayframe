@@ -260,7 +260,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
             );
           })}
           {more.length ? (
-            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="더" aria-selected={moreFocused}
+            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="더 보기" aria-selected={moreFocused}
               onPress={() => setMoreOpen(true)}>
               <View style={styles.tabInner}>
                 <View style={[styles.tabMark, moreFocused && { backgroundColor: colors.accentSoft }]}>
@@ -276,7 +276,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
           ) : null}
         </View>
       </View>
-      <Sheet visible={moreOpen && more.length > 0} onClose={() => setMoreOpen(false)} title="더">
+      <Sheet visible={moreOpen && more.length > 0} onClose={() => setMoreOpen(false)} title="더 보기">
         <ScrollView style={{ flexShrink: 1 }}>
           {more.map(name => (
             <Row key={name} label={TAB_LABELS[name]} icon={TAB_ICONS[name]} onPress={() => {

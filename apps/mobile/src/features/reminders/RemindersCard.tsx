@@ -41,7 +41,7 @@ export function RemindersCard() {
   }, [check]);
 
   if (!REMINDERS_SUPPORTED) {
-    return <Card><Txt tone="muted">Android 전용 기능입니다.</Txt></Card>;
+    return <Card><Txt tone="muted">Android 전용 기능이에요.</Txt></Card>;
   }
 
   const currentBriefing = settings.briefingHour === undefined ? 8 : settings.briefingHour;
@@ -59,10 +59,10 @@ export function RemindersCard() {
       {(settings.enabled || hasHabitAlerts) && permission !== 'granted' ? (
         <View style={{ backgroundColor: colors.surfaceMuted, borderRadius: radius.md, padding: space.md, gap: space.sm }}>
           <Txt variant="small" tone="danger">
-            {permission === 'denied' ? '시스템 설정에서 알림이 꺼져 있습니다.' : '알림 권한이 필요합니다.'}
+            {permission === 'denied' ? '휴대폰 설정에서 알림이 꺼져 있어요.' : '알림 권한이 필요해요.'}
           </Txt>
           <Button
-            label={permission === 'denied' ? '시스템 설정' : '권한 허용'} kind="secondary" style={{ minHeight: 40 }}
+            label={permission === 'denied' ? '휴대폰 설정' : '권한 허용'} kind="secondary" style={{ minHeight: 40 }}
             onPress={() => (permission === 'denied' ? void openNotificationSettings() : void requestReminderPermission(true).then(setPermission))} />
         </View>
       ) : null}
@@ -108,8 +108,8 @@ export function RemindersCard() {
         <Pressable
           accessibilityRole="button" accessibilityLabel="휴대폰 알림 설정 열기" onPress={() => void openNotificationSettings()}
           style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.xs, opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="bodyStrong" style={{ flex: 1 }}>알림 팝업 및 소리</Txt>
-          <Txt variant="small" tone="muted">시스템 설정</Txt>
+          <Txt variant="bodyStrong" style={{ flex: 1 }}>알림 팝업과 소리</Txt>
+          <Txt variant="small" tone="muted">휴대폰 설정</Txt>
           <Icon name="external-link" size={18} color={colors.textMuted} />
         </Pressable>
       ) : null}

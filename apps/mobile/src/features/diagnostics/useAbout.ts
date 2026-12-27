@@ -42,9 +42,9 @@ export function useAbout() {
     try {
       const [entries] = await Promise.all([readErrorLog(), requestLog.load()]);
       await Clipboard.setStringAsync(formatReport(entries, versionLines(), new Date(), requestLog.snapshot()) + guardReport());
-      showCopied('복사했습니다');
+      showCopied('복사했어요');
     } catch {
-      showToast('복사하지 못했습니다', { tone: 'error' });
+      showToast('복사하지 못했어요.', { tone: 'error' });
     }
   };
 

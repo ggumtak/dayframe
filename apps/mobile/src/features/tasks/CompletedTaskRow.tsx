@@ -172,7 +172,7 @@ export function useCompletedEntryActions() {
     const { task } = entry;
     haptic.tap();
     actions.reopen(task);
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸습니다.`, {
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
@@ -197,7 +197,7 @@ export function useCompletedEntryActions() {
       unique.push(entry.task);
       actions.reopen(entry.task);
     }
-    showToast(`완료한 할 일 ${unique.length}개를 다시 열었습니다.`, {
+    showToast(`완료한 할 일 ${unique.length}개를 다시 열었어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];

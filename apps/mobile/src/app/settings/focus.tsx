@@ -140,12 +140,12 @@ export default function FocusSettings() {
 
       <ResetDefaults
         screen="집중"
-        items={['타이머 시간', '하루 집중 목표', '화면 켜짐 유지', '집중 · 루틴 중 알림', '다른 앱 위에 타이머', '끝날 때 소리']}
+        items={['타이머 시간', '하루 집중 목표', '화면 켜짐 유지', '집중 · 루틴 중 알림', '화면 위 타이머', '끝날 때 소리']}
         isDefault={lengthsDefault && groupIsDefault(prefs, 'focus')}
         onReset={() => {
           setFocusPrefs(Object.fromEntries(TIMER_LENGTHS.map((key) => [key, defaultFocusPrefs[key]])));
           setPersonalPrefs(groupDefaults('focus'));
-          sayDone('집중 설정을 기본값으로 되돌렸습니다.');
+          sayDone('집중 설정을 기본값으로 되돌렸어요.');
         }} />
 
       <BreakIdeasSheet visible={editingIdeas} onClose={() => setEditingIdeas(false)} />
@@ -167,7 +167,7 @@ function FocusOverlayRow({ value }: { value: boolean }) {
     <View>
       <ToggleRow
         icon="layers"
-        label="다른 앱 위에 타이머" value={value} onValueChange={(focusOverlay) => setPersonalPrefs({ focusOverlay })}
+        label="화면 위 타이머" value={value} onValueChange={(focusOverlay) => setPersonalPrefs({ focusOverlay })}
         description={needsAccess
           ? '이 휴대폰에서 ‘다른 앱 위에 표시’를 한 번 허용하면 켜져요.'
           : '다른 앱을 쓰는 동안 타이머가 왼쪽 위에 작게 떠요.'} />

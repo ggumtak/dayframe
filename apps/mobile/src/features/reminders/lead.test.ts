@@ -57,7 +57,7 @@ test('alert moments: leads of a day or more, all-day days before, and the previe
   const timed = { all_day: false, timezone: 'Asia/Seoul' };
   const due = '2026-11-24T09:00:00Z'; // 18:00 in Seoul
   assert.equal(alertPreview(alertTime(timed, due, defaultReminderSettings, 15), 'Asia/Seoul', now), '11월 24일 오후 5:45에 알림');
-  assert.equal(alertPreview(alertTime(timed, due, defaultReminderSettings, 1440), 'Asia/Seoul', now), '11월 23일 오후 6:00에 알림 · 이미 지난 시각이어서 울리지 않습니다');
+  assert.equal(alertPreview(alertTime(timed, due, defaultReminderSettings, 1440), 'Asia/Seoul', now), '11월 23일 오후 6:00에 알림 · 이미 지난 시간이라 울리지 않아요');
   assert.match(alertPreview(alertTime(timed, due, defaultReminderSettings, 1440), 'Asia/Seoul', now, true)!, /다음 반복부터/);
   assert.equal(alertPreview(alertTime(timed, '2027-01-02T00:00:00Z', defaultReminderSettings, 1440 + 60), 'Asia/Seoul', now), '2027년 1월 1일 오전 8:00에 알림');
   const allDay = { all_day: true, timezone: 'Asia/Seoul' };

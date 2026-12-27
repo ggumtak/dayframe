@@ -8,6 +8,7 @@ import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { haptic } from '@/lib/haptics';
+import { josa } from '@/lib/josa';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
 import { AppPickerSheet } from './AppPicker';
@@ -447,7 +448,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
           {subjects.length === 0 && !rotationExpanded ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="과목 번갈아 하기 추가"
+              accessibilityLabel="번갈아 집중 추가"
               onPress={() => {
                 haptic.tap();
                 setRotationExpanded(true);
@@ -458,7 +459,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
               ]}>
               <Icon name="repeat" size={16} color={colors.textMuted} />
               <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                <Txt variant="smallStrong">과목 번갈아 하기</Txt>
+                <Txt variant="smallStrong">번갈아 집중</Txt>
                 <Txt variant="meta" tone="muted">여러 과목·습관을 순서대로 돌아가며 집중</Txt>
               </View>
               <Txt variant="smallStrong" tone="accent">+ 추가</Txt>
@@ -468,14 +469,14 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
               <View style={styles.panelHead}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Icon name="repeat" size={14} color={isInterleaved ? colors.accentText : colors.textMuted} />
-                  <Txt variant="metaStrong" tone={isInterleaved ? 'accent' : 'muted'}>과목 번갈아 하기</Txt>
+                  <Txt variant="metaStrong" tone={isInterleaved ? 'accent' : 'muted'}>번갈아 집중</Txt>
                 </View>
                 {subjects.length > 0 ? (
                   <Txt variant="meta" tone="faint" tabular>{`${subjects.length}과목`}</Txt>
                 ) : (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="과목 번갈아 하기 닫기"
+                    accessibilityLabel="번갈아 집중 닫기"
                     hitSlop={CTRL_HIT_SLOP}
                     onPress={() => {
                       haptic.tap();
@@ -497,7 +498,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
                 <Txt variant="meta" tone="muted">과목을 1개 더 추가하면 번갈아 진행해요.</Txt>
               ) : habitName?.trim() ? (
                 <Txt variant="meta" tone="muted">
-                  함께할 과목이나 습관을 추가하면 ‘{habitName.trim()}’과 순서대로 번갈아 집중해요.
+                  함께할 과목이나 습관을 추가하면 ‘{habitName.trim()}’{josa(habitName.trim(), '와/과')} 순서대로 번갈아 집중해요.
                 </Txt>
               ) : (
                 <Txt variant="meta" tone="muted">여러 과목이나 습관을 추가해 순서대로 번갈아 집중해요.</Txt>
@@ -528,7 +529,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
 
       {mode === 'pomodoro' && pomodoro && !isInterleaved ? (
         <Txt variant="small" tone="muted">
-          {`${minutesLabel(pomodoro.focus)} 집중과 ${pomodoro.rest > 0 ? `${minutesLabel(pomodoro.rest)} 휴식` : '휴식 없이'} `
+          {`${minutesLabel(pomodoro.focus)} 집중, ${pomodoro.rest > 0 ? `${minutesLabel(pomodoro.rest)} 휴식` : '휴식 없이'} `
             + (pomodoro.rounds ? `${pomodoro.rounds}회 하면 완료되고 다음 루틴으로 넘어가요.` : '완료할 때까지 이어 가요.')}
         </Txt>
       ) : null}
@@ -536,7 +537,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
       {Platform.OS === 'android' ? (
         <AppPickerSheet
           visible={activeSheet?.kind === 'app'}
-          title="루틴을 시작하면 열 앱"
+          title="루틴 시작할 때 실행할 앱"
           selected={value.app ? [value.app] : []}
           onPick={(app) => {
             set({ app: app.package, appLabel: app.label });
@@ -636,7 +637,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
       <Sheet
         visible={activeSheet?.kind === 'editSubject' && !activeSheet.pickingApp}
         onClose={() => setActiveSheet(null)}
-        title="과목 편집">
+        title="과목 수정">
         <SubjectEditorBody
           draft={subjectDraft}
           onChangeDraft={setSubjectDraft}
@@ -741,7 +742,7 @@ export function RotationSubjectList({
             <View style={styles.subjectRow}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${index + 1}번 ${subject.name}, ${detail}, 편집`}
+                accessibilityLabel={`${index + 1}번 ${subject.name}, ${detail}, 수정`}
                 onPress={() => {
                   haptic.tap();
                   onEdit(index);
@@ -761,7 +762,7 @@ export function RotationSubjectList({
               <View style={styles.subjectControls}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${subject.name} 위로 이동`}
+                  accessibilityLabel={`${subject.name} 위로 옮기기`}
                   accessibilityState={{ disabled: isFirst }}
                   disabled={isFirst}
                   hitSlop={CTRL_HIT_SLOP}
@@ -777,7 +778,7 @@ export function RotationSubjectList({
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${subject.name} 아래로 이동`}
+                  accessibilityLabel={`${subject.name} 아래로 옮기기`}
                   accessibilityState={{ disabled: isLast }}
                   disabled={isLast}
                   hitSlop={CTRL_HIT_SLOP}
@@ -793,7 +794,7 @@ export function RotationSubjectList({
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${subject.name} 제거`}
+                  accessibilityLabel={`${subject.name} 삭제`}
                   hitSlop={CTRL_HIT_SLOP}
                   onPress={() => {
                     haptic.tap();
@@ -1227,7 +1228,7 @@ function DurationEntrySheet({ visible, onClose, onAdd }: { visible: boolean; onC
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, marginBottom: space.sm }]}
       />
       <Txt variant="small" tone={minutes === null && text.trim() ? 'danger' : 'muted'}>
-        {minutes !== null ? minutesLabel(minutes) : text.trim() ? '1분부터 8시간까지 넣을 수 있어요.' : '분으로 넣거나 1:30처럼 넣어요.'}
+        {minutes !== null ? minutesLabel(minutes) : text.trim() ? '1분부터 8시간까지 넣을 수 있어요.' : '숫자(분)나 1:30처럼 입력해요.'}
       </Txt>
       <Button
         label="추가"

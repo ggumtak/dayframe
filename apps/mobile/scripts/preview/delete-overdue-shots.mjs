@@ -32,7 +32,7 @@ const says = (page, text) => page.getByText(text, { exact: true }).filter({ visi
 const shows = async (page, title, there) => assert.equal(
   await page.getByLabel(title + ' 완료', { exact: true }).filter({ visible: true }).count() > 0, there, title + (there ? ' is gone' : ' is still there'));
 const run = (...steps) => steps.map(measure => ({ measure }));
-const unfold = count => ({ click: { label: `기한 지난 할 일 ${count}개 펼치기` } });
+const unfold = count => ({ click: { label: `지난 할 일 ${count}개 펼치기` } });
 const undo = page => page.getByText('실행 취소', { exact: true }).filter({ visible: true }).last().click({ timeout: 4000 });
 const box = (page, title) => page.getByRole('checkbox', { name: title }).filter({ visible: true }).last();
 const later = (page, ms) => page.waitForTimeout(Math.max(0, page.tapped + ms - Date.now()));
@@ -45,7 +45,7 @@ const HIT = { top: 10, bottom: 4, left: 4, right: 4 };
 /** The touch areas of the four, the space between them, and whether a label is cut or leaves the screen. */
 const touch = (moveLabel, spreadLabel, large, sheet = false) => async page => {
   const areas = {};
-  for (const [name, label] of [['모두 오늘로', moveLabel], ['일정 분산', spreadLabel], ['선택 삭제', copy.pickLabel], ['모두 삭제', /^지난 할 일 \d+개 모두 삭제$/]]) {
+  for (const [name, label] of [['모두 오늘로', moveLabel], ['자동 나누기', spreadLabel], ['선택 삭제', copy.pickLabel], ['모두 삭제', /^지난 할 일 \d+개 모두 삭제$/]]) {
     if (!label) continue;
     const target = page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
     const { r, cut } = await target.evaluate(el => {
@@ -70,7 +70,7 @@ const touch = (moveLabel, spreadLabel, large, sheet = false) => async page => {
     for (const other of names) if (other !== name) assert.ok(gap(areas[name], areas[other]) >= 0, name + ' overlaps ' + other);
   }
 };
-const listTouch = (count, large) => touch(`${count}개 모두 오늘로 옮기기`, '여러 날에 나누어 배정하기', large);
+const listTouch = (count, large) => touch(`${count}개 모두 오늘로 옮기기`, '여러 날로 나누기', large);
 
 const list = [
   // One tap: gone at once, nothing sent until the toast closes ten seconds later.
@@ -183,9 +183,9 @@ const list = [
     page => shows(page, REPORT, true), page => shows(page, DENTIST, true), async page => assert.deepEqual(page.sent, []),
   )] })),
   // Folded, the bar still says how many 모두 삭제 takes.
-  { name: 'od-upcoming-folded', path: '/upcoming', prepare: mixed, steps: [{ click: { label: '기한 지난 할 일 4개 접기' } }, { wait: 500 }, ...run(
+  { name: 'od-upcoming-folded', path: '/upcoming', prepare: mixed, steps: [{ click: { label: '지난 할 일 4개 접기' } }, { wait: 500 }, ...run(
     page => shows(page, NOTES, false), page => says(page, copy.all),
-    async page => assert.ok((await named(page, '기한 지난 할 일 4개 펼치기').innerText()).includes('4')),
+    async page => assert.ok((await named(page, '지난 할 일 4개 펼치기').innerText()).includes('4')),
   )] },
   // Multi-select has its own delete: the two of 지난 일 are gone until it ends.
   { name: 'od-select', prepare: mixed, steps: [unfold(4), { wait: 400 }, ...run(
@@ -195,21 +195,21 @@ const list = [
       await named(page, '4개 모두 오늘로 옮기기').waitFor({ timeout: 2000 });
     },
   ), { snap: 'bar' }, ...run(
-    page => press(page, '여러 날에 나누어 배정하기'), page => says(page, '일정 분산'),
+    page => press(page, '여러 날로 나누기'), page => says(page, '여러 날로 나누기'),
     async page => assert.equal(await page.getByText(copy.all, { exact: true }).filter({ visible: true }).count(), 0),
   )] },
-  // Closing deletes nothing, and the timetable reaches both through 일정 분산.
+  // Closing deletes nothing, and the timetable reaches both through 여러 날로 나누기.
   { name: 'od-timetable', prepare: mixed, steps: [...run(watch), { click: { label: '시간표 보기' } }, { wait: 500 }, ...run(
     page => page.getByLabel(/지난 (할 )?일 4/).filter({ visible: true }).first().click({ timeout: 4000 }), page => says(page, copy.all),
     touch(null, null, false, true),
   ), { snap: 'plan' }, ...run(
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)),
   ), { snap: 'pick' }, ...run(
-    page => page.keyboard.press('Escape'), page => page.waitForTimeout(400), page => says(page, '일정 분산'),
+    page => page.keyboard.press('Escape'), page => page.waitForTimeout(400), page => says(page, '여러 날로 나누기'),
     page => press(page, copy.allLabel(4)), page => says(page, copy.done(3, 1)), async page => assert.equal(deletes(page), 0),
   )] },
   { name: 'od-upcoming', path: '/upcoming', prepare: mixed, steps: [...run(watch,
-    touch('기한 지난 할 일 모두 오늘로 옮기기', '기한 지난 할 일 일정 분산')), { snap: 'bar' }, ...run(
+    touch('지난 할 일 모두 오늘로 옮기기', '지난 할 일 여러 날로 나누기')), { snap: 'bar' }, ...run(
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
     page => press(page, copy.allLabel(4)), page => says(page, copy.done(3, 1)),
   ), { snap: 'toast' }, ...run(undo, page => page.waitForTimeout(600), page => shows(page, NOTES, true))] },
@@ -223,8 +223,8 @@ export default [
     return [
       { ...size, name: 'od-bar-' + name, steps: [unfold(4), { wait: 500 }, ...run(listTouch(4, large))] },
       { ...size, name: 'od-sheet-' + name, steps: [unfold(4), { wait: 400 }, ...run(page => press(page, copy.pickLabel))] },
-      { ...size, name: 'od-plan-' + name, steps: [unfold(4), { wait: 400 }, ...run(page => press(page, '여러 날에 나누어 배정하기'), touch(null, null, large, true))] },
-      { ...size, name: 'od-upcoming-' + name, path: '/upcoming', steps: run(touch('기한 지난 할 일 모두 오늘로 옮기기', '기한 지난 할 일 일정 분산', large)) },
+      { ...size, name: 'od-plan-' + name, steps: [unfold(4), { wait: 400 }, ...run(page => press(page, '여러 날로 나누기'), touch(null, null, large, true))] },
+      { ...size, name: 'od-upcoming-' + name, path: '/upcoming', steps: run(touch('지난 할 일 모두 오늘로 옮기기', '지난 할 일 여러 날로 나누기', large)) },
     ];
   }),
 ];

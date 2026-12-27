@@ -1385,14 +1385,14 @@ function parseMultilineText(value: unknown): string | null {
 
 /** What the reply says about a change left out because this part of it could not be read. */
 const UNREAD = {
-  subjects: (text: string) => `교차 뽀모도로 과목·시간·앱 연결 목록 ‘${text}’ 내용을 읽지 못했어요. 이 변경은 제외했어요.`,
+  subjects: (text: string) => `번갈아 집중 과목·시간·앱 연결 목록 ‘${text}’ 내용을 읽지 못했어요. 이 변경은 제외했어요.`,
   pomodoro: (text: string) => `뽀모도로 시간 ‘${text}’ 값을 읽지 못했어요. 이 변경은 제외했어요.`,
 };
 
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const LEFT_OUT = {
   ...unseenCopy,
-  taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 메모 고치는 제안은 뺐어요. 할 일 화면에서 직접 고쳐 보세요.',
+  taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 메모 수정 제안은 뺐어요. 할 일 화면에서 직접 수정해 보세요.',
   note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   longInsight: '에일리가 쓴 깨달음이 앱에 담기엔 너무 길어서 그 제안은 뺐어요. 더 짧게 써 달라고 다시 부탁해 보세요.',
@@ -1594,7 +1594,7 @@ const COMMAND_JSON = obj({
     enum: ['answer', 'clarify', 'suggest', 'apply'],
     description: 'Use apply when asked to carry out a request and ready, suggest for a proposed plan, clarify if details are missing or ambiguous, answer for informational questions.',
   },
-  reply: str('Short, natural Korean reply in 합니다체 summarizing what was prepared or answering the question.'),
+  reply: str('Short, natural Korean reply in 해요체 summarizing what was prepared or answering the question.'),
   actions: arr(obj({
     kind: { type: 'string', enum: [...COMMAND_KINDS] },
     target_id: str('Existing entity ID from context (<tasks>, <completed_tasks>, <lists>, <sections>, <tags>, <habits>, <rotations>, <screen_guide>, <screen_state>, <insights>), or empty string "" when not targeting an existing entity.'),
@@ -2503,7 +2503,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     && allAutoAddActionsValid
     && actions.every((action) => action.kind === 'add_task' || action.kind === 'add_habit');
 
-  return { reply: reply ?? '요청하신 내용을 정리했습니다.', actions, ...(readyToAdd ? { autoAdd: true as const } : {}) };
+  return { reply: reply ?? '요청하신 내용을 정리했어요.', actions, ...(readyToAdd ? { autoAdd: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------

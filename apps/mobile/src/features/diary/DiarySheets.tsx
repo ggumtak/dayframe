@@ -55,8 +55,8 @@ function DiarySearch({ today, kind, autoFocus = true, archiveLine, search, onSel
   const { height } = useWindowDimensions();
   const [query, setQuery] = useState('');
   const results = useMemo(() => search(query), [search, query]);
-  const empty = kind === '일기' ? '저장된 일기가 아직 없습니다' : '아직 다시 쓴 글이 없어요';
-  const noMatch = kind === '일기' ? '일치하는 일기가 없습니다' : '일치하는 글이 없어요';
+  const empty = kind === '일기' ? '저장된 일기가 아직 없어요.' : '아직 다시 쓴 글이 없어요.';
+  const noMatch = kind === '일기' ? '일치하는 일기가 없어요.' : '일치하는 글이 없어요.';
   return (
     <>
       <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted }]}>

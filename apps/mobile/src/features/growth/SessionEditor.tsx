@@ -103,8 +103,8 @@ export function SessionEditor({ owner, practice, today, close, initial, copies }
       const after: Entry = JSON.parse(JSON.stringify(entry));
       await accessGrowth(owner, book => update(book, initial, after));
       close();
-      showToast('남겼어요.', { actionLabel: '실행 취소', onAction: () => {
-        void accessGrowth(owner, book => update(book, after, initial)).catch(() => showToast('기록이 바뀌었어요.', { tone: 'error' }));
+      showToast('연습 기록을 저장했어요.', { actionLabel: '실행 취소', onAction: () => {
+        void accessGrowth(owner, book => update(book, after, initial)).catch(() => showToast('기록이 바뀌어 되돌리지 못했어요.', { tone: 'error' }));
       } });
     });
   }
@@ -120,14 +120,14 @@ export function SessionEditor({ owner, practice, today, close, initial, copies }
         {!initial?.focusId ? <Field titled label="연습 시간(분)" maxLength={4} value={mins} onChangeText={setMins} keyboardType="number-pad" /> : null}
         {invalidMinutes ? <Txt tone="muted">1~1440분 사이로 적어 주세요.</Txt> : null}
         <View style={styles.row}>
-          <Field titled label="측정값" style={styles.flex} value={value} onChangeText={setValue} maxLength={20} keyboardType="decimal-pad" />
+          <Field titled label="기록 값" style={styles.flex} value={value} onChangeText={setValue} maxLength={20} keyboardType="decimal-pad" />
           <Field titled label="단위" style={styles.flex} value={unit} onChangeText={setUnit} maxLength={UNIT_LIMIT} />
         </View>
         {invalidValue ? <Txt tone="muted">숫자와 단위를 확인해 주세요.</Txt> : null}
         {!initial ? <DayPicker label="연습한 날" day={day} today={today} past onSelect={v => setDay(v ?? today)} /> : null}
       </>}
       {copies.map((copy, index) => (
-        <Row key={index} label="다른 수정본" detail={[copy.did, copy.next, copy.value, copy.unit, copy.seconds && duration(copy.seconds)].filter(Boolean).join(' · ')}
+        <Row key={index} label="다른 기기 기록" detail={[copy.did, copy.next, copy.value, copy.unit, copy.seconds && duration(copy.seconds)].filter(Boolean).join(' · ')}
           detailBelow onPress={() => { setDid(copy.did ?? ''); setNext(copy.next ?? ''); setValue(copy.value ?? ''); setUnit(copy.unit ?? '');
             if (!copy.focusId) setMins(copy.seconds ? String(copy.seconds / 60) : '');
             expand(true); }} />

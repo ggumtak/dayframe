@@ -172,7 +172,7 @@ export const Heatmap = memo(function Heatmap({ habit, logs, today }: { habit: Ha
       <View style={styles.legendRow}>
         <View
           accessible
-          accessibilityLabel="기록 밀도 범례, 적음에서 많음까지 4단계"
+          accessibilityLabel="기록량 안내, 적음에서 많음까지 4단계"
           style={styles.legend}>
           <Txt variant="caption" tone="faint">적음</Txt>
           <View style={[styles.swatch, { backgroundColor: colors.surfaceMuted }]} />

@@ -540,7 +540,7 @@ export default function Today() {
     todayOrder.set((previous) => orderAfterDrop(shownOrder, dropped, previous, (key) => byId.has(key)));
     if (previousSort !== 'manual') {
       setSort('manual');
-      showToast('직접 정렬로 바꿨습니다.', {
+      showToast('직접 정렬로 바꿨어요.', {
         actionLabel: '실행 취소',
         onAction: () => {
           todayOrder.set(previousOrder);
@@ -560,7 +560,7 @@ export default function Today() {
     const previousOrder = todayOrder.get();
     todayOrder.set([]);
     setSort('schedule');
-    showToast('기본 순서로 되돌렸습니다.', {
+    showToast('기본 순서로 되돌렸어요.', {
       actionLabel: '실행 취소',
       onAction: () => {
         todayOrder.set(previousOrder);
@@ -739,7 +739,7 @@ export default function Today() {
     if (matchesCombo(event, 'r')) {
       if (!event.repeat) {
         void refresh();
-        say('새로고침 중입니다.');
+        say('새로고침 중이에요.');
       }
       return true;
     }
@@ -804,10 +804,10 @@ export default function Today() {
       timeFormat: prefs.timeFormat,
     });
     if (!message) {
-      showToast('공유할 할 일이 없습니다.', { why: 'blocked' });
+      showToast('공유할 할 일이 없어요.', { why: 'blocked' });
       return;
     }
-    Share.share({ message }).catch(() => showToast('공유하지 못했습니다.', { tone: 'error' }));
+    Share.share({ message }).catch(() => showToast('공유하지 못했어요.', { tone: 'error' }));
   };
 
   const addAt = (minutes: number) => {
@@ -822,7 +822,7 @@ export default function Today() {
     const undo = flow.reschedule(task, day, minutes, { silent: true, occurrenceOnly: true });
     if (refused) return;
     const label = formatTime(minutes, prefs.timeFormat);
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼어요.`, {
       actionLabel: '실행 취소',
       onAction: undo,
     });
@@ -868,14 +868,14 @@ export default function Today() {
   const emptyLine = checkRows.length || listCount > 0 || showListHabits || slotRepeatPreviews.length > 0
     ? null
     : slotTitle
-      ? `${slotTitle} 할 일 없음`
+      ? `${slotTitle} 할 일이 없어요.`
       : slotOverdue.length > 0
         ? null
         : done.length > 0
-          ? '모두 끝냈습니다'
+          ? '모두 끝냈어요.'
           : isToday
-            ? '오늘 할 일 없음'
-            : '할 일 없음';
+            ? '오늘 할 일이 없어요.'
+            : '할 일이 없어요.';
 
   // Only while the whole day fits a phone screen: in a longer list the new row may land below it.
   const listDefaults = {
@@ -902,7 +902,7 @@ export default function Today() {
   const ready = !isLoading && !unavailable;
   const failed = unavailable ? (
     <EmptyState
-      icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+      icon="cloud-off" title="불러오지 못했어요." message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
       action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
   ) : null;
   const list = (

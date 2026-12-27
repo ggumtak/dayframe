@@ -67,7 +67,7 @@ export type SearchDueFilter = 'today' | 'overdue' | 'week' | 'none';
 export { isQuickFilterKey, QUICK_FILTER_KEYS, type QuickFilterKey } from '../../../../packages/shared/savedFilters.ts';
 
 export const QUICK_FILTER_LABELS: Record<QuickFilterKey, string> = {
-  overdue: '기한 지남',
+  overdue: '지난 일',
   today: '오늘',
   week: '이번 주',
   p1: '우선순위 높음',

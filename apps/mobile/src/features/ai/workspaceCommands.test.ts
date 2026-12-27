@@ -212,8 +212,8 @@ test('growth route cannot expose names, commitment or writing through the assist
     assert.doesNotMatch(prompt, /실제 이름|숨긴 다짐|개인 연습/);
   }
   const guide = appGuide(DEFAULT_TAB_BAR, true, 320);
-  assert.equal(guide.find(v => v.id === 'inbox')?.location, '하단 더');
-  assert.equal(guide.find(v => v.id === 'growth')?.location, '하단 5번째');
+  assert.equal(guide.find(v => v.id === 'inbox')?.location, '아래 탭 더');
+  assert.equal(guide.find(v => v.id === 'growth')?.location, '아래 탭 5번째');
 });
 
 test('bucket allows opening without a date and shares only the screen ID', () => {

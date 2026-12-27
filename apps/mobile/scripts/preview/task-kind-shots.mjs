@@ -12,7 +12,7 @@ const now = MORNING;
 const base = { now, path: '/', storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
   initScript: rpc + releases, viewport: { width: 360, height: 780 } };
 const tap = label => ({ click: { label } });
-const start = tap('위에서부터 시작');
+const start = tap('차례로 시작');
 const fixture = createFixtures().tasks.slice(2, 6);
 const tag = '00000000-0000-4000-8006-000000000097';
 const setup = (all = false, seconds = 600) => db => {
@@ -39,7 +39,7 @@ const old = ['a', 'b'].map(id => ({ id, text: '비밀 ' + id, defaultDate: 'toda
 const queue = check => ({ measure: async page => check(JSON.parse(await page.evaluate(key => localStorage.getItem(key), queueKey) ?? '[]')) });
 const asked = { measure: page => page.getByText(unclaimedCopy.left(2)).waitFor({ timeout: 3000 }) }; // the action shares the line
 const unclaimed = { ...base.storage, [queueKey]: JSON.stringify(old) };
-// Yesterday's rows: the first `checks` of them 체크만.
+// Yesterday's rows: the first `checks` of them 간단 체크.
 const overdue = checks => db => {
   setup()(db);
   db.tasks.forEach(task => Object.assign(task, { due_at: new Date(now - 864e5).toISOString(), all_day: true, parent_task_id: null }));
@@ -103,11 +103,11 @@ const cases = [
     { click: { text: unclaimedCopy.discard } }, queue(items => assert.deepEqual(items, [])),
     { click: { text: unclaimedCopy.undo } }, asked, queue(items => assert.deepEqual(items, old))] },
   { name: 'list-override', storage: { ...base.storage, ...listKindSteps.storage }, steps: listKindSteps.steps },
-  { name: 'mixed', steps: [{ expectText: '약속 · 체크' }, verify(2)] },
-  { name: 'checks', prepare: setup(true), steps: [verify(0), { rejectText: '위에서부터 시작' }] },
-  { name: 'detail', path: '/task/' + fixture[0].id, steps: [{ expectText: '체크만' }, { rejectText: '집중 시작' }] },
+  { name: 'mixed', steps: [{ expectText: '약속 · 간단 체크' }, verify(2)] },
+  { name: 'checks', prepare: setup(true), steps: [verify(0), { rejectText: '차례로 시작' }] },
+  { name: 'detail', path: '/task/' + fixture[0].id, steps: [{ expectText: '간단 체크' }, { rejectText: '집중 시작' }] },
   { name: 'quick', steps: [tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '오늘 저녁 7시 치과 예약' } },
-    { measure: async page => assert.equal(await page.getByRole('radio', { name: '체크만' }).getAttribute('aria-checked'), 'true') }] },
+    { measure: async page => assert.equal(await page.getByRole('radio', { name: '간단 체크' }).getAttribute('aria-checked'), 'true') }] },
   { name: 'strip', steps: [start, { expectText: '건너뛰기' }] },
   { name: 'pause', prepare: setup(false, 8), steps: [start, { measure: async page => {
     await page.getByText('약속 시간이에요', { exact: true }).waitFor({ timeout: 12000 });
@@ -142,7 +142,7 @@ export default [
       assert.equal(after[4], before[4]);
       assert.equal(after[2], 1);
       assert.equal(after[3], 0);
-      await page.getByLabel('연속 집중 종료', { exact: true }).click();
+      await page.getByLabel('연속 집중 끝내기', { exact: true }).click();
       await page.waitForTimeout(1200);
       const stopped = await read();
       console.log('after stop', stopped);

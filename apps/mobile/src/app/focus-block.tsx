@@ -140,7 +140,7 @@ export default function FocusBlock() {
             {allowed.map((app) => (
               <Chip
                 key={app.package} icon="x" label={app.label} selected
-                accessibilityLabel={`${app.label} 허용 앱에서 제거`}
+                accessibilityLabel={`${app.label} 허용 앱에서 빼기`}
                 onPress={() => routineApps.set((list) => list.filter((item) => item.package !== app.package))} />
             ))}
             <Chip icon="plus" label="앱 추가" onPress={() => setPicking(true)} />

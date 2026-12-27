@@ -20,7 +20,7 @@ test('에일리 previews an added, renamed, reordered and restored day type', ()
     { title: '휴가', edit: { action: 'add', name: '휴가', icon: 'sun' } });
   assert.partialDeepStrictEqual(parse('update_day_type', 'c_day', [['title', '낮 근무']]),
     { title: '주간 → 낮 근무', edit: { action: 'update', id: 'c_day', name: '낮 근무' } });
-  assert.partialDeepStrictEqual(parse('update_day_type', 'c_night', [['day_icon', 'moon']]), { title: '야간', detail: '아이콘만 바뀌어요' });
+  assert.partialDeepStrictEqual(parse('update_day_type', 'c_night', [['day_icon', 'moon']]), { title: '야간', detail: '아이콘만 바뀌어요.' });
   assert.partialDeepStrictEqual(parse('reorder_day_types', '', [['ordered_ids', 'c_night']]), { detail: '야간 → 주간' });
   // Showing 출근하는 날 again changes what its weekdays are, so the preview has to say so.
   const restored = parse('restore_day_type', 'work', []) as { title: string; detail: string };

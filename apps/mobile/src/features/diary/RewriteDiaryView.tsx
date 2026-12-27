@@ -207,9 +207,9 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const deleteMessage = !entry && line ? entries.length ? '이 날짜의 모든 글과 행복 기준이 삭제돼요.' : '삭제한 행복 기준은 되돌릴 수 없어요.'
     : scope.some(item => item.otherVersions?.length) ? '다른 기록까지 함께 삭제돼요.'
     : only && !only.original ? '삭제한 초안은 되돌릴 수 없어요.'
-    : only && !only.rewrite ? '원문과 작성 중인 글이 모두 삭제돼요.'
-    : scope.some(item => !item.rewrite || item.draft) ? '원문과 다시 쓴 글, 초안까지 삭제돼요.'
-    : '원문과 다시 쓴 글이 모두 삭제돼요.';
+    : only && !only.rewrite ? '원래 글과 작성 중인 글이 모두 삭제돼요.'
+    : scope.some(item => !item.rewrite || item.draft) ? '원래 글과 다시 쓴 글, 초안까지 삭제돼요.'
+    : '원래 글과 다시 쓴 글이 모두 삭제돼요.';
 
   return (
     <ScreenKeyboardAvoid style={styles.grow}>
@@ -327,7 +327,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
           {entry?.otherVersions?.map((version, index) => (
             <View key={index} style={styles.card}>
               {index ? <Divider /> : null}
-              <Txt>{version.rewrite || (version.original ? '다시 쓰는 중' : '덮기 전 초안')}</Txt>
+              <Txt>{version.rewrite || (version.original ? '다시 쓰는 중' : '가리기 전 초안')}</Txt>
               <Button label={version.rewrite ? '이 글로 바꾸기' : '이 초안 이어 쓰기'} kind="secondary"
                 onPress={() => { closeEdit(); close(); chooseRewrite(date, rewriteId(entry), index); }} />
             </View>

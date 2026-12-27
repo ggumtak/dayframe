@@ -157,7 +157,7 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
       {!settings.enabled
         ? <SettingsLine text="알림 꺼짐" onOpenSettings={openSettings} />
         : settings.enabled && allDayBlocked
-          ? <SettingsLine text="종일 알림 시각 없음" onOpenSettings={openSettings} />
+          ? <SettingsLine text="종일 알림 시간 없음" onOpenSettings={openSettings} />
           : null}
     </View>
   );
@@ -314,7 +314,7 @@ export const timeLabel = (time: string, timeFormat: TimeFormat = '12h') => {
 };
 
 /** The chips for a habit's daily nudge: 끄기, presets, custom value badge, or inline direct input (`HH:MM`). Android only. */
-export function HabitReminderTimeChips({ value, onChange, inputLabel = '습관 알림 시각 직접 입력' }: {
+export function HabitReminderTimeChips({ value, onChange, inputLabel = '습관 알림 시간 직접 입력' }: {
   value: string | null | undefined;
   onChange: (time: string | null) => void;
   inputLabel?: string;

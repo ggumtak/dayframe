@@ -158,7 +158,7 @@ function OrderRow({
       </View>
       {stacked ? null : badge}
       <SortableHandle>
-        <View style={styles.handle} accessible accessibilityLabel={`${habit.name} 순서 이동 핸들`}>
+        <View style={styles.handle} accessible accessibilityLabel={`${habit.name} 끌어서 순서 바꾸기`}>
           <Icon name="menu" size={18} color={colors.textFaint} />
         </View>
       </SortableHandle>
@@ -263,18 +263,18 @@ export default function HabitOrder() {
       let message: string;
       if (plan.groupChanged && plan.brokeChain) {
         if (plan.previousAfter === WAKE) {
-          message = `‘${habitName}’ 기상 후 연결을 해제하고 ${toGroup} 옮겼습니다.`;
+          message = `‘${habitName}’ 기상 후 연결을 해제하고 ${toGroup} 옮겼어요.`;
         } else {
           const parentName = plan.previousAfter ? nameById.get(plan.previousAfter) : undefined;
           message = parentName
-            ? `‘${habitName}’ ‘${parentName}’ 연결을 해제하고 ${toGroup} 옮겼습니다.`
-            : `‘${habitName}’ ${toGroup} 옮겼습니다.`;
+            ? `‘${habitName}’ ‘${parentName}’ 연결을 해제하고 ${toGroup} 옮겼어요.`
+            : `‘${habitName}’ ${toGroup} 옮겼어요.`;
         }
       } else if (plan.groupChanged) {
-        message = `‘${habitName}’ ${toGroup} 옮겼습니다.`;
+        message = `‘${habitName}’ ${toGroup} 옮겼어요.`;
       } else {
         const parentName = plan.previousAfter ? (nameById.get(plan.previousAfter) ?? '이전 루틴') : '이전 루틴';
-        message = `‘${parentName}’ 연결을 해제하고 순서를 바꿨습니다.`;
+        message = `‘${parentName}’ 연결을 해제하고 순서를 바꿨어요.`;
       }
       showToast(message, { actionLabel: '실행 취소', onAction: undo });
     }
@@ -300,8 +300,8 @@ export default function HabitOrder() {
   }, [movingHabit, placed, meta, knownIds]);
 
   const emptyMessage = live.length === 0 || kindFilter === 'all'
-    ? '습관 없음'
-    : `${dayKindLabel(kindFilter, dayTypeState.custom)} 습관 없음`;
+    ? '습관이 없어요.'
+    : `${dayKindLabel(kindFilter, dayTypeState.custom)} 습관이 없어요.`;
 
   return (
     <Screen>

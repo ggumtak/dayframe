@@ -86,19 +86,19 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         {/* 설정 and the screens it opens (features/settings/settingsIndex.ts lists them for search). */}
         <Stack.Screen name="settings/index" options={{ title: '설정' }} />
         <Stack.Screen name="settings/account" options={{ title: '계정' }} />
-        <Stack.Screen name="appearance" options={{ title: '테마 및 화면' }} />
-        <Stack.Screen name="tab-bar" options={{ title: '탭 바 및 시작 화면' }} />
+        <Stack.Screen name="appearance" options={{ title: '화면 테마 · 표시' }} />
+        <Stack.Screen name="tab-bar" options={{ title: '아래 탭 · 시작 화면' }} />
         <Stack.Screen name="settings/today" options={{ title: '할 일 · 시간 기준' }} />
-        <Stack.Screen name="settings/gestures" options={{ title: '빠른 추가 · 제스처' }} />
+        <Stack.Screen name="settings/gestures" options={{ title: '빠른 추가 · 밀기 동작' }} />
         <Stack.Screen name="settings/focus" options={{ title: '집중 타이머 · 소리 · 알림' }} />
         <Stack.Screen name="focus-records" />
         <Stack.Screen name="focus-block" options={{ title: '앱 차단 · 루틴 허용 앱' }} />
         <Stack.Screen name="settings/reminders" options={{ title: '할 일 · 습관 알림' }} />
-        <Stack.Screen name="ai-key" options={{ title: 'AI 비서 설정' }} />
-        <Stack.Screen name="ai" options={{ title: '외부 AI 연동 (MCP)' }} />
+        <Stack.Screen name="ai-key" options={{ title: '에일리 설정' }} />
+        <Stack.Screen name="ai" options={{ title: '외부 AI 연결' }} />
         <Stack.Screen name="settings/data" options={{ title: '데이터 · 백업 · 동기화' }} />
         <Stack.Screen name="settings/keyboard" options={{ title: '키보드 단축키' }} />
-        <Stack.Screen name="app-update" options={{ title: '앱 업데이트 및 정보' }} />
+        <Stack.Screen name="app-update" options={{ title: '앱 업데이트 · 정보' }} />
         <Stack.Screen name="assistant/index" />
         <Stack.Screen name="assistant/ask" />
         <Stack.Screen name="assistant/organize" />
@@ -217,8 +217,8 @@ function App() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
         <EmptyState
-          icon="cloud-off" title="서버 연결 설정이 필요합니다"
-          message="현재 빌드에 Supabase 연결 정보가 포함되어 있지 않습니다. EXPO_PUBLIC_SUPABASE_URL과 EXPO_PUBLIC_SUPABASE_KEY를 설정한 뒤 다시 빌드해 주세요." />
+          icon="cloud-off" title="서버 연결 설정이 필요해요."
+          message="현재 빌드에 Supabase 연결 정보가 들어 있지 않아요. EXPO_PUBLIC_SUPABASE_URL과 EXPO_PUBLIC_SUPABASE_KEY를 설정한 뒤 다시 빌드해 주세요." />
       </View>
     );
   }

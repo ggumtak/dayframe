@@ -15,7 +15,7 @@ type Shown = 'mirror' | 'hide' | 'dnd' | 'off';
 
 const DESCRIPTIONS: Record<Shown, string> = {
   mirror: '허용 앱 알림만 전달하고 나머지는 끝날 때까지 숨겨요.',
-  hide: '방해금지 권한을 허용하면 소리·팝업까지 완전히 숨겨요.',
+  hide: '방해 금지 권한을 허용하면 소리·팝업까지 완전히 숨겨요.',
   dnd: '전화·알람·예외 앱을 제외한 모든 알림을 숨겨요.',
   off: '알림은 평소대로 와요.',
 };
@@ -69,13 +69,13 @@ export function QuietSetting() {
   const needsDnd = !!dnd
     && (stuck || (focusQuiet === 'hide' && !mirror) || (focusQuiet === 'dnd' && !listening && !dndAccess));
   const description = stuck
-    ? '방해금지 권한을 다시 허용하면 이전 상태로 되돌려요.'
+    ? '방해 금지 권한을 다시 허용하면 이전 상태로 되돌려요.'
     : needsListener
       ? (listening
-        ? '알림 접근이 끊겼어요. 설정에서 껐다가 다시 켜 주세요.'
-        : '알림 접근을 허용하면 바로 적용돼요.')
+        ? '알림 읽기 권한이 끊겼어요. 설정에서 껐다가 다시 켜 주세요.'
+        : '알림 읽기 권한을 허용하면 바로 적용돼요.')
       : focusQuiet === 'dnd' && needsDnd
-        ? '방해금지 권한을 허용하면 바로 적용돼요.'
+        ? '방해 금지 권한을 허용하면 바로 적용돼요.'
         : DESCRIPTIONS[focusQuiet === 'hide' ? (mirror ? 'mirror' : 'hide') : focusQuiet];
   return (
     <View>
@@ -86,7 +86,7 @@ export function QuietSetting() {
       {needsListener ? (
         <View style={styles.actionWrap}>
           <Button
-            label={listening ? '알림 접근 열기' : '알림 접근 허용'} kind="secondary"
+            label={listening ? '알림 읽기 권한 열기' : '알림 읽기 권한 허용'} kind="secondary"
             onPress={() => {
               try { guard?.openListenerSettings?.(); }
               catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 집중 · 루틴 중 알림’을 켜 주세요.', { why: 'blocked' }); }
@@ -96,7 +96,7 @@ export function QuietSetting() {
       {!needsListener && needsDnd ? (
         <View style={styles.actionWrap}>
           <Button
-            label="방해금지 권한 허용" kind="secondary"
+            label="방해 금지 권한 허용" kind="secondary"
             onPress={() => {
               try { dnd?.openAccessSettings(); }
               catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.', { why: 'blocked' }); }
@@ -127,7 +127,7 @@ export function QuietSetting() {
         <>
           <Divider />
           <LinkRow
-            icon="moon" label="휴대폰 방해금지 설정" external
+            icon="moon" label="휴대폰 방해 금지 설정" external
             onPress={() => {
               try { guard?.openZenSettings?.(); }
               catch { showToast('휴대폰 설정에서 방해 금지를 열어 주세요.', { why: 'blocked' }); }

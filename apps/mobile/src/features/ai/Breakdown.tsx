@@ -170,7 +170,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       createdIds.push(subId);
     });
     haptic.success();
-    showToast(`하위 작업 ${chosen.length}개를 추가했습니다.`, {
+    showToast(`하위 작업 ${chosen.length}개를 추가했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         createdIds.forEach((id) => taskActions.remove(id));
@@ -227,7 +227,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       {state.status === 'idle' && completedLoading ? (
         <Loading />
       ) : state.status === 'loading' ? (
-        <AiLoading message="바로 시작할 수 있는 단계로 나누고 있습니다" onCancel={handleCancel} />
+        <AiLoading message="바로 시작할 수 있는 단계로 나누고 있어요." onCancel={handleCancel} />
       ) : activeError ? (
         <AiErrorView
           kind={activeError.kind}

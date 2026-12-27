@@ -162,7 +162,7 @@ function AdjustRows({ paused, onShorten, onExtend }: { paused: boolean; onShorte
   const canShorten = remaining > 300 && plannedSeconds - 300 >= MIN_RECORD_SECONDS;
   return (
     <>
-      {paused ? <Row icon="plus" label="집중 시간 5분 연장" onPress={onExtend} /> : null}
+      {paused ? <Row icon="plus" label="집중 시간 5분 늘리기" onPress={onExtend} /> : null}
       {canShorten ? <Row icon="minus" label="집중 시간 5분 줄이기" onPress={onShorten} /> : null}
     </>
   );
@@ -223,8 +223,8 @@ function ConfirmCompleteFocusSheet({ onConfirm, onClose }: { onConfirm: () => vo
       visible
       title="집중을 지금 완료할까요?"
       message={netSeconds < MIN_RECORD_SECONDS
-        ? '1분 미만 집중은 기록되지 않고 종료됩니다.'
-        : `목표 ${formatMinutes(plannedSeconds)} 중 ${formatMinutes(netSeconds)}만 지났습니다.`}
+        ? '1분 미만 집중은 기록되지 않고 끝나요.'
+        : `목표 ${formatMinutes(plannedSeconds)} 중 ${formatMinutes(netSeconds)}만 지났어요.`}
       confirmLabel="완료"
       cancelLabel="계속 집중"
       confirmKind="primary"
@@ -242,10 +242,10 @@ function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
     <Sheet visible onClose={onClose} title="집중 취소">
       <View style={{ gap: space.sm }}>
         <Txt tone="muted" style={{ marginBottom: space.sm }}>
-          {`${formatMinutes(netSeconds)} 기록이 저장되지 않습니다.`}
+          {`${formatMinutes(netSeconds)} 기록이 저장되지 않아요.`}
         </Txt>
         <Button label="저장 후 완료" icon="check" onPress={onSaveComplete} />
-        <Button label="기록 삭제" kind="danger" icon="trash-2" onPress={onDiscard} />
+        <Button label="저장 없이 취소" kind="danger" icon="trash-2" onPress={onDiscard} />
         <Button label="계속 집중" kind="secondary" onPress={onClose} />
       </View>
     </Sheet>
@@ -309,7 +309,7 @@ const LinkedHabitRow = memo(function LinkedHabitRow({ habit, dayStartHour, onPre
 
   return (
     <TargetRow
-      name={habit.name} detail={logs ? progressText : '–'} label={`${habit.name}, 집중 대상 변경`} onPress={onPress}
+      name={habit.name} detail={logs ? progressText : '–'} label={`${habit.name}, 집중할 일 바꾸기`} onPress={onPress}
       mark={(
         <Pressable
           accessibilityRole="checkbox"
@@ -867,7 +867,7 @@ export default function Focus() {
   const targetRow = linkedTask ? (
     <TargetRow
       name={linkedTask.title} detail={linkedTotalSubs > 0 ? `${linkedDoneSubs.length}/${linkedTotalSubs}` : undefined}
-      label={`${linkedTask.title}, 집중 대상 변경`} onPress={openPicker}
+      label={`${linkedTask.title}, 집중할 일 바꾸기`} onPress={openPicker}
       mark={(
         <RoomyCheckbox checked={false} size={24} priority={linkedTask.priority}
           onPress={() => completeLinked(linkedTask)} label={linkedTask.title + ' 완료'} />
@@ -882,7 +882,7 @@ export default function Focus() {
           onPress={() => reopenLinked(doneLink.task)} label={doneLink.task.title + ' 완료 취소'} />
       )} />
   ) : (
-    <TargetRow name={targetName} label={targetName ? `${targetName}, 집중 대상 변경` : '무엇에 집중할까요?, 정하지 않음'} onPress={openPicker} />
+    <TargetRow name={targetName} label={targetName ? `${targetName}, 집중할 일 바꾸기` : '무엇에 집중할까요?, 정하지 않음'} onPress={openPicker} />
   );
   const goalText = goalMinutes > 0 ? ` / ${formatDurationMinutes(goalMinutes)}` : '';
   const openRecords = () => router.push('/focus-records');
@@ -941,7 +941,7 @@ export default function Focus() {
                   <View style={styles.pair}>
                     {isPaused ? <OutlineButton label="취소" icon="x" onPress={requestCancel} style={styles.half} />
                       : isRunningStopwatch ? null
-                        : <OutlineButton label="+5분" accessibilityLabel="집중 시간 5분 연장" onPress={extendFiveMin} style={styles.half} />}
+                        : <OutlineButton label="+5분" accessibilityLabel="집중 시간 5분 늘리기" onPress={extendFiveMin} style={styles.half} />}
                     <OutlineButton label={isRunningStopwatch ? '기록 완료' : '완료'} icon="check" onPress={requestComplete} style={styles.half} />
                   </View>
                 </View>
@@ -953,8 +953,8 @@ export default function Focus() {
                 <View style={styles.actions}>
                   <Button label="집중 시작" icon="play" onPress={() => start()} />
                   <View style={styles.pair}>
-                    <OutlineButton label="+1분" accessibilityLabel="휴식 1분 연장" onPress={() => extendBreak(1)} style={styles.short} />
-                    <OutlineButton label="+5분" accessibilityLabel="휴식 5분 연장" onPress={() => extendBreak(5)} style={styles.short} />
+                    <OutlineButton label="+1분" accessibilityLabel="휴식 1분 늘리기" onPress={() => extendBreak(1)} style={styles.short} />
+                    <OutlineButton label="+5분" accessibilityLabel="휴식 5분 늘리기" onPress={() => extendBreak(5)} style={styles.short} />
                     <OutlineButton label="휴식 건너뛰기" onPress={endRest} style={styles.half} />
                   </View>
                 </View>
@@ -1027,7 +1027,7 @@ export default function Focus() {
 
         {running || meditation.live ? null : (
           <Pressable
-            accessibilityRole="button" accessibilityHint="집중 기록"
+            accessibilityRole="button" accessibilityHint="집중 기록 보기"
             accessibilityLabel={`오늘 ${formatMinutes(todayStats.seconds)}${goalText}`}
             onPress={() => { haptic.tap(); openRecords(); }}
             style={({ pressed }) => [styles.todayRow, pressed && { opacity: 0.7 }]}>
@@ -1047,7 +1047,7 @@ export default function Focus() {
             {running && !isRunningStopwatch ? (
               <AdjustRows paused={isPaused} onShorten={fromMenu(shortenFiveMin)} onExtend={fromMenu(extendFiveMin)} />
             ) : null}
-            <Row icon="bar-chart-2" label="집중 기록" onPress={fromMenu(openRecords)} />
+            <Row icon="bar-chart-2" label="집중 기록 보기" onPress={fromMenu(openRecords)} />
             {canConfigure ? (
               <Row
                 icon="clock" label="타이머 시간"
@@ -1055,15 +1055,15 @@ export default function Focus() {
                 onPress={fromMenu(() => setConfiguring(true))} />
             ) : null}
             {Platform.OS === 'android' ? (
-              <Row icon="shield" label="집중 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
+              <Row icon="shield" label="집중 중 앱 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
             ) : null}
-            <Row icon="target" label="하루 집중 목표" detail={goalMinutes ? formatDurationMinutes(goalMinutes) : '끄기'}
+            <Row icon="target" label="하루 집중 목표" detail={goalMinutes ? formatDurationMinutes(goalMinutes) : '꺼짐'}
               onPress={fromMenu(() => setChoosingGoal(true))} />
             <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
             <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
             {running ? (
               <>
-                <Row icon="message-circle" label="에일리 도우미" onPress={fromMenu(() => router.push(AI_ROUTES.hub))} />
+                <Row icon="message-circle" label="에일리" onPress={fromMenu(() => router.push(AI_ROUTES.hub))} />
                 <Row icon="settings" label="설정" onPress={fromMenu(() => router.push('/settings'))} />
               </>
             ) : null}
@@ -1086,7 +1086,7 @@ export default function Focus() {
               {durationOverride !== null ? (
                 <View style={styles.overrideNote}>
                   <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>{durationOverride}분 임시 적용</Txt>
-                  <Button kind="ghost" label="초기화" onPress={() => {
+                  <Button kind="ghost" label="원래대로" onPress={() => {
                     setDurationOverride(null);
                     if (target) setTargetMode(target.id, null);
                   }} />
@@ -1164,7 +1164,7 @@ export default function Focus() {
         ) : null}
       </Sheet>
 
-      <Sheet visible={pickerOpen} onClose={closePicking} title="집중 대상">
+      <Sheet visible={pickerOpen} onClose={closePicking} title="집중할 일">
         {pickerOpen ? (
           <>
             <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
@@ -1174,7 +1174,7 @@ export default function Focus() {
                 onChangeText={setPickerQuery}
                 placeholder="할 일·습관 검색"
                 placeholderTextColor={colors.textFaint}
-                accessibilityLabel="집중 대상 검색"
+                accessibilityLabel="집중할 일 검색"
                 returnKeyType="search"
                 style={[type.body as TextStyle, { flex: 1, color: colors.text, paddingVertical: 0 }]}
               />
@@ -1206,7 +1206,7 @@ export default function Focus() {
               {activeTarget && !normalizedQuery ? (
                 <Row
                   icon="x"
-                  label="대상 연결 해제"
+                  label="연결 해제"
                   onPress={() => {
                     haptic.tap();
                     setTarget(null);
@@ -1244,7 +1244,7 @@ export default function Focus() {
               })}
               {!candidates.length && !otherTasks.length && !activeHabits.length ? (
                 <Txt tone="muted" style={{ paddingVertical: space.lg }}>
-                  {normalizedQuery ? '검색 결과 없음' : '항목 없음'}
+                  {normalizedQuery ? '검색 결과가 없어요.' : '아직 할 일이나 습관이 없어요.'}
                 </Txt>
               ) : null}
             </ScrollView>
