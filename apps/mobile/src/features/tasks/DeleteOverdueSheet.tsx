@@ -1,68 +1,68 @@
 import { useMutationState } from '@tanstack/react-query';
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { Button, SelectBox, Sheet, Txt } from '@/components/ui';
-import { isTaskHidden, useCompletedTasks, useTaskActions } from '@/data/tasks';
+import { isTaskHidden, useCompletedTasks, useTaskActions, useTasks } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { formatDue } from '@/lib/dates';
+import { dueBucket, formatDue } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
 
-import { toggleSelected } from './batchUndo';
-import { overduePlan, type OverdueRow, type Selection } from './overdueDelete';
+import { type OverdueRow, overdueRows, rowCheck, tickAll, type Ticks, toggleRow, visibleRows } from './overdueDelete';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy';
-import { deleteOverdue, heldPress, SECOND_TAP_MS } from './taskRemoval';
+import { deleteOverdue } from './taskRemoval';
 
 const rowId = (row: OverdueRow) => row.task.id;
+/** Long enough for the second tap of a double tap. */
+const SETTLE_MS = 600;
 
-export function useOverduePlan(overdue: readonly Task[], open: readonly Task[], selection?: Selection, checks?: ReadonlySet<string>) {
+/** 모두 삭제 and 선택 삭제 for the overdue rows a screen shows. `visible` is for a sheet, which shows them until it closes. */
+export function useOverdueDelete(shown: readonly Task[], visible = true) {
+  const actions = useTaskActions();
+  const { dayStartHour } = usePersonalPrefs();
+  const { data: open } = useTasks();
   const { data: completed } = useCompletedTasks();
-  const pending = useMutationState({
-    filters: { mutationKey: ['write'], status: 'pending' },
-    select: m => ({ mutationKey: m.options.mutationKey, status: m.state.status, variables: m.state.variables }),
-  });
-  return useMemo(() => overduePlan(overdue, { open, completed, pending, hidden: isTaskHidden }, selection, checks),
-    [overdue, open, completed, pending, selection, checks]);
-}
-
-export function useOverdueDelete(actions: ReturnType<typeof useTaskActions>, overdue: readonly Task[], open: readonly Task[],
-  checks?: ReadonlySet<string>) {
-  const plan = useOverduePlan(overdue, open, undefined, checks);
-  const [picking, setPicking] = useState<Set<string> | null>(null);
+  const [picked, setPicked] = useState<OverdueRow[] | null>(null);
   const [settling, setSettling] = useState(false);
   useEffect(() => {
     if (!settling) return;
-    const timer = setTimeout(() => setSettling(false), SECOND_TAP_MS);
+    const timer = setTimeout(() => setSettling(false), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [settling]);
+  // A closing sheet stays mounted for its animation, and a press begun before that still ends on its button.
+  const gone = useRef(false);
+  useLayoutEffect(() => { gone.current = !visible; }, [visible]);
   const closing = useRef(false);
-  const close = () => { closing.current = true; setPicking(null); };
+  const close = () => { closing.current = true; setPicked(null); };
   return {
-    tasks: plan.tasks, count: plan.rows.length, picking: !!picking,
     pick: () => {
+      if (gone.current) return;
       closing.current = false;
-      setPicking(new Set(plan.rows.flatMap(row => row.effect === 'keep' ? [row.task.id] : [...row.family])));
+      setPicked(overdueRows(shown, { open, completed }, task => dueBucket(task, dayStartHour) === 'overdue'));
     },
-    deleteAll: () => { setSettling(true); deleteOverdue(actions, plan, true); },
+    deleteAll: () => {
+      if (gone.current) return;
+      setSettling(true);
+      deleteOverdue(actions, overdueRows(shown, { open, completed }));
+    },
     layer: (
       <>
         {/* A second tap must not land on the row that replaces the button. */}
         {settling ? <Pressable accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} /> : null}
-        <Sheet visible={!!picking} onClose={close} title={copy.title}>
-          {picking ? <DeleteOverdueList overdue={overdue.filter(t => picking.has(t.id))} open={open} closing={closing} onClose={close} /> : null}
+        <Sheet visible={!!picked} onClose={close} title={copy.title}>
+          {picked ? <DeleteOverdueList rows={picked} closing={closing} onClose={close} /> : null}
         </Sheet>
       </>
     ),
   };
 }
 
-/** Only rows overdue when the sheet opened can be selected. Keep the ticks under a collapsed parent. */
-export function DeleteOverdueList({ overdue, open, closing, onClose }: {
-  overdue: readonly Task[];
-  open: readonly Task[];
+/** The rows stay as they were when the sheet opened. One whose task has changed since is disabled and unticked. */
+export function DeleteOverdueList({ rows, closing, onClose }: {
+  rows: readonly OverdueRow[];
   closing: RefObject<boolean>;
   onClose: () => void;
 }) {
@@ -70,37 +70,44 @@ export function DeleteOverdueList({ overdue, open, closing, onClose }: {
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const actions = useTaskActions();
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const [selection, select] = useState<Selection>(() => {
-    const listed = new Set(overdue.map(t => t.id));
-    return { listed, ticked: listed };
+  const { data: open } = useTasks();
+  const { data: completed } = useCompletedTasks();
+  const pending = useMutationState({
+    filters: { mutationKey: ['write'], status: 'pending' },
+    select: m => ({ mutationKey: m.options.mutationKey, status: m.state.status, variables: m.state.variables }),
   });
-  const plan = useOverduePlan(overdue, open, selection);
-  const { rows, checked } = plan;
-  // A missing or disabled row needs an explicit tick if it becomes available later.
-  if (checked.size < selection.ticked.size) select({ ...selection, ticked: checked });
-  const choices = rows.filter(row => row.effect !== 'keep').map(rowId);
-  const count = plan.chosen.length;
+  const able = useMemo(() => new Set(rows.filter(rowCheck({ open, completed, pending, hidden: isTaskHidden }))),
+    [rows, open, completed, pending]);
+  const can = (row: OverdueRow) => able.has(row);
+  const [ticks, setTicks] = useState<Ticks>(() => tickAll(rows, row => !row.nested && can(row)));
+  const lost = rows.filter(row => ticks.get(rowId(row)) && !can(row));
+  if (lost.length) setTicks(new Map([...ticks, ...lost.map(row => [rowId(row), false] as const)]));
+  const listed = useMemo(() => visibleRows(rows, ticks), [rows, ticks]);
+  const choices = listed.filter(can);
+  const chosen = choices.filter(row => ticks.get(rowId(row)));
+  const count = chosen.length;
   const all = choices.length === count;
-  const cursor = useListCursor(rows, rowId, { scrollRef, estimatedRowHeight: 60 });
+  const cursor = useListCursor(listed, rowId, { scrollRef, estimatedRowHeight: 60 });
 
   const toggle = (row: OverdueRow) => {
-    if (row.effect === 'keep') return;
+    if (!can(row)) return;
     haptic.tap();
-    select({ ...selection, ticked: toggleSelected(checked, row.task.id) });
+    setTicks(toggleRow(rows, ticks, row));
   };
   const toggleAll = () => {
     haptic.tap();
-    select({ ...selection, ticked: all ? new Set() : new Set([...checked, ...choices]) });
+    setTicks(all ? new Map() : tickAll(listed, can));
   };
-  const [held] = useState(heldPress);
   const confirm = () => {
     if (!count || closing.current) return;
-    deleteOverdue(actions, plan);
+    deleteOverdue(actions, chosen);
     onClose();
   };
 
   useKeyHandler(event => {
-    if (closing.current || event.editing || matchesCombo(event, 'escape')) return false;
+    if (event.editing || matchesCombo(event, 'escape')) return false;
+    // What lies under a closing sheet must not take its keys.
+    if (closing.current) return true;
     if (matchesCombo(event, 'j') || matchesCombo(event, 'arrowdown')) cursor.move(1);
     else if (matchesCombo(event, 'k') || matchesCombo(event, 'arrowup')) cursor.move(-1);
     else if (event.repeat) return true;
@@ -110,7 +117,6 @@ export function DeleteOverdueList({ overdue, open, closing, onClose }: {
     return true;
   }, { priority: KEY_PRIORITY.sheet });
 
-  if (!rows.length) return <Txt tone="muted" style={styles.none}>{copy.none}</Txt>;
   return (
     <>
       <View style={styles.head}>
@@ -123,9 +129,9 @@ export function DeleteOverdueList({ overdue, open, closing, onClose }: {
         ) : null}
       </View>
       <ScrollView ref={scrollRef} style={styles.list}>
-        {rows.map((row, index) => {
+        {listed.map((row, index) => {
           const { task } = row;
-          const on = checked.has(task.id), kept = row.effect === 'keep';
+          const kept = !can(row), on = !kept && !!ticks.get(task.id);
           const note = kept ? copy.keptRow : row.effect === 'skip' ? copy.repeats
             : row.family.size > 1 ? copy.subtasks(row.family.size - 1) : null;
           const due = formatDue(task, timeFormat, dayStartHour);
@@ -152,13 +158,12 @@ export function DeleteOverdueList({ overdue, open, closing, onClose }: {
           );
         })}
       </ScrollView>
-      <Button label={copy.confirm(count)} kind="danger" disabled={!count} {...held(confirm)} style={styles.confirm} />
+      <Button label={copy.confirm(count)} kind="danger" disabled={!count} onPress={confirm} style={styles.confirm} />
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  none: { textAlign: 'center', paddingVertical: space.xxl },
   head: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   hint: { flex: 1 },
   all: { minHeight: 44, justifyContent: 'center' },
