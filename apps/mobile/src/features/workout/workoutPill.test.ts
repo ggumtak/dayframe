@@ -60,6 +60,7 @@ function phone() {
         dismissWorkout() { if (shown.at(-1)) shown.push(null); },
       }, () => app.now);
       app.close = app.pill.watch({
+        owner: 'me',
         books: () => app.signedIn ? { workouts: app.workouts, programs: app.programs } : undefined,
         saved: () => app.disk,
         onChange(fn) { app.change = fn; return () => { app.change = () => {}; }; },
@@ -84,6 +85,18 @@ const programSession = (first = begin()): ProgramDraft => ({ version: 1, draft: 
   program: { id: 'orb', day: { block: 1, week: 1, day: 1 }, expectedCursorId: 'p' },
   exercises: first.blocks.flat().map(ex => ({ id: ex.id, groups: [{ id: 'g', kind: 'work', reps: 9, targetRpe: null, sets: 2 }],
     sets: ex.sets.map(s => ({ id: s.id, groupId: 'g', actualRpe: null })) })) });
+
+test('with buttons the workout is named after its account as well, so that a press finds both', async () => {
+  const shown: WorkoutLivePayload[] = [], { draft, book } = running();
+  const pill = createPill({ workoutPresses: () => [], showWorkout(row: WorkoutLivePayload) { shown.push(row); return true; }, dismissWorkout() {} },
+    () => start);
+  const close = pill.watch({ owner: 'me', books: () => ({ workouts: book, programs: new Map() }), saved: () => savedRows(null),
+    onChange: () => () => {}, onReturn: () => () => {} })!;
+  await settled();
+  close();
+  assert.equal(shown[0]?.session, 'me ' + draft.id);
+  assert.ok(shown[0].steps);
+});
 
 test('a workout shows from its start, its rest from the checked set, and a skipped rest at once', async () => {
   const { app, shown } = phone();

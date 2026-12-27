@@ -114,12 +114,13 @@ class FocusLiveNotificationModule : Module() {
     // The buttons pressed on it that JavaScript has not saved yet, and its word that it has.
     Function("workoutPresses") {
       WorkoutLive.presses(context).map {
-        mapOf("n" to it.n.toDouble(), "kind" to it.kind.word, "session" to it.session, "key" to it.key, "at" to it.at.toDouble())
+        mapOf("n" to it.n.toDouble(), "kind" to it.kind.word, "session" to it.session, "key" to it.key,
+          "print" to it.print, "at" to it.at.toDouble())
       }
     }
 
-    Function("workoutPressesDone") { n: Double ->
-      WorkoutLive.answered(context, n.toLong())
+    Function("workoutPressesDone") { ns: List<Double> ->
+      WorkoutLive.answered(context, ns.map { it.toLong() }.toSet())
     }
 
     Function("dismissWorkout") {

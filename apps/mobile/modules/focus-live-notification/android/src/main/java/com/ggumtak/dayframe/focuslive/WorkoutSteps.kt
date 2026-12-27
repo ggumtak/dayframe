@@ -7,7 +7,9 @@ internal data class Step(
   val turn: String,
   /** The rest after it, 0 for one without an end. */
   val restSeconds: Long,
-  /** "벤치프레스 2세트 · 60 kg × 8회" */
+  /** The exercise and its numbers in short (`printOf` in workoutPresses.ts): a button records only what it showed. */
+  val print: String,
+  /** "2세트 · 60 kg × 8회 · 벤치프레스" */
   val label: String,
 ) {
   val isWarmup get() = turn == "-"
@@ -35,38 +37,48 @@ internal data class Steps(
   val hasOther get() = open.any { !it.isWarmup && it.id != current?.id }
 }
 
+/** An id may hold any character, also those that hold the text together (`packed` in model.ts). */
+internal fun packed(id: String) = id.replace(Regex("[%,#\\x00-\\x1f]")) { "%" + it.value[0].code.toString(16).padStart(2, '0') }
+internal fun unpacked(id: String) = id.replace(Regex("%([0-9a-f]{2})")) { it.groupValues[1].toInt(16).toChar().toString() }
+
 /** Null for what it cannot read whole: then there are no buttons, as before there were any. */
 internal fun parseSteps(text: String?): Steps? {
   val lines = text?.split('\n')?.map { it.split('\t') } ?: return null
   val head = lines[0]
   if (head.size != 5 || head[0] != "1") return null
   val open = lines.drop(1).map {
-    if (it.size != 4 || it[0].isEmpty()) return null
-    Step(it[0], it[1], it[2].toLongOrNull()?.takeIf { s -> s >= 0L } ?: return null, it[3])
+    if (it.size != 5 || it[0].isEmpty()) return null
+    Step(unpacked(it[0]), it[1], it[2].toLongOrNull()?.takeIf { s -> s >= 0L } ?: return null, it[3], it[4])
   }
-  return Steps(head[1].toLongOrNull() ?: return null, head[2].toLongOrNull() ?: return null, head[3].ifEmpty { null },
-    if (head[4].isEmpty()) emptyList() else head[4].split(','), open)
+  return Steps(head[1].toLongOrNull() ?: return null, head[2].toLongOrNull() ?: return null,
+    unpacked(head[3]).ifEmpty { null }, if (head[4].isEmpty()) emptyList() else head[4].split(',').map(::unpacked), open)
 }
 
 /** What a button of the workout does. The words are those the app knows it by. */
 internal enum class PressKind(val word: String) { DONE("done"), SKIP("skip"), REST("rest") }
 
-/** A press: `key` is the set, or the start of the rest that is to end. */
-internal data class Press(val n: Long, val kind: PressKind, val session: String, val key: String, val at: Long)
+/** A press: `key` is the set, or the start of the rest that is to end; `print` that of the set as the button showed it. */
+internal data class Press(
+  val n: Long, val kind: PressKind, val session: String, val key: String, val print: String, val at: Long,
+  /** The app has it in the workout, or its workout is over. */
+  val answered: Boolean = false,
+)
 
 /** Kept as text, one press a line. A damaged line is left out. */
-internal fun writePresses(presses: List<Press>) =
-  presses.joinToString("\n") { listOf(it.n, it.kind.word, it.session, it.key, it.at).joinToString("\t") }
+internal fun writePresses(presses: List<Press>) = presses.joinToString("\n") {
+  listOf(it.n, it.kind.word, packed(it.session), packed(it.key), it.print, it.at, if (it.answered) 1 else 0).joinToString("\t")
+}
 internal fun readPresses(text: String?): List<Press> = text.orEmpty().split('\n').mapNotNull { line ->
   val parts = line.split('\t')
   val kind = PressKind.entries.find { it.word == parts.getOrNull(1) }
-  if (parts.size != 5 || kind == null) null
-  else Press(parts[0].toLongOrNull() ?: return@mapNotNull null, kind, parts[2], parts[3], parts[4].toLongOrNull() ?: return@mapNotNull null)
+  if (parts.size != 7 || kind == null) null
+  else Press(parts[0].toLongOrNull() ?: return@mapNotNull null, kind, unpacked(parts[2]), unpacked(parts[3]), parts[4],
+    parts[5].toLongOrNull() ?: return@mapNotNull null, parts[6] == "1")
 }
 
 /** The presses to keep: those the app has not answered, and those it has not yet sent back as part of the workout. */
-internal fun unsettled(presses: List<Press>, answered: Long, workout: Workout?) = presses.filter {
-  it.n > answered || (it.session == workout?.session && it.n > (workout.steps?.applied ?: Long.MAX_VALUE))
+internal fun unsettled(presses: List<Press>, workout: Workout?) = presses.filter {
+  !it.answered || (it.session == workout?.session && it.n > (workout.steps?.applied ?: Long.MAX_VALUE))
 }
 
 /** The workout after the presses that were not in it yet. */
@@ -77,16 +89,18 @@ internal fun Workout.with(press: Press): Workout {
   if (press.session != session || press.n <= steps.applied) return this
   val next = copy(steps = steps.copy(applied = press.n))
   return when (press.kind) {
-    PressKind.DONE -> next.done(press.key, press.at)
-    PressKind.SKIP -> if (steps.current?.id != press.key) next else
+    PressKind.DONE -> next.done(press)
+    PressKind.SKIP -> if (steps.current?.id != press.key || steps.current.print != press.print) next else
       next.copy(steps = next.steps!!.copy(at = null, skipped = steps.skipped - press.key + press.key))
     PressKind.REST -> if (restStart == 0L || restStart.toString() != press.key) next else next.copy(restStart = 0L, restEnd = 0L)
   }
 }
 
-private fun Workout.done(id: String, now: Long): Workout {
+private fun Workout.done(press: Press): Workout {
   val steps = steps ?: return this
-  val set = steps.open.find { it.id == id } ?: return this
+  val id = press.key
+  val now = press.at
+  val set = steps.open.find { it.id == id && it.print == press.print } ?: return this
   val left = steps.copy(open = steps.open - set, skipped = steps.skipped - id)
   // The app went on since: the set counts, but the clocks are those of what came later.
   if (now < until - steps.idle) return copy(steps = left.copy(at = steps.at.takeIf { it != id }))
@@ -101,8 +115,12 @@ private fun Workout.done(id: String, now: Long): Workout {
   )
 }
 
-/** A button as it stands on the notification: it answers only for the set or the rest it was drawn for. */
-internal data class WorkoutButton(val kind: PressKind, val key: String)
+/** A button as it stands on the notification: it answers only for the set, as it was then, or the rest it was drawn for. */
+internal data class WorkoutButton(val kind: PressKind, val key: String, val print: String = "") {
+  /** How its intent says which one it is. */
+  val name get() = "$print:$key"
+}
+internal fun namedButton(kind: PressKind, name: String) = WorkoutButton(kind, name.substringAfter(':'), name.substringBefore(':'))
 
 /** While a rest counts down only that can be ended: its end goes on to the next set by itself. */
 internal fun workoutButtons(workout: Workout, now: Long): List<WorkoutButton> {
@@ -110,9 +128,9 @@ internal fun workoutButtons(workout: Workout, now: Long): List<WorkoutButton> {
   val counts = workout.rests(now)
   val set = steps.current
   return buildList {
-    if (set != null && !counts) add(WorkoutButton(PressKind.DONE, set.id))
+    if (set != null && !counts) add(WorkoutButton(PressKind.DONE, set.id, set.print))
     if (counts || workout.openRest) add(WorkoutButton(PressKind.REST, workout.restStart.toString()))
-    else if (set != null && steps.hasOther) add(WorkoutButton(PressKind.SKIP, set.id))
+    else if (set != null && steps.hasOther) add(WorkoutButton(PressKind.SKIP, set.id, set.print))
   }
 }
 

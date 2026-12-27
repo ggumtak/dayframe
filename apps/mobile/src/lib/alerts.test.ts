@@ -21,6 +21,13 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   };
 `);
 const { state } = await import(mock);
+/** When the alert of the rest sounds, under the name Android knows it by. */
+function rest(): number | undefined {
+  const [row, ...more] = [...state.waiting.values()].filter(r => r.identifier.startsWith('dayframe-workout'));
+  assert.deepEqual(more, []);
+  if (row) assert.equal(row.identifier, 'dayframe-workout-' + row.trigger.date);
+  return row?.trigger.date;
+}
 let alerts: typeof import('./alerts.ts');
 before(async () => {
   const hooks = registerHooks({ resolve: (s, ctx, next) =>
@@ -60,9 +67,10 @@ test('quiet focus alerts leave workout rest audible and only the latest rest sur
   assert.equal(state.waiting.size, 3);
   assert.equal(current('focus').trigger.channelId, 'focus-timer-quiet');
   assert.equal(current('rest').content.sound, false);
-  assert.equal(current('workout').content.sound, true);
-  assert.equal(current('workout').trigger.channelId, 'workout-rest');
-  assert.equal(current('workout').trigger.date, end + 10_000);
+  const workout = current('workout-' + (end + 10_000));
+  assert.equal(workout.content.sound, true);
+  assert.equal(workout.trigger.channelId, 'workout-rest');
+  assert.equal(rest(), end + 10_000);
   await alerts.cancelAlert('rest');
   await alerts.cancelAlert('focus');
   await alerts.cancelAlert('workout');
@@ -93,14 +101,14 @@ test('an invalid workout update leaves the previous valid rest alarm intact', as
   const end = Date.now() + 60_000;
   await alerts.scheduleAlert('workout', end, 'rest', '');
   await alerts.scheduleAlert('workout', NaN, 'invalid', '');
-  assert.equal(state.waiting.get('dayframe-workout')?.trigger.date, end);
+  assert.equal(rest(), end);
 });
 
 test('an unrepresentable but finite replacement cannot displace a valid alarm', async () => {
   const end = Date.now() + 60_000;
   await alerts.scheduleAlert('workout', end, 'rest', '');
   await alerts.scheduleAlert('workout', 1e17, 'invalid', '');
-  assert.equal(state.waiting.get('dayframe-workout')?.trigger.date, end);
+  assert.equal(rest(), end);
 });
 
 let starts = 0;
@@ -111,34 +119,50 @@ async function restart(): Promise<typeof alerts> {
   try { return await import('./alerts.ts?start=' + ++starts); } finally { hooks.deregister(); }
 }
 
-test('a start of the app sets the alert of a running rest again without it being away in between', async () => {
-  const waiting = () => state.waiting.get('dayframe-workout')?.trigger.date;
-  const start = async (left: number, planned = left) => {
-    const now = Date.now();
-    state.waiting.set('dayframe-workout', { identifier: 'dayframe-workout', trigger: { date: now + left } });
-    Object.assign(state, { cancelled: 0, reads: 0 });
+test('the alert of a rest is never away while it is set again, and no other stays', async t => {
+  state.permission = async () => ({ granted: true });
+  /** An earlier run of the app, or a button in the status bar, left one for `left`. */
+  const start = async (left: number, planned = left, name = 'dayframe-workout-') => {
+    const now = Date.now(), id = name + (name.endsWith('-') ? now + left : '');
+    state.waiting.clear();
+    state.waiting.set(id, { identifier: id, trigger: { date: now + left } });
+    state.cancelled = 0;
     state.writes.length = 0;
+    // Whatever moment the app ends in: one is there.
+    state.delay = async () => { assert.ok(state.waiting.has(id)); };
     const app = await restart();
     await app.scheduleAlert('workout', now + planned, 'rest', '');
-    assert.equal(waiting(), now + planned);
+    state.delay = undefined;
+    assert.equal(rest(), now + planned);
     return { app, now };
   };
-  state.permission = async () => ({ granted: true });
   const { app, now } = await start(60_000);
   // Set again all the same: a forced stop leaves it on the list without its alarm.
   assert.deepEqual([state.cancelled, state.writes.length], [0, 1]);
-  // From then on a change takes the old one away at once, without looking first.
   await app.scheduleAlert('workout', now + 65_000, 'rest', '');
-  assert.deepEqual([waiting(), state.cancelled, state.reads], [now + 65_000, 1, 1]);
+  assert.deepEqual([rest(), state.cancelled], [now + 65_000, 1]);
   await app.cancelAlert('workout');
-  assert.equal(waiting(), undefined);
+  assert.equal(rest(), undefined);
   await start(60_000, 70_000);
   assert.equal(state.cancelled, 1);
-  state.unreadable = true;
-  await start(60_000);
-  state.unreadable = false;
+  // The one name of 3.10.0 and older.
+  await start(60_000, 60_000, 'dayframe-workout');
   assert.equal(state.cancelled, 1);
+  // Should Android not say what is waiting, its own are known.
+  const { app: blind, now: then } = await start(60_000);
+  state.unreadable = true;
+  await blind.scheduleAlert('workout', then + 70_000, 'rest', '');
+  assert.equal(rest(), then + 70_000);
+  await blind.cancelAlert('workout');
+  state.unreadable = false;
+  assert.equal(rest(), undefined);
   // However little is left: after a forced stop nothing else would tell of the end.
-  await start(600);
+  const { app: late, now: over } = await start(600);
   assert.deepEqual([state.cancelled, state.writes.length], [0, 1]);
+  // It ended a moment ago and may still be on its way.
+  const clock = t.mock.method(Date, 'now', () => over + 601);
+  await late.scheduleAlert('workout', over + 600, 'rest', '');
+  clock.mock.restore();
+  assert.equal(rest(), over + 600);
+  await late.cancelAlert('workout');
 });

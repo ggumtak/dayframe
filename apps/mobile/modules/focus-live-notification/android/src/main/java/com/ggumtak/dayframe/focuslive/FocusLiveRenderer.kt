@@ -442,6 +442,8 @@ internal object FocusLiveRenderer {
     // Native notification shade action buttons.
     if (leaving != null) {
       for ((words, intent) in leaving.buttons) builder.addAction(0, words, intent)
+      // Where the phone hides what notifications say on its lock screen, no exercise and no number shows either.
+      builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicWorkout(ctx, state, leaving, contentPendingIntent))
       builder.setContentText(state.subtitle.ifEmpty { state.badgeText }).setSubText(null).setDeleteIntent(leaving.told)
         .setTimeoutAfter((leaving.at - now).coerceAtLeast(1L))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -475,6 +477,15 @@ internal object FocusLiveRenderer {
     }
     return notification
   }
+
+  /** The clock, whether it is a rest, and the buttons. */
+  private fun publicWorkout(ctx: Context, state: LiveState, leaving: Leaving, open: PendingIntent): Notification =
+    NotificationCompat.Builder(ctx, CHANNEL_ID)
+      .setSmallIcon(resolveSmallIcon(ctx)).setColor(accentInt(ctx, state.accentColor)).setContentTitle(state.badgeText)
+      .setCategory(CATEGORY_STOPWATCH).setOngoing(true).setSilent(true).setContentIntent(open)
+      .setUsesChronometer(true).setChronometerCountDown(state.isCountdown).setWhen(state.targetEpochMs).setShowWhen(true)
+      .apply { for ((words, intent) in leaving.buttons) addAction(0, words, intent) }
+      .build()
 
   /** Android 17's timer template: the system itself counts the critical metric down in the status-bar chip. */
   @RequiresApi(ANDROID_17)

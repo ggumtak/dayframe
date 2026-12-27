@@ -24,6 +24,7 @@ export function useWorkoutPill(owner: string | undefined, loading: boolean) {
     if (signedOut) dropWorkoutPill();
     if (!owner) return;
     return pill.watch({
+      owner,
       books: () => recordOwner() === owner ? { workouts: workoutSnapshot(owner), programs: programSnapshot(owner) } : undefined,
       saved: () => savedBooks(recordDisk.getStrict, owner),
       onChange(fn) {

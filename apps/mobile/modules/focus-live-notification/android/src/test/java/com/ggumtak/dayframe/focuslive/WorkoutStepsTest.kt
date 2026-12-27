@@ -8,9 +8,10 @@ class WorkoutStepsTest {
   private val start = 1_000_000_000_000L
   private val idle = 360 * min
   /** a1 and b1 are partners, then a2 alone, then c1 with a rest without an end. */
-  private val text = "1\t0\t$idle\t\t\na1\t0.0\t10\tA 1\nb1\t0.0\t30\tB 1\na2\t0.1\t20\tA 2\nc1\t1.0\t0\tC 1"
+  private val text = "1\t0\t$idle\t\t\na1\t0.0\t10\tpa1\tA 1\nb1\t0.0\t30\tpb1\tB 1\na2\t0.1\t20\tpa2\tA 2\nc1\t1.0\t0\tpc1\tC 1"
   private fun workout(steps: String = text) = Workout("w1", "Legs", start, 0L, 0L, start + idle, parseSteps(steps)!!)
-  private fun press(n: Long, kind: PressKind, key: String, at: Long = start + n * min, session: String = "w1") = Press(n, kind, session, key, at)
+  private fun press(n: Long, kind: PressKind, key: String, at: Long = start + n * min, session: String = "w1", print: String = "p$key") =
+    Press(n, kind, session, key, print, at)
   private fun done(n: Long, key: String, at: Long = start + n * min) = press(n, PressKind.DONE, key, at)
   private fun buttons(workout: Workout, now: Long) = workoutButtons(workout, now).map { it.kind.word + " " + it.key }
 
@@ -24,7 +25,7 @@ class WorkoutStepsTest {
       when (line[0]) {
         'W' -> { workout = null; steps.clear() }
         'S' -> steps += rest
-        'P' -> workout = workout!!.with(readPresses(rest).single())
+        'P' -> workout = workout!!.with(readPresses(rest + "\t0").single())
         'E' -> {
           val want = rest.split('|')
           val now = workout ?: Workout("s", "", 0L, want[1].toLong(), want[2].toLong(), want[3].toLong(), parseSteps(steps.joinToString("\n"))!!)
@@ -90,24 +91,55 @@ class WorkoutStepsTest {
     val sent = workout(text.replaceFirst("1\t0\t$idle\t\t", "1\t2\t$idle\t\ta1,b1"))
     assertEquals(here, sent.with(presses))
     // Those of another workout are not for this one.
-    assertEquals(workout(), workout().with(Press(1, PressKind.DONE, "w0", "a1", start)))
+    assertEquals(workout(), workout().with(press(1, PressKind.DONE, "a1", session = "w0")))
   }
 
   @Test fun aPressIsKeptUntilTheAppHasItAndHasSentItBack() {
     val presses = listOf(done(1, "a1"), done(2, "b1"), press(3, PressKind.DONE, "x", session = "w0"))
     assertEquals(presses, readPresses(writePresses(presses)))
-    assertEquals(presses, unsettled(presses, 0, null))
+    assertEquals(presses, unsettled(presses, null))
     // Saved in the app, but what is shown here still comes from before.
-    assertEquals(presses.take(2), unsettled(presses, 3, workout()))
+    val answered = presses.map { it.copy(answered = true) }
+    assertEquals(answered, readPresses(writePresses(answered)))
+    assertEquals(answered.take(2), unsettled(answered, workout()))
     val sent = workout(text.replaceFirst("1\t0\t", "1\t1\t"))
-    assertEquals(presses.subList(1, 2), unsettled(presses, 3, sent))
-    assertEquals(emptyList<Press>(), unsettled(presses, 3, null))
+    assertEquals(answered.subList(1, 2), unsettled(answered, sent))
+    assertEquals(emptyList<Press>(), unsettled(answered, null))
     // An app without sets sent it: nothing to put them on.
-    assertEquals(emptyList<Press>(), unsettled(presses, 3, workout().copy(steps = null)))
+    assertEquals(emptyList<Press>(), unsettled(answered, workout().copy(steps = null)))
+    // One of another account waits for it, whatever came later and was answered.
+    assertEquals(presses.take(1), unsettled(presses.take(1) + answered.drop(1), null))
+  }
+
+  @Test fun aButtonIsForTheExerciseAndTheNumbersItShowed() {
+    val now = start + min
+    val before = workoutButtons(workout(), now)
+    val swapped = workout(text.replace("pa1\tA 1", "px\tX 1"))
+    assertEquals(2, before.size)
+    for (button in before) {
+      assertEquals(button, namedButton(button.kind, button.name))
+      assertFalse(button in workoutButtons(swapped, now))
+      // Pressed before the change, it is used up and does nothing.
+      val after = swapped.with(press(1, button.kind, button.key, now, print = button.print))
+      assertEquals(swapped.copy(steps = swapped.steps!!.copy(applied = 1)), after)
+    }
+    assertEquals(WorkoutButton(PressKind.REST, "5"), namedButton(PressKind.REST, WorkoutButton(PressKind.REST, "5").name))
+  }
+
+  @Test fun anIdMayHoldAnyCharacter() {
+    val odd = "a\tb\nc,d%2ce#p3:x"
+    val steps = workout("1\t0\t$idle\t${packed(odd)}\tb1,${packed(odd)}\n${packed(odd)}\t0.0\t10\tp\tA 1\nb1\t0.0\t30\tpb1\tB 1")
+    assertEquals(odd, steps.steps!!.current?.id)
+    assertEquals(listOf("b1", odd), steps.steps.skipped)
+    val button = workoutButtons(steps, start).first()
+    assertEquals(button, namedButton(PressKind.DONE, button.name))
+    val press = press(1, PressKind.DONE, odd, session = "me $odd", print = "p")
+    assertEquals(listOf(press), readPresses(writePresses(listOf(press))))
+    assertEquals(listOf("b1"), steps.with(press.copy(session = "w1")).steps!!.open.map { it.id })
   }
 
   @Test fun damagedOrMissingTextGivesNoButtonsAndNoCrash() {
-    for (bad in listOf(null, "", "1", "2\t0\t1\t\t", "1\tx\t1\t\t", "1\t0\t1\t\t\na1", "1\t0\t1\t\t\na1\t0.0\t-5\tA", "1\t0\t1\t\t\n\t0.0\t5\tA"))
+    for (bad in listOf(null, "", "1", "2\t0\t1\t\t", "1\tx\t1\t\t", "1\t0\t1\t\t\na1", "1\t0\t1\t\t\na1\t0.0\t-5\tp\tA", "1\t0\t1\t\t\n\t0.0\t5\tp\tA", "1\t0\t1\t\t\na1\t0.0\t5\tA"))
       assertNull(bad, parseSteps(bad))
     val old = Workout("w1", "Legs", start, 0L, 0L, start + idle)
     assertEquals(emptyList<WorkoutButton>(), workoutButtons(old, start))

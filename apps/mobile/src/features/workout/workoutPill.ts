@@ -3,7 +3,7 @@ import type { Draft } from './model.ts';
 import { type ProgramBook, programLiveKey, programPages } from './program/replica.ts';
 import { peekProgram } from './program/state.ts';
 import { liveKey, liveOf, type WorkoutBook, workoutPages } from './state.ts';
-import { runningNotes, workoutSteps } from './workoutPresses.ts';
+import { runningNotes, sessionName, workoutSteps } from './workoutPresses.ts';
 
 /** The live screen calls a workout without a checked set for so long forgotten too (`clocks`). */
 const FORGOTTEN_MS = 6 * 3600_000;
@@ -64,6 +64,7 @@ type Native = {
   workoutPresses?(): unknown;
 };
 export interface PillRecords {
+  owner: string;
   /** What is open of the account's records; undefined once the account is not the open one. */
   books(): PillBooks | undefined;
   /** What the disk says, read without opening the books: on a start no screen may need them, least of all offline. */
@@ -111,10 +112,12 @@ export function createPill(native: Native | null, clock: () => number = Date.now
           // Its notification goes with the account. Should the same one come back, it is shown again.
           if (!open) { last = start = undefined; return; }
           // Until a book is opened, what was on the disk at the start holds: only an open book can change it.
-          const pill = workoutPill({
+          const drawn = workoutPill({
             workouts: open.workouts === undefined ? start?.workouts : open.workouts,
             programs: open.programs === undefined ? start?.programs : open.programs,
           }, clock(), !!native.workoutPresses);
+          // A press comes back with it, and must find the account it was made in.
+          const pill = drawn && native.workoutPresses ? { ...drawn, session: sessionName(records.owner, drawn.session) } : drawn;
           if (pill === undefined) return;
           const key = JSON.stringify(pill);
           if (key === last) return;

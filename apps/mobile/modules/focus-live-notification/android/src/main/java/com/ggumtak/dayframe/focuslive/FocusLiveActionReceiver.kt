@@ -24,16 +24,16 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       return
     }
     if (intent?.action == ACTION_WORKOUT_TICK) {
-      runCatching { WorkoutLive.redraw(context) }
+      WorkoutLive.redraw(context, goAsync()::finish)
       return
     }
     val press = intent?.action?.removePrefix(ACTION_WORKOUT_PRESS)?.let { word -> PressKind.entries.find { it.word == word } }
     if (press != null) {
-      runCatching { WorkoutLive.press(context, press, intent) }
+      WorkoutLive.press(context, press, intent, goAsync()::finish)
       return
     }
     if (intent?.action == ACTION_WORKOUT_LEFT) {
-      runCatching { WorkoutLive.left(context, intent) }
+      WorkoutLive.left(context, intent, goAsync()::finish)
       return
     }
     if (intent?.action == ACTION_BREAK_BANNER) {

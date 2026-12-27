@@ -71,6 +71,7 @@ const config: ExpoConfig = {
     'expo-router',
     './plugins/withAccountStorage.cjs',
     './plugins/withoutGwpAsan.cjs',
+    './plugins/withLinkAfterKill.cjs',
     ['expo-build-properties', {
       android: {
         // Native libraries are stored compressed in the APK (about a third of their size) and unpacked once at

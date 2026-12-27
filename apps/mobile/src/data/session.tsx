@@ -95,7 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     function refresh(id: string) {
       // Android has set or taken back the alert of a rest that a button in the status bar changed. The saved workout
       // says otherwise until the press is in it.
-      if (presses.waiting()) return;
+      if (presses.waiting(id)) { last = undefined; return; }
       const book = workoutSnapshot(id);
       if (book === undefined) return;
       const routine = book && liveOf(book);

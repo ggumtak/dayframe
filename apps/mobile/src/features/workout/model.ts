@@ -57,22 +57,28 @@ export function sequence(blocks: Block[], warmups?: ReadonlySet<string>) {
  */
 export interface Pointer { at: string | null; through: number; skipped: string[] }
 const marked = /^([^]*)#p(\d+):([^]*)$/;
+/** An id brought back from a file may hold any character, also those that hold a list together. */
+export const packed = (id: string) => id.replace(/[%,#\u0000-\u001f]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+const unpacked = (id: string) => id.replace(/%([0-9a-f]{2})/g, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
 export function pointer(selected: string | null): Pointer {
   const parts = selected === null ? null : marked.exec(selected);
   if (!parts) return { at: selected, through: 0, skipped: [] };
-  return { at: parts[1] || null, through: Number(parts[2]), skipped: parts[3] ? parts[3].split(',') : [] };
+  return { at: parts[1] || null, through: Number(parts[2]), skipped: parts[3] ? parts[3].split(',').map(unpacked) : [] };
 }
 export function pointed({ at, through, skipped }: Pointer) {
-  return through || skipped.length ? (at ?? '') + '#p' + through + ':' + skipped.join(',') : at;
+  return through || skipped.length || (at && marked.test(at)) ? (at ?? '') + '#p' + through + ':' + skipped.map(packed).join(',') : at;
 }
 /** `at` is the set to do now. Picked by hand it is no longer a skipped one, and neither are those `done`. */
 export function point(selected: string | null, at: string | null, done?: ReadonlySet<string>) {
   const before = pointer(selected);
   return pointed({ ...before, at, skipped: before.skipped.filter(id => id !== at && !done?.has(id)) });
 }
-/** Back to an earlier pointer, but not to before a press that is in the draft since. */
-const pointBack = (selected: string | null, earlier: string | null) =>
-  pointed({ ...pointer(earlier), through: pointer(selected).through });
+/** Back to the set before `undone` were checked. What was pressed or skipped since stays so. */
+function pointBack(selected: string | null, earlier: string | null, undone: ReadonlySet<string>) {
+  const now = pointer(selected), before = pointer(earlier);
+  const skipped = [...before.skipped.filter(id => undone.has(id) && !now.skipped.includes(id)), ...now.skipped];
+  return pointed({ at: before.at && skipped.includes(before.at) ? null : before.at, through: now.through, skipped });
+}
 
 // Find the earliest unfinished round without allocating every set in the
 // workout. A manually selected set always wins, even in a later group.
@@ -80,7 +86,8 @@ const pointBack = (selected: string | null, earlier: string | null) =>
 export function current(d: Draft, warmups?: ReadonlySet<string>): ReturnType<typeof sequence>[number] | undefined {
   let first: ReturnType<typeof sequence>[number] | undefined;
   const { at, skipped } = pointer(d.selected);
-  const manualWarmup = at && warmups?.has(at);
+  // A warm-up that is done counts for no place in its group any more.
+  const manualWarmup = at && warmups?.has(at) && d.blocks.some(g => g.some(e => e.sets.some(s => s.id === at && !s.done)));
   for (const group of d.blocks) {
     const turns = manualWarmup ? members(group) : workingTurns(group, warmups);
     for (let member = 0; member < turns.length; member++) {
@@ -154,7 +161,7 @@ function markRound(d: Draft, group: Block, exercise: Exercise, index: number, no
   const marks = new Set([id]);
   if (warmups?.has(id)) return { ...d, blocks, selected: point(d.selected, null, marks), lastAction: now };
   if (set.done) {
-    if (d.undo?.id === id) return { ...d, blocks, rest: d.undo.rest, selected: pointBack(d.selected, d.undo.selected), lastAction: d.undo.lastAction, undo: null };
+    if (d.undo?.id === id) return { ...d, blocks, rest: d.undo.rest, selected: pointBack(d.selected, d.undo.selected, marks), lastAction: d.undo.lastAction, undo: null };
     return { ...d, blocks, selected: point(d.selected, id), rest: d.rest?.from === id ? null : d.rest };
   }
   // The member that actually completes the round supplies its timer, even out of order. A skipped one is not waited for.
@@ -207,7 +214,7 @@ export function undoRemaining(d: Draft, before: BulkUndo): Draft {
   const exercise = d.blocks.flat().find(e => e.id === exerciseId || e.sets.some(s => ids.has(s.id)));
   if (!exercise) return d;
   const sets = exercise.sets.map(s => ids.has(s.id) ? { ...s, done: false } : s);
-  return { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), rest, selected: pointBack(d.selected, selected), lastAction, undo };
+  return { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), rest, selected: pointBack(d.selected, selected, ids), lastAction, undo };
 }
 
 export function adjust(rest: Rest, seconds: number, now: number) {

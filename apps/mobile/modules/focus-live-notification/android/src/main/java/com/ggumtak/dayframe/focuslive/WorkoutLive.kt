@@ -13,13 +13,17 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The running workout in the status bar, in a slot of its own: its notification, saved state and alarm are never those
@@ -28,7 +32,11 @@ import androidx.core.content.ContextCompat
  *
  * Its own buttons (WorkoutSteps) are answered here, whether or not the app runs: a press is saved, then shown, and the
  * alert of its rest set. The workout itself is only ever written by JavaScript, which is told at once or asks when it
- * starts. What is shown is the workout as the app sent it last, with the presses it does not hold yet.
+ * starts. What is shown is the workout as the app sent it last, with the presses it does not hold yet. Both are on the
+ * disk before they are shown.
+ *
+ * All of it happens on a thread of its own, one thing after the other: neither the screen nor a receiver waits for the
+ * disk.
  *
  * FocusLiveRenderer draws it like the others. Phones whose chip counts by itself need it drawn again only when the rest
  * ends. A Galaxy on Android 16 shows a short text instead, which is right to the minute from an alarm, also with the
@@ -56,12 +64,25 @@ internal object WorkoutLive {
   private const val KEY_STEPS = "steps"
   private const val KEY_ALERT_TITLE = "alertTitle"
   private const val KEY_ALERT_BODY = "alertBody"
-  /** The presses still needed, how many there ever were, and how many of them the app has answered. */
+  /** The presses still needed, and how many there ever were. */
   private const val KEY_PRESSES = "presses"
   private const val KEY_PRESSED = "pressed"
-  private const val KEY_ANSWERED = "answered"
 
-  private val main = Handler(Looper.getMainLooper())
+  private val queue by lazy { Handler(HandlerThread("workout-live").apply { start() }.looper) }
+  /** Presses received and not saved yet, and those just answered: JavaScript asks for the rest at any time. */
+  private val received = AtomicInteger()
+  private val answering: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+  private inline fun later(crossinline done: () -> Unit = {}, crossinline work: () -> Unit) {
+    queue.post { try { runCatching { work() } } finally { done() } }
+  }
+  /** Until all that was asked for before is done. */
+  private fun await() {
+    val done = CountDownLatch(1)
+    queue.post { done.countDown() }
+    done.await(2, TimeUnit.SECONDS)
+  }
+
   private var service: WorkoutRestService? = null
   private var screen: BroadcastReceiver? = null
   private var alarmAt = 0L
@@ -76,49 +97,54 @@ internal object WorkoutLive {
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("focus-live-workout", Context.MODE_PRIVATE)
 
-  private fun load(app: Context): Workout? = saved(app)?.with(readPresses(prefs(app).getString(KEY_PRESSES, null)))
+  private fun load(app: Context): Workout? = saved(app)?.with(readPresses(prefs(app).text(KEY_PRESSES)))
 
   /** As the app sent it. */
   private fun saved(app: Context): Workout? {
     val prefs = prefs(app)
-    if (!prefs.getBoolean(LiveState.KEY_SHOWN, false)) return null
+    if (!prefs.flag(LiveState.KEY_SHOWN)) return null
     return Workout(
-      session = prefs.getString("session", null).orEmpty(), title = prefs.getString("title", null).orEmpty(),
-      startedAt = prefs.getLong("startedAt", 0L), restStart = prefs.getLong("restStart", 0L),
-      restEnd = prefs.getLong("restEnd", 0L), until = prefs.getLong("until", 0L),
-      steps = parseSteps(prefs.getString(KEY_STEPS, null)),
+      session = prefs.text("session").orEmpty(), title = prefs.text("title").orEmpty(),
+      startedAt = prefs.number("startedAt"), restStart = prefs.number("restStart"),
+      restEnd = prefs.number("restEnd"), until = prefs.number("until"), steps = parseSteps(prefs.text(KEY_STEPS)),
     )
   }
 
   /** False when the phone does not allow it: the app asks again once it is back in front. */
-  @Synchronized
   fun show(context: Context, sent: Workout, steps: String, alertTitle: String, alertBody: String): Boolean {
     val app = context.applicationContext
+    later { showNow(app, sent, steps, alertTitle, alertBody) }
+    return FocusLiveRenderer.canShow(app)
+  }
+
+  private fun showNow(app: Context, sent: Workout, steps: String, alertTitle: String, alertBody: String) {
     val prefs = prefs(app)
     // Swiped away, it stays away for this workout, as Android asks of a Live Update.
-    if (prefs.getString(KEY_AWAY, null) == sent.session) return true
+    if (prefs.text(KEY_AWAY) == sent.session) return
     val before = load(app)
     val same = before?.session == sent.session
-    val presses = readPresses(prefs.getString(KEY_PRESSES, null))
-    prefs.edit().putBoolean(LiveState.KEY_SHOWN, true).remove(KEY_AWAY).putString("session", sent.session)
-      .putString("title", sent.title).putLong("startedAt", sent.startedAt).putLong("restStart", sent.restStart)
-      .putLong("restEnd", sent.restEnd).putLong("until", sent.until)
-      .putString(KEY_STEPS, steps).putString(KEY_ALERT_TITLE, alertTitle).putString(KEY_ALERT_BODY, alertBody)
-      .putString(KEY_PRESSES, writePresses(unsettled(presses, prefs.getLong(KEY_ANSWERED, 0L), sent)))
-      // Never below what a workout holds already (records brought back without this file): its presses would be passed over.
-      .putLong(KEY_PRESSED, maxOf(prefs.getLong(KEY_PRESSED, 0L), parseSteps(steps)?.applied ?: 0L)).apply()
-    val next = load(app) ?: return false
+    val presses = readPresses(prefs.text(KEY_PRESSES))
+    // Never below what a workout holds already (records brought back without this file): its presses would be passed over.
+    val pressed = maxOf(prefs.number(KEY_PRESSED), sent.steps?.applied ?: 0L)
+    val written = prefs.write {
+      putBoolean(LiveState.KEY_SHOWN, true).remove(KEY_AWAY).putString("session", sent.session)
+        .putString("title", sent.title).putLong("startedAt", sent.startedAt).putLong("restStart", sent.restStart)
+        .putLong("restEnd", sent.restEnd).putLong("until", sent.until)
+        .putString(KEY_STEPS, steps).putString(KEY_ALERT_TITLE, alertTitle).putString(KEY_ALERT_BODY, alertBody)
+        .putString(KEY_PRESSES, writePresses(unsettled(presses, sent))).putLong(KEY_PRESSED, pressed)
+    }
+    // What stands is still what its buttons are answered by.
+    if (!written) return
+    val next = load(app) ?: return
     // A weight typed for a later set, or a press come back from the app: what stands is right.
-    if (same && next != before && drawnAt > 0L && looksLike(before!!, next) && FocusLiveRenderer.workoutPosted(app)) return true
+    if (same && next != before && drawnAt > 0L && looksLike(before!!, next) && FocusLiveRenderer.workoutPosted(app)) return
     // Home right after checking a set: the rest is saved a moment after the app was left.
     if (justLeft(leftAt, SystemClock.elapsedRealtime())) startCounting(app, next)
     val wait = if (same) burstWait(drawnAt, SystemClock.elapsedRealtime()) else 0L
     if (wait > 0L && FocusLiveRenderer.canShow(app)) {
       schedule(app, burstAlarm(next, System.currentTimeMillis(), wait, minutes = FocusLiveRenderer.chipNeedsText))
       again(app, wait)
-      return true
-    }
-    return draw(app)
+    } else draw(app)
   }
 
   /** Whether nothing seen of it changed, nor when it goes. */
@@ -128,37 +154,56 @@ internal object WorkoutLive {
       workoutButtons(one, now) == workoutButtons(other, now)
   }
 
-  /** The presses stay until the app has answered them: they may be all that is left of a set. */
-  @Synchronized
+  /**
+   * The workout is over, or its account is being left: with it goes the alert a button set. The presses stay until the
+   * app has answered them, they may be all that is left of a set. Written before going on: the process may end after it.
+   */
   fun dismiss(context: Context) {
     val app = context.applicationContext
-    // Written before going on: a sign-out may be followed by the end of the process.
-    if (saved(app) != null) prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).remove("title").remove(KEY_STEPS)
-      .remove(KEY_ALERT_TITLE).remove(KEY_ALERT_BODY).commit()
+    later {
+      val prefs = prefs(app)
+      for (end in setOf(prefs.number("restEnd"), load(app)?.restEnd ?: 0L)) if (end > 0L) runCatching { WorkoutAlert.cancel(app, end) }
+      dismissNow(app)
+    }
+    await()
+  }
+
+  private fun dismissNow(app: Context) {
+    val prefs = prefs(app)
+    if (prefs.all[LiveState.KEY_SHOWN].let { it != null && it != false }) prefs.edit().putBoolean(LiveState.KEY_SHOWN, false)
+      .remove("title").remove("restEnd").remove(KEY_STEPS).remove(KEY_ALERT_TITLE).remove(KEY_ALERT_BODY).commit()
     takeDown(app)
   }
 
-  /** A button. One that is no longer the one standing does nothing: its set or rest is over. */
-  @Synchronized
-  fun press(context: Context, kind: PressKind, intent: Intent) {
+  /** A button. One that is no longer the one standing does nothing: its set or rest is over, or it is another one now. */
+  fun press(context: Context, kind: PressKind, intent: Intent, done: () -> Unit) {
     val app = context.applicationContext
-    val which = intent.data ?: return
+    val at = System.currentTimeMillis()
+    val since = SystemClock.elapsedRealtime()
+    received.incrementAndGet()
+    later({ received.decrementAndGet(); done() }) { intent.data?.let { pressNow(app, kind, it, at, since) } }
+  }
+
+  private fun pressNow(app: Context, kind: PressKind, which: Uri, now: Long, since: Long) {
     val workout = load(app)?.takeIf { it.session == which.schemeSpecificPart } ?: return
-    val now = System.currentTimeMillis()
-    if (now >= workout.until || !stands(buttonsAt, SystemClock.elapsedRealtime())) return
-    if (WorkoutButton(kind, which.fragment.orEmpty()) !in workoutButtons(workout, now)) {
+    if (now >= workout.until || !stands(buttonsAt, since)) return
+    val button = namedButton(kind, which.fragment.orEmpty())
+    if (button !in workoutButtons(workout, now)) {
       draw(app)
       return
     }
     val prefs = prefs(app)
-    val press = Press(prefs.getLong(KEY_PRESSED, 0L) + 1L, kind, workout.session, which.fragment.orEmpty(), now)
-    // On the disk before anything is shown for it: the process may end right after.
-    prefs.edit().putLong(KEY_PRESSED, press.n)
-      .putString(KEY_PRESSES, writePresses(readPresses(prefs.getString(KEY_PRESSES, null)) + press)).commit()
+    val press = Press(prefs.number(KEY_PRESSED) + 1L, kind, workout.session, button.key, button.print, now)
+    // On the disk before anything is shown for it: the process may end right after. If it cannot be, it was no press.
+    if (!prefs.write {
+        putLong(KEY_PRESSED, press.n).putString(KEY_PRESSES, writePresses(readPresses(prefs.text(KEY_PRESSES)) + press))
+      }) return
     val next = workout.with(press)
-    if (next.restEnd != workout.restEnd) runCatching {
-      if (next.rests(now)) WorkoutAlert.set(app, next.restEnd, prefs.getString(KEY_ALERT_TITLE, null).orEmpty(), prefs.getString(KEY_ALERT_BODY, null).orEmpty())
-      else WorkoutAlert.cancel(app)
+    if (next.restEnd != workout.restEnd) {
+      if (next.rests(now)) runCatching {
+        WorkoutAlert.set(app, next.restEnd, prefs.text(KEY_ALERT_TITLE).orEmpty(), prefs.text(KEY_ALERT_BODY).orEmpty())
+      }
+      if (workout.restEnd > 0L) runCatching { WorkoutAlert.cancel(app, workout.restEnd) }
     }
     runCatching { WorkoutAlert.clear(app) }
     startCounting(app, next)
@@ -167,27 +212,29 @@ internal object WorkoutLive {
   }
 
   /** What the app has not answered yet. */
-  @Synchronized
   fun presses(context: Context): List<Press> {
-    val prefs = prefs(context.applicationContext)
-    val answered = prefs.getLong(KEY_ANSWERED, 0L)
-    return readPresses(prefs.getString(KEY_PRESSES, null)).filter { it.n > answered }
+    if (received.get() > 0) await()
+    return readPresses(prefs(context.applicationContext).text(KEY_PRESSES)).filter { !it.answered && it.n !in answering }
   }
 
-  /** The app has all up to `n` in the workout, or their workout is over. */
-  @Synchronized
-  fun answered(context: Context, n: Long) {
+  /** The app has these in the workout, or their workout is over. */
+  fun answered(context: Context, ns: Set<Long>) {
     val app = context.applicationContext
-    val prefs = prefs(app)
-    val answered = maxOf(n, prefs.getLong(KEY_ANSWERED, 0L))
-    prefs.edit().putLong(KEY_ANSWERED, answered)
-      .putString(KEY_PRESSES, writePresses(unsettled(readPresses(prefs.getString(KEY_PRESSES, null)), answered, saved(app)))).apply()
+    answering += ns
+    later({ answering -= ns }) {
+      val presses = readPresses(prefs(app).text(KEY_PRESSES)).map { if (it.n in ns) it.copy(answered = true) else it }
+      prefs(app).edit().putString(KEY_PRESSES, writePresses(unsettled(presses, saved(app)))).apply()
+    }
   }
 
   /** The notification went: swiped away by the owner, turned off in the settings, or its time ran out. */
-  @Synchronized
-  fun left(context: Context, intent: Intent) {
+  fun left(context: Context, intent: Intent, done: () -> Unit) {
     val app = context.applicationContext
+    val heard = SystemClock.elapsedRealtime()
+    later(done) { leftNow(app, intent, heard) }
+  }
+
+  private fun leftNow(app: Context, intent: Intent, heard: Long) {
     val which = intent.data ?: return
     val workout = load(app) ?: return
     // One of a workout before this one says nothing about this one.
@@ -197,26 +244,29 @@ internal object WorkoutLive {
       takeDown(app)
       return
     }
-    val went = wentAt(SystemClock.elapsedRealtime(), Process.getStartElapsedRealtime(), drawn = drawnAt > 0L)
+    val went = wentAt(heard, Process.getStartElapsedRealtime(), drawn = drawnAt > 0L)
     if (went >= intent.getLongExtra(EXTRA_GOES, Long.MAX_VALUE)) {
       // The rest is over and its alarm late. The workout goes on.
       if (!FocusLiveRenderer.workoutPosted(app)) draw(app)
       return
     }
     prefs(app).edit().putString(KEY_AWAY, workout.session).apply()
-    dismiss(app)
+    dismissNow(app)
   }
 
   /** The alarm, the screen, or a new accent colour. */
-  @Synchronized
-  fun redraw(context: Context) {
+  fun redraw(context: Context, done: () -> Unit = {}) {
     val app = context.applicationContext
+    later(done) { redrawNow(app) }
+  }
+
+  private fun redrawNow(app: Context) {
     alarmAt = 0L
     if (load(app) == null) return
     val prefs = prefs(app)
     // Taken down by the owner without a word (Active apps > Stop), it comes back only with the app.
     if (!FocusLiveRenderer.workoutPosted(app) &&
-      !mayReturn(prefs.getLong(KEY_EXPIRES, 0L), prefs.getBoolean(KEY_HELD, false), System.currentTimeMillis())) {
+      !mayReturn(prefs.number(KEY_EXPIRES), prefs.flag(KEY_HELD), System.currentTimeMillis())) {
       // Its group may have been left behind.
       FocusLiveRenderer.cancelWorkout(app)
       return
@@ -230,10 +280,9 @@ internal object WorkoutLive {
     if (!FocusLiveRenderer.chipNeedsText && drawing == null) return
     val app = context.applicationContext
     leftAt = if (FocusOverlay.isAppVisible) 0L else SystemClock.elapsedRealtime()
-    main.post { runCatching { appMovedNow(app) } }
+    later { appMovedNow(app) }
   }
 
-  @Synchronized
   private fun appMovedNow(app: Context) {
     val workout = load(app) ?: return
     if (drawing == null && !workout.rests(System.currentTimeMillis())) return
@@ -251,16 +300,15 @@ internal object WorkoutLive {
   @Volatile private var drawing: Context? = null
   private val tick = Runnable { runCatching { onTick() } }
 
-  @Synchronized
   private fun onTick() {
     val app = drawing ?: return
     if (load(app) != null) draw(app)
   }
 
   private fun again(app: Context, wait: Long) {
-    main.removeCallbacks(tick)
+    queue.removeCallbacks(tick)
     drawing = app
-    main.postDelayed(tick, wait)
+    queue.postDelayed(tick, wait)
   }
 
   /** Whether the seconds are worth counting now: a rest about to end, the screen on and Dayframe not in front. */
@@ -292,14 +340,14 @@ internal object WorkoutLive {
     val next = nextWorkoutDraw(workout, now, minutes = FocusLiveRenderer.chipNeedsText)
     schedule(app, next)
     followScreen(app, FocusLiveRenderer.chipNeedsText && workoutCountsSeconds(workout, now) && !FocusOverlay.isAppVisible)
-    main.removeCallbacks(tick)
+    queue.removeCallbacks(tick)
     drawing = null
     if (seconds) again(app, nextRestSecond(workout, now)) else if (isNear(next, now)) again(app, next - now)
     return true
   }
 
   private fun takeDown(app: Context) {
-    main.removeCallbacks(tick)
+    queue.removeCallbacks(tick)
     drawing = null
     drawnAt = 0L
     buttons = emptyList()
@@ -315,7 +363,7 @@ internal object WorkoutLive {
   private fun remember(app: Context, expiresAt: Long) {
     val prefs = prefs(app)
     val held = service != null
-    if (prefs.getLong(KEY_EXPIRES, 0L) == expiresAt && prefs.getBoolean(KEY_HELD, false) == held) return
+    if (prefs.number(KEY_EXPIRES) == expiresAt && prefs.flag(KEY_HELD) == held) return
     prefs.edit().putLong(KEY_EXPIRES, expiresAt).putBoolean(KEY_HELD, held).apply()
   }
 
@@ -334,7 +382,7 @@ internal object WorkoutLive {
     if (!wanted) return
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent?) {
-        runCatching { redraw(context) }
+        redraw(context)
       }
     }
     val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
@@ -365,7 +413,7 @@ internal object WorkoutLive {
   /** The set or rest is its data, so a press on an older notification says which one that was for. */
   private fun pressIntent(app: Context, workout: Workout, button: WorkoutButton) = broadcast(app, REQ_PRESS,
     receiver(app, FocusLiveActionReceiver.ACTION_WORKOUT_PRESS + button.kind.word)
-      .setData(Uri.fromParts("workout", workout.session, button.key)).addFlags(Intent.FLAG_RECEIVER_FOREGROUND))
+      .setData(Uri.fromParts("workout", workout.session, button.name)).addFlags(Intent.FLAG_RECEIVER_FOREGROUND))
 
   /** Also the way back to minutes for a process ended in the middle of a rest. */
   private fun schedule(app: Context, at: Long) {
@@ -376,8 +424,9 @@ internal object WorkoutLive {
   }
 
   /** The service is there. The rest may be over by now, the app back or the screen off. */
-  @Synchronized
-  fun hold(next: WorkoutRestService) {
+  fun hold(next: WorkoutRestService) = queue.post { runCatching { holdNow(next) }.onFailure { next.stopSelf() } }
+
+  private fun holdNow(next: WorkoutRestService) {
     val app = next.applicationContext
     val now = System.currentTimeMillis()
     val workout = load(app)?.takeIf { counts(app, it) && FocusLiveRenderer.canShow(app) }
@@ -398,15 +447,13 @@ internal object WorkoutLive {
   }
 
   /** Its 3 minutes are over. Seconds go on only if something else keeps the process awake. */
-  @Synchronized
-  fun timedOut(ended: WorkoutRestService) {
+  fun timedOut(ended: WorkoutRestService) = later {
     if (service === ended) release(remove = false)
     val app = ended.applicationContext
     if (load(app) != null) draw(app)
   }
 
-  @Synchronized
-  fun gone(ended: WorkoutRestService) {
+  fun gone(ended: WorkoutRestService) = later {
     if (service === ended) service = null
   }
 
@@ -425,14 +472,15 @@ class WorkoutRestService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    runCatching { WorkoutLive.hold(this) }.onFailure { stopSelf() }
+    WorkoutLive.hold(this)
     return START_NOT_STICKY
   }
 
-  /** Not stopping here within seconds would be an "app not responding". */
+  /** Not stopping here within seconds would be an "app not responding": it waits for nothing. The notification stays. */
   override fun onTimeout(startId: Int) {
-    runCatching { WorkoutLive.timedOut(this) }
+    runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH) }
     stopSelf()
+    WorkoutLive.timedOut(this)
   }
 
   override fun onDestroy() {

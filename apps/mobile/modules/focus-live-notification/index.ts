@@ -53,10 +53,12 @@ export interface WorkoutPress {
   /** Counts up with each press. */
   n: number;
   kind: 'done' | 'skip' | 'rest';
-  /** The workout it was made in. */
+  /** The workout it was made in, as `showWorkout` named it. */
   session: string;
   /** The set, or for `rest` the start of the rest that was ended. */
   key: string;
+  /** What the button said it records (`workoutSteps`). Empty for `rest`. */
+  print: string;
   at: number;
 }
 
@@ -93,8 +95,8 @@ interface FocusLiveNotificationNativeModule {
   dismissWorkout?(): void;
   /** The presses not yet answered with `workoutPressesDone`, in order. Both missing in 3.10.0 and older. */
   workoutPresses?(): WorkoutPress[];
-  /** All up to `n` are saved in the workout, or their workout is over. */
-  workoutPressesDone?(n: number): void;
+  /** These are saved in the workout, or their workout is over. */
+  workoutPressesDone?(ns: number[]): void;
   /** The button tapped for `session` within the last minute while no screen could answer it, once (missing in 3.9.0 and older). */
   takeAction?(session: string): { action: FocusLiveAction; at: number } | null;
   /** The app's accent now, for a routine run's notification (missing before 3.0.2). */
