@@ -210,8 +210,9 @@ function HabitAdjustSheetBody({
   );
 
   return (
-    // Large text on a small phone: 삭제 at the end is reached by scrolling.
-    <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+    // Large text on a small phone: 삭제 at the end is reached by scrolling. Not while a number is typed: the keyboard and a
+    // long name could squeeze the field to nothing.
+    <ScrollView style={{ flexShrink: typing ? 0 : 1 }} keyboardShouldPersistTaps="handled">
       {isMultiDaily ? (
         <View style={{ gap: space.sm, paddingBottom: space.sm }}>
           {typing ? (
