@@ -159,9 +159,13 @@ test('운동 · a card says 초 for a timed set, and nothing for a set without a
   const w = { ...base, attachment: workoutAttachment(saveEntry(new Map(), core), owner, day, 'UTC', 0, undefined, programs) };
   const detail = (id: string, params: Record<string, string>) => ask(w, ['edit_workout_routine', id, params]).actions[0].operation!.detail;
   assert.equal(detail('plan-0-0-0', { exercise_sets: 'x45, x45' }), '플랭크 · 30초, 30초 · 세트 사이 휴식 60초 → 플랭크 · 45, 45 · 세트 사이 휴식 60초');
-  // With another number of sets the saved routine counts repetitions again.
-  assert.match(detail('plan-0-0-0', { exercise_sets: 'x45' }), /30초, 30초 .* → 플랭크 · 45회 /);
+  assert.match(detail('plan-0-0-0', { exercise_sets: 'x45' }), /30초, 30초 .* → 플랭크 · 45 · /);
   assert.equal(detail('plan-0-1-0', { exercise_rest: '90' }), '빈 운동 · 2세트 · 세트 사이 휴식 60초 → 빈 운동 · 2세트 · 세트 사이 휴식 90초');
+  // Which sets have a target, and how many there are, is always seen.
+  const mixed = plan('p4', '섞인 날', [[exerciseLabel('밀기'), [['', '10', 60, false], ['', '', 60, false], ['', '', 60, false]]]]);
+  const other = { ...base, attachment: workoutAttachment(saveEntry(new Map(), mixed), owner, day, 'UTC', 0) };
+  assert.equal(ask(other, ['edit_workout_routine', 'plan-0-0-0', { exercise_sets: 'x10' }]).actions[0].operation!.detail,
+    '밀기 · 10회, –, – · 세트 사이 휴식 60초 → 밀기 · 10회 · 세트 사이 휴식 60초');
   // The same exercise once more may turn the held one into repetitions, so the card promises no unit.
   assert.match(detail('plan-0-0-0', { exercise_note: '배에 힘' }), /30초, 30초 .* → 플랭크 · 30, 30 /);
 });
