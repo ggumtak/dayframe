@@ -187,6 +187,17 @@ const list = [
     page => shows(page, NOTES, false), page => says(page, copy.all),
     async page => assert.ok((await named(page, '기한 지난 할 일 4개 펼치기').innerText()).includes('4')),
   )] },
+  // Multi-select has its own delete: the two of 지난 일 are gone until it ends.
+  { name: 'od-select', prepare: mixed, steps: [unfold(4), { wait: 400 }, ...run(
+    page => says(page, copy.all), page => press(page, '더 보기'), page => press(page, '여러 개 선택'),
+    async page => {
+      for (const text of [copy.all, copy.pick]) assert.equal(await page.getByText(text, { exact: true }).filter({ visible: true }).count(), 0, text);
+      await named(page, '4개 모두 오늘로 옮기기').waitFor({ timeout: 2000 });
+    },
+  ), { snap: 'bar' }, ...run(
+    page => press(page, '여러 날에 나누어 배정하기'), page => says(page, '일정 분산'),
+    async page => assert.equal(await page.getByText(copy.all, { exact: true }).filter({ visible: true }).count(), 0),
+  )] },
   // Closing deletes nothing, and the timetable reaches both through 일정 분산.
   { name: 'od-timetable', prepare: mixed, steps: [...run(watch), { click: { label: '시간표 보기' } }, { wait: 500 }, ...run(
     page => page.getByLabel(/지난 (할 )?일 4/).filter({ visible: true }).first().click({ timeout: 4000 }), page => says(page, copy.all),
