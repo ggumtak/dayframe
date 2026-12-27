@@ -37,7 +37,8 @@ export function holdReveal(list: ScrollRef, dragging: boolean) {
 
 /**
  * Keeps a field being typed in, down to `end` (its save button or its row), above the keyboard: when the keyboard opens
- * or changes height, when the list moves or changes size, and when `changed` moves the field. Never scrolls while all of it shows. Android scrolls to a field
+ * or changes height, when the list moves or changes size, and when `changed` moves the field, which may be up: a new
+ * subtask can raise its task in the smart order. Never scrolls while all of it shows. Android scrolls to a field
  * only as it takes the focus or a letter, and only to its text. Nothing runs unless the field has the focus.
  * Pass `scroll` where the caller itself renders the `ScreenKeyboardAvoid`.
  */
@@ -61,7 +62,7 @@ export function useRevealInput(
     own.current = null;
   }, [cancel]);
 
-  const reveal = useCallback(() => {
+  const reveal = useCallback((moved = false) => {
     if (!own.current) return;
     let waits = LAYOUT_FRAMES;
     const look = () => {
@@ -83,7 +84,7 @@ export function useRevealInput(
         content.measureInWindow((_cx, contentY) => field.measureInWindow((_fx, y) => last.measureInWindow((_lx, lastY, _lw, lastHeight) => {
           // With very large text the start of the field wins over its button.
           const delta = Math.min(y - top - GAP, lastY + lastHeight + GAP - bottom);
-          if (delta > 0) list.scrollTo({ y: top - contentY + delta, animated: false });
+          if (delta > 0 || (moved && y < top)) list.scrollTo({ y: top - contentY + delta, animated: false });
         })));
       });
     };
@@ -106,6 +107,6 @@ export function useRevealInput(
   }, [cancel, reveal, target]);
 
   useEffect(() => stop, [stop]);
-  useEffect(() => reveal(), [changed, reveal]);
-  return useMemo(() => ({ onFocus, onBlur: stop, reveal }), [onFocus, reveal, stop]);
+  useEffect(() => reveal(true), [changed, reveal]);
+  return useMemo(() => ({ onFocus, onBlur: stop, reveal: () => reveal() }), [onFocus, reveal, stop]);
 }

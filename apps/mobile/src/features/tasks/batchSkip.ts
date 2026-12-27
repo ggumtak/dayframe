@@ -4,6 +4,8 @@ import type { UpdateTaskVars, useTaskActions } from '@/data/tasks';
 import { sameInstant, Temporal } from '@/lib/dates';
 import { nextOccurrence, occurrenceFloor, type Task } from '@/lib/shared';
 
+import { occurrenceBack } from './scheduleUndo';
+
 export function patchCachedOccurrenceAt(taskId: string, occurrenceAt: string | null, expectedDueAt: string | null) {
   setTimeout(() => {
     queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
@@ -51,11 +53,8 @@ export function batchSkip(recurringSelected: readonly Task[], actions: Pick<Retu
       const result = status.get(patch);
       // A queued skip can be undone even before its optimistic date appears.
       if (result === 'error' || (result !== 'pending' && !sameInstant(dates.get(id) ?? null, patch.due_at))) continue;
-      actions.update(id, {
-        due_at: patch.expected_due_at,
-        expected_due_at: patch.due_at,
-        preserve_recurrence: true,
-      });
+      const before = { due_at: patch.expected_due_at, occurrence_at: previousOccurrenceAt };
+      for (const back of occurrenceBack(before, patch.due_at)) actions.update(id, back);
       patchCachedOccurrenceAt(id, previousOccurrenceAt, patch.expected_due_at);
     }
   };

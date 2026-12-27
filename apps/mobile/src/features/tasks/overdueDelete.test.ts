@@ -275,11 +275,12 @@ test('mixed selection skips immediately and one undo restores both, even offline
   t.mock.timers.tick(0);
   assert.deepEqual([shown(), cached('r'), waiting(), sent()], [ids, before, [], []]);
   const queue = client.getMutationCache().getAll();
-  assert.deepEqual(queue.map(m => [m.options.mutationKey, m.meta]), [[writes.updateTask, undefined], [writes.updateTask, undefined]]);
+  // The skip, and the way back over the day the occurrence had been moved off.
+  assert.deepEqual(queue.map(m => [m.options.mutationKey, m.meta]), Array(3).fill([writes.updateTask, undefined]));
   online = true;
   t.mock.timers.tick(5);
   await tick();
-  assert.deepEqual(sent(), ['PATCH /tasks/r', 'PATCH /tasks/r']);
+  assert.deepEqual(sent(), Array(3).fill('PATCH /tasks/r'));
   assert.equal(server.get('r')?.due_at, day(-1));
 });
 

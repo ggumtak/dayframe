@@ -234,6 +234,25 @@ test('a field that already shows is never scrolled, and typing scrolls nothing',
   await p.unmount();
 });
 
+test('a field that adding a row carried above the list, as its task rises in the smart order, is followed there', async () => {
+  const p = phone();
+  p.world.above = 40;
+  await p.draw();
+  await p.focus();
+  await p.keyboard(KEYBOARD);
+  assert.ok(p.shown());
+  p.world.subtasks += 1;
+  p.world.above = 4;
+  await p.draw();
+  assert.ok(p.shown(), 'after the task moved up');
+  // Scrolled away by hand, a new height of the list or the keyboard does not pull it back down.
+  await p.drag(200);
+  const scrolls = p.world.scrolled.length;
+  await p.keyboard(KEYBOARD - 10);
+  assert.equal(p.world.scrolled.length, scrolls);
+  await p.unmount();
+});
+
 test('a row costs nothing until its field has the focus', async () => {
   const p = phone();
   await p.draw();

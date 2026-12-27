@@ -6,10 +6,25 @@ import type { Task, TaskPatch } from '../../lib/shared.ts';
 
 export interface ScheduleUndo {
   patch: TaskPatch;
-  /** A second patch to send after it (see `restoredSchedule`). */
+  /** A second patch to send after it (see `restoredSchedule` and `occurrenceBack`). */
   then?: TaskPatch;
   /** The occurrence slot to put back in the cache when only this occurrence was moved. */
   occurrenceAt?: string | null;
+}
+
+const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
+
+/**
+ * The moves, in order, that take one occurrence of a repeat from `at` back to where `before` had it. A skip, a completion
+ * or a move onto another slot of the series forgets the slot this occurrence came from. Moved straight back, "every
+ * Friday, this week on Wednesday" would take next Friday for that slot, and completing it would skip that Friday too. So a
+ * moved occurrence goes back over its own slot, which is remembered again as it leaves it.
+ */
+export function occurrenceBack(before: Pick<Task, 'occurrence_at'> & { due_at: string }, at: string): Extract<TaskPatch, { preserve_recurrence: true }>[] {
+  const { due_at, occurrence_at: slot } = before;
+  const move = (to: string, from: string) => ({ due_at: to, expected_due_at: from, preserve_recurrence: true as const });
+  if (!slot || same(slot, due_at) || same(slot, at)) return [move(due_at, at)];
+  return [move(slot, at), move(due_at, slot)];
 }
 
 type ScheduleFields = Pick<Task, 'due_at' | 'all_day' | 'recurrence_rule' | 'recurrence_mode' | 'recurrence_local_time' | 'occurrence_at'>;
@@ -68,7 +83,7 @@ export function scheduleEdit(
       const move = (at: string, expected_due_at: string): TaskPatch => ({ due_at: at, expected_due_at, preserve_recurrence: true });
       return {
         patches: [...others(rest), move(due_at, before.due_at)],
-        back: [...others(revert), move(before.due_at, due_at)],
+        back: [...others(revert), ...occurrenceBack({ due_at: before.due_at, occurrence_at: before.occurrence_at }, due_at)],
       };
     }
   }
@@ -83,10 +98,8 @@ export function scheduleEdit(
  */
 export function scheduleUndo(before: ScheduleFields, current: ScheduleFields | undefined): ScheduleUndo {
   if (before.recurrence_rule && before.due_at && current?.due_at && sameSeries(before, current)) {
-    return {
-      patch: { due_at: before.due_at, expected_due_at: current.due_at, preserve_recurrence: true },
-      occurrenceAt: before.occurrence_at ?? null,
-    };
+    const [patch, then] = occurrenceBack({ due_at: before.due_at, occurrence_at: before.occurrence_at }, current.due_at);
+    return { patch, ...(then && { then }), occurrenceAt: before.occurrence_at ?? null };
   }
   const [patch, then] = restoredSchedule(before);
   return then ? { patch, then } : { patch };

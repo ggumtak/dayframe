@@ -56,7 +56,7 @@ import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
-import { restoredSchedule, seriesPatches } from './scheduleUndo';
+import { occurrenceBack, restoredSchedule, seriesPatches } from './scheduleUndo';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
 import type { TaskSelection } from './useTaskSelection';
 
@@ -434,11 +434,8 @@ export function BatchBar({
         for (const entry of entries) {
           if (entry.usedPreserve && entry.previous.due_at) {
             const current = cached.find((item) => item.id === entry.id);
-            actions.update(entry.id, {
-              due_at: entry.previous.due_at,
-              expected_due_at: current?.due_at ?? entry.movedDueAt ?? entry.previous.due_at,
-              preserve_recurrence: true,
-            });
+            const before = { due_at: entry.previous.due_at, occurrence_at: entry.previous.occurrence_at };
+            for (const back of occurrenceBack(before, current?.due_at ?? entry.movedDueAt ?? before.due_at)) actions.update(entry.id, back);
             patchCachedOccurrenceAt(entry.id, entry.previous.occurrence_at ?? null, entry.previous.due_at);
           } else {
             for (const patch of restoredSchedule(entry.previous)) actions.update(entry.id, patch);

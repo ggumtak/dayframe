@@ -25,7 +25,7 @@ import { radius, space, type, useTheme } from '@/theme';
 
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
 import { parseTypedTime, timeInputText } from './timeInput';
-import { restoredSchedule, seriesPatches } from './scheduleUndo';
+import { occurrenceBack, restoredSchedule, seriesPatches } from './scheduleUndo';
 import { localTimeString, type RescheduleOptions, schedulePatch } from './useTaskFlow';
 
 const PLACEHOLDER = '⁣';
@@ -378,11 +378,8 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
       onAction: () => {
         if (parsedText.preserveOneOccurrence && prevSnapshot.due_at) {
           const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
-          actions.update(task.id, {
-            due_at: prevSnapshot.due_at,
-            expected_due_at: live?.due_at ?? parsedText.movedDueAt ?? prevSnapshot.due_at,
-            preserve_recurrence: true,
-          });
+          const before = { due_at: prevSnapshot.due_at, occurrence_at: prevSnapshot.occurrence_at };
+          for (const back of occurrenceBack(before, live?.due_at ?? parsedText.movedDueAt ?? before.due_at)) actions.update(task.id, back);
           if (prevSnapshot.occurrence_at) {
             queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
               item.id === task.id ? { ...item, occurrence_at: prevSnapshot.occurrence_at } : item

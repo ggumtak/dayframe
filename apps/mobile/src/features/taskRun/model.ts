@@ -3,6 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { sameInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Task } from '../../lib/shared.ts';
 import { nextRoundId } from '../focus/model.ts';
+import type { TaskLinks } from '../tasks/taskChain.ts';
 
 export type Step = { id: string; due: string };
 export type TaskRun = {
@@ -76,6 +77,29 @@ export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: 
 
 export function advance(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string> = none) {
   return nextOpen({ ...begin(run, null), index: run.index + 1 }, tasks, checks);
+}
+
+/**
+ * 건너뛰기 starts the next task at once, so it passes the ones that wait for a task the run left open ("A 완료 후" with A
+ * skipped). With only those left the run goes nowhere: it waits at the first one until the owner asks.
+ */
+export function skip(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string>, links: TaskLinks) {
+  const left = new Set(run.steps.slice(0, run.index + 1).filter(({ id, due }) => {
+    const task = tasks.get(id);
+    return task && !task.completed_at && sameInstant(task.due_at, due);
+  }).map(step => step.id));
+  const waits = (id: string) => {
+    const seen = new Set<string>();
+    for (let link = links[id]; link?.kind === 'task' && !seen.has(link.id); link = links[link.id]) {
+      if (left.has(link.id)) return true;
+      if (!tasks.has(link.id)) return false;
+      seen.add(link.id);
+    }
+    return false;
+  };
+  let next = advance(run, tasks, checks);
+  while (next.index < next.steps.length && waits(next.steps[next.index].id)) next = advance(next, tasks, checks);
+  return next;
 }
 
 /** The run with a session of its own, or none, and nothing left over from the one before. */

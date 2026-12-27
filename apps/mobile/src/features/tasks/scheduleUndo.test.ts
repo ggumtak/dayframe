@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { nextOccurrence, occurrenceFloor, movedOccurrenceSlot } from '../../../../../supabase/functions/api/schedule.ts';
 import { applyOptimisticTaskPatch } from '../../data/optimistic.ts';
 import type { Task, TaskPatch } from '../../lib/shared.ts';
-import { postponeTarget, restoredSchedule, scheduleEdit, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo.ts';
+import { occurrenceBack, postponeTarget, restoredSchedule, scheduleEdit, scheduleUndo, seriesPatches, timeChangeScope } from './scheduleUndo.ts';
 
 const oneOff = {
   due_at: '2026-11-30T00:00:00Z', all_day: true, recurrence_rule: null, recurrence_mode: 'schedule' as const,
@@ -132,6 +132,36 @@ test("에일리's move of a repeat to another day moves this occurrence only, as
   for (const change of [{ ...tomorrow, recurrence_rule: 'FREQ=WEEKLY' }, { ...tomorrow, due_at: '2026-12-01T05:00:00Z' }]) {
     assert.equal(scheduleEdit(task, change, {}).patches[0].preserve_recurrence, undefined);
   }
+});
+
+test('undo of a skip, a check or a move of an occurrence that had been moved puts its own slot back on the server too', () => {
+  // Every Friday, this week's done early on Wednesday.
+  const friday = '2026-12-04T01:00:00Z', wednesday = '2026-12-02T01:00:00Z', next = '2026-12-11T01:00:00Z';
+  const moved = {
+    ...weekly, id: 't', timezone: 'Asia/Seoul', recurrence_rule: 'FREQ=WEEKLY', recurrence_anchor_at: '2026-11-06T01:00:00Z',
+    due_at: wednesday, occurrence_at: friday,
+  } as Task;
+  const apply = (task: Task, patch: TaskPatch) => {
+    assert.equal(Date.parse(patch.expected_due_at!), Date.parse(task.due_at!), 'the server refuses a move from another date');
+    return applyOptimisticTaskPatch(task, patch, movedOccurrenceSlot);
+  };
+  const after = (task: Task) => nextOccurrence(task.recurrence_rule!, task.timezone, task.recurrence_anchor_at!,
+    occurrenceFloor(task, Temporal.Instant.from('2026-12-02T02:00:00Z')), task.all_day, task.recurrence_local_time);
+  assert.equal(after(moved), next);
+  // A skip and a completion both land on the next slot.
+  const gone: Task = { ...moved, due_at: next, occurrence_at: null };
+  const flow = scheduleUndo(moved, gone);
+  for (const back of [occurrenceBack({ due_at: wednesday, occurrence_at: friday }, next), [flow.patch, flow.then!]]) {
+    const undone = back.reduce(apply, gone);
+    assert.deepEqual([undone.due_at, undone.occurrence_at, after(undone)], [wednesday, friday, next]);
+  }
+  const toNext = { due_at: next, all_day: false, recurrence_local_time: '10:00:00' };
+  const { patches, back } = scheduleEdit(moved, toNext, {});
+  const undone = back.reduce(apply, patches.reduce(apply, moved));
+  assert.deepEqual([undone.due_at, undone.occurrence_at], [wednesday, friday]);
+  // On its own slot, or with nothing remembered, one move is enough.
+  assert.equal(occurrenceBack({ due_at: friday, occurrence_at: null }, next).length, 1);
+  assert.equal(occurrenceBack({ due_at: wednesday, occurrence_at: friday }, friday).length, 1);
 });
 
 test('a task gone from the open list still gets a full patch', () => {
