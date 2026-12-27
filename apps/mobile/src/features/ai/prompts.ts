@@ -560,10 +560,32 @@ const FEEDBACK_TOPIC = new RegExp([
 // A bare confirmation such as 응 그대로 저장해 줘 says nothing else, so it is about the turns before it.
 const CONFIRMATION = /오늘|어제|거|응|네|넵|좋아|그래|맞아|그렇게|그대로|이대로|그걸로|이걸로|그걸|이걸|그거|이거|저장|적어|기록|지워|삭제|수정|바꿔|반영|적용|다시|해|줘|주세요|요|로|\b(?:yes|ok|please|save|erase|delete|it|that)\b|[\s,.!?~]/gi;
 
+// Names in the app that were reworded, back to what they were called. The matchers below look for everyday words such as
+// 연결, 루틴 or 집중; without this a new name holding one of them would send the phone's app list, or private writing,
+// where the old name did not (renamed.test.ts). Longer names first.
+const RENAMED: readonly (readonly [RegExp, string])[] = [
+  [/번갈아\s*집중/g, '교차 뽀모도로'],
+  [/(?:AI\s*)?연결\s*키/gi, 'API 키'],
+  [/루틴\s*메모/g, '비고'],
+  [/루틴\s*순서/g, '분할 순서'],
+  [/보관\s*루틴/g, '보관본'],
+  [/집중할\s*일\s*바꾸기/g, '대상 전환'],
+  [/이어서\s*실행하기/g, '뒤에 이어붙이기'],
+  [/더\s*많은\s*설정/g, '더 많은 옵션'],
+  [/일기와\s*일정\s*돌아보기/g, '일기와 피드백'],
+  [/일기\s*·\s*돌아보기/g, '일기·피드백'],
+  [/일정\s*돌아보기/g, '스케줄 피드백'],
+  [/(오늘|어제)\s*돌아보기/g, '$1 피드백'],
+  [/빈\s*시간에\s*넣/g, '빈 시간 배치'],
+  [/자동으로\s*넣기/g, '자동 배치'],
+  [/터치\s*진동/g, '진동 피드백'],
+];
+const withFormerNames = (text: string) => RENAMED.reduce((out, [name, former]) => out.replace(name, former), text);
+
 export function needsScheduleFeedback(text: string, history: readonly { text: string; localOnly?: boolean }[]) {
-  if (FEEDBACK_TOPIC.test(text)) return true;
+  if (FEEDBACK_TOPIC.test(withFormerNames(text))) return true;
   if (!text.trim() || text.replace(CONFIRMATION, '')) return false;
-  return history.slice(-RECENT_HISTORY_FULL_TURNS).some(turn => !turn.localOnly && FEEDBACK_TOPIC.test(turn.text));
+  return history.slice(-RECENT_HISTORY_FULL_TURNS).some(turn => !turn.localOnly && FEEDBACK_TOPIC.test(withFormerNames(turn.text)));
 }
 
 const INSTALLED_APPS_RE =
@@ -574,21 +596,21 @@ export function needsInstalledApps(
   text: string,
   history?: readonly { role: 'user' | 'assistant'; text: string }[],
 ): boolean {
-  if (INSTALLED_APPS_RE.test(text)) return true;
+  if (INSTALLED_APPS_RE.test(withFormerNames(text))) return true;
   if (!history?.length) return false;
   const recent = history.slice(-RECENT_HISTORY_FULL_TURNS);
-  return recent.some((turn) => INSTALLED_APPS_RE.test(turn.text));
+  return recent.some((turn) => INSTALLED_APPS_RE.test(withFormerNames(turn.text)));
 }
 
 const MEDIUM_EFFORT_RE =
-  /계획|정리|분석|최적화|추천|리뷰|회고|비교|일정\s*짜|루틴\s*짜|루틴\s*설계|시간표|스케줄\s*짜|배치|조정|재배치|전체|모두|전부|다\s*바꿔|다\s*옮겨|교차\s*뽀모도로|번갈아|로테이션|연결해|이어서|패턴|어떻게\s*하면|개선|조언|피드백|plan|optimi[sz]|analy[sz]|review|compar|schedul|routine|recommend/i;
+  /계획|정리|분석|최적화|추천|리뷰|회고|비교|일정\s*짜|루틴\s*짜|루틴\s*설계|시간표|스케줄\s*짜|배치|조정|재배치|전체|모두|전부|다\s*바꿔|다\s*옮겨|교차\s*뽀모도로|번갈아|로테이션|연결해|이어서|패턴|어떻게\s*하면|개선|조언|피드백|습관\s*갤러리|plan|optimi[sz]|analy[sz]|review|compar|schedul|routine|recommend/i;
 
 /** Picks `'low'` for straightforward direct requests and `'medium'` for planning, analysis, or complex prompts. */
 export function pickAskEffort(text: string): 'low' | 'medium' {
   const trimmed = text.trim();
   if (!trimmed) return 'low';
   if (trimmed.length > 120 || trimmed.includes('\n')) return 'medium';
-  if (MEDIUM_EFFORT_RE.test(trimmed)) return 'medium';
+  if (MEDIUM_EFFORT_RE.test(withFormerNames(trimmed))) return 'medium';
   return 'low';
 }
 

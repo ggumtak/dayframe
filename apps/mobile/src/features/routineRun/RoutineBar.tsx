@@ -608,7 +608,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
             <Row
               icon="layers"
               label="오늘 남은 루틴 모두 이어서 시작"
-              detail={`${visibleChoiceRows.length}개 순서대로`}
+              detail={`${visibleChoiceRows.length}개 순서대로`} detailBelow
               onPress={() => {
                 setChoosing(false);
                 if (startAllOpenRoutines(longBreakRule)) haptic.success();
@@ -662,7 +662,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
             <Row
               icon="repeat"
               label="번갈아 집중 만들기"
-              detail="과목·습관을 번갈아 집중"
+              detail="과목·습관을 번갈아 집중" detailBelow
               onPress={() => {
                 haptic.tap();
                 setChoosing(false);

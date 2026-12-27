@@ -2123,7 +2123,7 @@ export default function AskAssistant() {
           });
           appliedActions.current.add(ordered[0]);
           setAskRoomDrafts(targetRoomId, null);
-          showToast(programAi.saved, { why: 'unseen' });
+          showToast(program.saved, { why: 'unseen' });
           return { appliedCount: 1, showedToast: true };
         } catch {
           showToast(programAi.stale, { tone: 'error' });

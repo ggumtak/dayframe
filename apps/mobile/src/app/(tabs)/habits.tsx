@@ -1337,7 +1337,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             <Row
               leading={<Icon name="repeat" size={20} color={colors.accentText} />}
               label="번갈아 집중 만들기"
-              detail="습관과 과목을 번갈아 집중"
+              detail="습관과 과목을 번갈아 집중" detailBelow
               onPress={() => fromMenu(() => {
                 haptic.tap();
                 openNewRotation();

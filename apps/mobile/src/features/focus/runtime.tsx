@@ -1011,7 +1011,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const listening = guard?.listenerEnabled?.() ?? false;
     if (quiet !== 'off' && guard?.openListenerSettings && !dndAccessAsked && !listening && !(quiet === 'dnd' && dnd?.hasAccess())) {
       dndAccessAsked = true;
-      showToast(quiet === 'dnd' ? '방해 금지 권한을 허용하면 집중 중에 자동으로 켜져요.' : '알림 읽기 권한을 허용하면 집중 중에 다른 앱 알림을 숨겨요.', {
+      showToast(quiet === 'dnd' ? '방해 금지 권한을 허용하면 집중 중에 자동으로 켜져요.' : '알림 읽기 권한을 허용하면 집중 중에 온 알림을 읽고 치워 둬요. 내용은 이 휴대폰에만 저장했다가 끝나면 다시 보여 줘요.', {
         actionLabel: '허용',
         onAction: () => {
           try {

@@ -133,7 +133,7 @@ export default function Account() {
       </SettingsGroup>
 
       <ConfirmSheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?"
-        message="로그아웃하면 이 기기에서 아직 동기화되지 않은 데이터와 임시 저장 내용이 지워져요. 버킷리스트와 이 기기에 가져온 기록은 남고, 같은 계정으로 다시 로그인하면 볼 수 있어요."
+        message="로그아웃하면 아직 동기화되지 않은 할 일·습관 변경, 저장하지 않은 일기와 운동 루틴 수정 내용이 이 기기에서 지워져요. 진행 중인 운동 기록, 버킷리스트, 이 기기로 가져온 기록은 남고, 같은 계정으로 다시 로그인하면 볼 수 있어요."
         confirmLabel="로그아웃" icon="log-out" onConfirm={() => void handleSignOut()} />
       <ConfirmSheet visible={unsent.open} onClose={() => setUnsent(({ left }) => ({ open: false, left }))}
         title={unsentCopy.title(unsent.left)} message={unsentCopy.message(unsent.left)}

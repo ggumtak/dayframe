@@ -34,6 +34,8 @@ export type ProgramTargets = {
 type Change = (pair: WorkoutPair) => WorkoutPair;
 export type ProgramEdit = {
   kind: 'set_workout_program'; title: string; detail: string;
+  /** Said once it is saved. */
+  saved: string;
   apply: (pair: WorkoutPair, owner: string, date: string) => WorkoutPair;
 };
 
@@ -147,10 +149,10 @@ export function previewProgram(t: ProgramTargets, excerpt: string, id: string, f
   }
   const only = (...keys: string[]) => check([...fields.keys()].every(k => k === 'workout_action' || keys.includes(k)));
   const shown = (v: object) => excerpt.includes(JSON.stringify(v));
-  function propose(title: string, detail: string, change: Change): ProgramEdit {
+  function propose(done: keyof typeof ui.saved, title: string, detail: string, change: Change): ProgramEdit {
     // Validate and quota-check the entire proposed edit before showing it.
     change(pair);
-    return { kind: 'set_workout_program', title, detail, apply(fresh, owner, date) {
+    return { kind: 'set_workout_program', title, detail, saved: ui.saved[done], apply(fresh, owner, date) {
       check(owner === t.owner && date === today);
       // A sync acknowledgement may replace the envelope, never its content.
       check(programs.size === fresh.programs.size);
@@ -171,7 +173,7 @@ export function previewProgram(t: ProgramTargets, excerpt: string, id: string, f
       const entries = keys.filter(k => fields.has(k)).map(k => [k, num(k)] as const);
       check(entries.length);
       const row = { id: uid(), date: today, ...Object.fromEntries(entries) };
-      return propose(today + ' · ' + (ready ? ui.ready : ui.max),
+      return propose(action, today + ' · ' + (ready ? ui.ready : ui.max),
         entries.map(([k, v]) => labels[k] + ' ' + v + (k.endsWith('Kg') ? ' kg' : '/10')).join(' · '),
         fresh => ({ ...fresh, programs: ready ? saveReadiness(fresh.programs, row as Readiness) : saveMax(fresh.programs, row as OneRM) }));
     }
@@ -195,7 +197,7 @@ export function previewProgram(t: ProgramTargets, excerpt: string, id: string, f
       const to = next.progress.find(p => p.id === id)?.next;
       const detail = [action !== 'activate' && from && copy.when(from), to ? copy.when(to) : copy.finished]
         .filter(Boolean).join(' → ');
-      return propose(card.name + ' · ' + ui[action], action === 'advance'
+      return propose(action, card.name + ' · ' + ui[action], action === 'advance'
         ? detail + '\n' + ui.confirmAdvance(t.current!.blocks.flat().reduce((n, e) => n + e.sets.filter(s => s.done).length, 0)) : detail,
       fresh => ({ ...fresh, programs: saveIndex(fresh.programs, before, next) }));
     }
@@ -232,8 +234,9 @@ export function previewProgram(t: ProgramTargets, excerpt: string, id: string, f
     const after = next.blocks[block][exercise];
     const detail = 'memo' in patch ? ui.memo + ' · ' + patch.memo
       : ui.set(patch.set) + '\n' + describeSet(ex, patch.set) + ' → ' + describeSet(after, patch.set);
-    return propose([log.date, slot.view.time, log.name, exercisePosition(slot.view.position), ex.name].filter(Boolean).join(' · '),
-      (before || 'basis' in log ? ui.editLog : ui.newLog) + '\n' + detail, fresh => {
+    const kept = before || 'basis' in log;
+    return propose(action === 'memo' ? 'memo' : kept ? 'editLog' : 'newLog', [log.date, slot.view.time, log.name, exercisePosition(slot.view.position), ex.name].filter(Boolean).join(' · '),
+      (kept ? ui.editLog : ui.newLog) + '\n' + detail, fresh => {
         let workouts = fresh.workouts;
         if ('basis' in next) {
           const basis = (log as SessionExtra).basis;

@@ -32,28 +32,30 @@ export interface SettingsScreen {
   /** Shown only on Android (it controls something only the Android app has). */
   androidOnly?: boolean;
   keywords: readonly string[];
+  /** Titles it had before, which still lead here like its own (화면 찾기 and the task search read them too). */
+  formerly?: readonly string[];
 }
 
 export const SETTINGS_HUB_ROUTE = '/settings';
 
 export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
-  { id: 'planning', title: planning.planningSettingsTitle, route: '/settings/planning', icon: 'sunrise', domain: 'tasks', keywords: [planning.planningTitle] },
+  { id: 'planning', title: planning.planningSettingsTitle, route: '/settings/planning', icon: 'sunrise', domain: 'tasks', keywords: [planning.planningTitle, ...planning.planningFormerly] },
   { id: 'account', title: '계정', route: '/settings/account', icon: 'user', domain: null, keywords: ['계정', '프로필', 'account'] },
-  { id: 'appearance', title: '화면 테마 · 표시', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', '테마 및 화면', 'theme', 'appearance'] },
-  { id: 'tabBar', title: '아래 탭 · 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '탭 바 및 시작 화면', '하단 탭', 'tab bar'] },
+  { id: 'appearance', title: '화면 테마 · 표시', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance'], formerly: ['테마 및 화면'] },
+  { id: 'tabBar', title: '아래 탭 · 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar'], formerly: ['탭 바 및 시작 화면'] },
   { id: 'today', title: '할 일 · 시간 기준', route: '/settings/today', icon: 'sun', domain: 'tasks', keywords: ['오늘', '할 일', '시간', '날짜', '출근', '쉬는 날'] },
-  { id: 'gestures', title: '빠른 추가 · 밀기 동작', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'] },
+  { id: 'gestures', title: '빠른 추가 · 밀기 동작', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'], formerly: ['빠른 추가 · 제스처'] },
   { id: 'focus', title: '집중 타이머 · 소리 · 알림', route: '/settings/focus', icon: 'target', domain: 'focus', keywords: ['집중', '타이머', 'focus', 'timer'] },
   {
     id: 'focusBlock', title: '앱 차단 · 루틴 허용 앱', route: '/focus-block', icon: 'shield', domain: 'focus', androidOnly: true,
     keywords: ['집중 앱 차단', '앱 차단', 'block'],
   },
   { id: 'reminders', title: '할 일 · 습관 알림', route: '/settings/reminders', icon: 'bell', domain: 'alerts', keywords: ['알림', '리마인더', 'reminder', 'notification'] },
-  { id: 'aiKey', title: '에일리 설정', route: '/ai-key', icon: 'key', domain: 'ai', keywords: ['AI 비서', 'AI 비서 설정', 'API 키', 'Anthropic', 'Claude'] },
-  { id: 'mcp', title: '외부 AI 연결', route: '/ai', icon: 'link', domain: 'ai', keywords: ['MCP', 'AI 연결', '외부 AI 연동 (MCP)', '커넥터', 'ChatGPT', 'Claude', '외부 AI 변경 되돌리기', '지난 일 이동', '지난 할 일 옮기기', '습관 기록 복원'] },
+  { id: 'aiKey', title: '에일리 설정', route: '/ai-key', icon: 'key', domain: 'ai', keywords: ['AI 비서', 'AI · 연동', 'API 키', 'Anthropic', 'Claude'], formerly: ['AI 비서 설정'] },
+  { id: 'mcp', title: '외부 AI 연결', route: '/ai', icon: 'link', domain: 'ai', keywords: ['MCP', 'AI 연결', 'AI · 연동', '커넥터', 'ChatGPT', 'Claude', '외부 AI 변경 되돌리기', '지난 일 이동', '지난 할 일 옮기기', '습관 기록 복원'], formerly: ['외부 AI 연동 (MCP)'] },
   { id: 'data', title: '데이터 · 백업 · 동기화', route: '/settings/data', icon: 'database', domain: 'data', keywords: ['데이터', '백업', '동기화', 'backup', 'sync'] },
   { id: 'keyboard', title: '키보드 단축키', route: '/settings/keyboard', icon: 'command', domain: 'data', keywords: ['키보드', '단축키', 'shortcut', 'keyboard'] },
-  { id: 'appUpdate', title: '앱 업데이트 · 정보', route: '/app-update', icon: 'download', domain: 'data', keywords: ['업데이트', '버전', '앱 정보', '앱 업데이트 및 정보', 'update', 'version'] },
+  { id: 'appUpdate', title: '앱 업데이트 · 정보', route: '/app-update', icon: 'download', domain: 'data', keywords: ['업데이트', '버전', '앱 정보', 'update', 'version'], formerly: ['앱 업데이트 및 정보'] },
 ];
 
 export interface SettingsEntry {
@@ -67,9 +69,9 @@ export interface SettingsEntry {
 
 /** Every individual setting, by the words someone would type to find it. */
 export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
-  { screen: 'planning', label: planning.planningEnabled, keywords: [planning.planningTitle] },
+  { screen: 'planning', label: planning.planningEnabled, keywords: [planning.planningTitle, ...planning.planningFormerly] },
   { screen: 'planning', label: planning.planningBoot },
-  { screen: 'planning', label: planning.planningCutoff },
+  { screen: 'planning', label: planning.planningCutoff, keywords: ['자동 해제 시각'] },
   { screen: 'account', label: '이메일', keywords: ['계정', '로그인', 'email'] },
   { screen: 'account', label: '표준 시간대', keywords: ['타임존', 'timezone', '지역'] },
   { screen: 'account', label: '로그아웃', keywords: ['sign out', 'logout', '계정 전환'] },
@@ -115,7 +117,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
 
   { screen: 'focusBlock', label: '집중 중 차단할 앱', keywords: ['차단', '유튜브', '인스타그램', '접근성', 'block'], androidOnly: true },
   { screen: 'focusBlock', label: '허용 앱', at: '허용 앱 · 집중 · 루틴 중 알림', keywords: ['루틴 실행', '루틴 허용 앱', 'routine'], androidOnly: true },
-  { screen: 'focusBlock', label: '집중 · 루틴 중 알림', keywords: ['알림 접근', '알림 숨기기', '방해 금지'], androidOnly: true },
+  { screen: 'focusBlock', label: '집중 · 루틴 중 알림', keywords: ['알림 읽기 권한', '알림 접근', '알림 숨기기', '방해 금지'], androidOnly: true },
   { screen: 'focusBlock', label: '휴식 · 일시정지 중에도 숨기기', keywords: ['휴식 중 알림', '일시정지 알림'], androidOnly: true },
 
   { screen: 'reminders', label: '할 일 알림', keywords: ['알림 켜기', '알림 끄기', 'notification', '알람'] },
@@ -216,7 +218,7 @@ function rankSettings(scorer: Scorer, android: boolean): SettingsHit[] {
   const domainTitle = (screen: SettingsScreen) => SETTINGS_DOMAINS.find((domain) => domain.id === screen.domain)?.title ?? '설정';
   const scored: { hit: SettingsHit; score: number; order: number }[] = [];
   availableScreens(android).forEach((screen, index) => {
-    const score = scorer([screen.title, ...screen.keywords]);
+    const score = scorer([screen.title, ...(screen.formerly ?? []), ...screen.keywords]);
     if (score > 0) {
       scored.push({
         hit: { key: 'screen:' + screen.id, label: screen.title, where: domainTitle(screen), route: screen.route, icon: screen.icon },
@@ -242,5 +244,5 @@ function rankSettings(scorer: Scorer, android: boolean): SettingsHit[] {
 /** The words a screen answers to, its own settings included: the command palette matches against these. */
 export function screenKeywords(id: SettingsScreenId): string[] {
   const screen = settingsScreen(id);
-  return [...screen.keywords, ...SETTINGS_ENTRIES.filter((entry) => entry.screen === id).flatMap((entry) => [entry.label, ...(entry.keywords ?? [])])];
+  return [...(screen.formerly ?? []), ...screen.keywords, ...SETTINGS_ENTRIES.filter((entry) => entry.screen === id).flatMap((entry) => [entry.label, ...(entry.keywords ?? [])])];
 }

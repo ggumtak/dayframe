@@ -8,7 +8,7 @@ import * as recordsCopy from '../records/copy.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
-import { planningGuide, planningLocation, planningTitle } from '../planning/copy.ts';
+import { planningFormerly, planningGuide, planningLocation, planningTitle } from '../planning/copy.ts';
 import { programGuide } from '../workout/program/copy.ts';
 
 export interface ScreenOrigin {
@@ -32,8 +32,8 @@ export interface GuideEntry {
   description: string;
   route: string;
   search?: string;
-  /** The name it had before, which still leads here like its title. */
-  formerly?: string;
+  /** The names it had before, which still lead here like its title. */
+  formerly?: readonly string[];
 }
 
 const guides: Record<TabName, string> = {
@@ -48,14 +48,14 @@ const guides: Record<TabName, string> = {
 };
 
 const other: GuideEntry[] = [
-  { id: 'planning', title: planningTitle, icon: 'sunrise', route: '/morning-plan', location: planningLocation, description: planningGuide },
+  { id: 'planning', title: planningTitle, icon: 'sunrise', route: '/morning-plan', location: planningLocation, formerly: planningFormerly, search: '지난 일', description: planningGuide },
   { id: 'reading', title: reading.title, icon: 'book-open', location: reading.guideLocation, description: reading.guideDescription, search: reading.guideSearch, route: '/reading' },
-  { id: 'settings', title: '설정', icon: 'settings', location: '왼쪽 메뉴 · 오른쪽 위 톱니바퀴', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
-  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
+  { id: 'settings', title: '설정', icon: 'settings', location: '왼쪽 메뉴 · 오른쪽 위 톱니바퀴', search: '왼쪽 위 서랍', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
+  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', search: '왼쪽 위 서랍', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'recordsSearch', title: recordsCopy.title, icon: 'search', location: '기록 → 노트함 → ' + recordsCopy.title, description: recordsCopy.about, route: '/records-search' },
-  { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
+  { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', search: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
   { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: SKIN_KEYWORDS.join(' '), route: '/habits?section=skin' },
-  { id: 'routines', title: '추천 습관', icon: 'play', location: '습관', formerly: '습관 갤러리', search: '루틴', description: '미리 준비된 습관을 골라 바로 추가해요.', route: '/routines' },
+  { id: 'routines', title: '추천 습관', icon: 'play', location: '습관', formerly: ['루틴', '습관 갤러리'], description: '미리 준비된 습관을 골라 바로 추가해요.', route: '/routines' },
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
   { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
@@ -65,19 +65,26 @@ const other: GuideEntry[] = [
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
   { id: 'handoff', title: 'AI랑 읽기', icon: 'share', location: '기록 → 관찰일기', description: '기간을 골라 일기를 복사하거나 파일로 저장해서 원하는 AI에게 건넬 수 있어요.', route: '/diary?section=thought&handoff=1' },
   { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
-  { id: 'timeline', title: '시간표', icon: 'clock', location: '할 일 → 시간표', formerly: '타임라인', description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
-  { id: 'matrix', title: '우선순위표', icon: 'grid', location: '할 일 → 우선순위표', formerly: '매트릭스', description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
+  { id: 'timeline', title: '시간표', icon: 'clock', location: '할 일 → 시간표', formerly: ['타임라인'], description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
+  { id: 'matrix', title: '우선순위표', icon: 'grid', location: '할 일 → 우선순위표', formerly: ['매트릭스'], description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
   { id: 'thought', title: '관찰일기', icon: 'book-open', location: '기록 → 관찰일기', description: '현재 시간을 넣어 하고 있는 일과 기분을 적고, 더 보기에서 AI 주제를 받아요.', route: '/diary?section=thought' },
   { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '기록 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
   { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 노트함 → 깨달음', description: '깨달음과 다짐을 적고 고정하거나 하루의 다짐을 할 일에 표시해요.', route: '/diary?section=insight' },
   { id: 'rewrite', title: '우정잉 일기', icon: 'feather', location: '기록 → 우정잉 일기', description: '솔직한 마음을 가리고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
-  { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 노트함 → 버킷리스트', description: '이루고 싶은 목표와 이미 이룬 목표', route: '/diary?section=bucket' },
+  { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 노트함 → 버킷리스트', description: '이루고 싶은 목표와 이미 이룬 목표', search: '소망 해보고 싶은 일', route: '/diary?section=bucket' },
   { id: 'note', title: noteCopy.title, icon: 'edit-3', location: '기록 → 노트함 → ' + noteCopy.title, description: noteCopy.guide, search: noteCopy.guideSearch, route: '/diary?section=note' },
-  { id: 'organize', title: '메모 정리', icon: 'edit-3', location: '에일리', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
-  { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: '에일리', description: '할 일을 빈 시간에 넣어요.', route: AI_ROUTES.plan },
-  { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: '에일리', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },
-  { id: 'review', title: '주간 돌아보기', icon: 'bar-chart-2', location: '에일리', description: '최근 7일 기록을 요약해요.', route: AI_ROUTES.review },
+  { id: 'organize', title: '메모 정리', icon: 'edit-3', location: '에일리', search: 'AI 비서', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
+  { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: '에일리', search: 'AI 비서 빈 시간 배치', description: '할 일을 빈 시간에 넣어요.', route: AI_ROUTES.plan },
+  { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: '에일리', search: 'AI 비서', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },
+  { id: 'review', title: '주간 돌아보기', icon: 'bar-chart-2', location: '에일리', search: 'AI 비서', description: '최근 7일 기록을 요약해요.', route: AI_ROUTES.review },
 ];
+
+const TAB_SEARCH: Partial<Record<TabName, string>> = {
+  index: '진행률 타임라인 주간 달력 매트릭스 위에서부터 시작',
+  upcoming: '지난 일',
+  focus: '하루 목표 오늘의 추천 집중 추천',
+  workout: '슈퍼세트 비고 종목 1RM RPE',
+};
 
 /** Shared by the offline screen finder, model context and the route allowlist. */
 export function appGuide(config: TabBarConfig, android: boolean, width = Infinity, fontScale = 1): GuideEntry[] {
@@ -88,14 +95,13 @@ export function appGuide(config: TabBarConfig, android: boolean, width = Infinit
     location: index < bar.length ? '아래 탭 ' + (index + 1) + '번째' : index < shown.length ? '아래 탭 더' : '숨긴 탭 · 설정에서 열기',
     route: id === 'index' ? '/' : '/' + id,
     // Not named on the page any more, but still what people type to find it.
-    ...(id === 'focus' ? { search: '하루 목표 오늘의 추천 집중 추천' } : {}),
-    ...(id === 'index' ? { search: '진행률 타임라인 주간 달력' } : {}),
+    ...(TAB_SEARCH[id] ? { search: TAB_SEARCH[id] } : {}),
   }));
   return [...tabs, ...other, ...availableScreens(android).map(screen => {
     const domain = SETTINGS_DOMAINS.find(d => d.id === screen.domain);
     const entries = SETTINGS_ENTRIES.filter(e => e.screen === screen.id && (android || !e.androidOnly));
     return {
-      id: 'settings.' + screen.id, title: screen.title, icon: screen.icon, route: screen.route,
+      id: 'settings.' + screen.id, title: screen.title, icon: screen.icon, route: screen.route, formerly: screen.formerly,
       location: '설정 → ' + (domain?.title ?? '프로필'),
       description: screen.id === 'mcp'
         ? '개인 기록 공유 설정 · 외부 AI 변경 되돌리기(지난 할 일 옮기기와 습관 기록 삭제 각각 최근 1회)'
@@ -110,14 +116,16 @@ export function screenTitle(id: string, guide: readonly GuideEntry[]): string {
     ?? (id === 'taskDetail' ? '할 일 상세' : id === 'habitDetail' ? '습관 상세' : 'Dayframe');
 }
 
+const compact = (s: string) => s.toLowerCase().replace(/\s/g, '');
+/** The title first, then the names before it. */
+const names = (entry: GuideEntry) => [entry.title, ...(entry.formerly ?? [])].map(compact);
+
 export function guideMatches(guide: readonly GuideEntry[], query: string): GuideEntry[] {
-  const compact = (s: string) => s.toLowerCase().replace(/\s/g, '');
   const q = compact(query);
   if (!q) return [...guide];
-  const names = (entry: GuideEntry) => [entry.title, entry.formerly ?? ''].map(compact);
   const rank = (entry: GuideEntry) => names(entry).includes(q) ? 0 : names(entry).some(name => name.includes(q)) ? 1
     : compact(entry.search ?? '').includes(q) ? 2 : 3;
-  const text = (entry: GuideEntry) => compact([entry.title, entry.location, entry.description, entry.search, entry.formerly].join(' '));
+  const text = (entry: GuideEntry) => compact([entry.title, entry.location, entry.description, entry.search, ...(entry.formerly ?? [])].join(' '));
   const whole = guide.filter(entry => text(entry).includes(q));
   if (whole.length) return whole.sort((a, b) => rank(a) - rank(b));
   // Not there as one phrase: every word on its own, screens with one in their name first.
@@ -131,11 +139,14 @@ export function guideMatches(guide: readonly GuideEntry[], query: string): Guide
  * typed, two at most, so that tasks stay what the page is about; with none, whatever 화면 찾기 would find.
  */
 export function screensForSearch(guide: readonly GuideEntry[], query: string, found: boolean): GuideEntry[] {
-  const q = query.toLowerCase().replace(/\s/g, '');
+  const q = compact(query);
   // The page itself and its own row for the records are there already. #목록, @태그 and "-" words filter tasks.
   if (q.length < 2 || /(^|\s)-?[#@]/.test(query)) return [];
   const others = guideMatches(guide, query).filter(entry => entry.id !== 'search' && entry.id !== 'recordsSearch');
-  return found ? others.filter(entry => [entry.title, entry.formerly ?? ''].some(name => name.toLowerCase().replace(/\s/g, '').startsWith(q))).slice(0, 2) : others.slice(0, 5);
+  if (!found) return others.slice(0, 5);
+  // A name it has now goes before one it had.
+  const now = (entry: GuideEntry) => names(entry)[0].startsWith(q) || names(entry).includes(q) ? 0 : 1;
+  return others.filter(entry => names(entry).some(name => name.startsWith(q))).sort((a, b) => now(a) - now(b)).slice(0, 2);
 }
 
 export function guidePrompt(guide: readonly GuideEntry[]): string {

@@ -73,7 +73,7 @@ export function QuietSetting() {
     : needsListener
       ? (listening
         ? '알림 읽기 권한이 끊겼어요. 설정에서 껐다가 다시 켜 주세요.'
-        : '알림 읽기 권한을 허용하면 바로 적용돼요.')
+        : '알림 읽기 권한을 허용하면 Dayframe이 휴대폰에 온 알림을 읽고, 집중이나 루틴 중에는 잠시 치워 둬요. 치운 알림 내용은 이 휴대폰에만 저장했다가 끝나면 다시 보여 줘요.')
       : focusQuiet === 'dnd' && needsDnd
         ? '방해 금지 권한을 허용하면 바로 적용돼요.'
         : DESCRIPTIONS[focusQuiet === 'hide' ? (mirror ? 'mirror' : 'hide') : focusQuiet];

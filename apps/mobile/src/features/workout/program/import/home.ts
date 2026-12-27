@@ -48,8 +48,10 @@ function kg(text = '') {
   const value = /^(\d{1,4}(?:\.\d+)?)\s*(?:kg)?$/i.exec(text);
   return value && validMeasurement(+value[1]) ? +value[1] : undefined;
 }
+// 1RM, or 1회 최고 무게 as the app calls it now (spaces are gone by here).
+const isMax = (label: string) => /1rm|1회최고무게/.test(label);
 function lift(text: string): MaxField | undefined {
-  const label = text.replace(/\(?1rm\)?/g, '');
+  const label = text.replace(/\(?(?:1rm|1회최고무게)\)?/g, '');
   if (/^(squat|스쿼트|스쿼트중량)$/.test(label)) return 'squatKg';
   if (/^(bench|benchpress|벤치|벤치프레스)$/.test(label)) return 'benchKg';
   if (/^(deadlift|데드리프트|데드)$/.test(label)) return 'deadliftKg';
@@ -98,7 +100,7 @@ export async function homeData(sheet: Sheet, id: string, date: string, date1904:
       }
     }
     const labelsInRow = [...cells].map(([c, value]) => [c, normalized(value)] as const);
-    if (labelsInRow.some(([, name]) => /^(?:현재|current)?1rm(?:기록)?$/.test(name))) nearMax = n;
+    if (labelsInRow.some(([, name]) => /^(?:현재|current)?(?:1rm|1회최고무게)(?:기록)?$/.test(name))) nearMax = n;
     const next = sheet.rows[i + 1];
     const below = next && next[0] === n + 1 ? next[1] : undefined;
     const horizontal = labelsInRow.filter(([, key]) => lift(key)).length > 1;
@@ -110,10 +112,10 @@ export async function homeData(sheet: Sheet, id: string, date: string, date1904:
         targets.set(target, targets.has(target) && targets.get(target) !== right ? null : right);
       }
       const field = lift(label);
-      if (!field || (!label.includes('1rm') && n - nearMax > 4)) continue;
+      if (!field || (!isMax(label) && n - nearMax > 4)) continue;
       // Accept a labelled vertical list or a clearly aligned header row.
       const inline = kg(right);
-      const aligned = horizontal || label.includes('1rm') ? kg(below?.get(c)) : undefined;
+      const aligned = horizontal || isMax(label) ? kg(below?.get(c)) : undefined;
       if (inline && aligned && inline !== aligned) {
         weights.set(field, null);
         ignored++;

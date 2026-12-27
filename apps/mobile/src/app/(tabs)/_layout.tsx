@@ -260,7 +260,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
             );
           })}
           {more.length ? (
-            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="더 보기" aria-selected={moreFocused}
+            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="아래 탭 더 보기" aria-selected={moreFocused}
               onPress={() => setMoreOpen(true)}>
               <View style={styles.tabInner}>
                 <View style={[styles.tabMark, moreFocused && { backgroundColor: colors.accentSoft }]}>

@@ -286,7 +286,7 @@ function CommandPaletteOverlay() {
         icon: 'align-justify',
         label: '화면 간격 바꾸기',
         detail: `현재 ${DENSITY_LABELS[personal.density]} → ${DENSITY_LABELS[nextDensity]}`,
-        keywords: ['density', '밀도', '표시 밀도', '컴팩트', '좁게', '여유롭게', '간격', '외관'],
+        keywords: ['density', '밀도', '표시 밀도 변경', '컴팩트', '좁게', '여유롭게', '간격', '외관'],
         run: () => {
           setPersonalPrefs({ density: nextDensity });
           showToast(`화면 간격을 '${DENSITY_LABELS[nextDensity]}'(으)로 바꿨어요.`, { why: 'unseen' });

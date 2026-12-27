@@ -111,10 +111,10 @@ export default [
   { name: 'ai-organize-need-key', path: '/assistant/organize' },
   { name: 'ai-organize-input', path: '/assistant', steps: [...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }] },
   { name: 'ai-organize-preview', path: '/assistant', steps: [
-    ...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
   ] },
   { name: 'ai-organize-edit', path: '/assistant', steps: [
-    ...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
     { click: { label: '치과 예약 전화하기 수정' } }, { wait: 500 },
   ] },
   { name: 'ai-plan-input', path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }] },
@@ -134,10 +134,10 @@ export default [
     { click: { label: '주간 돌아보기' } }, { wait: 400 },
   ] },
   { name: 'ai-error-wrong-key', path: '/assistant', steps: [
-    ...saveKey(WRONG_KEY), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey(WRONG_KEY), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
   ] },
   { name: 'ai-error-wrong-key-detail', path: '/assistant', steps: [
-    ...saveKey(WRONG_KEY), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
+    ...saveKey(WRONG_KEY), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리' } }, { wait: 400 },
     { click: { label: '자세히' } }, { wait: 200 },
   ] },
   // The API refuses `fallbacks` here: the client retries once without it (two requests in the log) and succeeds.

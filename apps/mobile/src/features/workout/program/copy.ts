@@ -90,7 +90,13 @@ export const copy = {
 };
 
 export const programAi = {
-  area: '운동 프로그램', label: '운동 프로그램 수정', saved: '운동 기록에 반영했어요.',
+  area: '운동 프로그램', label: '운동 프로그램 수정',
+  /** What was done, said after it is saved: only some of these change a workout record. */
+  saved: {
+    readiness: '오늘 컨디션을 기록했어요.', max: '1회 최고 무게를 기록했어요.', activate: '사용할 운동 프로그램을 바꿨어요.',
+    advance: '프로그램 진도를 넘겼어요.', jump: '현재 일차를 바꿨어요.', newLog: '새 운동 기록을 저장했어요.', editLog: '운동 기록을 수정했어요.',
+    memo: '한 줄 메모를 저장했어요.',
+  },
   privateHint: '오늘 계획, 4주 기록, 컨디션과 1회 최고 무게를 이번 요청에만 최대 16,000자까지 Anthropic으로 보내요. 대화에는 저장하지 않아요.',
   stale: '운동 자료가 바뀌었어요. 다시 첨부해 주세요.',
   activate: '이 프로그램 사용', advance: '다음 일차로 이동', jump: '일차 바꾸기',
