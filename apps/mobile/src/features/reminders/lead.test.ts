@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  alertPreview, allDayLeadLabel, cleanReminder, joinLead, leadAhead, leadLabel, reminderSummary, splitLead, taskReminderBadge,
+  alertPreview, allDayLeadLabel, askedReminderLabel, cleanReminder, joinLead, leadAhead, leadLabel, reminderSummary, splitLead, taskReminderBadge,
 } from './lead.ts';
 import { alertTime, defaultReminderSettings, planReminders, type ReminderTask } from './plan.ts';
 
@@ -23,6 +23,17 @@ test('lead labels read naturally for presets, stored values and custom amounts',
   assert.equal(allDayLeadLabel(2 * 1440, 20), '2일 전 오후 8시');
   // A lead left over from when the task had a time still rings on its day.
   assert.equal(allDayLeadLabel(30, 8), '오전 8시');
+});
+
+test('an alert asked of 에일리 is named as it will ring', () => {
+  assert.equal(askedReminderLabel(30, false, 9), '30분 전 알림');
+  assert.equal(askedReminderLabel(0, false, 9), '정시 알림');
+  // An all-day task rings at the settings hour, or not at all without one. A lead of minutes changes nothing there.
+  assert.equal(askedReminderLabel(30, true, 9), '오전 9시 알림');
+  assert.equal(askedReminderLabel(1440, true, 9), '하루 전 오전 9시 알림');
+  assert.equal(askedReminderLabel(30, true, 9, '24h'), '09:00 알림');
+  assert.equal(askedReminderLabel(30, true, null), '알림 없음');
+  assert.equal(askedReminderLabel('off', true, 9), '알림 꺼짐');
 });
 
 test('custom leads split into days, hours and minutes and back', () => {

@@ -208,12 +208,12 @@ import { activeResolution, assistantInsights } from '@/features/insights/model';
 import { addNote } from '@/features/notes/useNotes';
 import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
-import { hourLabel, leadLabel } from '@/features/reminders/lead';
+import { askedReminderLabel, hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
 import { loadReminderOverrides, type ReminderOverrides, setTaskReminder } from '@/features/reminders/overrides';
 import type { ReminderSettings } from '@/features/reminders/plan';
 import { saveHabitReminder } from '@/features/reminders/ReminderChips';
-import { loadReminderSettings, setReminderSettings } from '@/features/reminders/settings';
+import { loadReminderSettings, setReminderSettings, useReminderSettings } from '@/features/reminders/settings';
 import { pomodoroLabel, type PomodoroStep, type PomodoroSubject } from '@/features/routineRun/durations';
 import {
   addRotationGroup,
@@ -278,7 +278,7 @@ import {
   undoProjectMeta,
   useProjectMetaMap,
 } from '@/features/tasks/projectMeta';
-import { scheduleEdit } from '@/features/tasks/scheduleUndo';
+import { occurrenceBack, scheduleEdit } from '@/features/tasks/scheduleUndo';
 import { promotedSubtaskInput, rootSiblingsIn } from '@/features/tasks/subtaskPromotion';
 import { canFollowTask, type TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
@@ -646,11 +646,6 @@ function formatWeekdayNames(weekdays: readonly number[], startOfWeek: StartOfWee
   return weekdayOrder(startOfWeek).filter((day) => sorted.includes(day)).map(weekdayShortName).join('·');
 }
 
-function formatTaskReminder(value: number | 'off'): string {
-  if (value === 'off') return '알림 꺼짐';
-  return value === 0 ? '정시 알림' : `${leadLabel(value)} 알림`;
-}
-
 function formatDateTime(dateIso: string | null, minutes: number | null, now: Temporal.PlainDate, timeFormat: TimeFormat): string | null {
   const date = parseIsoDate(dateIso);
   if (!date) return minutes !== null ? formatTime(minutes, timeFormat) : null;
@@ -703,6 +698,7 @@ interface DescribeContext {
   rotationById: Map<string, PomodoroRotationGroup>;
   duplicateHabitIds: ReadonlySet<string>;
   overrides: ReminderOverrides;
+  allDayHour: number | null;
   dayTypeState: DayTypeState;
   overdueCount: number;
   now: Temporal.PlainDate;
@@ -763,6 +759,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     rotationById,
     duplicateHabitIds,
     overrides,
+    allDayHour,
     dayTypeState,
     overdueCount,
     now,
@@ -791,11 +788,13 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const repeatLabel = action.recurrenceRule && action.recurrenceRule !== 'clear'
       ? describeRecurrence(action.recurrenceRule, action.recurrenceMode ?? 'schedule')
       : null;
+    const dated = (action.date !== null && action.date !== 'clear') || !!repeatLabel;
     const parts = [
       parentTitle ? `↳ ${parentTitle}의 하위 작업` : null,
       formatDateTime(action.date !== 'clear' ? action.date : null, typeof action.minutes === 'number' ? action.minutes : null, now, timeFormat),
       repeatLabel,
-      action.reminderMinutes !== null ? formatTaskReminder(action.reminderMinutes) : null,
+      action.reminderMinutes !== null
+        ? askedReminderLabel(action.reminderMinutes, dated && typeof action.minutes !== 'number', allDayHour, timeFormat) : null,
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
       listLabel,
       sectionLabel ? `섹션 ${sectionLabel}` : null,
@@ -824,7 +823,12 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.recurrenceRule === 'clear') parts.push('반복 해제');
     else if (action.recurrenceRule) parts.push(describeRecurrence(action.recurrenceRule, action.recurrenceMode ?? existing?.recurrence_mode ?? 'schedule') ?? '반복 설정');
     else if (action.recurrenceMode) parts.push(action.recurrenceMode === 'completion' ? '완료 기준 반복' : '일정 기준 반복');
-    if (action.reminderMinutes !== null) parts.push(formatTaskReminder(action.reminderMinutes));
+    if (action.reminderMinutes !== null) {
+      const dated = action.date !== 'clear'
+        && !!(existing?.due_at || action.date || action.minutes !== null || (action.recurrenceRule && action.recurrenceRule !== 'clear'));
+      const minutes = action.minutes === 'clear' ? null : action.minutes ?? (existing ? dueMinutes(existing) : null);
+      parts.push(askedReminderLabel(action.reminderMinutes, dated && minutes === null, allDayHour, timeFormat));
+    }
     if (action.durationMinutes === 'clear') parts.push('소요 시간 지우기');
     else if (typeof action.durationMinutes === 'number') parts.push(`소요 ${formatDurationMinutes(action.durationMinutes)}`);
     if (action.priority !== null) parts.push(PRIORITY_LABEL[action.priority]);
@@ -1874,6 +1878,7 @@ export default function AskAssistant() {
   const appliedActions = useRef(new WeakSet<CommandAction>());
   const activeRoomIdRef = useRef(roomId);
   const overridesRef = useRef<ReminderOverrides>(EMPTY_OVERRIDES);
+  const { allDayHour } = useReminderSettings();
   const projectMetaRef = useRef(projectMeta);
   const themeModeRef = useRef(themeMode);
   const themeAccentRef = useRef(themeAccent);
@@ -2024,6 +2029,7 @@ export default function AskAssistant() {
       rotationById: new Map(liveRotations.map((group) => [group.id, group])),
       duplicateHabitIds: sharedNameIds(liveHabits),
       overrides: liveOverrides,
+      allDayHour,
       dayTypeState: dayTypes.get(),
       overdueCount: liveOpen.filter((task) => dueBucket(task, liveDayStart) === 'overdue').length,
       now: referenceNow,
@@ -2052,11 +2058,14 @@ export default function AskAssistant() {
     applyingRef.current = true;
 
     try {
+      const owner = claimedAccountId();
       const [liveOverrides, loadedFocusPrefs, loadedReminderSettings] = await Promise.all([
         loadReminderOverrides(),
         loadFocusPrefs(),
         loadReminderSettings(),
       ]);
+      // Signed out while the settings loaded.
+      if (claimedAccountId() !== owner) return { appliedCount: 0, showedToast: false };
       overridesRef.current = liveOverrides;
 
       const livePrefs = getPersonalPrefs();
@@ -2968,11 +2977,8 @@ export default function AskAssistant() {
           });
           undoSteps.push(() => {
             const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === existing.id);
-            taskActions.update(existing.id, {
-              due_at: prevDueAt,
-              expected_due_at: current?.due_at ?? nextDueAt,
-              preserve_recurrence: true,
-            });
+            const before = { due_at: prevDueAt, occurrence_at: existing.occurrence_at };
+            for (const back of occurrenceBack(before, current?.due_at ?? nextDueAt)) taskActions.update(existing.id, back);
           });
           appliedCount += 1;
         } else if (action.kind === 'promote_subtask' && action.taskId) {
@@ -4672,6 +4678,7 @@ export default function AskAssistant() {
       rotationById: liveRotationById,
       duplicateHabitIds: sharedNameIds(habitList),
       overrides: draftOverrides,
+      allDayHour,
       dayTypeState,
       overdueCount: liveOverdueCount,
       now,
@@ -4689,6 +4696,7 @@ export default function AskAssistant() {
     habitMeta,
     habitList,
     draftOverrides,
+    allDayHour,
     dayStartHour,
     now,
     timeFormat,

@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useCallback, useSyncExternalStore } from 'react';
 
+import { claimedAccountId } from '@/data/client';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
@@ -265,6 +266,14 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   entry.controller?.abort();
 
   const controller = new AbortController();
+  // Signing out lets go of the account first and resets the rooms a little later: an answer in between belongs to nobody.
+  const owner = claimedAccountId();
+  const late = () => {
+    if (entry.controller !== controller) return true;
+    if (claimedAccountId() === owner) return false;
+    clearAskRoomRuntime(roomId);
+    return true;
+  };
   entry.controller = controller;
   entry.draftsSeq = 0;
   entry.state = {
@@ -283,7 +292,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   try {
     result = await execute(controller.signal);
   } catch (error) {
-    if (entry.controller !== controller) return null;
+    if (late()) return null;
     entry.controller = null;
     const kind: AiErrorKind = error instanceof AiError ? error.kind : 'server';
     const detail = !options.privateTurn && error instanceof AiError ? error.detail : null;
@@ -306,7 +315,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
     options.signal?.removeEventListener('abort', cancel);
   }
 
-  if (entry.controller !== controller) return null;
+  if (late()) return null;
   entry.controller = null;
   updateRoom(roomId, (prev) => ({
     ...prev,

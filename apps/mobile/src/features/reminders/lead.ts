@@ -72,6 +72,16 @@ export function reminderSummary(
 }
 
 /**
+ * An alert asked of 에일리, as it will ring. All-day tasks ring at the settings hour and never minutes or hours before,
+ * so their card names that hour instead of the time asked for.
+ */
+export function askedReminderLabel(lead: TaskReminder, allDay: boolean, allDayHour: number | null, timeFormat: TimeFormat = '12h'): string {
+  if (lead === 'off') return '알림 꺼짐';
+  if (allDay) return allDayHour === null ? '알림 없음' : allDayLeadLabel(lead, allDayHour, timeFormat) + ' 알림';
+  return leadLabel(lead) + ' 알림';
+}
+
+/**
  * When an occurrence's alert fires. A timed task rings `own` minutes early (or by the settings default); an all-day task
  * rings at the settings hour on its day, or whole days earlier when its own lead asks for that. Null means no alert.
  */
