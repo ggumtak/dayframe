@@ -83,9 +83,8 @@ function MorningPlan() {
   const settlement = resolveMorningSettlement(day, morning);
   const settled = settlement.ready ? settlement.settled : undefined;
   const [edit, setEdit] = useState(false);
-  /** Only for the reading sheet, which outlives the day. */
-  const [readingDay, setReadingDay] = useState<string>();
-  const closeReading = useCallback(() => setReadingDay(undefined), []);
+  const reading = useRef<(day: string) => void>(null);
+  const openReading = useCallback((of: string) => reading.current?.(of), []);
   const confirming = !!draft && settled === false && !edit && !editingDraft(owner, draft);
   // Until both the draft and the morning's state are known, neither screen (nor 완료) shows: a quick 완료 must not
   // skip last night's draft, and switching screens afterwards would drop edits. No draft: the review as before.
@@ -163,7 +162,7 @@ function MorningPlan() {
             {draft ? <Chip label={copy.confirmOpenFull} onPress={() => setEdit(true)} style={styles.more} /> : null}
           </> : confirming ? <ConfirmReview
             key={owner + '\n' + date + '\n' + draft.writeId} owner={owner} date={date} draft={draft} settled={settled}
-            finish={() => finish('done')} onEdit={() => setEdit(true)} /> : <Review key={date} date={date} onReading={setReadingDay} />}
+            finish={() => finish('done')} onEdit={() => setEdit(true)} /> : <Review key={date} date={date} onReading={openReading} />}
           {achieved && achieved !== 'pending' ? <Txt tone="accent" variant="bodyStrong">
             {achieved === 'done' ? copy.planningComplete : copy.planningSkipped}</Txt> : null}
           {achieved !== 'done' && !confirming && !waiting ? <Button icon="check" label={copy.planningDone} onPress={() => finish('done')}
@@ -177,7 +176,7 @@ function MorningPlan() {
         </>}
         {pending ? <Pressable accessibilityRole="button" onPress={openSettings}><Txt tone="danger">{copy.planningPending}</Txt></Pressable> : null}
       </ScrollView>
-      {readingDay ? <TodayReading day={readingDay} close={closeReading} /> : null}
+      <TodayReading ref={reading} />
     </Screen>
   );
 }

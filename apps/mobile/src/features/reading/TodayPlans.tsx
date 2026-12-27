@@ -1,11 +1,14 @@
 import { onlineManager } from '@tanstack/react-query';
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { lazy, memo, type Ref, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { Icon, ProgressBar, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
+import { useScreenFocused } from '@/features/keyboard';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { QuietLine } from '@/features/today/QuietLine';
 import { onRecordChange, readingSnapshot, recordStorage } from '@/features/sync/storage';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import * as c from './copy';
@@ -15,8 +18,8 @@ import { type DailyStrip, offlineStrip, todaySelector } from './today';
 const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayReadingSheet })));
 
 /**
- * `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. `onOpen` asks the screen for
- * its `TodayReading`.
+ * `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. `onOpen` asks the screen's
+ * `TodayReading` for the sheet.
  */
 export const TodayPlans = memo(function TodayPlans({ day, quiet, onOpen }: { day: string; quiet?: boolean; onOpen: (day: string) => void }) {
   const { account } = useSession();
@@ -25,15 +28,20 @@ export const TodayPlans = memo(function TodayPlans({ day, quiet, onOpen }: { day
 
 /**
  * The sheet of the line above, on the day it was opened. The screen keeps it outside everything it draws anew as the day
- * turns, which would take away what is typed. That day is the sheet's alone: the screen itself follows the clock.
+ * turns, which would take away what is typed. That day is the sheet's alone: the screen itself follows the clock, and is
+ * not drawn again for the sheet. Left behind on another screen, a sheet of a past day would only keep the keys.
  */
-export function TodayReading({ day, close }: { day: string; close: () => void }) {
-  const { account } = useSession();
-  const [owner] = useState(account?.id);
-  const mine = !!owner && account?.id === owner;
-  useEffect(() => { if (!mine) close(); }, [mine, close]);
-  return mine ? <Suspense fallback={null}><Entry owner={owner} day={day} close={close} /></Suspense> : null;
-}
+export const TodayReading = memo(function TodayReading({ ref }: { ref: Ref<(day: string) => void> }) {
+  const owner = useSession().account?.id;
+  const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
+  const focused = useScreenFocused();
+  const [sheet, setSheet] = useState<{ owner: string; day: string }>();
+  const close = useCallback(() => setSheet(undefined), []);
+  useImperativeHandle(ref, () => day => { if (owner) setSheet({ owner, day }); }, [owner]);
+  const over = !!sheet && (sheet.owner !== owner || (!focused && sheet.day !== today));
+  useEffect(() => { if (over) close(); }, [over, close]);
+  return sheet && !over ? <Suspense fallback={null}><Entry owner={sheet.owner} day={sheet.day} close={close} /></Suspense> : null;
+});
 
 function ReadingStrip({ owner, day, quiet, onOpen }: { owner: string; day: string; quiet?: boolean; onOpen: (day: string) => void }) {
   const { colors } = useTheme();

@@ -184,9 +184,8 @@ export default function Today() {
   // The day stays put while 스케줄 피드백 has the cursor, so a rollover can't take the field away mid-sentence.
   const [editingDay, setEditingDay] = useState<string>();
   const todayIso = editingDay ?? clockDay;
-  /** Only for the reading sheet. Nothing else may read it: the rest of the screen, and what it writes, is of `todayIso`. */
-  const [readingDay, setReadingDay] = useState<string>();
-  const closeReading = useCallback(() => setReadingDay(undefined), []);
+  const reading = useRef<(day: string) => void>(null);
+  const openReading = useCallback((of: string) => reading.current?.(of), []);
   const date = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const dayRefMs = useMemo(
     () => logicalDayStart(date, timeZone, prefs.dayStartHour).epochMilliseconds + 12 * 3_600_000,
@@ -1010,7 +1009,7 @@ export default function Today() {
           <View style={styles.lines} onLayout={event => { linesTop.current = event.nativeEvent.layout.y; }}>
             {/* What can be typed into is mounted whatever the task query does: loading, failed or trying again. */}
             {habitsPosition === 'bottom' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
-            {isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet onOpen={setReadingDay} /></Aside> : null}
+            {isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet onOpen={openReading} /></Aside> : null}
             {ready ? <PlanningEveningEntry today={isToday && !selecting} /> : null}
             {!selecting && dayOffset <= 0 ? (
               <FeedbackLine date={dayIso} past={!isToday} today={todayIso} due={!isToday || inEvening} asked={askedFeedback === dayIso} onAsked={answerFeedback}
@@ -1127,7 +1126,7 @@ export default function Today() {
         visible={planning} onClose={() => setPlanning(false)} initialTab={planInitialTab}
         overdue={allOverdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
       {overdueDelete.layer}
-      {readingDay ? <TodayReading day={readingDay} close={closeReading} /> : null}
+      <TodayReading ref={reading} />
 
       <TaskListSheets sheets={listSheets} onStartSelect={startSelect} />
 
