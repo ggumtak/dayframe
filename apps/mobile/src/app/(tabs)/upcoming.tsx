@@ -22,7 +22,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
-import { dayWord, splitToday } from '@/features/tasks/todayList';
+import { dayWord } from '@/features/tasks/todayList';
 import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { DayEstimate, PlanDates } from '@/features/tasks/PlanDates';
@@ -37,9 +37,9 @@ import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { DateStrip } from '@/features/today/DateStrip';
 import type { DayDotMeta } from '@/lib/calendarDots';
-import { useLogicalTodayKey, useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import {
-  deviceTimeZone, dueDate, formatDate, Temporal, weekdayName, weekStart,
+  deviceTimeZone, dueBucket, dueDate, formatDate, logicalDayStart, Temporal, weekdayName, weekStart,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { gridColumns } from '@/lib/layout';
@@ -49,7 +49,7 @@ import { usePersistentState } from '@/lib/persist';
 import { say } from '@/lib/say';
 import { nextOccurrence, type Task } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
-import { endUndo, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { yearCounts } from '@/lib/yearView';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
@@ -117,7 +117,10 @@ export function UpcomingScreen({ view, setStoredView }: {
   const todayKey = useLogicalTodayKey(prefs.dayStartHour, zone);
   const overdueOpen = !useTodayFoldedGroups(todayKey).has('overdue-rows');
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
-  const minute = useMinute();
+  const dayRefInstant = useMemo(
+    () => logicalDayStart(now, zone, prefs.dayStartHour).add({ hours: 12 }),
+    [now, zone, prefs.dayStartHour],
+  );
 
   // The floating + adds to the day in view: the picked day of the week strip or of the calendar (today or future only).
   const focusDay = view === 'month' ? monthDay : view === 'week' ? picked : null;
@@ -160,10 +163,13 @@ export function UpcomingScreen({ view, setStoredView }: {
     setView('month');
   }, [setView]);
 
-  const listed = useMemo(() => splitToday(tasks, bySchedule, minute * 60_000, prefs.dayStartHour).allOverdue,
-    [tasks, prefs.dayStartHour, minute]);
-  const overdueDelete = useOverdueDelete(taskActions, listed, tasks);
-  const overdue = overdueDelete.tasks;
+  const overdue = useMemo(
+    () => withoutNestedSubtasks(
+      tasks.filter((item) => dueBucket(item, prefs.dayStartHour, dayRefInstant) === 'overdue'),
+    ).sort(bySchedule),
+    [tasks, prefs.dayStartHour, dayRefInstant],
+  );
+  const overdueDelete = useOverdueDelete(overdue);
 
   // Week strip respects `startOfWeek` (`monday` or `sunday`), navigable into past weeks and future ones (weekNav).
   const week = useMemo(() => weekDays(now, prefs.startOfWeek, weekOffset), [now, prefs.startOfWeek, weekOffset]);
@@ -292,7 +298,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     view !== 'year' && (activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0))
   );
 
-  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || overdueDelete.picking || menuOpen || comparing;
+  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen || comparing;
 
   const swipeWeek = useMemo(() => Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -639,7 +645,6 @@ export function UpcomingScreen({ view, setStoredView }: {
                       onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
                       onMoveToday={() => {
                         haptic.success();
-                        endUndo();
                         const undo = flow.moveOverdueToday(overdue);
                         showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                       }}
@@ -775,7 +780,7 @@ export function UpcomingScreen({ view, setStoredView }: {
       <TaskListSheets sheets={sheets} />
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)} initialTab="overdue"
-        overdue={listed} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
+        overdue={overdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
       {overdueDelete.layer}
     </Screen></TaskSelectionContext.Provider>
   );

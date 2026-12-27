@@ -75,10 +75,10 @@ const listTouch = (count, large) => touch(`${count}개 모두 오늘로 옮기�
 const list = [
   // One tap: gone at once, nothing sent until the toast closes ten seconds later.
   { name: 'od-all', steps: [...run(watch), unfold(2), { wait: 500 }, { snap: 'bar' }, ...run(
-    page => { page.tapped = Date.now(); return press(page, copy.allLabel(2)); }, page => says(page, copy.doneAll(2)),
+    page => { page.tapped = Date.now(); return press(page, copy.allLabel(2)); }, page => says(page, copy.done(2)),
     page => shows(page, REPORT, false), page => shows(page, DENTIST, false),
   ), { snap: 'toast' }, ...run(
-    async page => { await later(page, 8500); await says(page, copy.doneAll(2)); assert.equal(deletes(page), 0); },
+    async page => { await later(page, 8500); await says(page, copy.done(2)); assert.equal(deletes(page), 0); },
     async page => { await later(page, 12_500); assert.equal(deletes(page), 2); },
   )] },
   { name: 'od-all-undo', steps: [...run(watch), unfold(2), { wait: 400 }, ...run(
@@ -104,7 +104,7 @@ const list = [
       assert.equal(new URL(page.url()).pathname, '/');
       assert.equal(await page.getByRole('dialog').filter({ visible: true }).count(), 0);
     },
-    page => says(page, copy.doneAll(2)),
+    page => says(page, copy.done(2)),
     async page => assert.deepEqual(page.sent, []),
   )] },
   { name: 'od-all-mixed', prepare: mixed, steps: [...run(watch), unfold(4), { wait: 400 }, ...run(
@@ -115,6 +115,7 @@ const list = [
   // The longest message, on the narrowest screen: what was left is not cut off.
   { name: 'od-all-left', viewport: { width: 320, height: 800 }, prepare: db => { mixed(db); db.tasks.push(ended(db)); }, steps: [unfold(5), { wait: 400 }, ...run(
     page => press(page, copy.allLabel(5)), page => says(page, copy.done(3, 1) + ' · ' + copy.kept(1)), page => shows(page, ENDED, true),
+  ), { snap: 'toast' }, ...run(
     async page => assert.ok(await page.getByText(copy.kept(1), { exact: false }).filter({ visible: true }).last().evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'the toast is cut'),
   )] },
   { name: 'od-all-undatable', prepare: db => { db.tasks = [...db.tasks.slice(2), ended(db)]; }, steps: [unfold(1), { wait: 400 }, ...run(
@@ -153,28 +154,22 @@ const list = [
       await named(page, ARRIVED + ' 완료').waitFor({ timeout: 6000 });
       await page.mouse.up();
     },
-    page => says(page, copy.doneAll(1) + ' · ' + copy.kept(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
+    page => says(page, copy.done(1) + ' · ' + copy.kept(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
   )] },
-  // The same in the sheet: a row that could not go when the finger came down stays, though it could by the time it lifts.
-  { name: 'od-pick-held', prepare: db => {
-    live = db;
-    db.tasks.push(row(db, 1, NOTES), row(db, 6, '매일 녹음', { ...repeats, parent_task_id: '00000000-0000-4000-8099-000000000001', due_at: new Date(MORNING + 3 * day).toISOString() }));
-  }, steps: [...run(watch), unfold(3), { wait: 500 }, ...run(
-    page => press(page, copy.pickLabel), page => says(page, copy.confirm(2)),
+  // In the open sheet a row whose task changed elsewhere is disabled and unticked, and the number goes down.
+  { name: 'od-pick-changed', prepare: db => { live = db; db.tasks.push(row(db, 1, NOTES)); }, steps: [...run(watch), unfold(3), { wait: 500 }, ...run(
+    page => press(page, copy.pickLabel), page => says(page, copy.confirm(3)),
     async page => {
-      assert.equal(await box(page, NOTES).getAttribute('aria-disabled'), 'true');
-      const { x, y, width, height } = await page.getByRole('button', { name: copy.confirm(2), exact: true }).filter({ visible: true }).last().boundingBox();
-      await page.mouse.move(x + width / 2, y + height / 2);
-      await page.mouse.down();
-      Object.assign(live.tasks.find(task => task.title === '매일 녹음'), { recurrence_rule: null, recurrence_anchor_at: null });
+      Object.assign(live.tasks.find(task => task.title === NOTES), repeats);
       await named(page, DENTIST + ' 완료').evaluate(el => el.click());
-      for (let i = 0; i < 60 && await box(page, NOTES).getAttribute('aria-disabled') === 'true'; i++) await page.waitForTimeout(100);
-      assert.notEqual(await box(page, NOTES).getAttribute('aria-disabled'), 'true');
+      await says(page, copy.confirm(1));
+      for (const title of [NOTES, DENTIST]) assert.deepEqual([await box(page, title).getAttribute('aria-disabled'), await box(page, title).getAttribute('aria-checked')], ['true', 'false']);
       // The toast of the finished one lies over the button for a while.
       await page.getByText('실행 취소', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: 8000 });
-      await page.mouse.up();
     },
-    page => says(page, copy.done(1, 0) + ' · ' + copy.kept(2)), page => shows(page, REPORT, false), page => shows(page, NOTES, true),
+  ), { snap: 'changed' }, ...run(
+    page => page.getByText(copy.confirm(1), { exact: true }).last().click(),
+    page => says(page, copy.done(1)), page => shows(page, REPORT, false), page => shows(page, NOTES, true),
   )] },
   // Once the sheet starts to close, by Escape or the scrim, its keys and its button do nothing more.
   ...['Escape', 'scrim'].map(way => ({ name: 'od-pick-closing-' + way.toLowerCase(), steps: [...run(watch), unfold(2), { wait: 400 }, ...run(
@@ -207,7 +202,6 @@ const list = [
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
     page => press(page, copy.allLabel(4)), page => says(page, copy.done(3, 1)),
   ), { snap: 'toast' }, ...run(undo, page => page.waitForTimeout(600), page => shows(page, NOTES, true))] },
-
 ];
 
 export default [

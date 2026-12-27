@@ -11,16 +11,14 @@ import { showToast } from '@/lib/toast';
 import { withoutLinks } from '../../../../../packages/shared/recordCleanup';
 import { batchSkip } from './batchSkip';
 import { deletePlan } from './batchUndo';
-import { onRelease, type OverduePlan } from './overdueDelete';
+import { type OverdueRow, rowCheck } from './overdueDelete';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy';
 import { deferDelete } from './pendingDeletes';
-import { completedRows } from './taskKind';
 import { taskLinks } from './taskLinks';
 
-export const SECOND_TAP_MS = 600;
-let deletedAllAt = -Infinity;
 type Actions = ReturnType<typeof useTaskActions>;
 
+/** The batch bar's own delete. */
 function deferOneOffs(tasks: Task[], actions: Actions) {
   const { rootIds, hiddenIds } = deletePlan(tasks, openFamily);
   hideTasks(hiddenIds);
@@ -39,26 +37,28 @@ function deferOneOffs(tasks: Task[], actions: Actions) {
   };
 }
 
-export function deleteOverdue(actions: Actions, plan: OverduePlan, all = false) {
-  if (all) {
-    const now = performance.now();
-    if (now - deletedAllAt < SECOND_TAP_MS) return;
-    deletedAllAt = now;
-  }
-  const visible = (task: Task) => !isTaskHidden(task.id);
-  const { remove, skip } = onRelease(plan, {
-    open: (queryClient.getQueryData<Task[]>(keys.tasks) ?? []).filter(visible),
-    completed: completedRows(queryClient).filter(visible),
+/** Acts on the rows the screen showed, without those that changed since. */
+export function deleteOverdue(actions: Actions, rows: readonly OverdueRow[]) {
+  const read = (key: readonly unknown[]) => queryClient.getQueryData<Task[]>(key)?.filter(task => !isTaskHidden(task.id));
+  const open = read(keys.tasks) ?? [];
+  const can = rowCheck({
+    open, completed: read(keys.completedTasks), hidden: isTaskHidden,
+    pending: queryClient.getMutationCache().findAll({ mutationKey: ['write'], status: 'pending' })
+      .map(({ options, state }) => ({ mutationKey: options.mutationKey, status: state.status, variables: state.variables })),
   });
-  const skipped = batchSkip(skip, actions);
-  const left = plan.left + plan.chosen.length - remove.length - skipped.count;
+  const now = new Map(open.map(task => [task.id, task]));
+  const same = rows.filter(can);
+  const take = (effect: OverdueRow['effect']) => same.filter(row => row.effect === effect).map(row => now.get(row.task.id)!);
+  const remove = take('delete');
+  const skipped = batchSkip(take('skip'), actions);
+  const left = rows.length - remove.length - skipped.count;
   if (!remove.length && !skipped.count) {
-    showToast(left ? copy.kept(left) : copy.none, { why: 'blocked' });
+    showToast(copy.kept(left), { why: 'blocked' });
     return;
   }
   haptic.warning();
   const pending = remove.length ? deferOneOffs(remove, actions) : undefined;
-  const done = all && !skipped.count ? copy.doneAll(remove.length) : copy.done(remove.length, skipped.count);
+  const done = copy.done(remove.length, skipped.count);
   showToast(left ? `${done} · ${copy.kept(left)}` : done, {
     duration: 10_000, actionLabel: '실행 취소',
     onAction: () => { pending?.undo(); skipped.undo(); },

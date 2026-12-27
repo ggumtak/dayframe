@@ -4,20 +4,25 @@ import { recurrence, type Task } from '../../lib/shared.ts';
 import { sourceIds } from './taskKind.ts';
 
 interface Lists {
-  open: readonly Task[];
+  open?: readonly Task[];
   completed?: readonly Task[];
   pending?: readonly PendingMutationLike[];
   hidden?: (id: string) => boolean;
 }
 
+/** An overdue to-do as the screen showed it. It is never worked out anew, only checked against the lists of now. */
 export interface OverdueRow {
   task: Task;
-  effect: 'delete' | 'skip' | 'keep';
-  family: ReadonlySet<string>;
+  effect: 'delete' | 'skip';
+  /** What it takes along, each as it was. A skip takes nothing. */
+  family: ReadonlyMap<string, string>;
+  above: ReadonlySet<string>;
+  /** The screen shows it under its parent: the picker only once that parent is unticked. */
+  nested: boolean;
 }
 
-export type OverduePlan = ReturnType<typeof overduePlan>;
-export type Selection = { listed: ReadonlySet<string>; ticked: ReadonlySet<string> };
+/** True: ticked. False: its data changed, so it is no longer ticked but was not unticked by the owner either. */
+export type Ticks = ReadonlyMap<string, boolean>;
 
 function saving(write: PendingMutationLike, id: string) {
   if (mutationTargetsTask(write, id)) return true;
@@ -27,7 +32,7 @@ function saving(write: PendingMutationLike, id: string) {
   return v?.taskId === id || v?.copyOf === id || v?.notesOf === id || v?.input?.parent_task_id === id;
 }
 
-function tree({ open, completed = [], hidden }: Lists) {
+function tree({ open = [], completed = [], hidden }: Lists) {
   const known = new Map([...completed, ...open].map(t => [t.id, t]));
   const children = new Map<string, Task[]>();
   for (const task of known.values()) {
@@ -36,60 +41,78 @@ function tree({ open, completed = [], hidden }: Lists) {
     if (!children.has(parent)) children.set(parent, []);
     children.get(parent)!.push(task);
   }
-  // A hidden parent can leave completed descendants in the list.
-  const missing = [...children.keys()].some(id => !known.has(id) && !hidden?.(id));
-  const familyOf = (task: Task) => sourceIds([task], id => children.get(id) ?? []);
-  return { known, missing, familyOf };
+  const above = (task: Task) => {
+    const ids = new Set<string>();
+    for (let up = task.parent_task_id; up && !ids.has(up); up = known.get(up)?.parent_task_id ?? null) ids.add(up);
+    return ids;
+  };
+  return {
+    known, above,
+    // A hidden parent can leave completed descendants in the list.
+    missing: [...children.keys()].some(id => !known.has(id) && !hidden?.(id)),
+    family: (task: Task) => (task.recurrence_rule ? [task]
+      : [...sourceIds([task], id => children.get(id) ?? [])].map(id => known.get(id) ?? task)),
+  };
 }
 
-/** Only the screen decides what is overdue. A checked parent covers its descendants without losing their ticks. */
-export function overduePlan(overdue: readonly Task[], lists: Lists, selection?: Selection, checks?: ReadonlySet<string>) {
-  const { known, missing, familyOf } = tree(lists);
-  const busy = (id: string) => lists.pending?.some(write => saving(write, id));
-  const candidates: OverdueRow[] = [];
-  const covered = new Set<string>();
-  const checked = new Set<string>();
-  for (const task of overdue) {
-    const { id, recurrence_rule: rule } = task;
-    if (selection && !selection.listed.has(id)) continue;
-    const family = familyOf(task);
-    let blocked = !rule && missing;
-    const seen = new Set<string>();
-    for (let up = task.parent_task_id; up && !blocked; up = known.get(up)?.parent_task_id ?? null) {
-      blocked = !known.has(up) || seen.has(up) || !!busy(up);
-      seen.add(up);
-    }
-    for (const key of family) {
-      const unticked = selection?.listed.has(key) && !selection.ticked.has(key);
-      if (busy(key) || (key !== id && (known.get(key)?.recurrence_rule || unticked))) blocked = true;
-    }
-    if (rule && !blocked) {
-      try { recurrence(rule); } catch { blocked = true; }
-    }
-    const effect = blocked ? 'keep' : rule ? 'skip' : 'delete';
-    if (!blocked && (!selection || selection.ticked.has(id))) {
-      checked.add(id);
-      for (const key of family) if (key !== id) covered.add(key);
-    }
-    candidates.push({ task, family, effect });
-  }
-  const visible = candidates.filter(row => !covered.has(row.task.id));
-  // Today shows check-only tasks separately unless the whole overdue list is check-only.
-  const focus = checks && visible.filter(row => !checks.has(row.task.id));
-  const rows = focus?.length ? focus : visible;
-  return { tasks: visible.map(row => row.task), rows, checked, chosen: rows.filter(row => checked.has(row.task.id)),
-    left: rows.filter(row => row.effect === 'keep').length };
+const state = (task: Task) => [task.due_at && Date.parse(task.due_at), !!task.recurrence_rule, !!task.completed_at].join();
+
+/** The rows of the section and, for the picker, the overdue ones it shows under them, each after its parent. */
+export function overdueRows(shown: readonly Task[], lists: Lists, overdue?: (task: Task) => boolean): OverdueRow[] {
+  const { above, family } = tree(lists);
+  const row = (task: Task, nested: boolean): OverdueRow => ({
+    task, nested, effect: task.recurrence_rule ? 'skip' : 'delete', above: above(task),
+    family: new Map(family(task).map(t => [t.id, state(t)])),
+  });
+  const placed = new Set(shown.map(t => t.id));
+  const rest = overdue ? (lists.open ?? []).filter(t => t.parent_task_id && !placed.has(t.id) && overdue(t)).map(t => row(t, true))
+    .sort((a, b) => a.above.size - b.above.size) : [];
+  return shown.flatMap(task => {
+    const under = rest.filter(r => r.above.has(task.id) && !placed.has(r.task.id));
+    for (const r of under) placed.add(r.task.id);
+    return [row(task, false), ...under];
+  });
 }
 
-/** A release can only remove rows from the displayed plan. Edits that leave the action unchanged are fine. */
-export function onRelease(plan: OverduePlan, lists: Lists) {
-  const { known, familyOf } = tree(lists);
-  const remove: Task[] = [], skip: Task[] = [];
-  for (const { task, effect, family } of plan.chosen) {
-    const current = known.get(task.id);
-    if (!current || current.completed_at || !!current.recurrence_rule !== (effect === 'skip')) continue;
-    if ([...familyOf(task)].some(id => !family.has(id) || (id !== task.id && known.get(id)?.recurrence_rule))) continue;
-    (effect === 'skip' ? skip : remove).push(current);
+/** Whether a row can still do exactly what it showed: nothing it takes was moved, finished, added or is being saved. */
+export function rowCheck(lists: Lists) {
+  const { known, missing, above, family } = tree(lists);
+  const busy = (id: string) => !!lists.pending?.some(write => saving(write, id));
+  return (row: OverdueRow) => {
+    const { id } = row.task;
+    const task = known.get(id);
+    if (!task || (row.effect === 'delete' && missing) || [...above(task)].some(busy)) return false;
+    if (!family(task).every(t => row.family.get(t.id) === state(t) && !busy(t.id) && (t.id === id || !t.recurrence_rule))) return false;
+    if (task.recurrence_rule) {
+      try { recurrence(task.recurrence_rule); } catch { return false; }
+    }
+    return true;
+  };
+}
+
+export const visibleRows = (rows: readonly OverdueRow[], ticks: Ticks) =>
+  rows.filter(row => !row.nested || ![...row.above].some(id => ticks.has(id)));
+
+/** Everything that can go. What a ticked parent hides is not ticked by itself. */
+export function tickAll(rows: readonly OverdueRow[], can: (row: OverdueRow) => boolean): Ticks {
+  const next = new Map<string, boolean>();
+  for (const row of rows) if (can(row) && !(row.nested && [...row.above].some(id => next.has(id)))) next.set(row.task.id, true);
+  return next;
+}
+
+/** The owner's tap. A delete takes its descendants along, so their ticks follow it, and unticking one of them frees it. */
+export function toggleRow(rows: readonly OverdueRow[], ticks: Ticks, row: OverdueRow): Ticks {
+  const next = new Map(ticks), { id } = row.task, on = !ticks.get(id);
+  if (on) next.set(id, true);
+  else next.delete(id);
+  for (const other of rows) {
+    if (other.above.has(id)) {
+      if (other.nested) next.delete(other.task.id);
+      else if (row.effect === 'delete') {
+        if (on) next.set(other.task.id, true);
+        else next.delete(other.task.id);
+      }
+    } else if (!on && other.effect === 'delete' && row.above.has(other.task.id)) next.delete(other.task.id);
   }
-  return { remove, skip };
+  return next;
 }

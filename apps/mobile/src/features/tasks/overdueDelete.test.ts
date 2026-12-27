@@ -12,12 +12,12 @@ import { completionPlan } from '../../../../../packages/shared/completionPlan.ts
 import { keys, writes } from '../../data/keys.ts';
 import { matchesCombo } from '../keyboard/normalize.ts';
 import type { KeyHandler } from '../keyboard/types.ts';
-import { dueBucket, logicalDayStart, logicalToday } from '../../lib/dayMath.ts';
+import { dueBucket, logicalToday } from '../../lib/dayMath.ts';
 import { movedOccurrenceSlot, type Task } from '../../lib/shared.ts';
-import { splitToday } from './todayList.ts';
 import { parsePending } from './pendingDeletesModel.ts';
-import { overduePlan } from './overdueDelete.ts';
-import { deletePlan, toggleSelected } from './batchUndo.ts';
+import * as rowsOf from './overdueDelete.ts';
+import { deletePlan } from './batchUndo.ts';
+import { splitToday } from './todayList.ts';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy.ts';
 
 // The real task writes, toast, waiting deletes, links and reminders, with the account, the storage and the network replaced.
@@ -56,6 +56,9 @@ let reminders: typeof import('../reminders/overrides.ts');
 let restarted: typeof import('./pendingDeletes.ts');
 let flow: ReturnType<typeof import('./useTaskFlow.ts').useTaskFlow>;
 let skip: typeof import('./batchSkip.ts').batchSkip;
+let dates: typeof import('../../lib/dates.ts');
+let shared: typeof import('../../lib/shared.ts');
+let lists: Record<string, unknown>;
 let launches = 0;
 before(() => launch());
 async function launch() {
@@ -92,6 +95,10 @@ async function launch() {
     reminders = await import('../reminders/overrides.ts');
     restarted = await import('./pendingDeletes.ts');
     flow = (await import('./useTaskFlow.ts')).useTaskFlow();
+    dates = await import('../../lib/dates.ts');
+    shared = await import('../../lib/shared.ts');
+    lists = Object.assign({}, ...await Promise.all([import('./todayList.ts'), import('./dayEntries.ts'), import('./planningDays.ts'),
+      import('./weekNav.ts'), import('./taskKind.ts'), import('./nextTask.ts'), import('../planning/review.ts'), import('../../lib/occurrences.ts')]));
   } finally { hooks.deregister(); }
 }
 
@@ -107,65 +114,33 @@ const daily = (id: string, extra: Partial<Task> = {}) =>
 const TOMORROW = day(1, 0);
 const ended = (id: string) => daily(id, { recurrence_rule: 'FREQ=DAILY;UNTIL=20200101T000000Z' });
 
-const plan = (open: Task[], listed = open.map(t => t.id), ticked = listed, completed?: Task[]) =>
-  overduePlan(open.filter(t => listed.includes(t.id)), { open, completed },
-    { listed: new Set(listed), ticked: new Set(ticked) });
-const summary = ({ rows }: ReturnType<typeof plan>) => rows.map(row => [row.task.id, row.effect, row.family.size - 1]);
+const late = (task: Task) => dueBucket(task, 0, now) === 'overdue';
+const summary = (open: Task[], shown = open.map(t => t.id), completed?: Task[]) => {
+  const can = rowsOf.rowCheck({ open, completed });
+  return rowsOf.overdueRows(open.filter(t => shown.includes(t.id)), { open, completed }, late)
+    .map(row => [row.task.id, can(row) ? row.effect : 'keep', row.family.size - 1]);
+};
 
-test('the screen chooses which tasks are overdue, including any child that can later stand alone', () => {
-  const tasks = [row('parent'), row('child', { parent_task_id: 'parent' }), row('other')];
-  const { allOverdue: overdue } = splitToday(tasks, data.bySchedule, now.epochMilliseconds);
-  const listed = overdue.filter(t => t.id !== 'other').map(t => t.id);
-  assert.deepEqual(summary(plan(tasks, listed)), [['parent', 'delete', 1]]);
-  assert.deepEqual(plan(tasks, listed, ['child']).chosen.map(r => r.task.id), ['child']);
-});
-
-test('a repeat under either kind of parent stays protected, including a finished series under a finished child', () => {
-  for (const root of [row('parent'), daily('parent')]) {
-    const mid = row('mid', { parent_task_id: root.id, completed_at: day(-1) });
-    const repeat = daily('series', { parent_task_id: mid.id, due_at: day(4) });
-    const done = { ...repeat, completed_at: day(-1) };
-    for (const child of [repeat, done]) {
-      const result = plan(child.completed_at ? [root] : [root, child], [root.id], undefined, child.completed_at ? [mid, done] : [mid]);
-      assert.deepEqual(summary(result), [['parent', 'keep', 2]]);
-      assert.equal(result.left, 1);
-    }
-  }
-});
-
-test('an unticked descendant cannot be taken via a parent, even after the descendant moves out of the overdue list', () => {
-  for (const root of [row('parent'), daily('parent')]) {
-    const tasks = [root, row('mid', { parent_task_id: 'parent', due_at: null }), row('out', { parent_task_id: 'mid', due_at: day(2) })];
-    const result = plan(tasks, ['parent', 'out'], ['parent']);
-    assert.deepEqual([result.chosen, result.left], [[], 1]);
+test('a parent that would take a repeating descendant is kept, a finished series under a finished child too; a skip takes nothing', () => {
+  const mid = row('mid', { parent_task_id: 'parent', completed_at: day(-1) });
+  const repeat = daily('series', { parent_task_id: 'mid', due_at: day(4) });
+  for (const [open, completed] of [[[repeat], [mid]], [[], [mid, { ...repeat, completed_at: day(-1) }]]]) {
+    assert.deepEqual(summary([row('parent'), ...open], ['parent'], completed), [['parent', 'keep', 2]]);
+    assert.deepEqual(summary([daily('parent'), ...open], ['parent'], completed), [['parent', 'skip', 0]]);
   }
 });
 
 test('an unknown parent cannot hide a grandchild from a cascading delete', () => {
-  const child = row('child', { parent_task_id: 'missing' });
-  const tasks = [row('parent'), row('other'), child, daily('r')];
-  assert.deepEqual(summary(plan(tasks)), [
-    ['parent', 'keep', 0], ['other', 'keep', 0], ['child', 'keep', 0], ['r', 'skip', 0],
-  ]);
+  const tasks = [row('parent'), row('other'), row('child', { parent_task_id: 'missing' }), daily('r')];
+  assert.deepEqual(summary(tasks), [['parent', 'keep', 0], ['other', 'keep', 0], ['child', 'keep', 0], ['r', 'skip', 0]]);
   const done = row('missing', { parent_task_id: 'parent', completed_at: day(-1) });
-  assert.deepEqual(summary(plan(tasks, ['parent', 'other', 'child'], ['parent', 'other'], [done])),
-    [['parent', 'keep', 2], ['other', 'delete', 0], ['child', 'delete', 0]]);
+  assert.deepEqual(summary(tasks, undefined, [done]), [['parent', 'delete', 2], ['other', 'delete', 0], ['child', 'delete', 0], ['r', 'skip', 0]]);
 });
 
 test('overdue deletion is excluded from both command surfaces and documented as screen only', () => {
   assert.deepEqual(OPERATIONS.filter(op => /overdue.*delete|delete.*overdue/.test(op.id)), []);
   const doc = readFileSync(new URL('../../../../../docs/action-parity.md', import.meta.url), 'utf8');
   assert.match(doc, /^\|T\d+ overdue delete\|.*\|none\|none\|.*\|excluded: .*screen.*\|\r?$/m);
-});
-
-test('a ticked task moved out of the list cannot come back checked at midnight', () => {
-  const ui = controls();
-  const tasks = [row('a'), row('moved')];
-  load(...tasks);
-  ui.render('DeleteOverdueList', tasks);
-  ui.render('DeleteOverdueList', [tasks[0]]);
-  assert.ok(ui.render('DeleteOverdueList', tasks).has(copy.confirm(1)));
-  assert.equal(ui.checkbox('moved')?.accessibilityState?.checked, false);
 });
 
 let patches: unknown[], calls: string[], online: boolean, unhost: () => void;
@@ -255,24 +230,20 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
 });
 
-const prepare = (listed: string[], ticked?: Set<string>) => {
+/** The rows as a screen showed them, held until the call. */
+const prepare = (shown: string[]) => {
   const open = data.useTasks().data ?? [];
-  const overdue = open.filter(t => listed.includes(t.id));
-  const pending = client.getMutationCache().findAll({ mutationKey: ['write'], status: 'pending' })
-    .map(m => ({ mutationKey: m.options.mutationKey, status: m.state.status, variables: m.state.variables }));
-  const drawn = overduePlan(overdue, { open, completed: data.useCompletedTasks().data, pending, hidden: data.isTaskHidden },
-    ticked && { listed: new Set(listed), ticked });
-  return () => removal.deleteOverdue(data.useTaskActions(), drawn, !ticked);
+  const rows = rowsOf.overdueRows(shown.flatMap(id => open.find(t => t.id === id) ?? []), { open, completed: data.useCompletedTasks().data });
+  return () => removal.deleteOverdue(data.useTaskActions(), rows);
 };
 const clearAll = (ids: string[]) => prepare(ids)();
-const clearPicked = (ids: string[], ticked: Set<string>) => prepare(ids, ticked)();
 
 test('모두 삭제 is one tap: hidden at once, sent only when the 10-second toast closes, with links and reminders', async t => {
-  const ids = load(row('a'), row('a1', { parent_task_id: 'a' }), row('b'), row('other', { due_at: day(1) }));
+  load(row('a'), row('a1', { parent_task_id: 'a' }), row('b'), row('other', { due_at: day(1) }));
   links.set({ other: { kind: 'task', id: 'a1' }, b: { kind: 'habit', id: 'h' } });
   await reminders.loadReminderOverrides();
   reminders.setTaskReminder('a1', 10);
-  clearAll(ids.slice(0, 3));
+  clearAll(['a', 'b']);
   assert.equal(said(), '지난 할 일 2개를 삭제했어요');
   assert.equal(toast.getToastSnapshot().toast?.duration, 10_000);
   assert.deepEqual(shown(), ['other']);
@@ -291,11 +262,9 @@ test('mixed selection skips immediately and one undo restores both, even offline
   online = false;
   const before = daily('r', { due_at: day(-1), recurrence_mode: 'completion', occurrence_at: day(-3) });
   const ids = load(row('a'), row('child', { parent_task_id: 'a' }), before, ended('e'), row('unlisted'));
-  clearAll(ids.slice(0, 4));
+  clearAll(['a', 'r', 'e']);
   const first = toast.getToastSnapshot().toast;
-  clearAll(ids);
   await tick();
-  assert.equal(toast.getToastSnapshot().toast, first);
   assert.equal(said(), copy.done(1, 1) + ' · ' + copy.kept(1));
   assert.equal(first?.duration, 10_000);
   assert.equal(first?.actionLabel, '실행 취소');
@@ -355,26 +324,25 @@ test('postponing or skipping the new occurrence uses the actual saved date', asy
 });
 
 test('a move replacing the toast sees the skipped weekly task on its real next date', async () => {
-  const ids = load(row('a'), daily('weekly', { recurrence_rule: 'FREQ=WEEKLY' }), row('remaining'));
-  clearPicked(ids, new Set(['a', 'weekly']));
+  load(row('a'), daily('weekly', { recurrence_rule: 'FREQ=WEEKLY' }), row('remaining'));
+  clearAll(['a', 'weekly']);
   await tick();
   const next = cached('weekly')!.due_at;
-  controls().render('PlanDaySheet', [cached('remaining')!]).get('모두 오늘로')!.onPress();
+  controls(true).render('PlanDaySheet', [cached('remaining')!]).get('모두 오늘로')!.onPress();
   await tick();
   assert.equal(server.get('remaining')!.due_at, day(0, 0));
   assert.equal(server.get('weekly')!.due_at, next);
   assert.equal(server.has('a'), false);
 });
 
-test('completing a parent during the toast does not replace a deferred delete with completion', async t => {
+test('completing a parent during the toast still deletes its hidden child, as after any other delete', async t => {
   load(row('today', { due_at: day(0) }), row('past', { parent_task_id: 'today' }), row('future', { parent_task_id: 'past', due_at: day(5) }));
   clearAll(['past']);
   controls().render('TaskRow', [cached('today')!]).get('today 완료')!.onPress();
   await tick();
   t.mock.timers.tick(160);
   await tick();
-  assert.deepEqual(sent(), ['DELETE /tasks/past', 'POST /tasks/today/complete']);
-  assert.deepEqual([...server.keys()], ['today']);
+  assert.deepEqual([...server.values()].map(t => [t.id, !!t.completed_at]), [['today', true]]);
 });
 
 test('what cannot go is left alone and said so: no next date, or a repeating subtask', async () => {
@@ -385,19 +353,13 @@ test('what cannot go is left alone and said so: no next date, or a repeating sub
   assert.deepEqual([shown(), calls, toast.getToastSnapshot().toast?.actionLabel], [ids, [], undefined]);
 });
 
-test('the sheet deletes the ticked ones, says when only repeating ones or nothing was left', async () => {
-  let ids = load(row('a'), row('b'), daily('r'));
-  clearPicked(ids, new Set(['a']));
-  assert.deepEqual([said(), shown()], ['할 일 1개를 삭제했어요', ['b', 'r']]);
-  clearPicked(ids, new Set(['r']));
+test('the message names what was deleted, or skipped when that was all', async () => {
+  load(row('a'), row('b'), daily('r'));
+  clearAll(['a']);
+  assert.deepEqual([said(), shown()], ['지난 할 일 1개를 삭제했어요', ['b', 'r']]);
+  clearAll(['r']);
   assert.equal(said(), '반복 할 일 1개는 이번만 넘겼어요');
   await tick();
-  calls = [];
-  // Finished or moved on the other phone while the sheet was open.
-  ids = load(row('a', { due_at: day(0) }));
-  clearPicked([], new Set());
-  await tick();
-  assert.deepEqual([said(), calls, shown()], ['삭제할 지난 할 일이 없어요', [], ids]);
 });
 
 // A mutation before, during or between network attempts is pending in all three cases.
@@ -409,7 +371,7 @@ function saving(key: readonly string[], variables: unknown, state = {}) {
   return () => cache.remove(mutation);
 }
 
-test('both buttons leave pending edits above, below and on the selected task, counting each root once', async t => {
+test('a task being saved, or one above or below it, is kept', async t => {
   const ids = ['parent', 'child', 'repeat', 'tags', 'copy', 'fresh', 'free'];
   const tasks = [row('parent'), row('mid', { parent_task_id: 'parent', completed_at: day(-1) }),
     row('deep', { parent_task_id: 'mid' }), row('above'), row('child', { parent_task_id: 'above' }),
@@ -424,55 +386,53 @@ test('both buttons leave pending edits above, below and on the selected task, co
   saving(writes.setTaskTags, { taskId: 'tags' });
   saving(writes.createTask, { id: 'x', copyOf: 'copy', input: {} });
   saving(writes.createTask, { id: 'y', input: { parent_task_id: 'fresh' } });
-  for (const all of [true, false]) {
-    if (all) clearAll(ids);
-    else clearPicked(ids, new Set(ids));
-    assert.equal(said(), (all ? copy.doneAll(1) : copy.done(1, 0)) + ' · ' + copy.kept(6));
-    assert.deepEqual(waiting(), ['free']);
-    assert.deepEqual(shown(), tasks.filter(t => !t.completed_at && t.id !== 'free').map(t => t.id));
-    assert.ok(toast.triggerActiveToastAction());
-    await tick();
-    assert.deepEqual(sent(), []);
-  }
+  clearAll(ids);
+  assert.equal(said(), copy.done(1) + ' · ' + copy.kept(6));
+  assert.deepEqual(waiting(), ['free']);
+  assert.deepEqual(shown(), tasks.filter(t => !t.completed_at && t.id !== 'free').map(t => t.id));
+  assert.ok(toast.triggerActiveToastAction());
+  await tick();
+  assert.deepEqual(sent(), []);
   online = true;
   t.mock.timers.tick(5);
   await tick();
   assert.deepEqual(sent(), ['PATCH /tasks/repeat', 'PATCH /tasks/above']);
 });
 
-test('release only drops gone, completed, hidden, changed-action and newly unsafe trees, on both buttons', async () => {
-  for (const all of [true, false]) {
-    const ids = load(row('gone'), row('done'), row('hidden'), row('tree'), row('one'), daily('series'),
-      row('edit'), row('saving'), row('waiting'), row('lost-child'), row('repeat-child'));
-    server.set('lost', row('lost', { parent_task_id: 'lost-child' }));
-    server.set('child', row('child', { parent_task_id: 'repeat-child', completed_at: day(-3) }));
-    refresh();
-    const finish = saving(writes.updateTask, { id: 'waiting' });
-    const run = prepare(ids, all ? undefined : new Set(ids));
-    finish();
-    server.delete('gone');
-    server.delete('lost');
-    server.get('done')!.completed_at = day(0);
-    data.hideTasks(['hidden']);
-    server.set('one', daily('one'));
-    server.set('series', row('series'));
-    server.set('new', row('new', { parent_task_id: 'tree', completed_at: day(-1) }));
-    server.get('child')!.recurrence_rule = 'FREQ=DAILY';
-    server.get('edit')!.notes = 'changed';
-    server.get('edit')!.due_at = day(1);
-    server.set('arrived', row('arrived'));
-    const stop = saving(writes.updateTask, { id: 'saving' });
-    refresh();
-    run();
-    assert.deepEqual([waiting(), calls], [['edit', 'saving', 'lost-child'], []]);
-    assert.equal(said(), (all ? copy.doneAll(3) : copy.done(3, 0)) + ' · ' + copy.kept(8));
-    assert.ok(toast.triggerActiveToastAction());
-    stop();
-    data.unhideTasks(['hidden']);
-  }
+test('the last check keeps what is gone, finished, hidden, moved, being saved, changed its effect or takes something new', () => {
+  const ids = load(row('gone'), row('done'), row('hidden'), row('tree'), row('one'), daily('series'), daily('advanced'), row('moved'),
+    row('moved-child'), row('edit'), row('saving'), row('waiting'), row('lost-child'), row('repeat-child'));
+  server.set('lost', row('lost', { parent_task_id: 'lost-child' }));
+  server.set('deep', row('deep', { parent_task_id: 'moved-child' }));
+  server.set('child', row('child', { parent_task_id: 'repeat-child', completed_at: day(-3) }));
+  refresh();
+  const finish = saving(writes.updateTask, { id: 'waiting' });
+  const run = prepare(ids);
+  finish();
+  server.delete('gone');
+  server.delete('lost');
+  server.get('done')!.completed_at = day(0);
+  data.hideTasks(['hidden']);
+  server.set('one', daily('one'));
+  server.set('series', row('series'));
+  server.get('advanced')!.due_at = day(0, 0);
+  server.get('moved')!.due_at = day(1);
+  server.get('deep')!.due_at = day(1);
+  server.set('new', row('new', { parent_task_id: 'tree', completed_at: day(-1) }));
+  server.get('child')!.recurrence_rule = 'FREQ=DAILY';
+  Object.assign(server.get('edit')!, { notes: 'changed', due_at: day(-2).replace('Z', '+00:00') });
+  server.set('arrived', row('arrived'));
+  const stop = saving(writes.updateTask, { id: 'saving' });
+  refresh();
+  run();
+  assert.deepEqual([waiting(), calls], [['edit', 'waiting', 'lost-child'], []]);
+  assert.equal(said(), copy.done(3) + ' · ' + copy.kept(11));
+  assert.ok(toast.triggerActiveToastAction());
+  stop();
+  data.unhideTasks(['hidden']);
 });
 
-test('changes known only to the server are outside the release check and ordinary queued delete', async t => {
+test('changes known only to the server are outside the last check and an ordinary queued delete', async t => {
   online = false;
   clearAll(load(row('a')));
   toast.dismissToast();
@@ -542,7 +502,7 @@ test('the latest action wins Ctrl+Z even if the label is different, and a covere
   toast.showToast('held', { why: 'blocked' });
   assert.ok(toast.triggerActiveToastAction());
   assert.deepEqual([shown(), ran], [['a'], []]);
-  clearPicked(['a'], new Set(['a']));
+  clearAll(['a']);
   toast.showToast('next', { actionLabel: '모두 취소', onAction: () => ran.push('new') });
   assert.equal(toast.triggerActiveToastAction(), true);
   assert.deepEqual(ran, ['new']);
@@ -617,19 +577,29 @@ type Control = {
   onPointerCancel: () => void; onPointerLeave: (event: object) => void;
   label?: string; accessibilityLabel?: string; disabled?: boolean; accessibilityState?: { checked: boolean };
 };
+const VIEWS = ['PlanDaySheetInner', 'OverdueDeleteActions', 'DeleteOverdueList'];
 function controls(liveToast = false) {
   const buttons = new Map<string, Control>();
-  const closing = { current: false };
   let handler: KeyHandler;
-  let close: () => void;
-  let slot = 0;
-  const state = new Map<number, unknown>();
+  let scope = '', slot = 0;
+  const close: Record<string, () => void> = {};
+  const state = new Map<string, unknown>();
+  const seen = new Set<string>();
   const views: Record<string, (props: object) => void> = {};
-  const feedback: import('../../lib/toast.ts').ShowToastOptions[] = [];
+  const feedback: (import('../../lib/toast.ts').ShowToastOptions & { message: string })[] = [];
   const jsx = (view: (props: Control) => void, props: Control) => {
-    if (['PlanDaySheetInner', 'OverdueDeleteActions'].includes(view?.name)) view(props);
-    if (view?.name === 'DeleteOverdueList') view(props);
-    if (view === mocks.Sheet) close = (props as unknown as { onClose: () => void }).onClose;
+    if (VIEWS.includes(view?.name)) {
+      const outer = { scope, slot };
+      scope = view.name;
+      slot = 0;
+      seen.add(scope);
+      view(props);
+      ({ scope, slot } = outer);
+    }
+    if (view === mocks.Sheet) {
+      const sheet = props as unknown as { title: string; onClose: () => void };
+      close[sheet.title === copy.title ? 'picker' : 'planner'] = sheet.onClose;
+    }
     const key = props.label ?? props.accessibilityLabel;
     if (key && typeof props.onPress === 'function') buttons.set(key, {
       ...props, onPress: (event = { nativeEvent: { detail: 0 } }) => props.onPress(event),
@@ -637,13 +607,13 @@ function controls(liveToast = false) {
   };
   const noop = () => {};
   const mocks = {
-    ...data, ...toast, ...removal, ...restarted, ...reminders, queryClient: client, keys, taskLinks: links, batchSkip: skip, deletePlan,
-    overduePlan, overdueDeleteCopy: copy, completionPlan, toggleSelected, Sheet: noop, matchesCombo,
-    showToast: liveToast ? toast.showToast : (_: string, opts: typeof feedback[number]) => feedback.push(opts),
+    ...data, ...toast, ...removal, ...restarted, ...reminders, ...rowsOf, queryClient: client, keys, taskLinks: links, batchSkip: skip, deletePlan,
+    overdueDeleteCopy: copy, completionPlan, Sheet: noop, matchesCombo, dueBucket: (task: Task) => dueBucket(task, 0, now),
+    showToast: liveToast ? toast.showToast : (message: string, opts: typeof feedback[number]) => feedback.push({ ...opts, message }),
     useKeyHandler: (fn: KeyHandler) => { handler = fn; },
-    jsx, jsxs: jsx, useCallback: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useEffect: noop,
+    jsx, jsxs: jsx, useCallback: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useEffect: noop, useLayoutEffect: (fn: () => void) => fn(),
     useState: (init: unknown) => {
-      const i = slot++;
+      const i = scope + slot++;
       if (!state.has(i)) state.set(i, typeof init === 'function' ? init() : init);
       return [state.get(i), (v: unknown) => state.set(i, typeof v === 'function' ? v(state.get(i)) : v)];
     },
@@ -653,11 +623,13 @@ function controls(liveToast = false) {
     memo: (fn: unknown) => fn, useSortableRow: () => ({ pressBlocked: noop }), useSharedValue: () => ({ set: noop }),
     useLayout: () => ({ column: { width: 380 } }), PixelRatio: { getFontScale: () => 1 },
     usePersonalPrefs: () => ({ dayStartHour: 0, density: 'default' }), Temporal, useMinute: () => now.epochMilliseconds / 60_000,
-    logicalToday: () => now.toZonedDateTimeISO('UTC').toPlainDate(), formatDue: () => 'due',
+    logicalToday: () => now.toZonedDateTimeISO('UTC').toPlainDate(), formatDue: () => 'due', formatDate: String,
     useMutationState: ({ filters, select }: { filters: object; select: (m: unknown) => unknown }) =>
       client.getMutationCache().findAll(filters).map(select),
     batchGroupTargets: () => ({ roots: [], existingParents: [] }), orderProjects: () => [], useTaskMoreActions: () => [],
-    suggestForToday: () => [], planBalancedReschedule: () => [], planAutoTimeSlots: () => [],
+    suggestForToday: () => [], planAutoTimeSlots: () => [], usePlacementGuard: () => () => true,
+    planBalancedReschedule: (tasks: Task[]) => tasks.map(task => ({ task, targetDate: mocks.logicalToday(), reason: '' })),
+    redistributionDate: (_: Task, date: unknown) => date,
   };
   const ui = new Proxy(mocks, { get: (obj, key) => views[String(key)] ?? Reflect.get(obj, key) ?? (() => ({})) });
   const loadView = (file: string) => {
@@ -669,40 +641,46 @@ function controls(liveToast = false) {
   return {
     feedback,
     key: (key: string, ctrl = false) => handler({ key, ctrl, shift: false, alt: false, meta: false, repeat: false, modal: true, editing: false }),
-    close: () => close(),
+    close: () => close.picker(),
     checkbox: (id: string) => [...buttons.values()].find(b => b.accessibilityLabel?.startsWith(id + ', ')),
-    render(name: string, tasks: Task[], checks?: Set<string>) {
+    ticked: () => [...buttons.values()].filter(b => b.accessibilityState?.checked).map(b => b.accessibilityLabel!.split(',')[0]),
+    /** The section with its two buttons, and the picker while it is open. */
+    render(name: string, tasks: Task[], visible = true) {
       if (!views[name]) {
         if (name === 'TaskRow') loadView('../../components/TaskRow');
         else if (name === 'BatchBar') loadView(name);
         else for (const file of ['OverdueBar', 'DeleteOverdueSheet', 'PlanDaySheet']) loadView(file);
       }
+      scope = '';
       slot = 0;
+      seen.clear();
       buttons.clear();
-      const open = data.useTasks().data!;
-      const props = { visible: true, overdue: tasks, open, allOpen: open, openRoots: [], closing, onClose: noop };
-      close = () => { closing.current = true; };
       if (name === 'OverdueBar') {
-        const hook = views.useOverdueDelete(data.useTaskActions(), tasks, open, checks) as unknown as {
-          count: number; deleteAll: () => void; pick: () => void; picking: boolean;
-        };
-        if (!hook.picking) views.OverdueBar({ count: hook.count, onDeleteAll: hook.deleteAll, onPickDelete: hook.pick });
+        const hook = views.useOverdueDelete(tasks) as unknown as { deleteAll: () => void; pick: () => void };
+        views.OverdueBar({ count: tasks.length, onDeleteAll: hook.deleteAll, onPickDelete: hook.pick });
       } else if (name === 'BatchBar') views.BatchBar({ selected: tasks, totalCount: tasks.length, onCancel: noop });
       else if (name === 'TaskRow') views.TaskRow({ task: tasks[0], onComplete: flow.complete });
-      else views[name](props);
+      else views[name]({ visible, overdue: tasks, allOpen: data.useTasks().data!, openRoots: [], onClose: noop });
+      for (const view of VIEWS) if (!seen.has(view)) for (const key of [...state.keys()]) if (key.startsWith(view)) state.delete(key);
       return buttons;
+    },
+    /** Opens the picker on these rows. The drawing it returns takes the ids that are still in the section. */
+    open(tasks: Task[]) {
+      this.render('OverdueBar', tasks).get(copy.pick)!.onPress();
+      return () => this.render('OverdueBar', data.useTasks().data!.filter(late));
     },
   };
 }
+const base = (tasks: readonly Task[]) => splitToday(tasks, data.bySchedule, now.epochMilliseconds).overdue;
 
 test('a disabled row stays unchecked after its save finishes, until explicitly selected', () => {
   const ui = controls();
   const tasks = Array.from({ length: 10 }, (_, i) => row(String(i)));
   load(...tasks);
   const finish = saving(writes.updateTask, { id: '9' });
-  const render = () => ui.render('DeleteOverdueList', tasks);
+  const render = ui.open(tasks);
   assert.ok(render().has(copy.confirm(9)));
-  assert.equal(ui.checkbox('9')?.accessibilityState?.checked, false);
+  assert.ok(ui.checkbox('9')!.disabled);
   finish();
   render();
   assert.equal(ui.checkbox('9')?.accessibilityState?.checked, false);
@@ -713,45 +691,179 @@ test('a disabled row stays unchecked after its save finishes, until explicitly s
   assert.deepEqual(shown(), ['9']);
 });
 
-test('dragging off confirm then pressing Ctrl+A and Ctrl+Enter cannot submit a disabled button', () => {
+test('unticking a parent shows its overdue children unticked, and the number goes down (review31, 1)', () => {
+  const ui = controls();
+  load(daily('series'), row('child', { parent_task_id: 'series' }), row('later', { parent_task_id: 'series', due_at: day(3) }),
+    ...Array.from({ length: 9 }, (_, i) => row(String(i))));
+  const shownRows = base(data.useTasks().data!);
+  assert.equal(shownRows.length, 10);
+  const draw = ui.open(shownRows);
+  assert.ok(draw().has(copy.confirm(10)));
+  assert.equal(ui.checkbox('child'), undefined);
+  ui.checkbox('series')!.onPress();
+  assert.ok(draw().has(copy.confirm(9)));
+  assert.equal(ui.checkbox('child')?.accessibilityState?.checked, false);
+  assert.equal(ui.checkbox('later'), undefined);
+  draw().get(copy.confirm(9))!.onPress();
+  assert.deepEqual(shown(), ['series', 'child', 'later']);
+});
+
+test('a parent postponed on another device leaves without its child taking the place (review31, 1)', () => {
+  const ui = controls();
+  load(row('parent'), row('child', { parent_task_id: 'parent' }), row('other'));
+  const draw = ui.open(base(data.useTasks().data!));
+  assert.ok(draw().has(copy.confirm(2)));
+  server.get('parent')!.due_at = day(4);
+  refresh();
+  assert.ok(draw().has(copy.confirm(1)));
+  assert.deepEqual(ui.ticked(), ['other']);
+  assert.equal(ui.checkbox('child'), undefined);
+  draw().get(copy.confirm(1))!.onPress();
+  assert.deepEqual(shown(), ['parent', 'child']);
+});
+
+test('a skip never becomes a delete, or a delete a skip, when the rule changes while the picker is open (review31, 2)', () => {
+  for (const [before, after] of [[daily('r'), row('r')], [row('r'), daily('r')]]) {
+    const ui = controls();
+    load(before, row('one'));
+    const draw = ui.open(data.useTasks().data!);
+    const stale = draw().get(copy.confirm(2))!;
+    server.set('r', after);
+    refresh();
+    // Pressed between the refresh and the next drawing.
+    stale.onPress();
+    assert.deepEqual([waiting(), said()], [['one'], copy.done(1) + ' · ' + copy.kept(1)]);
+    toast.triggerActiveToastAction();
+    const again = ui.open(data.useTasks().data!);
+    again();
+    server.set('r', before);
+    refresh();
+    assert.ok(again().has(copy.confirm(1)));
+    assert.deepEqual([ui.ticked(), ui.checkbox('r')!.disabled], [['one'], true]);
+  }
+});
+
+test('whatever changes on another device, the number only goes down and only an own tap brings it back', () => {
+  const changes: Record<string, () => void> = {
+    gone: () => server.delete('x'), completed: () => { server.get('x')!.completed_at = day(0); }, moved: () => { server.get('x')!.due_at = day(-1); },
+    child: () => server.set('new', row('new', { parent_task_id: 'x' })), saving: () => saving(writes.updateTask, { id: 'x' }),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    client.clear();
+    load(row('x'), row('y'));
+    const ui = controls();
+    const draw = ui.open(data.useTasks().data!);
+    assert.ok(draw().has(copy.confirm(2)), name);
+    change();
+    server.set('arrived', row('arrived'));
+    refresh();
+    assert.ok(draw().has(copy.confirm(1)), name);
+    assert.deepEqual([ui.ticked(), ui.checkbox('x')!.disabled, ui.checkbox('new'), ui.checkbox('arrived')], [['y'], true, undefined, undefined], name);
+    client.getMutationCache().clear();
+    load(row('x'), row('y'));
+    draw();
+    assert.deepEqual([ui.ticked(), ui.checkbox('x')!.disabled], [['y'], false], name);
+    ui.checkbox('x')!.onPress();
+    assert.ok(draw().has(copy.confirm(2)), name);
+  }
+});
+
+test('a repeat that already moved on is not skipped twice, from either button', async () => {
+  for (const press of [(ui: ReturnType<typeof controls>) => ui.open(data.useTasks().data!)().get(copy.confirm(1))!,
+    (ui: ReturnType<typeof controls>) => ui.render('OverdueBar', data.useTasks().data!).get(copy.allLabel(1))!]) {
+    load(daily('r'));
+    const button = press(controls());
+    server.get('r')!.due_at = day(0, 0);
+    refresh();
+    button.onPress();
+    await tick();
+    assert.deepEqual([sent(), server.get('r')!.due_at, said()], [[], day(0, 0), copy.kept(1)]);
+    toast.dismissToast();
+  }
+});
+
+test('a row shown on its own goes with its ancestor: their ticks follow each other', () => {
+  const ui = controls();
+  const tasks = [row('root'), row('bridge', { parent_task_id: 'root', due_at: null }), row('deep', { parent_task_id: 'bridge' })];
+  load(...tasks);
+  const rows = base(tasks);
+  const draw = ui.open(rows);
+  assert.ok(draw().has(copy.allLabel(2)));
+  assert.ok(draw().has(copy.confirm(2)));
+  ui.checkbox('deep')!.onPress();
+  draw();
+  assert.deepEqual(ui.ticked(), []);
+  ui.checkbox('root')!.onPress();
+  draw();
+  assert.deepEqual(ui.ticked().sort(), ['deep', 'root']);
+  ui.checkbox('root')!.onPress();
+  draw();
+  ui.checkbox('deep')!.onPress();
+  draw().get(copy.confirm(1))!.onPress();
+  assert.deepEqual([waiting(), shown()], [['deep'], ['root', 'bridge']]);
+});
+
+test('after a refused skip the returning message says only what happened, and undo leaves that repeat alone (review31, 3)', async () => {
+  const ids = load(row('a'), daily('conflict'), daily('ok'));
+  server.get('conflict')!.due_at = day(5);
+  clearAll(ids);
+  await tick();
+  assert.equal(said(), '실패');
+  refresh();
+  toast.dismissToast();
+  assert.equal(said(), '1개 삭제했고, 반복 할 일은 다음 날짜부터 이어져요');
+  assert.ok(toast.triggerActiveToastAction());
+  await tick();
+  assert.deepEqual([shown(), server.get('conflict')?.due_at, server.get('ok')?.due_at], [ids, day(5), day(-2)]);
+  assert.deepEqual(sent(), ['PATCH /tasks/conflict', 'PATCH /tasks/ok', 'PATCH /tasks/ok']);
+});
+
+test('일정 분산 distributes, moves and counts the rows it was given (review31, 4)', () => {
+  const tasks = [row('root'), row('bridge', { parent_task_id: 'root', due_at: null }), row('deep', { parent_task_id: 'bridge' })];
+  load(...tasks);
+  const ui = controls();
+  const buttons = ui.render('PlanDaySheet', base(tasks));
+  assert.ok(buttons.has('2개 날짜 옮기기'));
+  assert.ok(buttons.has(copy.allLabel(2)));
+  buttons.get('모두 오늘로')!.onPress();
+  assert.match(ui.feedback[0].message, / 2개를/);
+});
+
+test('Ctrl+Enter cannot submit after Ctrl+A unticked everything', () => {
   const ui = controls();
   const tasks = [row('a'), row('b')];
   load(...tasks);
-  const button = ui.render('DeleteOverdueList', tasks).get(copy.confirm(2))!;
-  button.onTouchStart();
-  button.onPressIn?.();
-  button.onPressOut({ nativeEvent: { touches: [{}] } });
-  button.onTouchEnd?.();
+  const draw = ui.open(tasks);
+  draw();
   ui.key('a', true);
-  assert.ok(ui.render('DeleteOverdueList', tasks).get(copy.confirm(0))!.disabled);
+  assert.ok(draw().get(copy.confirm(0))!.disabled);
   ui.key('enter', true);
   assert.deepEqual([shown(), waiting(), said()], [['a', 'b'], [], undefined]);
 });
 
-test('select all cannot select a disabled parent by making its child eligible in the same render', () => {
+test('select all ticks a parent instead of the child under it, never both', () => {
   const ui = controls();
   const tasks = [row('root'), row('child', { parent_task_id: 'root' })];
   load(...tasks);
-  const draw = () => ui.render('DeleteOverdueList', tasks);
-  draw();
-  ui.checkbox('root')!.onPress();
-  draw();
-  ui.checkbox('child')!.onPress();
+  saving(writes.createTask, { id: 'x', copyOf: 'root', input: {} });
+  const draw = ui.open([tasks[0]]);
   draw();
   assert.ok(ui.checkbox('root')!.disabled);
+  assert.deepEqual(ui.ticked(), []);
+  client.getMutationCache().clear();
+  draw();
   ui.key('a', true);
   draw();
-  assert.equal(ui.checkbox('root')!.accessibilityState?.checked, false);
-  assert.equal(ui.checkbox('child')!.accessibilityState?.checked, true);
+  assert.deepEqual([ui.ticked(), ui.checkbox('child')], [['root'], undefined]);
 });
 
-test('cancellation and drag-off do not leak a selection into release, accessibility, or another press', () => {
+test('cancellation and drag-off do not leak the rows of 모두 삭제 into release, accessibility, or another press', () => {
   const ui = controls();
   load(row('a'), row('b'));
-  const render = () => ui.render('DeleteOverdueList', data.useTasks().data!);
+  const render = () => ui.render('OverdueBar', data.useTasks().data!).get(copy.allLabel(data.useTasks().data!.length))!;
   const touch = { nativeEvent: { touches: [] } };
   const click = { nativeEvent: { detail: 1 } };
-  const first = render().get(copy.confirm(2))!;
+  const first = render();
   first.onTouchStart();
   first.onTouchCancel();
   first.onPress(touch);
@@ -762,8 +874,8 @@ test('cancellation and drag-off do not leak a selection into release, accessibil
   first.onPointerLeave({ nativeEvent: { buttons: 1 } });
   first.onPress(click);
   assert.deepEqual([shown(), waiting(), said()], [['a', 'b'], [], undefined]);
-  ui.checkbox('b')!.onPress();
-  const latest = render().get(copy.confirm(1))!;
+  load(row('a'));
+  const latest = render();
   latest.onPress();
   assert.deepEqual(waiting(), ['a']);
   toast.triggerActiveToastAction();
@@ -775,28 +887,11 @@ test('cancellation and drag-off do not leak a selection into release, accessibil
 test('a closing picker ignores the held confirmation and keyboard confirmation', () => {
   const ui = controls();
   load(row('a'));
-  const button = ui.render('DeleteOverdueList', data.useTasks().data!).get(copy.confirm(1))!;
-  button.onTouchStart();
+  const button = ui.open(data.useTasks().data!)().get(copy.confirm(1))!;
   ui.close();
-  button.onPress({ nativeEvent: { touches: [] } });
-  ui.key('enter', true);
+  button.onPress();
+  assert.equal(ui.key('enter', true), true, 'the sheet below must not take it either');
   assert.deepEqual([shown(), waiting(), said()], [['a'], [], undefined]);
-});
-
-test('the web keyup handler uses the current button, including when disabled', () => {
-  const ui = controls();
-  const tasks = [row('a'), row('b')];
-  load(...tasks);
-  const draw = (count: number) => ui.render('DeleteOverdueList', tasks).get(copy.confirm(count))!;
-  const keyup = { type: 'keyup', key: 'Enter', detail: 0 };
-  draw(2).onPointerDown();
-  ui.key('a', true);
-  draw(0).onPressOut(keyup);
-  draw(0).onPress(keyup);
-  assert.deepEqual(waiting(), []);
-  ui.checkbox('a')!.onPress();
-  draw(1).onPress(keyup);
-  assert.deepEqual(waiting(), ['a']);
 });
 
 test('web pointer-down fixes the bar selection before a delayed press-in', t => {
@@ -814,45 +909,18 @@ test('web pointer-down fixes the bar selection before a delayed press-in', t => 
   assert.deepEqual([waiting(), shown()], [['a', 'b'], ['new']]);
 });
 
-test('a skip drawn by the picker never becomes a delete between a cache refresh and redraw', async () => {
-  load(daily('r'), row('one'));
-  const button = controls().render('DeleteOverdueList', data.useTasks().data!).get(copy.confirm(2))!;
-  server.set('r', row('r'));
-  refresh();
+test('a press on 모두 삭제 or 선택 삭제 that ends while the planner closes does nothing', () => {
+  const ui = controls();
+  load(row('a'));
+  const tasks = data.useTasks().data!;
+  const button = ui.render('PlanDaySheet', tasks).get(copy.allLabel(1))!;
+  const pick = ui.render('PlanDaySheet', tasks).get(copy.pick)!;
   button.onTouchStart();
+  ui.render('PlanDaySheet', tasks, false);
   button.onPress({ nativeEvent: { touches: [] } });
-  toast.dismissToast();
-  await tick();
-  assert.deepEqual([sent(), [...server.keys()]], [['DELETE /tasks/one'], ['r']]);
-});
-
-test('Escape or Android Back while holding 모두 삭제 cancels the planner press through the exit animation', () => {
-  for (const escape of [true, false]) {
-    const ui = controls();
-    load(row('a'));
-    const buttons = ui.render('PlanDaySheet', data.useTasks().data!);
-    const button = buttons.get(copy.allLabel(1))!;
-    button.onTouchStart();
-    if (escape) ui.key('escape');
-    else ui.close();
-    if (!escape) buttons.get(copy.pick)!.onPress();
-    button.onPress({ nativeEvent: { touches: [] } });
-    assert.deepEqual([shown(), waiting(), said()], [['a'], [], undefined]);
-  }
-});
-
-test('undo after a mixed 409 leaves the failed skip alone and restores the successful changes', async () => {
-  const ids = load(row('a'), daily('conflict'), daily('ok'));
-  server.get('conflict')!.due_at = day(5);
-  clearAll(ids);
-  await tick();
-  assert.equal(said(), '실패');
-  refresh();
-  toast.dismissToast();
-  assert.ok(toast.triggerActiveToastAction());
-  await tick();
-  assert.deepEqual([shown(), server.get('conflict')?.due_at, server.get('ok')?.due_at], [ids, day(5), day(-2)]);
-  assert.deepEqual(sent(), ['PATCH /tasks/conflict', 'PATCH /tasks/ok', 'PATCH /tasks/ok']);
+  pick.onPress();
+  ui.render('PlanDaySheet', tasks, false);
+  assert.deepEqual([shown(), waiting(), said(), ui.checkbox('a')], [['a'], [], undefined, undefined]);
 });
 
 test('an optimistic date left in the cache is not proof that a failed skip happened', async () => {
@@ -901,70 +969,19 @@ test('a child hidden behind a previous undo does not block the two deletions the
   load(row('parent'), row('today', { due_at: day(0), parent_task_id: 'parent' }),
     daily('finished', { parent_task_id: 'today', completed_at: day(-1) }), row('other'));
   flow.remove(cached('today')!);
-  controls().render('DeleteOverdueList', data.useTasks().data!).get(copy.confirm(2))!.onPress();
-  assert.deepEqual([said(), shown()], [copy.done(2, 0), []]);
+  controls().open(data.useTasks().data!)().get(copy.confirm(2))!.onPress();
+  assert.deepEqual([said(), shown()], [copy.done(2), []]);
   toast.dismissToast();
   await tick();
   assert.equal(server.size, 0);
 });
 
-test('the Today picker offers only the rows in its bar even when a blocked task has a check-only subtask', () => {
-  const ui = controls();
-  const tasks = [row('parent'), daily('appointment', { parent_task_id: 'parent' }), row('other')];
-  load(...tasks);
-  const draw = () => ui.render('OverdueBar', tasks, new Set(['appointment']));
-  assert.ok(draw().has(copy.allLabel(2)));
-  draw().get(copy.pick)!.onPress();
-  const sheet = draw();
-  assert.equal(ui.checkbox('appointment'), undefined);
-  assert.ok(sheet.has(copy.confirm(1)));
-});
-
-test('the bar and picker count a grandchild once and unticking the ancestor exposes it through undated and finished tasks', () => {
-  const ui = controls();
-  const tasks = [row('deep', { parent_task_id: 'done' }), row('bridge', { parent_task_id: 'root', due_at: null }), row('root')];
-  load(...tasks, row('done', { parent_task_id: 'bridge', completed_at: day(-1) }));
-  const { allOverdue: overdue } = splitToday(tasks, data.bySchedule, now.epochMilliseconds);
-  const bar = controls().render('OverdueBar', overdue);
-  const render = () => ui.render('DeleteOverdueList', overdue);
-  assert.ok(render().has(copy.confirm(1)));
-  assert.ok(bar.has(copy.allLabel(1)));
-  assert.equal(ui.checkbox('deep'), undefined);
-  ui.checkbox('root')!.onPress();
-  render();
-  assert.equal(ui.checkbox('deep')?.accessibilityState?.checked, true);
-  assert.ok(render().has(copy.confirm(1)));
-  render().get(copy.confirm(1))!.onPress();
-  assert.deepEqual([waiting(), shown()], [['deep'], ['bridge', 'root']]);
-});
-
-test('after travel the screen, bar, picker and delete use the same overdue rows', () => {
-  const tasks = [row('past'), row('utc-today', { due_at: day(0) }), row('seoul-past', { due_at: day(0), timezone: 'Asia/Seoul' })];
-  load(...tasks);
-  const zone = 'Asia/Seoul';
-  const reference = logicalDayStart(logicalToday(zone, 0, now), zone).add({ hours: 12 });
-  const { allOverdue: overdue } = splitToday(tasks, data.bySchedule, now.epochMilliseconds);
-  assert.deepEqual(overdue.map(t => t.id), ['past', 'seoul-past']);
-  assert.deepEqual(tasks.filter(t => dueBucket(t, 0, now) === 'overdue'), overdue);
-  // Even across a date boundary all controls honour the exact list they were handed.
-  const later = splitToday(tasks, data.bySchedule, reference.epochMilliseconds).overdue;
-  assert.ok(controls().render('DeleteOverdueList', later).has(copy.confirm(3)));
-  const button = controls().render('OverdueBar', overdue).get(copy.allLabel(overdue.length))!;
-  const sheet = controls().render('DeleteOverdueList', overdue);
-  assert.ok(sheet.has(copy.confirm(overdue.length)));
-  button.onPress();
-  assert.equal(said(), copy.doneAll(overdue.length));
-  assert.deepEqual(waiting(), overdue.map(task => task.id));
-});
-
-for (const screen of ['OverdueBar', 'DeleteOverdueList', 'PlanDaySheet']) {
-  test(screen + ' holds the original selection, children and repeat rules across a refresh', async t => {
+for (const screen of ['OverdueBar', 'PlanDaySheet']) {
+  test(screen + ': 모두 삭제 holds the rows under the finger, their children and rules across a refresh', async t => {
     const ui = controls();
     const render = () => {
       const tasks = data.useTasks().data!.filter(task => !task.parent_task_id);
-      const button = ui.render(screen, tasks).get(screen === 'DeleteOverdueList' ? copy.confirm(3) : copy.allLabel(tasks.length));
-      assert.ok(button);
-      return button;
+      return ui.render(screen, tasks).get(copy.allLabel(tasks.length))!;
     };
     load(row('safe'), row('tree'), daily('skip'));
     const first = render();
@@ -975,20 +992,106 @@ for (const screen of ['OverdueBar', 'DeleteOverdueList', 'PlanDaySheet']) {
     load(row('safe'), row('tree'), row('skip'), row('new'), row('child', { parent_task_id: 'tree' }));
     render().onPress({ nativeEvent: { touches: [] } });
     assert.deepEqual(waiting(), ['safe']);
-    assert.equal(said(), (screen === 'DeleteOverdueList' ? copy.done(1, 0) : copy.doneAll(1)) + ' · ' + copy.kept(2));
+    assert.equal(said(), copy.done(1) + ' · ' + copy.kept(2));
     toast.dismissToast();
     await tick();
     assert.deepEqual(calls, ['DELETE /tasks/safe']);
   });
 }
 
+// Whole screens with the real date rules and lists. Everything else they import is an empty stand-in.
+type Drawn = { name: string; props: Record<string, any> };
+function screen(file: string, component: string, props: object, zone: string, at = now): Drawn[] {
+  const drawn: Drawn[] = [];
+  const names = new Map<unknown, string>();
+  const blank = (name: string): unknown => {
+    const value: unknown = new Proxy(function () {}, {
+      get: (_, key) => (key === Symbol.toPrimitive ? () => '' : key === Symbol.iterator ? function* () {} : key === 'length' || key === 'size' ? 0 : value),
+      apply: () => value,
+    });
+    names.set(value, name);
+    return value;
+  };
+  const jsx = (view: unknown, given: { renderToday?: (open: () => void) => void }) => {
+    drawn.push({ name: names.get(view) ?? '', props: given });
+    given.renderToday?.(() => {});
+  };
+  const open = data.useTasks().data!;
+  const children = Map.groupBy(open.filter(t => t.parent_task_id), t => t.parent_task_id!);
+  const index = { tasks: open, byId: new Map(open.map(t => [t.id, t])), children, roots: open.filter(t => !t.parent_task_id), isLoading: false, isError: false };
+  const known: Record<string, unknown> = {
+    ...dates, ...shared, ...lists, jsx, jsxs: jsx, bySchedule: data.bySchedule, checks: new Set(),
+    createTodayReuser: () => (value: unknown) => value,
+    useState: (init: unknown) => [typeof init === 'function' ? init() : init, () => {}], useRef: (current: unknown) => ({ current }),
+    useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn, useEffect: () => {}, useLayoutEffect: () => {},
+    deviceTimeZone: () => zone, useLogicalTodayKey: () => logicalToday(zone, 0, at).toString(), useMinute: () => at.epochMilliseconds / 60_000,
+    usePersonalPrefs: () => ({ dayStartHour: 0, startOfWeek: 'monday', timeFormat: '24', todayHabitsPosition: 'hidden' }),
+    useTaskIndex: () => index,
+    useTaskListModel: () => ({ model: blank('model'), sheets: {}, flow: {}, index, dailyFocus: { mitIds: [], eveningIds: [] } }),
+    useWindowDimensions: () => ({ width: 412, height: 900, fontScale: 1 }), useTodayFoldedGroups: () => new Set(),
+    useTaskKinds: () => ({ checks: new Set() }), useDailyFocus: () => ({ mitIds: [], eveningIds: [], isMit: () => false }),
+    usePersistentState: () => ['list', () => {}], useTaskSelection: () => ({ selectedIds: null, selecting: false, clear: () => {}, toggle: () => {}, start: () => {} }),
+    useOverdueDelete: (rows: Task[]) => { drawn.push({ name: 'useOverdueDelete', props: { rows } }); return {}; },
+    useHabits: () => ({ data: [] }), useDoneOn: () => [], useHabitMetaMap: () => new Map(),
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../../app/' + file, import.meta.url), 'utf8'), {
+    fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const made = new Map<string, unknown>();
+  const module = new Proxy(known, { get: (_, key) => {
+    const name = String(key);
+    if (name in known) return known[name];
+    if (!made.has(name)) made.set(name, blank(name));
+    return made.get(name);
+  } });
+  const exports: Record<string, (props: object) => unknown> = {};
+  runInNewContext(source + `;exports.probe = ${component};`, { exports, require: () => module, setTimeout, clearTimeout });
+  exports.probe(props);
+  return drawn;
+}
+
+const drawnIds = (drawn: Drawn[], name = 'TaskRows') => drawn.filter(d => d.name === name).map(d => (d.props.tasks as Task[]).map(t => t.id));
+
+test('morning review and its planner offer the same number (review31, 5)', () => {
+  load(row('today', { due_at: day(0) }), row('child', { parent_task_id: 'today' }), row('other'));
+  const drawn = screen('morning-plan.tsx', 'Review', { date: '2026-03-10' }, 'UTC');
+  const planner = drawn.find(d => d.name === 'PlanDaySheet')!.props.overdue as Task[];
+  assert.deepEqual(planner.map(t => t.id), ['other']);
+  assert.ok(controls().render('PlanDaySheet', planner).has(copy.allLabel(1)));
+});
+
+test('after travel the week shows each task exactly once, and the buttons take what the section shows (review31, 6 and 7)', () => {
+  const at = Temporal.Instant.from('2026-03-10T15:15:00Z');
+  for (const [zone, past, task] of [
+    ['Asia/Seoul', ['utc'], row('utc', { due_at: '2026-03-10T20:00:00Z', all_day: false })],
+    ['UTC', [], row('seoul', { due_at: '2026-03-10T03:00:00Z', all_day: false, timezone: 'Asia/Seoul' })],
+  ] as const) {
+    load(task);
+    const drawn = screen('(tabs)/upcoming.tsx', 'UpcomingScreen', { view: 'week' }, zone, at);
+    assert.deepEqual(drawnIds(drawn).flat(), [task.id], zone);
+    // The buttons and 오늘 of the planner are offered for what the section shows, and only for that.
+    assert.deepEqual(drawn.filter(d => d.name === 'OverdueBar').map(d => d.props.count), past.map(() => past.length), zone);
+    for (const rows of [drawn.find(d => d.name === 'useOverdueDelete')!.props.rows, drawn.find(d => d.name === 'PlanDaySheet')!.props.overdue])
+      assert.deepEqual(rows.map((t: Task) => t.id), past, zone);
+  }
+});
+
+test('할 일 shows an overdue child only under its parent of today (review31, 8)', () => {
+  load(row('today', { due_at: day(0) }), row('child', { parent_task_id: 'today' }), row('other'));
+  const drawn = screen('(tabs)/index.tsx', 'Today', {}, 'UTC');
+  const bar = drawn.find(d => d.name === 'OverdueBar')?.props ?? drawn.find(d => d.name === 'DaySummary')!.props.overdue;
+  assert.equal(bar.count, 1);
+  assert.ok(drawnIds(drawn).every(ids => !ids.includes('child')));
+  assert.deepEqual((drawn.find(d => d.name === 'useOverdueDelete')!.props.rows as Task[]).map(t => t.id), ['other']);
+});
+
 test('random selections match the batch bar’s own delete and skip handlers, including undo', async t => {
   const bar = controls();
   let seed = 137;
   const pick = (n: number) => Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * n);
-  const events = ['unchanged', 'unchanged', 'unchanged', 'saving', 'hidden', 'series', 'unticked'];
+  const events = ['unchanged', 'unchanged', 'unchanged', 'saving', 'hidden', 'series'];
   for (let round = 0; round < 240; round++) {
-    const all = !!pick(2), undo = !!pick(2), ticked = new Set<string>();
+    const undo = !!pick(2), ticked = new Set<string>();
     const trees = Array.from({ length: 8 }, (_, i) => {
       const id = round + '-' + i, parent = row('p' + id, { due_at: null });
       const root = i < 2 || !pick(3) ? daily(id, {
@@ -1001,16 +1104,13 @@ test('random selections match the batch bar’s own delete and skip handlers, in
         parent_task_id: family[pick(family.length)].id, completed_at: pick(4) ? null : day(-1),
       }));
       // Two eligible repeats keep the actual multi-select skip button available in every round.
-      if (i < 2 || all || pick(2)) ticked.add(id);
-      let event = i < 2 ? 'unchanged' : events[pick(events.length)];
-      if (all && event === 'unticked') event = 'series';
+      if (i < 2 || pick(2)) ticked.add(id);
+      const event = i < 2 ? 'unchanged' : events[pick(events.length)];
       if (event === 'series') family.push(daily(id + '-r', {
         parent_task_id: family.at(-1)!.id, due_at: day(2), completed_at: pick(2) ? null : day(-1),
       }));
-      if (event === 'unticked') family.push(row(id + '-out', { parent_task_id: family.at(-1)!.id }));
       return { root, parent, family, target: [parent, ...family][pick(size + 1)], event };
     });
-    const listed = trees.flatMap(({ root, event }) => event === 'unticked' ? [root.id, root.id + '-out'] : [root.id]);
     const hidden = trees.filter(tree => tree.event === 'hidden').flatMap(tree => tree.family.map(item => item.id));
     data.hideTasks(hidden);
     const run = async (reference: boolean) => {
@@ -1021,14 +1121,14 @@ test('random selections match the batch bar’s own delete and skip handlers, in
       load(...structuredClone(trees.flatMap(tree => [tree.parent, ...tree.family])));
       for (const { event, target } of trees) if (event === 'saving') saving(writes.updateTask, { id: target.id }, { isPaused: true });
       if (reference) {
-        const selected = trees.filter(({ root, event }) =>
-          ticked.has(root.id) && !['saving', 'hidden', 'series', 'unticked'].includes(event));
+        const selected = trees.filter(({ root, event, target }) =>
+          ticked.has(root.id) && event !== 'hidden' && (root.recurrence_rule
+            ? event !== 'saving' || (target !== root && target.parent_task_id) : !['saving', 'series'].includes(event)));
         const skips = selected.filter(t => t.root.recurrence_rule).map(t => t.root);
         const deletes = selected.filter(t => !t.root.recurrence_rule).map(t => t.root);
         bar.render('BatchBar', skips).get('이번 반복 건너뛰기')!.onPress();
         if (deletes.length) bar.render('BatchBar', deletes).get('삭제')!.onPress();
-      } else if (all) clearAll(listed);
-      else clearPicked(listed, ticked);
+      } else clearAll([...ticked]);
       await tick();
       const immediate = structuredClone(patches);
       refresh();
