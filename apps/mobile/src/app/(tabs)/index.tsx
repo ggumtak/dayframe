@@ -480,7 +480,7 @@ export default function Today() {
   const overdueOpen = !foldedPast && (!isToday || timeTab !== 'all' || !hasListWork || expandedPast === todayIso);
   // Overdue tasks that are all 체크만 show in their own card, but moving them to today still starts here.
   const pastCount = slotOverdue.length || (timeTab === 'all' ? overdue.length : 0);
-  const overdueDelete = useOverdueDelete(slotOverdue.length ? slotOverdue : overdue);
+  const overdueDelete = useOverdueDelete(slotOverdue.length ? slotOverdue : overdue, !selecting);
   // Selecting opens nothing by itself: the held row must stay under the finger. An open 지난 일 stays open then, so a
   // selected row can't fold out of sight.
   const compactPast = mainView === 'list' ? !overdueOpen && pastCount > 0 : overdue.length > 0;
@@ -838,7 +838,7 @@ export default function Today() {
             open={overdueOpen}
             onToggle={selecting && overdueOpen ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue}
-            onDeleteAll={overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
+            onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
         )}>
         {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={workId ? preferred : null}
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}

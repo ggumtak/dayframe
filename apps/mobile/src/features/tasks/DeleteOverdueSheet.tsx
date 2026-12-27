@@ -19,7 +19,10 @@ const rowId = (row: OverdueRow) => row.task.id;
 /** Long enough for the second tap of a double tap. */
 const SETTLE_MS = 600;
 
-/** 모두 삭제 and 선택 삭제 for the overdue rows a screen shows. `visible` is for a sheet, which shows them until it closes. */
+/**
+ * 모두 삭제 and 선택 삭제 for the overdue rows a screen shows. `visible` is false while the two are not shown: in a closed
+ * sheet and during multi-select, whose own selection they would not know of. An open picker closes with them.
+ */
 export function useOverdueDelete(shown: readonly Task[], visible = true) {
   const actions = useTaskActions();
   const { dayStartHour } = usePersonalPrefs();
@@ -34,8 +37,12 @@ export function useOverdueDelete(shown: readonly Task[], visible = true) {
   }, [settling]);
   // A closing sheet stays mounted for its animation, and a press begun before that still ends on its button.
   const gone = useRef(false);
-  useLayoutEffect(() => { gone.current = !visible; }, [visible]);
   const closing = useRef(false);
+  useLayoutEffect(() => {
+    gone.current = !visible;
+    if (!visible) closing.current = true;
+  }, [visible]);
+  if (!visible && picked) setPicked(null);
   const close = () => { closing.current = true; setPicked(null); };
   return {
     pick: () => {
@@ -76,9 +83,11 @@ export function DeleteOverdueList({ rows, closing, onClose }: {
     filters: { mutationKey: ['write'], status: 'pending' },
     select: m => ({ mutationKey: m.options.mutationKey, status: m.state.status, variables: m.state.variables }),
   });
-  const able = useMemo(() => new Set(rows.filter(rowCheck({ open, completed, pending, hidden: isTaskHidden }))),
-    [rows, open, completed, pending]);
-  const can = (row: OverdueRow) => able.has(row);
+  const takes = useMemo(() => {
+    const check = rowCheck({ open, completed, pending, hidden: isTaskHidden });
+    return new Map(rows.map(row => [row, check(row)]));
+  }, [rows, open, completed, pending]);
+  const can = (row: OverdueRow) => !!takes.get(row);
   const [ticks, setTicks] = useState<Ticks>(() => tickAll(rows, row => !row.nested && can(row)));
   const lost = rows.filter(row => ticks.get(rowId(row)) && !can(row));
   if (lost.length) setTicks(new Map([...ticks, ...lost.map(row => [rowId(row), false] as const)]));
@@ -131,9 +140,9 @@ export function DeleteOverdueList({ rows, closing, onClose }: {
       <ScrollView ref={scrollRef} style={styles.list}>
         {listed.map((row, index) => {
           const { task } = row;
-          const kept = !can(row), on = !kept && !!ticks.get(task.id);
+          const size = takes.get(row) ?? 0, kept = !size, on = !kept && !!ticks.get(task.id);
           const note = kept ? copy.keptRow : row.effect === 'skip' ? copy.repeats
-            : row.family.size > 1 ? copy.subtasks(row.family.size - 1) : null;
+            : size > 1 ? copy.subtasks(size - 1) : null;
           const due = formatDue(task, timeFormat, dayStartHour);
           return (
             <Pressable

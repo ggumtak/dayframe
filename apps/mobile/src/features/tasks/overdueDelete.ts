@@ -55,7 +55,8 @@ function tree({ open = [], completed = [], hidden }: Lists) {
   };
 }
 
-const state = (task: Task) => [task.due_at && Date.parse(task.due_at), !!task.recurrence_rule, !!task.completed_at].join();
+const state = (task: Task) => [task.due_at && Date.parse(task.due_at), !!task.completed_at,
+  task.recurrence_rule, task.recurrence_rule && task.recurrence_mode].join();
 
 /** The rows of the section and, for the picker, the overdue ones it shows under them, each after its parent. */
 export function overdueRows(shown: readonly Task[], lists: Lists, overdue?: (task: Task) => boolean): OverdueRow[] {
@@ -74,19 +75,23 @@ export function overdueRows(shown: readonly Task[], lists: Lists, overdue?: (tas
   });
 }
 
-/** Whether a row can still do exactly what it showed: nothing it takes was moved, finished, added or is being saved. */
+/**
+ * How many tasks a row still takes, itself included, or 0 when it can no longer do what it showed: one of them was
+ * moved, finished, added, repeats differently or is being saved.
+ */
 export function rowCheck(lists: Lists) {
   const { known, missing, above, family } = tree(lists);
   const busy = (id: string) => !!lists.pending?.some(write => saving(write, id));
-  return (row: OverdueRow) => {
+  return (row: OverdueRow): number => {
     const { id } = row.task;
     const task = known.get(id);
-    if (!task || (row.effect === 'delete' && missing) || [...above(task)].some(busy)) return false;
-    if (!family(task).every(t => row.family.get(t.id) === state(t) && !busy(t.id) && (t.id === id || !t.recurrence_rule))) return false;
+    if (!task || (row.effect === 'delete' && missing) || [...above(task)].some(busy)) return 0;
+    const taken = family(task);
+    if (!taken.every(t => row.family.get(t.id) === state(t) && !busy(t.id) && (t.id === id || !t.recurrence_rule))) return 0;
     if (task.recurrence_rule) {
-      try { recurrence(task.recurrence_rule); } catch { return false; }
+      try { recurrence(task.recurrence_rule); } catch { return 0; }
     }
-    return true;
+    return taken.length;
   };
 }
 

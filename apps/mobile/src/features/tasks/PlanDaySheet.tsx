@@ -22,6 +22,7 @@ import { placementClock, placementFits, redistributionDate } from './placement';
 import { PriorityMark } from './PriorityMark';
 import { planAutoTimeSlots } from './todayList';
 import { usePlacementGuard } from './usePlacementGuard';
+import { useTaskSelectionContext } from './useTaskSelection';
 import { useTaskFlow } from './useTaskFlow';
 
 const itemTaskId = (item: { task: Task }) => item.task.id;
@@ -46,8 +47,9 @@ interface PlanDaySheetProps {
  * repeating task's occurrence back without touching its series.
  */
 export function PlanDaySheet(props: PlanDaySheetProps) {
-  const { deleteAll, pick, layer } = useOverdueDelete(props.overdue, props.visible);
-  const deletes = (
+  const selecting = !!useTaskSelectionContext()?.selecting;
+  const { deleteAll, pick, layer } = useOverdueDelete(props.overdue, props.visible && !selecting);
+  const deletes = selecting ? null : (
     <OverdueDeleteActions count={props.overdue.length} onPick={pick} style={{ marginTop: space.md, marginBottom: space.xs }}
       onDeleteAll={() => { deleteAll(); props.onClose(); }} />
   );

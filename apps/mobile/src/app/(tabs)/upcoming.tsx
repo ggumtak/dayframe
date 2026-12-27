@@ -169,7 +169,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     ).sort(bySchedule),
     [tasks, prefs.dayStartHour, dayRefInstant],
   );
-  const overdueDelete = useOverdueDelete(overdue);
+  const overdueDelete = useOverdueDelete(overdue, !selecting);
 
   // Week strip respects `startOfWeek` (`monday` or `sunday`), navigable into past weeks and future ones (weekNav).
   const week = useMemo(() => weekDays(now, prefs.startOfWeek, weekOffset), [now, prefs.startOfWeek, weekOffset]);
@@ -649,7 +649,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                         showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                       }}
                       moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기"
-                      onDeleteAll={overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
+                      onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
                   )}>
                     {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
                   </SectionCard>
