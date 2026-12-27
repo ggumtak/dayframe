@@ -5,7 +5,7 @@ import { stepCopy } from '@/features/habitSteps/copy';
 import { showHabitUndoToast } from './undo';
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, type TextStyle, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, type TextStyle, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
@@ -210,7 +210,8 @@ function HabitAdjustSheetBody({
   );
 
   return (
-    <View>
+    // Large text on a small phone: 삭제 at the end is reached by scrolling.
+    <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
       {isMultiDaily ? (
         <View style={{ gap: space.sm, paddingBottom: space.sm }}>
           {typing ? (
@@ -344,7 +345,7 @@ function HabitAdjustSheetBody({
           <Row icon="trash-2" label="삭제" tone="danger" onPress={requestDelete} />
         </>
       ) : null}
-    </View>
+    </ScrollView>
   );
 }
 
