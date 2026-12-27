@@ -17,12 +17,20 @@ const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayR
 /** `quiet`: one line of 할 일. It stays once today's pages are read, so more can be recorded. */
 export const TodayPlans = memo(function TodayPlans({ day, quiet }: { day: string; quiet?: boolean }) {
   const { account } = useSession();
-  return account ? <ReadingStrip key={account.id + day} owner={account.id} day={day} quiet={quiet} /> : null;
+  return account ? <Plans key={account.id} owner={account.id} day={day} quiet={quiet} /> : null;
 });
 
-function ReadingStrip({ owner, day, quiet }: { owner: string; day: string; quiet?: boolean }) {
+/** An open sheet stays with the day it was opened on: closing it as the day turns would lose what is typed in it. */
+function Plans({ owner, day, quiet }: { owner: string; day: string; quiet?: boolean }) {
+  const [sheet, setSheet] = useState<string>();
+  return <>
+    <ReadingStrip key={day} owner={owner} day={day} quiet={quiet} onOpen={() => setSheet(day)} />
+    {sheet ? <Suspense fallback={null}><Entry owner={owner} day={sheet} close={() => setSheet(undefined)} /></Suspense> : null}
+  </>;
+}
+
+function ReadingStrip({ owner, day, quiet, onOpen }: { owner: string; day: string; quiet?: boolean; onOpen: () => void }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(false);
   const [hint, setHint] = useState<DailyStrip | null>(null);
   const read = useMemo(() => todaySelector(() => readingSnapshot(owner), day), [owner, day]);
   const subscribe = useCallback((fn: () => void) => onRecordChange(readingPrefix(owner), fn), [owner]);
@@ -36,18 +44,17 @@ function ReadingStrip({ owner, day, quiet }: { owner: string; day: string; quiet
     return () => { mounted = false; };
   }, [live, day, owner]);
   const row = live === undefined ? hint : live;
-  if (!row && !open) return null;
-  const next = !row?.title ? c.firstBook : row.finish ? c.status.confirmFinish
+  if (!row) return null;
+  const next = !row.title ? c.firstBook : row.finish ? c.status.confirmFinish
     : row.read >= row.target ? c.todayDoneShort : row.through !== null ? c.pageTo(row.through) : c.todayReview;
-  const settled = !!row?.title && !row.finish && row.read >= row.target;
-  return <>
-    {row && quiet ? (
+  const settled = !!row.title && !row.finish && row.read >= row.target;
+  return quiet ? (
       <QuietLine title={row.title && !row.finish && !settled && row.through !== null ? c.quietPage(row.through) : row.title ? c.quietTitle : next}
         detail={row.title && (row.finish || settled || row.through === null) ? next : undefined} label={c.todayOpen}
-        hint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')} onPress={() => setOpen(true)} />
-    ) : row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
+        hint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')} onPress={onOpen} />
+    ) : <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
       accessibilityHint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')}
-      onPress={() => setOpen(true)} style={({ pressed }) => ({
+      onPress={onOpen} style={({ pressed }) => ({
         marginHorizontal: CARD_INSET, paddingHorizontal: space.md, height: 46, borderRadius: radius.md,
         justifyContent: 'center', gap: space.xs, backgroundColor: pressed ? colors.surfaceMuted : colors.surface,
       })}>
@@ -59,7 +66,5 @@ function ReadingStrip({ owner, day, quiet }: { owner: string; day: string; quiet
         <Icon name="chevron-right" size={15} color={colors.textFaint} />
       </View>
       {row.target ? <ProgressBar value={row.read / row.target} height={2} /> : null}
-    </Pressable> : null}
-    {open ? <Suspense fallback={null}><Entry owner={owner} day={day} close={() => setOpen(false)} /></Suspense> : null}
-  </>;
+    </Pressable>;
 }
