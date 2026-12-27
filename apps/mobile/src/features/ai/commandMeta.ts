@@ -73,9 +73,9 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   add_list: '목록 추가',
   update_list: '목록 수정',
   delete_list: '목록 삭제',
-  add_section: '구분 추가',
-  update_section: '구분 수정',
-  delete_section: '구분 삭제',
+  add_section: '섹션 추가',
+  update_section: '섹션 수정',
+  delete_section: '섹션 삭제',
   add_tag: '태그 추가',
   update_tag: '태그 수정',
   delete_tag: '태그 삭제',
@@ -90,7 +90,7 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   delete_habit: '습관 삭제',
   set_habit_reminder: '습관 알림',
   set_day_kind: '하루 유형',
-  set_weekday_kind: '요일 유형',
+  set_weekday_kind: '요일별 하루 유형',
   update_setting: '설정 바꾸기',
   add_rotation: '번갈아 집중 추가',
   update_rotation: '번갈아 집중 수정',
@@ -155,8 +155,8 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
   }
 
   if (action.kind === 'delete_section') {
-    const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '구분';
-    const label = `구분 ‘${name}’`;
+    const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '섹션';
+    const label = `섹션 ‘${name}’`;
     return sameKind ? { label, warning: confirmCopy.sectionWarning }
       : { label, detail: confirmCopy.sectionImpact, warning: confirmCopy.permanent };
   }
@@ -194,8 +194,8 @@ function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): 
     return `‘${name}’ 습관을 삭제할까요?`;
   }
   if (action.kind === 'delete_section') {
-    const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '구분';
-    return `‘${name}’ 구분을 삭제할까요?`;
+    const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '섹션';
+    return `‘${name}’ 섹션을 삭제할까요?`;
   }
   if (action.kind === 'delete_tag') {
     const name = (action.tagId ? lookup.tagName?.(action.tagId) : undefined) ?? '태그';

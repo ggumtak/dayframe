@@ -38,7 +38,7 @@ export default [
     { drag: { text: '우선순위 붙이기', steps: 0, release: true } },
     { snap: 'checked' }, tap('실행 취소'),
     { drag: { text: '우선순위 붙이기', hold: 800, steps: 0, release: true } },
-    { expectText: '이름 수정' }, { expectText: '세부 설정 열기' },
+    { expectText: '이름 바꾸기' }, { expectText: '세부 설정 열기' },
   ] },
   { name: 'daily-add', path: '/', steps: quickAdd },
   { name: 'daily-add-narrow', path: '/', viewport: narrow, steps: quickAdd },

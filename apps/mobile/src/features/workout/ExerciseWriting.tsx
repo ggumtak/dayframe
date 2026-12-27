@@ -87,10 +87,10 @@ export function ExerciseInfo({ note, tip, last, scale, width, rest }: {
   const cut = resting || rows(lines) > noteLimit || extra.some(line => rows([line]) > lineLimit);
   const expanded = resting ? opened === rest : unfolded;
   const toggle = () => resting ? open(expanded ? undefined : rest) : unfold(!unfolded);
-  const title = lines.length ? '메모' : tip ? '팁' : '지난번 메모';
+  const title = lines.length ? '루틴 메모' : tip ? '팁' : '지난번 메모';
   const shown = lines.map((line, i) => ({ line, left: expanded || !cut ? undefined : noteLimit - rows(lines.slice(0, i)) }))
     .filter(({ left }) => left === undefined || left > 0);
-  const names = [lines.length && '메모', tip && '팁', last && '지난번 메모'].filter(Boolean).join(' · ');
+  const names = [lines.length && '루틴 메모', tip && '팁', last && '지난번 메모'].filter(Boolean).join(' · ');
   if (resting && !expanded) return <Pressable accessibilityRole="button" accessibilityLabel={title + ' 펼치기'} accessibilityState={{ expanded }}
     accessibilityValue={{ text: names }} onPress={toggle} style={{ paddingHorizontal: 4 }}><FoldLine name={names} open={false} scale={scale} /></Pressable>;
   const content = <>

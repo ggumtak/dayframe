@@ -99,7 +99,7 @@ export default function TodaySettings() {
             <Divider />
             <Spot name="출근하는 요일">
               <View style={styles.workWeekBlock}>
-                <Txt variant="body">{hasBuiltinsOnly ? '출근하는 요일' : '요일별 기본 유형'}</Txt>
+                <Txt variant="body">{hasBuiltinsOnly ? '출근하는 요일' : '요일별 하루 유형'}</Txt>
                 <WorkWeekPicker />
                 <Txt variant="small" tone="muted">
                   {hasBuiltinsOnly ? '고르지 않은 요일은 쉬는 날이에요.' : '날짜별로 따로 지정하지 않은 날에 적용돼요.'}

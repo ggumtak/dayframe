@@ -6,7 +6,7 @@ The two bells are made by `GenerateAudio.java`. The four backgrounds are recordi
 | --- | --- | --- | --- | --- |
 | `amb_rain.ogg` | 빗소리 | [Rain_Loop](https://freesound.org/people/Snoopy20111/sounds/399072/) | Snoopy20111 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `amb_waves.ogg` | 파도 소리 | [Calm ocean waves](https://freesound.org/people/SamsterBirdies/sounds/578524/) | SamsterBirdies | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `amb_drone.ogg` | 싱잉볼 울림 | [Quartz crystal singing bowl](https://freesound.org/people/juskiddink/sounds/129219/) | juskiddink | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| `amb_drone.ogg` | 은은한 울림 | [Quartz crystal singing bowl](https://freesound.org/people/juskiddink/sounds/129219/) | juskiddink | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `bgm_dawn.ogg` | 시냇물 소리 | [Brook, Stream, flowing water](https://freesound.org/people/TRP/sounds/567730/) | TRP | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
 The file names are the ids that settings keep, so a choice made before 3.8.0 still works. They no longer describe the sound.

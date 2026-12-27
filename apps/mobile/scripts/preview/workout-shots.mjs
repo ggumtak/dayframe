@@ -63,7 +63,7 @@ const fill = (label, value) => ({ fill: { label, value } });
 shots.push({
   name: 'workout-routine-draft', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
-    tap('새벽별 A 수정'), fill('루틴 이름', '새벽별 B'), fill('별 접기 메모', '세 번씩 천천히'),
+    tap('새벽별 A 수정'), fill('루틴 이름', '새벽별 B'), fill('별 접기 루틴 메모', '세 번씩 천천히'),
     tap('취소'), tap('새벽별 A 수정'), { expectText: '작성 중이던 기록을 불러왔어요.' }, snap('resumed'),
     tap('삭제'), snap('confirm'), tap('삭제'), tap('새벽별 A 수정'), { rejectText: '작성 중이던 기록을 불러왔어요.' },
   ],
@@ -154,7 +154,7 @@ shots.push({
 shots.push({
   name: 'workout-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, steps: [
-    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'), fill('달 굴리기 메모', '천천히'),
+    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), fill('운동 이름', '달 굴리기'), tap('세트 수 줄이기'), tap('추가'), tap('닫기'), fill('달 굴리기 루틴 메모', '천천히'),
     fill('달 굴리기 1세트 무게 kg', '32.5'), fill('달 굴리기 1세트 횟수', '8'), snap('routine'), tap('달 굴리기 메뉴'),
     tap('휴식 타이머, 90초'), fill('휴식 시간(초)', '45'), tap('모두 적용'),
     tap('달 굴리기 메뉴'), tap('휴식 타이머, 45초'), tap('1세트, 45초'), fill('휴식 시간(초)', '60'), tap('적용'),
@@ -163,7 +163,7 @@ shots.push({
     tap('달빛 시작'), { expectText: '천천히' }, record, record, tap('휴식 5초 늘리기'), tap('되돌리기, 완료 취소'),
     record, tap('건너뛰기'), tap('달 굴리기 메뉴'), tap('세트 순서'),
     tap('2세트 · 32.5 kg · 8회 · 45초 위로'), tap('순서 바꾸기 완료'), fill('달 굴리기 1세트 무게 kg', '35'), tap('숫자판 닫기'),
-    record, tap('끝내기'), tap('루틴에도 반영'), tap('기록'), tap('달빛 기록 열기'),
+    record, tap('마치기'), tap('루틴에도 반영'), tap('기록'), tap('달빛 기록 열기'),
     fill('달 굴리기 1세트 횟수', '7'), tap('저장'), tap('운동'), tap('달빛 수정'),
   ],
 });
@@ -251,7 +251,7 @@ shots.push({ name: 'workout-memo-flow', path: '/workout', viewport: { width: 360
     tap(cueName + ' 운동 바꾸기'), tap(swapName), tap('이번 운동에만 적용'), { expectText: '팁 가느다란 물결부터 펼쳐요.' },
     { rejectText: lines[0] }, tap(swapName + ' 1세트 무게 kg'), tap(swapName + ' 한 줄 메모'),
     fill(swapName + ' 한 줄 메모', '세 번째 물결이 밝았다.'), { rejectText: '숫자판 닫기' },
-    tap('끝내기'), tap('루틴에도 반영'), tap('기록'), tap(flight.name + ' 기록 열기'),
+    tap('마치기'), tap('루틴에도 반영'), tap('기록'), tap(flight.name + ' 기록 열기'),
     { expectText: '세 번째 물결이 밝았다.' }, tap(swapName + ' 한 줄 메모'), fill(swapName + ' 한 줄 메모', '네 번째 물결이 밝았다.'),
     tap('저장'), tap(flight.name + ' 기록 열기'), { expectText: '네 번째 물결이 밝았다.' }, tap('취소'),
     tap('운동'), tap(flight.name + ' 시작'), tap(cueName + ' 운동 바꾸기'), tap(swapName), tap('이번 운동에만 적용'),

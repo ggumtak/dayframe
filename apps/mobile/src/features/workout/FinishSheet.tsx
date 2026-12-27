@@ -52,7 +52,7 @@ function Review({ draft, counts, busy, stale, large, width, height, jump: go, sa
   const valid = !!draft.name.trim() && (counts.count > 0 || draft.blocks.some(g => g.some(ex => ex.sets.some(s => s.done))));
   const options = <View style={{ gap: 4, marginTop: space.sm }}>
     {draft.source && valid && <Button label="루틴에도 반영" kind="ghost" disabled={busy} onPress={() => save(true)} />}
-    {stale && counts.done > 0 && <Button label="마지막 세트로 마침" kind="ghost" disabled={busy}
+    {stale && counts.done > 0 && <Button label="마지막 세트 시간에 마치기" kind="ghost" disabled={busy}
       onPress={() => save(false, draft.lastAction)} />}
     <Link text="기록 없이 끝내기" danger run={discard} />
   </View>;
@@ -86,7 +86,7 @@ function Review({ draft, counts, busy, stale, large, width, height, jump: go, sa
       </>}
       ListFooterComponent={<>{extra}{short && options}</>}
       renderItem={({ item }) => {
-        const detail = [item.missing && '횟수 빠진 완료 ' + item.missing + '개',
+        const detail = [item.missing && '횟수 빠진 완료 세트 ' + item.missing + '개',
           item.unfinished && '미완료 ' + item.unfinished + '개'].filter(Boolean).join(large ? '\n' : ' · ');
         return row(item, detail);
       }} />

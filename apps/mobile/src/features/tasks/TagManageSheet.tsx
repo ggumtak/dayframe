@@ -101,7 +101,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
       ) : stage.kind === 'actions' ? (
         <>
           <Row
-            icon="edit-2" label="이름 수정"
+            icon="edit-2" label="이름 바꾸기"
             onPress={() => {
               setDraft(stage.tag.name);
               setStage({ kind: 'rename', tag: stage.tag });

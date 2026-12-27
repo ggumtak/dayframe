@@ -149,7 +149,7 @@ const flows = [
     await press(page, '자세히 보기, ' + habit.name);
     assert.ok(new URL(page.url()).pathname.endsWith(habit.id));
   })] },
-  { ...empty, name: 'cancel', steps: [tap('집중 시작'), check(page => pass(page, 3)), tap('일시정지'), tap('취소'), snap('ask'), tap('저장 없이 취소'),
+  { ...empty, name: 'cancel', steps: [tap('집중 시작'), check(page => pass(page, 3)), tap('일시정지'), tap('취소'), snap('ask'), tap('반영 없이 취소'),
     planned([[null, 25, 'cancelled']]), check(page => visible(page, '집중 시작').first().waitFor({ timeout: 4000 }))] },
   { ...empty, name: 'plus', steps: [tap('집중 시작'), tap('집중 시간 5분 늘리기'), check(async page => assert.equal((await mod(page)).extraSeconds, 300)),
     tap('더 보기'), snap('menu'), tap('집중 시간 5분 줄이기'),

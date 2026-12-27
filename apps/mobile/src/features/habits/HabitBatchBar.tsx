@@ -353,7 +353,7 @@ export function HabitBatchBar({
     const restoreWeekdays = weekdaysTouched;
     setSheet(null);
     showToast(
-      single ? `${subject} 반복 요일·날짜를 바꿨어요.` : `습관 ${count}개의 반복 요일·날짜를 바꿨어요.`,
+      single ? `${subject} 할 날을 바꿨어요.` : `습관 ${count}개의 할 날을 바꿨어요.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -601,7 +601,7 @@ export function HabitBatchBar({
           <BatchButton
             icon="calendar"
             label="할 날"
-            accessibilityLabel="반복 요일·날짜 설정"
+            accessibilityLabel="할 날 설정"
             onPress={openScheduleSheet}
           />
           <BatchButton
@@ -668,7 +668,7 @@ export function HabitBatchBar({
         ) : null}
       </Sheet>
 
-      <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={single ? '반복 요일·날짜' : `습관 ${count}개 반복 요일·날짜`}>
+      <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={single ? '할 날' : `습관 ${count}개의 할 날`}>
         <View style={{ gap: space.lg }}>
           <View style={{ gap: space.sm }}>
             <View style={styles.sectionHead}>

@@ -176,7 +176,7 @@ export function useTaskFlow() {
     const message = !task.recurrence_rule
       ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했어요.` : task.title + ' · 완료')
       : completedChildren.length > 0
-        ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 체크 해제` : `완료했어요. 하위 작업 ${completedChildren.length}개의 체크를 풀었어요.`)
+        ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 체크 해제` : `완료했어요. 하위 작업 ${completedChildren.length}개의 체크를 해제했어요.`)
         : (when ? `다음 일정: ${when}` : '완료했어요. 다음 일정으로 넘어가요.');
     // A task set to start after this one is named, so finishing one hands over to the next.
     const gone = new Set([task.id, ...openDescendants.map((child) => child.id)]);
@@ -429,7 +429,7 @@ export function useTaskFlow() {
     if (!completedSubtasks.length) return;
     const targets = [...completedSubtasks];
     for (const sub of targets) actions.reopen(sub);
-    showToast(`완료한 하위 작업 ${targets.length}개의 체크를 풀었어요.`, {
+    showToast('하위 작업 체크를 모두 해제했어요.', {
       actionLabel: '실행 취소',
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];

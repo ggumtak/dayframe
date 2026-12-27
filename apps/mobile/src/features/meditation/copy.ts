@@ -1,6 +1,6 @@
 import { fadeMinutes, type Meditation } from '../../../../../packages/shared/meditation.ts';
 
-export const soundNames = { amb_rain: '빗소리', amb_waves: '파도 소리', amb_drone: '싱잉볼 울림', bgm_dawn: '시냇물 소리' };
+export const soundNames = { amb_rain: '빗소리', amb_waves: '파도 소리', amb_drone: '은은한 울림', bgm_dawn: '시냇물 소리' };
 /** Where each recording comes from. The bowl's licence (CC BY 4.0) asks for the author, both links and a word on what was changed. */
 export const credits = [
   { sound: 'amb_rain', by: 'Rain_Loop · Snoopy20111 · CC0', url: 'https://freesound.org/people/Snoopy20111/sounds/399072/' },

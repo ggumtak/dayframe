@@ -77,7 +77,7 @@ const renders = page => page.evaluate(() => window.workoutCounts);
 let baseline;
 const reload = check(async page => {
   await page.reload({ waitUntil: 'load' });
-  await page.getByLabel('끝내기', { exact: true }).first().waitFor();
+  await page.getByLabel('마치기', { exact: true }).first().waitFor();
 });
 const readLog = page => page.evaluate(prefix => {
   const values = Object.entries(localStorage).filter(([key]) => key.startsWith(prefix))
@@ -110,7 +110,7 @@ export default [
       assert.ok(after.live - before.live >= 2 && after.memo > before.memo);
       for (const key of ['editor', 'lists', 'sets']) assert.equal(after[key], before[key], key);
     }),
-    tap('메모 입력 완료'), tap('끝내기'), tap('이대로 저장'), wait(),
+    tap('메모 입력 완료'), tap('마치기'), tap('이대로 저장'), wait(),
     check(async page => { assert.equal(await clocks(page), baseline); }),
   ]), initScript: offline + rpc + releases + '\n;(' + instrument.toString() + ')();' },
   shot('home', [expect(today), snap('plan'), tap(lift + ' 4주 흐름'), wait(), expect('4주 흐름'), snap('weeks'),

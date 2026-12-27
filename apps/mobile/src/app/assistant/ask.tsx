@@ -528,7 +528,7 @@ function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFo
     case 'reminders_enabled':
     case 'haptics_enabled':
     case 'single_key_shortcuts':
-      return value === 'true' ? '켜기' : '끄기';
+      return value === 'true' ? '켜짐' : '꺼짐';
     case 'quick_add_default_project':
       return value === 'clear' ? '미분류' : `#${value}`;
     case 'focus_minutes':
@@ -539,7 +539,7 @@ function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFo
     case 'rounds_before_long_break':
       return `${value}세트`;
     case 'focus_daily_goal_minutes':
-      return Number(value) === 0 ? '끄기' : formatDurationMinutes(Number(value));
+      return Number(value) === 0 ? '꺼짐' : formatDurationMinutes(Number(value));
     case 'focus_quiet':
       return labelOf(FOCUS_QUIET_OPTIONS, value as FocusQuiet) || value;
     case 'focus_sound':
@@ -548,7 +548,7 @@ function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFo
       return Number(value) === 0 ? '정시' : leadLabel(Number(value));
     case 'reminders_all_day_hour':
     case 'reminders_briefing_hour':
-      return value === 'clear' ? '끄기' : hourLabel(Number(value), timeFormat);
+      return value === 'clear' ? '꺼짐' : hourLabel(Number(value), timeFormat);
     case 'swipe_left':
       return labelOf(SWIPE_RIGHT_OPTIONS, value as SwipeAction) || value;
     case 'swipe_right_primary':
@@ -725,7 +725,7 @@ function describeTaskAfter(
   habitById: Map<string, Habit>,
 ): string | null {
   if (!after) return null;
-  if (after === 'none') return '시작 조건 해제';
+  if (after === 'none') return '먼저 끝낼 일 해제';
   const target = after.kind === 'task'
     ? taskById.get(after.id)?.title ?? '다른 할 일'
     : habitById.get(after.id)?.name ?? '습관';
@@ -800,7 +800,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       action.reminderMinutes !== null ? formatTaskReminder(action.reminderMinutes, 'lead-first') : null,
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
       listLabel,
-      sectionLabel ? `구분 ${sectionLabel}` : null,
+      sectionLabel ? `섹션 ${sectionLabel}` : null,
       kindCopy[kind],
       ...describeApp(action.taskApp),
       action.addTags.length ? action.addTags.map((t) => `@${t}`).join(' ') : null,
@@ -833,8 +833,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.list === 'inbox') parts.push('미분류');
     else if (action.list) parts.push(`#${action.list}`);
     else if (action.projectId && projectById.has(action.projectId)) parts.push(`#${projectById.get(action.projectId)}`);
-    if (action.sectionId === 'clear') parts.push('구분 해제');
-    else if (action.sectionId && sectionById.has(action.sectionId)) parts.push(`구분 ${sectionById.get(action.sectionId)!.name}`);
+    if (action.sectionId === 'clear') parts.push('섹션 해제');
+    else if (action.sectionId && sectionById.has(action.sectionId)) parts.push(`섹션 ${sectionById.get(action.sectionId)!.name}`);
     if (action.taskKind) parts.push(kindCopy[action.taskKind]);
     parts.push(...describeApp(action.taskApp));
     if (action.addTags.length) parts.push(action.addTags.map((t) => `+@${t}`).join(' '));
@@ -943,7 +943,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const sectionCount = action.projectId ? [...sectionById.values()].filter((s) => s.project_id === action.projectId).length : 0;
     const impact = [
       taskCount > 0 ? `할 일 ${taskCount}개 함께 삭제` : null,
-      sectionCount > 0 ? `구분 ${sectionCount}개 함께 삭제` : null,
+      sectionCount > 0 ? `섹션 ${sectionCount}개 함께 삭제` : null,
       '되돌릴 수 없음',
     ].filter(Boolean).join(' · ');
     return { title: `#${name ?? '목록'}`, detail: impact, priority: null, subtasks: [], danger: true };
@@ -954,8 +954,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       ? action.list
       : action.projectId ? projectById.get(action.projectId) : null;
     return {
-      title: action.title ?? '새 구분',
-      detail: listName ? `#${listName} 목록에 추가` : '새 구분 추가',
+      title: action.title ?? '새 섹션',
+      detail: listName ? `#${listName} 목록에 추가` : '새 섹션 추가',
       priority: null,
       subtasks: [],
       danger: false,
@@ -965,7 +965,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   if (action.kind === 'update_section') {
     const existing = action.sectionId && action.sectionId !== 'clear' ? sectionById.get(action.sectionId) : undefined;
     return {
-      title: existing?.name ?? '구분',
+      title: existing?.name ?? '섹션',
       detail: action.title ? `이름 → ${action.title}` : null,
       priority: null,
       subtasks: [],
@@ -976,7 +976,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   if (action.kind === 'delete_section') {
     const existing = action.sectionId && action.sectionId !== 'clear' ? sectionById.get(action.sectionId) : undefined;
     return {
-      title: existing?.name ?? '구분',
+      title: existing?.name ?? '섹션',
       detail: '할 일은 목록에 남음 · 되돌릴 수 없음',
       priority: null,
       subtasks: [],
@@ -2144,7 +2144,7 @@ export default function AskAssistant() {
           say(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
           return { appliedCount: 1, showedToast: true };
         } catch {
-          showToast('최신 운동 기록을 다시 확인해 주세요.', { tone: 'error' });
+          showToast('최신 운동 자료를 다시 확인해 주세요.', { tone: 'error' });
           return { appliedCount: 0, showedToast: true };
         }
       }
@@ -2553,7 +2553,7 @@ export default function AskAssistant() {
             undoSteps.push(() => sectionActions.remove(created.id));
             appliedCount += 1;
           } catch {
-            showToast(`‘${cleanName}’ 구분을 만들지 못했어요.`, { tone: 'error' });
+            showToast(`‘${cleanName}’ 섹션을 만들지 못했어요.`, { tone: 'error' });
           }
         } else if (action.kind === 'update_section' && action.sectionId && action.sectionId !== 'clear' && action.title) {
           const existing = liveSectionById.get(action.sectionId);
@@ -4012,7 +4012,7 @@ export default function AskAssistant() {
     if (included) {
       if (!account || claimedAccountId() !== account.id) return;
       try { extra = await loadAttachment(account.id, included, included === programAi.area ? todayIso : origin.date ?? todayIso, startOfWeek, zone, dayStartHour, text); }
-      catch { showToast('기록을 불러오지 못했어요.', { tone: 'error' }); return; }
+      catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
     }
     if (scope.signal.aborted) return;
     setAttachWriting(false);
@@ -4402,7 +4402,7 @@ export default function AskAssistant() {
     });
 
     if (promptParts.prefix.length + promptParts.dynamic.length > 180000) {
-      showToast('보낼 기록이 너무 많아요. 기록을 줄여 다시 시도해 주세요.', { why: 'blocked' });
+      showToast('보낼 자료가 너무 많아요. 자료를 줄여 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
     const { putBack } = cleared;
@@ -4770,7 +4770,7 @@ export default function AskAssistant() {
         <Txt variant="small" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
           {[originLabel, origin.date, selectionCount ? `${selectionCount}개 선택` : null].filter(Boolean).join(' · ')}
         </Txt>
-        <Chip label={attachment ?? '기록'} icon="paperclip" selected={!!attachment} onPress={() => setPicking(true)} />
+        <Chip label={attachment ?? '자료'} icon="paperclip" selected={!!attachment} onPress={() => setPicking(true)} />
         <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에만 일기와 일정 돌아보기 포함" aria-checked={attachWriting}
           disabled={loading} onPress={() => setAttachWriting(prev => !prev)}
           style={{ flexDirection: 'row', minHeight: 36, alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm,
@@ -4780,7 +4780,7 @@ export default function AskAssistant() {
         </Pressable>
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
-        <>이번 요청에만 {attachment} 기록을 최대 16,000자까지 Anthropic으로 보내요.</>}</Txt>}
+        <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보내요.</>}</Txt>}
       {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
@@ -4938,10 +4938,10 @@ export default function AskAssistant() {
       </KeyGate>
 
       {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 초기화, 자동 초기화 주기 */}
-      <Sheet visible={picking} onClose={() => setPicking(false)} title="이번 요청에 포함할 기록">
+      <Sheet visible={picking} onClose={() => setPicking(false)} title="이번 요청에 포함할 자료">
         {attachments.map(name => <Row key={name} icon="paperclip" label={name}
           onPress={() => { setAttachment(name); setPicking(false); }} />)}
-        <Row icon="x" label="기록 제외" onPress={() => { setAttachment(undefined); setPicking(false); }} />
+        <Row icon="x" label="자료 제외" onPress={() => { setAttachment(undefined); setPicking(false); }} />
       </Sheet>
       <Sheet visible={manageOpen} onClose={() => setManageOpen(false)} title="대화 관리">
         {manageOpen ? (
@@ -4973,7 +4973,7 @@ export default function AskAssistant() {
                     ]}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${roomTitle} 대화 열기`}
+                      accessibilityLabel={`${roomTitle} 열기`}
                       accessibilityState={{ selected: isCurrent }}
                       onPress={() => handleSwitchRoom(room.id)}
                       style={styles.roomRowMain}>

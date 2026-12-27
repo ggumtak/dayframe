@@ -538,7 +538,7 @@ export default function HabitDetail() {
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
   const runSummary = pomodoro
     ? pomodoro.subjects && pomodoro.subjects.length >= 2
-      ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 집중 (${pomodoro.subjects.length}과목)`
+      ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 ${pomodoro.subjects.length}과목`
       : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
     : meta?.minutes
       ? minutesLabel(meta.minutes)

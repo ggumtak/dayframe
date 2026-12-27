@@ -785,10 +785,10 @@ export function Timeline({
       if (slot !== null && canUseSlot(task, target, slot)) {
         const label = (dayOrder === 0 ? '내일' : target.month + '/' + target.day) + ' ' + formatTime(slot, timeFormat);
         showToast('빈 시간이 부족해요.', {
-          actionLabel: label + ' 이동',
+          actionLabel: label + '에 넣기',
           onAction: () => {
             if (canUseSlot(task, target, slot)) flow.reschedule(task, target, slot);
-            else showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
+            else showToast('시간이나 먼저 끝낼 일이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
           },
         });
         return;
@@ -1144,7 +1144,7 @@ export function Timeline({
                     name="clock" label={task.title + ' 시간 정하기'} size={14} color={colors.textMuted}
                     onPress={() => {
                       if (!mayPlace(task, logicalDay)) {
-                        showToast('시작 조건을 먼저 마친 뒤 시간을 정해 주세요.', { why: 'blocked' });
+                        showToast('먼저 끝낼 일을 마친 뒤 시간을 정해 주세요.', { why: 'blocked' });
                         return;
                       }
                       const searchFrom = dayOrder === 0 ? nowMinutes : FUTURE_AUTO_PLACE_START;

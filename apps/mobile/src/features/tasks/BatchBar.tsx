@@ -260,7 +260,7 @@ export function BatchBar({
     if (movable.length > 0) {
       list.push({ value: 'list', label: '새 목록', icon: 'folder-plus' });
       if (orderedProjects.length > 0) {
-        list.push({ value: 'section', label: '새 구분', icon: 'bookmark' });
+        list.push({ value: 'section', label: '새 섹션', icon: 'bookmark' });
       }
     }
     return list;
@@ -790,7 +790,7 @@ export function BatchBar({
     const projSections = (sections ?? []).filter((section) => section.project_id === targetProjectId);
     if (projSections.some((section) => sameName(section.name, trimmed))) {
       haptic.warning();
-      showToast('같은 이름의 구분이 이미 있어요.', { tone: 'error' });
+      showToast('같은 이름의 섹션이 이미 있어요.', { tone: 'error' });
       return;
     }
     const nextPos = projSections.reduce((max, s) => Math.max(max, s.position), 0) + 1024;
@@ -804,7 +804,7 @@ export function BatchBar({
         actions.update(task.id, { project_id: created.project_id, section_id: created.id });
       }
       setSheet(null);
-      const destLabel = projectLabel ? `#${projectLabel} · ${created.name}` : `‘${created.name}’ 구분`;
+      const destLabel = projectLabel ? `#${projectLabel} · ${created.name}` : `‘${created.name}’ 섹션`;
       showToast(`${what}${josa(what, '을/를')} ${destLabel}${josa(destLabel, '으로/로')} 묶었어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
@@ -884,7 +884,7 @@ export function BatchBar({
       for (const id of ids) dailyFocus.toggleMit(id);
       haptic.tap();
       setSheet(null);
-      showToast(`할 일 ${ids.length}개를 오늘의 핵심에서 뺐어요.`, {
+      showToast(`할 일 ${ids.length}개를 오늘의 핵심에서 해제했어요.`, {
         actionLabel: '실행 취소',
         onAction: undo,
       });
@@ -924,7 +924,7 @@ export function BatchBar({
     setSheet(null);
     showToast(
       unsetting
-        ? `할 일 ${targetIds.length}개를 오늘 저녁에서 뺐어요.`
+        ? `할 일 ${targetIds.length}개를 오늘 저녁에서 해제했어요.`
         : `할 일 ${targetIds.length}개를 오늘 저녁으로 옮겼어요.`,
       {
         actionLabel: '실행 취소',
@@ -1622,13 +1622,13 @@ export function BatchBar({
                 <TextInput
                   value={newSectionName}
                   onChangeText={setNewSectionName}
-                  placeholder="새 구분 이름"
+                  placeholder="새 섹션 이름"
                   placeholderTextColor={colors.textFaint}
                   maxLength={120}
                   autoFocus
                   returnKeyType="done"
                   onSubmitEditing={groupIntoNewSection}
-                  accessibilityLabel="새 구분 이름"
+                  accessibilityLabel="새 섹션 이름"
                   style={[
                     type.body, styles.input,
                     { backgroundColor: colors.surfaceMuted, borderColor: colors.border, color: colors.text, flex: 1 },

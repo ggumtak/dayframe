@@ -109,7 +109,7 @@ const undo = shot('guarded-undo', '/habits', [
 undo.prepare = auto.prepare;
 undo.initScript += watchStepLogs;
 const draft = shot('draft', '/habits', [
-  tap(start(3)), tap('물 채우기 항목 메뉴'), { click: { text: '이름 수정' } },
+  tap(start(3)), tap('물 채우기 항목 메뉴'), { click: { text: '이름 바꾸기' } },
   { fill: { label: '항목 이름', value: '물 채우고 정리' } },
   tap('아침에 한 잔 · ' + name + ' (' + today + ')'), { click: { text: '저장' } },
   { expectText: '물 채우고 정리' }, center('물 채우고 정리 항목 메뉴'),

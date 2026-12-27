@@ -118,7 +118,7 @@ export default function FocusBlock() {
               <Chip key={key} label={label} selected={settings.scopes.includes(key)} onPress={() => toggle('scopes', key)} />
             ))}
           </View>
-          <Txt variant="small" tone="muted">뽀모도로는 짧은 휴식까지 유지되고, 긴 휴식·종료 시 풀려요.</Txt>
+          <Txt variant="small" tone="muted">짧은 휴식에는 유지되고, 긴 휴식이 시작되거나 뽀모도로가 끝나면 풀려요.</Txt>
           <Divider />
           <ToggleRow
             label="오늘 루틴 완료까지 계속 차단"

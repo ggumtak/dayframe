@@ -65,9 +65,9 @@ const steps = (width, height) => [
   ...adjust, wait(), checkField(memo), shot('memo'), tap('건너뛰기'), wait(), checkField(memo),
   tap('메모 입력 완료'), { viewport: { width, height }, noSettle: true }, wait(),
   tap(choice + ' 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'),
-  record, tap('끝내기'), wait(550), shot('finish'),
+  record, tap('마치기'), wait(550), shot('finish'),
   tap('돌아가서 채우기'), wait(600), checkField(choice + ' 1세트 횟수'), shot('jump'),
-  tap('7'), tap('숫자판 닫기'), tap('끝내기'), tap('이대로 저장'), tap('기록'), tap(plan.name + ' 기록 열기'),
+  tap('7'), tap('숫자판 닫기'), tap('마치기'), tap('이대로 저장'), tap('기록'), tap(plan.name + ' 기록 열기'),
   { expectText: first, noSettle: true }, { expectText: choice, noSettle: true },
   { measure: async page => {
     const pageData = await page.evaluate(key => Object.entries(localStorage)
@@ -102,7 +102,7 @@ const activeKey = 'local/workout-v1/' + USER_ID + '/.active';
 const active = page => page.evaluate(key => JSON.parse(localStorage[key]).pending.live, activeKey);
 shots.push({ ...shots[3], name: 'batch1-long', viewport: { width: 320, height: 568 },
   storage: { ...storage, [activeKey]: JSON.stringify({ version: 1, revision: 0, pending: { version: 1, live: long } }) },
-  steps: [tap('끝내기'), wait(), shot('review'), tap('돌아가서 채우기'), wait(1200),
+  steps: [tap('마치기'), wait(), shot('review'), tap('돌아가서 채우기'), wait(1200),
     shot('target'), checkField('별잎 모으기 38 1세트 횟수'), tap('0'), tap('숫자판 닫기'), wait(),
     { measure: async page => {
       const saved = await active(page);
@@ -111,8 +111,8 @@ shots.push({ ...shots[3], name: 'batch1-long', viewport: { width: 320, height: 5
       assert.equal(saved.blocks[37][0].sets[0].done, true);
     } },
     // A second sheet must focus the next omission after restoring its opener.
-    tap('끝내기'), tap('돌아가서 채우기'), wait(1000), checkField('별잎 모으기 60 1세트 횟수'),
-    tap('숫자판 닫기'), tap('끝내기'), tap('이대로 저장'), tap('기록'), { expectText: long.name },
+    tap('마치기'), tap('돌아가서 채우기'), wait(1000), checkField('별잎 모으기 60 1세트 횟수'),
+    tap('숫자판 닫기'), tap('마치기'), tap('이대로 저장'), tap('기록'), { expectText: long.name },
   ] });
 
 shots.push({ ...shots[0], name: 'batch1-resume', steps: [
@@ -130,7 +130,7 @@ shots.push({ ...shots[0], name: 'batch1-resume', steps: [
   { expectText: '이슬 한 방울', noSettle: true }, record, { measure: page => page.getByLabel(choice + ' 1세트 지난번 12.5 kg × 9회 적용', { exact: true }).waitFor({ timeout: 3000 }), noSettle: true },
   tap(choice + ' 운동 바꾸기'), tap('다른 운동 찾기'), fill('운동 이름', '꽃빛 세기'), tap('운동 바꾸기'), wait(),
   tap('꽃빛 세기 메뉴'), tap('운동 바꾸기'), wait(), tap('다른 운동 찾기'), fill('운동 이름', choice), tap('지난 기록 사용'), tap('운동 바꾸기'), wait(),
-  tap(choice + ' 모두 완료'), tap('모두 완료'), tap('되돌리기, 모두 완료 취소'), tap('끝내기'), tap('이대로 저장'), tap('기록'),
+  tap(choice + ' 모두 완료'), tap('모두 완료'), tap('되돌리기, 모두 완료 취소'), tap('마치기'), tap('이대로 저장'), tap('기록'),
   tap(plan.name + ' 기록 열기'), tap(first + ' 펼치기'), { expectText: '이슬 한 방울' },
 ] });
 
@@ -146,9 +146,9 @@ const checkSelected = (label, group) => [wait(650), checkField(label + ' 1세트
   }, noSettle: true }];
 shots.push({ ...shots[3], name: 'batch1-unfinished', steps: [
   tap(plan.name + ' 시작'), tap('구름 엮기 펼치기'), tap('구름 엮기 2세트 선택'), wait(),
-  tap('끝내기'), tap('돌아가서 채우기'), ...checkSelected(first, 0),
-  tap('끝내기'), tap('구름 엮기, 미완료 2개'), ...checkSelected('구름 엮기', 1),
-  tap('끝내기'), tap('이대로 저장'), tap('기록'), { expectText: plan.name },
+  tap('마치기'), tap('돌아가서 채우기'), ...checkSelected(first, 0),
+  tap('마치기'), tap('구름 엮기, 미완료 2개'), ...checkSelected('구름 엮기', 1),
+  tap('마치기'), tap('이대로 저장'), tap('기록'), { expectText: plan.name },
 ] });
 
 shots.push({ ...shots[0], name: 'batch1-complete', steps: [

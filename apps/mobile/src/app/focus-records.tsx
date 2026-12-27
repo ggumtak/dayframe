@@ -213,7 +213,7 @@ export default function FocusRecords() {
             <ProgressBar value={todayStats.seconds / (goalMinutes * 60)} height={5} />
           </Pressable>
         ) : (
-          <Row icon="target" label="하루 집중 목표" detail="끄기" onPress={() => { haptic.tap(); setChoosingGoal(true); }} />
+          <Row icon="target" label="하루 집중 목표" detail="꺼짐" onPress={() => { haptic.tap(); setChoosingGoal(true); }} />
         )}
         {weekly.totalCount > 0 || allRecent.length > 0 ? (
           <SectionCard flush>

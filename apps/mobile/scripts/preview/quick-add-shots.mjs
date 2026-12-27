@@ -29,8 +29,8 @@ export default [
     open, type('장보기 오늘\n- 우유\n- 계란'), { click: { text: '체크리스트 (2)' } }, { expectText: '하위 항목 2개' },
   ] },
   { name: 'quick-add-plain', path: '/', viewport, steps: [
-    open, type('오늘 저녁 7시 회의'), tap('더 많은 설정'), { click: { text: '날짜·시간 자동 인식 끄기' } },
-    { expectText: '날짜·시간 자동 인식 꺼짐' }, labels([], applied),
+    open, type('오늘 저녁 7시 회의'), tap('더 많은 설정'), { click: { text: '입력 자동 인식 끄기' } },
+    { expectText: '입력 자동 인식 꺼짐' }, labels([], applied),
   ] },
   // A soft keyboard takes the lower half of the screen.
   { name: 'quick-add-keyboard', path: '/', viewport, steps: [

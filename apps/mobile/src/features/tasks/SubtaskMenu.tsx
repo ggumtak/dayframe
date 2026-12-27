@@ -153,7 +153,7 @@ export function usePromoteSubtask() {
 }
 
 /**
- * The one menu a subtask gets (UX law 3): 이름 수정 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
+ * The one menu a subtask gets (UX law 3): 이름 바꾸기 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
  * Never the parent's TaskMenu, and nothing here deletes without an undo.
  */
 type SubtaskMenuProps = { task: Task | null; onClose: () => void; onRename?: (task: Task) => void };
@@ -287,7 +287,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose, onRename }: Subtas
               <Row icon="check" label="저장" onPress={saveName} />
             </View>
           ) : (
-            <Row icon="edit-3" label="이름 수정" onPress={rename} />
+            <Row icon="edit-3" label="이름 바꾸기" onPress={rename} />
           )}
           <Row icon="corner-left-up" label="일반 할 일로 빼기" onPress={promote} />
           <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />

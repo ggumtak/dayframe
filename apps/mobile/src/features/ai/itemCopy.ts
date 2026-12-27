@@ -1,7 +1,7 @@
 /** What a card says about copying, ordering, templates, break ideas and run lengths. */
 export const itemLabels = {
   duplicate_task: '할 일 복제',
-  reorder_tasks: '할 일 순서 바꾸기', reorder_lists: '목록 순서 바꾸기', reorder_sections: '구분 순서 바꾸기',
+  reorder_tasks: '할 일 순서 바꾸기', reorder_lists: '목록 순서 바꾸기', reorder_sections: '섹션 순서 바꾸기',
   add_template: '템플릿 추가', delete_template: '템플릿 삭제',
   add_break_idea: '쉬는 시간에 할 것 추가', delete_break_idea: '쉬는 시간에 할 것 삭제',
   add_run_length: '루틴 실행 시간 버튼 추가', remove_run_length: '루틴 실행 시간 버튼 삭제',

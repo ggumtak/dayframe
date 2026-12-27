@@ -379,7 +379,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                   <RunAction icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`} onPress={skip} />
                 ) : null}
                 {appRuns && otherOpenHabits.length > 0 ? (
-                  <RunAction icon="plus" label="이어서" a11y="다음 루틴 이어서 실행"
+                  <RunAction icon="plus" label="다음 추가" a11y="다음 루틴 이어서 실행"
                     onPress={() => { setExpandedRun(null); haptic.tap(); setContinuing(true); }} />
                 ) : null}
                 {!compact || resume || resting ? finish : null}
@@ -411,7 +411,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${habit.name} 지금 바로 전환`}
+                  accessibilityLabel={`${habit.name}${josa(habit.name, '으로/로')} 지금 바로 바꾸기`}
                   hitSlop={ACTION_HIT_SLOP}
                   onPress={() => {
                     setContinuing(false);
@@ -422,7 +422,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                     { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
                   ]}>
                   <Icon name="play" size={12} color={colors.accentText} />
-                  <Txt variant="metaStrong" tone="accent">전환</Txt>
+                  <Txt variant="metaStrong" tone="accent">바꾸기</Txt>
                 </Pressable>
               </View>
             ))}

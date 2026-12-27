@@ -1556,7 +1556,7 @@ export function ThoughtDiaryView({
               styles.quickKey,
               { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
             ]}>
-            <Txt variant="smallStrong" tone="muted" tabular>{'새줄 ->'}</Txt>
+            <Txt variant="smallStrong" tone="muted" tabular>{'줄바꿈 ->'}</Txt>
           </Pressable>
           <Pressable
             accessibilityRole="button"

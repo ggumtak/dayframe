@@ -68,7 +68,7 @@ const RestoreRotation = memo(function RestoreRotation({ owner, book }: { owner: 
     finally { setBusy(false); }
   }
   return <>
-    <Option label="에일리가 바꾸기 전 루틴 복원" run={() => { if (!busy) setConfirm(row.revision); }} />
+    <Option label="AI가 바꾸기 전 루틴 복원" run={() => { if (!busy) setConfirm(row.revision); }} />
     <ConfirmSheet visible={confirm === row.revision} title="이전 루틴으로 바꿀까요?"
       message={(names.join(' → ') || '빈 루틴 목록') + '으로 되돌리고 현재 목록을 보관해요.'}
       confirmLabel="복원" confirmKind="primary" icon="rotate-ccw" onClose={() => setConfirm(undefined)} onConfirm={() => void restore()} />

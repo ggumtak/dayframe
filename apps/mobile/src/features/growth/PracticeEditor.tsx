@@ -77,7 +77,7 @@ export function PracticeEditor({ owner, practice, log, today, wishes, onDone }: 
     <View style={styles.stack}>
       <Field titled label="연습 이름" maxLength={NAME_LIMIT} value={name} onChangeText={setName} />
       {log.copies.map((v, i) => v.kind === 'practice' && v.id === practice.id ? (
-        <Row key={i} label="다른 기기 기록" detail={[v.name, v.goal, v.unit, v.target].filter(Boolean).join(' · ')}
+        <Row key={i} label="다른 기록" detail={[v.name, v.goal, v.unit, v.target].filter(Boolean).join(' · ')}
           detailBelow onPress={() => {
             setName(v.name);
             setGoal(v.goal ?? '');

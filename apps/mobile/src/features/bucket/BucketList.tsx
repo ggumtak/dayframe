@@ -238,7 +238,7 @@ function WishRow({ item, editing, onToggle, onEdit, onDelete, linked }: {
         {item.alternatives?.map(title => (
           <Pressable key={title} accessibilityRole="button" onPress={() => { if (!pressBlocked()) onEdit(title); }}
             style={styles.alternative}>
-            <Txt variant="small" tone="accent">다른 기기 기록으로 수정</Txt>
+            <Txt variant="small" tone="accent">다른 기록으로 수정</Txt>
             <Txt variant="small">{title}</Txt>
           </Pressable>
         ))}

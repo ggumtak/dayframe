@@ -72,7 +72,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
             return;
           }
           haptic.tap();
-          showToast(isMit ? '오늘의 핵심에서 뺐어요.' : '오늘의 핵심으로 지정했어요.', {
+          showToast(isMit ? '오늘의 핵심에서 해제했어요.' : '오늘의 핵심으로 지정했어요.', {
             actionLabel: '실행 취소',
             onAction: undo,
           });
@@ -84,7 +84,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
           const undo = dailyFocus.undoOf('eveningIds', [task.id]);
           dailyFocus.toggleEvening(task.id);
           haptic.tap();
-          showToast(isEvening ? '오늘 저녁에서 뺐어요.' : '오늘 저녁으로 옮겼어요.', {
+          showToast(isEvening ? '오늘 저녁에서 해제했어요.' : '오늘 저녁으로 옮겼어요.', {
             actionLabel: '실행 취소',
             onAction: undo,
           });
@@ -120,7 +120,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
     }
     if (doneSubs.length > 0) {
       list.push({
-        key: 'resetChecklist', icon: 'rotate-ccw', label: '하위 작업 체크 풀기',
+        key: 'resetChecklist', icon: 'rotate-ccw', label: '하위 작업 체크 모두 해제',
         run: () => {
           close();
           flow.resetChecklist(doneSubs);

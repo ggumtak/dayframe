@@ -45,7 +45,7 @@ const HIT = { top: 10, bottom: 4, left: 4, right: 4 };
 /** The touch areas of the four, the space between them, and whether a label is cut or leaves the screen. */
 const touch = (moveLabel, spreadLabel, large, sheet = false) => async page => {
   const areas = {};
-  for (const [name, label] of [['모두 오늘로', moveLabel], ['자동 나누기', spreadLabel], ['선택 삭제', copy.pickLabel], ['모두 삭제', /^지난 할 일 \d+개 모두 삭제$/]]) {
+  for (const [name, label] of [['모두 오늘로', moveLabel], ['여러 날로', spreadLabel], ['선택 삭제', copy.pickLabel], ['모두 삭제', /^지난 할 일 \d+개 모두 삭제$/]]) {
     if (!label) continue;
     const target = page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
     const { r, cut } = await target.evaluate(el => {

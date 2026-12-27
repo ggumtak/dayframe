@@ -1417,7 +1417,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {plainText ? (
           <View style={[styles.plainHint, { backgroundColor: colors.surfaceMuted }]}>
             <Icon name="type" size={13} color={colors.textMuted} />
-            <Txt variant="caption" tone="muted" style={{ flex: 1 }}>날짜·시간 자동 인식 꺼짐</Txt>
+            <Txt variant="caption" tone="muted" style={{ flex: 1 }}>입력 자동 인식 꺼짐</Txt>
             <Pressable hitSlop={8} onPress={() => setPlainText(false)}>
               <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>켜기</Txt>
             </Pressable>
@@ -1477,7 +1477,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             <Txt variant="small" tone="danger" style={{ flex: 1 }} accessibilityLiveRegion="polite">{result.error}</Txt>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="날짜·시간 자동 인식 끄기"
+              accessibilityLabel="입력 자동 인식 끄기"
               hitSlop={8}
               onPress={() => {
                 haptic.tap();
@@ -1485,7 +1485,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 closePane();
                 input.current?.focus();
               }}>
-              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>날짜·시간 자동 인식 끄기</Txt>
+              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>입력 자동 인식 끄기</Txt>
             </Pressable>
           </View>
         ) : null}
@@ -1655,7 +1655,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             {availableSections.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6, paddingTop: 4 }}>
                 <Chip
-                  icon="minus" label="구분 없음" selected={!effectiveSectionId}
+                  icon="minus" label="섹션 없음" selected={!effectiveSectionId}
                   onPress={() => setChosenSectionId(null)} />
                 {availableSections.map((section) => (
                   <Chip
@@ -1774,7 +1774,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               {hasRawTokens ? (
                 <Chip
                   icon="type"
-                  label={plainText ? '날짜·시간 자동 인식 켜기' : '날짜·시간 자동 인식 끄기'}
+                  label={plainText ? '입력 자동 인식 켜기' : '입력 자동 인식 끄기'}
                   selected={plainText}
                   onPress={() => {
                     haptic.tap();
@@ -1915,8 +1915,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   icon="link"
                   label={afterName + ' 완료 후'}
                   active={openPane === 'after'}
-                  editLabel="시작 조건 바꾸기"
-                  clearLabel="시작 조건 지우기"
+                  editLabel="먼저 끝낼 일 바꾸기"
+                  clearLabel="먼저 끝낼 일 지우기"
                   onEdit={() => togglePane('after')}
                   onClear={() => setAfterChoice(undefined)} />
               </Animated.View>

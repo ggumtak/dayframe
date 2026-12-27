@@ -29,7 +29,7 @@ export const TODAY_HABITS_OPTIONS: Options<TodayHabitsPosition> = [
 
 export const TODAY_BADGE_OPTIONS: Options<TodayBadgeMode> = [
   { value: 'overdue', label: '지난 할 일 있을 때' },
-  { value: 'off', label: '끄기' },
+  { value: 'off', label: '꺼짐' },
 ];
 
 export const DENSITY_LABELS: Record<Density, string> = { compact: '좁게', default: '기본', comfortable: '여유롭게' };
@@ -45,7 +45,7 @@ export const SWIPE_RIGHT_OPTIONS: Options<SwipeAction> = [
   { value: 'tomorrow', label: '내일로' },
   { value: 'schedule', label: '일정 바꾸기' },
   { value: 'focus', label: '집중 시작' },
-  { value: 'none', label: '끄기' },
+  { value: 'none', label: '꺼짐' },
 ];
 
 /** The first button a swipe to the left uncovers (`swipeRightPrimary`). */
@@ -54,7 +54,7 @@ export const SWIPE_BUTTON_1_OPTIONS: Options<SwipeAction> = [
   { value: 'tomorrow', label: '내일로' },
   { value: 'focus', label: '집중 시작' },
   { value: 'complete', label: '완료' },
-  { value: 'none', label: '끄기' },
+  { value: 'none', label: '꺼짐' },
 ];
 
 /** The second button (`swipeRightSecondary`). */
@@ -63,11 +63,11 @@ export const SWIPE_BUTTON_2_OPTIONS: Options<SwipeRightSecondary> = [
   { value: 'tomorrow', label: '내일로' },
   { value: 'schedule', label: '일정 바꾸기' },
   { value: 'focus', label: '집중 시작' },
-  { value: 'none', label: '끄기' },
+  { value: 'none', label: '꺼짐' },
 ];
 
 export const FOCUS_GOAL_OPTIONS: Options<number> = [
-  { value: 0, label: '끄기' },
+  { value: 0, label: '꺼짐' },
   { value: 30, label: '30분' },
   { value: 60, label: '1시간' },
   { value: 90, label: '1시간 30분' },
@@ -78,13 +78,13 @@ export const FOCUS_GOAL_OPTIONS: Options<number> = [
 export const FOCUS_QUIET_OPTIONS: Options<FocusQuiet> = [
   { value: 'hide', label: '허용 앱 알림만 받기' },
   { value: 'dnd', label: '전부 조용히' },
-  { value: 'off', label: '끄기' },
+  { value: 'off', label: '꺼짐' },
 ];
 
 export const FOCUS_SOUND_OPTIONS: Options<FocusSound> = [
   { value: 'earphones', label: '이어폰일 때만 작게' },
   { value: 'alert', label: '알림 소리' },
-  { value: 'off', label: '끄기' },
+  { value: 'off', label: '꺼짐' },
 ];
 
 // The view choices, by the words of the screens that offer them.

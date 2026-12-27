@@ -195,7 +195,7 @@ function PlanDaySheetInner({
     const instant = Temporal.Now.instant();
     if (eligible.some(({ task, targetDate }) => !mayPlace(task, targetDate)
       || !redistributionDate(task, targetDate, dayStartHour, instant)?.equals(targetDate))) {
-      showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
+      showToast('시간이나 먼저 끝낼 일이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
       return;
     }
     haptic.success();
@@ -223,7 +223,7 @@ function PlanDaySheetInner({
     const instant = Temporal.Now.instant();
     if (placementClock(now, zone, dayStartHour, instant) === null || autoSlotPlan.some(item =>
       !mayPlace(item.task, now) || !placementFits(now, item.minutes, item.duration, item.task.timezone, dayStartHour, instant))) {
-      showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
+      showToast('시간이나 먼저 끝낼 일이 바뀌었어요. 다시 확인해 주세요.', { why: 'blocked' });
       return;
     }
     haptic.success();

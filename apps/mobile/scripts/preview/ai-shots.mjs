@@ -27,7 +27,7 @@ const log = { ...paper, id: 'moon', start: Date.now() - 1000, end: Date.now() };
 const prefix = 'local/workout-v1/' + USER_ID + '/dayframe-workout-v1';
 const page = row => JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows: [row] } });
 const workoutRequest = (message, text) => [
-  { click: { label: '기록' } }, { click: { label: '운동' } },
+  { click: { label: '자료' } }, { click: { label: '운동' } },
   { fill: { label: '자유 대화 메시지', value: message + text } }, { click: { label: '보내기' } },
   { expectText: text }, { click: { label: '선택한 1개 적용' } },
 ];

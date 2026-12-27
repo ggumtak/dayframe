@@ -36,7 +36,7 @@ const LEAD_OPTIONS: readonly { value: ReminderPlanSettings['leadMinutes']; label
 const hourOptions = (current: number | null, timeFormat: TimeFormat): { value: number | null; label: string }[] => {
   const hours = Array.from({ length: 19 }, (_, index) => index + 5);
   if (current !== null && !hours.includes(current)) hours.unshift(current);
-  return [{ value: null, label: '끄기' }, ...hours.map((hour) => ({ value: hour, label: hourLabel(hour, timeFormat) }))];
+  return [{ value: null, label: '꺼짐' }, ...hours.map((hour) => ({ value: hour, label: hourLabel(hour, timeFormat) }))];
 };
 
 /** 할 일 · 습관 알림: the task alert settings, and every habit's daily alert in one list. */

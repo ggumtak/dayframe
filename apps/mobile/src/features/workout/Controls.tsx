@@ -74,9 +74,9 @@ export function Note({ name, value, change, focus }: {
 }) {
   const { colors } = useTheme();
   return <View style={{ flexDirection: 'row', paddingHorizontal: 6, gap: 8, minHeight: 48 }}>
-    {!!value && <Txt variant="body" tone="muted" style={{ paddingTop: 10 }}>메모</Txt>}
-    <TextInput accessibilityLabel={name + ' 메모'} multiline value={value} onFocus={focus} onChangeText={change}
-      placeholder="메모" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' ? (value ? 4 : 1) : undefined}
+    {!!value && <Txt variant="body" tone="muted" style={{ paddingTop: 10 }}>루틴 메모</Txt>}
+    <TextInput accessibilityLabel={name + ' 루틴 메모'} multiline value={value} onFocus={focus} onChangeText={change}
+      placeholder="루틴 메모" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' ? (value ? 4 : 1) : undefined}
       style={[styles.fill, type.body, { paddingVertical: 10, paddingHorizontal: 0, textAlignVertical: 'top', maxHeight: 150, color: colors.text }]} />
   </View>;
 }

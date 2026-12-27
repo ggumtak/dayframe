@@ -42,7 +42,7 @@ const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: true } as const;
 
 /**
  * A small red dot on the 할 일 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
- * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the logical
+ * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 꺼짐 (`todayBadgeVisible`). Alone follows the task list and the logical
  * day so the bar around it does not re-render every minute.
  */
 const TodayBadge = memo(function TodayBadge() {

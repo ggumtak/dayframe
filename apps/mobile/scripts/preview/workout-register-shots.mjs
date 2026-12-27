@@ -153,7 +153,7 @@ const empty = name => run(async page => {
   await page.waitForTimeout(500);
 });
 shot('finish', [wait(), tap('자유 운동 시작'), wait(), tap('운동 추가'), ...['달 굴리기', '구름 말기'].flatMap(name => [typed(NAME, name), tap('추가'), holds(NAME, '')]),
-  tap('닫기'), wait(), snap('first'), empty('달 굴리기'), snap('rest'), empty('구름 말기'), tap('끝내기'), wait(700), { expectText: '무게를 비워 둔 세트는 맨몸인가요?', noSettle: true },
+  tap('닫기'), wait(), snap('first'), empty('달 굴리기'), snap('rest'), empty('구름 말기'), tap('마치기'), wait(700), { expectText: '무게를 비워 둔 세트는 맨몸인가요?', noSettle: true },
   shows('달 굴리기, 1세트'), shows('구름 말기, 1세트')]);
 
 // Out in the middle of a name and back: Back closes the place first, then leaves, and the name waits on its key.

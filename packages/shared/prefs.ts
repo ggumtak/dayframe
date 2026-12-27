@@ -5,7 +5,7 @@
 
 export const COMPLETION_EFFECTS = ['ailey', 'spark', 'off'] as const;
 export type CompletionEffect = (typeof COMPLETION_EFFECTS)[number];
-export const COMPLETION_LABELS = { ailey: '에일리', spark: '반짝임만', off: '끄기' } as const;
+export const COMPLETION_LABELS = { ailey: '에일리', spark: '반짝임만', off: '꺼짐' } as const;
 
 export const DENSITIES = ['compact', 'default', 'comfortable'] as const;
 export type Density = (typeof DENSITIES)[number];
@@ -178,7 +178,7 @@ function normalizePresets(value: unknown): string[] {
 
 /**
  * The two buttons a left swipe reveals never do the same thing: a second button equal to the first (saved by an older
- * version, or arriving from another phone) reads as 끄기.
+ * version, or arriving from another phone) reads as 꺼짐.
  */
 function distinctSecondary(primary: SwipeAction, secondary: SwipeRightSecondary): SwipeRightSecondary {
   return secondary !== 'none' && secondary === primary ? 'none' : secondary;

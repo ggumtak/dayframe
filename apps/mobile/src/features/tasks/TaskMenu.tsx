@@ -266,17 +266,17 @@ function TaskMenuContent({
                 {projectSections.length > 0 ? (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 6 }}>
                     <Chip
-                      icon="minus" label="구분 없음" selected={!task.section_id}
+                      icon="minus" label="섹션 없음" selected={!task.section_id}
                       onPress={() => run(() => {
                         actions.update(task.id, { section_id: null });
-                        showToast('구분 지정을 풀었어요.', { why: 'unseen' });
+                        showToast('섹션 지정을 해제했어요.', { why: 'unseen' });
                       })} />
                     {projectSections.map((section) => (
                       <Chip
                         key={section.id} icon="bookmark" label={section.name} selected={task.section_id === section.id}
                         onPress={() => run(() => {
                           actions.update(task.id, { section_id: section.id });
-                          showToast(`‘${section.name}’ 구분으로 옮겼어요.`, { why: 'unseen' });
+                          showToast(`‘${section.name}’ 섹션으로 옮겼어요.`, { why: 'unseen' });
                         })} />
                     ))}
                   </ScrollView>
@@ -353,7 +353,7 @@ function TaskMenuContent({
                     selected={active}
                     onPress={() => run(() => {
                       actions.update(task.id, { duration_minutes: mins });
-                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 정했어요.` : '소요 시간을 지웠어요.', { why: 'unseen' });
+                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했어요.` : '소요 시간을 지웠어요.', { why: 'unseen' });
                     })}
                     style={styles.durationChip} />
                 );

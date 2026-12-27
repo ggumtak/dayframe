@@ -220,7 +220,7 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title === '대화 시작하기' ? '자유 대화 열기' : `${title} 대화 열기`}
+      accessibilityLabel={title === '대화 시작하기' ? '자유 대화 열기' : `${title} 열기`}
       onPress={() => onOpen(room.id)}
       style={({ pressed }) => [
         styles.roomRow,

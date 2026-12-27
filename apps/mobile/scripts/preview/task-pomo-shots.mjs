@@ -226,7 +226,7 @@ const flows = [
       await rest(1200);
     };
     const move = async () => {
-      await page.getByText('전환', { exact: false }).filter({ visible: true }).last().click({ timeout: 4000 });
+      await page.getByText('바꾸기', { exact: false }).filter({ visible: true }).last().click({ timeout: 4000 });
       await rest(1500);
     };
     await go(titles[0]);

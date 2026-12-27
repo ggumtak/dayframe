@@ -31,5 +31,5 @@ export const SAVE_ERROR = '저장하지 못했어요. 다시 시도해 주세요
 export const CONFLICT = '다른 곳에서 먼저 바뀌어, 수정한 내용은 보관 루틴에 따로 남겨 뒀어요.';
 export const ARCHIVE = '보관 루틴';
 export const PREVIOUS = '이전 버전';
-export const OTHER_VERSION = '다른 버전';
+export const OTHER_VERSION = '적용 안 된 버전';
 export const EDIT_VERSION = '불러와 수정';

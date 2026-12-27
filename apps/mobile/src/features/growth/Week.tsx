@@ -85,7 +85,7 @@ export function WeekEditor({ owner, draft, close, log, scheduled, today }: Props
       {!text && prior ? <Row icon="rotate-ccw" label="지난 다짐 이어서" detail={prior.text} detailBelow onPress={() => set(prior.text)} /> : null}
       {!text && note ? <Row icon="book-open" label="실수노트 다짐 가져오기" detail={note} detailBelow onPress={() => set(note)} /> : null}
       {before ? log.copies.map((v, i) => v.kind === 'week' && v.id === before.id ? (
-        <Row key={i} label="다른 기기 기록" detail={v.text} detailBelow onPress={() => set(v.text)} />
+        <Row key={i} label="다른 기록" detail={v.text} detailBelow onPress={() => set(v.text)} />
       ) : null) : null}
       {past && before ? <View style={styles.wrap}>
         {(['done', 'some', 'closed'] as const).map(r => <Chip key={r} label={results[r]} selected={result === r}

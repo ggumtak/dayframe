@@ -127,7 +127,7 @@ export function SessionEditor({ owner, practice, today, close, initial, copies }
         {!initial ? <DayPicker label="연습한 날" day={day} today={today} past onSelect={v => setDay(v ?? today)} /> : null}
       </>}
       {copies.map((copy, index) => (
-        <Row key={index} label="다른 기기 기록" detail={[copy.did, copy.next, copy.value, copy.unit, copy.seconds && duration(copy.seconds)].filter(Boolean).join(' · ')}
+        <Row key={index} label="다른 기록" detail={[copy.did, copy.next, copy.value, copy.unit, copy.seconds && duration(copy.seconds)].filter(Boolean).join(' · ')}
           detailBelow onPress={() => { setDid(copy.did ?? ''); setNext(copy.next ?? ''); setValue(copy.value ?? ''); setUnit(copy.unit ?? '');
             if (!copy.focusId) setMins(copy.seconds ? String(copy.seconds / 60) : '');
             expand(true); }} />

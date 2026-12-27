@@ -154,7 +154,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['X'], label: '완료' },
       { keys: ['S'], label: '일정' },
       { keys: ['P', 'Shift+1~4'], label: '우선순위' },
-      { keys: ['L'], label: '목록·구분' },
+      { keys: ['L'], label: '목록·섹션' },
       { keys: ['T'], label: '태그' },
       { keys: ['R'], label: '반복' },
       { keys: ['U'], label: '소요 시간' },

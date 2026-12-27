@@ -26,7 +26,7 @@ const saturday = today0.add({ days: (6 - today0.dayOfWeek + 7) % 7 }).toString()
 const committed = { 'account-sync/mirror-owner': USER_ID, 'dayframe-mistake-notes-v1': JSON.stringify({ entries: [], reviews: { [saturday]: { weekSaturday: saturday, weeklyInsight: null, weeklyCommitment: '나가기 전에 한 번 더 보기', organizedAt: null, updatedAt: today + 'T00:00:00.000Z' } } }) };
 const read = (page, key) => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
 const says = text => ({ measure: page => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 5000 }) });
-const ask = (area, text) => [...saveKey(), { click: { label: '자유 대화' } }, { click: { label: '기록' } }, { click: { label: area } }, { wait: 600 },
+const ask = (area, text) => [...saveKey(), { click: { label: '자유 대화' } }, { click: { label: '자료' } }, { click: { label: area } }, { wait: 600 },
   { fill: { label: '자유 대화 메시지', value: text } }, { click: { label: '보내기' } }, { wait: 1000 }, { snap: 'preview' }];
 const shot = (name, width, steps, store = storage) => ({ name: name + '-' + width, path: '/assistant', viewport: { width, height: 780 }, storage: store, initScript: rpc + '\n' + releases, steps });
 

@@ -125,9 +125,9 @@ export const findErrors = {
   timeout: '찾는 데 시간이 오래 걸렸어요. 다시 시도하거나 직접 입력해 주세요.',
   no_key: 'AI 연결 키가 필요해요. 에일리 설정에서 저장하거나 직접 입력해 주세요.',
   bad_key: '저장된 AI 연결 키가 맞지 않아요. 에일리 설정에서 다시 확인해 주세요.',
-  no_credit: 'AI 사용 잔액이 부족해요. Anthropic 키 발급 페이지에서 충전하거나 직접 입력해 주세요.',
+  no_credit: 'AI 사용 잔액이 부족해요. 키를 발급한 Anthropic 사이트에서 충전하거나 직접 입력해 주세요.',
   server: '지금은 검색이 어려워요. 잠시 뒤 다시 시도하거나 직접 입력해 주세요.',
-  web_search_disabled: '웹 검색이 꺼져 있어요. Anthropic 키 발급 페이지의 Settings → Capabilities에서 켜 주세요.',
+  web_search_disabled: '웹 검색이 꺼져 있어요. 키를 발급한 Anthropic 사이트의 Settings → Capabilities에서 켜 주세요.',
   default: '책 정보를 찾지 못했어요. 직접 입력하거나 쪽수 없이도 추가할 수 있어요.',
 };
 export const lookupBusy = '이 책의 출판본을 찾고 있어요';
@@ -166,7 +166,7 @@ export const keep = '이 기록 남기기';
 export const compare = '두 기기에 서로 다른 기록이 저장돼 있어요. 남길 기록을 골라 주세요.';
 export const conflictInvalid = '현재 책갈피와 맞지 않아요. 날짜나 전체 쪽수를 먼저 확인해 주세요.';
 export const current = '지금 쓰는 기록';
-export const alternative = '다른 기기 기록';
+export const alternative = '다른 기록';
 export const none = '없음';
 export const conflictNames: Record<string, string> = {
   target, minimum, order: queue, edition: editBook, start: startDay, shelf: manage, finishedOn: finished,
@@ -207,7 +207,7 @@ export const monthToast = (name: string, n: number) => '『' + name + '』 완�
 export const recordLabel = (name: string, day: string) => name + ', ' + date(day) + ' 기록 수정';
 export const bookLine = (name: string, total: number | null) => name + ' · ' + (total ? marks(total) : unknownPages);
 export const guideLocation = '성장 → 계획';
-export const guideDescription = '매달 몇 권 읽을지, 하루에 적어도 몇 쪽 읽을지 정해 둘 수 있어요. 책을 추가하고 종이책 몇 쪽, 전자책 몇 쪽, 이번에 읽은 쪽수, 전체 몇 % 중 편한 방법으로 어디까지 읽었는지 기록해요. 전자책으로 기록하면 종이책 기준으로 바꿔 줘요. 에일리에게 물어볼 때는 기록 → 독서를 첨부해 주세요.';
+export const guideDescription = '매달 몇 권 읽을지, 하루에 적어도 몇 쪽 읽을지 정해 둘 수 있어요. 책을 추가하고 종이책 몇 쪽, 전자책 몇 쪽, 이번에 읽은 쪽수, 전체 몇 % 중 편한 방법으로 어디까지 읽었는지 기록해요. 전자책으로 기록하면 종이책 기준으로 바꿔 줘요. 에일리에게 물어볼 때는 자료 → 독서를 첨부해 주세요.';
 export const guideSearch = '독서 책 읽기 쪽수 페이지 완독 독서량 독서 목표 책갈피 전자책 이북 리더기';
 
 export const readingLabels = {
@@ -219,7 +219,7 @@ export const removeUndoFailed = '그 뒤에 내용이 다시 바뀌어 되돌리
 export const reopenDetail = '완독을 취소하고 읽는 중인 책으로 되돌려요.';
 export const readingSaved = '독서 기록에 저장했어요';
 export const selectReadingOnly = '같은 답변에 있는 독서 제안만 골라 주세요. 책마다 한 번에 하나씩만 바꿀 수 있어요.';
-export const refreshReading = '독서 기록이 바뀌었거나 저장하지 못했어요. 대화에 독서 기록을 다시 첨부해 주세요.';
+export const refreshReading = '독서 기록이 바뀌었거나 저장하지 못했어요. 대화에 독서 자료를 다시 첨부해 주세요.';
 export const aiMinimum = (n: number) => '하루에 적어도 ' + n + '쪽';
 export const aiEbookCount = (n: number) => ebookTotal + ' ' + marks(n);
 export const ebookToPaper = (page: number, total: number, through: number) =>
@@ -250,7 +250,7 @@ export const paperAfter = /^\s*(?:짜리)?\s*종이/;
 /** 이북 40쪽까지 읽었어. 총 200쪽이야: an e-book named shortly before, and no other book since. */
 export const ebookBefore = new RegExp(ebookWord + '(?:(?!종이|원래|원본|실물|책)[\\s\\S]){0,40}$', 'i');
 export const readingInstructions =
-  '- 독서 plans are separate from 성장 practice, tasks and habits. Use only explicitly attached 기록 → 독서 for reading changes. Never turn a plan into a habit or task. If missing, ask to attach it. Use open_screen reading for manual entry, conflicts, catalogue lookup or ambiguous books. Never guess an edition or page count. Use the supplied pace as-is.\n'
+  '- 독서 plans are separate from 성장 practice, tasks and habits. Use only explicitly attached 자료 → 독서 for reading changes. Never turn a plan into a habit or task. If missing, ask to attach it. Use open_screen reading for manual entry, conflicts, catalogue lookup or ambiguous books. Never guess an edition or page count. Use the supplied pace as-is.\n'
   + '- Submit only reading actions together, one change per book and one goal. Propose changes only when requested. set_reading_goal target_id reading-plan: reading_target (monthly books 1–50), reading_minimum (daily pages 1–50), or ordered_ids (all shown active book IDs in desired order, comma-separated, only for a complete list). For a new partial month use reading_first=prorated unless full requested. Use the app preview for exact counts.\n'
   + '- add_reading_book target_id reading-plan: title and optional reading_author. update_reading_book: use a shown book target_id and reading_shelf active or paused. Either can include reading_total only when the owner explicitly supplied that exact total (e.g. 총 320쪽) in this request for one book. Otherwise omit it.\n'
   + '- finished lists the newest finished books. To take back a 완독, update_reading_book with that target_id and reading_shelf active only. remove_reading_book: target_id of any shown book, no params, only when the owner asks to remove it from 독서.\n'

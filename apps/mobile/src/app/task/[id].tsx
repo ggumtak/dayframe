@@ -1034,7 +1034,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           </Pressable>
         ) : (
           <Pressable
-            accessibilityRole="button" accessibilityLabel="목록·구분 바꾸기"
+            accessibilityRole="button" accessibilityLabel="목록·섹션 바꾸기"
             onPress={() => setSheet('project')}
             style={({ pressed }) => [styles.crumb, { opacity: pressed ? 0.6 : 1 }]}>
             <Icon name={projectName ? (projMeta?.icon ?? 'hash') : 'inbox'} size={14} color={listColor(projMeta?.color, isDark) ?? colors.textFaint} />
@@ -1163,7 +1163,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                 <View style={{ flex: 1 }} />
                 {completedSubtasks.length > 0 ? (
                   <Pressable
-                    accessibilityRole="button" accessibilityLabel="완료한 하위 작업 체크 모두 해제" hitSlop={8}
+                    accessibilityRole="button" accessibilityLabel="하위 작업 체크 모두 해제" hitSlop={8}
                     onPress={() => {
                       haptic.tap();
                       flow.resetChecklist(completedSubtasks);
@@ -1313,7 +1313,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           {parent ? null : (
             <ToolbarButton
               icon="link" label={compactStartLabel} set={!!startLabel}
-              accessibilityLabel={startLabel ? `시작 조건 ${startLabel}` : '먼저 끝낼 일 정하기'}
+              accessibilityLabel={startLabel ? `먼저 끝낼 일 ${compactStartLabel}` : '먼저 끝낼 일 정하기'}
               onPress={() => setSheet('after')} />
           )}
           <View style={{ flex: 1 }} />
@@ -1404,7 +1404,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         ) : null}
       </Sheet>
 
-      <Sheet visible={sheet === 'project'} onClose={() => setSheet(null)} title="목록 · 구분">
+      <Sheet visible={sheet === 'project'} onClose={() => setSheet(null)} title="목록 · 섹션">
         {sheet === 'project' ? (
           <ScrollView style={{ maxHeight: Math.min(420, Math.max(220, windowHeight * 0.56)) }}>
             <Row

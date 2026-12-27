@@ -211,7 +211,7 @@ export default function Plan() {
       return !mayPlace(task, date)
         || !placementFits(date, block.start, task.duration_minutes ?? block.minutes, zone, dayStartHour, instant);
     })) {
-      showToast('시간이나 시작 조건이 바뀌었어요. 계획을 다시 세워 주세요.', { why: 'blocked' });
+      showToast('시간이나 먼저 끝낼 일이 바뀌었어요. 계획을 다시 세워 주세요.', { why: 'blocked' });
       return;
     }
     const undo: (() => void)[] = [];

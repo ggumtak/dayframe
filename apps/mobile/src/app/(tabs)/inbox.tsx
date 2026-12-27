@@ -640,7 +640,7 @@ export default function Inbox() {
     const toReset = [...projectCompletedRoots];
     haptic.success();
     for (const task of toReset) taskActions.reopen(task);
-    showToast(`체크 ${toReset.length}개를 풀었어요.`, {
+    showToast(`체크 ${toReset.length}개를 해제했어요.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         for (const task of toReset) taskActions.complete(task);
@@ -661,17 +661,17 @@ export default function Inbox() {
     const duplicate = projectSections.some((s) => s.name.toLowerCase() === trimmed.toLowerCase()
       && (sectionEditor.mode === 'create' || s.id !== sectionEditor.section.id));
     if (duplicate) {
-      showToast('같은 이름의 구분이 이미 있어요.', { tone: 'error' });
+      showToast('같은 이름의 섹션이 이미 있어요.', { tone: 'error' });
       return;
     }
     haptic.success();
     if (sectionEditor.mode === 'create') {
       const nextPos = projectSections.reduce((max, s) => Math.max(max, s.position), 0) + 1024;
       sectionActions.create(selected.id, trimmed, nextPos);
-      showToast(onlineManager.isOnline() ? `‘${trimmed}’ 구분을 만들었어요.` : `인터넷에 연결되면 ‘${trimmed}’ 구분이 표시돼요.`, { why: 'unseen' });
+      showToast(onlineManager.isOnline() ? `‘${trimmed}’ 섹션을 만들었어요.` : `인터넷에 연결되면 ‘${trimmed}’ 섹션이 표시돼요.`, { why: 'unseen' });
     } else {
       sectionActions.rename(sectionEditor.section.id, trimmed);
-      sayDone(`구분 이름을 ‘${trimmed}’${josa(trimmed, '으로/로')} 바꿨어요.`);
+      sayDone(`섹션 이름을 ‘${trimmed}’${josa(trimmed, '으로/로')} 바꿨어요.`);
     }
     setSectionEditor(null);
   };
@@ -696,7 +696,7 @@ export default function Inbox() {
     if (updates.length === 0) return;
     haptic.tap();
     void savePositions('sections', updates).then((saved) => {
-      if (!saved) showToast('구분 순서를 바꾸지 못했어요.', { tone: 'error' });
+      if (!saved) showToast('섹션 순서를 바꾸지 못했어요.', { tone: 'error' });
     });
   };
 
@@ -1150,7 +1150,7 @@ export default function Inbox() {
                   <SectionCard key={section.id} header={(
                     <View style={styles.sectionHeader}>
                       <Pressable
-                        accessibilityRole="button" accessibilityLabel={`${section.name} 구분 ${collapsed ? '펼치기' : '접기'}`}
+                        accessibilityRole="button" accessibilityLabel={`${section.name} 섹션 ${collapsed ? '펼치기' : '접기'}`}
                         onPress={() => toggleSectionCollapse(section.id)}
                         style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={15} color={colors.textFaint} />
@@ -1162,7 +1162,7 @@ export default function Inbox() {
                         onPress={() => quickAdd.open({ projectId: selected!.id, sectionId: section.id })}
                         style={{ width: 32, height: 32 }} />
                       <IconButton
-                        name="more-horizontal" label={section.name + ' 구분 관리'} size={16} color={colors.textFaint}
+                        name="more-horizontal" label={section.name + ' 섹션 관리'} size={16} color={colors.textFaint}
                         onPress={() => setManagingSection(section)}
                         style={{ width: 32, height: 32 }} />
                     </View>
@@ -1186,10 +1186,10 @@ export default function Inbox() {
               })}
               {listFilter === 'all' ? (
                 <Pressable
-                  accessibilityRole="button" accessibilityLabel="새 구분 추가" onPress={openCreateSection}
+                  accessibilityRole="button" accessibilityLabel="새 섹션 추가" onPress={openCreateSection}
                   style={({ pressed }) => [styles.addSectionBtn, { opacity: pressed ? 0.6 : 1 }]}>
                   <Icon name="plus" size={15} color={colors.textFaint} />
-                  <Txt variant="smallStrong" tone="muted">구분 추가</Txt>
+                  <Txt variant="smallStrong" tone="muted">섹션 추가</Txt>
                 </Pressable>
               ) : null}
             </>
@@ -1202,10 +1202,10 @@ export default function Inbox() {
               </SectionCard>
               {selected ? (
                 <Pressable
-                  accessibilityRole="button" accessibilityLabel="구분 추가" onPress={openCreateSection}
+                  accessibilityRole="button" accessibilityLabel="섹션 추가" onPress={openCreateSection}
                   style={({ pressed }) => [styles.addSectionBtn, { opacity: pressed ? 0.6 : 1 }]}>
                   <Icon name="bookmark" size={14} color={colors.textMuted} />
-                  <Txt variant="small" tone="muted">구분 추가</Txt>
+                  <Txt variant="small" tone="muted">섹션 추가</Txt>
                 </Pressable>
               ) : null}
             </>
@@ -1223,7 +1223,7 @@ export default function Inbox() {
               {!activeSavedFilter ? (
                 <View style={styles.emptyActions}>
                   <Button label="템플릿" kind="secondary" icon="bookmark" onPress={() => setShowTemplates(true)} />
-                  {selected ? <Button label="구분 추가" kind="ghost" icon="plus" onPress={openCreateSection} /> : null}
+                  {selected ? <Button label="섹션 추가" kind="ghost" icon="plus" onPress={openCreateSection} /> : null}
                 </View>
               ) : null}
             </EmptyTaskCard>
@@ -1232,7 +1232,7 @@ export default function Inbox() {
           {!selectedIds && isChecklistProject && projectCompletedRoots.length > 0 ? (
             <View style={{ paddingHorizontal: CARD_INSET }}>
               <Button
-                label={`체크 풀기 (${projectCompletedRoots.length})`}
+                label={`체크 모두 해제 (${projectCompletedRoots.length})`}
                 kind="secondary" icon="rotate-ccw"
                 onPress={resetProjectChecklist} />
             </View>
@@ -1574,7 +1574,7 @@ export default function Inbox() {
 
       <Sheet visible={projectMenu && !!selected} onClose={() => setProjectMenu(false)} title={selected ? '#' + selected.name : ''}>
         <PlainScroll style={{ maxHeight: 480 }} showsVerticalScrollIndicator={false}>
-          <Row icon="plus" label="구분 추가" onPress={openCreateSection} />
+          <Row icon="plus" label="섹션 추가" onPress={openCreateSection} />
           <Row
             icon="bookmark" label="템플릿 추가"
             onPress={() => {
@@ -1744,7 +1744,7 @@ export default function Inbox() {
             }} />
         ) : null}
         <Row
-          icon="trash-2" label="구분 삭제" tone="danger"
+          icon="trash-2" label="섹션 삭제" tone="danger"
           onPress={() => {
             if (!managingSection) return;
             setConfirmSectionDelete(managingSection);
@@ -1755,13 +1755,13 @@ export default function Inbox() {
       {/* A section is deleted on the server for good (its tasks stay in the list); a saved filter is gone for good too. */}
       <ConfirmSheet
         visible={!!confirmSectionDelete && !managingSection}
-        title={`‘${confirmSectionDelete?.name ?? ''}’ 구분을 삭제할까요?`}
-        message="할 일은 목록에 남고, 구분만 사라져요."
+        title={`‘${confirmSectionDelete?.name ?? ''}’ 섹션을 삭제할까요?`}
+        message="할 일은 목록에 남고, 섹션만 사라져요."
         onConfirm={() => {
           if (!confirmSectionDelete) return;
           haptic.warning();
           sectionActions.remove(confirmSectionDelete.id);
-          sayDone(`‘${confirmSectionDelete.name}’ 구분을 삭제했어요.`);
+          sayDone(`‘${confirmSectionDelete.name}’ 섹션을 삭제했어요.`);
         }}
         onClose={() => setConfirmSectionDelete(null)} />
       <ConfirmSheet
@@ -1778,12 +1778,12 @@ export default function Inbox() {
         onClose={() => setConfirmFilterDelete(null)} />
       {managingTags ? <TagManageSheet visible onClose={() => setManagingTags(false)} /> : null}
 
-      <Sheet visible={!!sectionEditor} onClose={() => setSectionEditor(null)} title={sectionEditor?.mode === 'rename' ? '구분 이름' : '새 구분'}>
+      <Sheet visible={!!sectionEditor} onClose={() => setSectionEditor(null)} title={sectionEditor?.mode === 'rename' ? '섹션 이름' : '새 섹션'}>
         <View style={{ gap: space.md }}>
           <TextInput
             value={sectionName} onChangeText={setSectionName} autoFocus maxLength={120}
-            placeholder="구분 이름" placeholderTextColor={colors.textFaint}
-            returnKeyType="done" onSubmitEditing={saveSection} accessibilityLabel="구분 이름"
+            placeholder="섹션 이름" placeholderTextColor={colors.textFaint}
+            returnKeyType="done" onSubmitEditing={saveSection} accessibilityLabel="섹션 이름"
             style={[type.body, styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
           <View style={{ flexDirection: 'row', gap: space.sm }}>
             <Button label="취소" kind="secondary" onPress={() => setSectionEditor(null)} style={{ flex: 1 }} />

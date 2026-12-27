@@ -307,7 +307,7 @@ export function useHabitDays(
       const partialSetBadge = formatHabitSetBadge(setProgress);
       const durationPart = pomodoro
         ? pomodoro.subjects && pomodoro.subjects.length >= 2
-          ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 집중 (${pomodoro.subjects.length}과목)`
+          ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 ${pomodoro.subjects.length}과목`
           : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
         : meta?.minutes
           ? minutesLabel(meta.minutes)

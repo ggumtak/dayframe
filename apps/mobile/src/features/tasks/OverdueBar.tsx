@@ -91,7 +91,7 @@ export function OverdueBar({
       ) : null}
       {/* Last, so it is the one that wraps where the line is too short. */}
       {onSpread ? (
-        <BarAction quiet plain={plain} label="자동 나누기" accessibilityLabel={spreadLabel}
+        <BarAction quiet plain={plain} label="여러 날로" accessibilityLabel={spreadLabel}
           onPress={() => {
             haptic.tap();
             onSpread();

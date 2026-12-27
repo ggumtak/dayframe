@@ -1314,7 +1314,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   const listCopy = buildDeleteConfirmCopy([makeAction('delete_list', { projectId: 'p1' })], lookup);
   assert.match(listCopy.title, /#업무/);
   assert.match(listCopy.message, /할 일 5개/);
-  assert.match(listCopy.message, /구분 2개/);
+  assert.match(listCopy.message, /섹션 2개/);
   assert.match(listCopy.message, /되돌릴 수 없어요./);
   assert.equal(listCopy.confirmLabel, '삭제');
 
@@ -1349,7 +1349,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
     makeAction('set_day_kind', { dayKind: 'rest' }),
   ], lookup);
   assert.match(mixed.title, /2개 삭제/);
-  assert.match(mixed.items![0], /#업무.*할 일 5개.*구분 2개/);
+  assert.match(mixed.items![0], /#업무.*할 일 5개.*섹션 2개/);
   assert.match(mixed.items![1], /아침 운동.*습관 기록/);
   assert.match(mixed.message, /되돌릴 수 없어요./);
   assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);

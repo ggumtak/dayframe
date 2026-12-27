@@ -31,7 +31,7 @@ const week = (n: number) => n + '주차';
 const day = (n: number) => n + '일차';
 const when = (ref: DayRef) => [block(ref.block), week(ref.week), day(ref.day)].join(' · ');
 export const copy = {
-  defaultSaved: '기본 운동을 저장했어요.', defaultCopy: '루틴이 바뀌어 보관본에 저장했어요.',
+  defaultSaved: '기본 운동을 저장했어요.', defaultCopy: '루틴이 바뀌어 보관본으로 저장했어요.',
   undo: '실행 취소', undoError: '되돌리지 못했어요. 최신 루틴을 확인해 주세요.',
   recordsFor: (name: string) => name + ' 기록 열기',
   count: (n: number) => '운동 ' + n + '개',
@@ -92,7 +92,7 @@ export const copy = {
 export const programAi = {
   area: '운동 프로그램', label: '운동 프로그램 수정', saved: '운동 기록에 반영했어요.',
   privateHint: '오늘 계획, 4주 기록, 컨디션과 1회 최고 무게를 이번 요청에만 최대 16,000자까지 Anthropic으로 보내요. 대화에는 저장하지 않아요.',
-  stale: '운동 기록이 바뀌었어요. 다시 첨부해 주세요.',
+  stale: '운동 자료가 바뀌었어요. 다시 첨부해 주세요.',
   activate: '이 프로그램 사용', advance: '다음 일차로 이동', jump: '일차 바꾸기',
   newLog: '새 운동 기록 · 진도는 그대로', editLog: '운동 기록 수정', memo: '한 줄 메모',
   ready: '컨디션 기록', max: '1회 최고 무게 기록', bodyweightKg: '체중',
@@ -100,6 +100,6 @@ export const programAi = {
   confirmAdvance: (n: number) => '완료한 세트 ' + n + '개로 진도를 넘겨요.',
 } as const;
 
-export const programGuide = '프로그램의 오늘 운동, 4주 기록, 세트와 체감 강도, 컨디션, 1회 최고 무게는 기록 → ' + programAi.area + '을 첨부해요.';
+export const programGuide = '프로그램의 오늘 운동, 4주 기록, 세트와 체감 강도, 컨디션, 1회 최고 무게는 자료 → ' + programAi.area + '을 첨부해요.';
 export const personalWorkoutAccess = '이 주소를 가진 사람이 관찰일기·실수노트·깨달음·버킷리스트·성장·피부 체크·운동 기록을 읽을 수 있어요. 주간 메모와 자유노트(독후감 포함), 운동 프로그램 진도, 세트, 컨디션, 1회 최고 무게도 읽고 추가하거나 바꿀 수 있어요. 우정잉 일기와 최근 삭제한 글은 제외돼요.';
 export const exercisePosition = (n: number) => n + '번';

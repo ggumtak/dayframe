@@ -284,6 +284,8 @@ test('routine drafts on the phone', async t => {
     assert.ok(!p.disabled, 'disabled ' + label);
     p.onPress();
   });
+  // The one at the top: the big one below has the same name once every set is done.
+  const tapFinish = () => act(async () => [...controls].find(p => p.accessibilityLabel === '마치기')!.onPress());
   const type = (label: string, text: string) => act(async () => get(label).onChangeText(text));
   const emit = (name: string, value?: string) => act(async () => {
     if (name === 'keyboardDidShow' || name === 'keyboardDidHide') phone.keyboard = name === 'keyboardDidShow';
@@ -428,10 +430,10 @@ test('routine drafts on the phone', async t => {
     await back();
     assert.ok(!phone.writes.includes(key));
     await tap('A 수정');
-    await type('Lift 메모', 'temporary');
+    await type('Lift 루틴 메모', 'temporary');
     await tick(1000);
     assert.ok(drafts()['routine:one']);
-    await type('Lift 메모', '');
+    await type('Lift 루틴 메모', '');
     await back();
     assert.deepEqual(drafts(), {});
   });
@@ -478,7 +480,7 @@ test('routine drafts on the phone', async t => {
     await type('Row 대체 운동 이름', 'Alternate');
     await tap('Row 대체 운동 추가');
     await tick(990);
-    await type('Row 메모', 'one\ntwo');
+    await type('Row 루틴 메모', 'one\ntwo');
     await tick(999);
     assert.equal(phone.disk.has(key), false);
     await tick(1);
@@ -488,7 +490,7 @@ test('routine drafts on the phone', async t => {
     await tap('새 루틴');
     get(resumed);
     assert.equal(input(), '');
-    assert.equal(input('Row 메모'), 'one\ntwo');
+    assert.equal(input('Row 루틴 메모'), 'one\ntwo');
     get('Alternate 대체 운동 삭제');
     get('워밍업 1세트');
     assert.equal(input('Row 1세트 무게 kg'), '21.5');
@@ -584,14 +586,14 @@ test('routine drafts on the phone', async t => {
     await tap('워밍업');
     await tap('저장');
     const note = 'n'.repeat(programLimits.pageBytes);
-    await type('Lift 메모', note);
+    await type('Lift 루틴 메모', note);
     await tap('저장');
     get('저장하지 못했어요 · 다시 시도');
     await restart();
     await tap('A 수정');
-    assert.equal(input('Lift 메모').length, note.length);
+    assert.equal(input('Lift 루틴 메모').length, note.length);
     get('워밍업 1세트');
-    await type('Lift 메모', 'shortened');
+    await type('Lift 루틴 메모', 'shortened');
     await tap('저장');
     assert.ok(plans()[0].blocks[0][0][0].includes('shortened'));
     assert.deepEqual(drafts(), {});
@@ -671,7 +673,7 @@ test('routine drafts on the phone', async t => {
     await restart();
     await tap(removed ? '이 초안 이어 쓰기 · mine' : 'theirs 수정');
     assert.equal(input(), 'mine');
-    await type('Lift 메모', 'more');
+    await type('Lift 루틴 메모', 'more');
     await tap('저장');
     assert.equal(plans().find(p => p.id === 'one')?.name, removed ? undefined : 'theirs');
     const copy = plans().find(p => p.name === 'mine · 보관본')!;
@@ -807,7 +809,7 @@ test('routine drafts on the phone', async t => {
     await render();
     await tap('A 수정');
     await tap('Lift 세트 추가');
-    await type('Row 메모', 'keep');
+    await type('Row 루틴 메모', 'keep');
     await tap('Press 메뉴');
     await tap('운동 바꾸기');
     await tap('다른 운동 찾기');
@@ -844,7 +846,7 @@ test('routine drafts on the phone', async t => {
     const renamed = { ...original, name: 'renamed' };
     await update(renamed);
     await tap('renamed 수정');
-    await type('Lift 메모', 'after rename');
+    await type('Lift 루틴 메모', 'after rename');
     await back();
     await restart();
     await tap('renamed 수정');
@@ -1087,7 +1089,7 @@ test('routine drafts on the phone', async t => {
     await back();
     await tap('Hold 모두 완료');
     await tap('모두 완료');
-    await tap('끝내기');
+    await tapFinish();
     await tap('기록만 저장');
     const saved = phone.view().logs.find(log => log.id !== prior.id)!;
     assert.deepEqual(saved.blocks[0][0].sets.map(s => [s.actualSeconds, s.reps, s.actualRpe]), [[30, '', null], [31, '', null], [32, '', null]]);
@@ -1095,7 +1097,7 @@ test('routine drafts on the phone', async t => {
 
   const saved = () => phone.view().logs.find(log => log.id !== prior.id)!;
   async function finish() {
-    await tap('끝내기');
+    await tapFinish();
     await tap(find('이대로 저장') ? '이대로 저장' : '기록만 저장');
   }
   async function reopen(id: string) {
@@ -1294,7 +1296,7 @@ test('routine drafts on the phone', async t => {
   await t.test('the empty weight question comes back after replacing the exercise', async () => {
     await start([[['Pushup', [['', '8', 90, false]]]]]);
     await tap('Pushup 1세트 완료');
-    await tap('끝내기');
+    await tapFinish();
     await tap('다 맨몸 맞아요');
     assert.equal(find('다 맨몸 맞아요'), undefined);
     await back();
@@ -1305,7 +1307,7 @@ test('routine drafts on the phone', async t => {
     await tap('운동 바꾸기');
     await type('Bench 1세트 횟수', '5');
     await tap('Bench 1세트 완료');
-    await tap('끝내기');
+    await tapFinish();
     get('Bench, 1세트');
   });
 

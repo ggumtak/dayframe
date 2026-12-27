@@ -83,7 +83,7 @@ export function RemindersCard() {
               {allDayHours.map((hour) => (
                 <Chip
                   key={String(hour)}
-                  label={hour === null ? '끄기' : hourLabel(hour, timeFormat)}
+                  label={hour === null ? '꺼짐' : hourLabel(hour, timeFormat)}
                   selected={settings.allDayHour === hour}
                   onPress={() => setReminderSettings({ allDayHour: hour })} />
               ))}
@@ -95,7 +95,7 @@ export function RemindersCard() {
               {briefingHours.map((hour) => (
                 <Chip
                   key={String(hour)}
-                  label={hour === null ? '끄기' : hourLabel(hour, timeFormat)}
+                  label={hour === null ? '꺼짐' : hourLabel(hour, timeFormat)}
                   selected={currentBriefing === hour}
                   onPress={() => setReminderSettings({ briefingHour: hour })} />
               ))}

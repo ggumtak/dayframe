@@ -242,10 +242,10 @@ function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
     <Sheet visible onClose={onClose} title="집중 취소">
       <View style={{ gap: space.sm }}>
         <Txt tone="muted" style={{ marginBottom: space.sm }}>
-          {`${formatMinutes(netSeconds)} 기록이 저장되지 않아요.`}
+          {`${formatMinutes(netSeconds)} 기록은 집중 합계에 포함되지 않아요.`}
         </Txt>
         <Button label="저장 후 완료" icon="check" onPress={onSaveComplete} />
-        <Button label="저장 없이 취소" kind="danger" icon="trash-2" onPress={onDiscard} />
+        <Button label="반영 없이 취소" kind="danger" icon="trash-2" onPress={onDiscard} />
         <Button label="계속 집중" kind="secondary" onPress={onClose} />
       </View>
     </Sheet>

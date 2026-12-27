@@ -31,7 +31,7 @@ export const writingCopy = {
   otherTitles: (count: number) => `다른 기기에서 남은 제목 ${count}개도 함께 삭제돼요.`,
   deleteLog: '삭제하면 되돌릴 수 없어요. 집중이나 습관 기록은 그대로 남아요.',
   deletePledge: '삭제하면 되돌릴 수 없어요. 달력에 넣은 할 일은 그대로 남아요.',
-  otherVersions: (count: number) => `다른 기기 기록 ${count}개도 함께 삭제돼요.`,
+  otherVersions: (count: number) => `다른 기록 ${count}개도 함께 삭제돼요.`,
   halves: ['아침', '저녁'],
   exerciseOn: '오늘을 운동하는 날로 표시해요.', exerciseOff: '오늘 운동하는 날 표시를 해제해요.',
   results: { done: '해냈어요', some: '조금 했어요', closed: '여기서 마칠게요' },
