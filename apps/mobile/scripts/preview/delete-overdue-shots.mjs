@@ -114,7 +114,7 @@ const list = [
     async page => assert.equal(deletes(page), 0))] },
   // The longest message, on the narrowest screen: what was left is not cut off.
   { name: 'od-all-left', viewport: { width: 320, height: 800 }, prepare: db => { mixed(db); db.tasks.push(ended(db)); }, steps: [unfold(5), { wait: 400 }, ...run(
-    page => press(page, copy.allLabel(5)), page => says(page, copy.done(3, 1) + ' · ' + copy.kept(1)), page => shows(page, ENDED, true),
+    page => press(page, copy.allLabel(5)), page => says(page, copy.done(3, 1) + ' ' + copy.kept(1)), page => shows(page, ENDED, true),
   ), { snap: 'toast' }, ...run(
     async page => assert.ok(await page.getByText(copy.kept(1), { exact: false }).filter({ visible: true }).last().evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'the toast is cut'),
   )] },
@@ -154,7 +154,7 @@ const list = [
       await named(page, ARRIVED + ' 완료').waitFor({ timeout: 6000 });
       await page.mouse.up();
     },
-    page => says(page, copy.done(1) + ' · ' + copy.kept(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
+    page => says(page, copy.done(1) + ' ' + copy.kept(1)), page => shows(page, REPORT, false), page => shows(page, ARRIVED, true),
   )] },
   // In the open sheet a row whose task changed elsewhere is disabled and unticked, and the number goes down.
   { name: 'od-pick-changed', prepare: db => { live = db; db.tasks.push(row(db, 1, NOTES)); }, steps: [...run(watch), unfold(3), { wait: 500 }, ...run(

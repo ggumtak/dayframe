@@ -11,7 +11,7 @@ export const overdueDeleteCopy = {
   selectAll: '모두 선택', selectNone: '모두 해제',
   // This can return after a skip was refused, so it says what repeats do and not that this one worked.
   done: (deleted: number, skipped = 0) => (!deleted ? `반복 할 일 ${skipped}개는 이번만 건너뛰었어요.`
-    : skipped ? `${deleted}개를 삭제했어요. 반복 할 일의 다음 일정은 남아요.` : `지난 할 일 ${deleted}개를 삭제했어요.`),
+    : skipped ? `${deleted}개 삭제했어요. 다음 반복은 남아요.` : `지난 할 일 ${deleted}개를 삭제했어요.`),
   // One neutral message for everything that was kept, whatever the reason.
   kept: (count: number) => `${count}개는 그대로 뒀어요.`,
   keptRow: '지금은 삭제할 수 없어요.',

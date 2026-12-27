@@ -1,6 +1,6 @@
 import { runCopy } from '../taskRun/copy.ts';
 import type { IconName } from '@/components/ui';
-import { SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../skin/copy.ts';
+import { ARCHIVE as SKIN_ARCHIVE, SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../skin/copy.ts';
 import { SECTION_LABELS } from '../diary/sections.ts';
 import * as reading from '../reading/copy.ts';
 import * as noteCopy from '../notes/copy.ts';
@@ -54,7 +54,7 @@ const other: GuideEntry[] = [
   { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', search: '왼쪽 위 서랍 · 오래 미룬 일 · 하위 작업 · 반복 · 날짜 없음', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'recordsSearch', title: recordsCopy.title, icon: 'search', location: '기록 → 노트함 → ' + recordsCopy.title, description: recordsCopy.about, route: '/records-search' },
   { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', search: '왼쪽 위 서랍 · 완료 취소 · 다시 열기', description: '완료 기록을 확인하고 할 일로 되돌려요.', route: '/completed' },
-  { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: SKIN_KEYWORDS.join(' '), route: '/habits?section=skin' },
+  { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: [...SKIN_KEYWORDS, SKIN_ARCHIVE].join(' '), route: '/habits?section=skin' },
   { id: 'routines', title: '추천 습관', icon: 'play', location: '습관', formerly: ['루틴', '습관 갤러리'], search: '정해 둔 루틴 순서로 실행', description: '미리 준비된 습관을 골라 바로 추가해요.', route: '/routines' },
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', search: '매일 매주', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', search: '순서 바꾸기', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },

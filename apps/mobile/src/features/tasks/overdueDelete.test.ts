@@ -813,7 +813,7 @@ test('after a refused skip the returning message says only what happened, and un
   assert.equal(said(), '실패');
   refresh();
   toast.dismissToast();
-  assert.equal(said(), '1개를 삭제했어요. 반복 할 일의 다음 일정은 남아요.');
+  assert.equal(said(), '1개 삭제했어요. 다음 반복은 남아요.');
   assert.ok(toast.triggerActiveToastAction());
   await tick();
   assert.deepEqual([shown(), server.get('conflict')?.due_at, server.get('ok')?.due_at], [ids, day(5), day(-2)]);

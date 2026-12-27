@@ -66,6 +66,8 @@ test('search finds a setting by its name, a keyword or its 초성, and leads to 
   assert.equal(first('다크')?.route, '/appearance');
   assert.equal(first('스와이프')?.route, '/settings/gestures');
   assert.equal(first('습관 알림')?.route, '/settings/reminders');
+  // The former name of the card 화면 · 이동.
+  for (const words of ['탐색', '화면 · 탐색']) assert.deepEqual(searchSettings(words, { android: true }).map(hit => hit.route), ['/appearance', '/tab-bar'], words);
   assert.equal(first('로그아웃')?.route, '/settings/account');
   assert.equal(first('백업')?.route, '/settings/data');
   assert.equal(first('ㄱㅈㅅ')?.route, '/appearance');

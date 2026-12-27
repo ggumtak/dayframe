@@ -206,7 +206,7 @@ export default [...cards, ...rollover, {
     const changed = Object.values(await readMap(page)).filter(entry => entry.content === 'fixture-alternate');
     assert.equal(changed.length, 1);
     assert.match(changed[0].otherTexts.join(), /^fixture-feedback-[-\d]+$/);
-  } }, { click: { label: discard } }, { measure: async page => {
+  } }, { measure: page => page.getByText(discard, { exact: true }).filter({ visible: true }).last().click({ timeout: 5000 }) }, { measure: async page => {
     assert.ok(Object.values(await readMap(page)).some(entry => entry.content === 'fixture-alternate' && !entry.otherTexts));
   } }],
 }, {

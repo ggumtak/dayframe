@@ -78,16 +78,24 @@ test('a new name never hides what stands beside it', () => {
     ['출근 루틴 메모 보여 줘', true, false],
     ['운동 루틴 순서대로 시작해 줘', true, false],
     ['연결 키보드 확인해 줘', true, false],
-    ['보관 루틴들 보여 줘', true, false],
     // Only the name, with what Korean puts after it.
     ['번갈아 집중을 수정해 줘', false, false],
     ['번갈아 집중으로도 묶어 줘', false, false],
+    ['번갈아 집중이란 뭐야?', false, false],
+    ['번갈아 집중 말고 뭐가 있어?', false, false],
+    ['AI 연결 키란 뭐야?', false, false],
+    ['AI 연결 키말고 다른 방법 알려 줘', false, false],
+    ['연결 키라는 게 뭐야?', false, false],
+    ['루틴 메모란 뭐야?', false, false],
+    ['보관 루틴들 보여 줘', false, false],
     ['AI 연결 키는 어디 있어?', false, false],
     ['벤치프레스 루틴 메모에 천천히라고 적어 줘', false, false],
     ['가슴 루틴 순서를 바꿔 줘', false, false],
     // The switch by its own name says nothing about a plan, and does not hide one either.
     ['이번 요청에만 일기와 일정 돌아보기 포함', false, false],
     ['이번 요청에만 일기와 일정 돌아보기 포함하고 내일 일정 짜 줘', false, true],
+    ['이번 요청에만 일기와 일정 돌아보기 포함해서 요약해 줘', false, true],
+    ['이번 요청에만 일기와 일정 돌아보기 포함이 뭐야?', false, false],
   ] as const) assert.deepEqual(sent(text), [apps, feedback], text);
 });
 
@@ -137,7 +145,7 @@ test('every old screen name leads to its screen, first and also beside found tas
 
 test('words of the guide before the rewording still find the same screen, on a narrow phone too', () => {
   for (const [name, id] of [['루틴 순서', 'workout'], ['루틴 순서', 'routines'], ['분할 순서', 'workout'], ['미완료 습관', 'remaining'], ['현재 시각', 'thought'],
-    ['빈 시간 배치', 'plan'], ['빈 시간에 넣기', 'plan'], ['자동으로 넣기', 'plan'], ['번갈아 집중', 'focus'], ['교차 뽀모도로', 'focus'], ['보관 루틴', 'workout']]) {
+    ['빈 시간 배치', 'plan'], ['빈 시간에 넣기', 'plan'], ['자동으로 넣기', 'plan'], ['번갈아 집중', 'focus'], ['교차 뽀모도로', 'focus'], ['보관 루틴', 'workout'], ['보관 루틴', 'skin']]) {
     assert.ok(screensForSearch(guide, name, false).some(entry => entry.id === id), name + ' → ' + id);
   }
   const narrow = appGuide(DEFAULT_TAB_BAR, true, 320);

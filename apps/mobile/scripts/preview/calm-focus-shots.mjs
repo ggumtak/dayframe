@@ -221,7 +221,7 @@ const flows = [
   }, steps: [check(async page => {
     await choose(page, '발표 연습하기');
     await press(page, '타이머 70:00');
-    await see(page, '이번만 70분 적용');
+    await see(page, '지금은 70분 적용');
   }), snap('open'), tap('원래대로'), check(async page => {
     await visible(page, '완료').last().click({ timeout: 4000 });
     await rest(900);

@@ -41,8 +41,8 @@ export const SETTINGS_HUB_ROUTE = '/settings';
 export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
   { id: 'planning', title: planning.planningSettingsTitle, route: '/settings/planning', icon: 'sunrise', domain: 'tasks', keywords: [planning.planningTitle, ...planning.planningFormerly] },
   { id: 'account', title: '계정', route: '/settings/account', icon: 'user', domain: null, keywords: ['계정', '프로필', 'account'] },
-  { id: 'appearance', title: '화면 테마 · 표시', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance'], formerly: ['테마 및 화면'] },
-  { id: 'tabBar', title: '아래 탭 · 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar'], formerly: ['탭 바 및 시작 화면'] },
+  { id: 'appearance', title: '화면 테마 · 표시', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance', '화면 · 탐색'], formerly: ['테마 및 화면'] },
+  { id: 'tabBar', title: '아래 탭 · 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar', '화면 · 탐색'], formerly: ['탭 바 및 시작 화면'] },
   { id: 'today', title: '할 일 · 시간 기준', route: '/settings/today', icon: 'sun', domain: 'tasks', keywords: ['오늘', '할 일', '시간', '날짜', '출근', '쉬는 날'] },
   { id: 'gestures', title: '빠른 추가 · 밀기 동작', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'], formerly: ['빠른 추가 · 제스처'] },
   { id: 'focus', title: '집중 타이머 · 소리 · 알림', route: '/settings/focus', icon: 'target', domain: 'focus', keywords: ['집중', '타이머', 'focus', 'timer'] },

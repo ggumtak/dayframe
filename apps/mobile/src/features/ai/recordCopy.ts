@@ -14,6 +14,7 @@ export const recordCopy = {
   nth: (title: string, n: number) => `${title} · ${n}번째`,
   workoutUndo: '이 운동 기록만 삭제되고, 바로 실행 취소로 되돌릴 수 있어요.',
   routineUndo: '저장된 운동 기록은 그대로 둔 채 루틴만 삭제하고, 바로 실행 취소로 되돌릴 수 있어요.',
+  noRoutines: '빈 루틴 목록',
   restoreDetail: '지금 루틴은 보관본으로 저장',
   skinAdd: (text: string) => `"${text}" 아래에 새 항목을 추가해요.`,
   skinRemove: (text: string) => `"${text}" 항목을 빼요.`,

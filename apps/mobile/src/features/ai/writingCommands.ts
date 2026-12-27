@@ -1,6 +1,7 @@
 import type { BucketWish } from '../bucket/list.ts';
 import { MAX_COMMITMENT_CHARS, type MistakeEntry } from '../diary/model.ts';
 import { addDays, type Commitment, type Entry, type Item, type Link, type Practice, TEXT_LIMIT } from '../growth/model.ts';
+import { dayLabel } from '../growth/journal.ts';
 import { activeResolution, type Insight, type ResolutionSelection } from '../insights/model.ts';
 import { mark, plan, type Checks, type Routine } from '../../../../../packages/shared/skincare.ts';
 import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
@@ -79,7 +80,8 @@ const snippet = (text: string) => { const line = text.replace(/\s+/g, ' '); retu
 export const cutText = (text: string, limit: number) => text.length > limit ? text.slice(0, limit) + '…(cut)' : text;
 const lines = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
 const sentences = (...parts: (string | false)[]) => parts.filter(Boolean).join(' ');
-const weekName = (week: string) => { const [, month, day] = week.split('-').map(Number); return `${month}월 ${day}일 주`; };
+/** The week as 성장 writes it. A card may be about one that is over. */
+const weekName = (week: string) => dayLabel(week) + ' – ' + dayLabel(addDays(week, 6));
 
 /** Null for anything that names no live item, breaks a limit or changes nothing. Text is never shortened to fit. */
 export function parseWritingOperation(kind: Kind, id: string, fields: ReadonlyMap<string, unknown>, w: WritingContext, today: string):
@@ -214,7 +216,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
     case 'delete_practice_pledge': {
       const before = held?.pledge, other = held?.versions?.(id) ?? [];
       if (before?.id !== id || !w.shown(before)) return null;
-      return { kind, before, other, title: snippet(before.text), detail: sentences(copy.deletePledge, !!other.length && copy.otherVersions(other.length)) };
+      return { kind, before, other, title: snippet(before.text) + ' · ' + weekName(before.week), detail: sentences(copy.deletePledge, !!other.length && copy.otherVersions(other.length)) };
     }
     case 'check_skin': {
       if (!held?.skin || link?.date !== today) return null;

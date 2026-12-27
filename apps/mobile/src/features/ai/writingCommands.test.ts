@@ -106,7 +106,7 @@ test('연습 기록: a new entry needs a live practice, a timer keeps its minute
   assert.match(erase.detail, /2개/);
 });
 
-test('이번 주 연습 다짐: one per week, and a past week only takes its text and result', () => {
+test('한 가지 다짐: one per week, and a past week only takes its text and result', () => {
   assert.equal(run('set_practice_pledge', 'p', { pledge_text: '이틀에 한 번' }, growth)?.kind, 'set_practice_pledge');
   assert.equal(run('set_practice_pledge', 'p', { pledge_result: 'done' }, growth), null);
   const held = { ...growth, pledge };
@@ -125,7 +125,10 @@ test('이번 주 연습 다짐: one per week, and a past week only takes its tex
   assert.ok(run('set_practice_pledge', 'p', { pledge_result: 'closed' }, past));
   assert.equal(run('set_practice_pledge', 'p', { source: 'habit:h2' }, past), null);
   assert.equal(run('set_practice_pledge', 'p', { pledge_text: '늦은 다짐' }, { ...past, pledge: undefined }), null);
-  assert.equal(run('delete_practice_pledge', 'k', {}, held)?.title, '매일 십 분');
+  assert.equal(run('delete_practice_pledge', 'k', {}, held)?.title, '매일 십 분 · 12월 21일 – 12월 27일');
+  // A week that is over is named as well, for a change and for a deletion.
+  assert.equal(run('delete_practice_pledge', 'k', {}, past)?.title, '매일 십 분 · 12월 7일 – 12월 13일');
+  assert.match(run('set_practice_pledge', 'p', { pledge_result: 'closed' }, past)!.title, /12월 7일 – 12월 13일$/);
   assert.equal(run('delete_practice_pledge', 'other', {}, held), null);
 });
 

@@ -5,7 +5,7 @@ export const writingLabels = {
   add_wish: '버킷리스트 추가', update_wish: '버킷리스트 수정', reorder_wishes: '버킷리스트 순서 바꾸기', delete_wish: '버킷리스트 삭제',
   add_practice: '연습 추가', update_practice: '연습 수정',
   log_practice: '연습 기록 추가', update_practice_log: '연습 기록 수정', delete_practice_log: '연습 기록 삭제',
-  set_practice_pledge: '이번 주 한 가지 다짐', delete_practice_pledge: '이번 주 한 가지 다짐 삭제',
+  set_practice_pledge: '한 가지 다짐', delete_practice_pledge: '한 가지 다짐 삭제',
   check_skin: '피부 루틴 체크',
 } as const;
 
@@ -20,7 +20,7 @@ export const undoFailed = '그사이 내용이 바뀌어서 일부는 실행 취
 export const writingCopy = {
   resolutionOff: '하루의 다짐만 해제해요. 다짐은 그대로 남아요.',
   replaces: (text: string) => `현재 "${text}"`,
-  moved: (name: string) => `${name} 연습에서 이번 주 다짐을 옮겨요`,
+  moved: (name: string) => `${name} 연습에서 다짐을 옮겨요`,
   cleared: (name: string) => name + ' 비움',
   unlinked: '습관·할 일 연결 해제',
   commitment: '다짐', goal: '목표', target: '목표 날짜', unit: '단위', wish: '버킷리스트', result: '돌아보기',
