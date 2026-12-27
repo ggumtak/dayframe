@@ -9,3 +9,9 @@ import { writes } from './keys.ts';
  */
 export const mayRereadFocus = (client: Pick<QueryClient, 'isMutating'>) =>
   client.isMutating({ mutationKey: writes.startFocus.slice(0, 2) }) === 0;
+
+/** The same for coming back to the app and for the connection returning: neither may read over a write that waits. */
+export function rereadFocus(client: Pick<QueryClient, 'isMutating'>) {
+  const may = () => mayRereadFocus(client);
+  return { refetchOnMount: may, refetchOnWindowFocus: may, refetchOnReconnect: may };
+}
