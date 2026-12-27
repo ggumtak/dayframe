@@ -217,7 +217,9 @@ export function UpcomingScreen({ view, setStoredView }: {
     return [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, entry]) => ({ key, ...entry }));
   }, [view, tasks, weekOffset, weekLastDay, now]);
 
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  // Lower than any phone held upright: the half of a split screen.
+  const shortWindow = height < 560;
   const selected = picked && week.some((date) => date.toString() === picked) ? picked : null;
 
   const showToday = weekOffset !== 0 || (selected !== null && selected !== todayKey);
@@ -524,6 +526,74 @@ export function UpcomingScreen({ view, setStoredView }: {
     </Pressable>
   ) : null;
 
+  // In a short split-screen window these scroll away with the list, which the keyboard would otherwise leave no room.
+  const weekControls = view === 'week' ? (
+    <>
+      <View style={styles.weekNav}>
+        <IconButton
+          name="chevron-left" label="이전 주" size={18} color={colors.textMuted}
+          onPress={() => {
+            haptic.tap();
+            setPicked(null);
+            setWeekOffset((w) => w - 1);
+          }}
+          style={{ width: 40, height: 44 }} />
+        <Txt variant="smallStrong" tabular numberOfLines={2} adjustsFontSizeToFit
+          accessibilityLabel={weekLabel} style={{ flex: 1, textAlign: 'center' }}>
+          {weekStartDay.year !== now.year || weekLastDay.year !== now.year
+            ? `${weekStartDay.year}. ${shortWeek}`
+            : compactWeek ? shortWeek : weekLabel}
+        </Txt>
+        {compareBelow ? null : compareButton}
+        {showToday ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
+            onPress={() => {
+              haptic.tap();
+              setPicked(null);
+              setWeekOffset(0);
+            }}
+            style={({ pressed }) => [styles.todayPill, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+            <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>오늘</Txt>
+          </Pressable>
+        ) : null}
+        <IconButton
+          name="chevron-right" label="다음 주" size={18} color={colors.textMuted}
+          onPress={() => {
+            haptic.tap();
+            setPicked(null);
+            setWeekOffset((w) => w + 1);
+          }}
+          style={{ width: 40, height: 44 }} />
+      </View>
+
+      {compareBelow ? compareButton : null}
+      <GestureDetector gesture={swipeWeek}>
+        <View collapsable={false} style={styles.week}>
+          <DateStrip days={week} selected={selected} today={todayKey} dots={weekDots}
+            onSelect={(day) => setPicked(day.toString() === selected ? null : day.toString())} />
+        </View>
+      </GestureDetector>
+
+      {selected ? (
+        <View style={styles.filterBar}>
+          <View style={{ flex: 1 }} />
+          <Pressable
+            accessibilityRole="button" accessibilityLabel="주간 전체 보기" hitSlop={10}
+            onPress={() => {
+              haptic.tap();
+              setPicked(null);
+            }}
+            style={({ pressed }) => [styles.clearDay, pressed && { opacity: 0.6 }]}>
+            <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {pasteBanner}
+    </>
+  ) : null;
+
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
@@ -566,68 +636,7 @@ export function UpcomingScreen({ view, setStoredView }: {
           onSchedule={sheets.setScheduling} onOpenMenu={sheets.setMenu} pasteBanner={pasteBanner} />
       ) : (
         <>
-          <View style={styles.weekNav}>
-            <IconButton
-              name="chevron-left" label="이전 주" size={18} color={colors.textMuted}
-              onPress={() => {
-                haptic.tap();
-                setPicked(null);
-                setWeekOffset((w) => w - 1);
-              }}
-              style={{ width: 40, height: 44 }} />
-            <Txt variant="smallStrong" tabular numberOfLines={2} adjustsFontSizeToFit
-              accessibilityLabel={weekLabel} style={{ flex: 1, textAlign: 'center' }}>
-              {weekStartDay.year !== now.year || weekLastDay.year !== now.year
-                ? `${weekStartDay.year}. ${shortWeek}`
-                : compactWeek ? shortWeek : weekLabel}
-            </Txt>
-            {compareBelow ? null : compareButton}
-            {showToday ? (
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
-                onPress={() => {
-                  haptic.tap();
-                  setPicked(null);
-                  setWeekOffset(0);
-                }}
-                style={({ pressed }) => [styles.todayPill, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>오늘</Txt>
-              </Pressable>
-            ) : null}
-            <IconButton
-              name="chevron-right" label="다음 주" size={18} color={colors.textMuted}
-              onPress={() => {
-                haptic.tap();
-                setPicked(null);
-                setWeekOffset((w) => w + 1);
-              }}
-              style={{ width: 40, height: 44 }} />
-          </View>
-
-          {compareBelow ? compareButton : null}
-          <GestureDetector gesture={swipeWeek}>
-            <View collapsable={false} style={styles.week}>
-              <DateStrip days={week} selected={selected} today={todayKey} dots={weekDots}
-                onSelect={(day) => setPicked(day.toString() === selected ? null : day.toString())} />
-            </View>
-          </GestureDetector>
-
-          {selected ? (
-            <View style={styles.filterBar}>
-              <View style={{ flex: 1 }} />
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="주간 전체 보기" hitSlop={10}
-                onPress={() => {
-                  haptic.tap();
-                  setPicked(null);
-                }}
-                style={({ pressed }) => [styles.clearDay, pressed && { opacity: 0.6 }]}>
-                <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {pasteBanner}
+          {shortWindow && !isLoading ? null : weekControls}
 
           {isLoading ? <Loading /> : (
             <ScreenKeyboardAvoid scroll={listScroll}>
@@ -637,6 +646,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
+                {shortWindow ? weekControls : null}
                 <View style={styles.cards}>
                 {weekOffset === 0 && !selected && overdue.length > 0 ? (
                   <SectionCard header={(
