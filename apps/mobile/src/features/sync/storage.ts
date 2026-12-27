@@ -306,6 +306,16 @@ export function accessBucket(owner: string, change?: (before: BucketState) => Bu
   });
 }
 
+/** `failed` hears of each call the disk itself could not do. */
+function watchedDisk(failed: () => void): typeof recordDisk {
+  const watch = <A extends unknown[], T>(call: (...args: A) => Promise<T>) => (...args: A) => call(...args).catch((error: unknown) => {
+    if ((error as Error).name !== 'IncompleteRecord') failed();
+    throw error;
+  });
+  return { ...recordDisk, multiGet: watch(recordDisk.multiGet), getStrict: watch(recordDisk.getStrict),
+    getAllKeys: watch(recordDisk.getAllKeys), multiSet: watch(recordDisk.multiSet) };
+}
+
 // Separate account-local books share the disk queue, exchange and retry machinery.
 // Quarantine a newer book independently so other features continue to sync.
 function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { weight?: (page: P) => number; slow?: true }, deviceOnly?: string,
@@ -315,6 +325,8 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
     book?: Book<P>;
     blocked?: Set<string>;
     damaged?: Set<string>;
+    /** The last read gave a text this version cannot understand. Not so if the disk itself failed: that may pass. */
+    broken?: boolean;
     needsRead?: boolean;
     erased?: boolean;
     /** Edited since the last exchange began. */
@@ -371,7 +383,10 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>> & { 
       if (!state.book || state.needsRead) {
         const blocked = new Set<string>();
         const damaged = new Set<string>();
-        const loaded = await loadBook(owner, recordDisk, blocked, state.needsRead ? undefined : r.initialKeys, damaged);
+        let answered = true;
+        const loaded = await loadBook(owner, watchedDisk(() => { answered = false; }), blocked, state.needsRead ? undefined : r.initialKeys, damaged)
+          .catch(error => { state.broken = answered; throw error; });
+        state.broken = false;
         state.damaged = damaged;
         if (replica !== r || state.erased) throw new Error('Record account changed');
         for (const key of Object.keys(r.known)) if (matches(key)) delete r.known[key];
@@ -662,6 +677,12 @@ export function changePlanningDraftConflict(owner: string, draft: PlanningDraft,
 export const { snapshot: programSnapshot, access: accessPrograms, retry: retryPrograms } = programs;
 export function programProtection(owner: string) {
   return replica?.id === owner ? programs.get(replica).blocked : undefined;
+}
+/** They were read and cannot be understood: another try changes nothing. */
+export function programsBroken(owner: string) {
+  if (replica?.id !== owner) return false;
+  const { book, broken } = programs.get(replica);
+  return !book && !!broken;
 }
 export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts } = workouts;
 

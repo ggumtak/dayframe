@@ -863,7 +863,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
           else if (mode !== 'main') go();
           else leave();
         }} />}
-      {(failed || closed) && <Link danger text="저장하지 못했어요 · 다시 시도" run={() => { if (live) retry?.(); else save(); }} />}
+      {(failed || closed) && <Link danger text={(closed ? '불러오지' : '저장하지') + ' 못했어요 · 다시 시도'} run={() => { if (live) retry?.(); else save(); }} />}
       <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
         {panel()}
         {/* Keep the default-change undo clear of the live action bar. */}

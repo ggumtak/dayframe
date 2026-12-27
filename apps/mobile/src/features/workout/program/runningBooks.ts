@@ -6,7 +6,7 @@ import { finishRegular, rebindDefault, regularDraft, saveRegularDraft, type Work
 import { type ProgramBook, programLiveKey } from './replica.ts';
 import { finishProgram, peekProgram, programDraft, saveProgramDraft } from './state.ts';
 
-/** Null: it could not be read. Undefined: not read yet. */
+/** Null: there is none any more. Undefined: not read yet, or the disk failed. */
 export interface RunningBooks { workouts: WorkoutBook | null | undefined; programs: ProgramBook | null | undefined }
 
 /**
@@ -19,11 +19,14 @@ export interface Kept extends Where {
   draft: Draft; exercises: ExerciseGroups[];
   /** Everything about its sets is known. Not so while its notes cannot be read, or no longer fit it. */
   sure: boolean;
-  /** Its notes may be in the book that cannot be read now. Changed or finished without them, it would lose them. */
+  /** The book of its notes has not been read, which may work the next time. Changed or finished before, it would lose them. */
   locked: boolean;
 }
 
-/** In place of a program book whose running workout cannot be read. */
+/**
+ * In place of a program book that was read and cannot be understood: damaged, or from a newer version. That does not pass,
+ * so a workout goes on without its notes and leaves the book alone.
+ */
 export const unreadable: ProgramBook = new Map([[programLiveKey, { revision: 0, pending: '?' }]]);
 
 /** The running workout `id`. One without notes gets its first ones for `date`. */
@@ -39,7 +42,7 @@ export function readRunning({ workouts, programs }: RunningBooks, id: string, da
     if (noted) return { ...plain, place: 'noted', draft: noted.draft, exercises: noted.exercises, sure: true };
   } catch {
     try { return { ...plain, sure: programDraft(programs)?.draft.id !== id }; }
-    catch { return { ...plain, sure: false, locked: true }; }
+    catch { return { ...plain, sure: false }; }
   }
   return { ...plain, sure: true, ...date && !program && supportsGroups(draft) && { place: 'noted', exercises: initialGroups(draft) } };
 }

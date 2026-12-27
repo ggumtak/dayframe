@@ -19,7 +19,7 @@ export interface Held {
   ending: boolean;
   /** The last save did not work. */
   failed: boolean;
-  /** It takes no input: Android cannot say what was pressed, or its notes cannot be read. */
+  /** It takes no input: Android cannot say what was pressed, or its notes have not been read. */
   closed: '' | 'presses' | 'notes';
 }
 const count = (draft: Draft, warmups: ReadonlySet<string>, before?: Held['counts']) => {
@@ -198,12 +198,14 @@ export function createRunning(kept: Kept, disk: Disk, free: () => void, clock = 
       set({ ...shown(), ending: true });
       memos.cancel();
       await queue(async () => {
+        let closed: Held['closed'] = 'presses';
         try {
           // The buttons stand until it is over.
           read();
+          closed = '';
           await write(whole(), where);
         } catch (error) {
-          set({ ...shown(), ending: false, failed: true });
+          set({ ...shown(), ending: false, closed, failed: shown().failed || !closed });
           throw error;
         }
         over = true;

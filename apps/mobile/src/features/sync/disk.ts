@@ -12,6 +12,9 @@ function count(raw: string | null): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
+/** The disk answered, but parts of the text are gone for good. */
+const incomplete = () => Object.assign(new Error('Incomplete local record'), { name: 'IncompleteRecord' });
+
 // `damaged` hears of each key whose parts are incomplete, with what is left of its text. Such a key reads as
 // null, which a caller that syncs must not take for a cleared record.
 async function multiGet(keys: readonly string[], strict = false, damaged?: Map<string, string>): Promise<[string, string | null][]> {
@@ -25,7 +28,7 @@ async function multiGet(keys: readonly string[], strict = false, damaged?: Map<s
     // keys for unusually large chunks and never impose a new file limit.
     if (strict && size > 32) {
       available ??= (await AsyncStorage.getAllKeys()).length;
-      if (size > available) throw new Error('Incomplete local record');
+      if (size > available) throw incomplete();
     }
     counts.set(key, size);
     for (let i = 0; i < size; i++) parts.push(partKey(key,i));
@@ -38,7 +41,7 @@ async function multiGet(keys: readonly string[], strict = false, damaged?: Map<s
     for (let i = 0; i < size; i++) {
       const part = values.get(partKey(key,i));
       if (part == null) {
-        if (strict) throw new Error('Incomplete local record');
+        if (strict) throw incomplete();
         console.warn(`[recordDisk] Missing record part ${i}/${size} for ${key}; falling back to empty.`);
         damaged?.set(key, Array.from({ length: size }, (_, j) => values.get(partKey(key,j)) ?? '').join(''));
         return [key, null];

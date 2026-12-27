@@ -17,7 +17,7 @@ import { programDiskPrefix } from './program/replica.ts';
 import { groupsFor, saveGroups, saveProgramDraft, saveSession } from './program/state.ts';
 import { createProgramView } from './program/view.ts';
 import { parseRoutineDrafts, putRoutineDraft, resumeRoutine, routineKey, saveRoutineEdit, snapshotRoutine } from './routineDraftsModel.ts';
-import { history, liveOf, routines, routinesKey, saveEntry, workoutPrefix } from './state.ts';
+import { history, liveOf, routines, routinesKey, saveEntry, saveLive, workoutPrefix } from './state.ts';
 import { applyPresses, workoutSteps } from './workoutPresses.ts';
 
 const key = 'dayframe-routine-drafts-v1';
@@ -1281,7 +1281,7 @@ test('routine drafts on the phone', async t => {
   });
 
   const save = () => tap(find('이대로 저장') ? '이대로 저장' : '기록만 저장');
-  const page = workoutPrefix('first') + '.active', closed = '저장하지 못했어요 · 다시 시도';
+  const page = workoutPrefix('first') + '.active', closed = '불러오지 못했어요 · 다시 시도';
   const recorded = (id: string) => history(book()).find(entry => entry.id === id)!;
   /** The screen goes, or comes back. */
   const show = async (there: boolean) => { phone.pending = !there; await render(); };
@@ -1535,10 +1535,11 @@ test('routine drafts on the phone', async t => {
   });
 
   /** A new process that cannot read the notes about the sets. */
-  async function restartWithoutNotes() {
+  async function restartWithoutNotes(damage?: string) {
     const notes = programDiskPrefix('first') + '.active';
     await unmount();
-    Object.assign(phone, { failRead: notes, legacy: true });
+    Object.assign(phone, { failRead: damage ? '' : notes, legacy: true });
+    if (damage) phone.disk.set(notes, damage);
     boot++;
     storage = await import('../sync/storage.ts');
     local = await import('../../lib/localStore.ts');
@@ -1586,6 +1587,43 @@ test('routine drafts on the phone', async t => {
     const extra = createProgramView()(storage.programSnapshot('first')!, undefined, date).logs.find(log => log.id === id);
     assert.equal(JSON.stringify(extra ?? [...storage.programSnapshot('first')!.values()]).includes('warmup'), true);
     assert.deepEqual(recorded(id).blocks[0][0][1].map(s => s[3]), [true, true, false]);
+  });
+
+  await inShell('with its notes damaged for good a workout goes on, ends, and the next one starts, as in 3.10.0', async () => {
+    // The row itself, a part of it, or a workout only a newer version knows.
+    for (const damage of ['{"broken', '~dayframe-record-parts:2', '{"version":1,"revision":0,"pending":"{\\"version\\":2}"}']) {
+      await start(lift3(), 1);
+      const id = live().id;
+      wait('done', 0, 0);
+      wait('done', 0, 1);
+      phone.presses.at(-1)!.print = 'Lift,99,6,회,work';
+      const rows = await restartWithoutNotes(damage);
+      assert.deepEqual([find(closed), phone.presses, checks()], [undefined, [], [true, false, false]]);
+      await tap('Lift 3세트 완료');
+      await emit('change', 'active');
+      assert.deepEqual([checks(), rows()[1]], [[true, false, true], damage]);
+      // One that comes while no screen shows it.
+      await show(false);
+      wait('done', 0, 1);
+      phone.presses.at(-1)!.print = 'Lift,99,6,회,work';
+      await act(async () => ring());
+      assert.deepEqual([checks(), phone.presses], [[true, false, true], []]);
+      await show(true);
+      await tapFinish();
+      await save();
+      assert.deepEqual(recorded(id).blocks[0][0][1].map(s => s[3]), [true, false, true]);
+      await act(async () => { await storage.accessWorkouts('first', b => saveLive(b, openDraft({ ...original, blocks: lift3() }, true, [], 6000), undefined)); });
+      await tap('Lift 1세트 완료');
+      assert.deepEqual(checks(), [true, false, false]);
+      await tapFinish();
+      await tap('기록 없이 끝내기');
+      await act(async () => get('기록 없이 끝내기').onPress());
+      assert.deepEqual([liveOf(book()), rows()[1]], [null, damage]);
+      // Mended, it is a workout that ended without them: 3.10.0 asks what to do with those as well.
+      phone.disk.set(programDiskPrefix('first') + '.active', '{"version":1,"revision":0,"pending":"null"}');
+      phone.legacy = false;
+      await restart();
+    }
   });
 
   await inShell('the link reads the notes again also with nothing pressed', async () => {

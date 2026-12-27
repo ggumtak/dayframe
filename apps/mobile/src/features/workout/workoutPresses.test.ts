@@ -9,6 +9,7 @@ import {
 } from './model.ts';
 import { warmupIds } from './program/live.ts';
 import { saveRegularDraft, type WorkoutPair } from './program/regular.ts';
+import { programLiveKey } from './program/replica.ts';
 import { dropRunning, finishRunning, keepPreferred, keepRunning, readRunning, undoPreferred, unreadable } from './program/runningBooks.ts';
 import { saveProgramDraft } from './program/state.ts';
 import { changed, createRunning, type RunningDraft } from './runningDraft.ts';
@@ -548,9 +549,9 @@ test('while Android cannot say what was pressed, or the disk fails, the workout 
   assert.equal(liveOf(other.pair.workouts), null);
 });
 
-test('while the book of its notes cannot be read a workout is not touched, whatever is wrong with it', async () => {
+test('while the book of its notes has not been read a workout is not touched', async () => {
   const d = begin({ a: [set(5), set(10, '20', '30'), set(20)] }), meta = notes(d, { a: 1 }, ['a']);
-  for (const programs of [unreadable, null, undefined]) {
+  for (const programs of [null, undefined]) {
     const app = phone(d, saveRegularDraft(empty(), plain(d, meta))), { pair } = app;
     app.press(press(1, 'done', 'a2'), press(2, 'done', 'a3'));
     app.pair = { ...pair, programs: programs! };
@@ -565,6 +566,38 @@ test('while the book of its notes cannot be read a workout is not touched, whate
     await app.apply();
     assert.deepEqual([app.left(), checked(app.draft()), it.shown().noted, it.shown().closed], [0, [false, true, true], true, '']);
     close();
+  }
+});
+
+test('with its notes damaged for good a workout goes on without them, takes the presses that fit, and leaves them alone', async () => {
+  const d = { ...begin({ a: [set(5), set(10, '20', '30'), set(20), set()] }), selected: 'a1' }, meta = notes(d, { a: 1 }, ['a']);
+  const newer = new Map([[programLiveKey, { revision: 0, pending: '{"version":2}' }]]);
+  for (const programs of [unreadable, newer]) {
+    const app = phone(d, saveRegularDraft(empty(), plain(d, meta)));
+    app.pair = { ...app.pair, programs };
+    // The number of the second has changed since, the third is a set of another exercise now.
+    app.press(press(1, 'done', 'a1'));
+    app.keep({ ...press(2, 'done', 'a2', start, sessionName('me', d.id)), print: 'a,99,30,회,work' });
+    app.keep({ ...press(3, 'skip', 'a3', start, sessionName('me', d.id)), print: 'b,20,8,회,work' });
+    app.keep({ ...press(4, 'done', 'gone', start, sessionName('me', d.id)), print: 'a,20,8,회,work' });
+    const it = app.open(), close = it.open();
+    assert.deepEqual([it.now().closed, checked(it.shown().draft)], ['', [true, false, false, false]]);
+    await check(it, 'a4');
+    assert.deepEqual([app.left(), pointer(app.draft().selected).skipped, checked(app.draft())], [0, [], [true, false, false, true]]);
+    // The status bar has its clock and its alert, and no buttons.
+    const pill = workoutPill(app.pair, start, true)!;
+    assert.deepEqual([pill.session, pill.restStart, !!pill.alertTitle, 'steps' in pill], [d.id, app.draft().rest!.start, true, false]);
+    app.press(press(5, 'done', 'a3'));
+    await app.finish();
+    close();
+    assert.deepEqual([app.ended()!.blocks[0][0][1].map(s => s[3]), liveOf(app.pair.workouts), app.left()], [[true, false, true, true], null, 0]);
+    // The next one starts, is left, and nothing of it reaches that book.
+    const next = { ...d, id: 'next' };
+    app.pair = { ...app.pair, workouts: saveLive(app.pair.workouts, next, undefined) };
+    await check(app.find('next')!, 'a1');
+    assert.deepEqual(checked(liveOf(app.pair.workouts)!), [true, false, false, false]);
+    await app.find('next')!.end((_now, where) => app.change(now => dropRunning(now, where.place, 'next')));
+    assert.deepEqual([liveOf(app.pair.workouts), app.pair.programs === programs], [null, true]);
   }
 });
 
@@ -608,7 +641,7 @@ test('it is closed only as long as the last answer is missing', async () => {
  * app counts. An app that ends before it has saved forgets what was done in it, never what was pressed.
  */
 test('any course of presses and things done in the app gives the record of doing them one after the other', async () => {
-  type Did = { press?: WorkoutPress; id: string; what: 'done' | 'skip' | 'rest' | 'check' | 'choose' | 'kg'; was?: boolean; kg?: string; when: number };
+  type Did = { press?: WorkoutPress; id: string; what: 'done' | 'skip' | 'rest' | 'check' | 'choose' | 'kg'; was?: boolean; kg?: string; when: number; loose?: boolean };
   type Told = { kg: string; done: number; skipped: boolean };
   const COURSES = Number(process.env.COURSES ?? 10_000);
   let seed = 11;
@@ -619,11 +652,13 @@ test('any course of presses and things done in the app gives the record of doing
     /** The set done last. Taken back, a skipped one is skipped again. */
     let last: { set: Told; skipped: boolean } | undefined;
     const done = (set: Told, when: number) => { last = { set, skipped: set.skipped }; Object.assign(set, { done: when, skipped: false }); };
-    for (const { press, id, what, was, kg, when } of did) {
+    for (const { press, id, what, was, kg, when, loose } of did) {
       const set = sets.get(id)!;
       if (press) {
+        if (what === 'rest') continue;
         const name = first.blocks.flat().find(ex => ex.sets.some(s => s.id === id))?.name;
-        if (what === 'rest' || set.done || press.print !== [name, set.kg, '8', '회', 'work'].join(',') + (set.skipped ? '*' : '')) continue;
+        const print = [name, set.kg, '8', '회', 'work'].join(',') + (set.skipped ? '*' : '');
+        if (set.done || (loose ? !press.print.startsWith([name, set.kg, '8', ''].join(',')) : press.print !== print)) continue;
         if (what === 'skip') set.skipped = true;
         else done(set, when);
       } else if (what === 'kg') set.kg = kg!;
@@ -638,7 +673,7 @@ test('any course of presses and things done in the app gives the record of doing
     }
     return sets;
   }
-  const seen = { presses: 0, closed: 0, kills: 0, broken: 0, locked: 0, stale: 0 };
+  const seen = { presses: 0, closed: 0, kills: 0, broken: 0, unread: 0, damaged: 0, stale: 0 };
   for (let course = 0; course < COURSES; course++) {
     const names = ['a', 'b', 'c'].slice(0, 1 + random(3)), groups: Record<string, Row[]>[] = [];
     for (const name of names) {
@@ -649,12 +684,15 @@ test('any course of presses and things done in the app gives the record of doing
     const first = begin(...groups), ids = first.blocks.flat().flatMap(ex => ex.sets.map(s => s.id));
     const meta = notes(first), noted = !!random(2);
     const app = phone(first, noted ? saveRegularDraft(empty(), plain(first, meta)) : undefined);
-    let hidden: WorkoutPair['programs'] | undefined;
-    const lock = (on: boolean) => {
-      if (on === !!hidden) return;
-      const programs = hidden ?? unreadable;
-      hidden = on ? app.pair.programs : undefined;
-      app.pair = { ...app.pair, programs };
+    /** The book of its notes: not read this time, or damaged, in which case it stays as it is. */
+    let hidden: WorkoutPair['programs'] | undefined, notesAre: 'read' | 'unread' | 'damaged' = 'read';
+    const turnTo = (now: typeof notesAre) => {
+      if (notesAre === 'read') hidden = app.pair.programs;
+      else if (notesAre === 'damaged') assert.equal(app.pair.programs, unreadable);
+      app.pair = { ...app.pair, programs: now === 'read' ? hidden! : now === 'unread' ? undefined! : unreadable };
+      notesAre = now;
+      // Without its notes a press need only fit the name and the numbers.
+      for (const row of did.slice(saved)) if (row.press) row.loose = !app.kept().sure;
     };
     let did: Did[] = [], saved = 0, n = 0, now = start, close = () => {}, open = false;
     /** How much of `did` each write holds. */
@@ -677,7 +715,7 @@ test('any course of presses and things done in the app gives the record of doing
         if (what !== 'rest' && !set) continue;
         const row = on(d, press(++n, what, what === 'rest' ? String(d.rest!.start) : set!, now, sessionName('me', first.id)), noted ? meta : []);
         app.keep(row);
-        did.push({ press: row, id: row.key, what, when: now });
+        did.push({ press: row, id: row.key, what, when: now, loose: !app.kept().sure });
         seen.presses++;
         // Heard at once, or late.
         if (random(2)) void app.apply();
@@ -702,24 +740,23 @@ test('any course of presses and things done in the app gives the record of doing
       } else if (kind === 10) {
         app.broken = !random(3);
         if (app.broken) seen.broken++;
-        // The book of its notes, which only a new process can fail to read.
         if (random(2)) {
           app.kill();
           open = false;
           seen.kills++;
           // Unsaved, what was done in the app is gone. What was pressed is not.
           did = [...did.slice(0, saved), ...did.slice(saved).filter(row => row.press)];
-          lock(noted && !random(3));
-          if (hidden) seen.locked++;
+          turnTo(noted ? (['read', 'unread', 'damaged'] as const)[random(3)] : 'read');
+          if (notesAre !== 'read') seen[notesAre]++;
         }
       } else {
-        lock(false);
+        if (notesAre === 'unread') turnTo('read');
         await app.apply();
       }
       if (random(3)) await app.rest();
     }
     app.broken = false;
-    lock(false);
+    if (notesAre === 'unread') turnTo('read');
     await null;
     await app.apply();
     await app.rest();
@@ -733,7 +770,7 @@ test('any course of presses and things done in the app gives the record of doing
     if (more && random(2)) {
       const row = on(d, press(++n, 'done', more, now, sessionName('me', first.id)), noted ? meta : []);
       app.keep(row);
-      did.push({ press: row, id: more, what: 'done', when: now });
+      did.push({ press: row, id: more, what: 'done', when: now, loose: !app.kept().sure });
     }
     const sets = model(first, did), latest = Math.max(0, ...[...sets.values()].map(s => s.done));
     if (![...sets.values()].some(s => s.done)) continue;
@@ -742,8 +779,18 @@ test('any course of presses and things done in the app gives the record of doing
     assert.deepEqual(entry.blocks.flat().flatMap(([, rows]) => rows.map(s => [s[0], s[3]])), [...sets.values()].map(s => [s.kg, !!s.done]), label);
     assert.ok(entry.end >= Math.max(latest, last ? 0 : now), label);
     assert.deepEqual([app.left(), liveOf(app.pair.workouts)], [0, null], label);
+    assert.equal(app.pair.programs === unreadable, notesAre === 'damaged', label);
   }
   assert.ok(Object.values(seen).every(count => count > COURSES / 50), JSON.stringify(seen));
+});
+
+test('if Android falls silent on the way to the end, the workout is closed, not unsaved', async () => {
+  const app = phone(), it = app.open(), close = it.open();
+  const ended = app.finish();
+  app.deaf = 2;
+  await assert.rejects(ended);
+  assert.deepEqual([it.shown().closed, it.shown().failed, it.shown().ending, app.wrote], ['presses', false, false, 0]);
+  close();
 });
 
 test('it ends at the time it was asked for, never before its last set', async () => {

@@ -1,4 +1,4 @@
-import { accessPrograms, accessWorkoutPair, accessWorkouts, programProtection, programSnapshot, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
+import { accessPrograms, accessWorkoutPair, accessWorkouts, programProtection, programsBroken, programSnapshot, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
 import { showToast } from '@/lib/toast';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
@@ -18,7 +18,7 @@ export const presses = createPresses(FocusLiveNotification);
 /** What is open of the records of `owner`, as it is on the disk. */
 export const runningBooks = (owner: string): RunningBooks => ({
   workouts: workoutSnapshot(owner),
-  programs: programProtection(owner)?.has(programLiveKey) ? unreadable : programSnapshot(owner),
+  programs: programsBroken(owner) || programProtection(owner)?.has(programLiveKey) ? unreadable : programSnapshot(owner),
 });
 
 async function access(owner: string, place: Place, change: (pair: WorkoutPair) => WorkoutPair) {
@@ -99,8 +99,8 @@ export async function catchUp(owner: string) {
     again();
   }
   await presses.apply(owner, async () => {
-    // Both books, or neither: what one alone says of a workout with warm-ups would be wrong.
-    await accessWorkoutPair(owner);
+    // Both books, or neither: what one alone says of a workout with warm-ups would be wrong. Unless there is no more to come.
+    await accessWorkoutPair(owner).catch(error => { if (!programsBroken(owner)) throw error; });
     return id => find(owner, id);
   });
 }

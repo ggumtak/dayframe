@@ -1442,6 +1442,38 @@ test('program · lost ACK, edit during exchange, future page isolation and resum
   } finally { hooks.deregister(); }
 });
 
+test('a program book that cannot be understood is told from one the disk did not give', async () => {
+  const hooks = memoryDevices();
+  try {
+    const row = programDiskPrefix('owner') + '.active', good = '{"version":1,"revision":0,"pending":"null"}';
+    let n = 0;
+    const start = async (text: string, refused: string) => {
+      const { recordDisk: disk }: typeof import('./disk.ts') = await import('./disk.ts?device=broken&probe=1');
+      await disk.setItem(row, text);
+      await disk.setItem('simulate-unreadable', refused);
+      const phone = await loadStorage('device=broken&start=' + n++);
+      await phone.bindRecords('owner', 'owner');
+      await phone.accessPrograms('owner').catch(() => {});
+      return { phone, disk };
+    };
+    for (const text of ['{"broken', '{"version":2}', '~dayframe-record-parts:2', '~dayframe-record-parts:99999']) {
+      const { phone, disk } = await start(text, '');
+      assert.deepEqual([phone.programSnapshot('owner'), phone.programsBroken('owner'), phone.programsBroken('other')], [undefined, true, false], text);
+      // An update or a repair can still open it.
+      await disk.setItem(row, good);
+      await phone.accessPrograms('owner');
+      assert.equal(phone.programsBroken('owner'), false);
+    }
+    const { phone, disk } = await start('{"broken', row);
+    assert.equal(phone.programsBroken('owner'), false);
+    await disk.setItem('simulate-unreadable', '');
+    await assert.rejects(phone.accessPrograms('owner'));
+    assert.equal(phone.programsBroken('owner'), true);
+    await phone.detachRecords('owner');
+    assert.equal(phone.programsBroken('owner'), false);
+  } finally { hooks.deregister(); }
+});
+
 test('day recovery remains an opaque mirror with v1 calendar, habit and weekly memo data', async () => {
   const hooks = memoryDevices();
   try {
