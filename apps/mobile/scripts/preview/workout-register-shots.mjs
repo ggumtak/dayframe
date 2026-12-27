@@ -93,6 +93,16 @@ shot('edit', [wait(), tap('새벽별 A 편집'), wait(), snap('before'), tap('�
 }), wait(), snap('choices'), tap('달 굴리기 추가 되돌리기'), shows('구름 말기 추가 되돌리기'), tap('닫기'), wait(), tap('저장'),
 saved('새벽별 A', [['별 접기', 3, 60], ['노을 감기', 3, 60], ['구름 말기', 3, 90]])]);
 
+// A double press where 되돌리기 used to appear: at the end of the first choice, and on 추가 with a rest of its own.
+const twice = label => run(async page => {
+  const box = await at(page, label).boundingBox();
+  await page.mouse.dblclick(box.x + box.width - 30, box.y + box.height / 2);
+  await page.waitForTimeout(500);
+});
+shot('twice', [wait(), tap('새벽별 A 편집'), wait(), tap('운동 추가'), wait(), twice('달 굴리기'), shows('달 굴리기 추가 되돌리기'), typed(NAME, '구름 말기'), ...Array(3).fill(tap('새 운동 휴식 5초 늘리기')),
+  shows('기본 휴식, 105초를 기본으로 저장'), twice('추가'), shows('구름 말기 추가 되돌리기'), holds(REST, '90'), snap('kept'), tap('닫기'), wait(), tap('저장'),
+  saved('새벽별 A', [['별 접기', 3, 60], ['노을 감기', 3, 60], ['달 굴리기', 4, 120], ['구름 말기', 3, 105]])]);
+
 // Killed while the name is half typed.
 shot('kill', [wait(), tap('새 루틴'), typed('루틴 이름', '저녁별'), tap('운동 추가'), typed(NAME, '구름'), tap('세트 수 늘리기'), tap('새 운동 휴식 5초 줄이기'), wait(1200),
   run(async page => { assert.equal((await read(page, drafts)).drafts.new.adding.name, '구름'); await page.reload(); }), wait(1500),

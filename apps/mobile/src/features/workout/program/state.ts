@@ -220,7 +220,7 @@ export function logFromDraft(live: ProgramDraft, end: number): SessionLog | Sess
           if (meta.sets[k]?.id !== ex.sets[k].id) throw new ProgramError();
           const result = { ...meta.sets[k], kg, reps, restSeconds, done };
           if (timed(meta.groups.find(g => g.id === result.groupId))) {
-            if (reps && done) result.actualSeconds = Number(reps);
+            if (reps) result.actualSeconds = Number(reps);
             else if (!done) delete result.actualSeconds;
             result.reps = '';
           }

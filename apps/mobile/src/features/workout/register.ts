@@ -20,10 +20,13 @@ export function parseRest(raw: string | null) {
 
 /** The exercise being typed in. A number is only there once the owner changed it. */
 export type NewExercise = { name: string; sets?: number; rest?: string };
-export type Plan = { sets: number; rest: number; last?: SavedSets; duration?: number };
+export type Plan = { sets: number; rest: number; last?: SavedSets;
+  /** The timed ones of those sets, with their target. Not there when all of them are repetitions. */
+  seconds?: (number | undefined)[] };
 
-/** Sets and rest of every exercise the last time it was done, else as it is planned. Logs are newest first. */
-export function knownPlans(logs: Entry[], plans: Entry[], book?: ProgramBook, sessions?: SessionLog[]) {
+/** Sets and rest of every exercise the last time it was done, else as it is planned. Logs are newest first.
+ * recent is what 지난번 looks through. It comes first, so the numbers of one exercise are all from one workout. */
+export function knownPlans(logs: Entry[], plans: Entry[], book?: ProgramBook, sessions?: SessionLog[], recent: Entry[] = []) {
   const known = new Map<string, Plan>();
   const names = new Set<string>();
   const read = (entries: Entry[], done: boolean) => {
@@ -33,7 +36,7 @@ export function knownPlans(logs: Entry[], plans: Entry[], book?: ProgramBook, se
       for (const [i, block] of entry.blocks.entries()) for (const [j, [label, sets]] of block.entries()) {
         const { name } = exerciseInfo(label), key = clean(name);
         names.add(name);
-        if (known.has(key)) continue;
+        if (known.has(key) || (done && !sets.some(s => s[3]))) continue;
         if (done && record === undefined) {
           record = (sessions ? sessions.find(log => log.id === entry.id && log.start === entry.start) : book && extraFor(book, entry)) ?? null;
         }
@@ -41,16 +44,19 @@ export function knownPlans(logs: Entry[], plans: Entry[], book?: ProgramBook, se
         const slot = routine?.slots.find(s => s.block === i && s.exercise === j);
         const planned = slot?.groups.flatMap(g => Array<SetGroup>(g.sets).fill(g));
         const group = (k: number) => logged ? groupOf(logged, logged.sets[k].id) : planned?.[k];
-        const at = sets.findIndex((s, k) => (!done || s[3]) && group(k)?.kind !== 'warmup');
-        if (at < 0) continue;
-        const plan: Plan = { sets: Math.min(mostSets, sets.length), rest: sets[at][2] };
-        const duration = timed(group(at));
+        const work = sets.filter((_, k) => group(k)?.kind !== 'warmup');
+        const [, , rest] = work.find(s => !done || s[3]) ?? work[0] ?? sets[0];
+        const plan: Plan = { sets: Math.min(mostSets, sets.length), rest };
+        const seconds = sets.map((_, k) => timed(group(k)));
         if (done) plan.last = sets;
-        if (duration) plan.duration = duration;
+        if (seconds.some(Boolean)) plan.seconds = seconds;
         known.set(key, plan);
       }
     }
   };
+  read(recent, true);
+  // Suggestions stay newest first.
+  names.clear();
   read(logs, true);
   read(plans, false);
   return { known, names };
