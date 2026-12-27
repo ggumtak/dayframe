@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
@@ -19,7 +19,7 @@ import { usePlanningDevice } from '@/features/planning/usePlanningDevice';
 import { usePlanningDraft } from '@/features/planning/usePlanningDraft';
 import { useFinishPlanningRole } from '@/features/planning/useFinishPlanningRole';
 import { usePlanningRoles } from '@/features/planning/usePlanningRoles';
-import { TodayPlans } from '@/features/reading/TodayPlans';
+import { TodayPlans, TodayReading } from '@/features/reading/TodayPlans';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { accessPlanning } from '@/features/sync/storage';
 import { MAX_MIT_COUNT } from '@/features/tasks/mit';
@@ -83,6 +83,9 @@ function MorningPlan() {
   const settlement = resolveMorningSettlement(day, morning);
   const settled = settlement.ready ? settlement.settled : undefined;
   const [edit, setEdit] = useState(false);
+  /** Only for the reading sheet, which outlives the day. */
+  const [readingDay, setReadingDay] = useState<string>();
+  const closeReading = useCallback(() => setReadingDay(undefined), []);
   const confirming = !!draft && settled === false && !edit && !editingDraft(owner, draft);
   // Until both the draft and the morning's state are known, neither screen (nor 완료) shows: a quick 완료 must not
   // skip last night's draft, and switching screens afterwards would drop edits. No draft: the review as before.
@@ -160,7 +163,7 @@ function MorningPlan() {
             {draft ? <Chip label={copy.confirmOpenFull} onPress={() => setEdit(true)} style={styles.more} /> : null}
           </> : confirming ? <ConfirmReview
             key={owner + '\n' + date + '\n' + draft.writeId} owner={owner} date={date} draft={draft} settled={settled}
-            finish={() => finish('done')} onEdit={() => setEdit(true)} /> : <Review key={date} date={date} />}
+            finish={() => finish('done')} onEdit={() => setEdit(true)} /> : <Review key={date} date={date} onReading={setReadingDay} />}
           {achieved && achieved !== 'pending' ? <Txt tone="accent" variant="bodyStrong">
             {achieved === 'done' ? copy.planningComplete : copy.planningSkipped}</Txt> : null}
           {achieved !== 'done' && !confirming && !waiting ? <Button icon="check" label={copy.planningDone} onPress={() => finish('done')}
@@ -174,11 +177,12 @@ function MorningPlan() {
         </>}
         {pending ? <Pressable accessibilityRole="button" onPress={openSettings}><Txt tone="danger">{copy.planningPending}</Txt></Pressable> : null}
       </ScrollView>
+      {readingDay ? <TodayReading day={readingDay} close={closeReading} /> : null}
     </Screen>
   );
 }
 
-function Review({ date }: { date: string }) {
+function Review({ date, onReading }: { date: string; onReading: (day: string) => void }) {
   const { colors } = useTheme();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const { tasks, roots, isLoading, isError } = useTaskIndex();
@@ -218,7 +222,7 @@ function Review({ date }: { date: string }) {
       </View>
     </Card>
     {/* 2b — Today's plans. */}
-    <TodayPlans day={date} />
+    <TodayPlans day={date} onOpen={onReading} />
     <Card style={styles.card}>
       <View style={styles.row}>
         <Txt variant="bodyStrong">{copy.planningSchedule}</Txt>

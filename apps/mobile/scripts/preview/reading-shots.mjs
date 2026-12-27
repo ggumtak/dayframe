@@ -171,6 +171,23 @@ export default [
   // Leaving would drop a typed page, so the way out waits until it is saved or undone.
   shot('typed-page', 'active', '/', [tap(c.todayOpen), text(c.open), fill(c.inputPage, '130'), { rejectText: c.open }, { snap: 'typed' },
     fill(c.inputPage, '127'), text(c.open), fill(c.inputPage, '130'), tap(c.save), recorded(130), text(c.quietPage(145))]),
+  // The day turns while a page is typed. The sheet stays, and what the screen writes by itself is of the new day at once:
+  // here the mark of a habit that sits that day out.
+  ...[['midnight', '/'], ['midnight-plan', '/morning-plan']].map(([name, path]) => (base => ({
+    ...base, now: Date.parse(`${now}T23:57:00+09:00`), storage: { ...base.storage,
+      ...(path !== '/' && { ['local/planning-v1/' + USER_ID + '/dayframe-planning-v1']: saved({
+        version: 1, enabled: true, openOnBoot: false, quietUntilDone: false, cutoffMinutes: 720 }) }),
+      'dayframe-habit-meta-v1': JSON.stringify({ '00000000-0000-4000-8005-000000000002': {
+        weekdays: [1, 2, 3, 4, 5, 6, 7].filter(day => day !== now.add({ days: 1 }).dayOfWeek) } }) },
+  }))(shot(name, 'active', path, [tap(c.todayOpen), fill(c.inputPage, '130'), { measure: async page => {
+    const tomorrow = now.add({ days: 1 }).toString(), marks = [];
+    page.on('request', r => { if (r.method() === 'PUT' && r.url().endsWith('/logs/' + tomorrow)) marks.push(r.postDataJSON().status); });
+    await page.clock.fastForward(5 * 60_000);
+    await page.waitForTimeout(1500);
+    const value = await page.getByLabel(c.inputPage, { exact: true }).last().inputValue({ timeout: 2000 });
+    if (value !== '130') throw Error('The typed page was lost: ' + value);
+    if (path === '/' && marks.join() !== 'frozen') throw Error('Marks of the new day: ' + marks.join());
+  } }]))),
   shot('finish-early', 'active', '/', [tap(c.todayOpen), tap(c.finish), text(c.finishCheck),
     { snap: 'ask' }, { click: { text: c.cancel } }, text(c.todayComplete(145)), tap(c.finish), tap(c.finish), text(c.finishToast(book))]),
   shot('keyboard-done', 'active', '/', [tap(c.todayOpen), fill(c.inputPage, '130'), { press: 'Enter' }, recorded(130)]),
