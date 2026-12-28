@@ -102,6 +102,8 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
   add_free_note: '새 자유노트 추가',
 };
 
+export const habitState = { archived: '보관 중', active: '사용 중' };
+
 export interface DeleteConfirmLookup {
   completedTask?: (id: string) => boolean;
   taskTitle?: (id: string) => string | undefined;
@@ -112,6 +114,8 @@ export interface DeleteConfirmLookup {
   sectionName?: (id: string) => string | undefined;
   tagName?: (id: string) => string | undefined;
   habitName?: (id: string) => string | undefined;
+  /** undefined: it is gone. */
+  habitArchived?: (id: string) => boolean | undefined;
   rotationName?: (id: string) => string | undefined;
 }
 
@@ -133,7 +137,11 @@ interface DeleteLine {
   warning?: string;
 }
 
-function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sameKind: boolean): DeleteLine {
+/** A habit still in use. Among archived ones to delete it may be there by mistake, with the same name as one of them. */
+const inUse = (action: CommandAction, lookup: DeleteConfirmLookup) =>
+  action.kind === 'delete_habit' && !!action.habitId && lookup.habitArchived?.(action.habitId) === false;
+
+function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sameKind: boolean, mixed: boolean): DeleteLine {
   if (action.stepProposal) return { label: action.stepProposal.title, detail: stepCopy.retained };
   if (action.operation) return { label: action.operation.title, detail: action.operation.detail };
   if (action.kind === 'delete_list') {
@@ -149,7 +157,7 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sa
 
   if (action.kind === 'delete_habit') {
     const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
-    const label = `습관 ‘${name}’`;
+    const label = `습관 ‘${name}’` + (mixed && inUse(action, lookup) ? ` (${habitState.active})` : '');
     return sameKind ? { label, warning: confirmCopy.habitWarning }
       : { label, detail: confirmCopy.habitImpact + ' ' + stepCopy.detached, warning: confirmCopy.permanent };
   }
@@ -217,7 +225,11 @@ export function buildDeleteConfirmCopy(
   actions: readonly CommandAction[],
   lookup: DeleteConfirmLookup,
 ): DeleteConfirmCopy {
-  const deletes = actions.filter(isDeleteAction);
+  const all = actions.filter(isDeleteAction);
+  const mixed = all.some(action => inUse(action, lookup))
+    && all.some(action => action.kind === 'delete_habit' && !!action.habitId && lookup.habitArchived?.(action.habitId));
+  // First, where they are seen without opening the whole list.
+  const deletes = mixed ? [...all.filter(action => inUse(action, lookup)), ...all.filter(action => !inUse(action, lookup))] : all;
   const otherCount = actions.length - deletes.length;
 
   if (deletes.length === 0) {
@@ -225,7 +237,7 @@ export function buildDeleteConfirmCopy(
   }
 
   const sameKind = deletes.every(action => action.kind === deletes[0].kind);
-  const lines = deletes.map(action => formatDeleteLine(action, lookup, sameKind));
+  const lines = deletes.map(action => formatDeleteLine(action, lookup, sameKind, mixed));
   const mayLoseUndo = actions.length > 1 && actions.some(action => blocksBatchUndo(action, lookup.completedTask));
   // Compare fields, never delimiters inside user-entered names. Keep distinct impacts on their rows.
   const commonWarning = lines.length > 1 && lines.every(row => row.warning === lines[0].warning) ? lines[0].warning : undefined;

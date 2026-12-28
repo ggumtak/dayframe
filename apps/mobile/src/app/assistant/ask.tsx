@@ -88,7 +88,7 @@ import {
 import { askedReminder } from '@/features/ai/askedReminder';
 import { runAi } from '@/features/ai/client';
 import {
-  buildDeleteConfirmCopy,
+  buildDeleteConfirmCopy, habitState,
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
@@ -301,6 +301,7 @@ import {
   instantFor,
   logicalDateForInstant,
   logicalToday,
+  sameInstant,
   Temporal,
 } from '@/lib/dates';
 import { COMPLETION_LABELS } from '@/features/settings/prefs';
@@ -1146,7 +1147,7 @@ function describeAction(action: CommandAction, context: DescribeContext, proposa
     const followers = followerCount > 0 ? `연결된 습관 ${followerCount}개는 앞 순서로 이어짐` : null;
     return {
       title: existing?.name ?? '습관',
-      detail: [cadence, started, followers, '기록 모두 삭제 · 되돌릴 수 없음'].filter(Boolean).join(' · '),
+      detail: [existing && (existing.archived_at ? habitState.archived : habitState.active), cadence, started, followers, '기록 모두 삭제 · 되돌릴 수 없음'].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: true,
@@ -3452,8 +3453,14 @@ export default function AskAssistant() {
           undoSteps.push(() => habitActions.archive(existing.id));
           appliedCount += 1;
         } else if (action.kind === 'delete_habit' && action.habitId) {
-          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
-          if (!existing) continue;
+          // Read again: earlier steps of this run may have waited for the server. Only the very habit that was agreed to,
+          // never one that has taken its place.
+          const existing = queryClient.getQueryData<Habit[]>(keys.habits)?.find((habit) => habit.id === action.habitId);
+          // Gone, or restored or archived since it was proposed: no longer what was agreed to.
+          if (!existing || (action.habitArchivedAt !== undefined && !sameInstant(action.habitArchivedAt, existing.archived_at))) {
+            staleCount += 1;
+            continue;
+          }
           habitActions.remove(existing.id);
           allUndoable = false;
           hadPermanentDelete = true;
@@ -4198,7 +4205,7 @@ export default function AskAssistant() {
       return { name: habit.name, parentLabel: parentLabel(habit, liveHabits), today, date, archived: !!habit.archived_at, rows: viewSteps(stepBook, id, date), uuid };
     };
     let stepBudget = 48, targetedBudget = 40;
-    const contextHabits: CommandHabitInput[] = directoryHabits.details.map((habit) => {
+    const contextHabits: CommandHabitInput[] = directoryHabits.details.habits.map((habit) => {
       const meta = liveHabitMeta[habit.id];
       const timeGroup = habitTimeGroup(habit.id, (id) => liveHabitMeta[id], liveKnownHabitIds);
       const after = meta?.after;
@@ -4390,6 +4397,10 @@ export default function AskAssistant() {
       tasks: contextTasks,
       completedTasks: contextCompletedTasks,
       habits: contextHabits,
+      moreArchived: {
+        habits: directoryHabits.details.moreArchived.map(({ id, name, start_date }) => ({ id, name, startDate: start_date })),
+        unlisted: directoryHabits.details.unlisted,
+      },
       rotations: contextRotations,
       daySchedule: contextDaySchedule,
       settings: contextSettings,
@@ -4431,7 +4442,9 @@ export default function AskAssistant() {
           taskNotes: commandTaskNotes(contextTasks, shareWriting),
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
           steps,
-          habitIds: contextHabits.map((habit) => habit.id),
+          habitIds: [...contextHabits, ...directoryHabits.details.moreArchived].map((habit) => habit.id),
+          habitArchivedAt: new Map(liveHabits.map((habit) => [habit.id, habit.archived_at])),
+          bareHabitIds: directoryHabits.details.moreArchived.map((habit) => habit.id),
           stepHabitIds: liveKnownHabitIds,
           rotationIds: liveRotations.map((group) => group.id),
           today: currentToday,
@@ -4453,8 +4466,8 @@ export default function AskAssistant() {
         const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
         const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
         if (reads.length) {
-          appendChatToRoom(finishedRoomId, { role: 'assistant', text: reads.map(a =>
-            a.stepProposal?.title + '\n' + a.stepProposal?.detail).join('\n') });
+          appendChatToRoom(finishedRoomId, { role: 'assistant', text: [...reads.map(a =>
+            a.stepProposal?.title + '\n' + a.stepProposal?.detail), !actions.length && result.data.notice].filter(Boolean).join('\n') });
           if (!actions.length) return false;
         }
         const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
@@ -4717,6 +4730,7 @@ export default function AskAssistant() {
       sectionName: (id) => sectionById.get(id)?.name,
       tagName: (id) => tagById.get(id)?.name,
       habitName: (id) => habitById.get(id)?.name,
+      habitArchived: (id) => (habitById.has(id) ? !!habitById.get(id)?.archived_at : undefined),
       rotationName: (id) => liveRotationById.get(id)?.name,
     };
     return buildDeleteConfirmCopy(pendingDeleteActions, lookup);
