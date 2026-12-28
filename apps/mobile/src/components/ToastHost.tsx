@@ -14,18 +14,10 @@ import {
   dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, toastLinesFor, triggerActiveToastAction,
   triggerActiveToastExtra,
 } from '@/lib/toast';
+import { swipeCloses, swipeOn, swipeStart } from '@/lib/toastSwipe';
 import { radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
 
 const PILL_INSET = 14;
-/** All counted from where the finger came down. Sideways needs more, so that a slip on 실행 취소 does not lose it. */
-const SWIPE_DOWN_DISTANCE = 30;
-const SWIPE_DOWN_VELOCITY = 400;
-const SWIPE_ASIDE_DISTANCE = 56;
-const SWIPE_ASIDE_VELOCITY = 600;
-/** A quick flick must still have gone this far, and away from where it began. */
-const FLICK_DISTANCE = 12;
-/** Come back this far from its farthest point, sideways or down, a swipe was taken back and closes nothing. */
-const TAKEN_BACK = 16;
 
 function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void }) {
   useEffect(() => {
@@ -85,9 +77,11 @@ function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
   /** Where the finger came down, and the farthest it went from there. */
-  const pathRef = useRef({ x: 0, y: 0, farX: 0, farY: 0 });
-  /** A second finger came down on the message, or anywhere while 실행 취소 was held: nothing of it is meant. */
+  const pathRef = useRef({ x: 0, y: 0, path: swipeStart() });
+  /** A second finger came down on the message, or anywhere while 실행 취소 was held: neither a swipe nor a tap is meant. */
   const manyRef = useRef(false);
+  /** The same for the press on 실행 취소, which starts and ends apart from the swipe. */
+  const manyOnButtonRef = useRef(false);
   const reducedRef = useRef(reduced);
   useEffect(() => {
     reducedRef.current = reduced;
@@ -101,6 +95,7 @@ function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
       dragX.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
       dragY.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
     };
+    const many = (event: { numberOfTouches: number }) => { if (event.numberOfTouches > 1) manyRef.current = true; };
     // Down, left or right. Swiped away is the same as timed out: what an undo held back is sent, no button is pressed.
     const swipe = Gesture.Pan()
       .activeOffsetX([-12, 12])
@@ -108,28 +103,22 @@ function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
       .activeOffsetY([-12, 6])
       .maxPointers(1)
       .runOnJS(true)
+      .onTouchesDown(many)
       .onBegin((event) => {
-        pathRef.current = { x: event.absoluteX, y: event.absoluteY, farX: 0, farY: 0 };
+        pathRef.current = { x: event.absoluteX, y: event.absoluteY, path: swipeStart() };
         manyRef.current = false;
       })
       .onUpdate((event) => {
-        const path = pathRef.current;
-        const x = event.absoluteX - path.x;
-        if (Math.abs(x) > Math.abs(path.farX)) path.farX = x;
-        path.farY = Math.max(path.farY, event.absoluteY - path.y);
+        const held = pathRef.current;
+        held.path = swipeOn(held.path, event.absoluteX - held.x, event.absoluteY - held.y);
         if (!here()) return;
         dragX.set(event.translationX);
         dragY.set(Math.max(0, event.translationY));
       })
       .onEnd((event, success) => {
-        const path = pathRef.current;
-        const x = event.absoluteX - path.x;
-        const y = event.absoluteY - path.y;
-        const back = Math.abs(path.farX - x) > TAKEN_BACK || path.farY - y > TAKEN_BACK;
-        const down = y > SWIPE_DOWN_DISTANCE || (event.velocityY > SWIPE_DOWN_VELOCITY && y > FLICK_DISTANCE);
-        const aside = Math.abs(x) > SWIPE_ASIDE_DISTANCE
-          || (Math.abs(event.velocityX) > SWIPE_ASIDE_VELOCITY && Math.abs(x) > FLICK_DISTANCE);
-        if (success && (down || aside) && !back && !manyRef.current && here()) dismissToast();
+        const { x, y, path } = pathRef.current;
+        const closes = swipeCloses(path, event.absoluteX - x, event.absoluteY - y, event.velocityX, event.velocityY);
+        if (success && closes && !manyRef.current && here()) dismissToast();
         else settle();
       })
       .onFinalize((_event, success) => {
@@ -137,7 +126,7 @@ function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
       });
     if (!plain) return swipe;
     const tap = Gesture.Tap().maxDistance(12).runOnJS(true)
-      .onTouchesDown((event) => { if (event.numberOfTouches > 1) manyRef.current = true; })
+      .onTouchesDown(many)
       .onEnd((_event, success) => { if (success && !manyRef.current && here()) dismissToast(); });
     return Gesture.Exclusive(swipe, tap);
   }, [dragX, dragY, plain, toast.id]);
@@ -150,13 +139,14 @@ function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
 
   /** A press counts for the message it was made on. TalkBack presses without a touch. */
   const press = (act: () => void) => (event: GestureResponderEvent) => {
-    const many = manyRef.current && !!event.nativeEvent.touches;
-    manyRef.current = false;
+    const many = manyOnButtonRef.current && !!event.nativeEvent.touches;
+    manyOnButtonRef.current = false;
     if (!many && getToastSnapshot().toast?.id === toast.id) act();
   };
   /** Told to the button that is held of every finger that comes down, also beside the message. */
   const onResponderStart = (event: GestureResponderEvent) => {
-    manyRef.current = (event.nativeEvent.touches?.length ?? 0) > 1;
+    manyOnButtonRef.current = (event.nativeEvent.touches?.length ?? 0) > 1;
+    if (manyOnButtonRef.current) manyRef.current = true;
   };
 
   const message = (
