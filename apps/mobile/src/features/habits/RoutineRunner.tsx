@@ -1121,6 +1121,8 @@ function RoutineRunnerBody({
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
+                    // Only as tall as it is: it took up the room a message left, and moved the timer.
+                    style={styles.track}
                     contentContainerStyle={styles.trackScroll}
                     accessibilityRole="tablist"
                     accessibilityLabel="번갈아 집중 과목 순서">
@@ -1497,9 +1499,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1,
   },
   trackPillLabel: { flexShrink: 1 },
+  track: { flexGrow: 0 },
   stepScroll: {
     flexGrow: 1, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xl,
-    gap: space.xl, justifyContent: 'space-between',
+    // From the top, so the timer does not move when a message comes or goes below it.
+    gap: space.xl,
   },
   focusArea: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
   restBadge: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' },
