@@ -100,7 +100,7 @@ function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
     const swipe = Gesture.Pan()
       .activeOffsetX([-12, 12])
       // Upwards too, though it closes nothing: a finger that slid off 실행 취소 must not press it.
-      .activeOffsetY([-12, 6])
+      .activeOffsetY([-12, 12])
       .maxPointers(1)
       .runOnJS(true)
       .onTouchesDown(many)

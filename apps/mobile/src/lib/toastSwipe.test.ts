@@ -25,6 +25,9 @@ test('the drift of a thumb does not matter', () => {
   assert.equal(swipe([[18, 25], [0, 60]], -100, 300), true);
   assert.equal(swipe([[-18, 25], [5, 60]], 100, 300), true);
   assert.equal(swipe([[20, 18], [40, 35]], 200, 200), true);
+  assert.equal(swipe([[18, 25], [-5, 60]], -100, 300), true);
+  // In a bow, always farther from where it began.
+  assert.equal(swipe([[60, 10], [59, 24], [54, 40], [42, 58]], -300, 500), true);
   // The last point may lie well past the one before it.
   assert.equal(swipe([[20, 0], [90, 0]], 800), true);
 });
@@ -44,6 +47,9 @@ test('a swipe taken back closes nothing', () => {
   assert.equal(swipe([[29, 0], [14, 0]], -800), false);
   assert.equal(swipe([[24, 0], [-28, 0]], -800), false);
   assert.equal(swipe([[80, 0], [25, 15]], -900, 450), false);
+  assert.equal(swipe([[15, 0], [-15, 0]], -900), false);
+  assert.equal(swipe([[80, 40], [66, 33]], -700, -350), false);
+  assert.equal(swipe([[60, 70], [58, 30]], 0, -300), false);
   assert.equal(swipe([[75, 0], [62, 0]], -900), false);
   assert.equal(swipe([[0, 60], [0, 35]], 0, -100), false);
   assert.equal(swipe([[0, 45], [0, 34]], 0, -900), false);
