@@ -179,6 +179,7 @@ internal object FocusLiveRenderer {
     val app = context.applicationContext
     val state = next.copy(savedAt = System.currentTimeMillis())
     shownHere += state.routine
+    returned -= state.routine
     state.save(slotPrefs(app, state.routine))
     val posted = runCatching { post(app, state) }
     planTick(app, state.savedAt)
@@ -215,6 +216,11 @@ internal object FocusLiveRenderer {
   /** The timers shown by this process, by `routine`. Another saved one is only what an earlier process left. */
   private val shownHere = mutableSetOf<Boolean>()
 
+  /** Those of an earlier process that this one gave the pill, their notification being there at the time. */
+  private val returned = mutableSetOf<Boolean>()
+
+  private fun known(state: LiveState) = state.routine in shownHere || state.routine in returned
+
   /** Whether the app's screens draw the focus timer in this process: what an earlier one saved no longer counts. */
   private var appDraws = false
 
@@ -230,6 +236,7 @@ internal object FocusLiveRenderer {
     val state = pillToReturn(saved, System.currentTimeMillis()) { slot ->
       manager.activeNotifications.any { it.id == notificationId(slot.routine) }
     } ?: return
+    returned += state.routine
     FocusOverlay.returned(if (state.routine) state.copy(accentColor = lastAccent(app)) else state)
   }
 
@@ -241,6 +248,7 @@ internal object FocusLiveRenderer {
   fun appTakesOver(context: Context) {
     if (appDraws) return
     appDraws = true
+    returned -= false
     FocusOverlay.forgetReturnedFocus(context.applicationContext)
   }
 
@@ -263,7 +271,7 @@ internal object FocusLiveRenderer {
    */
   private fun running(app: Context, unsure: Boolean): List<LiveState> {
     val now = System.currentTimeMillis()
-    return shownSlots(app).filter { !pillEnded(it, now) && (it.routine in shownHere || posted(app, it.routine) ?: unsure) }
+    return shownSlots(app).filter { !pillEnded(it, now) && (known(it) || posted(app, it.routine) ?: unsure) }
   }
 
   /** The countdown on the pill is over and the app asleep: the other timer has the pill from here, if one still runs. */
@@ -273,6 +281,7 @@ internal object FocusLiveRenderer {
     val next = running(app, unsure = false).firstOrNull {
       it.routine != ended.routine && (it.routine || !appDraws || false in shownHere)
     } ?: return
+    if (next.routine !in shownHere) returned += next.routine
     FocusOverlay.takeOver(ended, next, fromBefore = next.routine !in shownHere)
   }
 
@@ -298,7 +307,9 @@ internal object FocusLiveRenderer {
     val wrong = shownSlots(app).filter { !pillEnded(it, now) && !fitsPill(it) }
     if (wrong.isEmpty()) return
     for (state in wrong) {
-      if (drawAgain(chip, state.routine in shownHere) { posted(app, state.routine) }) runCatching { post(app, state) }
+      if (drawAgain(chip, known(state)) { posted(app, state.routine) }) runCatching { post(app, state) }
+      // Swiped away: how it was drawn no longer counts, or it would seem to have its chip when the pill goes.
+      else chipDrawn -= state.routine
     }
     planTick(app, now)
   }
@@ -320,6 +331,7 @@ internal object FocusLiveRenderer {
       NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
     }
     shownHere -= routine
+    returned -= routine
     chipDrawn -= routine
     val other = loadSlot(app, !routine)
     if (other != null && other.routine in shownHere) {
@@ -328,7 +340,8 @@ internal object FocusLiveRenderer {
       // One left by an earlier process comes back through `returnPill`, if it really still runs.
       FocusOverlay.hide(app)
     }
-    planTick(app)
+    // The other one's minutes were not written now: a change that is due this moment is not skipped.
+    planTick(app, System.currentTimeMillis() - 500L)
     FocusOverlay.forgetDismissal(app, routine)
   }
 
