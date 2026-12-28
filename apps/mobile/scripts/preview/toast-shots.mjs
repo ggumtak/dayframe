@@ -74,8 +74,6 @@ const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fi
 
 /** Drags the toast like a finger and lets go. */
 const drag = (dx, dy, from) => ({ measure: async (page) => {
-  // A touch right as the message comes was meant for what was there before.
-  await page.waitForTimeout(200);
   const toast = page.locator('[role="alert"]').first();
   const box = await (from ? toast.locator(`[aria-label="${from}"]`) : toast).boundingBox();
   const x = box.x + box.width / 2; const y = box.y + box.height / 2;
@@ -115,6 +113,17 @@ export default [
     await page.mouse.up();
     await page.waitForTimeout(400);
   }, noSettle: true }, toasts(1)] },
+  // Out to the right and quickly back to where it began.
+  { name: 'toast-swipe-reversed', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const { x, y } = await page.locator('[role="alert"]').first().boundingBox();
+    await page.mouse.move(x + 30, y + 24);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30 + 10 * i, y + 24); await page.waitForTimeout(20); }
+    await page.waitForTimeout(150);
+    for (let i = 1; i <= 7; i += 1) await page.mouse.move(x + 110 - 11 * i, y + 24);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1), stillDone] },
   // A second finger beside the one on 실행 취소: nothing is pressed and nothing is closed.
   { name: 'toast-two-fingers', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
     const toast = await page.locator('[role="alert"]').first().boundingBox();

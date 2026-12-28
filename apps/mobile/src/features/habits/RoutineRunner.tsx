@@ -1499,7 +1499,8 @@ const styles = StyleSheet.create({
   trackPillLabel: { flexShrink: 1 },
   stepScroll: {
     flexGrow: 1, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xl,
-    gap: space.xl, justifyContent: 'space-between',
+    // From the top, so the timer does not move when a message comes or goes below it.
+    gap: space.xl,
   },
   focusArea: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
   restBadge: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' },
