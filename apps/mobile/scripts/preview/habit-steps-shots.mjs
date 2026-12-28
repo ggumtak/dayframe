@@ -137,6 +137,26 @@ const runnerToast = shot('runner-toast', '/habits?remaining=1', [{ measure: asyn
   assert.ok(toast.y + toast.height <= footer.y, JSON.stringify({ toast, footer }));
 }, noSettle: true }], 3);
 runnerToast.prepare = db => { db.habits = db.habits.slice(0, 2); };
+// Two timed habits in a row, a long name: the message lies over neither 일시정지 nor 초기화 of the timer that has begun.
+const runnerTimed = [360, 320].map(width => {
+  const one = shot('runner-toast-timed-' + width, '/habits?remaining=1', [{ measure: async page => {
+    await page.getByLabel(/^남은 습관 .*차례로 시작$/).first().click({ timeout: 5000 });
+    await page.waitForTimeout(550);
+    await page.getByRole('button', { name: /^완료|기록/ }).filter({ visible: true }).last().click({ timeout: 3000 });
+    await page.waitForTimeout(700);
+    const box = locator => locator.filter({ visible: true }).last().boundingBox();
+    const toast = await box(page.locator('[role="alert"]'));
+    for (const name of [/^(일시정지|시작|이어하기)$/, '타이머 초기화', '이번만 건너뛰기']) {
+      const b = await box(page.getByRole('button', { name, exact: true }));
+      assert.ok(b.y + b.height <= toast.y || b.y >= toast.y + toast.height, name + JSON.stringify({ toast, b }));
+    }
+  }, noSettle: true }], 3, 1, 'list', width, width === 320);
+  one.prepare = db => {
+    db.habits = db.habits.slice(0, 2).map(h => ({ ...h, name: '아침 식사 후 집 앞 공원에서 산책하기' }));
+  };
+  one.storage['dayframe-habit-meta-v1'] = JSON.stringify(Object.fromEntries([0, 1].map(i => [ids.detailHabit.slice(0, -1) + (i + 1), { minutes: 10 }])));
+  return one;
+});
 const restore = shot('delete-undo', '/habit/' + ids.detailHabit, [
   tap('물 채우기 항목 메뉴'), { click: { text: '항목 삭제' } },
   { measure: page => page.getByText('삭제', { exact: true }).last().click({ timeout: 3000 }) },
@@ -181,7 +201,7 @@ const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async 
 } }], 3);
 archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); };
 export default [
-  grouped, archived, chain, runner, runnerToast,
+  grouped, archived, chain, runner, runnerToast, ...runnerTimed,
   restore,
   auto, undo, draft, offline, refused, ...lineFits,
   shot('adjust-row', '/habit/' + ids.detailHabit, [{ expectText: '오늘 기록 바꾸기' }, { snap: 'row' },

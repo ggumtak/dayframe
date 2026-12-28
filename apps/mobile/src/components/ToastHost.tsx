@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, type TextStyle, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -22,6 +22,9 @@ const SWIPE_DISMISS_VELOCITY = 400;
 /** Counted from where the swipe is taken up, 12 dp in. Sideways needs more, so that a slip on 실행 취소 does not lose it. */
 const SWIPE_ASIDE_DISTANCE = 44;
 const SWIPE_ASIDE_VELOCITY = 600;
+/** A touch this soon after a message came was meant for the one before, or for what is under it. */
+const TOO_SOON_MS = 150;
+const now = () => performance.now();
 
 function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void }) {
   useEffect(() => {
@@ -65,6 +68,14 @@ function ToastCard({ toast, carried, narrow, stacked }: {
   const dragY = useSharedValue(0);
   /** The message the finger came down on. The next one may take its place under the finger, and is not swiped with it. */
   const heldRef = useRef<ActiveToast['id'] | null>(null);
+  const heldYRef = useRef(0);
+  /** A second finger came down: neither a swipe, a tap nor a press on 실행 취소 is meant. */
+  const spoiltRef = useRef(false);
+  const drawnRef = useRef({ id: toast.id, at: 0 });
+  useLayoutEffect(() => {
+    drawnRef.current = { id: toast.id, at: now() };
+    spoiltRef.current = false;
+  }, [toast.id]);
   const reducedRef = useRef(reduced);
   useEffect(() => {
     reducedRef.current = reduced;
@@ -77,7 +88,12 @@ function ToastCard({ toast, carried, narrow, stacked }: {
   // Gesture builder registers touch callbacks; the refs are read only during touch events.
   /* eslint-disable react-hooks/refs */
   const gesture = useMemo(() => {
-    const hold = () => { heldRef.current = getToastSnapshot().toast?.id ?? null; };
+    const hold = (event: { absoluteY: number }) => {
+      const { id, at } = drawnRef.current;
+      heldRef.current = now() - at < TOO_SOON_MS ? null : id;
+      heldYRef.current = event.absoluteY;
+      spoiltRef.current = false;
+    };
     const held = () => heldRef.current !== null && getToastSnapshot().toast?.id === heldRef.current;
     const settle = () => {
       dragX.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
@@ -90,6 +106,12 @@ function ToastCard({ toast, carried, narrow, stacked }: {
       .activeOffsetY([-12, 6])
       .runOnJS(true)
       .onBegin(hold)
+      .onTouchesDown((event) => {
+        if (event.numberOfTouches < 2) return;
+        spoiltRef.current = true;
+        heldRef.current = null;
+        settle();
+      })
       .onUpdate((event) => {
         if (!held()) return;
         dragX.set(event.translationX);
@@ -97,7 +119,8 @@ function ToastCard({ toast, carried, narrow, stacked }: {
       })
       .onEnd((event, success) => {
         const { translationX: x, translationY: y, velocityX, velocityY } = event;
-        const down = y > SWIPE_DISMISS_DISTANCE || velocityY > SWIPE_DISMISS_VELOCITY;
+        // Also below where the finger came down: one that slid up off 실행 취소 and part of the way back closes nothing.
+        const down = (y > SWIPE_DISMISS_DISTANCE || velocityY > SWIPE_DISMISS_VELOCITY) && event.absoluteY - heldYRef.current > 6;
         const aside = Math.abs(x) > SWIPE_ASIDE_DISTANCE || (Math.abs(velocityX) > SWIPE_ASIDE_VELOCITY && velocityX * x > 0);
         if (success && (down || aside) && held()) dismissToast();
         else settle();
@@ -116,6 +139,11 @@ function ToastCard({ toast, carried, narrow, stacked }: {
     transform: [{ translateX: dragX.value }, { translateY: dragY.value }],
     opacity: interpolate(Math.max(dragY.value, Math.abs(dragX.value) / 2), [0, 64], [1, 0.35], Extrapolation.CLAMP),
   }));
+
+  /** A press counts for the message it was made on. */
+  const press = (act: () => void) => () => {
+    if (!spoiltRef.current && getToastSnapshot().toast?.id === toast.id) act();
+  };
 
   const message = (
     <>
@@ -143,7 +171,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
           <View pointerEvents="none" style={[styles.pill, !plain && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
           {cheer ? <AileyCheer size={narrow ? 32 : 38} /> : null}
           {isError && !hasAction ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={`${toast.message}, 닫기`} onPress={dismissToast}
+            <Pressable accessibilityRole="button" accessibilityLabel={`${toast.message}, 닫기`} onPress={press(dismissToast)}
               style={({ pressed }) => [styles.dismiss, pressed && styles.pressed]}>
               {message}
             </Pressable>
@@ -154,7 +182,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
               key={toast.id}
               accessibilityRole="button"
               accessibilityLabel={toast.actionLabel}
-              onPress={() => { triggerActiveToastAction(); }}
+              onPress={press(triggerActiveToastAction)}
               style={({ pressed }) => [styles.action, !!toast.extra && styles.actionBeside, pressed && styles.pressed]}>
               <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
                 {toast.actionLabel}
@@ -166,7 +194,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
               key={toast.id + '-extra'}
               accessibilityRole="button"
               accessibilityLabel={toast.extra.label}
-              onPress={() => { triggerActiveToastExtra(); }}
+              onPress={press(triggerActiveToastExtra)}
               style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
               <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
                 {toast.extra.label}
@@ -185,6 +213,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
  */
 export function ToastHost({
   inSheet = false,
+  inFlow = false,
   clearChecks,
   bottomOffset = 0,
   bottomInset = 0,
@@ -193,6 +222,8 @@ export function ToastHost({
 }: {
   /** Quick Add already avoids the keyboard. Keep actions immediately above its controls. */
   inSheet?: boolean | 'above';
+  /** Takes up its own height where it stands, instead of lying over what is there. */
+  inFlow?: boolean;
   clearChecks?: 'left' | 'right';
   bottomOffset?: number;
   bottomInset?: number;
@@ -215,7 +246,7 @@ export function ToastHost({
   const left = leftInset + (clear === 'left' ? 64 : space.lg);
   // A plain message sits in the middle; an undo may reach further right, away from the checks.
   const right = Math.max(rightInset + (clear === 'right' ? 86 : space.lg), clear === 'left' && !hasAction ? left : 0);
-  const inline = inSheet === 'above' || (inSheet && snapshot.carried && toast?.cheer);
+  const inline = inFlow || inSheet === 'above' || (inSheet && snapshot.carried && toast?.cheer);
   // The same 8 dp gap for both: a tappable toast has 4 dp of touch area below the drawn pill.
   const gap = hasAction || isError ? space.xs : space.sm;
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + gap;
@@ -224,7 +255,7 @@ export function ToastHost({
     <View
       pointerEvents="box-none"
       style={inline
-        ? [styles.aboveSheet, { paddingTop: insets.top + space.xs }]
+        ? [styles.aboveSheet, inFlow ? !toast && styles.empty : { paddingTop: insets.top + space.xs }]
         : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left, right }]}>
       {/* `say`: read out, never drawn. It stays mounted, because a live region reports a change of its text. */}
       <Text accessibilityLiveRegion="polite" pointerEvents="none" style={styles.spoken}>{snapshot.hostId === hostId ? spoken : ''}</Text>
@@ -242,6 +273,7 @@ export function ToastHost({
 
 const styles = StyleSheet.create({
   aboveSheet: { alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },
+  empty: { paddingBottom: 0 },
   spoken: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', color: 'transparent' },
   wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
   toastOuter: { maxWidth: '100%' },

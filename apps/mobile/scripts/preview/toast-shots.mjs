@@ -74,6 +74,8 @@ const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fi
 
 /** Drags the toast like a finger and lets go. */
 const drag = (dx, dy, from) => ({ measure: async (page) => {
+  // A touch right as the message comes was meant for what was there before.
+  await page.waitForTimeout(200);
   const toast = page.locator('[role="alert"]').first();
   const box = await (from ? toast.locator(`[aria-label="${from}"]`) : toast).boundingBox();
   const x = box.x + box.width / 2; const y = box.y + box.height / 2;
@@ -102,6 +104,29 @@ export default [
   { name: 'toast-swipe-from-undo', path: '/', storage: spark, steps: [complete, ...shown, drag(-110, 0, '실행 취소'), toasts(0), stillDone] },
   { name: 'toast-swipe-short', path: '/', storage: spark, steps: [complete, ...shown, drag(-30, 0), toasts(1), stillDone, undo] },
   { name: 'toast-swipe-up', path: '/', storage: spark, steps: [complete, ...shown, drag(0, -70), toasts(1)] },
+  // Up off the button and part of the way back, fast: still above where the finger came down.
+  { name: 'toast-swipe-back', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const { x, y } = await page.locator('[role="alert"]').first().boundingBox();
+    await page.mouse.move(x + 30, y + 30);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30, y + 30 - 8 * i); await page.waitForTimeout(20); }
+    await page.waitForTimeout(150);
+    for (let i = 1; i <= 4; i += 1) await page.mouse.move(x + 30, y - 34 + 12 * i);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1)] },
+  // A second finger beside the one on 실행 취소: nothing is pressed and nothing is closed.
+  { name: 'toast-two-fingers', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const toast = await page.locator('[role="alert"]').first().boundingBox();
+    const button = await page.getByRole('button', { name: '실행 취소', exact: true }).last().boundingBox();
+    const a = { x: button.x + button.width / 2, y: button.y + 24, id: 1 }; const b = { x: toast.x + 40, y: toast.y + 24, id: 2 };
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await touch('touchStart', [a]); await page.waitForTimeout(60);
+    await touch('touchStart', [a, b]); await page.waitForTimeout(60);
+    await touch('touchEnd', [a]); await page.waitForTimeout(60);
+    await touch('touchEnd', []); await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1), stillDone] },
   // Another task is checked while the finger is down: its message is not the one being swiped.
   { name: 'toast-swipe-replaced', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
     const toast = page.locator('[role="alert"]').first();
