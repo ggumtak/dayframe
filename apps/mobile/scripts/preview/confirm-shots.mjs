@@ -38,7 +38,13 @@ const footer = label => ({ noSettle: true, measure: async page => {
 const press = name => ({ measure: page => page.getByRole('button', { name, exact: true }).last().click({ timeout: 3000 }) });
 // 36 archived habits and two in use, one of them with the name of an archived one: exactly the chosen ones are deleted.
 const some = '00000000-0000-4000-8006-';
-let gone; let store;
+let gone; let store; let asked;
+/** The habits the app asks the server to delete from now on. */
+const deletes = page => {
+  const ids = [];
+  page.on('request', r => { if (r.method() === 'DELETE') ids.push(r.url().split('?')[0].split('/').at(-1)); });
+  return ids;
+};
 const archived = {
   name: 'confirm-archived', path: '/assistant', viewport: { width: 360, height: 720 }, initScript: rpc + releases,
   prepare: db => {
@@ -46,7 +52,7 @@ const archived = {
     const one = (i, extra) => ({ ...db.habits[0], id: some + String(i).padStart(12, '0'), name: '습관 ' + i, archived_at: null, ...extra });
     db.habits = [one(1, { name: '습관 20' }), one(2),
       ...Array.from({ length: 36 }, (_, i) => one(i + 11, { archived_at: '2026-01-01T00:00:00.000Z' }))];
-    db.habitLogs = [];
+    db.habitLogs = db.habits.map((h, i) => ({ ...db.habitLogs[0], id: some.replace('8006', '8007') + String(i).padStart(12, '0'), habit_id: h.id }));
     gone = db.habits.slice(2).map(h => h.id);
   },
   steps: [
@@ -66,15 +72,42 @@ const archived = {
       await page.getByText(/^사용 중 · /).filter({ visible: true }).first().click({ timeout: 3000 });
     }, noSettle: true },
     { snap: 'unticked' },
+    { measure: page => { asked = deletes(page); }, noSettle: true },
     tap('선택한 36개 삭제 확인'), { wait: 400 }, press('36개 삭제'), { wait: 2500 }, { snap: 'after' },
     { measure: async () => {
-      assert.deepEqual(store.habits.map(h => h.id), [some + '000000000001', some + '000000000002']);
-      assert.equal(gone.length, 36);
+      const kept = [some + '000000000001', some + '000000000002'];
+      assert.deepEqual(store.habits.map(h => h.id), kept);
+      assert.deepEqual(kept.map(id => store.habitLogs.filter(log => log.habit_id === id).length), [1, 1]);
+      assert.deepEqual([...asked].sort(), [...gone].sort());
+    }, noSettle: true },
+  ],
+};
+// Two of them are used again on another device after they were proposed: the rest go, those two stay.
+const restored = {
+  ...archived, name: 'confirm-restored', steps: [
+    ...archived.steps.slice(0, archived.steps.findIndex(step => step.snap === 'reply')),
+    { measure: async page => {
+      asked = deletes(page);
+      for (const id of [gone[3], gone[4]]) store.habits.find(h => h.id === id).archived_at = null;
+      // Archived again meanwhile: not the state that was agreed to either.
+      store.habits.find(h => h.id === gone[5]).archived_at = '2026-01-05T00:00:00.000Z';
+      // Read again on reconnect only a minute after the last time.
+      await page.waitForTimeout(61_000);
+      const read = page.waitForResponse(r => r.request().method() === 'GET' && /\/habits(\?|$)/.test(r.url()), { timeout: 8000 });
+      await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+      await read;
+      await page.waitForTimeout(500);
+    }, noSettle: true },
+    tap('선택한 37개 삭제 확인'), { wait: 400 }, { snap: 'sheet' }, press('37개 삭제'), { wait: 2500 }, { snap: 'after' },
+    { measure: async () => {
+      const kept = [gone[3], gone[4], gone[5]];
+      assert.deepEqual([...asked].sort(), [some + '000000000001', ...gone.filter(id => !kept.includes(id))].sort());
+      assert.deepEqual(store.habits.map(h => h.id), [some + '000000000002', ...kept]);
     }, noSettle: true },
   ],
 };
 
-export default [archived, ...[[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
+export default [archived, restored, ...[[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
   const ai = count === 36;
   const check = footer(ai ? '36개 삭제' : '삭제');
   const more = '외 ' + (count - 4) + '개 더 보기';

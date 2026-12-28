@@ -687,6 +687,9 @@ function describeScheduleDiff(
   return oldLabel && oldLabel !== nextLabel ? `${oldLabel} → ${nextLabel}` : nextLabel;
 }
 
+/** The server writes the same moment in another form than the phone. */
+const sameInstant = (a: string | null, b: string | null) => (a && b ? Date.parse(a) === Date.parse(b) : a === b);
+
 interface DescribeContext {
   taskById: Map<string, Task>;
   completedTaskById: Map<string, Task>;
@@ -3452,10 +3455,14 @@ export default function AskAssistant() {
           undoSteps.push(() => habitActions.archive(existing.id));
           appliedCount += 1;
         } else if (action.kind === 'delete_habit' && action.habitId) {
-          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
-          if (!existing) continue;
-          // Restored or archived since it was proposed: no longer what was agreed to.
-          if (action.habitArchived !== undefined && action.habitArchived !== !!existing.archived_at) { staleCount += 1; continue; }
+          // Read again: earlier steps of this run may have waited for the server.
+          const habitId = resolveActiveHabitId(action.habitId);
+          const existing = queryClient.getQueryData<Habit[]>(keys.habits)?.find((habit) => habit.id === habitId);
+          // Gone, or restored or archived since it was proposed: no longer what was agreed to.
+          if (!existing || (action.habitArchivedAt !== undefined && !sameInstant(action.habitArchivedAt, existing.archived_at))) {
+            staleCount += 1;
+            continue;
+          }
           habitActions.remove(existing.id);
           allUndoable = false;
           hadPermanentDelete = true;
@@ -4438,7 +4445,7 @@ export default function AskAssistant() {
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
           steps,
           habitIds: [...contextHabits, ...directoryHabits.details.moreArchived].map((habit) => habit.id),
-          archivedHabitIds: liveHabits.filter((habit) => habit.archived_at).map((habit) => habit.id),
+          habitArchivedAt: new Map(liveHabits.map((habit) => [habit.id, habit.archived_at])),
           bareHabitIds: directoryHabits.details.moreArchived.map((habit) => habit.id),
           stepHabitIds: liveKnownHabitIds,
           rotationIds: liveRotations.map((group) => group.id),
@@ -4725,7 +4732,7 @@ export default function AskAssistant() {
       sectionName: (id) => sectionById.get(id)?.name,
       tagName: (id) => tagById.get(id)?.name,
       habitName: (id) => habitById.get(id)?.name,
-      habitArchived: (id) => !!habitById.get(id)?.archived_at,
+      habitArchived: (id) => (habitById.has(id) ? !!habitById.get(id)?.archived_at : undefined),
       rotationName: (id) => liveRotationById.get(id)?.name,
     };
     return buildDeleteConfirmCopy(pendingDeleteActions, lookup);

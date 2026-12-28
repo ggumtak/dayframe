@@ -114,7 +114,8 @@ export interface DeleteConfirmLookup {
   sectionName?: (id: string) => string | undefined;
   tagName?: (id: string) => string | undefined;
   habitName?: (id: string) => string | undefined;
-  habitArchived?: (id: string) => boolean;
+  /** undefined: it is gone. */
+  habitArchived?: (id: string) => boolean | undefined;
   rotationName?: (id: string) => string | undefined;
 }
 

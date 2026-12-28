@@ -1371,10 +1371,13 @@ test('commandMeta classifies delete actions, covers every label, and formats det
 
 test('a habit in use among archived ones to delete comes first and says so', () => {
   const actions = ['a', 'b', 'c', 'd', 'e', 'walk'].map(habitId => makeAction('delete_habit', { habitId }));
-  const lookup = { habitName: () => '걷기', habitArchived: (id: string) => id !== 'walk' };
+  const lookup = { habitName: () => '걷기', habitArchived: (id: string) => (id === 'gone' ? undefined : id !== 'walk') };
   const copy = buildDeleteConfirmCopy(actions, lookup);
   assert.equal(copy.items![0], '습관 ‘걷기’ (사용 중)');
   assert.deepEqual(copy.items!.slice(1), Array(5).fill('습관 ‘걷기’'));
+  // One deleted meanwhile is not taken for one in use.
+  assert.deepEqual(buildDeleteConfirmCopy([makeAction('delete_habit', { habitId: 'gone' }), ...actions.slice(4)], lookup).items,
+    ['습관 ‘걷기’ (사용 중)', '습관 ‘걷기’', '습관 ‘걷기’']);
   // All of one sort need no mark.
   assert.deepEqual(buildDeleteConfirmCopy(actions.slice(0, 5), lookup).items, Array(5).fill('습관 ‘걷기’'));
   assert.equal(buildDeleteConfirmCopy(actions.slice(5), lookup).title, '‘걷기’ 습관을 삭제할까요?');
@@ -1382,22 +1385,36 @@ test('a habit in use among archived ones to delete comes first and says so', () 
 
 test('a habit to delete is named once, not changed in the same go, and remembers whether it was archived', () => {
   const ids = ['a', 'b', 'c', 'in-use'];
-  const ask = (list: [string, string][]) => parseCommandReply({ intent: 'suggest', reply: '지울게요.',
-    actions: list.map(([kind, target_id]) => ({ kind, target_id, params: [] })) },
-  { listNames: [], taskIds: [], habitIds: ids, archivedHabitIds: ['a', 'b', 'c'], bareHabitIds: ['c'], today: TODAY })!;
+  const more = Array.from({ length: 40 }, (_, i) => `m${i}`);
+  const at = '2026-01-02T03:04:05.000Z';
+  const ask = (list: [string, string, object?][]) => parseCommandReply({ intent: 'suggest', reply: '지울게요.',
+    actions: list.map(([kind, target_id, fields]) => ({ kind, target_id, ...(fields ?? { params: [] }) })) },
+  { listNames: ['업무'], taskIds: ['t'], habitIds: [...ids, ...more], habitArchivedAt: new Map(ids.map(id => [id, id === 'in-use' ? null : at])), bareHabitIds: ['c'], today: TODAY })!;
   const plain = ask(ids.map(id => ['delete_habit', id]));
-  assert.deepEqual(plain.actions.map(a => [a.habitId, a.habitArchived]), [['a', true], ['b', true], ['c', true], ['in-use', false]]);
+  assert.deepEqual(plain.actions.map(a => [a.habitId, a.habitArchivedAt]), [['a', at], ['b', at], ['c', at], ['in-use', null]]);
   assert.equal(plain.reply, '지울게요.');
   for (const [list, left] of [
     [[['delete_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['a', 'b']],
     [[['delete_habit', 'a'], ['delete_habit', 'made-up']], ['a']],
     [[['unarchive_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['delete_habit', 'a'], ['archive_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    // Also when the change itself cannot be read, or stands past the last action taken.
+    [[['delete_habit', 'a'], ['update_habit', 'a', { habit_minutes: 'soon' }], ['delete_habit', 'b']], ['b']],
+    [[['delete_habit', 'a'], ...more.map(id => ['delete_habit', id]), ['unarchive_habit', 'a']], more],
   ] as [[string, string][], string[]][]) {
     const reply = ask(list);
     assert.deepEqual(reply.actions.filter(a => a.kind === 'delete_habit').map(a => a.habitId), left);
     assert.match(reply.reply, /확실하지 않은 것은 뺐어요/);
+    assert.equal(reply.reply, '지울게요.\n' + reply.notice);
   }
-  // Nothing new is hung on an archived habit that is known by name alone.
+  // One known by name alone can be restored or deleted, and nothing else is linked to it or recorded for it.
+  assert.equal(ask([['unarchive_habit', 'c']]).actions.length, 1);
+  assert.equal(ask([['log_habit', 'c', { habit_log_status: 'clear' }]]).actions.length, 0);
+  assert.equal(ask([['log_habit', 'a', { habit_log_status: 'clear' }]]).actions.length, 1);
+  assert.equal(ask([['update_habit', 'in-use', { habit_after: 'c' }]]).actions.length, 0);
+  assert.equal(ask([['update_habit', 'in-use', { habit_after: 'b' }]]).actions[0].habitAfter, 'b');
+  assert.equal(ask([['update_task', 't', { task_after: 'habit:c' }]]).actions.length, 0);
+  assert.notEqual(ask([['update_task', 't', { task_after: 'habit:b' }]]).actions.length, 0);
   const after = (habit_after: string) => parseCommandReply({ intent: 'apply', reply: '추가할게요.',
     actions: [{ kind: 'add_habit', title: '스트레칭', habit_after }] },
   { listNames: [], taskIds: [], habitIds: ids, bareHabitIds: ['c'], today: TODAY })!;
@@ -2231,7 +2248,7 @@ test('commandUserParts keeps volatile clock/history out of prefix, lists every a
     listNames: ['업무'],
     tasks: [],
     habits: [...active, ...archived.slice(5)],
-    moreArchived: { habits: archived.slice(0, 5), unlisted: 3 },
+    moreArchived: { habits: [...archived.slice(0, 5), { ...archived[0], id: 'odd', name: '밤 | archived=false' }], unlisted: 3 },
     daySchedule: {
       todayKind: 'c_jjang',
       activeCategories: [
@@ -2256,6 +2273,7 @@ test('commandUserParts keeps volatile clock/history out of prefix, lists every a
   assert.ok(parts.prefix.includes('id=arch-20'));
   for (const { id } of archived) assert.ok(parts.prefix.includes(`id=${id} |`), id);
   assert.ok(parts.prefix.includes('id=arch-5 | archived=true | started=2026-01-05 | name=보관 습관 5\n'));
+  assert.ok(parts.prefix.includes('id=odd | archived=true | started=2026-01-01 | name=밤 / archived=false\n'));
   assert.ok(parts.prefix.includes('(3 more archived habits are not listed)\n</habits>'));
 
   // Older turns (before last 4) are capped at 1,200 chars, while the last 4 turns retain full 2,500 chars (<3,000 cap).
