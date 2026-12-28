@@ -6,29 +6,33 @@ const FLICK = 12;
 /** So much nearer to where it began than at its farthest, or on its way back this fast, a swipe was taken back. */
 const BACK = { far: 16, fast: 400 };
 
-/** The farthest a finger went to each side, and from where it began. A way upwards is no way. */
-export interface SwipePath { left: number; right: number; away: number }
+/** The farthest a finger went to each side, and from where it began. A way upwards is no way. `back`: it was pulled back. */
+export interface SwipePath { left: number; right: number; away: number; back: boolean }
 
 const away = (x: number, y: number) => Math.hypot(x, Math.max(0, y));
 
-export const swipeStart = (): SwipePath => ({ left: 0, right: 0, away: 0 });
+export const swipeStart = (): SwipePath => ({ left: 0, right: 0, away: 0, back: false });
 
 export function swipeOn(path: SwipePath, x: number, y: number): SwipePath {
-  return { left: Math.max(path.left, -x), right: Math.max(path.right, x), away: Math.max(path.away, away(x, y)) };
+  const now = away(x, y);
+  return {
+    left: Math.max(path.left, -x), right: Math.max(path.right, x), away: Math.max(path.away, now),
+    back: path.back || path.away - now > BACK.far,
+  };
 }
 
 /**
  * Whether a finger that lets go at `x`, `y` closes the message: down, left or right, with whatever curve a thumb draws.
- * A swipe on its way back closes nothing.
+ * One that was pulled back closes nothing, wherever the finger goes from there.
  */
-export function swipeCloses(path: SwipePath, x: number, y: number, velocityX: number, velocityY: number): boolean {
+export function swipeCloses(before: SwipePath, x: number, y: number, velocityX: number, velocityY: number): boolean {
   const now = away(x, y);
-  if (now === 0 || path.away - now > BACK.far) return false;
+  const path = swipeOn(before, x, y);
+  if (now === 0 || path.back) return false;
   if ((x * velocityX + Math.max(0, y) * velocityY) / now < -BACK.fast) return false;
-  const crossed = (x < 0 ? path.right : path.left) > FLICK;
   // A thumb that goes down may sway to both sides.
-  if (y > DOWN.far || (!crossed && y > FLICK && velocityY > DOWN.fast)) return true;
-  if (crossed) return false;
+  if (y > DOWN.far || (y > FLICK && velocityY > DOWN.fast)) return true;
+  if ((x < 0 ? path.right : path.left) > FLICK) return false;
   const side = Math.abs(x);
   return side > ASIDE.far || (side > FLICK && (x < 0 ? -velocityX : velocityX) > ASIDE.fast);
 }
