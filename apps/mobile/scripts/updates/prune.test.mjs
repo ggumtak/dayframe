@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { keptUpdates, oldBundles } from './lib.mjs';
+import { prune, pruneAfterPublish } from './prune.mjs';
+
+const url = (path) => 'https://project.supabase.co/storage/v1/object/public/app-updates/' + path;
+const row = (id, runtime_version, platform = 'android') => ({ id, platform, runtime_version });
+const manifest = (bundle, ...assets) => ({ launchAsset: { url: url(bundle) }, assets: assets.map((path) => ({ url: url(path) })) });
+const file = (path, size = 10) => ({ path, size });
+
+test('the newest two updates of every platform and runtime are kept, in the order they are served', () => {
+  const rows = [row('a3', 'a'), row('b1', 'b'), row('a2', 'a'), row('i1', 'a', 'ios'), row('a1', 'a'), row('a0', 'a')];
+  assert.deepEqual(keptUpdates(rows).map((kept) => kept.id), ['a3', 'b1', 'a2', 'i1']);
+  assert.deepEqual(keptUpdates([row('only', 'a')]).map((kept) => kept.id), ['only']);
+  assert.deepEqual(keptUpdates([]), []);
+  assert.throws(() => keptUpdates([{ id: 'x', platform: 'android' }]), /Unexpected update row/);
+});
+
+test('only bundles no kept update uses are old', () => {
+  const files = ['a/new.hbc', 'a/before.hbc', 'a/old.hbc', 'a/shared.png', 'a/old.png', 'a/old.ttf'].map((path) => file(path));
+  const kept = [manifest('a/new.hbc', 'a/shared.png'), manifest('a/before.hbc', 'a/shared.png')];
+  assert.deepEqual(oldBundles(files, kept).map((old) => old.path), ['a/old.hbc']);
+  // The code went back to an earlier state: both kept updates use the same old bundle.
+  assert.deepEqual(oldBundles(files, [manifest('a/old.hbc'), manifest('a/old.hbc')]).map((old) => old.path), ['a/new.hbc', 'a/before.hbc']);
+});
+
+test('nothing is chosen when a kept update does not match what is stored', () => {
+  assert.throws(() => oldBundles([file('a/old.hbc')], [manifest('a/new.hbc')]), /not stored/);
+  assert.throws(() => oldBundles([file('a/new.hbc')], [manifest('a/new.hbc', 'a/gone.png')]), /not stored/);
+  assert.throws(() => oldBundles([file('a/new.hbc')], [{ launchAsset: { url: 'https://elsewhere/new.hbc' }, assets: [] }]), /outside the bucket/);
+});
+
+/** Storage and app_updates over the paths the script calls. `updates` are newest first: [id, runtime, bundle, ...assets]. */
+function project(updates, extra = [], page = 2) {
+  const stored = new Set([...updates.flatMap(([, runtime, ...names]) => names.map((name) => `android/${runtime}/${name}`)), ...extra]);
+  const calls = [];
+  const call = async (path, init = {}) => {
+    const method = init.method ?? 'GET', body = init.body ? JSON.parse(init.body) : null;
+    calls.push(method + ' ' + path.split('?')[0]);
+    if (path.startsWith('/rest/v1/app_updates?')) {
+      const query = new URLSearchParams(path.split('?')[1]), id = query.get('id')?.slice(3);
+      if (id) {
+        const [, runtime, ...names] = updates.find((update) => update[0] === id);
+        const [bundle, ...assets] = names.map((name) => `android/${runtime}/${name}`);
+        return Response.json([{ manifest: JSON.stringify(manifest(bundle, ...assets)) }]);
+      }
+      assert.equal(query.get('order'), 'created_at.desc,id.desc');
+      const from = Number(query.get('offset'));
+      // The server may answer fewer rows than asked for.
+      return Response.json(updates.slice(from, from + page).map(([update, runtime]) => row(update, runtime)));
+    }
+    if (path === '/storage/v1/object/list/app-updates') {
+      const names = [...stored].filter((name) => name.startsWith(body.prefix + '/')).sort().map((name) => name.slice(body.prefix.length + 1));
+      return Response.json([{ name: 'folder', id: null, metadata: null }, ...names.map((name) => ({ name, id: name, metadata: { size: 10 } }))]
+        .slice(body.offset, body.offset + page));
+    }
+    assert.equal(method + ' ' + path, 'DELETE /storage/v1/object/app-updates');
+    for (const name of body.prefixes) stored.delete(name);
+    return Response.json(body.prefixes.map((name) => ({ name })));
+  };
+  return { call, calls, stored, deletes: () => calls.filter((line) => line.startsWith('DELETE')).length };
+}
+
+const several = () => project([
+  ['a4', 'a', '4.hbc', 'x.png'], ['b1', 'b', '1.hbc', 'x.png'], ['a3', 'a', '3.hbc', 'x.png'], ['a2', 'a', '2.hbc', 'x.png', 'y.png'], ['a1', 'a', '1.hbc', 'x.png'],
+], ['android/unknown/1.hbc']);
+const log = () => {};
+
+test('a dry run deletes nothing', async () => {
+  const at = several(), before = [...at.stored], lines = [];
+  await prune(at.call, { expected: null, log: (line) => lines.push(line) });
+  assert.deepEqual([...at.stored], before);
+  assert.equal(at.deletes(), 0);
+  assert.deepEqual(lines.slice(1), ['  android/a/1.hbc', '  android/a/2.hbc', 'Dry run: nothing deleted.']);
+});
+
+test('old bundles go across pages; assets, other runtimes and folders without an update stay', async () => {
+  const at = several(), before = [...at.stored];
+  await prune(at.call, { expected: 2, log });
+  assert.deepEqual([...at.stored], before.filter((path) => path !== 'android/a/1.hbc' && path !== 'android/a/2.hbc'));
+  // Again: nothing is left to do.
+  assert.deepEqual(await prune(at.call, { log }), []);
+  assert.equal(at.deletes(), 1);
+});
+
+test('another number of files than expected deletes nothing', async () => {
+  const at = several();
+  await assert.rejects(prune(at.call, { expected: 3, log }), /Expected 3 old bundles but found 2/);
+  assert.equal(at.deletes(), 0);
+});
+
+test('after a publish every failure is only a warning, and a failed read deletes nothing', async () => {
+  for (const what of ['/rest/v1/app_updates?select=id%2C', '/rest/v1/app_updates?select=manifest', '/storage/v1/object/list', '/storage/v1/object/app-updates']) {
+    const at = several(), before = [...at.stored], lines = [];
+    const failing = async (path, init) => path.startsWith(what) ? new Response('{"message":"no"}', { status: 500 }) : at.call(path, init);
+    await pruneAfterPublish(failing, (line) => lines.push(line));
+    assert.match(lines.at(-1), /^::warning::The update is published, but .*HTTP 500/, what);
+    assert.deepEqual([...at.stored], before, what);
+  }
+  const lines = [];
+  await pruneAfterPublish(async () => { throw new Error('offline'); }, (line) => lines.push(line));
+  assert.match(lines[0], /^::warning::.*offline$/);
+});

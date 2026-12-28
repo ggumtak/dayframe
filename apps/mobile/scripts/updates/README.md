@@ -38,6 +38,16 @@ The download is the Hermes bundle (about 7 MB, about 3 MB if Storage serves it c
 whose content changed: assets are keyed by the MD5 of their bytes, the same key the APK's embedded copies have,
 so expo-updates never downloads an asset it already holds.
 
+## Storage
+
+After an update is published and the manifest endpoint serves it, `publish.mjs` deletes the bundles (`.hbc`) that
+the newest two updates of their runtime do not use (`prune.mjs`). Images, fonts and the `app_updates` rows stay.
+If that fails, the update is out all the same and the run shows a warning. Going back further than one update
+means publishing that code again.
+
+Actions > *Clean up old updates* lists what the same rule would delete. To delete, run it again with the number
+of files it listed; it stops if the number is different by then.
+
 ## One-time setup
 
 1. Apply `supabase/migrations/20261124000000_app_updates.sql` (table `app_updates`, readable and writable only

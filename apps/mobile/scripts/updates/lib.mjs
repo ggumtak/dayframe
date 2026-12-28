@@ -107,6 +107,37 @@ export function servesUpdate(status, body, id) {
   return status === 200 && typeof body === 'string' && body.includes(`"id":"${id}"`);
 }
 
+/**
+ * The updates whose files stay: the newest two of every platform and runtime, the one being served and the one
+ * before it. `rows` are in the order the manifest endpoint picks from (created_at, then id, newest first).
+ */
+export function keptUpdates(rows, keep = 2) {
+  const seen = new Map();
+  return rows.filter((row) => {
+    if (!row?.id || !row.platform || !row.runtime_version) throw new Error('Unexpected update row');
+    const runtime = row.platform + '/' + row.runtime_version;
+    seen.set(runtime, (seen.get(runtime) ?? 0) + 1);
+    return seen.get(runtime) <= keep;
+  });
+}
+
+/**
+ * The stored bundles that none of the kept updates' manifests use. Images and fonts are small and mostly shared
+ * between updates, so only bundles (.hbc) ever go.
+ */
+export function oldBundles(files, keptManifests) {
+  const marker = '/storage/v1/object/public/' + BUCKET + '/';
+  const used = new Set(keptManifests.flatMap((manifest) => [manifest.launchAsset, ...manifest.assets]).map((asset) => {
+    const path = asset?.url?.split(marker)[1];
+    if (!path) throw new Error('A kept update names a file outside the bucket');
+    return path;
+  }));
+  // A kept bundle that is not in the list means the list is not what the phones see.
+  const stored = new Set(files.map((file) => file.path));
+  for (const path of used) if (!stored.has(path)) throw new Error(`A kept update uses ${path}, which is not stored`);
+  return files.filter((file) => file.path.endsWith('.hbc') && !used.has(file.path));
+}
+
 /** The `expo-signature` structured-field dictionary for an RSA-SHA256 signature (expo-updates SignatureHeaderInfo). */
 export function signatureHeader(signatureBase64, keyid) {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signatureBase64)) throw new Error('Signature must be base64');
