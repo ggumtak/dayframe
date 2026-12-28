@@ -75,14 +75,17 @@ const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fi
 /** Drags the toast like a finger and lets go. */
 const drag = (dx, dy, from) => ({ measure: async (page) => {
   const toast = page.locator('[role="alert"]').first();
+  // What follows the finger is inside the alert, which stays where it is (between them the gesture, without a box).
+  const body = toast.locator('> * > *').first();
+  const start = await body.boundingBox();
   const box = await (from ? toast.locator(`[aria-label="${from}"]`) : toast).boundingBox();
   const x = box.x + box.width / 2; const y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
   for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + dx * i / 8, y + dy * i / 8); await page.waitForTimeout(30); }
   if (Math.abs(dx) > 60) {
-    const now = await toast.boundingBox();
-    assert.ok(Math.abs(now.x - box.x) > 40 || from, 'the toast does not follow the finger');
+    const now = await body.boundingBox();
+    assert.ok(Math.abs(now.x - start.x) > 40, 'the toast does not follow the finger');
   }
   await page.waitForTimeout(120);
   await page.mouse.up();
@@ -113,14 +116,14 @@ export default [
     await page.mouse.up();
     await page.waitForTimeout(400);
   }, noSettle: true }, toasts(1)] },
-  // Out to the right and quickly back to where it began.
+  // Out to the right and quickly back, past where it began.
   { name: 'toast-swipe-reversed', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
     const { x, y } = await page.locator('[role="alert"]').first().boundingBox();
     await page.mouse.move(x + 30, y + 24);
     await page.mouse.down();
     for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30 + 10 * i, y + 24); await page.waitForTimeout(20); }
     await page.waitForTimeout(150);
-    for (let i = 1; i <= 7; i += 1) await page.mouse.move(x + 110 - 11 * i, y + 24);
+    for (let i = 1; i <= 10; i += 1) await page.mouse.move(x + 110 - 10 * i, y + 24);
     await page.mouse.up();
     await page.waitForTimeout(400);
   }, noSettle: true }, toasts(1), stillDone] },

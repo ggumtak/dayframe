@@ -24,6 +24,8 @@ const SWIPE_ASIDE_DISTANCE = 56;
 const SWIPE_ASIDE_VELOCITY = 600;
 /** A quick flick must still have gone this far, and away from where it began. */
 const FLICK_DISTANCE = 12;
+/** Come back this far from its farthest point, sideways or down, a swipe was taken back and closes nothing. */
+const TAKEN_BACK = 16;
 
 function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void }) {
   useEffect(() => {
@@ -48,9 +50,26 @@ function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void
 
 type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
 
-function ToastCard({ toast, carried, narrow, stacked }: {
-  toast: ActiveToast; carried?: boolean; narrow: boolean; stacked: boolean;
-}) {
+type CardProps = { toast: ActiveToast; carried?: boolean; narrow: boolean; stacked: boolean };
+
+/** Stays while one completion follows another: it comes in once, and TalkBack hears of a change in it. */
+function ToastCard(props: CardProps) {
+  const { reduced } = useMotion();
+  const { cheer, id } = props.toast;
+  return (
+    <Animated.View
+      entering={reduced ? undefined : FadeInDown.duration(cheer ? 110 : 180)}
+      exiting={reduced ? undefined : FadeOutDown.duration(cheer ? 85 : 160)}
+      accessibilityLiveRegion="polite"
+      accessibilityRole="alert"
+      style={styles.toastOuter}>
+      <ToastBody key={id} {...props} />
+    </Animated.View>
+  );
+}
+
+/** One message with a drag of its own: a finger that came down on it does nothing to the next. */
+function ToastBody({ toast, carried, narrow, stacked }: CardProps) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const { fontScale } = useWindowDimensions();
@@ -65,22 +84,18 @@ function ToastCard({ toast, carried, narrow, stacked }: {
 
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
-  const startRef = useRef({ x: 0, y: 0 });
-  /** A second finger came down anywhere while 실행 취소 was held: that press is not meant. */
+  /** Where the finger came down, and the farthest it went from there. */
+  const pathRef = useRef({ x: 0, y: 0, farX: 0, farY: 0 });
+  /** A second finger came down on the message, or anywhere while 실행 취소 was held: nothing of it is meant. */
   const manyRef = useRef(false);
   const reducedRef = useRef(reduced);
   useEffect(() => {
     reducedRef.current = reduced;
   }, [reduced]);
-  useEffect(() => {
-    dragX.set(0);
-    dragY.set(0);
-  }, [toast.id, dragX, dragY]);
 
   // Gesture builder registers touch callbacks; the refs are read only during touch events.
   /* eslint-disable react-hooks/refs */
   const gesture = useMemo(() => {
-    // One gesture for each message (see the key below): a finger that came down on this one does nothing to the next.
     const here = () => getToastSnapshot().toast?.id === toast.id;
     const settle = () => {
       dragX.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
@@ -93,29 +108,38 @@ function ToastCard({ toast, carried, narrow, stacked }: {
       .activeOffsetY([-12, 6])
       .maxPointers(1)
       .runOnJS(true)
-      .onBegin((event) => { startRef.current = { x: event.absoluteX, y: event.absoluteY }; })
+      .onBegin((event) => {
+        pathRef.current = { x: event.absoluteX, y: event.absoluteY, farX: 0, farY: 0 };
+        manyRef.current = false;
+      })
       .onUpdate((event) => {
+        const path = pathRef.current;
+        const x = event.absoluteX - path.x;
+        if (Math.abs(x) > Math.abs(path.farX)) path.farX = x;
+        path.farY = Math.max(path.farY, event.absoluteY - path.y);
         if (!here()) return;
         dragX.set(event.translationX);
         dragY.set(Math.max(0, event.translationY));
       })
       .onEnd((event, success) => {
-        const x = event.absoluteX - startRef.current.x;
-        const y = event.absoluteY - startRef.current.y;
+        const path = pathRef.current;
+        const x = event.absoluteX - path.x;
+        const y = event.absoluteY - path.y;
+        const back = Math.abs(path.farX - x) > TAKEN_BACK || path.farY - y > TAKEN_BACK;
         const down = y > SWIPE_DOWN_DISTANCE || (event.velocityY > SWIPE_DOWN_VELOCITY && y > FLICK_DISTANCE);
-        const back = event.velocityX * x < 0 && Math.abs(event.velocityX) > SWIPE_ASIDE_VELOCITY;
-        const aside = !back && (Math.abs(x) > SWIPE_ASIDE_DISTANCE
-          || (Math.abs(event.velocityX) > SWIPE_ASIDE_VELOCITY && Math.abs(x) > FLICK_DISTANCE));
-        if (success && (down || aside) && here()) dismissToast();
+        const aside = Math.abs(x) > SWIPE_ASIDE_DISTANCE
+          || (Math.abs(event.velocityX) > SWIPE_ASIDE_VELOCITY && Math.abs(x) > FLICK_DISTANCE);
+        if (success && (down || aside) && !back && !manyRef.current && here()) dismissToast();
         else settle();
       })
       .onFinalize((_event, success) => {
         if (!success) settle();
       });
     if (!plain) return swipe;
-    return Gesture.Exclusive(swipe, Gesture.Tap().maxDistance(12).runOnJS(true).onEnd((_event, success) => {
-      if (success && here()) dismissToast();
-    }));
+    const tap = Gesture.Tap().maxDistance(12).runOnJS(true)
+      .onTouchesDown((event) => { if (event.numberOfTouches > 1) manyRef.current = true; })
+      .onEnd((_event, success) => { if (success && !manyRef.current && here()) dismissToast(); });
+    return Gesture.Exclusive(swipe, tap);
   }, [dragX, dragY, plain, toast.id]);
   /* eslint-enable react-hooks/refs */
 
@@ -148,49 +172,42 @@ function ToastCard({ toast, carried, narrow, stacked }: {
   );
 
   return (
-    <Animated.View
-      entering={reduced ? undefined : FadeInDown.duration(toast.cheer ? 110 : 180)}
-      exiting={reduced ? undefined : FadeOutDown.duration(toast.cheer ? 85 : 160)}
-      style={styles.toastOuter}>
-      <GestureDetector key={toast.id} gesture={gesture}>
-        <Animated.View
-          accessibilityLiveRegion="polite"
-          accessibilityRole="alert"
-          style={[styles.toast, !plain && styles.touchable, stacked && styles.stacked, dragStyle]}>
-          {/* The pill is drawn shorter than the 48 dp the undo button and an error can be tapped in. */}
-          <View pointerEvents="none" style={[styles.pill, !plain && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
-          {cheer ? <AileyCheer size={narrow ? 32 : 38} /> : null}
-          {isError && !hasAction ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={`${toast.message}, 닫기`} onPress={press(dismissToast)} onResponderStart={onResponderStart}
-              style={({ pressed }) => [styles.dismiss, pressed && styles.pressed]}>
-              {message}
-            </Pressable>
-          ) : message}
-          {hasAction ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={toast.actionLabel}
-              onPress={press(triggerActiveToastAction)} onResponderStart={onResponderStart}
-              style={({ pressed }) => [styles.action, !!toast.extra && styles.actionBeside, pressed && styles.pressed]}>
-              <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
-                {toast.actionLabel}
-              </Text>
-            </Pressable>
-          ) : null}
-          {hasAction && toast.extra ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={toast.extra.label}
-              onPress={press(triggerActiveToastExtra)} onResponderStart={onResponderStart}
-              style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
-              <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
-                {toast.extra.label}
-              </Text>
-            </Pressable>
-          ) : null}
-        </Animated.View>
-      </GestureDetector>
-    </Animated.View>
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        style={[styles.toast, !plain && styles.touchable, stacked && styles.stacked, dragStyle]}>
+        {/* The pill is drawn shorter than the 48 dp the undo button and an error can be tapped in. */}
+        <View pointerEvents="none" style={[styles.pill, !plain && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
+        {cheer ? <AileyCheer size={narrow ? 32 : 38} /> : null}
+        {isError && !hasAction ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`${toast.message}, 닫기`} onPress={press(dismissToast)} onResponderStart={onResponderStart}
+            style={({ pressed }) => [styles.dismiss, pressed && styles.pressed]}>
+            {message}
+          </Pressable>
+        ) : message}
+        {hasAction ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={toast.actionLabel}
+            onPress={press(triggerActiveToastAction)} onResponderStart={onResponderStart}
+            style={({ pressed }) => [styles.action, !!toast.extra && styles.actionBeside, pressed && styles.pressed]}>
+            <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
+              {toast.actionLabel}
+            </Text>
+          </Pressable>
+        ) : null}
+        {hasAction && toast.extra ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={toast.extra.label}
+            onPress={press(triggerActiveToastExtra)} onResponderStart={onResponderStart}
+            style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+            <Text maxFontSizeMultiplier={1.35} style={[type.smallStrong as TextStyle, { color: colors.accentText }]}>
+              {toast.extra.label}
+            </Text>
+          </Pressable>
+        ) : null}
+      </Animated.View>
+    </GestureDetector>
   );
 }
 
