@@ -209,6 +209,37 @@ export default [
     near(net(db.focusSessions[0]), 15);
     assert.ok(await breakNow(page));
   })] },
+  // The same from the ⋯ menu, running and paused: recorded, with no break and no next set.
+  ...[false, true].map(paused => ({ ...base, name: 'timer-menu-end' + (paused ? '-paused' : ''), steps: [check(async page => {
+    await start(page);
+    await pass(page, 3);
+    if (paused) { await press(page, '일시정지'); await pass(page, 12); }
+    await press(page, '더 보기');
+  }), { snap: 'menu' }, check(async page => {
+    await page.getByText('기록하고 끝내기', { exact: true }).last().click({ timeout: 4000 });
+    await rest(700);
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 3);
+    assert.equal(await breakNow(page), null);
+    await pass(page, 40);
+    assert.deepEqual(sets(), ['completed']);
+  })] })),
+  // A linked habit is checked in and the set ends, in one tap.
+  { ...onTask(one), name: 'timer-menu-habit', path: '/focus', prepare(next) {
+    onTask(one).prepare(next);
+    const habit = db.habits.find(h => !h.archived_at && h.cadence === 'daily' && h.target_count === 1);
+    Object.assign(db.focusSessions[0], { task_id: null, habit_id: habit.id });
+    db.habitLogs = db.habitLogs.filter(log => log.habit_id !== habit.id);
+  }, steps: [check(async page => {
+    const { habit_id: habit } = db.focusSessions[0];
+    await press(page, '더 보기');
+    await page.getByText('습관 완료', { exact: true }).last().click({ timeout: 4000 });
+    await rest(1200);
+    assert.deepEqual(sets(), ['completed']);
+    near(net(db.focusSessions[0]), 10);
+    assert.deepEqual(db.habitLogs.filter(log => log.habit_id === habit).map(log => log.status), ['completed']);
+    assert.equal(await breakNow(page), null);
+  })] },
   { ...base, name: 'timer-stop-under-minute', initScript: base.initScript + phone, steps: [check(async page => {
     await start(page);
     await pass(page, 0.4);

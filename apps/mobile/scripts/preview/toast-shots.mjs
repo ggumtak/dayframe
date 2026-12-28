@@ -102,6 +102,21 @@ export default [
   { name: 'toast-swipe-from-undo', path: '/', storage: spark, steps: [complete, ...shown, drag(-110, 0, '실행 취소'), toasts(0), stillDone] },
   { name: 'toast-swipe-short', path: '/', storage: spark, steps: [complete, ...shown, drag(-30, 0), toasts(1), stillDone, undo] },
   { name: 'toast-swipe-up', path: '/', storage: spark, steps: [complete, ...shown, drag(0, -70), toasts(1)] },
+  // Another task is checked while the finger is down: its message is not the one being swiped.
+  { name: 'toast-swipe-replaced', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const toast = page.locator('[role="alert"]').first();
+    const { x, y } = await toast.boundingBox();
+    await page.mouse.move(x + 30, y + 20);
+    await page.mouse.down();
+    const before = await toast.textContent();
+    const next = page.locator('[role="checkbox"][aria-label$=" 완료"][aria-checked="false"]').filter({ visible: true }).first();
+    await next.evaluate(el => el.click());
+    await page.waitForTimeout(600);
+    assert.notEqual(await toast.textContent(), before, 'the second message did not come');
+    for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30 - 14 * i, y + 20); await page.waitForTimeout(30); }
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1)] },
   { name: 'toast-tap-plain', path: '/settings', steps: [...plainToast, tapIt, toasts(0)] },
   { name: 'toast-plain', path: '/settings', steps: [{ press: 'r', noSettle: true }, says('새로고침 중이에요.')] },
   { name: 'toast-none-refresh', path: '/', steps: [{ press: 'r', noSettle: true }, onlySpoken('새로고침 중이에요.')] },

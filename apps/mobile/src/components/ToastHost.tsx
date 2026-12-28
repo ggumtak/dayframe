@@ -19,8 +19,8 @@ import { radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme
 const PILL_INSET = 14;
 const SWIPE_DISMISS_DISTANCE = 24;
 const SWIPE_DISMISS_VELOCITY = 400;
-/** Sideways needs more, so that a slip on 실행 취소 does not lose it. */
-const SWIPE_ASIDE_DISTANCE = 56;
+/** Counted from where the swipe is taken up, 12 dp in. Sideways needs more, so that a slip on 실행 취소 does not lose it. */
+const SWIPE_ASIDE_DISTANCE = 44;
 const SWIPE_ASIDE_VELOCITY = 600;
 
 function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void }) {
@@ -63,6 +63,8 @@ function ToastCard({ toast, carried, narrow, stacked }: {
 
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
+  /** The message the finger came down on. The next one may take its place under the finger, and is not swiped with it. */
+  const heldRef = useRef<ActiveToast['id'] | null>(null);
   const reducedRef = useRef(reduced);
   useEffect(() => {
     reducedRef.current = reduced;
@@ -72,9 +74,11 @@ function ToastCard({ toast, carried, narrow, stacked }: {
     dragY.set(0);
   }, [toast.id, dragX, dragY]);
 
-  // Gesture builder registers touch callbacks; reducedRef is read only during touch events.
+  // Gesture builder registers touch callbacks; the refs are read only during touch events.
   /* eslint-disable react-hooks/refs */
   const gesture = useMemo(() => {
+    const hold = () => { heldRef.current = getToastSnapshot().toast?.id ?? null; };
+    const held = () => heldRef.current !== null && getToastSnapshot().toast?.id === heldRef.current;
     const settle = () => {
       dragX.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
       dragY.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
@@ -82,9 +86,12 @@ function ToastCard({ toast, carried, narrow, stacked }: {
     // Down, left or right. Swiped away is the same as timed out: what an undo held back is sent, no button is pressed.
     const swipe = Gesture.Pan()
       .activeOffsetX([-12, 12])
-      .activeOffsetY(6)
+      // Upwards too, though it closes nothing: a finger that slid off 실행 취소 must not press it.
+      .activeOffsetY([-12, 6])
       .runOnJS(true)
+      .onBegin(hold)
       .onUpdate((event) => {
+        if (!held()) return;
         dragX.set(event.translationX);
         dragY.set(Math.max(0, event.translationY));
       })
@@ -92,15 +99,15 @@ function ToastCard({ toast, carried, narrow, stacked }: {
         const { translationX: x, translationY: y, velocityX, velocityY } = event;
         const down = y > SWIPE_DISMISS_DISTANCE || velocityY > SWIPE_DISMISS_VELOCITY;
         const aside = Math.abs(x) > SWIPE_ASIDE_DISTANCE || (Math.abs(velocityX) > SWIPE_ASIDE_VELOCITY && velocityX * x > 0);
-        if (success && (down || aside)) dismissToast();
+        if (success && (down || aside) && held()) dismissToast();
         else settle();
       })
       .onFinalize((_event, success) => {
         if (!success) settle();
       });
     if (!plain) return swipe;
-    return Gesture.Exclusive(swipe, Gesture.Tap().runOnJS(true).onEnd((_event, success) => {
-      if (success) dismissToast();
+    return Gesture.Exclusive(swipe, Gesture.Tap().maxDistance(12).runOnJS(true).onBegin(hold).onEnd((_event, success) => {
+      if (success && held()) dismissToast();
     }));
   }, [dragX, dragY, plain]);
   /* eslint-enable react-hooks/refs */
@@ -141,8 +148,10 @@ function ToastCard({ toast, carried, narrow, stacked }: {
               {message}
             </Pressable>
           ) : message}
+          {/* Keyed by the message, so a press begun on the one before does not count for this one. */}
           {hasAction ? (
             <Pressable
+              key={toast.id}
               accessibilityRole="button"
               accessibilityLabel={toast.actionLabel}
               onPress={() => { triggerActiveToastAction(); }}
@@ -154,6 +163,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
           ) : null}
           {hasAction && toast.extra ? (
             <Pressable
+              key={toast.id + '-extra'}
               accessibilityRole="button"
               accessibilityLabel={toast.extra.label}
               onPress={() => { triggerActiveToastExtra(); }}

@@ -249,6 +249,8 @@ function RoutineRunnerBody({
     });
   });
   const [timerRunning, setTimerRunning] = useState(false);
+  /** Messages stay above it: one over 이번만 건너뛰기 took the tap, and the running timer then checked the habit. */
+  const [footerHeight, setFooterHeight] = useState(0);
   // Set when a step ends (`keepsGoing`); a step picked by hand starts from rest again.
   const going = useRef(false);
   // Whole seconds while the timer runs, so the runner renders once a second. The ref keeps the rest for 재개.
@@ -1422,7 +1424,7 @@ function RoutineRunnerBody({
             )}
 
             {/* Thumb-friendly bottom actions: strictly 1 filled accent button */}
-            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+            <View onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)} style={[styles.footer, { borderTopColor: colors.border }]}>
               {showFinishedView ? (
                 <>
                   <Button label="닫기" onPress={onClose} />
@@ -1464,7 +1466,7 @@ function RoutineRunnerBody({
             </View>
           </View>
           <PomodoroBreakPopup inModal />
-          <ToastHost />
+          <ToastHost bottomOffset={footerHeight} />
         </View>
       </GestureHandlerRootView>
     </Modal>

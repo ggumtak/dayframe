@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { saveKey } from './ai-shots.mjs';
 import { Temporal } from '@js-temporal/polyfill';
 import { appendStep, catalogKey, checksKey, emptySteps } from '../../../../packages/shared/habitSteps.ts';
@@ -125,6 +126,17 @@ const runner = shot('runner', '/habits?remaining=1', [{ measure: async page => {
   await page.getByLabel(fold, { exact: true }).last().waitFor({ timeout: 3000 });
 } }], 3);
 runner.prepare = db => { db.habits = [db.habits[0]]; };
+// A message stays above the buttons of the runner: over 이번만 건너뛰기 it took the tap while the timer ran on.
+const runnerToast = shot('runner-toast', '/habits?remaining=1', [{ measure: async page => {
+  await page.getByLabel(/^남은 습관 .*차례로 시작$/).first().click({ timeout: 5000 });
+  await page.waitForTimeout(550);
+  await page.getByRole('button', { name: /^완료|기록/ }).filter({ visible: true }).last().click({ timeout: 3000 });
+  await page.waitForTimeout(500);
+  const toast = await page.locator('[role="alert"]').last().boundingBox();
+  const footer = await page.getByRole('button', { name: /이번만 건너뛰기|닫기|바로 시작/ }).filter({ visible: true }).last().boundingBox();
+  assert.ok(toast.y + toast.height <= footer.y, JSON.stringify({ toast, footer }));
+}, noSettle: true }], 3);
+runnerToast.prepare = db => { db.habits = db.habits.slice(0, 2); };
 const restore = shot('delete-undo', '/habit/' + ids.detailHabit, [
   tap('물 채우기 항목 메뉴'), { click: { text: '항목 삭제' } },
   { measure: page => page.getByText('삭제', { exact: true }).last().click({ timeout: 3000 }) },
@@ -169,7 +181,7 @@ const archived = shot('archive', '/habit/' + ids.detailHabit, [{ measure: async 
 } }], 3);
 archived.prepare = db => { db.habits[0].archived_at = new Date().toISOString(); };
 export default [
-  grouped, archived, chain, runner,
+  grouped, archived, chain, runner, runnerToast,
   restore,
   auto, undo, draft, offline, refused, ...lineFits,
   shot('adjust-row', '/habit/' + ids.detailHabit, [{ expectText: '오늘 기록 바꾸기' }, { snap: 'row' },
