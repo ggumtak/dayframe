@@ -338,6 +338,12 @@ function command(user) {
   }
 
   if (/삭제|지워|없애/.test(requestText)) {
+    if (requestText === '보관한 습관 전부 삭제해줘') {
+      // As a model might get it wrong: one in use by mistake, one twice, one that does not exist.
+      const old = habitRows.filter(row => row.includes('archived=true')).map(row => /^id=([^| ]+)/.exec(row)[1]);
+      return { intent: 'suggest', reply: '삭제할 습관을 확인해 주세요.',
+        actions: [...old, habits[0].id, old[0], 'made-up'].map(id => commandAction('delete_habit', id)) };
+    }
     if (requestText === '습관 36개 삭제해줘') {
       return { intent: 'suggest', reply: '삭제할 습관을 확인해 주세요.',
         actions: habits.slice(0, 36).map(habit => commandAction('delete_habit', habit.id)) };

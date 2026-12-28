@@ -85,8 +85,11 @@ export function habitDetailsForPrompt<T extends Parent & { archived_at: string |
   const ids = new Set(selected);
   const ordered = [...all.filter(h => ids.has(h.id)), ...all.filter(h => !ids.has(h.id) && request.includes(h.name)),
     ...all.filter(h => !ids.has(h.id) && !request.includes(h.name))];
-  let active = 0, archived = 0;
-  return ordered.filter(h => h.archived_at ? archived++ < 15 : active++ < 80);
+  const old = ordered.filter(h => h.archived_at);
+  const inFull = new Set([...ordered.filter(h => !h.archived_at).slice(0, 80), ...old.slice(0, 15)]);
+  // The rest of the archived ones go by name only: a request about all of them has to reach every one.
+  const more = old.slice(15);
+  return { habits: ordered.filter(h => inFull.has(h)), moreArchived: more.slice(0, 300), unlisted: Math.max(0, more.length - 300) };
 }
 
 // A stale inverse must not strand a deferred task deletion or claim a successful batch undo.

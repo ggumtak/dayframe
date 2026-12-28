@@ -14,7 +14,7 @@ import { AI_MODELS, cleanKey, currentModel, DEFAULT_MODEL, estimateCostUsd, hasS
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
   BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandTaskNotes, commandUser,
-  commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser, MAX_ARCHIVED_HABITS_IN_PROMPT,
+  commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser,
   MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM, mistakeMemoOrganizeUser, mistakeOrganizeUser,
   needsInstalledApps, needsScheduleFeedback, ORGANIZE_SYSTEM, organizeUser, pickAskEffort, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
@@ -664,10 +664,19 @@ test('parseCommandReply validates legacy flat actions, normalizes fields, and dr
     actions: Array.from({ length: 45 }, (_, i) => ({ kind: 'add_task', title: `할 일 ${i}` })),
   }, ctx);
   assert.equal(many!.actions.length, 40);
+  assert.match(many!.reply, /^많이 추가합니다\.\n에일리는 한 번에 40개까지만/);
+  // 36 of 36, and exactly 40, say nothing of the kind.
+  for (const count of [36, 40]) {
+    const ids = Array.from({ length: count }, (_, i) => `old-${i}`);
+    const all = parseCommandReply({ intent: 'suggest', reply: '보관한 습관을 모두 지울게요.',
+      actions: ids.map((target_id) => ({ kind: 'delete_habit', target_id, params: [] })) }, { ...ctx, habitIds: ids });
+    assert.deepEqual(all!.actions.map((action) => action.habitId), ids);
+    assert.equal(all!.reply, '보관한 습관을 모두 지울게요.');
+  }
 });
 
 test('parseCommandReply handles add_habit metadata, update_habit, archive_habit, unarchive_habit, and delete_habit', () => {
-  const ctx = { listNames: [], taskIds: [], habitIds: ['h1', 'h2'], today: TODAY };
+  const ctx = { listNames: [], taskIds: [], habitIds: ['h1', 'h2', 'h3'], today: TODAY };
   const parsed = parseCommandReply({
     intent: 'suggest',
     reply: '습관 변경 사항을 준비했습니다.',
@@ -702,7 +711,7 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
       { kind: 'archive_habit', habit_id: 'ghost' },
       { kind: 'unarchive_habit', habit_id: 'h2' },
       { kind: 'unarchive_habit', habit_id: 'ghost' },
-      { kind: 'delete_habit', habit_id: 'h2' },
+      { kind: 'delete_habit', habit_id: 'h3' },
       { kind: 'delete_habit', habit_id: 'ghost' },
     ],
   }, ctx);
@@ -730,7 +739,7 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
   assert.equal(parsed.actions[5].kind, 'unarchive_habit');
   assert.equal(parsed.actions[5].habitId, 'h2');
   assert.equal(parsed.actions[6].kind, 'delete_habit');
-  assert.equal(parsed.actions[6].habitId, 'h2');
+  assert.equal(parsed.actions[6].habitId, 'h3');
 });
 
 test('parseCommandReply parses all 35 core action kinds in key-value params format with canonical UUID matching', () => {
@@ -742,6 +751,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
   const tagUuid = '550e8400-e29b-41d4-a716-446655440030';
   const habitUuid = '550e8400-e29b-41d4-a716-446655440040';
   const habit2Uuid = '550e8400-e29b-41d4-a716-446655440041';
+  const habit3Uuid = '550e8400-e29b-41d4-a716-446655440042';
   const rotUuid = '550e8400-e29b-41d4-a716-446655440050';
 
   const ctx = {
@@ -753,7 +763,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
     sectionProjectMap: { [secUuid]: projUuid },
     tagIds: [tagUuid],
     tagNames: ['긴급'],
-    habitIds: [habitUuid, habit2Uuid],
+    habitIds: [habitUuid, habit2Uuid, habit3Uuid],
     rotationIds: [rotUuid],
     installedApps: [
       { package: 'com.spotify.music', label: 'Spotify' },
@@ -899,7 +909,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
       // 22. unarchive_habit
       { kind: 'unarchive_habit', target_id: habitUuid, params: [] },
       // 23. delete_habit
-      { kind: 'delete_habit', target_id: habitUuid, params: [] },
+      { kind: 'delete_habit', target_id: habit3Uuid, params: [] },
       // 24. set_habit_reminder
       { kind: 'set_habit_reminder', target_id: habitUuid, params: kv([['habit_reminder_time', '07:30']]) },
       // 25. set_day_kind (future date allowed)
@@ -1357,6 +1367,71 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);
   assert.match(mixed.message, /그 외 변경 2건/);
   assert.equal(mixed.confirmLabel, '삭제하고 적용');
+});
+
+test('a habit in use among archived ones to delete comes first and says so', () => {
+  const actions = ['a', 'b', 'c', 'd', 'e', 'walk'].map(habitId => makeAction('delete_habit', { habitId }));
+  const lookup = { habitName: () => '걷기', habitArchived: (id: string) => (id === 'gone' ? undefined : id !== 'walk') };
+  const copy = buildDeleteConfirmCopy(actions, lookup);
+  assert.equal(copy.items![0], '습관 ‘걷기’ (사용 중)');
+  assert.deepEqual(copy.items!.slice(1), Array(5).fill('습관 ‘걷기’'));
+  // One deleted meanwhile is not taken for one in use.
+  assert.deepEqual(buildDeleteConfirmCopy([makeAction('delete_habit', { habitId: 'gone' }), ...actions.slice(4)], lookup).items,
+    ['습관 ‘걷기’ (사용 중)', '습관 ‘걷기’', '습관 ‘걷기’']);
+  // All of one sort need no mark.
+  assert.deepEqual(buildDeleteConfirmCopy(actions.slice(0, 5), lookup).items, Array(5).fill('습관 ‘걷기’'));
+  assert.equal(buildDeleteConfirmCopy(actions.slice(5), lookup).title, '‘걷기’ 습관을 삭제할까요?');
+});
+
+test('a habit to delete is named once, not changed in the same go, and remembers whether it was archived', () => {
+  const ids = ['a', 'b', 'c', 'in-use'];
+  const more = Array.from({ length: 40 }, (_, i) => `m${i}`);
+  const at = '2026-01-02T03:04:05.000Z';
+  const ask = (list: [string, string, object?][]) => parseCommandReply({ intent: 'suggest', reply: '지울게요.',
+    actions: list.map(([kind, target_id, fields]) => ({ kind, target_id, ...(fields ?? { params: [] }) })) },
+  { listNames: ['업무'], taskIds: ['t'], habitIds: [...ids, ...more], habitArchivedAt: new Map(ids.map(id => [id, id === 'in-use' ? null : at])), bareHabitIds: ['c'], today: TODAY })!;
+  const plain = ask(ids.map(id => ['delete_habit', id]));
+  assert.deepEqual(plain.actions.map(a => [a.habitId, a.habitArchivedAt]), [['a', at], ['b', at], ['c', at], ['in-use', null]]);
+  assert.equal(plain.reply, '지울게요.');
+  for (const [list, left] of [
+    [[['delete_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['a', 'b']],
+    [[['delete_habit', 'a'], ['delete_habit', 'made-up']], ['a']],
+    [[['unarchive_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['delete_habit', 'a'], ['archive_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['add_habit_step', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['log_habit', 'a', { habit_log_status: 'clear' }], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['set_habit_reminder', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    // The older way to name a habit, beside an empty new one.
+    [[['update_habit', ' ', { habit_id: 'a', habit_target: 2 }], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    // Also when the change itself cannot be read, or stands past the last action taken.
+    [[['delete_habit', 'a'], ['update_habit', 'a', { habit_minutes: 'soon' }], ['delete_habit', 'b']], ['b']],
+    [[['delete_habit', 'a'], ...more.map(id => ['delete_habit', id]), ['unarchive_habit', 'a']], more],
+  ] as [[string, string][], string[]][]) {
+    const reply = ask(list);
+    assert.deepEqual(reply.actions.filter(a => a.kind === 'delete_habit').map(a => a.habitId), left);
+    assert.match(reply.reply, /확실하지 않은 것은 뺐어요/);
+    assert.equal(reply.reply, '지울게요.\n' + reply.notice);
+  }
+  // One known by name alone can be restored or deleted, and nothing else is linked to it or recorded for it.
+  assert.equal(ask([['unarchive_habit', 'c']]).actions.length, 1);
+  assert.equal(ask([['archive_habit', 'c']]).actions.length, 0);
+  assert.equal(ask([['archive_habit', 'in-use']]).actions.length, 1);
+  const reminder = { habit_reminder_time: '09:00' };
+  assert.equal(ask([['set_habit_reminder', 'c', reminder]]).actions.length, 0);
+  assert.equal(ask([['set_habit_reminder', 'in-use', reminder]]).actions.length, 1);
+  assert.equal(ask([['update_habit', 'c', { title: '걷기' }]]).actions.length, 0);
+  assert.equal(ask([['log_habit', 'c', { habit_log_status: 'clear' }]]).actions.length, 0);
+  assert.equal(ask([['log_habit', 'a', { habit_log_status: 'clear' }]]).actions.length, 1);
+  assert.equal(ask([['update_habit', 'in-use', { habit_after: 'c' }]]).actions.length, 0);
+  assert.equal(ask([['update_habit', 'in-use', { habit_after: 'b' }]]).actions[0].habitAfter, 'b');
+  assert.equal(ask([['update_task', 't', { task_after: 'habit:c' }]]).actions.length, 0);
+  assert.notEqual(ask([['update_task', 't', { task_after: 'habit:b' }]]).actions.length, 0);
+  const after = (habit_after: string) => parseCommandReply({ intent: 'apply', reply: '추가할게요.',
+    actions: [{ kind: 'add_habit', title: '스트레칭', habit_after }] },
+  { listNames: [], taskIds: [], habitIds: ids, bareHabitIds: ['c'], today: TODAY })!;
+  assert.equal(after('in-use').actions[0].habitAfter, 'in-use');
+  assert.equal(after('c').actions[0]?.habitAfter ?? null, null);
+  assert.equal(after('c').autoAdd, undefined);
 });
 
 test('large habit confirmations preserve every name and state the shared warning once', () => {
@@ -2152,7 +2227,7 @@ test('estimateCostUsd prices cache read tokens at 0.1x and cache creation tokens
   assert.ok(Math.abs(uncachedCost - 3.0) < 1e-9);
 });
 
-test('commandUserParts keeps volatile clock/history out of prefix, caps archived habits, and trims older turns', () => {
+test('commandUserParts keeps volatile clock/history out of prefix, lists every archived habit, and trims older turns', () => {
   const archived = Array.from({ length: 20 }, (_, idx) => ({
     id: `arch-${idx + 1}`,
     name: `보관 습관 ${idx + 1}`,
@@ -2183,7 +2258,8 @@ test('commandUserParts keeps volatile clock/history out of prefix, caps archived
   const parts = commandUserParts('오늘 일정 확인', nowContext(NOW, TZ), {
     listNames: ['업무'],
     tasks: [],
-    habits: [...active, ...archived],
+    habits: [...active, ...archived.slice(5)],
+    moreArchived: { habits: [...archived.slice(0, 5), { ...archived[0], id: 'odd', name: '밤 | archived=false' }], unlisted: 3 },
     daySchedule: {
       todayKind: 'c_jjang',
       activeCategories: [
@@ -2204,12 +2280,12 @@ test('commandUserParts keeps volatile clock/history out of prefix, caps archived
   assert.ok(parts.prefix.includes('days=c_jjang,c_day'));
   assert.ok(parts.prefix.includes('categories=c_jjang:짱, c_day:주간'));
 
-  // Archived habits are capped at MAX_ARCHIVED_HABITS_IN_PROMPT (15), keeping newest startDate while retaining active habits.
-  assert.equal(MAX_ARCHIVED_HABITS_IN_PROMPT, 15);
   assert.ok(parts.prefix.includes('id=act-1'));
   assert.ok(parts.prefix.includes('id=arch-20'));
-  assert.ok(parts.prefix.includes('id=arch-6'));
-  assert.ok(!parts.prefix.includes('id=arch-5'), 'oldest archived habits beyond 15 should be omitted');
+  for (const { id } of archived) assert.ok(parts.prefix.includes(`id=${id} |`), id);
+  assert.ok(parts.prefix.includes('id=arch-5 | archived=true | started=2026-01-05 | name=보관 습관 5\n'));
+  assert.ok(parts.prefix.includes('id=odd | archived=true | started=2026-01-01 | name=밤 / archived=false\n'));
+  assert.ok(parts.prefix.includes('(3 more archived habits are not listed)\n</habits>'));
 
   // Older turns (before last 4) are capped at 1,200 chars, while the last 4 turns retain full 2,500 chars (<3,000 cap).
   const oldUserLine = parts.dynamic.split('\n').find((line) => line.startsWith('user: 구'));

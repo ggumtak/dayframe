@@ -9,7 +9,7 @@ import type { WeekFacts } from './review.ts';
 import { readingInstructions } from '../reading/copy.ts';
 import { cutText, writingPrompt } from './writingCommands.ts';
 import { INSIGHTS_IN_PROMPT } from './workspaceCommands.ts';
-import type { SeenNotes } from './schemas.ts';
+import { MAX_COMMAND_ACTIONS, type SeenNotes } from './schemas.ts';
 import { describeNow, formatHHMM, type NowContext } from './time.ts';
 import { feedbackExcerpt } from '../../../../../packages/shared/scheduleFeedback.ts';
 
@@ -150,6 +150,7 @@ export const COMMAND_SYSTEM = OWNER
   + '- `archive_habit` (`target_id` = active habit ID from `<habits>`, `params: []`): archive (보관) keeping past logs. Prefer `archive_habit` when asked to pause, hide, or archive.\n'
   + '- `unarchive_habit` (`target_id` = archived `archived=true` habit ID from `<habits>`, `params: []`): restore an archived habit.\n'
   + '- `delete_habit` (`target_id` = habit ID from `<habits>`, `params: []`): permanently deletes the habit and all its logs.\n'
+  + '- `<habits>` lists every archived habit, the later ones in short rows, unless its last line says that some are not listed. `screen_state.dayTypes` holds only samples of them. For a request about all archived habits, use every `archived=true` row.\n'
   + '- `set_habit_reminder` (`target_id` = habit ID from `<habits>`): required `habit_reminder` or `habit_reminder_time` (`"HH:MM"`, `"clear"`, or `"off"`).\n\n'
   + 'Interleaved Pomodoro Rotations (번갈아 집중, formerly 교차 뽀모도로):\n'
   + '- `add_rotation` (`target_id: ""`): create a saved rotation group alternating 2–12 subjects/habits. Required: `rotation_name` (1–60 chars), `rotation_subjects` (comma-separated `"과목명"` or `"과목명|분"`, ≥2 items, e.g. `"일본어 공부|25, 독서|25"` or `"일본어 공부, 독서"` — names matching existing habits auto-link! An app for one subject goes in a third part as in `habit_pomodoro_subjects`). '
@@ -241,6 +242,7 @@ export const COMMAND_SYSTEM = OWNER
   + '`delete_diary` removes that date including conflict copies, `delete_mistake` removes its plan too, `delete_insight` removes the insight or commitment, `delete_filter` only removes the filter, `delete_template` only the template, `delete_break_idea` only that idea, `delete_wish`, `delete_practice_log` and `delete_practice_pledge` erase that one entry (되돌릴 수 없음). '
   + '`delete_rotation` removes the rotation group. `delete_task` deletes subtasks too and is permanent for completed tasks. Mixed batches with permanent deletes, timer controls or goal migration may have no undo.\n'
   + '- If multiple items share a name (check `started=`, `list=`, `due=`) or the deletion target is ambiguous, return `intent: "clarify"` and `actions: []` to ask which exact item to delete instead of guessing.\n'
+  + `- One reply holds at most ${MAX_COMMAND_ACTIONS} actions. When a request needs more, prepare the first ${MAX_COMMAND_ACTIONS} and say in \`reply\` how many are left for another request.\n`
   + '- Never invent any ID, list name (outside `<lists>` or same-batch `add_list`), or installed app package (outside `<installed_apps>` or `<habits>`).\n'
   + '- `reply`: a brief, warm, clear Korean response in 해요체 summarizing what you prepared or answering the question. Call things by their names in the app now, also when the owner uses an old one: 우선순위표 (was 매트릭스), 번갈아 집중 (교차 뽀모도로), 일정 돌아보기 (스케줄 피드백), 묶음 운동 (슈퍼세트).\n\n'
   + KOREAN;
@@ -531,6 +533,8 @@ export interface CommandUserContext {
   listNames: string[];
   tasks: CommandTaskInput[];
   habits: CommandHabitInput[];
+  /** The archived habits after the ones in `habits`, in short rows, and how many did not fit even so. */
+  moreArchived?: { habits: readonly { id: string; name: string; startDate: string }[]; unlisted: number };
   history?: readonly { role: 'user' | 'assistant'; text: string; at?: number; localOnly?: boolean }[];
   lists?: readonly CommandListInput[];
   sections?: readonly CommandSectionInput[];
@@ -543,7 +547,6 @@ export interface CommandUserContext {
   recentInsights?: readonly CommandInsightInput[];
 }
 
-export const MAX_ARCHIVED_HABITS_IN_PROMPT = 15;
 const RECENT_HISTORY_FULL_TURNS = 4;
 const RECENT_HISTORY_MAX_CHARS = 3000;
 const OLDER_HISTORY_MAX_CHARS = 1200;
@@ -616,21 +619,6 @@ export function pickAskEffort(text: string): 'low' | 'medium' {
   return 'low';
 }
 
-function capArchivedHabits(habits: readonly CommandHabitInput[]): CommandHabitInput[] {
-  let archivedCount = 0;
-  for (const habit of habits) {
-    if (habit.archived) archivedCount += 1;
-  }
-  if (archivedCount <= MAX_ARCHIVED_HABITS_IN_PROMPT) return habits as CommandHabitInput[];
-
-  const archivedWithIndex = habits
-    .map((habit, index) => ({ habit, index }))
-    .filter(({ habit }) => !!habit.archived)
-    .sort((a, b) => (b.habit.startDate ?? '').localeCompare(a.habit.startDate ?? '') || a.index - b.index);
-  const keptArchived = new Set(archivedWithIndex.slice(0, MAX_ARCHIVED_HABITS_IN_PROMPT).map((item) => item.habit));
-  return habits.filter((habit) => !habit.archived || keptArchived.has(habit));
-}
-
 function formatCommandTaskRows(tasks: readonly CommandTaskInput[], shareWriting: boolean, depth = 0, parentId?: string): string[] {
   const rows: string[] = [];
   const prefix = depth > 0 ? `${'  '.repeat(depth)}sub: ` : '';
@@ -663,11 +651,10 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], shareWriting:
 
 function buildCommandWorkspacePrefix(context: CommandUserContext): string {
   const taskRows = formatCommandTaskRows(context.tasks, context.shareWriting === true);
-  const promptHabits = capArchivedHabits(context.habits).slice(0, 95);
 
   const stepRows: string[] = [];
   let stepBudget = 12_000;
-  const habitRows = promptHabits.map((habit) => {
+  const habitRows = context.habits.map((habit) => {
     if (habit.steps) {
       const { date, rows, total } = habit.steps;
       const included: typeof rows = [];
@@ -718,6 +705,13 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
         .map(id => id + ':' + line(context.daySchedule!.activeCategories!.find(t => t.id === id)?.label ?? 'orphaned')).join(',') : null,
     ].filter(Boolean).join(' | ').slice(0, 920);
   });
+
+  // Only what a request about them needs, so that every one fits.
+  for (const habit of context.moreArchived?.habits ?? []) {
+    // The name comes last and without the separator, so that it cannot pass for another field.
+    habitRows.push(`id=${habit.id} | archived=true | started=${habit.startDate} | name=${line(habit.name).replaceAll('|', '/')}`);
+  }
+  if (context.moreArchived?.unlisted) habitRows.push(`(${context.moreArchived.unlisted} more archived habits are not listed)`);
 
   const listsBlock = context.lists !== undefined
     ? '<lists>\n' + (context.lists.map((item) => [

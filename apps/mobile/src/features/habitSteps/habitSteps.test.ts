@@ -88,8 +88,14 @@ test('bad local day is isolated, while a multi-year book hydrates in one batch',
 test('off-page targets use full owner IDs and explicit detail targets precede caps', () => {
   const all = Array.from({ length: 99 }, (_, i) => ({ ...habit, id: id(), archived_at: i < 82 ? null : date }));
   const details = habitDetailsForPrompt(all, [all[81].id, all[98].id]);
-  assert.deepEqual(details.slice(0, 2), [all[81], all[98]]);
-  assert.equal(details.length, 95);
+  assert.deepEqual(details.habits.slice(0, 2), [all[81], all[98]]);
+  assert.equal(details.habits.length, 95);
+  // Every archived habit is there, in full or by name, and none of them takes the place of an active one.
+  assert.equal(details.habits.filter(h => !h.archived_at).length, 80);
+  assert.deepEqual(new Set([...details.habits.filter(h => h.archived_at), ...details.moreArchived]), new Set(all.slice(82)));
+  assert.equal(details.unlisted, 0);
+  const many = habitDetailsForPrompt(Array.from({ length: 320 }, () => ({ ...habit, id: id(), archived_at: date })));
+  assert.deepEqual([many.habits.length, many.moreArchived.length, many.unlisted], [15, 300, 5]);
   const steps: StepContext = () => ({ today: date, date, name: 'A', rows: [], archived: false, uuid: id });
   const parse = (target_id: string) => parseCommandReply({
     reply: 'OK', intent: 'apply', actions: [{ kind: 'list_habit_steps', target_id, params: [] }],
