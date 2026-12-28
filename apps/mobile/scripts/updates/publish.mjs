@@ -8,7 +8,8 @@
 // release.config.json), and UPDATES_SIGNING_PRIVATE_KEY (PEM) once certs/certificate.pem is committed.
 //
 // Order matters for fail-safety: every file is uploaded and then downloaded again and hash-checked, and only then
-// is the app_updates row written. A failure anywhere before that leaves the served update unchanged.
+// is the app_updates row written. A failure anywhere before that leaves the served update unchanged. Old bundles are
+// deleted last, once the new update is served, and a failure there is only a warning (prune.mjs).
 import { spawnSync } from 'node:child_process';
 import { randomUUID, sign, verify, X509Certificate } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,6 +19,8 @@ import { fileURLToPath } from 'node:url';
 import {
   BUCKET, buildManifest, hashes, manifestUrlFor, planUpdate, sameContent, servesUpdate, signatureHeader,
 } from './lib.mjs';
+import { pruneAfterPublish } from './prune.mjs';
+import { askManifest, failed, service } from './service.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const PLATFORM = 'android';
@@ -51,21 +54,6 @@ function expoConfig(type) {
   return JSON.parse(result.stdout);
 }
 
-function service(supabaseUrl, key) {
-  const base = supabaseUrl.replace(/\/+$/, '');
-  return async (path, init = {}) => {
-    const response = await fetch(base + path, {
-      ...init, headers: { apikey: key, Authorization: 'Bearer ' + key, ...init.headers }, signal: AbortSignal.timeout(120_000),
-    });
-    return response;
-  };
-}
-
-async function failed(response, what) {
-  // Supabase error bodies name the problem; they never echo the key.
-  return new Error(`${what}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
-}
-
 async function ensureBucket(call) {
   const existing = await call('/storage/v1/bucket/' + BUCKET);
   if (existing.ok) {
@@ -85,8 +73,11 @@ async function ensureBucket(call) {
 }
 
 async function upload(call, file, bytes) {
-  const head = await fetch(file.url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) });
-  if (head.ok && Number(head.headers.get('content-length')) === file.size) return false;
+  // A bundle always goes up: prune.mjs deletes old ones, and the CDN can go on answering for them.
+  if (!file.objectPath.endsWith('.hbc')) {
+    const head = await fetch(file.url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) });
+    if (head.ok && Number(head.headers.get('content-length')) === file.size) return false;
+  }
   const response = await call(`/storage/v1/object/${BUCKET}/${file.objectPath}`, {
     method: 'POST', body: bytes,
     // Objects are named by content, so they never change once written.
@@ -176,6 +167,8 @@ async function main() {
 
   const latest = await latestManifest(call, args.runtime);
   if (latest && sameContent(latest.manifest, JSON.parse(manifest)) && !args.force) {
+    // Puts the bundle back should it be missing.
+    await upload(call, plan.uploads[0], readFileSync(join(dist, plan.uploads[0].source)));
     console.log(`Nothing to publish: update ${latest.id} already serves this code and these assets.`);
     return;
   }
@@ -201,15 +194,12 @@ async function main() {
 
   // Ask the endpoint the app asks. A miss fails the run without undoing anything (the row simply waits), so a
   // publish is never reported as done while phones cannot fetch it.
-  const served = await fetch(updateUrl, {
-    headers: { 'expo-platform': PLATFORM, 'expo-runtime-version': args.runtime, 'expo-protocol-version': '1', accept: 'multipart/mixed' },
-    signal: AbortSignal.timeout(30_000),
-  });
-  const body = await served.text();
-  if (!servesUpdate(served.status, body, id)) {
-    throw new Error(`The manifest endpoint answered HTTP ${served.status} without update ${id}. Is the api function deployed with the updates route?`);
+  const { status, body } = await askManifest(updateUrl, PLATFORM, args.runtime);
+  if (!servesUpdate(status, body, id)) {
+    throw new Error(`The manifest endpoint answered HTTP ${status} without update ${id}. Is the api function deployed with the updates route?`);
   }
   console.log('The manifest endpoint serves it.');
+  await pruneAfterPublish(call, updateUrl, id);
 }
 
 main().catch((error) => {
