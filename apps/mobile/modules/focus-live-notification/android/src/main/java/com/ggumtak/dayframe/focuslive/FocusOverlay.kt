@@ -161,14 +161,13 @@ internal object FocusOverlay {
     main.post { runCatching { refreshOnMain(app) } }
   }
 
-  /** The alarm: also notices that the pill may no longer be drawn over other apps. */
+  /** The alarm, on the main thread: also notices that the pill may no longer be drawn over other apps. */
   fun lookAgain(context: Context) {
     val app = context.applicationContext
-    main.post {
-      // The pill first: a new process does not draw the chip and take it away again.
-      runCatching { refreshOnMain(app) }
-      runCatching { FocusLiveRenderer.redraw(app) }
-    }
+    // The pill first: a new process does not draw the chip and take it away again. At once, not posted: Android may end
+    // a process started for the alarm as soon as its receiver returns, and the next alarm would never be set.
+    runCatching { refreshOnMain(app) }
+    runCatching { FocusLiveRenderer.redraw(app) }
   }
 
   fun show(context: Context, next: LiveState) {

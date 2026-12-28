@@ -180,12 +180,11 @@ internal object FocusLiveRenderer {
     val state = next.copy(savedAt = System.currentTimeMillis())
     shownHere += state.routine
     state.save(slotPrefs(app, state.routine))
-    try {
-      post(app, state)
-    } finally {
-      planTick(app)
-    }
+    val posted = runCatching { post(app, state) }
+    planTick(app, state.savedAt)
+    // Also when the notification failed: the pill must not go on counting a timer that was paused.
     FocusOverlay.show(app, state)
+    posted.getOrThrow()
   }
 
   private fun pending(context: Context): PendingAction {
@@ -250,8 +249,13 @@ internal object FocusLiveRenderer {
     loadSlot(app, routine)?.let { if (routine) it.copy(accentColor = lastAccent(app)) else it }
   }
 
-  /** Whether a timer's notification was last drawn here with its chip, by `routine`. Absent: not drawn in this process. */
+  /**
+   * Whether a timer's notification was last drawn here with its chip, by `routine`. Absent: not drawn in this process,
+   * or drawing it failed.
+   */
   private val chipDrawn = mutableMapOf<Boolean, Boolean>()
+
+  private fun fitsPill(state: LiveState) = chipDrawn[state.routine] == !FocusOverlay.standsIn
 
   /**
    * The timers that still run. One saved by an earlier process counts only while its notification is there: without it,
@@ -265,7 +269,10 @@ internal object FocusLiveRenderer {
   /** The countdown on the pill is over and the app asleep: the other timer has the pill from here, if one still runs. */
   @Synchronized
   fun handOver(app: Context, ended: LiveState) {
-    val next = running(app, unsure = false).firstOrNull { it.routine != ended.routine } ?: return
+    // As in `returnPill`: what an earlier process saved of the focus timer no longer counts beside the app's screens.
+    val next = running(app, unsure = false).firstOrNull {
+      it.routine != ended.routine && (it.routine || !appDraws || false in shownHere)
+    } ?: return
     FocusOverlay.takeOver(ended, next, fromBefore = next.routine !in shownHere)
   }
 
@@ -273,9 +280,10 @@ internal object FocusLiveRenderer {
   @Synchronized
   fun redraw(context: Context) {
     val app = context.applicationContext
+    val from = System.currentTimeMillis()
     // With the pill in place of the chip, nothing in the notification reads differently a minute later.
     if (!FocusOverlay.standsIn) running(app, unsure = false).filter { !it.isPaused }.forEach { runCatching { post(app, it) } }
-    planTick(app)
+    planTick(app, from)
   }
 
   /**
@@ -287,12 +295,12 @@ internal object FocusLiveRenderer {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
     val chip = !FocusOverlay.standsIn
     val now = System.currentTimeMillis()
-    val wrong = shownSlots(app).filter { !pillEnded(it, now) && chipDrawn[it.routine] != chip }
+    val wrong = shownSlots(app).filter { !pillEnded(it, now) && !fitsPill(it) }
     if (wrong.isEmpty()) return
     for (state in wrong) {
       if (drawAgain(chip, state.routine in shownHere) { posted(app, state.routine) }) runCatching { post(app, state) }
     }
-    planTick(app)
+    planTick(app, now)
   }
 
   /** Whether the timer's notification is there; null when Android gives no answer. */
@@ -360,6 +368,7 @@ internal object FocusLiveRenderer {
     val now = System.currentTimeMillis()
     val byText = chipNeedsText && !state.isPaused
     val chip = !FocusOverlay.standsIn
+    chipDrawn -= state.routine
     NotificationManagerCompat.from(ctx).notify(notificationId(state.routine),
       notification(ctx, state, now, if (byText) minutesText(state, now) else null, withChip = chip))
     chipDrawn[state.routine] = chip
@@ -586,15 +595,17 @@ internal object FocusLiveRenderer {
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  /** The one alarm of both timers, for whichever needs it first. */
-  private fun planTick(ctx: Context) {
+  /**
+   * The one alarm of both timers, for whichever needs it first. `from`: before the minutes were written, so a minute
+   * that changed meanwhile is not skipped.
+   */
+  private fun planTick(ctx: Context, from: Long = System.currentTimeMillis()) {
     val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
     val standsIn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && FocusOverlay.standsIn
     val at = if (NotificationManagerCompat.from(ctx).areNotificationsEnabled()) {
-      val now = System.currentTimeMillis()
       val shown = running(ctx, unsure = true)
-      val wrong = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && shown.any { chipDrawn[it.routine] == standsIn }
-      nextLook(shown, now, standsIn || wrong, chipNeedsText)
+      val wrong = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && shown.any { !fitsPill(it) }
+      nextLook(shown, from, standsIn || wrong, chipNeedsText)
     } else {
       null
     }
