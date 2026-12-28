@@ -676,7 +676,7 @@ test('parseCommandReply validates legacy flat actions, normalizes fields, and dr
 });
 
 test('parseCommandReply handles add_habit metadata, update_habit, archive_habit, unarchive_habit, and delete_habit', () => {
-  const ctx = { listNames: [], taskIds: [], habitIds: ['h1', 'h2'], today: TODAY };
+  const ctx = { listNames: [], taskIds: [], habitIds: ['h1', 'h2', 'h3'], today: TODAY };
   const parsed = parseCommandReply({
     intent: 'suggest',
     reply: '습관 변경 사항을 준비했습니다.',
@@ -711,7 +711,7 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
       { kind: 'archive_habit', habit_id: 'ghost' },
       { kind: 'unarchive_habit', habit_id: 'h2' },
       { kind: 'unarchive_habit', habit_id: 'ghost' },
-      { kind: 'delete_habit', habit_id: 'h2' },
+      { kind: 'delete_habit', habit_id: 'h3' },
       { kind: 'delete_habit', habit_id: 'ghost' },
     ],
   }, ctx);
@@ -739,7 +739,7 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
   assert.equal(parsed.actions[5].kind, 'unarchive_habit');
   assert.equal(parsed.actions[5].habitId, 'h2');
   assert.equal(parsed.actions[6].kind, 'delete_habit');
-  assert.equal(parsed.actions[6].habitId, 'h2');
+  assert.equal(parsed.actions[6].habitId, 'h3');
 });
 
 test('parseCommandReply parses all 35 core action kinds in key-value params format with canonical UUID matching', () => {
@@ -751,6 +751,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
   const tagUuid = '550e8400-e29b-41d4-a716-446655440030';
   const habitUuid = '550e8400-e29b-41d4-a716-446655440040';
   const habit2Uuid = '550e8400-e29b-41d4-a716-446655440041';
+  const habit3Uuid = '550e8400-e29b-41d4-a716-446655440042';
   const rotUuid = '550e8400-e29b-41d4-a716-446655440050';
 
   const ctx = {
@@ -762,7 +763,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
     sectionProjectMap: { [secUuid]: projUuid },
     tagIds: [tagUuid],
     tagNames: ['긴급'],
-    habitIds: [habitUuid, habit2Uuid],
+    habitIds: [habitUuid, habit2Uuid, habit3Uuid],
     rotationIds: [rotUuid],
     installedApps: [
       { package: 'com.spotify.music', label: 'Spotify' },
@@ -908,7 +909,7 @@ test('parseCommandReply parses all 35 core action kinds in key-value params form
       // 22. unarchive_habit
       { kind: 'unarchive_habit', target_id: habitUuid, params: [] },
       // 23. delete_habit
-      { kind: 'delete_habit', target_id: habitUuid, params: [] },
+      { kind: 'delete_habit', target_id: habit3Uuid, params: [] },
       // 24. set_habit_reminder
       { kind: 'set_habit_reminder', target_id: habitUuid, params: kv([['habit_reminder_time', '07:30']]) },
       // 25. set_day_kind (future date allowed)
@@ -1366,6 +1367,43 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);
   assert.match(mixed.message, /그 외 변경 2건/);
   assert.equal(mixed.confirmLabel, '삭제하고 적용');
+});
+
+test('a habit in use among archived ones to delete comes first and says so', () => {
+  const actions = ['a', 'b', 'c', 'd', 'e', 'walk'].map(habitId => makeAction('delete_habit', { habitId }));
+  const lookup = { habitName: () => '걷기', habitArchived: (id: string) => id !== 'walk' };
+  const copy = buildDeleteConfirmCopy(actions, lookup);
+  assert.equal(copy.items![0], '습관 ‘걷기’ (사용 중)');
+  assert.deepEqual(copy.items!.slice(1), Array(5).fill('습관 ‘걷기’'));
+  // All of one sort need no mark.
+  assert.deepEqual(buildDeleteConfirmCopy(actions.slice(0, 5), lookup).items, Array(5).fill('습관 ‘걷기’'));
+  assert.equal(buildDeleteConfirmCopy(actions.slice(5), lookup).title, '‘걷기’ 습관을 삭제할까요?');
+});
+
+test('a habit to delete is named once, not changed in the same go, and remembers whether it was archived', () => {
+  const ids = ['a', 'b', 'c', 'in-use'];
+  const ask = (list: [string, string][]) => parseCommandReply({ intent: 'suggest', reply: '지울게요.',
+    actions: list.map(([kind, target_id]) => ({ kind, target_id, params: [] })) },
+  { listNames: [], taskIds: [], habitIds: ids, archivedHabitIds: ['a', 'b', 'c'], bareHabitIds: ['c'], today: TODAY })!;
+  const plain = ask(ids.map(id => ['delete_habit', id]));
+  assert.deepEqual(plain.actions.map(a => [a.habitId, a.habitArchived]), [['a', true], ['b', true], ['c', true], ['in-use', false]]);
+  assert.equal(plain.reply, '지울게요.');
+  for (const [list, left] of [
+    [[['delete_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['a', 'b']],
+    [[['delete_habit', 'a'], ['delete_habit', 'made-up']], ['a']],
+    [[['unarchive_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+  ] as [[string, string][], string[]][]) {
+    const reply = ask(list);
+    assert.deepEqual(reply.actions.filter(a => a.kind === 'delete_habit').map(a => a.habitId), left);
+    assert.match(reply.reply, /확실하지 않은 것은 뺐어요/);
+  }
+  // Nothing new is hung on an archived habit that is known by name alone.
+  const after = (habit_after: string) => parseCommandReply({ intent: 'apply', reply: '추가할게요.',
+    actions: [{ kind: 'add_habit', title: '스트레칭', habit_after }] },
+  { listNames: [], taskIds: [], habitIds: ids, bareHabitIds: ['c'], today: TODAY })!;
+  assert.equal(after('in-use').actions[0].habitAfter, 'in-use');
+  assert.equal(after('c').actions[0]?.habitAfter ?? null, null);
+  assert.equal(after('c').autoAdd, undefined);
 });
 
 test('large habit confirmations preserve every name and state the shared warning once', () => {
@@ -2217,7 +2255,7 @@ test('commandUserParts keeps volatile clock/history out of prefix, lists every a
   assert.ok(parts.prefix.includes('id=act-1'));
   assert.ok(parts.prefix.includes('id=arch-20'));
   for (const { id } of archived) assert.ok(parts.prefix.includes(`id=${id} |`), id);
-  assert.ok(parts.prefix.includes('id=arch-5 | name=보관 습관 5 | started=2026-01-05 | archived=true\n'));
+  assert.ok(parts.prefix.includes('id=arch-5 | archived=true | started=2026-01-05 | name=보관 습관 5\n'));
   assert.ok(parts.prefix.includes('(3 more archived habits are not listed)\n</habits>'));
 
   // Older turns (before last 4) are capped at 1,200 chars, while the last 4 turns retain full 2,500 chars (<3,000 cap).

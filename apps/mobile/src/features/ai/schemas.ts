@@ -435,6 +435,8 @@ export interface CommandAction {
   kind: CommandActionKind;
   taskId: string | null;
   habitId: string | null;
+  /** Of a habit to delete: whether it was archived when the assistant was asked. */
+  habitArchived?: boolean;
   projectId: string | null;
   sectionId: string | 'clear' | null;
   tagId: string | null;
@@ -541,6 +543,8 @@ export interface CommandAction {
 export interface CommandReply {
   autoAdd?: true;
   reply: string;
+  /** The lines of `reply` that say what was left out, for where the rest of it is not shown. */
+  notice?: string;
   actions: CommandAction[];
 }
 
@@ -555,6 +559,10 @@ export interface CommandContext {
   listNames: string[];
   taskIds: string[];
   habitIds: string[];
+  /** Those of `habitIds` that are archived. */
+  archivedHabitIds?: readonly string[];
+  /** Archived ones shown by name alone, which nothing else may be linked to. */
+  bareHabitIds?: readonly string[];
   today: Temporal.PlainDate;
   completedTaskIds?: string[];
   projectIds?: string[];
@@ -1393,6 +1401,7 @@ const UNREAD = {
 const LEFT_OUT = {
   ...unseenCopy,
   tooMany: `에일리는 한 번에 ${MAX_COMMAND_ACTIONS}개까지만 제안할 수 있어 앞부분만 아래에 담고 나머지는 뺐어요. 이 제안부터 적용하고 남은 건 다시 말해 보세요.`,
+  habitDelete: '에일리의 삭제 제안 중 어떤 습관인지 확실하지 않은 것은 뺐어요. 적용 전에 아래 목록을 확인해 보세요.',
   taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 메모 수정 제안은 뺐어요. 할 일 화면에서 직접 수정해 보세요.',
   note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
@@ -1656,6 +1665,9 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
   const resolveOpenTaskId = createIdResolver(taskIds);
   const resolveCompletedTaskId = createIdResolver(completedTaskIds);
   const resolveHabitId = createIdResolver(habitIds);
+  const bareHabits = new Set(context.bareHabitIds);
+  const resolveLinkedHabitId = createIdResolver(habitIds.filter((id) => !bareHabits.has(id)));
+  const archivedHabits = context.archivedHabitIds ? new Set(context.archivedHabitIds) : null;
   const resolveProjectId = createIdResolver(projectIds);
   const effectiveSectionIds = sectionIds ?? (sectionProjectMap ? Object.keys(sectionProjectMap) : undefined);
   const resolveSectionId = createIdResolver(effectiveSectionIds);
@@ -1881,7 +1893,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (hasNonEmptyValue(rawEvening) && isEvening === null) paramsValid = false;
 
       const rawTaskAfter = getRaw('task_after');
-      const taskAfter = parseTaskAfter(rawTaskAfter, resolveOpenTaskId, resolveHabitId, false);
+      const taskAfter = parseTaskAfter(rawTaskAfter, resolveOpenTaskId, resolveLinkedHabitId, false);
       if (hasNonEmptyValue(rawTaskAfter) && taskAfter === null) {
         const lower = typeof rawTaskAfter === 'string' ? rawTaskAfter.trim().toLowerCase() : '';
         if (lower !== 'none') paramsValid = false;
@@ -1957,7 +1969,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const isMit = parseCommandBool(getRaw('is_mit'));
       const isEvening = parseCommandBool(getRaw('is_evening'));
 
-      let taskAfter = parseTaskAfter(getRaw('task_after'), resolveOpenTaskId, resolveHabitId, true, taskId);
+      let taskAfter = parseTaskAfter(getRaw('task_after'), resolveOpenTaskId, resolveLinkedHabitId, true, taskId);
       if (taskAfter && taskAfter !== 'none' && taskAfter.kind === 'task') {
         if (!canFollowTask(taskId, taskAfter.id, workingTaskLinks)) {
           taskAfter = null;
@@ -2122,7 +2134,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (hasNonEmptyValue(rawTimeOfDay) && habitTimeOfDay === null) paramsValid = false;
 
       const rawAfter = getRaw('habit_after');
-      const habitAfter = parseHabitAfter(rawAfter, resolveHabitId, earlierNewHabitTitles, false);
+      const habitAfter = parseHabitAfter(rawAfter, resolveLinkedHabitId, earlierNewHabitTitles, false);
       if (hasNonEmptyValue(rawAfter) && habitAfter === null) {
         const lower = typeof rawAfter === 'string' ? rawAfter.trim().toLowerCase() : '';
         if (lower !== 'none') paramsValid = false;
@@ -2208,7 +2220,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const habitCadence: 'daily' | 'weekly' | null = cadenceLower === 'daily' || cadenceLower === 'weekly' ? cadenceLower : null;
       const habitTarget = parseCommandInt(getRaw('habit_target'), 1, habitCadence === 'weekly' ? 7 : 20, true);
       const habitTimeOfDay = parseHabitTimeOfDay(getRaw('habit_time_of_day'));
-      let habitAfter = parseHabitAfter(getRaw('habit_after'), resolveHabitId, earlierNewHabitTitles, true, habitId);
+      let habitAfter = parseHabitAfter(getRaw('habit_after'), resolveLinkedHabitId, earlierNewHabitTitles, true, habitId);
       if (habitAfter && habitAfter !== 'none' && habitAfter !== 'wake' && !habitAfter.startsWith('new:')) {
         if (!canChainHabit(habitId, habitAfter, workingHabitAfter)) {
           habitAfter = null;
@@ -2296,7 +2308,15 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         habitLogStatus,
         habitLogCount,
       });
-    } else if (kind === 'archive_habit' || kind === 'unarchive_habit' || kind === 'delete_habit') {
+    } else if (kind === 'delete_habit') {
+      const habitId = resolveHabitId(input.targetId ?? item.habit_id);
+      // Named twice, one of the two was meant for another habit.
+      if (!habitId || actions.some((action) => action.kind === kind && action.habitId === habitId)) {
+        leftOut.add('habitDelete');
+        continue;
+      }
+      actions.push({ ...base, habitId, ...(archivedHabits ? { habitArchived: archivedHabits.has(habitId) } : {}) });
+    } else if (kind === 'archive_habit' || kind === 'unarchive_habit') {
       const habitId = resolveHabitId(input.targetId ?? item.habit_id);
       if (!habitId) continue;
       actions.push({ ...base, habitId });
@@ -2494,7 +2514,16 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     }
   }
 
-  const reply = [prose(raw.reply), ...[...leftOut].map(kind => LEFT_OUT[kind]), ...unread].filter(Boolean).join('\n') || null;
+  // Restored or changed and deleted in one go is a mistake, and only the delete cannot be taken back.
+  const kept = new Set(actions.filter((action) => action.kind === 'unarchive_habit' || action.kind === 'update_habit').map((action) => action.habitId));
+  for (let i = actions.length - 1; i >= 0; i -= 1) {
+    if (actions[i].kind !== 'delete_habit' || !kept.has(actions[i].habitId)) continue;
+    actions.splice(i, 1);
+    leftOut.add('habitDelete');
+  }
+
+  const notice = [...[...leftOut].map(kind => LEFT_OUT[kind]), ...unread].join('\n');
+  const reply = [prose(raw.reply), notice].filter(Boolean).join('\n') || null;
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 
@@ -2507,7 +2536,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     && allAutoAddActionsValid
     && actions.every((action) => action.kind === 'add_task' || action.kind === 'add_habit');
 
-  return { reply: reply ?? '요청하신 내용을 정리했어요.', actions, ...(readyToAdd ? { autoAdd: true as const } : {}) };
+  return { reply: reply ?? '요청하신 내용을 정리했어요.', actions, ...(notice ? { notice } : {}), ...(readyToAdd ? { autoAdd: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------

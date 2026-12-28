@@ -35,7 +35,46 @@ const footer = label => ({ noSettle: true, measure: async page => {
   }
 } });
 
-export default [[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
+const press = name => ({ measure: page => page.getByRole('button', { name, exact: true }).last().click({ timeout: 3000 }) });
+// 36 archived habits and two in use, one of them with the name of an archived one: exactly the chosen ones are deleted.
+const some = '00000000-0000-4000-8006-';
+let gone; let store;
+const archived = {
+  name: 'confirm-archived', path: '/assistant', viewport: { width: 360, height: 720 }, initScript: rpc + releases,
+  prepare: db => {
+    store = db;
+    const one = (i, extra) => ({ ...db.habits[0], id: some + String(i).padStart(12, '0'), name: '습관 ' + i, archived_at: null, ...extra });
+    db.habits = [one(1, { name: '습관 20' }), one(2),
+      ...Array.from({ length: 36 }, (_, i) => one(i + 11, { archived_at: '2026-01-01T00:00:00.000Z' }))];
+    db.habitLogs = [];
+    gone = db.habits.slice(2).map(h => h.id);
+  },
+  steps: [
+    ...assistant.slice(0, 5), { fill: { label: '무엇을 도와드릴까요?', value: '보관한 습관 전부 삭제해줘' } },
+    tap('자유 대화'), { wait: 600 },
+    { measure: async page => {
+      const said = page.getByText('확실하지 않은 것은 뺐어요').filter({ visible: true }).first();
+      await said.scrollIntoViewIfNeeded({ timeout: 3000 });
+      assert.ok(await said.isVisible());
+    }, noSettle: true }, { snap: 'reply' }, { expectText: '적용할 변경 37/37' }, { snap: 'top' },
+    { measure: async page => assert.equal(await page.getByText(/^보관 중 · /).count(), 36), noSettle: true },
+    tap('선택한 37개 삭제 확인'), { wait: 400 }, { expectText: '항목 37개를 삭제할까요?' },
+    { measure: async page => assert.match(await page.getByText(/^• 습관 /).first().textContent(), /‘습관 20’ \(사용 중\)/), noSettle: true },
+    { snap: 'sheet' }, press('취소'), { wait: 400 },
+    { measure: async page => {
+      assert.equal(store.habits.length, 38, 'nothing before the owner agrees');
+      await page.getByText(/^사용 중 · /).filter({ visible: true }).first().click({ timeout: 3000 });
+    }, noSettle: true },
+    { snap: 'unticked' },
+    tap('선택한 36개 삭제 확인'), { wait: 400 }, press('36개 삭제'), { wait: 2500 }, { snap: 'after' },
+    { measure: async () => {
+      assert.deepEqual(store.habits.map(h => h.id), [some + '000000000001', some + '000000000002']);
+      assert.equal(gone.length, 36);
+    }, noSettle: true },
+  ],
+};
+
+export default [archived, ...[[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
   const ai = count === 36;
   const check = footer(ai ? '36개 삭제' : '삭제');
   const more = '외 ' + (count - 4) + '개 더 보기';
@@ -68,4 +107,4 @@ export default [[36, 360], [300, 360], [500, 320]].map(([count, width]) => {
       { click: { text: '접기' } }, { expectText: more }, { viewport: { width, height: 720 } }, check,
     ],
   };
-});
+})];

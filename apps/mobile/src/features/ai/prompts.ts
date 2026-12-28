@@ -708,7 +708,8 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
 
   // Only what a request about them needs, so that every one fits.
   for (const habit of context.moreArchived?.habits ?? []) {
-    habitRows.push(`id=${habit.id} | name=${line(habit.name)} | started=${habit.startDate} | archived=true`);
+    // The name comes last and without the separator, so that it cannot pass for another field.
+    habitRows.push(`id=${habit.id} | archived=true | started=${habit.startDate} | name=${line(habit.name).replaceAll('|', '/')}`);
   }
   if (context.moreArchived?.unlisted) habitRows.push(`(${context.moreArchived.unlisted} more archived habits are not listed)`);
 
