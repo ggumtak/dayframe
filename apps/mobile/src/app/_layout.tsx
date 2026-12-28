@@ -25,7 +25,7 @@ import { SessionProvider, useSession } from '@/data/session';
 import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { useDrawerOpen } from '@/features/drawer';
-import { FocusLiveNotificationBridge, FocusLiveTopBar, FocusPillDismissZone, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
+import { FocusLiveNotificationBridge, MeditationTopBar, useMeditationBarVisible } from '@/features/focus/FocusLiveTopBar';
 import { PomodoroBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
@@ -126,7 +126,7 @@ function RoutineReconcile() {
 }
 
 function SignedInShell() {
-  const topBarVisible = useFocusTopBarVisible();
+  const topBarVisible = useMeditationBarVisible();
   const planningBanner = usePlanningBannerShown();
   return (
     <TopChromeInsetContext.Provider value={topBarVisible || planningBanner}>
@@ -134,12 +134,11 @@ function SignedInShell() {
       <FocusLiveNotificationBridge />
       <RoutineReconcile />
       <PlanningBridge />
-      <FocusLiveTopBar />
+      <MeditationTopBar />
       <PlanningActiveBanner belowTopBar={topBarVisible} />
       <View style={{ flex: 1 }}>
         <Routes signedIn />
       </View>
-      <FocusPillDismissZone />
       <PomodoroBreakPopup />
       <AppDrawer />
       <Later><BackgroundSync /></Later>

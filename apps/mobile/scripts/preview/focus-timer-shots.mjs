@@ -42,7 +42,7 @@ const closed = async (page, minutes) => {
 /** Android's side of the timer: it hands out a kept tap once, to the session it was meant for (PendingAction.kt). */
 const phone = `(() => {
   window.told = [];
-  const module = { show: ({ session }) => window.told.push(session), dismiss: () => window.told.push('dismiss'), addListener: () => ({ remove() {} }), takeAction: session => {
+  const module = { show: ({ session }) => window.told.push(session), dismiss: () => window.told.push('dismiss'), addListener: (_, answer) => { window.answer = answer; return { remove() {} }; }, takeAction: session => {
     const kept = JSON.parse(localStorage.getItem('test-tap'));
     if (kept?.session !== session) return null;
     localStorage.removeItem('test-tap');
@@ -119,11 +119,12 @@ const today = async page => {
   await page.getByRole('tab', { name: '할 일', exact: true }).last().click({ timeout: 4000 });
   await rest(700);
 };
-/** The pill over the other tabs, opened to its second line. */
-const pill = async (page, label) => {
-  await page.locator('[aria-label$="버튼 펼치기"]').filter({ visible: true }).first().click({ timeout: 4000 });
-  await rest(500);
-  await press(page, label);
+/** The stop of the pill over other apps. Inside the app there is no pill: the other tabs show no timer at all. */
+const endOverApps = async page => {
+  await today(page);
+  assert.equal(await page.getByRole('button', { name: /집중 (일시정지|이어하기)|버튼 펼치기/ }).filter({ visible: true }).count(), 0);
+  await page.evaluate(() => window.answer({ action: 'cancel' }));
+  await rest(700);
 };
 
 export default [
@@ -163,39 +164,36 @@ export default [
     assert.deepEqual(sets(), ['completed', 'completed']);
     assert.equal(net(db.focusSessions[0]), 1500);
   })] },
-  ...['tab', 'pill'].map(where => ({ ...base, name: 'timer-end-break-' + where, steps: [check(async page => {
+  { ...base, name: 'timer-end-break', steps: [check(async page => {
     await start(page);
     await pass(page, 25.02);
     await pass(page, 2);
-    if (where === 'pill') await today(page);
     await visible(page, '휴식 건너뛰기').first().click({ timeout: 5000 });
     await rest(700);
     assert.equal(await breakNow(page), null);
     await pass(page, 40);
     assert.deepEqual(sets(), ['completed']);
-  })] })),
-  // 기록하고 끝내기 on the pill: no break after it.
-  { ...base, name: 'timer-stop-resumed', steps: [check(async page => {
+  })] },
+  // Ended on the pill over other apps: no break after it.
+  { ...base, name: 'timer-stop-resumed', initScript: base.initScript + phone, steps: [check(async page => {
     await start(page);
     await pass(page, 3);
     await press(page, '일시정지');
     await pass(page, 12);
     await press(page, '이어하기');
     await pass(page, 2);
-    await today(page);
-    await pill(page, '기록하고 끝내기');
+    await endOverApps(page);
     assert.deepEqual(sets(), ['completed']);
     near(net(db.focusSessions[0]), 5);
     assert.equal(await breakNow(page), null);
     assert.equal(await mod(page), null);
   })] },
-  { ...base, name: 'timer-stop-while-paused', steps: [check(async page => {
+  { ...base, name: 'timer-stop-while-paused', initScript: base.initScript + phone, steps: [check(async page => {
     await start(page);
     await pass(page, 3);
     await press(page, '일시정지');
     await pass(page, 12);
-    await today(page);
-    await pill(page, '기록하고 끝내기');
+    await endOverApps(page);
     assert.deepEqual(sets(), ['completed']);
     near(net(db.focusSessions[0]), 3);
   })] },
@@ -211,13 +209,12 @@ export default [
     near(net(db.focusSessions[0]), 15);
     assert.ok(await breakNow(page));
   })] },
-  { ...base, name: 'timer-stop-under-minute', steps: [check(async page => {
+  { ...base, name: 'timer-stop-under-minute', initScript: base.initScript + phone, steps: [check(async page => {
     await start(page);
     await pass(page, 0.4);
     await press(page, '일시정지');
     await pass(page, 12);
-    await today(page);
-    await pill(page, '기록하고 끝내기');
+    await endOverApps(page);
     await see(page, '1분 미만 집중은 기록되지 않아요.');
     assert.deepEqual(sets(), ['cancelled']);
     assert.equal(await breakNow(page), null);
