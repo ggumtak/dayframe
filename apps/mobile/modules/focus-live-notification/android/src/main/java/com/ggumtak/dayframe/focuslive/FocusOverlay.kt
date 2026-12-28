@@ -57,6 +57,7 @@ internal object FocusOverlay {
   private const val ROUTINE_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
   private const val AUTO_COLLAPSE_MS = 5000L
   private const val BRING_BACK_MS = 3000L
+  private const val LOCK_LOOK_MS = 1_000L
 
   private val main = Handler(Looper.getMainLooper())
 
@@ -230,13 +231,18 @@ internal object FocusOverlay {
     lockWatch = null
     if (!wanted) return
     val receiver = object : BroadcastReceiver() {
-      override fun onReceive(context: Context, intent: Intent?) = settle(app)
+      override fun onReceive(context: Context, intent: Intent?) {
+        settle(app)
+        // Told a moment before the lock screen is really gone, it would stay counted as locked.
+        if (covered(app)) main.postDelayed({ settle(app) }, LOCK_LOOK_MS)
+      }
     }
     val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
       addAction(Intent.ACTION_SCREEN_ON)
       addAction(Intent.ACTION_USER_PRESENT)
     }
-    runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+    // Exported, because USER_PRESENT comes from the system UI, another app than the system. Only Android may send these.
+    runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }
       .onSuccess { lockWatch = receiver }
   }
 
