@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { keptUpdates, oldBundles } from './lib.mjs';
+import { carriesManifest, keptUpdates, oldBundles } from './lib.mjs';
 import { prune, pruneAfterPublish } from './prune.mjs';
 import { service } from './service.mjs';
 
@@ -30,7 +30,19 @@ test('nothing is chosen when a kept update does not match what is stored', () =>
   assert.throws(() => oldBundles([file('a/old.hbc')], [manifest('a/new.hbc')]), /not stored/);
   assert.throws(() => oldBundles([file('a/new.hbc')], [manifest('a/new.hbc', 'a/gone.png')]), /not stored/);
   assert.throws(() => oldBundles([file('a/new.hbc')], [{ launchAsset: { url: 'https://elsewhere/new.hbc' }, assets: [] }]), /outside the bucket/);
+  for (const path of ['a/../a/new.hbc', 'x/storage/v1/object/public/app-updates/a/new.hbc', 'a/new.hbc?x', 'a//new.hbc', 'a/%6eew.hbc']) {
+    assert.throws(() => oldBundles([file('a/new.hbc'), file(path)], [manifest(path)]), /outside the bucket/, path);
+  }
 });
+
+test('a reply counts only when it is whole and carries the manifest itself', () => {
+  const whole = reply('{"id":"1"}');
+  assert.equal(carriesManifest(whole, '{"id":"1"}'), true);
+  for (const body of ['', whole.slice(0, -4), whole.slice(0, -8), whole.replace('manifest', 'other'), '{"id":"1"}']) assert.equal(carriesManifest(body, '{"id":"1"}'), false, body);
+  assert.equal(carriesManifest(whole, '{"id":"2"}'), false);
+});
+
+const reply = (body) => `--b\r\ncontent-disposition: form-data; name="manifest"\r\n\r\n${body}\r\n--b--\r\n`;
 
 /** Storage and app_updates over the paths the script calls. `updates` are newest first: [id, runtime, bundle, ...assets]. */
 function project(updates, extra = [], page = 2) {
@@ -61,7 +73,11 @@ function project(updates, extra = [], page = 2) {
     for (const name of body.prefixes) stored.delete(name);
     return Response.json(body.prefixes.map((name) => ({ name })));
   };
-  return { call, calls, stored, deletes: () => calls.filter((line) => line.startsWith('DELETE')).length };
+  const ask = async (platform, runtime) => {
+    const [, , bundle, ...assets] = updates.find((update) => update[1] === runtime);
+    return { status: 200, body: reply(JSON.stringify(manifest(`android/${runtime}/${bundle}`, ...assets.map((name) => `android/${runtime}/${name}`)))) };
+  };
+  return { call, ask, calls, stored, deletes: () => calls.filter((line) => line.startsWith('DELETE')).length };
 }
 
 const several = () => project([
@@ -71,7 +87,7 @@ const log = () => {};
 
 test('a dry run deletes nothing', async () => {
   const at = several(), before = [...at.stored], lines = [];
-  await prune(at.call, { expected: null, log: (line) => lines.push(line) });
+  await prune(at.call, at.ask, { expected: null, log: (line) => lines.push(line) });
   assert.deepEqual([...at.stored], before);
   assert.equal(at.deletes(), 0);
   assert.deepEqual(lines.slice(1), ['  android/a/1.hbc', '  android/a/2.hbc', 'Dry run: nothing deleted.']);
@@ -79,40 +95,47 @@ test('a dry run deletes nothing', async () => {
 
 test('old bundles go across pages; assets, other runtimes and folders without an update stay', async () => {
   const at = several(), before = [...at.stored];
-  await prune(at.call, { expected: 2, log });
+  await prune(at.call, at.ask, { expected: 2, log });
   assert.deepEqual([...at.stored], before.filter((path) => path !== 'android/a/1.hbc' && path !== 'android/a/2.hbc'));
   // Again: nothing is left to do.
-  assert.deepEqual(await prune(at.call, { log }), []);
+  assert.deepEqual(await prune(at.call, at.ask, { log }), []);
   assert.equal(at.deletes(), 1);
 });
 
 test('another number of files than expected deletes nothing', async () => {
   const at = several();
-  await assert.rejects(prune(at.call, { expected: 3, log }), /Expected 3 old bundles but found 2/);
+  await assert.rejects(prune(at.call, at.ask, { expected: 3, log }), /Expected 3 old bundles but found 2/);
   assert.equal(at.deletes(), 0);
 });
 
-test('after a publish every failure is only a warning, and a failed read deletes nothing', async () => {
+const phone = (t, at) => t.mock.method(globalThis, 'fetch', async (address, init) => {
+  assert.equal(address, 'https://project/manifest');
+  return new Response((await at.ask(init.headers['expo-platform'], init.headers['expo-runtime-version'])).body);
+});
+
+test('after a publish every failure is only a warning, and a failed read deletes nothing', async (t) => {
+  phone(t, several());
   for (const what of ['/rest/v1/app_updates?select=id%2C', '/rest/v1/app_updates?select=manifest', '/storage/v1/object/list', '/storage/v1/object/app-updates']) {
     const at = several(), before = [...at.stored], lines = [];
     const failing = async (path, init) => path.startsWith(what) ? new Response('{"message":"no"}', { status: 500 }) : at.call(path, init);
-    await pruneAfterPublish(failing, 'a4', (line) => lines.push(line));
+    await pruneAfterPublish(failing, 'https://project/manifest', 'a4', (line) => lines.push(line));
     assert.match(lines.at(-1), /^::warning::The update is published, but .*HTTP 500/, what);
     assert.deepEqual([...at.stored], before, what);
   }
   const lines = [];
-  await pruneAfterPublish(async () => { throw new Error('offline'); }, 'a4', (line) => lines.push(line));
+  await pruneAfterPublish(async () => { throw new Error('offline'); }, 'https://project/manifest', 'a4', (line) => lines.push(line));
   assert.match(lines[0], /^::warning::.*offline$/);
 });
 
-test('an update that is out but missing from the list stops the cleanup', async () => {
+test('an update that is out but missing from the list stops the cleanup', async (t) => {
   const at = several(), lines = [];
-  await pruneAfterPublish(at.call, 'a5', (line) => lines.push(line));
+  phone(t, at);
+  await pruneAfterPublish(at.call, 'https://project/manifest', 'a5', (line) => lines.push(line));
   assert.match(lines[0], /^::warning::.*a5 is not among the newest$/);
-  await pruneAfterPublish(at.call, 'a2', (line) => lines.push(line));
+  await pruneAfterPublish(at.call, 'https://project/manifest', 'a2', (line) => lines.push(line));
   assert.match(lines[1], /^::warning::/);
   assert.equal(at.deletes(), 0);
-  await pruneAfterPublish(at.call, 'a4', log);
+  await pruneAfterPublish(at.call, 'https://project/manifest', 'a4', log);
   assert.equal(at.deletes(), 1);
 });
 
@@ -120,7 +143,7 @@ test('a list that changes, repeats or ends early while it is read deletes nothin
   const change = (match, answer) => async () => {
     const at = several();
     const call = async (path, init) => path.startsWith(match) && !path.includes('select=manifest') ? answer(await at.call(path, init), path, init) : at.call(path, init);
-    await assert.rejects(prune(call, { log }), /incomplete|changed/);
+    await assert.rejects(prune(call, at.ask, { log }), /incomplete|changed/);
     assert.equal(at.deletes(), 0);
   };
   const rows = '/rest/v1/app_updates', files = '/storage/v1/object/list';
@@ -129,6 +152,8 @@ test('a list that changes, repeats or ends early while it is read deletes nothin
   await change(rows, async (response, path) => list(path.includes('offset=0') ? await response.json() : [], 5))();
   await change(rows, async (response, path) => list(path.includes('offset=4') ? [row('a4', 'a')] : await response.json(), 5))();
   await change(rows, async (response, path) => list(await response.json(), path.includes('offset=0') ? 5 : 3))();
+  // One row fewer while it was read, without a repeated row.
+  await change(rows, async (response, path) => list(await response.json(), path.includes('offset=0') ? 6 : 5))();
   let first = true;
   await change(files, async (response, path, init) => {
     const page = await response.json();
@@ -141,7 +166,7 @@ test('a list that changes, repeats or ends early while it is read deletes nothin
 test('it gives up after five minutes', async () => {
   const at = several();
   let time = 0;
-  await assert.rejects(prune((...args) => { time += 60_000; return at.call(...args); }, { log, now: () => time }), /too long/);
+  await assert.rejects(prune((...args) => { time += 60_000; return at.call(...args); }, at.ask, { log, now: () => time }), /too long/);
   assert.equal(at.deletes(), 0);
 });
 
@@ -151,4 +176,22 @@ test('the key is not repeated in an error and does not follow a redirect', async
   t.mock.method(globalThis, 'fetch', async (address, init) => { requests.push([address, init.redirect, init.headers.apikey]); return Response.json([]); });
   await service('https://project.supabase.co/', 'sb_secret_a-b.c')('/x', { headers: { Prefer: 'y' } });
   assert.deepEqual(requests, [['https://project.supabase.co/x', 'error', 'sb_secret_a-b.c']]);
+});
+
+test('nothing goes while phones are given another update than the newest of the list', async () => {
+  const at = several();
+  // The list is behind: it does not have the update that is out.
+  const newer = project([['a5', 'a', '5.hbc'], ['a4', 'a', '4.hbc'], ['b1', 'b', '1.hbc']]);
+  await assert.rejects(prune(at.call, newer.ask, { expected: 2, log }), /does not serve the newest update of a/);
+  await assert.rejects(prune(at.call, async () => ({ status: 503, body: '' }), { expected: 2, log }), /does not serve/);
+  assert.equal(at.deletes(), 0);
+});
+
+test('a deletion that Storage reports differently is a failure', async () => {
+  const at = several();
+  const call = async (path, init) => {
+    const response = await at.call(path, init);
+    return init?.method === 'DELETE' ? Response.json((await response.json()).slice(1)) : response;
+  };
+  await assert.rejects(prune(call, at.ask, { log }), /Asked to delete 2 files, but 1 were deleted/);
 });

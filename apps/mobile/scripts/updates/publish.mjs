@@ -20,7 +20,7 @@ import {
   BUCKET, buildManifest, hashes, manifestUrlFor, planUpdate, sameContent, servesUpdate, signatureHeader,
 } from './lib.mjs';
 import { pruneAfterPublish } from './prune.mjs';
-import { failed, service } from './service.mjs';
+import { askManifest, failed, service } from './service.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const PLATFORM = 'android';
@@ -167,6 +167,8 @@ async function main() {
 
   const latest = await latestManifest(call, args.runtime);
   if (latest && sameContent(latest.manifest, JSON.parse(manifest)) && !args.force) {
+    // Puts the bundle back should it be missing.
+    await upload(call, plan.uploads[0], readFileSync(join(dist, plan.uploads[0].source)));
     console.log(`Nothing to publish: update ${latest.id} already serves this code and these assets.`);
     return;
   }
@@ -192,17 +194,12 @@ async function main() {
 
   // Ask the endpoint the app asks. A miss fails the run without undoing anything (the row simply waits), so a
   // publish is never reported as done while phones cannot fetch it.
-  const served = await fetch(updateUrl, {
-    headers: { 'expo-platform': PLATFORM, 'expo-runtime-version': args.runtime, 'expo-protocol-version': '1', accept: 'multipart/mixed' },
-    signal: AbortSignal.timeout(30_000),
-  });
-  const body = await served.text();
-  if (!servesUpdate(served.status, body, id)) {
-    throw new Error(`The manifest endpoint answered HTTP ${served.status} without update ${id}. Is the api function deployed with the updates route?`);
+  const { status, body } = await askManifest(updateUrl, PLATFORM, args.runtime);
+  if (!servesUpdate(status, body, id)) {
+    throw new Error(`The manifest endpoint answered HTTP ${status} without update ${id}. Is the api function deployed with the updates route?`);
   }
   console.log('The manifest endpoint serves it.');
-  if (body.includes(manifest)) await pruneAfterPublish(call, id);
-  else console.log('::warning::The manifest came back incomplete, so old bundles were not cleaned up.');
+  await pruneAfterPublish(call, updateUrl, id);
 }
 
 main().catch((error) => {

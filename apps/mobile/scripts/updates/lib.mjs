@@ -107,6 +107,13 @@ export function servesUpdate(status, body, id) {
   return status === 200 && typeof body === 'string' && body.includes(`"id":"${id}"`);
 }
 
+/** True when the endpoint's reply is whole and carries exactly this manifest (multipartMixed in the api function). */
+export function carriesManifest(body, manifest) {
+  const boundary = /^--([^\r\n]+)\r\n/.exec(body)?.[1];
+  return !!boundary && body.trimEnd().endsWith(`\r\n--${boundary}--`)
+    && body.includes(`name="manifest"`) && body.includes(`\r\n\r\n${manifest}\r\n--${boundary}`);
+}
+
 /**
  * The updates whose files stay: the newest two of every platform and runtime, the one being served and the one
  * before it. `rows` are in the order the manifest endpoint picks from (created_at, then id, newest first).
@@ -128,8 +135,9 @@ export function keptUpdates(rows, keep = 2) {
 export function oldBundles(files, keptManifests) {
   const marker = '/storage/v1/object/public/' + BUCKET + '/';
   const used = new Set(keptManifests.flatMap((manifest) => [manifest.launchAsset, ...manifest.assets]).map((asset) => {
-    const path = asset?.url?.split(marker)[1];
-    if (!path) throw new Error('A kept update names a file outside the bucket');
+    const [, path, ...more] = asset?.url?.split(marker) ?? [];
+    // Exactly the names planUpdate gives: nothing a server could read as another path.
+    if (!path || more.length || !path.split('/').every((part) => /^[\w+-][\w.+-]*$/.test(part))) throw new Error('A kept update names a file outside the bucket');
     return path;
   }));
   // A kept bundle that is not in the list means the list is not what the phones see.

@@ -42,6 +42,7 @@ so expo-updates never downloads an asset it already holds.
 
 After an update is published and the manifest endpoint serves it, `publish.mjs` deletes the bundles (`.hbc`) that
 the newest two updates of their runtime do not use (`prune.mjs`). Images, fonts and the `app_updates` rows stay.
+Before it deletes anything, it checks that the manifest endpoint serves the newest update of every runtime.
 If that fails, the update is out all the same and the run shows a warning. Going back further than one update
 means publishing that code again.
 

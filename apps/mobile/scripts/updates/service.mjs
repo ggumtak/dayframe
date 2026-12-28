@@ -18,3 +18,12 @@ export async function failed(response, what) {
   // Supabase error bodies name the problem; they never echo the key.
   return new Error(`${what}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
 }
+
+/** What the manifest endpoint answers a phone of this platform and runtime. */
+export async function askManifest(updateUrl, platform, runtime) {
+  const response = await fetch(updateUrl, {
+    headers: { 'expo-platform': platform, 'expo-runtime-version': runtime, 'expo-protocol-version': '1', accept: 'multipart/mixed' },
+    signal: AbortSignal.timeout(30_000),
+  });
+  return { status: response.status, body: await response.text() };
+}
