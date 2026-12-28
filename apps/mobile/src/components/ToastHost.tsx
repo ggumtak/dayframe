@@ -19,6 +19,9 @@ import { radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme
 const PILL_INSET = 14;
 const SWIPE_DISMISS_DISTANCE = 24;
 const SWIPE_DISMISS_VELOCITY = 400;
+/** Counted from where the swipe is taken up, 12 dp in. Sideways needs more, so that a slip on 실행 취소 does not lose it. */
+const SWIPE_ASIDE_DISTANCE = 44;
+const SWIPE_ASIDE_VELOCITY = 600;
 
 function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void }) {
   useEffect(() => {
@@ -51,48 +54,67 @@ function ToastCard({ toast, carried, narrow, stacked }: {
   const { fontScale } = useWindowDimensions();
   const isError = toast.tone === 'error';
   const hasAction = !!(toast.actionLabel && toast.onAction);
-  // A plain message has nothing to tap, so touches go through to whatever is under it.
-  const passThrough = !isError && !hasAction;
+  // A plain message takes touches only where it is drawn. A tap closes it, so what is under it is free at once.
+  const plain = !isError && !hasAction;
   // An undo with a time of its own also says what it left (지난 할 일 삭제), which a 320 dp screen cut off.
   const lines = toastLinesFor(toast, fontScale > 1.3) + (hasAction && toast.duration ? 2 : 0);
   const { completionEffect } = usePersonalPrefs();
   const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
 
+  const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
+  /** The message the finger came down on. The next one may take its place under the finger, and is not swiped with it. */
+  const heldRef = useRef<ActiveToast['id'] | null>(null);
   const reducedRef = useRef(reduced);
   useEffect(() => {
     reducedRef.current = reduced;
   }, [reduced]);
   useEffect(() => {
+    dragX.set(0);
     dragY.set(0);
-  }, [toast.id, dragY]);
+  }, [toast.id, dragX, dragY]);
 
-  // Gesture builder registers touch callbacks; reducedRef is read only during touch events.
+  // Gesture builder registers touch callbacks; the refs are read only during touch events.
   /* eslint-disable react-hooks/refs */
-  const swipeDismiss = useMemo(() => Gesture.Pan()
-    .activeOffsetY(6)
-    .failOffsetX([-24, 24])
-    .runOnJS(true)
-    .onUpdate((event) => {
-      dragY.set(Math.max(0, event.translationY));
-    })
-    .onEnd((event, success) => {
-      if (success && (event.translationY > SWIPE_DISMISS_DISTANCE || event.velocityY > SWIPE_DISMISS_VELOCITY)) {
-        dismissToast();
-      } else {
-        dragY.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
-      }
-    })
-    .onFinalize((_event, success) => {
-      if (!success) {
-        dragY.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
-      }
-    }), [dragY]);
+  const gesture = useMemo(() => {
+    const hold = () => { heldRef.current = getToastSnapshot().toast?.id ?? null; };
+    const held = () => heldRef.current !== null && getToastSnapshot().toast?.id === heldRef.current;
+    const settle = () => {
+      dragX.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
+      dragY.set(reducedRef.current ? 0 : withSpring(0, SPRING_GENTLE));
+    };
+    // Down, left or right. Swiped away is the same as timed out: what an undo held back is sent, no button is pressed.
+    const swipe = Gesture.Pan()
+      .activeOffsetX([-12, 12])
+      // Upwards too, though it closes nothing: a finger that slid off 실행 취소 must not press it.
+      .activeOffsetY([-12, 6])
+      .runOnJS(true)
+      .onBegin(hold)
+      .onUpdate((event) => {
+        if (!held()) return;
+        dragX.set(event.translationX);
+        dragY.set(Math.max(0, event.translationY));
+      })
+      .onEnd((event, success) => {
+        const { translationX: x, translationY: y, velocityX, velocityY } = event;
+        const down = y > SWIPE_DISMISS_DISTANCE || velocityY > SWIPE_DISMISS_VELOCITY;
+        const aside = Math.abs(x) > SWIPE_ASIDE_DISTANCE || (Math.abs(velocityX) > SWIPE_ASIDE_VELOCITY && velocityX * x > 0);
+        if (success && (down || aside) && held()) dismissToast();
+        else settle();
+      })
+      .onFinalize((_event, success) => {
+        if (!success) settle();
+      });
+    if (!plain) return swipe;
+    return Gesture.Exclusive(swipe, Gesture.Tap().maxDistance(12).runOnJS(true).onBegin(hold).onEnd((_event, success) => {
+      if (success && held()) dismissToast();
+    }));
+  }, [dragX, dragY, plain]);
   /* eslint-enable react-hooks/refs */
 
   const dragStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
-    opacity: interpolate(dragY.value, [0, 64], [1, 0.35], Extrapolation.CLAMP),
+    transform: [{ translateX: dragX.value }, { translateY: dragY.value }],
+    opacity: interpolate(Math.max(dragY.value, Math.abs(dragX.value) / 2), [0, 64], [1, 0.35], Extrapolation.CLAMP),
   }));
 
   const message = (
@@ -101,7 +123,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
       <Text
         numberOfLines={lines}
         ellipsizeMode={lines === 1 ? 'middle' : 'tail'}
-        style={[type.small as TextStyle, styles.message, !passThrough && styles.messageInset, stacked && styles.stackedMessage, { color: colors.text }]}>
+        style={[type.small as TextStyle, styles.message, !plain && styles.messageInset, stacked && styles.stackedMessage, { color: colors.text }]}>
         {toast.message}
       </Text>
     </>
@@ -111,15 +133,14 @@ function ToastCard({ toast, carried, narrow, stacked }: {
     <Animated.View
       entering={reduced ? undefined : FadeInDown.duration(toast.cheer ? 110 : 180)}
       exiting={reduced ? undefined : FadeOutDown.duration(toast.cheer ? 85 : 160)}
-      pointerEvents={passThrough ? 'none' : 'auto'}
       style={styles.toastOuter}>
-      <GestureDetector gesture={swipeDismiss}>
+      <GestureDetector gesture={gesture}>
         <Animated.View
           accessibilityLiveRegion="polite"
           accessibilityRole="alert"
-          style={[styles.toast, !passThrough && styles.touchable, stacked && styles.stacked, dragStyle]}>
+          style={[styles.toast, !plain && styles.touchable, stacked && styles.stacked, dragStyle]}>
           {/* The pill is drawn shorter than the 48 dp the undo button and an error can be tapped in. */}
-          <View pointerEvents="none" style={[styles.pill, !passThrough && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
+          <View pointerEvents="none" style={[styles.pill, !plain && styles.pillInset, { backgroundColor: colors.toast, borderColor: colors.toastBorder }]} />
           {cheer ? <AileyCheer size={narrow ? 32 : 38} /> : null}
           {isError && !hasAction ? (
             <Pressable accessibilityRole="button" accessibilityLabel={`${toast.message}, 닫기`} onPress={dismissToast}
@@ -127,8 +148,10 @@ function ToastCard({ toast, carried, narrow, stacked }: {
               {message}
             </Pressable>
           ) : message}
+          {/* Keyed by the message, so a press begun on the one before does not count for this one. */}
           {hasAction ? (
             <Pressable
+              key={toast.id}
               accessibilityRole="button"
               accessibilityLabel={toast.actionLabel}
               onPress={() => { triggerActiveToastAction(); }}
@@ -140,6 +163,7 @@ function ToastCard({ toast, carried, narrow, stacked }: {
           ) : null}
           {hasAction && toast.extra ? (
             <Pressable
+              key={toast.id + '-extra'}
               accessibilityRole="button"
               accessibilityLabel={toast.extra.label}
               onPress={() => { triggerActiveToastExtra(); }}
