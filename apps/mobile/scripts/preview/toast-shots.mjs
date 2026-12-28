@@ -72,7 +72,37 @@ const copies = { ...mine, 'dayframe-diary-section': 'thought', 'dayframe-diary-e
 const openCopies = { click: { text: '이 날짜의 다른 기록 · 2개' } };
 const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fill: { label: '목록 이름', value: '여행' } }, { press: 'Enter', noSettle: true }, message];
 
+/** Drags the toast like a finger and lets go. */
+const drag = (dx, dy, from) => ({ measure: async (page) => {
+  const toast = page.locator('[role="alert"]').first();
+  const box = await (from ? toast.locator(`[aria-label="${from}"]`) : toast).boundingBox();
+  const x = box.x + box.width / 2; const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + dx * i / 8, y + dy * i / 8); await page.waitForTimeout(30); }
+  if (Math.abs(dx) > 60) {
+    const now = await toast.boundingBox();
+    assert.ok(Math.abs(now.x - box.x) > 40 || from, 'the toast does not follow the finger');
+  }
+  await page.waitForTimeout(120);
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+}, noSettle: true });
+const toasts = (count) => ({ measure: async (page) => assert.equal(await page.locator('[role="alert"]').count(), count, 'toasts'), noSettle: true });
+/** The task stays done: 실행 취소 was not pressed. */
+const stillDone = { measure: async (page) => assert.equal(await page.locator(`[aria-label="${TASK} 완료"]`).filter({ visible: true }).count(), 0, 'the undo ran'), noSettle: true };
+const plainToast = [{ press: 'r', noSettle: true }, says('새로고침 중이에요.')];
+const tapIt = { measure: async (page) => { await page.locator('[role="alert"]').first().click(); await page.waitForTimeout(500); }, noSettle: true };
+
 export default [
+  ...[['down', 0, 70], ['left', -110, 0], ['right', 110, 0]].flatMap(([way, dx, dy]) => [
+    { name: 'toast-swipe-plain-' + way, path: '/settings', steps: [...plainToast, drag(dx, dy), toasts(0)] },
+    { name: 'toast-swipe-undo-' + way, path: '/', storage: spark, steps: [complete, ...shown, drag(dx, dy), toasts(0), stillDone] },
+  ]),
+  { name: 'toast-swipe-from-undo', path: '/', storage: spark, steps: [complete, ...shown, drag(-110, 0, '실행 취소'), toasts(0), stillDone] },
+  { name: 'toast-swipe-short', path: '/', storage: spark, steps: [complete, ...shown, drag(-30, 0), toasts(1), stillDone, undo] },
+  { name: 'toast-swipe-up', path: '/', storage: spark, steps: [complete, ...shown, drag(0, -70), toasts(1)] },
+  { name: 'toast-tap-plain', path: '/settings', steps: [...plainToast, tapIt, toasts(0)] },
   { name: 'toast-plain', path: '/settings', steps: [{ press: 'r', noSettle: true }, says('새로고침 중이에요.')] },
   { name: 'toast-none-refresh', path: '/', steps: [{ press: 'r', noSettle: true }, onlySpoken('새로고침 중이에요.')] },
   { name: 'toast-none-list', path: '/inbox', steps: newList(onlySpoken('#여행 목록을 만들었어요.')) },
