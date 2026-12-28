@@ -33,6 +33,8 @@ test('nothing is chosen when a kept update does not match what is stored', () =>
   for (const path of ['a/../a/new.hbc', 'x/storage/v1/object/public/app-updates/a/new.hbc', 'a/new.hbc?x', 'a//new.hbc', 'a/%6eew.hbc']) {
     assert.throws(() => oldBundles([file('a/new.hbc'), file(path)], [manifest(path)]), /outside the bucket/, path);
   }
+  const hidden = { launchAsset: { url: 'https://project.supabase.co/x/a/live.hbc#/storage/v1/object/public/app-updates/a/new.hbc' }, assets: [] };
+  assert.throws(() => oldBundles([file('a/new.hbc'), file('a/live.hbc')], [hidden]), /outside the bucket/);
 });
 
 test('a reply counts only when it is whole and carries the manifest itself', () => {
@@ -163,7 +165,26 @@ test('a list that changes, repeats or ends early while it is read deletes nothin
   })();
 });
 
+test('one stale list of files deletes nothing', async () => {
+  const at = several();
+  let stale = true;
+  const call = async (path, init) => {
+    const response = await at.call(path, init);
+    if (!path.startsWith('/storage/v1/object/list') || !stale || !JSON.parse(init.body).prefix.endsWith('/a')) return response;
+    const page = await response.json();
+    if (page.length) return Response.json(page);
+    stale = false;
+    return Response.json([{ name: 'gone.hbc', id: 'gone', metadata: { size: 10 } }]);
+  };
+  await assert.rejects(prune(call, at.ask, { expected: 3, log }), /changed while they were read/);
+  assert.equal(at.deletes(), 0);
+});
+
 test('it gives up after five minutes', async () => {
+  const slow = several();
+  let clock = 0;
+  await assert.rejects(prune(slow.call, async (...args) => { clock += 200_000; return slow.ask(...args); }, { log, now: () => clock }), /too long/);
+  assert.equal(slow.deletes(), 0);
   const at = several();
   let time = 0;
   await assert.rejects(prune((...args) => { time += 60_000; return at.call(...args); }, at.ask, { log, now: () => time }), /too long/);

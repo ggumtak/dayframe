@@ -135,9 +135,9 @@ export function keptUpdates(rows, keep = 2) {
 export function oldBundles(files, keptManifests) {
   const marker = '/storage/v1/object/public/' + BUCKET + '/';
   const used = new Set(keptManifests.flatMap((manifest) => [manifest.launchAsset, ...manifest.assets]).map((asset) => {
-    const [, path, ...more] = asset?.url?.split(marker) ?? [];
+    const [origin, path, ...more] = asset?.url?.split(marker) ?? [];
     // Exactly the names planUpdate gives: nothing a server could read as another path.
-    if (!path || more.length || !path.split('/').every((part) => /^[\w+-][\w.+-]*$/.test(part))) throw new Error('A kept update names a file outside the bucket');
+    if (!path || more.length || !/^https:\/\/[\w.-]+$/.test(origin) || !path.split('/').every((part) => /^[\w+-][\w.+-]*$/.test(part))) throw new Error('A kept update names a file outside the bucket');
     return path;
   }));
   // A kept bundle that is not in the list means the list is not what the phones see.

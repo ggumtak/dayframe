@@ -95,12 +95,13 @@ async function plan(call, ask, served) {
  * `expected` refuses any other number of files; null lists them without deleting. `served` is an update that has
  * to be among the kept ones. After five minutes it makes no further request.
  */
-export async function prune(request, ask, { expected, served, log = console.log, now = Date.now }) {
+export async function prune(request, askEndpoint, { expected, served, log = console.log, now = Date.now }) {
   const deadline = now() + 5 * 60_000;
-  const call = async (path, init) => {
+  const inTime = (send) => async (...args) => {
     if (now() > deadline) throw new Error('This takes too long');
-    return request(path, init);
+    return send(...args);
   };
+  const call = inTime(request), ask = inTime(askEndpoint);
   const { files, old } = await plan(call, ask, served);
   log(`${files.length} files (${mb(files)}) are stored; ${old.length} old bundles (${mb(old)}) are no longer needed.`);
   if (expected === null) {
@@ -109,6 +110,10 @@ export async function prune(request, ask, { expected, served, log = console.log,
     return [];
   }
   if (expected !== undefined && expected !== old.length) throw new Error(`Expected ${expected} old bundles but found ${old.length}; nothing deleted`);
+  if (!old.length) return [];
+  // The same answer twice, so that one stale list never decides.
+  const again = await plan(call, ask, served);
+  if (again.old.map((file) => file.path).join() !== old.map((file) => file.path).join()) throw new Error('The old bundles changed while they were read; nothing deleted');
   for (let i = 0; i < old.length; i += 100) {
     const names = old.slice(i, i + 100).map((file) => file.path);
     const gone = await readJson(await call('/storage/v1/object/' + BUCKET, {
@@ -117,7 +122,6 @@ export async function prune(request, ask, { expected, served, log = console.log,
     }), 'Deleting old bundles');
     if (gone.map((file) => file.name).sort().join() !== names.sort().join()) throw new Error(`Asked to delete ${names.length} files, but ${gone.length} were deleted`);
   }
-  if (!old.length) return [];
   const after = await plan(call, ask, served);
   if (after.old.length) throw new Error(`${after.old.length} old bundles are still stored`);
   log(`Deleted ${old.length} old bundles; ${after.files.length} files (${mb(after.files)}) remain.`);
