@@ -88,9 +88,9 @@ const restored = {
     ...archived.steps.slice(0, archived.steps.findIndex(step => step.snap === 'reply')),
     { measure: async page => {
       asked = deletes(page);
-      for (const id of [gone[3], gone[4]]) store.habits.find(h => h.id === id).archived_at = null;
+      for (const id of [gone[3], gone[30]]) store.habits.find(h => h.id === id).archived_at = null;
       // Archived again meanwhile: not the state that was agreed to either.
-      store.habits.find(h => h.id === gone[5]).archived_at = '2026-01-05T00:00:00.000Z';
+      store.habits.find(h => h.id === gone[31]).archived_at = '2026-01-05T00:00:00.000Z';
       // Read again on reconnect only a minute after the last time.
       await page.waitForTimeout(61_000);
       const read = page.waitForResponse(r => r.request().method() === 'GET' && /\/habits(\?|$)/.test(r.url()), { timeout: 8000 });
@@ -100,9 +100,10 @@ const restored = {
     }, noSettle: true },
     tap('선택한 37개 삭제 확인'), { wait: 400 }, { snap: 'sheet' }, press('37개 삭제'), { wait: 2500 }, { snap: 'after' },
     { measure: async () => {
-      const kept = [gone[3], gone[4], gone[5]];
+      const kept = [gone[3], gone[30], gone[31]];
       assert.deepEqual([...asked].sort(), [some + '000000000001', ...gone.filter(id => !kept.includes(id))].sort());
       assert.deepEqual(store.habits.map(h => h.id), [some + '000000000002', ...kept]);
+      assert.equal(store.habitLogs.filter(log => [some + '000000000002', ...kept].includes(log.habit_id)).length, 4);
     }, noSettle: true },
   ],
 };

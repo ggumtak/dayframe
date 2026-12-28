@@ -1397,7 +1397,8 @@ const UNREAD = {
   pomodoro: (text: string) => `뽀모도로 시간 ‘${text}’ 값을 읽지 못했어요. 이 변경은 제외했어요.`,
 };
 
-const HABIT_CHANGES = new Set(['update_habit', 'archive_habit', 'unarchive_habit', 'log_habit', 'set_habit_reminder']);
+const HABIT_CHANGES = new Set<unknown>(['update_habit', 'archive_habit', 'unarchive_habit', 'log_habit', 'set_habit_reminder',
+  ...stepKinds.filter((kind) => kind !== 'list_habit_steps')]);
 
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const LEFT_OUT = {
@@ -1729,8 +1730,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
   // Changed and deleted in one reply is a mistake, and only the delete cannot be taken back. Looked for in the whole
   // reply, also in what is left out below.
-  const changedHabits = new Set(raw.actions.map((item) => (isRecord(item) && typeof item.kind === 'string' && HABIT_CHANGES.has(item.kind)
-    ? resolveAnyHabitId(item.target_id || item.habit_id) : null)));
+  const changedHabits = new Set(raw.actions.flatMap((item) => (isRecord(item) && HABIT_CHANGES.has(item.kind)
+    ? [resolveAnyHabitId(item.target_id), resolveAnyHabitId(item.habit_id)] : [])));
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
@@ -2324,7 +2325,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const archivedAt = context.habitArchivedAt?.get(habitId);
       actions.push({ ...base, habitId, ...(archivedAt !== undefined ? { habitArchivedAt: archivedAt } : {}) });
     } else if (kind === 'archive_habit' || kind === 'unarchive_habit') {
-      const habitId = resolveAnyHabitId(input.targetId ?? item.habit_id);
+      const habitId = (kind === 'archive_habit' ? resolveHabitId : resolveAnyHabitId)(input.targetId ?? item.habit_id);
       if (!habitId) continue;
       actions.push({ ...base, habitId });
     } else if (kind === 'set_habit_reminder') {

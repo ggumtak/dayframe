@@ -301,6 +301,7 @@ import {
   instantFor,
   logicalDateForInstant,
   logicalToday,
+  sameInstant,
   Temporal,
 } from '@/lib/dates';
 import { COMPLETION_LABELS } from '@/features/settings/prefs';
@@ -686,9 +687,6 @@ function describeScheduleDiff(
     : null;
   return oldLabel && oldLabel !== nextLabel ? `${oldLabel} → ${nextLabel}` : nextLabel;
 }
-
-/** The server writes the same moment in another form than the phone. */
-const sameInstant = (a: string | null, b: string | null) => (a && b ? Date.parse(a) === Date.parse(b) : a === b);
 
 interface DescribeContext {
   taskById: Map<string, Task>;
@@ -3455,9 +3453,9 @@ export default function AskAssistant() {
           undoSteps.push(() => habitActions.archive(existing.id));
           appliedCount += 1;
         } else if (action.kind === 'delete_habit' && action.habitId) {
-          // Read again: earlier steps of this run may have waited for the server.
-          const habitId = resolveActiveHabitId(action.habitId);
-          const existing = queryClient.getQueryData<Habit[]>(keys.habits)?.find((habit) => habit.id === habitId);
+          // Read again: earlier steps of this run may have waited for the server. Only the very habit that was agreed to,
+          // never one that has taken its place.
+          const existing = queryClient.getQueryData<Habit[]>(keys.habits)?.find((habit) => habit.id === action.habitId);
           // Gone, or restored or archived since it was proposed: no longer what was agreed to.
           if (!existing || (action.habitArchivedAt !== undefined && !sameInstant(action.habitArchivedAt, existing.archived_at))) {
             staleCount += 1;

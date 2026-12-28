@@ -1398,6 +1398,11 @@ test('a habit to delete is named once, not changed in the same go, and remembers
     [[['delete_habit', 'a'], ['delete_habit', 'made-up']], ['a']],
     [[['unarchive_habit', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
     [[['delete_habit', 'a'], ['archive_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['add_habit_step', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['log_habit', 'a', { habit_log_status: 'clear' }], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    [[['set_habit_reminder', 'a'], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
+    // The older way to name a habit, beside an empty new one.
+    [[['update_habit', ' ', { habit_id: 'a', habit_target: 2 }], ['delete_habit', 'a'], ['delete_habit', 'b']], ['b']],
     // Also when the change itself cannot be read, or stands past the last action taken.
     [[['delete_habit', 'a'], ['update_habit', 'a', { habit_minutes: 'soon' }], ['delete_habit', 'b']], ['b']],
     [[['delete_habit', 'a'], ...more.map(id => ['delete_habit', id]), ['unarchive_habit', 'a']], more],
@@ -1409,6 +1414,12 @@ test('a habit to delete is named once, not changed in the same go, and remembers
   }
   // One known by name alone can be restored or deleted, and nothing else is linked to it or recorded for it.
   assert.equal(ask([['unarchive_habit', 'c']]).actions.length, 1);
+  assert.equal(ask([['archive_habit', 'c']]).actions.length, 0);
+  assert.equal(ask([['archive_habit', 'in-use']]).actions.length, 1);
+  const reminder = { habit_reminder_time: '09:00' };
+  assert.equal(ask([['set_habit_reminder', 'c', reminder]]).actions.length, 0);
+  assert.equal(ask([['set_habit_reminder', 'in-use', reminder]]).actions.length, 1);
+  assert.equal(ask([['update_habit', 'c', { title: '걷기' }]]).actions.length, 0);
   assert.equal(ask([['log_habit', 'c', { habit_log_status: 'clear' }]]).actions.length, 0);
   assert.equal(ask([['log_habit', 'a', { habit_log_status: 'clear' }]]).actions.length, 1);
   assert.equal(ask([['update_habit', 'in-use', { habit_after: 'c' }]]).actions.length, 0);
