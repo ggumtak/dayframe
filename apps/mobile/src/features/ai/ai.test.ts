@@ -14,7 +14,7 @@ import { AI_MODELS, cleanKey, currentModel, DEFAULT_MODEL, estimateCostUsd, hasS
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
   BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandTaskNotes, commandUser,
-  commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser, MAX_ARCHIVED_HABITS_IN_PROMPT,
+  commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser,
   MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM, mistakeMemoOrganizeUser, mistakeOrganizeUser,
   needsInstalledApps, needsScheduleFeedback, ORGANIZE_SYSTEM, organizeUser, pickAskEffort, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
@@ -664,6 +664,15 @@ test('parseCommandReply validates legacy flat actions, normalizes fields, and dr
     actions: Array.from({ length: 45 }, (_, i) => ({ kind: 'add_task', title: `할 일 ${i}` })),
   }, ctx);
   assert.equal(many!.actions.length, 40);
+  assert.match(many!.reply, /^많이 추가합니다\.\n에일리는 한 번에 40개까지만/);
+  // 36 of 36, and exactly 40, say nothing of the kind.
+  for (const count of [36, 40]) {
+    const ids = Array.from({ length: count }, (_, i) => `old-${i}`);
+    const all = parseCommandReply({ intent: 'suggest', reply: '보관한 습관을 모두 지울게요.',
+      actions: ids.map((target_id) => ({ kind: 'delete_habit', target_id, params: [] })) }, { ...ctx, habitIds: ids });
+    assert.deepEqual(all!.actions.map((action) => action.habitId), ids);
+    assert.equal(all!.reply, '보관한 습관을 모두 지울게요.');
+  }
 });
 
 test('parseCommandReply handles add_habit metadata, update_habit, archive_habit, unarchive_habit, and delete_habit', () => {
@@ -2152,7 +2161,7 @@ test('estimateCostUsd prices cache read tokens at 0.1x and cache creation tokens
   assert.ok(Math.abs(uncachedCost - 3.0) < 1e-9);
 });
 
-test('commandUserParts keeps volatile clock/history out of prefix, caps archived habits, and trims older turns', () => {
+test('commandUserParts keeps volatile clock/history out of prefix, lists every archived habit, and trims older turns', () => {
   const archived = Array.from({ length: 20 }, (_, idx) => ({
     id: `arch-${idx + 1}`,
     name: `보관 습관 ${idx + 1}`,
@@ -2183,7 +2192,8 @@ test('commandUserParts keeps volatile clock/history out of prefix, caps archived
   const parts = commandUserParts('오늘 일정 확인', nowContext(NOW, TZ), {
     listNames: ['업무'],
     tasks: [],
-    habits: [...active, ...archived],
+    habits: [...active, ...archived.slice(5)],
+    moreArchived: { habits: archived.slice(0, 5), unlisted: 3 },
     daySchedule: {
       todayKind: 'c_jjang',
       activeCategories: [
@@ -2204,12 +2214,11 @@ test('commandUserParts keeps volatile clock/history out of prefix, caps archived
   assert.ok(parts.prefix.includes('days=c_jjang,c_day'));
   assert.ok(parts.prefix.includes('categories=c_jjang:짱, c_day:주간'));
 
-  // Archived habits are capped at MAX_ARCHIVED_HABITS_IN_PROMPT (15), keeping newest startDate while retaining active habits.
-  assert.equal(MAX_ARCHIVED_HABITS_IN_PROMPT, 15);
   assert.ok(parts.prefix.includes('id=act-1'));
   assert.ok(parts.prefix.includes('id=arch-20'));
-  assert.ok(parts.prefix.includes('id=arch-6'));
-  assert.ok(!parts.prefix.includes('id=arch-5'), 'oldest archived habits beyond 15 should be omitted');
+  for (const { id } of archived) assert.ok(parts.prefix.includes(`id=${id} |`), id);
+  assert.ok(parts.prefix.includes('id=arch-5 | name=보관 습관 5 | started=2026-01-05 | archived=true\n'));
+  assert.ok(parts.prefix.includes('(3 more archived habits are not listed)\n</habits>'));
 
   // Older turns (before last 4) are capped at 1,200 chars, while the last 4 turns retain full 2,500 chars (<3,000 cap).
   const oldUserLine = parts.dynamic.split('\n').find((line) => line.startsWith('user: 구'));

@@ -4198,7 +4198,7 @@ export default function AskAssistant() {
       return { name: habit.name, parentLabel: parentLabel(habit, liveHabits), today, date, archived: !!habit.archived_at, rows: viewSteps(stepBook, id, date), uuid };
     };
     let stepBudget = 48, targetedBudget = 40;
-    const contextHabits: CommandHabitInput[] = directoryHabits.details.map((habit) => {
+    const contextHabits: CommandHabitInput[] = directoryHabits.details.habits.map((habit) => {
       const meta = liveHabitMeta[habit.id];
       const timeGroup = habitTimeGroup(habit.id, (id) => liveHabitMeta[id], liveKnownHabitIds);
       const after = meta?.after;
@@ -4390,6 +4390,10 @@ export default function AskAssistant() {
       tasks: contextTasks,
       completedTasks: contextCompletedTasks,
       habits: contextHabits,
+      moreArchived: {
+        habits: directoryHabits.details.moreArchived.map(({ id, name, start_date }) => ({ id, name, startDate: start_date })),
+        unlisted: directoryHabits.details.unlisted,
+      },
       rotations: contextRotations,
       daySchedule: contextDaySchedule,
       settings: contextSettings,
@@ -4431,7 +4435,7 @@ export default function AskAssistant() {
           taskNotes: commandTaskNotes(contextTasks, shareWriting),
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
           steps,
-          habitIds: contextHabits.map((habit) => habit.id),
+          habitIds: [...contextHabits, ...directoryHabits.details.moreArchived].map((habit) => habit.id),
           stepHabitIds: liveKnownHabitIds,
           rotationIds: liveRotations.map((group) => group.id),
           today: currentToday,

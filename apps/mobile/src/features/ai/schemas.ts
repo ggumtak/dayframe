@@ -1392,6 +1392,7 @@ const UNREAD = {
 /** A text past what can be stored is left out whole, never cut, and the reply says so. */
 const LEFT_OUT = {
   ...unseenCopy,
+  tooMany: `에일리는 한 번에 ${MAX_COMMAND_ACTIONS}개까지만 제안할 수 있어 앞부분만 아래에 담고 나머지는 뺐어요. 이 제안부터 적용하고 남은 건 다시 말해 보세요.`,
   taskNotes: '에일리가 할 일 메모를 끝까지 보지 못해서 메모 수정 제안은 뺐어요. 할 일 화면에서 직접 수정해 보세요.',
   note: '에일리가 쓴 자유노트가 본문 50,000자 또는 제목 200자를 넘어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
   diary: '에일리가 쓴 일기가 너무 길어 그 제안은 뺐어요. 더 짧게 써 달라고 다시 말해 보세요.',
@@ -1715,6 +1716,11 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
+    // Never cut off in silence: the owner would take the first ones for all of them.
+    if (actions.length >= MAX_COMMAND_ACTIONS) {
+      leftOut.add('tooMany');
+      break;
+    }
     const { kind } = item;
     // A reading attachment cannot turn a quota into tasks, habits or unrelated writes.
     if (context.workspace?.attachment?.reading && !isReadingKind(kind) && kind !== 'open_screen') continue;
@@ -2486,8 +2492,6 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
       actions.push({ ...base, noteTitle, noteText: noteText && cleanNoteText(noteText) });
     }
-
-    if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
   const reply = [prose(raw.reply), ...[...leftOut].map(kind => LEFT_OUT[kind]), ...unread].filter(Boolean).join('\n') || null;
