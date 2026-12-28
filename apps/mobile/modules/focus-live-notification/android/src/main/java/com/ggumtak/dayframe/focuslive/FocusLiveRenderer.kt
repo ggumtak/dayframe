@@ -180,7 +180,11 @@ internal object FocusLiveRenderer {
     val state = next.copy(savedAt = System.currentTimeMillis())
     shownHere += state.routine
     state.save(slotPrefs(app, state.routine))
-    post(app, state)
+    try {
+      post(app, state)
+    } finally {
+      planTick(app)
+    }
     FocusOverlay.show(app, state)
   }
 
@@ -246,35 +250,56 @@ internal object FocusLiveRenderer {
     loadSlot(app, routine)?.let { if (routine) it.copy(accentColor = lastAccent(app)) else it }
   }
 
+  /** Whether a timer's notification was last drawn here with its chip, by `routine`. Absent: not drawn in this process. */
+  private val chipDrawn = mutableMapOf<Boolean, Boolean>()
+
+  /**
+   * The timers that still run. One saved by an earlier process counts only while its notification is there: without it,
+   * the timer ended or the phone restarted meanwhile. Unanswered, it is asked again later (`unsure`).
+   */
+  private fun running(app: Context, unsure: Boolean): List<LiveState> {
+    val now = System.currentTimeMillis()
+    return shownSlots(app).filter { !pillEnded(it, now) && (it.routine in shownHere || posted(app, it.routine) ?: unsure) }
+  }
+
+  /** The countdown on the pill is over and the app asleep: the other timer has the pill from here, if one still runs. */
+  @Synchronized
+  fun handOver(app: Context, ended: LiveState) {
+    val next = running(app, unsure = false).firstOrNull { it.routine != ended.routine } ?: return
+    FocusOverlay.takeOver(ended, next, fromBefore = next.routine !in shownHere)
+  }
+
   /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized
   fun redraw(context: Context) {
     val app = context.applicationContext
-    val now = System.currentTimeMillis()
     // With the pill in place of the chip, nothing in the notification reads differently a minute later.
-    if (!FocusOverlay.standsIn) shownSlots(app).filter { !it.isPaused && !pillEnded(it, now) }.forEach { post(app, it) }
+    if (!FocusOverlay.standsIn) running(app, unsure = false).filter { !it.isPaused }.forEach { runCatching { post(app, it) } }
     planTick(app)
   }
 
-  /** The pill over other apps came or went: the same notifications again, without or with their chip. */
+  /**
+   * Draws the notifications that do not fit the pill again: without their chip while it is there, with it otherwise.
+   * Asked at each look at the pill, so what did not work, or what an earlier process left, is put right by the next.
+   */
   @Synchronized
-  fun pillMoved(app: Context) {
+  fun matchChips(app: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
+    val chip = !FocusOverlay.standsIn
     val now = System.currentTimeMillis()
-    for (state in shownSlots(app)) {
-      if (pillEnded(state, now)) continue
-      // A pill that goes always leaves the chip of its timer. Else one swiped away, or left by an earlier process and
-      // over since, stays away.
-      val always = !FocusOverlay.standsIn && state.routine in shownHere
-      if (always || isPosted(app, state.routine)) post(app, state)
+    val wrong = shownSlots(app).filter { !pillEnded(it, now) && chipDrawn[it.routine] != chip }
+    if (wrong.isEmpty()) return
+    for (state in wrong) {
+      if (drawAgain(chip, state.routine in shownHere) { posted(app, state.routine) }) runCatching { post(app, state) }
     }
     planTick(app)
   }
 
-  private fun isPosted(app: Context, routine: Boolean): Boolean = runCatching {
+  /** Whether the timer's notification is there; null when Android gives no answer. */
+  private fun posted(app: Context, routine: Boolean): Boolean? = runCatching {
     val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     manager.activeNotifications.any { it.id == notificationId(routine) }
-  }.getOrDefault(false)
+  }.getOrNull()
 
   /** Takes down the focus timer's notification (`routine` false) or the routine run's, never the other one. */
   @Synchronized
@@ -287,6 +312,7 @@ internal object FocusLiveRenderer {
       NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
     }
     shownHere -= routine
+    chipDrawn -= routine
     val other = loadSlot(app, !routine)
     if (other != null && other.routine in shownHere) {
       FocusOverlay.show(app, if (other.routine) other.copy(accentColor = lastAccent(app)) else other)
@@ -328,13 +354,15 @@ internal object FocusLiveRenderer {
   /** Whether anything posted here can be seen: neither all notifications nor this channel alone is turned off. */
   fun canShow(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).areNotificationsEnabled() && channelOn(ctx)
 
+  /** Without the alarm for the next look: whoever calls this plans it once, afterwards. */
   private fun post(ctx: Context, state: LiveState) {
-    planTick(ctx)
     if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
     val now = System.currentTimeMillis()
     val byText = chipNeedsText && !state.isPaused
+    val chip = !FocusOverlay.standsIn
     NotificationManagerCompat.from(ctx).notify(notificationId(state.routine),
-      notification(ctx, state, now, if (byText) minutesText(state, now) else null))
+      notification(ctx, state, now, if (byText) minutesText(state, now) else null, withChip = chip))
+    chipDrawn[state.routine] = chip
   }
 
   /** The workout's own notification. `chip`: the text for a chip that cannot count. */
@@ -397,14 +425,14 @@ internal object FocusLiveRenderer {
   fun openWorkout(ctx: Context) = open(ctx, "dayframe:///workout")
 
   private fun notification(
-    ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null,
+    ctx: Context, state: LiveState, now: Long, chip: String?, leaving: Leaving? = null, withChip: Boolean = true,
   ): Notification {
     ensureChannel(ctx)
 
     val isPaused = state.isPaused
     val accentInt = accentInt(ctx, state.accentColor)
     val canChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
-    val liveChip = canChip && (state.workout || !FocusOverlay.standsIn)
+    val liveChip = canChip && withChip
 
     // One UI hides a Live Update that opens nothing, so this is always an activity.
     val contentPendingIntent = if (state.workout) openWorkout(ctx) else open(ctx, if (state.routine) "dayframe:///" else "dayframe:///focus")
@@ -458,6 +486,8 @@ internal object FocusLiveRenderer {
       builder
         .setUsesChronometer(false)
         .setShowWhen(false)
+      // The list is sorted by it: drawn again with its chip or without, a paused timer stays in its place.
+      if (state.savedAt > 0L) builder.setWhen(state.savedAt)
     }
 
     // Native notification shade action buttons.
@@ -561,7 +591,10 @@ internal object FocusLiveRenderer {
     val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
     val standsIn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && FocusOverlay.standsIn
     val at = if (NotificationManagerCompat.from(ctx).areNotificationsEnabled()) {
-      nextLook(shownSlots(ctx), System.currentTimeMillis(), standsIn, chipNeedsText)
+      val now = System.currentTimeMillis()
+      val shown = running(ctx, unsure = true)
+      val wrong = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && shown.any { chipDrawn[it.routine] == standsIn }
+      nextLook(shown, now, standsIn || wrong, chipNeedsText)
     } else {
       null
     }

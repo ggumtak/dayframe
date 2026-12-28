@@ -164,7 +164,11 @@ internal object FocusOverlay {
   /** The alarm: also notices that the pill may no longer be drawn over other apps. */
   fun lookAgain(context: Context) {
     val app = context.applicationContext
-    main.post { runCatching { refreshOnMain(app) } }
+    main.post {
+      // The pill first: a new process does not draw the chip and take it away again.
+      runCatching { refreshOnMain(app) }
+      runCatching { FocusLiveRenderer.redraw(app) }
+    }
   }
 
   fun show(context: Context, next: LiveState) {
@@ -178,6 +182,13 @@ internal object FocusOverlay {
     if (state != null) return
     state = saved
     fromBefore = true
+  }
+
+  /** Under the same lock: `ended` is over, unless something newer came meanwhile. */
+  fun takeOver(ended: LiveState, next: LiveState, fromBefore: Boolean) {
+    if (state !== ended) return
+    state = next
+    this.fromBefore = fromBefore
   }
 
   /** Under the same lock. A routine run stays: its engine keeps it, not the app's screens. */
@@ -209,14 +220,12 @@ internal object FocusOverlay {
     settle(app)
   }
 
-  /** Tells the notification when the pill came or went, so exactly one of pill and status-bar chip shows the timer. */
+  /** Makes the notifications fit the pill, so exactly one of pill and status-bar chip shows the timer. */
   private fun settle(app: Context) {
     watchLock(app, view != null)
     val ended = !appVisible && state?.let { pillEnded(it, System.currentTimeMillis()) } == true
-    val now = pillStandsIn(view != null, covered(app), ended, standsIn)
-    if (now == standsIn) return
-    standsIn = now
-    runCatching { FocusLiveRenderer.pillMoved(app) }
+    standsIn = pillStandsIn(view != null, covered(app), ended, standsIn)
+    runCatching { FocusLiveRenderer.matchChips(app) }
   }
 
   /** The lock screen lies over the pill, and shows the timer by its notification alone. */
@@ -248,6 +257,9 @@ internal object FocusOverlay {
 
   private fun place(app: Context) {
     if (state == null && !appVisible) runCatching { FocusLiveRenderer.returnPill(app) }
+    state?.takeIf { !appVisible && pillEnded(it, System.currentTimeMillis()) }?.let { ended ->
+      runCatching { FocusLiveRenderer.handOver(app, ended) }
+    }
     val current = state
     if (current == null) {
       activeSessionKey = null

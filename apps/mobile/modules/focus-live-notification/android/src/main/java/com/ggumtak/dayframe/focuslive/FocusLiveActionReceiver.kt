@@ -19,7 +19,6 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       return
     }
     if (intent?.action == ACTION_TICK) {
-      runCatching { FocusLiveRenderer.redraw(context) }
       FocusOverlay.lookAgain(context)
       return
     }

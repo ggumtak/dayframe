@@ -76,7 +76,15 @@ internal fun nextMinuteChange(state: LiveState, now: Long): Long {
   return state.targetEpochMs + (elapsed / 60_000L + 1) * 60_000L + 200L
 }
 
-private const val PAUSED_LOOK_MS = 5 * 60_000L
+/**
+ * Whether a notification that does not fit the pill is drawn again. A pill that goes always leaves the chip of its timer
+ * (`shownHere`). Else one swiped away, or left by an earlier process and over since, stays away. `posted`: whether it is
+ * there, null when Android gives no answer.
+ */
+internal fun drawAgain(chip: Boolean, shownHere: Boolean, posted: () -> Boolean?): Boolean =
+  chip && shownHere || posted() == true
+
+private const val PAUSED_LOOK_MS = 60_000L
 
 /**
  * When the timers (`shown`) are next looked after, or null for never. A chip that cannot count (`byText`) needs its
