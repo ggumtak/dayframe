@@ -1,32 +1,32 @@
 /** All in dp and dp a second, counted from where the finger came down. Sideways needs more than down. */
 const DOWN = { far: 30, fast: 400 };
 const ASIDE = { far: 56, fast: 600 };
-/** A quick flick must still have gone this far. */
+/** A quick flick must still have gone this far. This far to the other side before is a swipe taken back. */
 const FLICK = 12;
-/** Back this far from its farthest point, or this far to the other side before, a swipe was taken back. */
-const BACK = 16;
+/** So much nearer to where it began than at its farthest, or on its way back this fast, a swipe was taken back. */
+const BACK = { far: 16, fast: 400 };
 
-/** The farthest a finger went to each side and down, all at least 0. */
-export interface SwipePath { left: number; right: number; down: number }
+/** The farthest a finger went to each side, and from where it began. A way upwards is no way. */
+export interface SwipePath { left: number; right: number; away: number }
 
-export const swipeStart = (): SwipePath => ({ left: 0, right: 0, down: 0 });
+const away = (x: number, y: number) => Math.hypot(x, Math.max(0, y));
+
+export const swipeStart = (): SwipePath => ({ left: 0, right: 0, away: 0 });
 
 export function swipeOn(path: SwipePath, x: number, y: number): SwipePath {
-  return { left: Math.max(path.left, -x), right: Math.max(path.right, x), down: Math.max(path.down, y) };
+  return { left: Math.max(path.left, -x), right: Math.max(path.right, x), away: Math.max(path.away, away(x, y)) };
 }
 
 /**
- * Whether a finger that lets go at `x`, `y` closes the message: down, left or right, with whatever drift a thumb adds.
+ * Whether a finger that lets go at `x`, `y` closes the message: down, left or right, with whatever curve a thumb draws.
  * A swipe on its way back closes nothing.
  */
-export function swipeCloses(before: SwipePath, x: number, y: number, velocityX: number, velocityY: number): boolean {
-  const path = swipeOn(before, x, y);
+export function swipeCloses(path: SwipePath, x: number, y: number, velocityX: number, velocityY: number): boolean {
+  const now = away(x, y);
+  if (now === 0 || path.away - now > BACK.far) return false;
+  if ((x * velocityX + Math.max(0, y) * velocityY) / now < -BACK.fast) return false;
+  if (y > DOWN.far || (y > FLICK && velocityY > DOWN.fast)) return true;
   const side = Math.abs(x);
-  const outward = x < 0 ? -velocityX : velocityX;
-  const [farthest, opposite] = x < 0 ? [path.left, path.right] : [path.right, path.left];
-  const sideBack = farthest - side > BACK || opposite > BACK;
-  if (!sideBack && outward > -ASIDE.fast && (side > ASIDE.far || (outward > ASIDE.fast && side > FLICK))) return true;
-  // Mostly sideways and taken back: that it also came down a little does not count.
-  if (sideBack && Math.max(path.left, path.right) > path.down) return false;
-  return path.down - y <= BACK && velocityY > -DOWN.fast && (y > DOWN.far || (velocityY > DOWN.fast && y > FLICK));
+  if ((x < 0 ? path.right : path.left) > FLICK) return false;
+  return side > ASIDE.far || (side > FLICK && (x < 0 ? -velocityX : velocityX) > ASIDE.fast);
 }
