@@ -30,10 +30,16 @@ async function updateRows(call) {
     const query = new URLSearchParams({
       select: 'id,platform,runtime_version', order: 'created_at.desc,id.desc', limit: String(PAGE), offset: String(rows.length),
     });
-    const page = await readJson(await call('/rest/v1/app_updates?' + query), 'Reading the updates');
-    if (!page.length) return rows;
+    const response = await call('/rest/v1/app_updates?' + query, { headers: { Prefer: 'count=exact' } });
+    const page = await readJson(response, 'Reading the updates');
+    const total = Number(response.headers.get('content-range')?.split('/')[1] || NaN);
     rows.push(...page);
+    if (rows.length === total) break;
+    // A missing or repeated row would make an older update look like one of the newest two, or hide one.
+    if (!page.length || !(rows.length < total)) throw new Error('The list of updates is incomplete');
   }
+  if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error('The list of updates changed while it was read');
+  return rows;
 }
 
 async function manifestsOf(call, rows) {
@@ -62,20 +68,29 @@ async function storedFiles(call, folder) {
   }
 }
 
-async function plan(call) {
+async function plan(call, served) {
   const rows = await updateRows(call);
-  const manifests = await manifestsOf(call, keptUpdates(rows));
+  const kept = keptUpdates(rows);
+  if (served && !kept.some((row) => row.id === served)) throw new Error(`Update ${served} is not among the newest`);
+  const manifests = await manifestsOf(call, kept);
   const files = [];
   for (const folder of new Set(rows.map((row) => row.platform + '/' + row.runtime_version))) files.push(...await storedFiles(call, folder));
+  if (new Set(files.map((file) => file.path)).size !== files.length) throw new Error('The list of files changed while it was read');
   return { files, old: oldBundles(files, manifests) };
 }
 
 /**
  * Deletes the old bundles through the Storage API, which removes the stored bytes too (SQL would not).
- * `expected` refuses any other number of files; null lists them without deleting.
+ * `expected` refuses any other number of files; null lists them without deleting. `served` is an update that has
+ * to be among the kept ones. After five minutes it makes no further request.
  */
-export async function prune(call, { expected, log = console.log }) {
-  const { files, old } = await plan(call);
+export async function prune(request, { expected, served, log = console.log, now = Date.now }) {
+  const deadline = now() + 5 * 60_000;
+  const call = async (path, init) => {
+    if (now() > deadline) throw new Error('This takes too long');
+    return request(path, init);
+  };
+  const { files, old } = await plan(call, served);
   log(`${files.length} files (${mb(files)}) are stored; ${old.length} old bundles (${mb(old)}) are no longer needed.`);
   if (expected === null) {
     for (const file of old) log('  ' + file.path);
@@ -90,16 +105,16 @@ export async function prune(call, { expected, log = console.log }) {
     }), 'Deleting old bundles');
   }
   if (!old.length) return [];
-  const after = await plan(call);
+  const after = await plan(call, served);
   if (after.old.length) throw new Error(`${after.old.length} old bundles are still stored`);
   log(`Deleted ${old.length} old bundles; ${after.files.length} files (${mb(after.files)}) remain.`);
   return old;
 }
 
-/** For after a publish: the update is out, so a failure here is only a warning. */
-export async function pruneAfterPublish(call, log = console.log) {
+/** For after the update `served` is published and confirmed served: it is out, so a failure here is only a warning. */
+export async function pruneAfterPublish(call, served, log = console.log) {
   try {
-    await prune(call, { log });
+    await prune(call, { served, log });
   } catch (error) {
     log('::warning::The update is published, but old bundles were not cleaned up: ' + (error instanceof Error ? error.message : String(error)));
   }

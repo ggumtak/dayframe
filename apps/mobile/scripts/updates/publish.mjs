@@ -73,9 +73,11 @@ async function ensureBucket(call) {
 }
 
 async function upload(call, file, bytes) {
-  // A new address each time: the CDN can go on answering for a bundle that prune.mjs has deleted.
-  const head = await fetch(file.url + '?stored=' + randomUUID(), { method: 'HEAD', signal: AbortSignal.timeout(30_000) });
-  if (head.ok && Number(head.headers.get('content-length')) === file.size) return false;
+  // A bundle always goes up: prune.mjs deletes old ones, and the CDN can go on answering for them.
+  if (!file.objectPath.endsWith('.hbc')) {
+    const head = await fetch(file.url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) });
+    if (head.ok && Number(head.headers.get('content-length')) === file.size) return false;
+  }
   const response = await call(`/storage/v1/object/${BUCKET}/${file.objectPath}`, {
     method: 'POST', body: bytes,
     // Objects are named by content, so they never change once written.
@@ -199,7 +201,8 @@ async function main() {
     throw new Error(`The manifest endpoint answered HTTP ${served.status} without update ${id}. Is the api function deployed with the updates route?`);
   }
   console.log('The manifest endpoint serves it.');
-  await pruneAfterPublish(call);
+  if (body.includes(manifest)) await pruneAfterPublish(call, id);
+  else console.log('::warning::The manifest came back incomplete, so old bundles were not cleaned up.');
 }
 
 main().catch((error) => {

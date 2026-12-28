@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { keptUpdates, oldBundles } from './lib.mjs';
 import { prune, pruneAfterPublish } from './prune.mjs';
+import { service } from './service.mjs';
 
 const url = (path) => 'https://project.supabase.co/storage/v1/object/public/app-updates/' + path;
 const row = (id, runtime_version, platform = 'android') => ({ id, platform, runtime_version });
@@ -48,7 +49,8 @@ function project(updates, extra = [], page = 2) {
       assert.equal(query.get('order'), 'created_at.desc,id.desc');
       const from = Number(query.get('offset'));
       // The server may answer fewer rows than asked for.
-      return Response.json(updates.slice(from, from + page).map(([update, runtime]) => row(update, runtime)));
+      return Response.json(updates.slice(from, from + page).map(([update, runtime]) => row(update, runtime)),
+        { headers: { 'content-range': `${from}-${from + page - 1}/${updates.length}` } });
     }
     if (path === '/storage/v1/object/list/app-updates') {
       const names = [...stored].filter((name) => name.startsWith(body.prefix + '/')).sort().map((name) => name.slice(body.prefix.length + 1));
@@ -94,11 +96,59 @@ test('after a publish every failure is only a warning, and a failed read deletes
   for (const what of ['/rest/v1/app_updates?select=id%2C', '/rest/v1/app_updates?select=manifest', '/storage/v1/object/list', '/storage/v1/object/app-updates']) {
     const at = several(), before = [...at.stored], lines = [];
     const failing = async (path, init) => path.startsWith(what) ? new Response('{"message":"no"}', { status: 500 }) : at.call(path, init);
-    await pruneAfterPublish(failing, (line) => lines.push(line));
+    await pruneAfterPublish(failing, 'a4', (line) => lines.push(line));
     assert.match(lines.at(-1), /^::warning::The update is published, but .*HTTP 500/, what);
     assert.deepEqual([...at.stored], before, what);
   }
   const lines = [];
-  await pruneAfterPublish(async () => { throw new Error('offline'); }, (line) => lines.push(line));
+  await pruneAfterPublish(async () => { throw new Error('offline'); }, 'a4', (line) => lines.push(line));
   assert.match(lines[0], /^::warning::.*offline$/);
+});
+
+test('an update that is out but missing from the list stops the cleanup', async () => {
+  const at = several(), lines = [];
+  await pruneAfterPublish(at.call, 'a5', (line) => lines.push(line));
+  assert.match(lines[0], /^::warning::.*a5 is not among the newest$/);
+  await pruneAfterPublish(at.call, 'a2', (line) => lines.push(line));
+  assert.match(lines[1], /^::warning::/);
+  assert.equal(at.deletes(), 0);
+  await pruneAfterPublish(at.call, 'a4', log);
+  assert.equal(at.deletes(), 1);
+});
+
+test('a list that changes, repeats or ends early while it is read deletes nothing', async () => {
+  const change = (match, answer) => async () => {
+    const at = several();
+    const call = async (path, init) => path.startsWith(match) && !path.includes('select=manifest') ? answer(await at.call(path, init), path, init) : at.call(path, init);
+    await assert.rejects(prune(call, { log }), /incomplete|changed/);
+    assert.equal(at.deletes(), 0);
+  };
+  const rows = '/rest/v1/app_updates', files = '/storage/v1/object/list';
+  const list = (value, total) => Response.json(value, { headers: total ? { 'content-range': '0-1/' + total } : {} });
+  await change(rows, async (response) => list(await response.json()))();
+  await change(rows, async (response, path) => list(path.includes('offset=0') ? await response.json() : [], 5))();
+  await change(rows, async (response, path) => list(path.includes('offset=4') ? [row('a4', 'a')] : await response.json(), 5))();
+  await change(rows, async (response, path) => list(await response.json(), path.includes('offset=0') ? 5 : 3))();
+  let first = true;
+  await change(files, async (response, path, init) => {
+    const page = await response.json();
+    if (JSON.parse(init.body).offset !== 2 || !first) return Response.json(page);
+    first = false;
+    return Response.json([{ name: '1.hbc', id: '1', metadata: { size: 10 } }, ...page]);
+  })();
+});
+
+test('it gives up after five minutes', async () => {
+  const at = several();
+  let time = 0;
+  await assert.rejects(prune((...args) => { time += 60_000; return at.call(...args); }, { log, now: () => time }), /too long/);
+  assert.equal(at.deletes(), 0);
+});
+
+test('the key is not repeated in an error and does not follow a redirect', async (t) => {
+  assert.throws(() => service('https://project.supabase.co', 'secret\nkey'), (error) => !error.message.includes('secret'));
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (address, init) => { requests.push([address, init.redirect, init.headers.apikey]); return Response.json([]); });
+  await service('https://project.supabase.co/', 'sb_secret_a-b.c')('/x', { headers: { Prefer: 'y' } });
+  assert.deepEqual(requests, [['https://project.supabase.co/x', 'error', 'sb_secret_a-b.c']]);
 });
