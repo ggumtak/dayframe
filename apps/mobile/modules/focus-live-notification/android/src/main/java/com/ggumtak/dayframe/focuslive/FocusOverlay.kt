@@ -3,9 +3,12 @@ package com.ggumtak.dayframe.focuslive
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Application
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,6 +23,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.transition.AutoTransition
@@ -39,10 +43,11 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * The running timer as a floating pill over other apps, matching the top-left pill inside Dayframe:
+ * The running timer as a floating pill over other apps:
  * compact by default (progress ring, clock, pause/resume), expands horizontally on body tap to reveal
  * check/stop/open controls, and can be dragged down to a bottom close target to dismiss for the current session.
- * Hidden while Dayframe itself is on screen. Needs 다른 앱 위에 표시.
+ * Hidden while Dayframe itself is on screen. Needs 다른 앱 위에 표시. While it is there the timer's notification has no
+ * status-bar chip, and the chip is back as soon as it goes (`standsIn`).
  */
 internal object FocusOverlay {
   private const val ROUTINE_RECEIVER = "com.ggumtak.dayframe.focusguard.RoutineReceiver"
@@ -62,6 +67,11 @@ internal object FocusOverlay {
   @Volatile private var lifecycleWatched = false
 
   internal val isAppVisible: Boolean get() = appVisible
+
+  /** The pill shows the timer now, so the status bar does not. Written on the main thread only. */
+  @Volatile internal var standsIn = false
+    private set
+  private var lockWatch: BroadcastReceiver? = null
 
   private var view: LinearLayout? = null
   private var params: WindowManager.LayoutParams? = null
@@ -106,8 +116,8 @@ internal object FocusOverlay {
   fun allowed(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
   /**
-   * Follows Dayframe's own screens, so the pill steps aside while the app (and its own pill) is in front. Called as the
-   * process starts, before any screen, so none is missed; `inFront` is what to assume when it is called later.
+   * Follows Dayframe's own screens, so the pill steps aside while the app is in front. Called as the process
+   * starts, before any screen, so none is missed; `inFront` is what to assume when it is called later.
    */
   @Synchronized
   fun watch(app: Application, inFront: Boolean = false) {
@@ -150,6 +160,12 @@ internal object FocusOverlay {
     main.post { runCatching { refreshOnMain(app) } }
   }
 
+  /** The alarm: also notices that the pill may no longer be drawn over other apps. */
+  fun lookAgain(context: Context) {
+    val app = context.applicationContext
+    main.post { runCatching { refreshOnMain(app) } }
+  }
+
   fun show(context: Context, next: LiveState) {
     state = next
     fromBefore = false
@@ -188,6 +204,43 @@ internal object FocusOverlay {
   }
 
   private fun refreshOnMain(app: Context) {
+    place(app)
+    settle(app)
+  }
+
+  /** Tells the notification when the pill came or went, so exactly one of pill and status-bar chip shows the timer. */
+  private fun settle(app: Context) {
+    watchLock(app, view != null)
+    val ended = !appVisible && state?.let { pillEnded(it, System.currentTimeMillis()) } == true
+    val now = pillStandsIn(view != null, covered(app), ended, standsIn)
+    if (now == standsIn) return
+    standsIn = now
+    runCatching { FocusLiveRenderer.pillMoved(app) }
+  }
+
+  /** The lock screen lies over the pill, and shows the timer by its notification alone. */
+  private fun covered(app: Context): Boolean = runCatching {
+    !(app.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive ||
+      (app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+  }.getOrDefault(false)
+
+  private fun watchLock(app: Context, wanted: Boolean) {
+    if (wanted == (lockWatch != null)) return
+    lockWatch?.let { runCatching { app.unregisterReceiver(it) } }
+    lockWatch = null
+    if (!wanted) return
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent?) = settle(app)
+    }
+    val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_USER_PRESENT)
+    }
+    runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+      .onSuccess { lockWatch = receiver }
+  }
+
+  private fun place(app: Context) {
     if (state == null && !appVisible) runCatching { FocusLiveRenderer.returnPill(app) }
     val current = state
     if (current == null) {
@@ -384,7 +437,7 @@ internal object FocusOverlay {
   )
 
   /**
-   * Like Dayframe's own pill: an elevated neutral pill (res/values(-night)/colors.xml, copied from src/theme/tokens.ts)
+   * An elevated neutral pill (res/values(-night)/colors.xml, copied from src/theme/tokens.ts)
    * with the accent ring; the time turns accent on a break and muted while paused. Slightly translucent, so what is
    * underneath still shows through.
    */
@@ -528,7 +581,7 @@ internal object FocusOverlay {
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.START
-      // The top left, just under the status bar, where Dayframe shows its own pill.
+      // The top left, just under the status bar.
       x = saved.getInt("x", dp(app, 14f))
       y = saved.getInt("y", statusBarHeight(app) + dp(app, 6f))
     }
@@ -740,6 +793,7 @@ internal object FocusOverlay {
               performHapticFeedback(feedback)
               state?.let { dismissals(context).dismiss(it) }
               remove(context)
+              settle(context.applicationContext)
             } else {
               clampToScreen(context, wm, this, layout, save = true)
             }

@@ -99,6 +99,9 @@ internal data class LiveState(
  *
  * One UI shows a status-bar chip only for apps on Samsung's own list unless the notification carries the
  * `automation` extra below or the owner turned on Developer options > "모든 앱의 실시간 정보 보기".
+ *
+ * While the pill over other apps shows the timer (FocusOverlay.standsIn), the notification stays in the list without a
+ * chip. A workout has no pill and always keeps its chip.
  */
 internal object FocusLiveRenderer {
   private const val CHANNEL_ID = "focus-live-timer"
@@ -238,18 +241,40 @@ internal object FocusLiveRenderer {
     FocusOverlay.forgetReturnedFocus(context.applicationContext)
   }
 
+  private fun shownSlots(app: Context): List<LiveState> = listOf(false, true).mapNotNull { routine ->
+    // A routine's notification is drawn without JavaScript: it takes the accent the app saved last.
+    loadSlot(app, routine)?.let { if (routine) it.copy(accentColor = lastAccent(app)) else it }
+  }
+
   /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized
   fun redraw(context: Context) {
     val app = context.applicationContext
-    for (routine in listOf(false, true)) {
-      val saved = loadSlot(app, routine) ?: continue
-      // A routine's notification is drawn without JavaScript: it takes the accent the app saved last.
-      val state = if (routine) saved.copy(accentColor = lastAccent(app)) else saved
-      val running = !state.isPaused && (!state.isCountdown || state.targetEpochMs > System.currentTimeMillis())
-      if (running) post(app, state)
-    }
+    val now = System.currentTimeMillis()
+    // With the pill in place of the chip, nothing in the notification reads differently a minute later.
+    if (!FocusOverlay.standsIn) shownSlots(app).filter { !it.isPaused && !pillEnded(it, now) }.forEach { post(app, it) }
+    planTick(app)
   }
+
+  /** The pill over other apps came or went: the same notifications again, without or with their chip. */
+  @Synchronized
+  fun pillMoved(app: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
+    val now = System.currentTimeMillis()
+    for (state in shownSlots(app)) {
+      if (pillEnded(state, now)) continue
+      // A pill that goes always leaves the chip of its timer. Else one swiped away, or left by an earlier process and
+      // over since, stays away.
+      val always = !FocusOverlay.standsIn && state.routine in shownHere
+      if (always || isPosted(app, state.routine)) post(app, state)
+    }
+    planTick(app)
+  }
+
+  private fun isPosted(app: Context, routine: Boolean): Boolean = runCatching {
+    val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.activeNotifications.any { it.id == notificationId(routine) }
+  }.getOrDefault(false)
 
   /** Takes down the focus timer's notification (`routine` false) or the routine run's, never the other one. */
   @Synchronized
@@ -268,8 +293,8 @@ internal object FocusLiveRenderer {
     } else {
       // One left by an earlier process comes back through `returnPill`, if it really still runs.
       FocusOverlay.hide(app)
-      if (other == null) cancelTick(app)
     }
+    planTick(app)
     FocusOverlay.forgetDismissal(app, routine)
   }
 
@@ -304,11 +329,10 @@ internal object FocusLiveRenderer {
   fun canShow(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).areNotificationsEnabled() && channelOn(ctx)
 
   private fun post(ctx: Context, state: LiveState) {
-    cancelTick(ctx)
+    planTick(ctx)
     if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
     val now = System.currentTimeMillis()
     val byText = chipNeedsText && !state.isPaused
-    if (byText) scheduleTick(ctx, nextMinuteChange(state, now))
     NotificationManagerCompat.from(ctx).notify(notificationId(state.routine),
       notification(ctx, state, now, if (byText) minutesText(state, now) else null))
   }
@@ -379,7 +403,8 @@ internal object FocusLiveRenderer {
 
     val isPaused = state.isPaused
     val accentInt = accentInt(ctx, state.accentColor)
-    val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+    val canChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+    val liveChip = canChip && (state.workout || !FocusOverlay.standsIn)
 
     // One UI hides a Live Update that opens nothing, so this is always an activity.
     val contentPendingIntent = if (state.workout) openWorkout(ctx) else open(ctx, if (state.routine) "dayframe:///" else "dayframe:///focus")
@@ -415,7 +440,7 @@ internal object FocusLiveRenderer {
           putString(SAMSUNG_AUTOMATION_PACKAGE, ctx.packageName)
         })
       }
-    } else {
+    } else if (!canChip) {
       applyLegacyLayout(ctx, builder, state, now)
     }
 
@@ -463,7 +488,7 @@ internal object FocusLiveRenderer {
     }
 
     var notification = builder.build()
-    if (Build.VERSION.SDK_INT >= ANDROID_17) {
+    if (liveChip && Build.VERSION.SDK_INT >= ANDROID_17) {
       // If the metric template is refused for any reason, the plain promoted notification above still goes out.
       notification = runCatching { withTimerMetric(ctx, notification, state, now) }.getOrDefault(notification)
     }
@@ -524,17 +549,6 @@ internal object FocusLiveRenderer {
     return minutesLabel(minutes)
   }
 
-  /** The instant at which [minutesText] next reads differently. */
-  private fun nextMinuteChange(state: LiveState, now: Long): Long {
-    if (state.isCountdown) {
-      val left = (state.targetEpochMs - now).coerceAtLeast(0L)
-      val shown = (left + 59_999L) / 60_000L
-      return state.targetEpochMs - (shown - 1) * 60_000L + 200L
-    }
-    val elapsed = (now - state.targetEpochMs).coerceAtLeast(0L)
-    return state.targetEpochMs + (elapsed / 60_000L + 1) * 60_000L + 200L
-  }
-
   private fun tickIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
     ctx,
     REQ_TICK,
@@ -542,9 +556,16 @@ internal object FocusLiveRenderer {
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  private fun scheduleTick(ctx: Context, at: Long) {
+  /** The one alarm of both timers, for whichever needs it first. */
+  private fun planTick(ctx: Context) {
     val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    setAlarm(alarms, at, tickIntent(ctx))
+    val standsIn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && FocusOverlay.standsIn
+    val at = if (NotificationManagerCompat.from(ctx).areNotificationsEnabled()) {
+      nextLook(shownSlots(ctx), System.currentTimeMillis(), standsIn, chipNeedsText)
+    } else {
+      null
+    }
+    if (at != null) setAlarm(alarms, at, tickIntent(ctx)) else runCatching { alarms.cancel(tickIntent(ctx)) }
   }
 
   fun setAlarm(alarms: AlarmManager, at: Long, intent: PendingIntent) {
@@ -555,11 +576,6 @@ internal object FocusLiveRenderer {
     }.onFailure {
       runCatching { alarms.set(AlarmManager.RTC, at, intent) }
     }
-  }
-
-  private fun cancelTick(ctx: Context) {
-    val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    runCatching { alarms.cancel(tickIntent(ctx)) }
   }
 
   private fun applyLegacyLayout(ctx: Context, builder: NotificationCompat.Builder, state: LiveState, now: Long) {
