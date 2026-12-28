@@ -48,6 +48,7 @@ test('a swipe taken back closes nothing', () => {
   assert.equal(swipe([[24, 0], [-28, 0]], -800), false);
   assert.equal(swipe([[80, 0], [25, 15]], -900, 450), false);
   assert.equal(swipe([[15, 0], [-15, 0]], -900), false);
+  assert.equal(swipe([[40, 0], [0, 4], [-30, 19]], -900, 450), false);
   assert.equal(swipe([[80, 40], [66, 33]], -700, -350), false);
   assert.equal(swipe([[60, 70], [58, 30]], 0, -300), false);
   assert.equal(swipe([[75, 0], [62, 0]], -900), false);

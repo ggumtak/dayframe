@@ -25,8 +25,10 @@ export function swipeCloses(path: SwipePath, x: number, y: number, velocityX: nu
   const now = away(x, y);
   if (now === 0 || path.away - now > BACK.far) return false;
   if ((x * velocityX + Math.max(0, y) * velocityY) / now < -BACK.fast) return false;
-  if (y > DOWN.far || (y > FLICK && velocityY > DOWN.fast)) return true;
+  const crossed = (x < 0 ? path.right : path.left) > FLICK;
+  // A thumb that goes down may sway to both sides.
+  if (y > DOWN.far || (!crossed && y > FLICK && velocityY > DOWN.fast)) return true;
+  if (crossed) return false;
   const side = Math.abs(x);
-  if ((x < 0 ? path.right : path.left) > FLICK) return false;
   return side > ASIDE.far || (side > FLICK && (x < 0 ? -velocityX : velocityX) > ASIDE.fast);
 }
