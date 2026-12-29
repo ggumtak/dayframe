@@ -34,6 +34,8 @@ export const situationLabel = '필요했던 순간';
 export const actionLabel = { kept: '내가 한 일', missed: '다음에 할 일' };
 export const writeDown = '적어 두기';
 export const mayClose = '없으면 그냥 닫아도 돼요.';
+/** After its date. */
+export const leftUnsaved = '적던 한 줄이 남아 있어요.';
 export const written = '오늘의 한 줄을 남겼어요.';
 export const cleared = '한 줄을 지웠어요.';
 

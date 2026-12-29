@@ -30,6 +30,12 @@ export function parseEditDrafts(raw: string): EditDrafts {
       ? [[key, { from: draft.from, text: draft.text.slice(0, MAX_CHARS) }]] : []));
 }
 
+/** The latest day before `today` whose 오늘의 한 줄 was begun and left. */
+export function lastUnsavedEvening(drafts: EditDrafts, today: string): string | undefined {
+  return Object.keys(drafts).flatMap((key) => /^evening:(\d{4}-\d{2}-\d{2}):(situation|action)$/.exec(key)?.[1] ?? [])
+    .filter((day) => day < today).sort().at(-1);
+}
+
 /** `before` itself when nothing changes, so it is not written again. A blank or unchanged text is no draft. */
 export function putEditDraft(before: EditDrafts, key: string, draft: EditDraft | null): EditDrafts {
   const old = before[key];

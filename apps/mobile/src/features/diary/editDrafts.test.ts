@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { type Insight } from '../insights/model.ts';
 import { saveInsightDraft } from '../insights/resolutionDraft.ts';
 import { recordKeys } from '../sync/records.ts';
-import { NEW_RESOLUTION, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
+import { lastUnsavedEvening, NEW_RESOLUTION, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
 
 const key = 'insight:a';
 const saved = '걷기는 아침이 낫다';
@@ -59,4 +59,13 @@ test('only whole drafts come back from the phone', () => {
 
 test('an edit draft stays on this phone', () => {
   assert.ok(!recordKeys.includes('dayframe-edit-drafts-v1'));
+});
+
+test('the fields beside an insight and the evening blanks are kept too, and an evening left behind is found', () => {
+  const draft = { from: '', text: '글' };
+  const drafts = parseEditDrafts(JSON.stringify({ 'moment:a': draft, 'meaning:box': draft, 'capture:words': draft, 'other:a': draft,
+    'evening:2026-12-25:action': draft, 'evening:2026-12-27:situation': draft, 'evening:2026-12-28:mode': draft, 'evening:2026-12-29:action': draft }));
+  assert.equal(Object.keys(drafts).length, 7);
+  assert.equal(lastUnsavedEvening(drafts, '2026-12-29'), '2026-12-27');
+  assert.equal(lastUnsavedEvening(drafts, '2026-12-25'), undefined);
 });

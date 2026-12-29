@@ -79,6 +79,15 @@ const scenes = [
     await restart(page);
     await value(page, NEXT, '답하기 전에 물 마시기');
   }],
+  // Begun two evenings ago and left: still reachable from today's.
+  ['evening-left', '/resolution/evening', TUESDAY, async (page) => {
+    await page.getByText(/적던 한 줄이 남아 있어요/).filter({ visible: true }).click();
+    await value(page, WHEN, '말이 빨라졌을');
+    await button(page, '적어 두기').click();
+    await value(page, WHEN, '');
+    assert.equal((await lineOf(page, '2026-12-27')).situation, '말이 빨라졌을');
+    assert.equal(await page.getByText(/적던 한 줄이 남아 있어요/).filter({ visible: true }).count(), 0);
+  }, { storage: { ...storage, [drafts]: JSON.stringify({ 'evening:2026-12-27:situation': { from: '', text: '말이 빨라졌을' } }) } }],
   ['evening-past', '/resolution/evening?day=2026-12-25', TUESDAY, async (page) => {
     await seen(page, '그날, 이 말이 필요했던 순간은?').waitFor({ timeout: 4000 });
     await value(page, NEXT, '물 한 잔 마시고 쉬기');

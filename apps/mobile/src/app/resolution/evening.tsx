@@ -1,11 +1,12 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button, Card, Loading, safeBack, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { DraftField, type DraftFieldHandle } from '@/features/diary/DraftField';
-import { useEditDraft } from '@/features/diary/editDrafts';
+import { useEditDraft, useUnsavedEvening } from '@/features/diary/editDrafts';
+import { formatDiaryDay } from '@/features/diary/model';
 import * as copy from '@/features/insights/copy';
 import { activeResolution } from '@/features/insights/model';
 import { NoResolution, Saying, SayingScreen } from '@/features/insights/SayingScreen';
@@ -14,6 +15,7 @@ import { useResolutionsReady } from '@/features/insights/useDaily';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
+import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, space, type, useTheme } from '@/theme';
@@ -59,6 +61,7 @@ function Evening({ day, past, resolutionId, written, saying, onBegin }: {
   const { open: openMode, typed: typedMode, finish: finishMode } = useEditDraft(showMode);
   const savedMode = written?.kept === false ? 'missed' : 'kept';
   useLayoutEffect(() => { openMode(`evening:${day}:mode`, savedMode); }, [openMode, day, savedMode]);
+  const unsaved = useUnsavedEvening(day);
   const other = mode === 'kept' ? 'missed' : 'kept';
 
   const save = () => {
@@ -103,6 +106,14 @@ function Evening({ day, past, resolutionId, written, saying, onBegin }: {
           <Txt variant="small" tone="muted">{copy.switchTo[other]}</Txt>
         </Pressable>
       </Card>
+      {unsaved && !past ? (
+        <Pressable accessibilityRole="button" onPress={() => { haptic.tap(); router.push({ pathname: '/resolution/evening', params: { day: unsaved } }); }}
+          style={({ pressed }) => [styles.switch, pressed && { opacity: 0.6 }]}>
+          <Txt variant="small" style={{ color: colors.accentText }}>
+            {formatDiaryDay(Temporal.PlainDate.from(unsaved), Temporal.PlainDate.from(day))} · {copy.leftUnsaved}
+          </Txt>
+        </Pressable>
+      ) : null}
     </SayingScreen>
   );
 }

@@ -5,7 +5,7 @@ import { claimedAccountId } from '@/data/client';
 import { createLocalStore } from '@/lib/localStore';
 import { warnLocalWrite } from '@/lib/toast';
 
-import { type EditDraftKey, type EditDrafts, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel';
+import { type EditDraftKey, type EditDrafts, lastUnsavedEvening, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel';
 
 /** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. On this phone only: never synced, never in a backup. */
 const editDrafts = createLocalStore<EditDrafts>({
@@ -25,6 +25,8 @@ export function useHasEditDraft(keys: EditDraftKey[]): boolean {
   const drafts = editDrafts.useValue();
   return keys.some((key) => !!drafts[key]);
 }
+
+export const useUnsavedEvening = (today: string): string | undefined => lastUnsavedEvening(editDrafts.useValue(), today);
 
 /** With the entries deleted here their drafts go too. Gives back what puts them back, for 실행 취소. */
 export function dropEditDrafts(keys: EditDraftKey[]): () => void {
