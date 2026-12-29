@@ -196,6 +196,10 @@ function command(user) {
       commandAction('complete_task', id(split[2])), commandAction('promote_subtask', id(split[1]))] };
   }
 
+  if (requestText === '빨래 널기 추가해 줘') {
+    return { intent: 'apply', reply: '추가할게요.', actions: [commandAction('add_task', '', [['title', '빨래 널기']])] };
+  }
+
   if (requestText === '화면 보기 설정을 정리해 줘') {
     const settings = { today_view: 'matrix', today_sort: 'manual', upcoming_view: 'month', new_task_date: 'none',
       quick_add_presets: '오늘 | 내일 | 저녁 7시', focus_mode: 'stopwatch', plan_day_window: '08:30-24:00' };

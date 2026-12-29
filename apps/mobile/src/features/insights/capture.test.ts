@@ -44,6 +44,7 @@ test('실행 취소 of 새로 적기 has the shared text once, as it was edited 
   assert.deepEqual([short('예전 글\n\n새 글!', '새 글!'), short('새 글!\n\n예전 글', '새 글!')], ['예전 글\n\n새 글!', '새 글!\n\n예전 글']);
   assert.deepEqual([short('예전 글\n\n새 글!!', '새 글!'), short('예전 새 글!', '새 글!')], ['예전 글\n\n새 글!!\n\n새 글!', '예전 새 글!\n\n새 글!'], 'only a part of one');
   assert.equal(short('예전 글\n\n새 글! ', '새 글!'), '예전 글\n\n새 글! ', 'a space at the end makes no other text');
+  assert.equal(short('예전 글\n\n새 글! \n\n다른 글', '새 글!'), '예전 글\n\n새 글! \n\n다른 글', 'nor one before the next block');
   // `$&` is text like any other.
   assert.equal(text(before, quote + ' $& $1'), '예전 글\n\n' + quote + ' $& $1');
 });

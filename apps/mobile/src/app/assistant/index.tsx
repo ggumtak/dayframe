@@ -223,8 +223,8 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
     statusTone = 'faint';
   }
 
-  const preview = isRunning
-    ? (pendingPrompt ? collapsePreview(pendingPrompt) : '답변을 준비하고 있어요')
+  const preview = pendingPrompt ? collapsePreview(pendingPrompt)
+    : isRunning ? '답변을 준비하고 있어요'
     : lastMsg
       ? collapsePreview(lastMsg.text)
       : '할 일 수정 · 탭 정리 · 집중 시작';
@@ -412,7 +412,7 @@ export default function AssistantHub() {
                 isLast={isLastRow}
                 isRunning={isRunning}
                 pendingDraftCount={pendingDraftCount}
-                pendingPrompt={roomState.pendingPrompt}
+                pendingPrompt={roomState.pendingPrompt || (roomState.waiting.at(-1)?.text ?? '')}
                 onOpen={openRoom} />
             );
           })}
