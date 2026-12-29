@@ -20,7 +20,7 @@ export type SettingsDomain = (typeof SETTINGS_DOMAINS)[number]['id'];
 
 export type SettingsScreenId =
   | 'account' | 'appearance' | 'tabBar' | 'today' | 'gestures' | 'focus' | 'focusBlock' | 'reminders' | 'aiKey' | 'mcp'
-  | 'data' | 'keyboard' | 'appUpdate' | 'planning';
+  | 'data' | 'keyboard' | 'appUpdate' | 'planning' | 'lockScreen';
 
 export interface SettingsScreen {
   id: SettingsScreenId;
@@ -43,6 +43,10 @@ export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
   { id: 'account', title: '계정', route: '/settings/account', icon: 'user', domain: null, keywords: ['계정', '프로필', 'account'] },
   { id: 'appearance', title: '화면 테마 · 표시', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance', '화면 · 탐색'], formerly: ['테마 및 화면'] },
   { id: 'tabBar', title: '아래 탭 · 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar', '화면 · 탐색'], formerly: ['탭 바 및 시작 화면'] },
+  {
+    id: 'lockScreen', title: '잠금화면 다짐', route: '/resolution/lock-screen', icon: 'lock', domain: 'display', androidOnly: true,
+    keywords: ['잠금 화면', '배경화면', '하루의 다짐', 'wallpaper', 'lock screen'],
+  },
   { id: 'today', title: '할 일 · 시간 기준', route: '/settings/today', icon: 'sun', domain: 'tasks', keywords: ['오늘', '할 일', '시간', '날짜', '출근', '쉬는 날'] },
   { id: 'gestures', title: '빠른 추가 · 밀기 동작', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'], formerly: ['빠른 추가 · 제스처'] },
   { id: 'focus', title: '집중 타이머 · 소리 · 알림', route: '/settings/focus', icon: 'target', domain: 'focus', keywords: ['집중', '타이머', 'focus', 'timer'] },
@@ -81,6 +85,8 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'appearance', label: '강조색', keywords: ['색상', '포인트 색', '파랑', '남색', '노랑', '무채색', '블루', '인디고', '민트', '앰버', '모노', 'accent', 'color'] },
   { screen: 'appearance', label: '완료 효과', keywords: ['에일리', '체크', '반짝임', '축하', '애니메이션', '미리보기'] },
   { screen: 'appearance', label: '화면 간격', keywords: ['목록 밀도', '표시 밀도', '컴팩트', '좁게', '여유롭게', '간격', 'density', '화면 미리보기'] },
+
+  { screen: 'lockScreen', label: '잠금화면에 적용하기', keywords: ['잠금화면 배경', '배경화면', '창문 빛', '내 사진', '다짐'] },
 
   { screen: 'tabBar', label: '탭 표시 · 숨김', at: '탭 구성', keywords: ['숨긴 탭', '탭 숨기기', '하단 메뉴', '탭 구성'] },
   { screen: 'tabBar', label: '탭 순서', at: '탭 구성', keywords: ['순서 바꾸기', '탭 이동'] },

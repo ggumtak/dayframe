@@ -4,6 +4,7 @@
 //   node scripts/font/myeongjo.mjs [C:/Windows/Fonts/NotoSerifKR-VF.ttf]
 //
 // The result carries its own name: "Noto" is a trademark and "Source" (Adobe's original) a Reserved Font Name.
+import { Buffer } from 'node:buffer';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

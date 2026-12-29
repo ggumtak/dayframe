@@ -258,6 +258,7 @@ async function checkBackground(): Promise<void> {
       habits: [{ id: 'h', name: '물', cadence: 'daily' as const, target_count: 8, timezone: 'Asia/Seoul', date: '2026-11-21', todayCount: 5, progress: 5 }],
       focus: { running: { id: 'f', startedAt: '2026-11-21T08:50:00Z', plannedSeconds: 1500 }, date: '2026-11-21', count: 1, seconds: 1500 },
       calendar: { '2026-11-21': 2, '2026-11-30': 1 },
+      resolution: { text: '천천히, 끝까지.', yesterday: { '2026-11-21': '서두르다 멈췄어요.' }, done: [] },
     };
     for (const snapshot of [full, { ...full, tasks: [], habits: [], focus: null }, { signedIn: false, tasks: [] }]) {
       for (const name of Object.values(WIDGETS)) {

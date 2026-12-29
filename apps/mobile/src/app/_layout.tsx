@@ -35,6 +35,7 @@ import { PlanningActiveBanner, usePlanningBannerShown } from '@/features/plannin
 import { PlanningBridge } from '@/features/planning/PlanningBridge';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
+import { ResolutionBridge } from '@/features/widget/ResolutionBridge';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { AutoUpdate } from '@/features/update/AutoUpdate';
 import { UpdateProvider } from '@/features/update/useUpdate';
@@ -88,6 +89,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="settings/account" options={{ title: '계정' }} />
         <Stack.Screen name="appearance" options={{ title: '화면 테마 · 표시' }} />
         <Stack.Screen name="tab-bar" options={{ title: '아래 탭 · 시작 화면' }} />
+        <Stack.Screen name="resolution/lock-screen" options={{ title: '잠금화면 다짐' }} />
         <Stack.Screen name="settings/today" options={{ title: '할 일 · 시간 기준' }} />
         <Stack.Screen name="settings/gestures" options={{ title: '빠른 추가 · 밀기 동작' }} />
         <Stack.Screen name="settings/focus" options={{ title: '집중 타이머 · 소리 · 알림' }} />
@@ -134,6 +136,7 @@ function SignedInShell() {
       <FocusLiveNotificationBridge />
       <RoutineReconcile />
       <PlanningBridge />
+      <ResolutionBridge />
       <MeditationTopBar />
       <PlanningActiveBanner belowTopBar={topBarVisible} />
       <View style={{ flex: 1 }}>

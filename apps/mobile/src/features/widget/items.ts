@@ -58,6 +58,8 @@ export interface WidgetSnapshot {
   calendarOffset?: number;
   /** Currently tapped day ("YYYY-MM-DD") shown in the Calendar widget's inline agenda strip. */
   calendarSelectedDate?: string | null;
+  /** The 다짐 widget's; null while none is chosen. */
+  resolution?: import('./resolution').WidgetResolution | null;
   /** A short note for the header, such as a failed completion. */
   notice?: string | null;
   repairs?: import('./capture').Repair[];

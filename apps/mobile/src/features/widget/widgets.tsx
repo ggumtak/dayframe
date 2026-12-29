@@ -1,10 +1,11 @@
 import { kindCopy } from '../tasks/taskKindCopy';
-import { FlexWidget, ListWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
+import { FlexWidget, ListWidget, OverlapWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 
 import { type AccentId, accentPalette, DEFAULT_ACCENT } from '../settings/palettes';
 import type { StartOfWeek } from '../settings/prefs';
 import type { TodayWidgetItem, UpcomingRow, WidgetRow } from './items';
 import { ACTIONS } from './names';
+import type { ResolutionFace } from './resolution';
 import type { Priority } from '@/lib/shared';
 import { priorityMark, taskA11yLabel } from '../tasks/priority';
 import { BASES, type BaseColors } from '../../theme/tokens';
@@ -155,6 +156,7 @@ const SIGNED_OUT = {
   habits: '앱에서 로그인하면 습관이 보여요.',
   focus: '앱에서 로그인하면 집중을 시작할 수 있어요.',
   calendar: '앱에서 로그인하면 일정이 보여요.',
+  resolution: '앱에서 로그인하면 다짐이 보여요.',
 } as const;
 
 function SectionLabel({ label, danger, palette, uri, actionLabel, actionClick, actionData }: {
@@ -688,3 +690,74 @@ function Calendar({
   );
 }
 export const calendarWidget = (props: CalendarWidgetProps) => both(Calendar, props);
+
+// ---- 다짐
+
+interface Wall { from: Hex; to: Hex; light: Hex; shine: number; text: Hex; muted: Hex; line: Hex }
+/** 창가의 빛: window light on a warm grey wall, the same wall in a dark room, and the blue-grey of the evening. */
+const WALLS = {
+  day: { from: '#DCD8D1', to: '#CCC4BA', light: '#FBF4E6', shine: 0.5, text: '#2B2A28', muted: '#5F5A53', line: '#B3AAA0' },
+  dim: { from: '#35322E', to: '#282522', light: '#E8D9BD', shine: 0.06, text: '#EFEAE1', muted: '#B0A89D', line: '#4E4943' },
+  night: { from: '#2A303B', to: '#1D222B', light: '#A9BAD6', shine: 0.05, text: '#ECEEF2', muted: '#A4ADBB', line: '#5A6474' },
+} as const satisfies Record<string, Wall>;
+
+/** Eight panes leaning over the wall, each drawn three times a little smaller, which softens its edge. */
+function windowLight({ light, shine }: Wall): string {
+  const panes = [0, 1.5, 3].flatMap((inset) => [0, 1].flatMap((column) => [0, 1, 2, 3].map((row) => {
+    const width = 62 - inset * 2, height = 33 - inset * 2;
+    return `<rect x="${column * 66 + inset}" y="${row * 37 + inset}" width="${width}" height="${height}" rx="2" fill="${light}" fill-opacity="${((shine / 3) * (1 - row * 0.17)).toFixed(3)}"/>`;
+  })));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="170" viewBox="0 0 320 170"><g transform="translate(166 6) rotate(5) skewX(-10)">${panes.join('')}</g></svg>`;
+}
+
+/** Smaller for a longer sentence, so it is cut as late as possible. */
+const sentenceSize = (text: string) => (text.length <= 22 ? 20 : text.length <= 48 ? 17 : 15);
+const myeongjo = { fontFamily: 'DayframeMyeongjo', fontWeight: '400' } as const;
+
+function ResolutionCard({ face, wall }: { face: ResolutionFace; wall: Wall }) {
+  const evening = face.kind === 'evening';
+  const uri = evening ? 'dayframe:///resolution/evening' : face.kind === 'none' ? 'dayframe:///diary?section=insight' : 'dayframe:///';
+  return (
+    <OverlapWidget
+      clickAction="OPEN_URI" clickActionData={{ uri }} accessibilityLabel={face.kind === 'day' ? face.text + ', 앱에서 다짐 보기' : undefined}
+      style={{ height: 'match_parent', width: 'match_parent', borderRadius: RADIUS, overflow: 'hidden', backgroundGradient: { from: wall.from, to: wall.to, orientation: 'TL_BR' } }}>
+      <SvgWidget svg={windowLight(wall)} style={{ height: 'match_parent', width: 'match_parent' }} />
+      <FlexWidget style={{ height: 'match_parent', width: 'match_parent', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>
+        {face.kind === 'signedOut' ? <TextWidget text={SIGNED_OUT.resolution} style={{ fontSize: 13, color: wall.muted }} />
+          : face.kind === 'none' ? (
+            <>
+              <TextWidget text="아직 고른 다짐이 없어요." style={{ ...myeongjo, fontSize: 18, color: wall.text }} />
+              <TextWidget text="눌러서 고를 수 있어요." style={{ fontSize: 12, color: wall.muted, marginTop: 6 }} />
+            </>
+          ) : face.kind === 'evening' ? (
+            <>
+              <TextWidget text="오늘, 이 말이 필요했던 순간은?" maxLines={2} style={{ ...myeongjo, fontSize: 18, color: wall.text }} />
+              <TextWidget text={face.text} maxLines={1} truncate="END" style={{ ...myeongjo, fontSize: 13, color: wall.muted, marginTop: 6 }} />
+              <FlexWidget style={{ marginTop: 12, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: wall.line }}>
+                <TextWidget text="한 줄 적기" style={{ fontSize: 13, color: wall.text }} />
+              </FlexWidget>
+            </>
+          ) : (
+            <>
+              <TextWidget text={face.text} maxLines={face.yesterday ? 2 : 4} truncate="END"
+                style={{ ...myeongjo, fontSize: sentenceSize(face.text), color: wall.text }} />
+              {face.yesterday ? (
+                <>
+                  <FlexWidget style={{ width: 28, height: 1, backgroundColor: wall.line, marginTop: 10, marginBottom: 8 }} />
+                  <TextWidget text="어제 적은 한 줄" style={{ fontSize: 11, color: wall.muted }} />
+                  <TextWidget text={face.yesterday} maxLines={1} truncate="END" style={{ fontSize: 13, color: wall.text, marginTop: 2 }} />
+                </>
+              ) : null}
+            </>
+          )}
+      </FlexWidget>
+    </OverlapWidget>
+  );
+}
+export const resolutionWidget = ({ face }: { face: ResolutionFace }) => {
+  const evening = face.kind === 'evening';
+  return {
+    light: <ResolutionCard face={face} wall={evening ? WALLS.night : WALLS.day} />,
+    dark: <ResolutionCard face={face} wall={evening ? WALLS.night : WALLS.dim} />,
+  };
+};

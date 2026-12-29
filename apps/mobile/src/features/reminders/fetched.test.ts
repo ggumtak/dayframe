@@ -27,7 +27,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
     quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
     noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
-    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget };
+    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget };
   export const upcomingWidget = ({ rows }) => rows.flatMap(row => row.id ?? row.task?.id ?? []);
   export const registerWidgetTaskHandler = run => { state.widget = run; };
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = {}, AppState = { addEventListener() {} },
@@ -44,7 +44,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const cancelScheduledNotificationAsync = async id => { if (state.alerts.delete(id)) state.log.push('-' + id); };
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'react',
-  'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '../../../modules/apk-installer', '@/features/sync/storage', '@/features/focus/prefs',
+  'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '../../../modules/resolution-wall', '../../../modules/apk-installer', '@/features/sync/storage', '@/features/focus/prefs',
   '@/features/focus/extend', '@/features/focus/rest', '@/features/focus/release', '@/features/settings/accountPreferences', '@/features/settings/prefsStore',
   '@/lib/alerts', '@/lib/api', '@/lib/auth', '@/lib/ids', '@/lib/toast', './widgets']);
 const { state } = await import(mock);

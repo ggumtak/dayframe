@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recordStorage } from '@/features/sync/storage';
 import { requestWidgetUpdate, type WidgetTaskHandler } from 'react-native-android-widget';
 
+import resolutionWall from '../../../modules/resolution-wall';
 import widgetQuickAdd from '../../../modules/widget-quick-add';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from '@/data/overdue';
 import {
@@ -42,8 +43,9 @@ import {
 import { externalChange, widgetAlerts } from './events';
 import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
+import { EVENING_HOUR, resolutionFace, type WidgetResolution } from './resolution';
 import { unclaimedCopy } from './unclaimedCopy';
-import { calendarWidget, focusWidget, habitsWidget, quickAddWidget, todayWidget, upcomingWidget } from './widgets';
+import { calendarWidget, focusWidget, habitsWidget, quickAddWidget, resolutionWidget, todayWidget, upcomingWidget } from './widgets';
 
 const ACCENT_KEY = 'dayframe-accent';
 const FOCUS_PREFS_KEY = 'dayframe-focus-prefs';
@@ -167,6 +169,11 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
         primaryMinutes: prefs.focusPrimaryMinutes,
       });
     }
+    case WIDGETS.resolution: {
+      const hour = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(zone).hour;
+      const day = logicalToday(zone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
+      return resolutionWidget({ face: resolutionFace(snapshot, day, hour, dayStartHour) });
+    }
     case WIDGETS.quickAdd:
       return quickAddWidget({ accent, focusMinutes: prefs.focusPrimaryMinutes, notice, repairId: snapshot.repairs?.[0]?.id });
     case WIDGETS.calendar: {
@@ -245,6 +252,8 @@ export async function saveWidget(
   } = {},
 ): Promise<void> {
   const taskById = tasks && extra.projectName ? new Map(tasks.map((item) => [item.id, item])) : null;
+  // Signed out: the lock screen lets go of the 다짐 too.
+  if (!tasks) void resolutionWall?.forget().catch(() => {});
   await update((previous) => (tasks ? {
     signedIn: true,
     tasks: snapshotTasks(tasks, Date.now(), {
@@ -263,7 +272,15 @@ export async function saveWidget(
     calendarOffset: previous.calendarOffset,
     calendarSelectedDate: previous.calendarSelectedDate,
     repairs: previous.repairs,
+    resolution: previous.resolution,
   } : { signedIn: false, tasks: [] }));
+}
+
+/** The 다짐 for its widget. Written only when it changed, since every write draws all widgets. */
+export async function saveResolution(resolution: WidgetResolution | null): Promise<void> {
+  const { resolution: saved } = await readSnapshot();
+  if (saved !== undefined && JSON.stringify(saved) === JSON.stringify(resolution)) return;
+  await update((previous) => ({ ...previous, resolution }), false);
 }
 
 /** Applies a completion or reschedule made outside the app to the widgets. */
@@ -1198,6 +1215,8 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
   }
   let snapshot = await readSnapshot();
   renderWidget(drawWidget(name, snapshot, Date.now(), prefs));
+  // Also right after it is placed, when no app start has set its alarms yet.
+  if (name === WIDGETS.resolution) resolutionWall?.setTurns(prefs.dayStartHour, EVENING_HOUR);
   if ((widgetAction === 'WIDGET_UPDATE' || widgetAction === 'WIDGET_ADDED')
     && (name === WIDGETS.today || name === WIDGETS.upcoming || name === WIDGETS.calendar || name === WIDGETS.habits)) {
     snapshot = await fetched(snapshot, name === WIDGETS.habits);

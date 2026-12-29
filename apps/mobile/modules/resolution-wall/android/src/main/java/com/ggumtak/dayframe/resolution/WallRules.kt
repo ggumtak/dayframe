@@ -1,0 +1,134 @@
+package com.ggumtak.dayframe.resolution
+
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.sin
+
+/** How the window's light lies on one day: shares of the picture's width and height, degrees, and 0..1 warmth. */
+internal data class Light(val x: Float, val y: Float, val turn: Float, val warmth: Float)
+
+/** Text broken into lines at `size`, a share of the picture's width. */
+internal data class Setting(val lines: List<String>, val size: Float)
+
+/** What the picture looks like and when the next one is due, apart from Android so it can be tested. */
+internal object WallRules {
+  /** The picture changes in the early morning, seldom in front of the owner's eyes. */
+  const val NEW_LIGHT_HOUR = 5
+  const val LINE_HEIGHT = 1.55f
+  private const val LINE_WIDTH = 0.76f
+  /** How much of the height the text may take, below the clock and above the notifications. */
+  private const val TEXT_HEIGHT = 0.28f
+  private val SIZES = floatArrayOf(0.062f, 0.057f, 0.052f, 0.047f, 0.043f, 0.039f, 0.036f)
+  private const val SENTENCE_END = ".!?…。"
+  private const val CLOSING = "\"'”’」』)"
+
+  fun light(day: Long): Light {
+    fun wave(step: Double, start: Double) = sin(day * step + start).toFloat()
+    return Light(wave(0.9, 0.3) * 0.035f, wave(0.7, 1.9) * 0.022f, wave(0.53, 0.8) * 1.6f, 0.5f + wave(0.37, 2.4) * 0.5f)
+  }
+
+  /** The day a picture drawn at `now` belongs to, counted in days since 1970. */
+  fun pictureDay(now: Long, zone: TimeZone): Long =
+    Math.floorDiv(now + zone.getOffset(now) - NEW_LIGHT_HOUR * 3_600_000L, 86_400_000L)
+
+  /** The next time the clock in `zone` shows `hour`:00, strictly after `now`. */
+  fun next(now: Long, hour: Int, zone: TimeZone): Long {
+    val at = Calendar.getInstance(zone).apply {
+      timeInMillis = now
+      set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+    if (at.timeInMillis <= now) at.add(Calendar.DAY_OF_YEAR, 1)
+    return at.timeInMillis
+  }
+
+  /**
+   * The largest type that holds the text in a calm block; a very long one ends in "…". `measure` gives a line's width at
+   * size 1. `ratio` is the picture's height over its width.
+   */
+  fun fit(text: String, ratio: Float, measure: (String) -> Float): Setting {
+    for (size in SIZES) {
+      val room = (TEXT_HEIGHT * ratio / (size * LINE_HEIGHT)).toInt()
+      val lines = lines(text, LINE_WIDTH / size, measure)
+      if (lines.size <= if (size >= 0.047f) minOf(4, room) else room) return Setting(lines, size)
+    }
+    val size = SIZES.last()
+    val width = LINE_WIDTH / size
+    val room = maxOf(1, (TEXT_HEIGHT * ratio / (size * LINE_HEIGHT)).toInt())
+    val kept = lines(text, width, measure).take(room).toMutableList()
+    var last = kept.last().trimEnd(',', '.', ' ')
+    while (last.length > 1 && measure("$last…") > width) last = last.dropLast(if (last.last().isLowSurrogate()) 2 else 1).trimEnd()
+    kept[kept.lastIndex] = "$last…"
+    return Setting(kept, size)
+  }
+
+  /** Korean breaks between words, best after a sentence, in lines of about the same length. The owner's own line breaks stay. */
+  fun lines(text: String, width: Float, measure: (String) -> Float): List<String> =
+    text.split('\n').flatMap { part ->
+      val words = part.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.flatMap { pieces(it, width, measure) }
+      if (words.isEmpty()) emptyList() else paragraph(words, width, measure)
+    }
+
+  /** A word wider than a line, such as a link, is cut where it must be. */
+  private fun pieces(word: String, width: Float, measure: (String) -> Float): List<String> {
+    if (measure(word) <= width) return listOf(word)
+    val out = mutableListOf<String>()
+    var line = StringBuilder()
+    var at = 0
+    while (at < word.length) {
+      val next = at + Character.charCount(word.codePointAt(at))
+      val char = word.substring(at, next)
+      if (line.isNotEmpty() && measure(line.toString() + char) > width) { out += line.toString(); line = StringBuilder() }
+      line.append(char)
+      at = next
+    }
+    out += line.toString()
+    return out
+  }
+
+  private fun paragraph(words: List<String>, width: Float, measure: (String) -> Float): List<String> {
+    // Beyond this many words it is a long text, where filling the lines matters more than balancing them.
+    val fewest = filled(words, width, measure)
+    if (words.size > 60 || fewest.size == 1) return fewest
+    val best = listOf(fewest.size, fewest.size + 1).mapNotNull { count -> balanced(words, count, width, measure) }
+      .minByOrNull { (lines, cost) -> cost + if (lines.size > fewest.size) 0.25f else 0f }
+    return best?.first ?: fewest
+  }
+
+  private fun filled(words: List<String>, width: Float, measure: (String) -> Float): List<String> {
+    val lines = mutableListOf(words[0])
+    for (word in words.drop(1)) {
+      val longer = lines.last() + " " + word
+      if (measure(longer) <= width) lines[lines.lastIndex] = longer else lines += word
+    }
+    return lines
+  }
+
+  private fun balanced(words: List<String>, count: Int, width: Float, measure: (String) -> Float): Pair<List<String>, Float>? {
+    if (count > words.size) return null
+    val even = minOf(width, measure(words.joinToString(" ")) / count)
+    // cost[k][i]: the first i words in k lines.
+    val cost = Array(count + 1) { FloatArray(words.size + 1) { Float.MAX_VALUE } }
+    val from = Array(count + 1) { IntArray(words.size + 1) }
+    cost[0][0] = 0f
+    for (k in 1..count) for (end in k..words.size) for (start in end - 1 downTo k - 1) {
+      val wide = measure(words.subList(start, end).joinToString(" "))
+      if (wide > width) break
+      if (cost[k - 1][start] == Float.MAX_VALUE) continue
+      val off = abs(wide - even) / width
+      val total = cost[k - 1][start] + off * off - if (end < words.size) rest(words[end - 1]) else 0f
+      if (total < cost[k][end]) { cost[k][end] = total; from[k][end] = start }
+    }
+    if (cost[count][words.size] == Float.MAX_VALUE) return null
+    val lines = ArrayDeque<String>()
+    var end = words.size
+    for (k in count downTo 1) { lines.addFirst(words.subList(from[k][end], end).joinToString(" ")); end = from[k][end] }
+    return lines.toList() to cost[count][words.size]
+  }
+
+  /** How good a place to break the word is. */
+  private fun rest(word: String): Float {
+    val end = word.trimEnd { it in CLOSING }.lastOrNull() ?: return 0f
+    return if (end in SENTENCE_END) 0.2f else if (end == ',') 0.05f else 0f
+  }
+}

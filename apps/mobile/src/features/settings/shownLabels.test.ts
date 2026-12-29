@@ -14,6 +14,7 @@ const PAGES: Readonly<Record<SettingsScreenId, readonly string[]>> = {
   account: ['app/settings/account.tsx', 'features/sync/SyncGroup.tsx'],
   appearance: ['app/appearance.tsx'],
   tabBar: ['app/tab-bar.tsx'],
+  lockScreen: ['app/resolution/lock-screen.tsx'],
   today: ['app/settings/today.tsx'],
   gestures: ['app/settings/gestures.tsx'],
   focus: ['app/settings/focus.tsx', 'features/focusGuard/QuietSetting.tsx'],
