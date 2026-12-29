@@ -17,6 +17,27 @@ export function noteOpen(): () => void {
 }
 export const somethingOpen = (): boolean => open > 0;
 
+let layers = 0;
+let known = 0;
+const covered = new Set<() => void>();
+/** A sheet, a menu or a dialog was put over what was in front. Call the result when it is gone. */
+export function noteLayer(): () => void {
+  layers++;
+  if (layers > known) {
+    known = layers;
+    covered.forEach((listener) => listener());
+  }
+  return () => {
+    layers--;
+    // Taken off and put back in one go, it is still the same one.
+    queueMicrotask(() => { known = layers; });
+  };
+}
+export function onCovered(listener: () => void): () => void {
+  covered.add(listener);
+  return () => { covered.delete(listener); };
+}
+
 let busy = 0;
 /** For work that a restart would cut off: a picker or permission screen in front of the app, a backup, a widget tap. */
 export async function whileBusy<T>(work: () => Promise<T>): Promise<T> {

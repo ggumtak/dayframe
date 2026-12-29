@@ -34,9 +34,11 @@ import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { addInsight, removeInsight } from '@/features/insights/store';
-import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
+import { useAddShortcut, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { onBack } from '@/lib/back';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { stillListening, useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
 import type { Task } from '@/lib/shared';
@@ -535,9 +537,14 @@ export function MistakeNoteView({
   const newRawText = useRef('');
   const composerInput = useRef<TextInputInstance>(null);
   const [canAdd, setCanAdd] = useState(false);
+  const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
+  const showComposer = !reviewFocusMode || composerOpenOnReview;
+  const speech = useVoice(composerInput, {
+    max: MAX_MISTAKE_RAW_CHARS, active: useScreenFocused() && showComposer, of: selectedSaturdayIso,
+  });
+  const speaking = useVoiceBusy(speech);
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
-  const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
   const { ready: draftReady, keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
     if (!mistake || newRawText.current) return;
     newRawText.current = mistake;
@@ -714,7 +721,8 @@ export function MistakeNoteView({
 
   const handleAddMistake = useCallback(() => {
     const trimmed = newRawText.current.trim();
-    if (!trimmed) return;
+    if (!trimmed || stillListening()) return;
+    voice?.drop(speech);
     haptic.light();
     const recordDate = isCurrentWeek ? today.toString() : selectedSaturdayIso;
     createMistake(recordDate, trimmed);
@@ -726,7 +734,7 @@ export function MistakeNoteView({
     // Keep the normal add debounce even if this is the first pending note in a past week.
     if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [isCurrentWeek, isPastWeek, keepDraft, resetComposer, selectedSaturdayIso, today]);
+  }, [isCurrentWeek, isPastWeek, keepDraft, resetComposer, selectedSaturdayIso, speech, today]);
 
   const handleManualOrganize = useCallback(() => {
     haptic.tap();
@@ -771,7 +779,6 @@ export function MistakeNoteView({
     });
   }, []);
 
-  const showComposer = !reviewFocusMode || composerOpenOnReview;
   // The box opened with 실수 추가 closes like its 닫기 does; the text stays in it.
   const composerCloses = reviewFocusMode && composerOpenOnReview;
   useFocusEffect(useCallback(() => {
@@ -781,7 +788,7 @@ export function MistakeNoteView({
       return true;
     });
   }, [composerCloses]));
-  useSubmitShortcut(handleAddMistake, { canSubmit: canAdd, enabled: showComposer, field: composerInput });
+  useSubmitShortcut(handleAddMistake, { canSubmit: canAdd && !speaking, enabled: showComposer, field: composerInput });
   // With nothing to save yet, the key puts the cursor where the text goes.
   useAddShortcut(!showComposer ? () => setComposerOpenOnReview(true) : canAdd ? handleAddMistake : () => composerInput.current?.focus(),
     { typing: composerInput });
@@ -898,6 +905,7 @@ export function MistakeNoteView({
             editable={draftReady}
             maxLength={MAX_MISTAKE_RAW_CHARS}
             onChangeText={(text) => {
+              if (voice?.typed(speech, text)) return;
               newRawText.current = text;
               typedDraft();
               composer.typedText(text);
@@ -916,6 +924,7 @@ export function MistakeNoteView({
           />
           <DraftsUnread />
           <View style={styles.composerActions}>
+            <VoiceButton target={speech} disabled={!draftReady} style={styles.composerMic} />
             {reviewFocusMode ? (
               <Button
                 label="닫기"
@@ -928,7 +937,7 @@ export function MistakeNoteView({
               label="저장"
               kind="primary"
               icon="plus"
-              disabled={!canAdd}
+              disabled={!canAdd || speaking}
               onPress={handleAddMistake}
               style={styles.compactBtn}
             />
@@ -1300,6 +1309,7 @@ export function MistakeNoteView({
 
         {organizer.lastResult && weekEntries.length > 0 ? <UsageLine result={organizer.lastResult} /> : null}
       </ScrollView>
+      <VoiceStrip target={speech} stop style={styles.voiceStrip} />
 
       {/* Week Picker Sheet */}
       <Sheet visible={weekPickerOpen} onClose={() => setWeekPickerOpen(false)} title="복습 주 선택">
@@ -1538,6 +1548,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: space.sm,
   },
+  composerMic: { marginRight: 'auto' },
+  voiceStrip: { marginHorizontal: space.sm, marginVertical: space.xs },
   compactBtn: {
     minHeight: 40,
     paddingHorizontal: space.lg,

@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -35,6 +35,9 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
+import { useScreenFocused } from '@/features/keyboard';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -42,6 +45,7 @@ import { fontFamily, radius, space, type, useTheme } from '@/theme';
 import { appendDayReview } from './dayReview';
 import { DayReview } from './DayReviewSheet';
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
+import { DictationTidySwitch, useDictationTidy } from './DictationTidy';
 import {
   applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
@@ -174,6 +178,7 @@ interface DayBlockHandle {
   discard: () => void;
   focus: () => void;
   isFocused: () => boolean;
+  input: () => TextInputInstance | null;
   getDraft: () => string;
   insertPrompt: (prompt: string) => void;
   applyReview: (content: string) => void;
@@ -221,6 +226,8 @@ interface DiaryDayBlockProps {
   viewportHeight?: number;
   onFocusDay: (iso: string) => void;
   onDraftLengthChange: (iso: string, length: number) => void;
+  /** True for spoken words that came after the entry was deleted. */
+  tooLate: (iso: string, text: string) => boolean;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
   /** The text or caret of an editor changed (see `caretComfortScrollTarget`). */
   onCaretMove: () => void;
@@ -364,7 +371,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
 });
 
 function DiaryEditor({
-  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, tooLate, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
   blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
@@ -432,6 +439,7 @@ function DiaryEditor({
   }, [dateIso, onDraftLengthChange, replaceText]);
 
   const handleChangeText = useCallback((text: string) => {
+    if (tooLate(dateIso, text)) return;
     draftRef.current = text;
     setBlank(!text);
     dirtyRef.current = true;
@@ -439,7 +447,7 @@ function DiaryEditor({
     onDraftLengthChange(dateIso, text.length);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
-  }, [dateIso, flush, onDraftLengthChange, typedText]);
+  }, [dateIso, flush, onDraftLengthChange, tooLate, typedText]);
 
   const moveCaret = useCallback((pos: number) => {
     selectionRef.current = { start: pos, end: pos };
@@ -543,6 +551,7 @@ function DiaryEditor({
       discard,
       focus: () => inputRef.current?.focus(),
       isFocused: () => Boolean(inputRef.current?.isFocused()),
+      input: () => inputRef.current,
       getDraft: () => draftRef.current,
       insertPrompt,
       applyReview: content => {
@@ -855,10 +864,19 @@ export function ThoughtDiaryView({
     }
   }, []);
 
+  // Into the day the screen shows, also while the cursor is still in another one.
+  const speech = useVoice(() => handlesRef.current.get(displayDateIso)?.input() ?? null, {
+    of: displayDateIso, max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
+  });
+  const speechRef = useRef(speech);
+  useLayoutEffect(() => { speechRef.current = speech; }, [speech]);
+  const tooLate = useCallback((iso: string, text: string) => iso === speechRef.current.of && !!voice?.typed(speechRef.current, text), []);
+
   const discardBlock = useCallback((dateIso?: string) => {
     const target = dateIso ?? displayDateRef.current;
+    if (target === speech.of) voice?.drop(speech);
     handlesRef.current.get(target)?.discard();
-  }, []);
+  }, [speech]);
 
   const loadOlderDays = useCallback(() => {
     if (loadingOlderRef.current || loadedDays >= MAX_STREAM_DAYS) return;
@@ -1320,12 +1338,13 @@ export function ThoughtDiaryView({
         viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
         onDraftLengthChange={handleDraftLengthChange}
+        tooLate={tooLate}
         registerHandle={registerHandle}
         onCaretMove={ensureCaretComfort}
         onPrompt={dateIso === activeDateIso && !promptVisible ? openPromptForPage : undefined}
       />
     );
-  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
+  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso, tooLate]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDay(headerDate, today);
@@ -1533,6 +1552,7 @@ export function ThoughtDiaryView({
       </View>
 
       {/* Slim one-tap writing toolbar anchored cleanly above the keyboard */}
+      <VoiceStrip target={speech} style={styles.voiceStrip}><DictationTidySwitch /></VoiceStrip>
       <View style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
         <View style={styles.quickBarLeft}>
           <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
@@ -1576,6 +1596,7 @@ export function ThoughtDiaryView({
             displayDateIso={displayDateIso}
             storedLength={diaryMap[displayDateIso]?.content.length ?? 0}
           />
+          <VoiceButton target={speech} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="키보드 내리기"
@@ -1756,14 +1777,15 @@ const styles = StyleSheet.create({
   blankPrompt: { position: 'absolute', top: 0, left: 0, right: 0 },
   blankRoom: { opacity: 0, pointerEvents: 'none' },
   blankChip: { alignSelf: 'flex-start', marginTop: space.sm },
+  voiceStrip: { marginHorizontal: space.sm, marginBottom: space.xs },
   quickBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: space.xs,
-    paddingHorizontal: space.sm,
-    paddingVertical: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   quickBarLeft: {
@@ -1771,7 +1793,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     flexShrink: 1,
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   quickBarRight: {
     flexDirection: 'row',
@@ -1785,12 +1807,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     minHeight: 34,
     borderRadius: radius.sm,
   },
   dismissKey: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     minHeight: 34,
     borderRadius: radius.sm,
     alignItems: 'center',

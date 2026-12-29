@@ -1,3 +1,5 @@
+import { noteLayer } from './inUse.ts';
+
 export interface Toast {
   id: number;
   message: string;
@@ -300,9 +302,11 @@ export function newToastHostId(): number {
 export function registerToastHost(id: number): () => void {
   hosts.push(id);
   emit({ ...snapshot, hostId: topHost(), carried: !!snapshot.toast });
+  const off = noteLayer();
   return () => {
     const index = hosts.indexOf(id);
     if (index < 0) return;
+    off();
     hosts.splice(index, 1);
     emit({ ...snapshot, hostId: topHost() });
   };

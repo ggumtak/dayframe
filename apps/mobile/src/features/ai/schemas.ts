@@ -2573,6 +2573,15 @@ export function parseDiaryPrompts(raw: unknown): DiaryPromptsReply | null {
   return prompts.length > 0 ? { prompts } : null;
 }
 
+/** What was said in 관찰일기, without the filler. Checked against the words themselves in features/voice/tidy. */
+export function diaryDictationSchema(): AiSchema<{ text: string }> {
+  return {
+    json: obj({ text: str('The entry as the writer would have typed it, and nothing else.') }),
+    rootKey: 'text',
+    parse: (raw) => isRecord(raw) && typeof raw.text === 'string' && raw.text.trim() ? { text: raw.text.trim() } : null,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // 실수노트 토요일 복습 정리 (Claude Sonnet)
 

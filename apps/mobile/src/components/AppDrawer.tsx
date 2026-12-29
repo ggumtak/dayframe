@@ -113,7 +113,7 @@ function DrawerOverlay({ open, onHidden }: { open: boolean; onHidden: () => void
     return onBack(() => {
       closeDrawer();
       return true;
-    });
+    }, true);
   }, [open]);
 
   useKeyHandler((event) => {

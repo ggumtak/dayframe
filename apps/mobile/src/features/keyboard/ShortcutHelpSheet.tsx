@@ -103,7 +103,7 @@ function ShortcutHelpOverlay() {
     return onBack(() => {
       closeHelp();
       return true;
-    });
+    }, true);
   }, [closeHelp]);
 
   const scrollBy = useCallback((delta: number) => {

@@ -4,7 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { keepsOwnText, noteOpen, noteTyped, noteUse, somethingOpen, unsavedText, usedSince, whileBusy, workGoingOn } from './inUse.ts';
+import { keepsOwnText, noteLayer, noteOpen, noteTyped, noteUse, onCovered, somethingOpen, unsavedText, usedSince, whileBusy, workGoingOn } from './inUse.ts';
 
 test('something is open until each of them is closed, and closing twice counts once', () => {
   const first = noteOpen(), second = noteOpen();
@@ -13,6 +13,27 @@ test('something is open until each of them is closed, and closing twice counts o
   assert.equal(somethingOpen(), true);
   second();
   assert.equal(somethingOpen(), false);
+});
+
+test('what is put over the screen is told of once, also when its Back handler is taken off and put back', async () => {
+  let told = 0;
+  const stop = onCovered(() => { told++; });
+  const page = noteLayer();
+  const sheet = noteLayer();
+  assert.equal(told, 2);
+  sheet();
+  const same = noteLayer();
+  assert.equal(told, 2);
+  await null;
+  same();
+  await null;
+  const next = noteLayer();
+  assert.equal(told, 3);
+  stop();
+  noteLayer()();
+  assert.equal(told, 3);
+  next();
+  page();
 });
 
 test('work counts until it ends, also when it fails', async () => {
