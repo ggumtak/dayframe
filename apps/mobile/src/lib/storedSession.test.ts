@@ -18,7 +18,8 @@ test('only a row that is gone means that nobody is signed in', () => {
 test('the auth client sees a whole session as it is, and one with a gap as run out', () => {
   assert.equal(forAuthClient(raw()), raw());
   assert.equal(forAuthClient(null), null);
-  assert.deepEqual(JSON.parse(forAuthClient(raw({ access_token: undefined }))!), { ...whole, access_token: '', expires_at: 0 });
-  assert.equal(JSON.parse(forAuthClient(raw({ expires_at: '9999999999' }))!).expires_at, 0);
+  assert.deepEqual(JSON.parse(forAuthClient(raw({ access_token: undefined }))!), { ...whole, access_token: '', expires_at: 1 });
+  // An end of 0 would be no end to the client.
+  for (const expires_at of ['9999999999', null, 0]) assert.equal(JSON.parse(forAuthClient(raw({ expires_at }))!).expires_at, 1);
   assert.equal(forAuthClient(raw({ refresh_token: ' ' })), null);
 });

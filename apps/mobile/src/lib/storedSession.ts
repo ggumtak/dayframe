@@ -16,6 +16,9 @@ function read(raw: string): Stored | null {
   }
 }
 
+/** Long ago. Not 0: the auth client takes that for "no end known", and hands out a token it never renews. */
+const RUN_OUT = 1;
+
 /**
  * What the auth client gets to see. It deletes a row that lacks a field and calls that a sign-out, so one with a gap is
  * shown as run out: the client then asks the server, whose answer replaces the row or ends the session.
@@ -24,8 +27,8 @@ export function forAuthClient(raw: string | null): string | null {
   if (!raw) return null;
   const stored = read(raw);
   if (!stored) return null;
-  if (filled(stored.access_token) && Number.isFinite(stored.expires_at) && filled(stored.user?.id)) return raw;
-  return JSON.stringify({ ...stored, access_token: filled(stored.access_token) ? stored.access_token : '', expires_at: 0 });
+  if (filled(stored.access_token) && Number.isFinite(stored.expires_at) && stored.expires_at !== 0 && filled(stored.user?.id)) return raw;
+  return JSON.stringify({ ...stored, access_token: filled(stored.access_token) ? stored.access_token : '', expires_at: RUN_OUT });
 }
 
 /** Whose session it is. Null: nobody is signed in. Undefined: it cannot be told. */
