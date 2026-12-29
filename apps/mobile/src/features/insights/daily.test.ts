@@ -26,7 +26,7 @@ test('the day shows its 다짐 and yesterday’s line about it, and tells of eve
   t.after(() => hooks.deregister());
   const account = globalThis as { dailyOwner?: string };
   account.dailyOwner = 'A';
-  const { addInsight, saveLine, setResolution, resolutionSelection, updateInsight, resolutionLines } = await import('./store.ts');
+  const { addInsight, saveLine, setResolution, resolutionSelection, updateInsights, resolutionLines } = await import('./store.ts');
   const { dailyReady, dailyResolution, dayBefore, eveningDone, subscribeDaily } = await import('./daily.ts');
   await dailyReady();
   let told = 0;
@@ -65,7 +65,7 @@ test('the day shows its 다짐 and yesterday’s line about it, and tells of eve
   await saveLine(yesterday, null, { resolutionId: item.id, situation: '', action: '물부터 마셨다', kept: true });
   assert.equal(dailyResolution(today)?.yesterday, '나는 물부터 마셨다');
 
-  updateInsight(item.id, { moment: '', meaning: '서두르지 않기' });
+  updateInsights([{ id: item.id, moment: '', meaning: '서두르지 않기' }]);
   // Another 다짐 does not carry this one's line.
   setResolution(other.id, resolutionSelection.get());
   assert.deepEqual(dailyResolution(today), { id: other.id, text: '일찍 자기', yesterday: null });
@@ -85,6 +85,7 @@ test('the day shows its 다짐 and yesterday’s line about it, and tells of eve
   await assert.rejects(replaceTodayResolution({ item, selection: resolutionSelection.get()! }, '새 다짐'));
   assert.deepEqual([insights.get(), resolutionLines.get()], [list, lines]);
   disk.full = false;
-  await saveLine(today, null, { resolutionId: item.id, situation: '', action: '글', kept: true });
-  assert.equal(line(today)?.action, '글');
+  await saveLine(today, null, { resolutionId: item.id, situation: '', action: '글', kept: true }, 'sent-line');
+  // Under the ID its draft was kept with, so that the draft is known for saved.
+  assert.deepEqual([line(today)?.action, line(today)?.id, (await keepInsight('insight', '말', {}, 'sent-note'))?.id], ['글', 'sent-line', 'sent-note']);
 });

@@ -75,7 +75,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="morning-plan" />
         <Stack.Screen name="settings/planning" />
         <Stack.Screen name="bucket-list" />
-        <Stack.Screen name="resolution/evening" />
+        <Stack.Screen name="resolution/evening" dangerouslySingular />
         <Stack.Screen name="resolution/sunday" />
         {/* One at a time: two would keep the same draft. */}
         <Stack.Screen name="resolution/capture" dangerouslySingular />

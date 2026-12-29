@@ -14,6 +14,8 @@ import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
 
+import { dayLines } from '../../../../../packages/shared/resolutionLines';
+
 import * as copy from './copy';
 import { dailyResolution, dayBefore, eveningDone } from './daily';
 import { activeResolution, type Insight, type ResolutionSelection, sortInsights } from './model';
@@ -71,8 +73,10 @@ function ActiveCard({ item, selection, onPress }: { item: Insight; selection: Re
   const { colors } = useTheme();
   const { dayStartHour } = usePersonalPrefs();
   const today = useLogicalTodayKey(dayStartHour);
-  resolutionLines.useValue();
+  const day = dayBefore(today), written = resolutionLines.useValue()[day];
   const yesterday = dailyResolution(today)?.yesterday;
+  // The very line that is shown: another one of that day may be waiting unsaved.
+  const line = dayLines(written).find(row => row.resolutionId === item.id)?.id;
   return (
     <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={`하루의 다짐: ${item.text}`} onPress={onPress}
@@ -84,7 +88,7 @@ function ActiveCard({ item, selection, onPress }: { item: Insight; selection: Re
         <Txt variant="taskTitle" numberOfLines={3} style={saying}>{item.text}</Txt>
       </Pressable>
       {yesterday ? (
-        <CardLine label={`${copy.yesterday}: ${yesterday}`} onPress={() => router.push({ pathname: '/resolution/evening', params: { day: dayBefore(today) } })}>
+        <CardLine label={`${copy.yesterday}: ${yesterday}`} onPress={() => router.push({ pathname: '/resolution/evening', params: { day, line } })}>
           <Txt variant="small" tone="faint">{copy.yesterday}</Txt>
           <Txt variant="small" tone="muted" numberOfLines={2} style={styles.fill}>{yesterday}</Txt>
         </CardLine>
@@ -167,15 +171,13 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   const current = original ? list.find(row => row.id === original.id && row.kind === 'resolve') : undefined;
   const selectionChanged = !sameSelection(list, resolutionSelection.useValue(), target);
   const opening = useRef(original);
-  const draft = useRef(original?.text ?? '');
   const { inputProps, replaceText, typedText } = useWritingInput(original?.text ?? '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
   const [long, setLong] = useState(0);
-  const { saving, run } = useSaving();
+  const { saving, run, shown } = useSaving();
   const canSave = change === 'dirty' && !long && !saving;
   // The same draft as in the 깨달음 list: leaving without 저장 keeps it. A new text waits here for the next time too.
-  const { open: openEdit, typed: typedEdit, finish: finishEdit, from: editFrom, resumed } = useEditDraft((text) => {
-    draft.current = text;
+  const { open: openEdit, typed: typedEdit, submit: submitEdit, finish: finishEdit, ready, resumed } = useEditDraft((text) => {
     replaceText(text);
     setChange(text.trim() === (opening.current?.text ?? '').trim() ? 'clean' : 'dirty');
     setLong(overLength(text));
@@ -194,17 +196,18 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   }, [original, current, change, openEdit]);
 
   const submit = async () => {
-    const opened = opening.current, from = editFrom();
-    if (from === null || !canSave) return;
+    if (!canSave) return;
+    const opened = opening.current, edit = submitEdit();
+    if (!edit) return;
     let separate = false;
     if (!await run(async () => {
-      separate = opened ? await saveInsightText({ ...opened, text: from }, draft.current) : await replaceTodayResolution(target, draft.current);
+      separate = opened ? await saveInsightText({ ...opened, text: edit.from }, edit.text) : await replaceTodayResolution(target, edit.text);
     })) return;
     if (separate) {
       showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.', { why: 'unseen' });
     }
-    finishEdit();
-    close();
+    finishEdit(edit);
+    if (shown.current) close();
   };
   useSubmitShortcut(() => void submit(), { canSubmit: canSave });
 
@@ -217,10 +220,9 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
           ? '하루의 다짐이 바뀌었어요. 원래 글을 수정해요.'
           : '하루의 다짐이 바뀌었어요. 작성한 글은 깨달음에 따로 저장할 수 있어요.'}</Txt>
       ) : null}
-      <TextInput {...inputProps} multiline editable={!saving} textAlignVertical="top"
+      <TextInput {...inputProps} multiline editable={ready && !saving} textAlignVertical="top"
         accessibilityLabel="다짐 입력" placeholder="앞으로 지킬 다짐" placeholderTextColor={colors.textFaint}
         onChangeText={text => {
-          draft.current = text;
           typedEdit(text);
           typedText(text);
           const unchanged = text.trim() === (opening.current?.text ?? '').trim();

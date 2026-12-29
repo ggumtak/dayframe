@@ -24,9 +24,9 @@ export const insights = createLocalStore<Insight[]>({
   mergeOnHydrate: (stored, current) => [...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))],
 });
 
-function newInsight(kind: InsightKind, text: string, extras: InsightExtras = {}): Insight | null {
+function newInsight(kind: InsightKind, text: string, extras: InsightExtras = {}, id = uuid()): Insight | null {
   const body = text.trim().slice(0, MAX_INSIGHT_CHARS);
-  return body ? { id: uuid(), kind, text: body, createdAt: new Date().toISOString(), ...insightExtras(extras) } : null;
+  return body ? { id, kind, text: body, createdAt: new Date().toISOString(), ...insightExtras(extras) } : null;
 }
 
 /** Saves a new entry and returns it, or null for empty text. */
@@ -40,8 +40,8 @@ export function addInsight(kind: InsightKind, text: string, extras?: InsightExtr
  * `addInsight` for a box that keeps a draft: resolves once the entry is on the disk. When it rejects nothing was added, and
  * the draft must stay. The same goes for `saveLine`, `saveInsightText` and `replaceTodayResolution`.
  */
-export async function keepInsight(kind: InsightKind, text: string, extras?: InsightExtras): Promise<Insight | null> {
-  const item = newInsight(kind, text, extras);
+export async function keepInsight(kind: InsightKind, text: string, extras?: InsightExtras, id?: string): Promise<Insight | null> {
+  const item = newInsight(kind, text, extras, id);
   if (item) await insights.commit((list) => [...list, item]);
   return item;
 }
@@ -54,7 +54,6 @@ export function updateInsights(changes: readonly ({ id: string } & InsightPatch)
     return patch ? patchInsight(item, patch) : item;
   }));
 }
-export const updateInsight = (id: string, patch: InsightPatch): void => updateInsights([{ id, ...patch }]);
 
 export function removeInsights(ids: readonly string[]): Insight[] {
   const gone = new Set(ids);
@@ -120,8 +119,8 @@ export const resolutionLines = createLocalStore<ResolutionLines>({
  * `before`: the line this writing began from, null for a new one. Empty texts clear it. Whatever arrived meanwhile stays
  * beside it. Gives its 실행 취소, which puts back the texts exactly and does nothing once that line was written over.
  */
-export async function saveLine(day: string, before: ResolutionLine | null, writing: LineWriting): Promise<() => Promise<boolean>> {
-  const owner = claimedAccountId(), id = uuid();
+export async function saveLine(day: string, before: ResolutionLine | null, writing: LineWriting, id = uuid()): Promise<() => Promise<boolean>> {
+  const owner = claimedAccountId();
   await resolutionLines.commit(map => writeLine(map, day, before, writing, id));
   let done = false;
   return async () => {
@@ -137,10 +136,10 @@ export async function saveLine(day: string, before: ResolutionLine | null, writi
   };
 }
 
-export async function saveInsightText(opened: Insight, draft: string | InsightWriting, patch?: Pick<InsightPatch, 'pinned' | 'kind'>): Promise<boolean> {
+export async function saveInsightText(opened: Insight, draft: string | InsightWriting, patch?: Pick<InsightPatch, 'pinned' | 'kind'>, id = uuid()): Promise<boolean> {
   let separate = false;
   await insights.commit(list => {
-    const saved = saveInsightDraft(list, opened, draft, uuid, new Date().toISOString(), patch);
+    const saved = saveInsightDraft(list, opened, draft, () => id, new Date().toISOString(), patch);
     separate = saved.separate;
     return saved.list;
   });

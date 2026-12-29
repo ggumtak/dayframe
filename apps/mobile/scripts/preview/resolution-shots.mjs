@@ -8,7 +8,7 @@ import { TIME_ZONE, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const own = 'account-sync/local/' + USER_ID + '/';
-const insights = 'dayframe-insights-v1', drafts = 'dayframe-edit-drafts-v1';
+const insights = 'dayframe-insights-v1', drafts = 'dayframe-writing-drafts-v1';
 const lines = own + 'dayframe-resolution-lines-v1', marker = own + 'dayframe-active-resolution-v1';
 const at = (day, time) => Temporal.ZonedDateTime.from(`${day}T${time}[${TIME_ZONE}]`).epochMilliseconds;
 const SUNDAY = '2026-12-27', TUESDAY = '2026-12-29', chosen = '2026-12-21T02:00:00.000Z';
@@ -39,6 +39,25 @@ const restart = async (page) => { await page.reload({ waitUntil: 'load' }); awai
 const WHEN = '필요했던 순간', DID = '내가 한 일', NEXT = '다음에 할 일', WORDS = '마음에 남은 말', MOMENT = '그때 나는', MEANING = '내 말로 풀면';
 const lineOf = async (page, day) => (await read(page, lines))[day].edits.at(-1);
 const both = { ...week, '2026-12-28': { edits: [...week['2026-12-28'].edits, ...line('회의가 길어졌을', '끝까지 들었다.', true, 'r2').edits] } };
+/** 오늘의 한 줄 left unsaved, as the screen keeps it. */
+const left = (day, more) => JSON.stringify({ [`evening:${day}:new`]: { day, before: null, resolutionId: 'r1', situation: '', action: '', kept: true, ...more } });
+/** From now on what is written under such a key reaches the disk only after `ms`. */
+const slowDisk = (page, part, ms = 1500) => page.evaluate(([name, wait]) => {
+  const real = Storage.prototype.setItem;
+  Storage.prototype.setItem = function set(key, text) {
+    if (!key.includes(name)) return real.call(this, key, text);
+    return new Promise((resolve) => { setTimeout(() => resolve(real.call(this, key, text)), wait); });
+  };
+}, [part, ms]);
+/** The drafts can't be read until `window.peek`. */
+const lateDrafts = `;(() => { const real = Storage.prototype.getItem;
+  Storage.prototype.getItem = function get(key) {
+    if (key === '${drafts}' && !window.peek) throw new Error('busy');
+    return real.call(this, key); }; })();`;
+const frozen = async (page, ...labels) => {
+  await page.waitForTimeout(300);
+  for (const label of labels) assert.equal(await box(page, label).isEditable(), false, label);
+};
 const LONG = '긴 글이에요. '.repeat(300).trim();
 
 // Counts how often the whole record of the evenings is parsed: once by the sync, and again when a screen reads it.
@@ -99,10 +118,10 @@ const scenes = [
     await page.getByText(/적던 한 줄이 남아 있어요/).filter({ visible: true }).click();
     await value(page, WHEN, '말이 빨라졌을');
     await button(page, '적어 두기').click();
-    await value(page, WHEN, '');
+    await page.waitForTimeout(600);
     assert.equal((await lineOf(page, '2026-12-27')).situation, '말이 빨라졌을');
-    assert.equal(await page.getByText(/적던 한 줄이 남아 있어요/).filter({ visible: true }).count(), 0);
-  }, { storage: { ...storage, [drafts]: JSON.stringify({ 'evening:2026-12-27:new:situation': { from: '', text: '말이 빨라졌을' } }) } }],
+    assert.deepEqual(await read(page, drafts), {});
+  }, { storage: { ...storage, [drafts]: left('2026-12-27', { situation: '말이 빨라졌을' }) } }],
   ['evening-past', '/resolution/evening?day=2026-12-25', TUESDAY, async (page) => {
     await seen(page, '그날, 이 말이 필요했던 순간은?').waitFor({ timeout: 4000 });
     await value(page, NEXT, '물 한 잔 마시고 쉬기');
@@ -115,7 +134,7 @@ const scenes = [
     await button(page, '적어 두기').click();
     await page.getByText(/기기에 저장하지 못했어요/).filter({ visible: true }).first().waitFor({ timeout: 4000 });
     await value(page, DID, '숨을 골랐다.');
-    assert.equal(Object.keys(await read(page, drafts)).filter((key) => key.endsWith(':action')).length, 1);
+    assert.equal(Object.keys(await read(page, drafts)).length, 1);
     assert.equal((await read(page, lines))[TUESDAY], undefined);
     await page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
     await button(page, '적어 두기').click();
@@ -136,6 +155,70 @@ const scenes = [
   }, { storage: { ...storage, [lines]: JSON.stringify(both) } }],
   ['evening-two-shown', '/resolution/evening?day=2026-12-28', TUESDAY, (page) => seen(page, '이날 쓴 다른 한 줄').waitFor({ timeout: 4000 }),
     { storage: { ...storage, [lines]: JSON.stringify(both) } }],
+  // There is one evening screen: back at the first line it still has what was typed there last.
+  ['evening-one', '/resolution/evening?day=2026-12-28', TUESDAY, async (page) => {
+    await value(page, DID, '하던 일을 계속했다.');
+    await box(page, DID).fill('하던 일을 마쳤다.');
+    await page.getByText('회의가 길어졌을 때, 나는 끝까지 들었다.').filter({ visible: true }).click();
+    await value(page, DID, '끝까지 들었다.');
+    await page.getByText('답장이 늦게 왔을 때, 나는 하던 일을 계속했다.').filter({ visible: true }).click();
+    await value(page, DID, '하던 일을 마쳤다.');
+    await box(page, DID).fill('하던 일을 마치고 쉬었다.');
+    await button(page, '닫기').click();
+    await page.waitForTimeout(500);
+    const kept = Object.values(await read(page, drafts));
+    assert.deepEqual(kept.map((draft) => draft.action), ['하던 일을 마치고 쉬었다.']);
+    assert.equal(await page.getByLabel(DID, { exact: true }).filter({ visible: true }).count(), 0, 'no second one behind it');
+  }, { storage: { ...storage, [lines]: JSON.stringify(both) } }],
+  // Emptied, changed and left: the emptied blank does not come back.
+  ['evening-emptied', '/resolution/evening?day=2026-12-28', TUESDAY, async (page) => {
+    await value(page, WHEN, '답장이 늦게 왔을');
+    await box(page, WHEN).fill('');
+    await box(page, DID).fill('하던 일을 마쳤다.');
+    await page.waitForTimeout(1200);
+    await restart(page);
+    await value(page, WHEN, '');
+    await value(page, DID, '하던 일을 마쳤다.');
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(600);
+    const saved = await lineOf(page, '2026-12-28');
+    assert.deepEqual([saved.situation, saved.action], ['', '하던 일을 마쳤다.']);
+  }],
+  // On a slow disk the boxes stand still until the line is on it. Closed meanwhile, it is saved all the same.
+  ['evening-saving', '/resolution/evening', TUESDAY, async (page) => {
+    await box(page, DID).fill('숨을 골랐다.');
+    await slowDisk(page, 'resolution-lines');
+    await button(page, '적어 두기').click();
+    await frozen(page, WHEN, DID);
+    await button(page, '닫기').click();
+    await page.waitForTimeout(3500);
+    assert.equal((await lineOf(page, TUESDAY)).action, '숨을 골랐다.');
+    assert.deepEqual(await read(page, drafts), {});
+  }],
+  // No box before the drafts are read, and then what was left.
+  ['evening-late', '/resolution/evening', TUESDAY, async (page) => {
+    await page.waitForTimeout(700);
+    assert.equal(await page.getByRole('textbox').filter({ visible: true }).count(), 0);
+    await page.evaluate(() => { window.peek = true; });
+    await box(page, DID).waitFor({ timeout: 12_000 });
+    await value(page, DID, '적던 말');
+    assert.equal(Object.values(await read(page, drafts))[0].action, '적던 말');
+  }, { initScript: rpc + releases + lateDrafts, storage: { ...storage, [drafts]: left(TUESDAY, { action: '적던 말' }) } }],
+  // A draft no box can take is there to be copied, and the box is free.
+  ['evening-lost', '/resolution/evening', TUESDAY, async (page) => {
+    await seen(page, '마음이 급했을\n숨을 골랐다.').waitFor({ timeout: 4000 });
+    await value(page, DID, '');
+    await button(page, '지우기').click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByText('숨을 골랐다.').filter({ visible: true }).count(), 0);
+    await seen(page, '실행 취소').click();
+    await seen(page, '마음이 급했을\n숨을 골랐다.').waitFor({ timeout: 4000 });
+  }, { storage: { ...storage, [drafts]: left(TUESDAY, { situation: '마음이 급했을', action: '숨을 골랐다.', before: { ids: ['e'] } }) } }],
+  // Yesterday's line on the card opens itself, whatever else of that day was left.
+  ['card-yesterday', '/', TUESDAY, async (page) => {
+    await seen(page, '답장이 늦게 왔을 때, 나는 하던 일을 계속했다.').click();
+    await value(page, DID, '하던 일을 계속했다.');
+  }, { storage: { ...storage, [lines]: JSON.stringify(both), [drafts]: left('2026-12-28', { resolutionId: 'r2', action: '적던 다른 말' }) } }],
   // Begun for the 다짐 of that time: another one chosen since does not get it.
   ['evening-switched', '/resolution/evening', TUESDAY, async (page) => {
     await box(page, DID).fill('숨을 골랐다.');
@@ -146,8 +229,10 @@ const scenes = [
     await seen(page, saying).waitFor({ timeout: 4000 });
     await button(page, '적어 두기').click();
     await page.waitForTimeout(600);
+    assert.equal((await read(page, marker)).id, 'r2');
     assert.equal((await lineOf(page, TUESDAY)).resolutionId, 'r1');
-  }],
+  // Chosen once: `storage` is put back at every load.
+  }, { storage: Object.fromEntries(Object.entries(storage).filter(([key]) => key !== marker)), initScript: rpc + releases + `;localStorage.getItem('${marker}') ?? localStorage.setItem('${marker}', '${storage[marker]}');` }],
   // A day that another day start put ahead of today still opens as itself.
   ['evening-ahead', '/resolution/evening?day=2026-12-30', TUESDAY, (page) => value(page, DID, '늦게까지 버텼다.'),
     { storage: { ...storage, [lines]: JSON.stringify({ ...week, '2026-12-30': line('', '늦게까지 버텼다.') }) } }],
@@ -179,6 +264,7 @@ const scenes = [
   ['sunday-shown', '/resolution/sunday', SUNDAY, async (page) => {
     await button(page, '떠올렸어요').click();
     await seen(page, saying).waitFor({ timeout: 4000 });
+    assert.equal(await page.getByText(/하던 일을 계속했다/).filter({ visible: true }).count(), 0, 'not the Monday after');
   }],
   ['sunday-keep', '/', SUNDAY, async (page) => {
     await button(page, '이번 주의 말 돌아보기').click();
@@ -253,6 +339,22 @@ const scenes = [
     assert.deepEqual([item.kind, item.text, item.meaning, item.link], ['insight', '작은 것부터 하면 된다', '하나만 하자', 'https://youtu.be/abc']);
     assert.deepEqual(await read(page, drafts), {});
   }],
+  // The disk is slow: everything stands still, then all of it is saved and the next page is empty.
+  ['capture-saving', '/resolution/capture', TUESDAY, async (page) => {
+    await box(page, WORDS).fill('걷는 동안은 괜찮다');
+    await box(page, MOMENT).fill('점심 산책');
+    await slowDisk(page, insights);
+    await button(page, '저장').click();
+    await frozen(page, WORDS, MOMENT, MEANING);
+    await button(page, '닫기').click();
+    await page.waitForTimeout(3500);
+    assert.deepEqual([(await read(page, insights)).at(-1).moment, await read(page, drafts)], ['점심 산책', {}]);
+  }],
+  // Broken as a whole.
+  ['capture-lost', '/resolution/capture', TUESDAY, async (page) => {
+    await seen(page, '{"note:capture":{"text":"적던 말').waitFor({ timeout: 4000 });
+    await value(page, WORDS, '');
+  }, { storage: { ...storage, [drafts]: '{"note:capture":{"text":"적던 말' } }],
   // The usual box: nothing new until something is typed, and what was unfolded comes back.
   ['box', '/diary?section=insight', TUESDAY, async (page) => {
     assert.equal(await page.getByText('그때의 나도 적기').count(), 0);
@@ -267,6 +369,49 @@ const scenes = [
     assert.equal((await read(page, insights)).at(-1).moment, '창가에서');
     assert.equal(await box(page, MOMENT).count(), 0);
     assert.deepEqual(await read(page, drafts), {});
+  }],
+  ['box-saving', '/diary?section=insight', TUESDAY, async (page) => {
+    await box(page, '깨달음 입력').fill('비 오는 날은 천천히');
+    await button(page, '그때의 나도 적기').click();
+    await box(page, MOMENT).fill('창가에서');
+    await slowDisk(page, insights);
+    await button(page, '남기기').click();
+    await frozen(page, '깨달음 입력', MOMENT);
+    await page.waitForTimeout(3500);
+    await value(page, '깨달음 입력', '');
+    assert.equal((await read(page, insights)).at(-1).moment, '창가에서');
+    assert.deepEqual([await read(page, drafts), await read(page, 'dayframe-box-drafts-v1')], [{}, {}]);
+  }],
+  // One entry is still being saved while another is open: that one stays, with its own drafts.
+  ['sheet-other', '/diary?section=insight&item=r1', TUESDAY, async (page) => {
+    const other = page.getByLabel('깨달음: ' + rows[2].text, { exact: true });
+    await box(page, MOMENT).fill('버스 안에서');
+    await slowDisk(page, insights, 2500);
+    await button(page, '저장').click();
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Escape');
+    await page.getByLabel(MOMENT, { exact: true }).waitFor({ state: 'detached', timeout: 4000 });
+    await other.click();
+    await box(page, '내용 수정').fill('걸으면 생각이 정리되고');
+    await button(page, '그때의 나도 적기').click();
+    await box(page, MOMENT).fill('공원에서');
+    await page.waitForTimeout(5000);
+    await value(page, '내용 수정', '걸으면 생각이 정리되고');
+    await value(page, MOMENT, '공원에서');
+    assert.equal((await read(page, insights)).find((row) => row.id === 'r1').moment, '버스 안에서');
+    const kept = await read(page, drafts), texts = await read(page, 'dayframe-edit-drafts-v1');
+    assert.deepEqual([Object.keys(kept), kept['note:i1'].moment, texts['insight:i1'].text], [['note:i1'], '공원에서', '걸으면 생각이 정리되고']);
+  }],
+  // A note emptied and left is still empty.
+  ['sheet-emptied', '/diary?section=insight&item=r1', TUESDAY, async (page) => {
+    await box(page, MOMENT).fill('');
+    await page.waitForTimeout(1200);
+    await restart(page);
+    await value(page, MOMENT, '');
+    await value(page, MEANING, rows[0].meaning);
+    await button(page, '저장').click();
+    await page.waitForTimeout(500);
+    assert.equal((await read(page, insights)).find((row) => row.id === 'r1').moment, undefined);
   }],
   ['sheet', '/diary?section=insight&item=r1', TUESDAY, async (page) => {
     await value(page, MEANING, '속도보다 방향을 보자는 말.');
@@ -297,7 +442,7 @@ const shot = ([name, path, day, measure, rest = {}], suffix = '', view = {}) => 
   name: 'resolution-' + name + suffix, path, viewport: { width: 360, height: 780 }, initScript: rpc + releases, storage, now: at(day, '21:10'),
   steps: [{ wait: 800 }, { measure }], ...rest, ...view,
 });
-const small = new Set(['card', 'evening-two-shown', 'capture-long', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet']);
+const small = new Set(['card', 'evening-lost', 'evening-two-shown', 'capture-long', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet']);
 export default [
   ...scenes.map((scene) => shot(scene)),
   ...scenes.filter(([name]) => small.has(name)).map((scene) => shot(scene, '-320-large', { viewport: { width: 320, height: 640 }, initScript: rpc + releases + larger })),

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { takeShared, undoStartOver } from './capture.ts';
+import { EMPTY_NOTE } from './writingDraftsModel.ts';
 
 const link = 'https://youtu.be/abc', none = { text: '', link: '' };
 
@@ -23,11 +24,20 @@ test('only an endless share is cut, which is said, never through a letter and ne
   assert.doesNotMatch(taken.text, /[\uD800-\uDBFF]$/);
 });
 
+test('a share that is only part of what is written is no repeat', () => {
+  assert.equal(takeShared({ text: '안 웃었다', link: '' }, '웃었다').text, '안 웃었다\n\n웃었다');
+  assert.equal(takeShared({ text: '앞\n\n웃었다\n\n뒤', link: '' }, '웃었다').text, '앞\n\n웃었다\n\n뒤');
+});
+
 test('실행 취소 of 새로 적기 gives the old text back and keeps whatever was written since', () => {
-  const before = { text: '예전 글', link, more: { moment: '버스에서' } }, fresh = { text: '새 공유', link: '', more: {} };
-  assert.deepEqual(undoStartOver(before, fresh, fresh), { text: '예전 글', link, more: { moment: '버스에서', meaning: '' } });
-  const now = { text: '새 공유에 덧붙인 글', link: 'https://example.com/b', more: { moment: '집에서', meaning: '천천히' } };
+  const before = { ...EMPTY_NOTE, text: '예전 글', link, moment: '버스에서' }, fresh = { ...EMPTY_NOTE, text: '새 공유', shares: ['1'] };
+  assert.deepEqual(undoStartOver(before, fresh, fresh), { ...before, shares: ['1'] });
+  const now = { text: '새 공유에 덧붙인 글', link: 'https://example.com/b', moment: '집에서', meaning: '천천히' };
   assert.deepEqual(undoStartOver(before, fresh, now),
-    { text: '예전 글\n\n새 공유에 덧붙인 글\n\n' + link, link: 'https://example.com/b', more: { moment: '버스에서\n\n집에서', meaning: '천천히' } });
+    { text: '예전 글\n\n새 공유에 덧붙인 글\n\n' + link, link: 'https://example.com/b', moment: '버스에서\n\n집에서', meaning: '천천히' });
   assert.equal(undoStartOver({ ...before, link: '' }, { ...fresh, link }, { ...fresh, link }).link, '', 'the shared address goes with the share');
+  // A word inside another is not the same writing.
+  const said = undoStartOver({ ...before, text: '안 웃었다', moment: '안 쉼' }, EMPTY_NOTE, { ...EMPTY_NOTE, text: '웃었다', moment: '쉼' });
+  assert.deepEqual([said.text, said.moment], ['안 웃었다\n\n웃었다', '안 쉼\n\n쉼']);
+  assert.equal(undoStartOver(before, fresh, { ...fresh, text: '예전 글' }).text, '예전 글');
 });

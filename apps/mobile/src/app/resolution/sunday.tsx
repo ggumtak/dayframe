@@ -37,7 +37,7 @@ function Sunday({ item, selection }: { item: Insight; selection: ResolutionSelec
   const [replacing, setReplacing] = useState<ResolutionTarget | null>(null);
   const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
   const first = Temporal.PlainDate.from(today).subtract({ days: 6 }).toString();
-  const lines = linesOf(resolutionLines.useValue(), item.id, first);
+  const lines = linesOf(resolutionLines.useValue(), item.id, first, today);
 
   if (!recalled) return (
     <SayingScreen title={copy.sundayTitle} footer={<Button label={copy.recalled} onPress={() => setRecalled(true)} />}>
