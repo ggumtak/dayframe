@@ -4,7 +4,7 @@ const ASIDE = { far: 56, fast: 600 };
 /** A quick flick must still have gone this far. This far to the other side before is a swipe taken back. */
 const FLICK = 12;
 /** So much nearer to where it began than at its farthest, or on its way back this fast, a swipe was taken back. */
-const BACK = { far: 16, fast: 400 };
+const BACK = { far: 12, fast: 400 };
 
 /** The farthest a finger went to each side, and from where it began. A way upwards is no way. `back`: it was pulled back. */
 export interface SwipePath { left: number; right: number; away: number; back: boolean }
