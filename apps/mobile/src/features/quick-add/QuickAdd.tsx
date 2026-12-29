@@ -49,6 +49,8 @@ import {
   describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor,
   logicalToday, type PlainDate, Temporal,
 } from '@/lib/dates';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { useLayout } from '@/lib/layoutContext';
@@ -362,6 +364,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const projectMeta = useProjectMetaMap();
 
   const input = useRef<TextInputInstance>(null);
+  const speech = useVoice(input);
+  const speaking = useVoiceBusy(speech);
   const notesInput = useRef<TextInputInstance>(null);
   const notesFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stickyPrefixRef = useRef('');
@@ -816,6 +820,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const submit = () => {
+    if (speaking) return;
+    voice?.done(speech);
     if (pendingSave.current) return void finishSave();
     if (isMultiLine) return submitBatch();
     const singleSource = checklistMode ? firstLine : text;
@@ -1252,7 +1258,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const hasChips = !!draft && (due || durationLabel || repeat || draft.project || draft.tags.length > 0 || draft.priority < 4 || reminderChipLabel);
   const showParsedPills = (checklistMode || !isMultiLine) && (hasChips || defaultProjectName || reminderChipLabel || afterName || (defaultsToToday && !due));
   const retryOnly = saving === 'failed';
-  const canSend = retryOnly || (!saving && ((plainText ? !!text.trim() : !!parsed) || isMultiLine));
+  const canSend = retryOnly || (!saving && !speaking && ((plainText ? !!text.trim() : !!parsed) || isMultiLine));
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
   const hasRawTokens = parsedTokens.length > 0 || plainText || !!result.error || isMultiLine;
   const hasAnyInput = text.trim().length > 0 || notes.trim().length > 0;
@@ -1376,34 +1382,40 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {retryOnly ? <Txt numberOfLines={4} selectable>{text}</Txt> : null}
         <ScrollView style={{ maxHeight: windowHeight * 0.62, display: retryOnly ? 'none' : 'flex' }}
           keyboardShouldPersistTaps="always" nestedScrollEnabled pointerEvents={saving ? 'none' : 'auto'}>
-        <HighlightInput
-          ref={input}
-          editable={!saving}
-          value={text}
-          onChangeText={(next) => {
-            setLengthError(false);
-            // Exactly what the keyboard sent: a composing syllable is never normalized or rewritten here.
-            setInputState((current) => changeInput(current, next));
-            if (lastAdded && next.trim()) setLastAdded(null);
-          }}
-          onSelectionChange={(event) => {
-            setCursor(event.nativeEvent.selection.end);
-          }}
-          tokens={checklistMode && text.includes('\n') ? [] : highlightTokens}
-          palette={palette}
-          disableHighlight={plainText}
-          multilineEnter={checklistMode}
-          autoFocus
-          onSubmitEditing={submit}
-          onFocus={() => { if (openPane === 'calendar') closePane(); }}
-          placeholder={
-            parent
-              ? '하위 작업'
-              : checklistMode
-                ? '제목 (엔터로 항목 추가)'
-                : '할 일 입력'
-          }
-          accessibilityLabel="할 일 입력" />
+        <VoiceStrip target={speech} style={styles.voiceStrip} />
+        <View style={styles.inputRow}>
+          <View style={styles.inputBox}>
+            <HighlightInput
+              ref={input}
+              editable={!saving}
+              value={text}
+              onChangeText={(next) => {
+                setLengthError(false);
+                // Exactly what the keyboard sent: a composing syllable is never normalized or rewritten here.
+                setInputState((current) => changeInput(current, next));
+                if (lastAdded && next.trim()) setLastAdded(null);
+              }}
+              onSelectionChange={(event) => {
+                setCursor(event.nativeEvent.selection.end);
+              }}
+              tokens={checklistMode && text.includes('\n') ? [] : highlightTokens}
+              palette={palette}
+              disableHighlight={plainText}
+              multilineEnter={checklistMode}
+              autoFocus
+              onSubmitEditing={submit}
+              onFocus={() => { if (openPane === 'calendar') closePane(); }}
+              placeholder={
+                parent
+                  ? '하위 작업'
+                  : checklistMode
+                    ? '제목 (엔터로 항목 추가)'
+                    : '할 일 입력'
+              }
+              accessibilityLabel="할 일 입력" />
+          </View>
+          <VoiceButton target={speech} disabled={!!saving} />
+        </View>
 
         {showNotes ? (
           <TextInput
@@ -2340,6 +2352,10 @@ const styles = StyleSheet.create({
   bar: {
     borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: space.lg, paddingTop: space.md,
   },
+  // The button stays under the finger while the text grows.
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm },
+  inputBox: { flex: 1, minHeight: 48, justifyContent: 'center' },
+  voiceStrip: { marginBottom: space.sm },
   topRow: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: 4,
   },
