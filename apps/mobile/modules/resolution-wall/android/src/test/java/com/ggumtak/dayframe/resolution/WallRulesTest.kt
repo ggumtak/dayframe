@@ -152,6 +152,43 @@ class WallRulesTest {
     assertEquals(20L * 60, due(Wall(on = true, text = "가", drawn = "wall 1 가", id = 7), "wall 1 가", now))
   }
 
+  @Test fun aPhotoOnlyLookedAtIsNeverPutUp() {
+    // The wall is up, switched off, and a photo was picked since but not applied. The last 다짐 is taken back.
+    val wall = Wall(photo = true, drawn = "wall 1 가", id = 7)
+    assertNull(WallRules.background(wall, 5L))
+    // The same with a photo up: only that very one, not another picked over it.
+    val photo = wall.copy(photo = false, drawn = "photo 5 가")
+    assertEquals(5L, WallRules.background(photo, 5L))
+    for (other in listOf(6L, 55L, null)) assertNull(WallRules.background(photo, other))
+    // While a 다짐 stands, or the changes are on, what was chosen counts.
+    for (chosen in listOf(wall.copy(text = "가"), wall.copy(on = true))) {
+      assertEquals(5L, WallRules.background(chosen, 5L))
+      assertNull(WallRules.background(chosen.copy(photo = false), 5L))
+      assertNull(WallRules.background(chosen, null))
+    }
+  }
+
+  @Test fun thePictureAndroidKeepsRefusingIsLeftAfterAWeek() {
+    var now = at(seoul, 20, 9)
+    var wall = Wall(on = true, text = "나", photo = true, drawn = "photo 5 가", id = 7)
+    var tries = 0
+    while (true) {
+      val next = WallRules.nextDrawing(wall, "photo 5 나", now, seoul) ?: break
+      assertFalse(WallRules.gaveUp(wall, "photo 5 나"))
+      tries++
+      assertTrue("$tries tries", tries < 20)
+      now = next
+      wall = wall.copy(tried = "photo 5 나", failed = tries, retryAt = WallRules.retryAt(tries, now, seoul))
+    }
+    assertEquals(at(seoul, 27, 5), now)
+    // The app goes on saying that it did not work, and another picture is tried at once.
+    assertTrue(WallRules.gaveUp(wall, "photo 5 나") && WallRules.refused(wall, "photo 5 나"))
+    assertFalse(WallRules.gaveUp(wall, "photo 6 나"))
+    assertEquals(1L, due(wall, "photo 5 다", now))
+    // The wall has new light every morning, which is another picture.
+    assertEquals(24L * 60, due(wall.copy(tried = "wall 1 나"), "wall 1 나", now))
+  }
+
   @Test fun aTurnWhoseAlarmIsLateCountsAsCome() {
     val turn = at(seoul, 29, 21)
     assertTrue(WallRules.passed(turn, at(seoul, 29, 21, 1)))
