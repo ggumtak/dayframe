@@ -537,7 +537,7 @@ export function MistakeNoteView({
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
-  const { keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
+  const { ready: draftReady, keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
     if (!mistake || newRawText.current) return;
     newRawText.current = mistake;
     resetComposer(mistake);
@@ -562,12 +562,10 @@ export function MistakeNoteView({
   const [weekPickerOpen, setWeekPickerOpen] = useState(false);
   const [menuEntry, setMenuEntry] = useState<MistakeEntry | null>(null);
   const [editingEntry, setEditingEntry] = useState<MistakeEntry | null>(null);
-  const editDraft = useRef('');
   const [canSaveEdit, setCanSaveEdit] = useState(false);
   const editField = useWritingInput('');
   const showEdit = editField.replaceText;
-  const { open: openEdit, typed: typedEdit, close: closeEdit, finish: finishEdit, from: editFrom, resumed: editResumed } = useEditDraft((text) => {
-    editDraft.current = text;
+  const { open: openEdit, typed: typedEdit, close: closeEdit, submit: submitEdit, finish: finishEdit, ready: editReady, resumed: editResumed } = useEditDraft((text) => {
     showEdit(text);
     setCanSaveEdit(Boolean(text.trim()));
   });
@@ -736,17 +734,16 @@ export function MistakeNoteView({
 
   const handleSaveEdit = useCallback(() => {
     if (!editingEntry) return;
-    const trimmed = editDraft.current.trim();
-    const from = editFrom();
-    if (!trimmed || from === null) return;
+    const edit = submitEdit(), trimmed = edit?.text.trim();
+    if (!edit || !trimmed) return;
     haptic.light();
-    if (saveOpenedMistake({ ...editingEntry, rawText: from }, trimmed)) showToast('작성한 글을 실수노트에 따로 저장했어요.', { why: 'unseen' });
-    finishEdit();
+    if (saveOpenedMistake({ ...editingEntry, rawText: edit.from }, trimmed)) showToast('작성한 글을 실수노트에 따로 저장했어요.', { why: 'unseen' });
+    finishEdit(edit);
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
     if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(weekKey, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [editFrom, editingEntry, finishEdit, isPastWeek]);
+  }, [editingEntry, finishEdit, isPastWeek, submitEdit]);
 
   const handleConfirmDelete = useCallback(() => {
     if (!confirmDelete) return;
@@ -897,6 +894,7 @@ export function MistakeNoteView({
           <TextInput
             ref={composerInput}
             {...composer.inputProps}
+            editable={draftReady}
             maxLength={MAX_MISTAKE_RAW_CHARS}
             onChangeText={(text) => {
               newRawText.current = text;
@@ -1416,9 +1414,9 @@ export function MistakeNoteView({
               style={{ maxHeight: Math.min(340, Math.round(windowHeight * 0.42)) }}>
               <TextInput
                 {...editField.inputProps}
+                editable={editReady}
                 maxLength={MAX_MISTAKE_RAW_CHARS}
                 onChangeText={(text) => {
-                  editDraft.current = text;
                   typedEdit(text);
                   editField.typedText(text);
                   setCanSaveEdit(Boolean(text.trim()));

@@ -6,10 +6,7 @@
 export type EditDraft = { from: string; text: string };
 /** A new 하루의 다짐 has no entry yet. There is one such text, wherever its sheet is opened. */
 export const NEW_RESOLUTION = 'resolution:new';
-/** `moment` and `meaning` stand beside an insight, by its id or the box they were written in. */
-export type EditDraftKey = `${'insight' | 'mistake' | 'moment' | 'meaning' | 'capture' | 'evening'}:${string}` | typeof NEW_RESOLUTION;
-export const extraDraftKeys = (id: string): EditDraftKey[] => [`moment:${id}`, `meaning:${id}`];
-export const insightDraftKeys = (id: string): EditDraftKey[] => [`insight:${id}`, ...extraDraftKeys(id)];
+export type EditDraftKey = `insight:${string}` | `mistake:${string}` | typeof NEW_RESOLUTION;
 export type EditDrafts = Record<string, EditDraft>;
 
 /** Under the text box when it opened with a draft. */
@@ -22,14 +19,8 @@ export function parseEditDrafts(raw: string): EditDrafts {
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== 'object') return {};
   return Object.fromEntries(Object.entries(value).flatMap(([key, draft]) =>
-    (key === NEW_RESOLUTION || /^(insight|mistake|moment|meaning|capture|evening):./.test(key)) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
+    (key === NEW_RESOLUTION || /^(insight|mistake):./.test(key)) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
       ? [[key, { from: draft.from, text: draft.text }]] : []));
-}
-
-/** The latest day before `today` whose 오늘의 한 줄 was begun and left. */
-export function lastUnsavedEvening(drafts: EditDrafts, today: string): string | undefined {
-  return Object.keys(drafts).flatMap((key) => /^evening:(\d{4}-\d{2}-\d{2}):.+:(situation|action)$/.exec(key)?.[1] ?? [])
-    .filter((day) => day < today).sort().at(-1);
 }
 
 /** `before` itself when nothing changes, so it is not written again. A blank or unchanged text is no draft. */
@@ -41,23 +32,6 @@ export function putEditDraft(before: EditDrafts, key: string, draft: EditDraft |
   if (!old) return before;
   const { [key]: _gone, ...rest } = before;
   return rest;
-}
-
-/** Two texts of one box, nothing lost and nothing twice. */
-export function joinTexts(earlier: string, later: string): string {
-  if (!earlier.trim() || later.includes(earlier.trim())) return later;
-  return !later.trim() || earlier.includes(later.trim()) ? earlier : earlier.trimEnd() + '\n\n' + later;
-}
-
-/** Typed before the stored drafts could be read: it goes after what waited in the same box, never over it. */
-export function mergeEarlyDrafts(stored: EditDrafts, early: EditDrafts): EditDrafts {
-  const result = { ...stored };
-  for (const [key, draft] of Object.entries(early)) {
-    const old = stored[key];
-    // An address and the note of an evening page are not texts.
-    result[key] = old && !/:(link|about)$/.test(key) ? { from: old.from, text: joinTexts(old.text, draft.text) } : draft;
-  }
-  return result;
 }
 
 /** What the edit sheet opens with. A draft that says what is saved by now has nothing left to continue. */

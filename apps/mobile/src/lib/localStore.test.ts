@@ -155,17 +155,18 @@ test('writing that is only on this phone survives a first read that fails, and a
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const settle = async () => { for (let i = 0; i < 20; i++) await null; };
   const { createLocalStore } = await import('./localStore.ts?retry' as './localStore.ts');
-  const { mergeEarlyDrafts, parseEditDrafts, putEditDraft } = await import('../features/diary/editDraftsModel.ts');
+  const { parseEditDrafts, putEditDraft } = await import('../features/diary/editDraftsModel.ts');
   const storage = await import('@/features/sync/storage') as unknown as { disk: Map<string, string>; writes: string[]; reads: { fail: number } };
   const kept = { 'insight:a': { from: '원래', text: '고치던 글' }, 'mistake:m': { from: '우산', text: '우산을 두고' }, 'resolution:new': { from: '', text: '새 다짐' } };
   storage.disk.set('drafts', JSON.stringify(kept));
   storage.reads.fail = 3;
-  const store = createLocalStore({ key: 'drafts', initial: {}, parse: parseEditDrafts, mergeOnHydrate: mergeEarlyDrafts, retryRead: true });
+  type Drafts = ReturnType<typeof parseEditDrafts>;
+  const mergeOnHydrate = (stored: Drafts, early: Drafts) => ({ ...stored, ...early });
+  const store = createLocalStore<Drafts>({ key: 'drafts', initial: {}, parse: parseEditDrafts, mergeOnHydrate, retryRead: true });
   store.get();
   await settle();
   const early = { from: '', text: '읽기 전에 친 글' };
-  store.set(drafts => putEditDraft(drafts, 'evening:2026-12-28:new:action', early));
-  store.set(drafts => putEditDraft(drafts, 'mistake:m', { from: '우산', text: '방금' }));
+  store.set(drafts => putEditDraft(drafts, 'insight:b', early));
   await settle();
   // A restored backup asks for a new read: that is no reason to write either, and nothing waits for it.
   await store.reload();
@@ -174,13 +175,13 @@ test('writing that is only on this phone survives a first read that fails, and a
     t.mock.timers.tick(wait);
     await settle();
   }
-  const all = { ...kept, 'mistake:m': { from: '우산', text: '우산을 두고\n\n방금' }, 'evening:2026-12-28:new:action': early };
+  const all = { ...kept, 'insight:b': early };
   assert.deepEqual(store.get(), all);
   assert.deepEqual(storage.writes.map(raw => JSON.parse(raw)), [all]);
 
   // Signed out before a read worked: the old account's try does not come back.
   storage.reads.fail = 1;
-  const left = createLocalStore({ key: 'left', initial: {}, parse: parseEditDrafts, mergeOnHydrate: mergeEarlyDrafts, retryRead: true });
+  const left = createLocalStore<Drafts>({ key: 'left', initial: {}, parse: parseEditDrafts, mergeOnHydrate, retryRead: true });
   left.get();
   await settle();
   await left.reset();
