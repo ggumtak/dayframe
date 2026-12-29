@@ -8,15 +8,18 @@ import { largeText, releases, rpc } from './record-preview.mjs';
 // On the web the box's own element stands for its Android tag.
 const phone = `(() => {
   const heard = new Set();
-  let id = 0;
-  const say = (type, text = '') => heard.forEach(fn => fn({ id, type, text }));
+  let id = 0, partial = '';
+  const say = (type, text = '') => {
+    partial = type === 'partial' ? text : '';
+    heard.forEach(fn => fn({ id, type, text }));
+  };
   const voice = window.voice = { say, device: 'ready', phone: true, composing: false, calls: [] };
   window.ExpoDomWebView = { expoModulesProxy: { DayframeVoiceInput: {
     addListener(_, fn) { heard.add(fn); return { remove() { heard.delete(fn); } }; },
     async check() { return { device: voice.device, phone: voice.phone }; },
     async start(next, onDevice) { id = next; voice.calls.push(onDevice ? 'device' : 'phone'); return true; },
     async stop() { voice.calls.push('stop'); },
-    async finish() { say('end', 'stopped'); },
+    async finish() { if (partial) say('final', partial); say('end', 'stopped'); },
     async download() { voice.calls.push('download'); return true; },
     async leaveField() {},
     async readField(box, settle) {
@@ -127,8 +130,8 @@ export default [
     initScript: base.initScript + (width === 320 ? text13 : ''), steps: [fill('실수 입력', '가'.repeat(1994)), start, say('ready'), say('final', '늦잠 자서 지각했다'),
       { expectText: '칸이 꽉 차서 남은 말은 못 넣었어요.' }, { expectText: '복사' }, snap('full'), words('되돌리기'), { wait: 200 }, holds('실수 입력', '가'.repeat(1994))] })),
   { ...base, path: '/diary?section=mistake', name: 'voice-no-undo', viewport: { width: 320, height: 740 }, initScript: base.initScript + text13,
-    steps: [fill('실수 입력', '원본'), { measure: page => page.evaluate(() => document.querySelector('[aria-label="실수 입력"]').setSelectionRange(0, 2)) },
-      start, say('ready'), say('final', '비'), stop, say('end', 'stopped'), { expectText: '말한 내용을 넣었어요.' }, fill('실수 입력', '비밀 비'), words('되돌리기'),
+    steps: [fill('실수 입력', '원본'), start, say('ready'),
+      { measure: page => page.evaluate(() => { const box = document.querySelector('[aria-label="실수 입력"]'); box.focus(); box.setSelectionRange(0, 2); }) }, say('final', '비'), stop, say('end', 'stopped'), { expectText: '말한 내용을 넣었어요.' }, fill('실수 입력', '비밀 비'), words('되돌리기'),
       { expectText: '그사이 글이 바뀌어 되돌리지 못했어요. 그대로 두었어요.' }, holds('실수 입력', '비밀 비')] },
   // Without the module nothing about speaking is there.
   { ...box, name: 'voice-off', initScript: rpc + releases, steps: [quick, { measure: async page => assert.equal(await page.locator('[aria-label="말로 쓰기"]').count(), 0) }] },

@@ -91,9 +91,10 @@ export function useVoice(field: RefObject<TextInputInstance | null> | (() => Tex
     write: (spoken) => box.current.write?.(spoken) ?? spoken,
     ...(keeps ? {} : { unsent: () => box.current.unsent?.() ?? '' }),
   }), [keeps]);
+  // First, for when the box is gone nothing can go in any more.
+  useEffect(() => () => voice?.leave(target), [target]);
   useEffect(() => { if (!active) voice?.stopFor(target); }, [active, target]);
   useEffect(() => () => { void voice?.settle(target); }, [of, target]);
-  useEffect(() => () => voice?.leave(target), [target]);
   return target;
 }
 

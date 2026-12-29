@@ -200,7 +200,8 @@ internal class Replacement : Record {
 /** Every change of one field in order, so that JS can tell typed letters from spoken ones. In memory, and only until read. */
 private class Watch(val field: EditText) : TextWatcher {
   private var edits = ArrayList<Map<String, Any>>()
-  private var removed = ""
+  /** Taken by the first report of a change: React Native's field may give each one twice. */
+  private var removed: String? = null
 
   init { field.addTextChangedListener(this) }
 
@@ -215,11 +216,13 @@ private class Watch(val field: EditText) : TextWatcher {
     removed = text.substring(start, start + count)
   }
   override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) {
+    val old = removed ?: return
+    removed = null
     val inserted = text.substring(start, start + count)
-    if (inserted == removed) return
+    if (inserted == old) return
     // Without the first ones the rest leads nowhere, and JS goes by the text alone.
     if (edits.size >= MOST) edits.clear()
-    edits.add(mapOf("start" to start, "removed" to removed, "inserted" to inserted))
+    edits.add(mapOf("start" to start, "removed" to old, "inserted" to inserted))
   }
   override fun afterTextChanged(text: Editable) {}
 
