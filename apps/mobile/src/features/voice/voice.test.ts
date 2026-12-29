@@ -99,6 +99,14 @@ test('the usual recogniser is told of once, before the first recording', async (
   assert.deepEqual(p.calls, ['start usual', 'start usual']);
 });
 
+test('without a network the usual recogniser may lack Korean that can be downloaded', async () => {
+  const p = phone({ device: 'downloadable', told: true }), t = target();
+  p.box();
+  await p.voice.toggle(t);
+  await p.say('end', 'language');
+  assert.equal(p.voice.get(t).note, 'noKoreanYet');
+});
+
 test('Korean is downloaded only by the button that says so', async () => {
   const p = phone({ device: 'downloadable' }), t = target();
   p.box();

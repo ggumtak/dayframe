@@ -346,7 +346,8 @@ export function createVoice(world: VoiceWorld) {
     }
     const notes: Record<string, VoiceNote | null> = {
       stopped: r.heard ? null : 'nothing', quiet: r.heard ? 'quiet' : 'nothing', background: null, call: 'call', network: 'network',
-      language: 'noKorean', busy: 'busy', microphone: 'microphone', permission: 'microphone',
+      // Without a network the usual recogniser says this too, for want of a download.
+      language: r.canDownload ? 'noKoreanYet' : 'noKorean', busy: 'busy', microphone: 'microphone', permission: 'microphone',
     };
     close(r, why in notes ? notes[why] : 'other');
   }
