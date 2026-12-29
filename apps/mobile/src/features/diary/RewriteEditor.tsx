@@ -6,7 +6,7 @@ import { claimedAccountId } from '@/data/client';
 import { useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { onRecordFlush, recordOwner } from '@/features/sync/storage';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import { dropSpeech, useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -16,7 +16,12 @@ import { RedactionSweep } from './RewriteCover';
 import { saveRewrite } from './rewriteStore';
 import { useWritingInput } from './useWritingInput';
 
-export type RewriteEditorActions = { flush: () => void; discard: () => void };
+export type RewriteEditorActions = {
+  flush: () => void;
+  discard: () => void;
+  /** Spoken words on their way go into this entry first. Null when there are none. */
+  settle: () => Promise<void> | null;
+};
 
 const LIMIT_MESSAGE = '한 번에 50,000자까지 쓸 수 있어요.';
 
@@ -49,6 +54,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   const base = useRef(entry ?? null);
   const draft = useRef(stored);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changed = useRef<(text: string) => void>(() => {});
 
   const discard = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -68,7 +74,16 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
 
   const flush = useCallback(() => commit('draft'), [commit]);
   useEffect(() => onRecordFlush(flush), [flush]);
-  useImperativeHandle(actions, () => ({ flush, discard }), [discard, flush]);
+  const settle = useCallback(() => {
+    if (!voice || !voiceBusy(speech)) return null;
+    // The box itself may tell of them only after another entry has taken its place.
+    return voice.settle(speech).then((text) => { if (text !== null && text !== draft.current) changed.current(text); });
+  }, [speech]);
+  const drop = useCallback(() => {
+    dropSpeech(speech, input.current);
+    discard();
+  }, [discard, speech]);
+  useImperativeHandle(actions, () => ({ flush, discard: drop, settle }), [drop, flush, settle]);
   useEffect(() => flush, [flush]);
 
   // Accept sync / restore while idle. A pending edit keeps its own base until commit.
@@ -96,6 +111,8 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
     if (AppState.currentState === 'background') flush();
   }
 
+  useEffect(() => { changed.current = change; });
+
   function insert(text: string) {
     if (text === REWRITE_STARTERS[0].text) {
       setHint(GRATITUDE_QUESTIONS[questionIndex.current]);
@@ -118,7 +135,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   }
 
   function finish() {
-    if (!draft.current.trim() || speaking) return;
+    if (!draft.current.trim() || voiceBusy(speech)) return;
     if (claimedAccountId() !== owner) {
       showToast('계정이 바뀌어 저장하지 못했어요.', { tone: 'error' });
       return;

@@ -211,7 +211,7 @@ import { addNote } from '@/features/notes/useNotes';
 import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
 import { loadReminderOverrides, type ReminderOverrides, setTaskReminder } from '@/features/reminders/overrides';
@@ -1713,6 +1713,10 @@ const ChatBubble = memo(function ChatBubble({
 
 interface AskComposerHandle {
   getText: () => string;
+  /** Sends what is in the box, unless words are still coming. */
+  submit: () => void;
+  /** Stops listening. Spoken words that were not sent are offered for copying. */
+  leave: () => void;
   setText: (value: string) => void;
   clear: () => void;
   restoreIfEmpty: (value: string) => void;
@@ -1720,26 +1724,36 @@ interface AskComposerHandle {
 
 /** Isolated composer so keystrokes never re-render the chat list, drafts, or sheets. */
 const AskComposer = memo(forwardRef<AskComposerHandle, {
+  roomId: string;
   initialText: string;
   loading: boolean;
   hasMessages: boolean;
   showDrafts: boolean;
   onSubmit: (text: string) => void;
-}>(function AskComposer({ initialText, loading, hasMessages, showDrafts, onSubmit }, ref) {
+}>(function AskComposer({ roomId, initialText, loading, hasMessages, showDrafts, onSubmit }, ref) {
   const { colors } = useTheme();
   const [text, setText] = useState(initialText);
   const textRef = useRef(text);
   const input = useRef<TextInputInstance>(null);
-  const speech = useVoice(input, { active: useScreenFocused() });
+  const speech = useVoice(input, { active: useScreenFocused(), of: roomId, unsent: () => textRef.current });
   const speaking = useVoiceBusy(speech);
+
+  const handlePress = useCallback(() => {
+    const trimmed = textRef.current.trim();
+    if (!trimmed || loading || voiceBusy(speech)) return;
+    onSubmit(trimmed);
+  }, [loading, onSubmit, speech]);
 
   useImperativeHandle(ref, () => ({
     getText: () => textRef.current,
+    submit: handlePress,
+    leave: () => voice?.leave(speech),
     setText: (value: string) => {
       textRef.current = value;
       setText(value);
     },
     clear: () => {
+      voice?.done(speech);
       textRef.current = '';
       setText('');
     },
@@ -1749,19 +1763,12 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
         setText(value);
       }
     },
-  }), []);
+  }), [handlePress, speech]);
 
   const handleChange = useCallback((value: string) => {
     textRef.current = value;
     setText(value);
   }, []);
-
-  const handlePress = useCallback(() => {
-    const trimmed = textRef.current.trim();
-    if (!trimmed || loading || speaking) return;
-    voice?.done(speech);
-    onSubmit(trimmed);
-  }, [loading, onSubmit, speaking, speech]);
 
   return (
     <>
@@ -4596,7 +4603,7 @@ export default function AskAssistant() {
       if (matchesCombo(event, 'mod+enter')) {
         if (!event.repeat) {
           const typed = composerRef.current?.getText().trim() ?? '';
-          if (typed && !loading) void submitRef.current(typed);
+          if (typed) composerRef.current?.submit();
           else if (!loading && chosen.length && !hasInvalidChosen) requestApply(chosen.map((draft) => draft.action));
         }
         return true;
@@ -4625,6 +4632,8 @@ export default function AskAssistant() {
     setAttachWriting(false);
     setAttachment(undefined);
     if (runtime.privateTurn && !activeRoom.messages.length) clearAskRoomRuntime(roomId);
+    // Before the new room takes the box over.
+    composerRef.current?.leave();
     createChatRoom();
     composerRef.current?.clear();
     setVisibleCount(40);
@@ -4811,6 +4820,7 @@ export default function AskAssistant() {
       {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
+        roomId={roomId}
         initialText={initialCarried}
         loading={loading}
         hasMessages={messages.length > 0}

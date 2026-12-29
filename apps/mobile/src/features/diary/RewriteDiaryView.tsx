@@ -70,6 +70,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const activeEdit = saved.find(item => rewriteId(item) === editing);
   const draft = drafts.find(item => rewriteId(item) === editing) ?? drafts[0];
   const [autoFocus, setAutoFocus] = useState(false);
+  /** Another entry gets a new box: what the old one still has to say must not land in it. */
+  const [turn, setTurn] = useState(0);
   const calendar = useMemo(() => {
     if (panel !== 'calendar') return undefined;
     const dots = new Set<string>();
@@ -100,7 +102,13 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     } else setSheet({ name });
   }, [date, prepareForSheet]);
 
-  const select = useCallback((iso: string, id?: string) => {
+  const settled = useCallback((go: () => void) => {
+    const waiting = editor.current?.settle();
+    if (waiting) void waiting.then(go);
+    else go();
+  }, []);
+
+  const select = useCallback((iso: string, id?: string) => settled(() => {
     flush();
     hide();
     Keyboard.dismiss();
@@ -113,7 +121,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     const y = id && iso === date ? positions.current.get(id) : 0;
     scroll.current?.scrollTo({ y: y ?? 0, animated: false });
     onSelectDate(iso);
-  }, [date, flush, hide, jumpRef, onSelectDate]);
+  }), [date, flush, hide, jumpRef, onSelectDate, settled]);
 
   useImperativeHandle(actionsRef, () => ({
     flush, prepareForSheet, openMenu: () => open('menu'), openCalendar: () => open('calendar'), scrollTo: () => select(today.toString()),
@@ -131,14 +139,14 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     };
   }, [flush, hide]));
 
-  const closeEdit = useCallback(() => {
+  const closeEdit = useCallback(() => settled(() => {
     flush();
     hide();
     Keyboard.dismiss();
     setEditing(null);
     setAdding(false);
     setAutoFocus(false);
-  }, [flush, hide]);
+  }), [flush, hide, settled]);
   useFocusEffect(useCallback(() => {
     if (!revealed && !editing && !adding) return;
     return onBack(() => {
@@ -150,11 +158,14 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   const search = useCallback((query: string) => savedRewrites(map, query), [map]);
   function begin(item?: RewriteEntry) {
-    flush();
-    hide();
-    setEditing(item ? rewriteId(item) : null);
-    setAdding(!item);
-    setAutoFocus(true);
+    settled(() => {
+      flush();
+      hide();
+      setEditing(item ? rewriteId(item) : null);
+      setAdding(!item);
+      setAutoFocus(true);
+      setTurn(now => now + 1);
+    });
   }
 
   const another = loaded && saved.length && !activeEdit && !draft && !adding ? () => begin() : undefined;
@@ -193,7 +204,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   function edit(item?: RewriteEntry) {
     return (
-      <RewriteEditor key={item?.original ? 'covered-' + rewriteId(item) : 'raw'} date={date} entry={item}
+      <RewriteEditor key={item?.original ? 'covered-' + rewriteId(item) : 'raw' + turn} date={date} entry={item}
         actions={editor} autoFocus={autoFocus} originalRow={item?.original ? row(item) : null}
         outgoingDraft={item && covering?.id === rewriteId(item) ? covering.original : undefined} endSweep={endSweep}
         onMenu={item && !item.rewrite ? () => open('entryMenu', rewriteId(item)) : undefined}

@@ -37,7 +37,7 @@ import { useAddShortcut, useScreenFocused, useSubmitShortcut } from '@/features/
 import { onBack } from '@/lib/back';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
 import type { Task } from '@/lib/shared';
@@ -536,11 +536,14 @@ export function MistakeNoteView({
   const newRawText = useRef('');
   const composerInput = useRef<TextInputInstance>(null);
   const [canAdd, setCanAdd] = useState(false);
-  const speech = useVoice(composerInput, { max: MAX_MISTAKE_RAW_CHARS, active: useScreenFocused() });
+  const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
+  const showComposer = !reviewFocusMode || composerOpenOnReview;
+  const speech = useVoice(composerInput, {
+    max: MAX_MISTAKE_RAW_CHARS, active: useScreenFocused() && showComposer, of: selectedSaturdayIso,
+  });
   const speaking = useVoiceBusy(speech);
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
-  const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
   const { keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ mistake: newRawText.current }), ({ mistake }) => {
     if (!mistake || newRawText.current) return;
     newRawText.current = mistake;
@@ -719,7 +722,7 @@ export function MistakeNoteView({
 
   const handleAddMistake = useCallback(() => {
     const trimmed = newRawText.current.trim();
-    if (!trimmed || speaking) return;
+    if (!trimmed || voiceBusy(speech)) return;
     voice?.done(speech);
     haptic.light();
     const recordDate = isCurrentWeek ? today.toString() : selectedSaturdayIso;
@@ -732,7 +735,7 @@ export function MistakeNoteView({
     // Keep the normal add debounce even if this is the first pending note in a past week.
     if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [isCurrentWeek, isPastWeek, keepDraft, resetComposer, selectedSaturdayIso, speaking, speech, today]);
+  }, [isCurrentWeek, isPastWeek, keepDraft, resetComposer, selectedSaturdayIso, speech, today]);
 
   const handleManualOrganize = useCallback(() => {
     haptic.tap();
@@ -778,7 +781,6 @@ export function MistakeNoteView({
     });
   }, []);
 
-  const showComposer = !reviewFocusMode || composerOpenOnReview;
   // The box opened with 실수 추가 closes like its 닫기 does; the text stays in it.
   const composerCloses = reviewFocusMode && composerOpenOnReview;
   useFocusEffect(useCallback(() => {

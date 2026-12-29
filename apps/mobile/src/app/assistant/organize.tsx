@@ -24,7 +24,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -215,7 +215,7 @@ export default function Organize() {
   });
   const [editing, setEditing] = useState<Draft | null>(null);
   const memoBox = useRef<TextInputInstance>(null);
-  const speech = useVoice(memoBox, { active: useScreenFocused() });
+  const speech = useVoice(memoBox, { active: useScreenFocused(), unsent: () => memo });
   const speaking = useVoiceBusy(speech);
 
   const appliedCarriedRef = useRef(false);
@@ -260,7 +260,7 @@ export default function Organize() {
 
   const organize = async () => {
     const text = memo.trim() || lastOrganizeMemo.trim();
-    if (!text || speaking) return;
+    if (!text || voiceBusy(speech)) return;
     voice?.done(speech);
     lastOrganizeMemo = text;
     cachedOrganizeDrafts = null;

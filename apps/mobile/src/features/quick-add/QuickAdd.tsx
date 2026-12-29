@@ -50,7 +50,7 @@ import {
   logicalToday, type PlainDate, Temporal,
 } from '@/lib/dates';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { useLayout } from '@/lib/layoutContext';
@@ -67,6 +67,7 @@ import {
   changeInput, deriveAppliedValues, editAnalysisLine, type InputState, keepLiteral, resetInput,
 } from './inputModel';
 import { draftKey, hasAnchoredDate } from './shownDay';
+import { clockInDigits } from './spokenClock';
 import {
   activeMention, applyMention, applyPresetTokens, applyPriority, applyProject, applyScheduleWord, clearDuration,
   matchNames, parseChecklistEntries, removeChecklistEntry, removeTokens, toggleTag,
@@ -364,7 +365,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const projectMeta = useProjectMetaMap();
 
   const input = useRef<TextInputInstance>(null);
-  const speech = useVoice(input);
+  const speech = useVoice(input, { write: clockInDigits, unsent: () => draftSnapshotRef.current.text });
   const speaking = useVoiceBusy(speech);
   const notesInput = useRef<TextInputInstance>(null);
   const notesFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -563,6 +564,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const clearDraft = () => {
     haptic.tap();
+    voice?.done(speech);
     clearSavedQuickAddDraft();
     stickyPrefixRef.current = '';
     setInputState(resetInput());
@@ -730,6 +732,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const acknowledge = (finish: () => void) => {
+    voice?.done(speech);
     if (recovery) dismissRejectedLine(recovery.id);
     if (onlineManager.isOnline()) return finish();
     pendingSave.current = finish;
@@ -784,6 +787,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const submitBatch = (asChecklist = checklistMode) => {
+    if (voiceBusy(speech)) return;
     if (pendingSave.current) return void finishSave();
     const checklist = asChecklist && !parent;
     const { accepted, rejected: invalid } = splitQuickBatch(multiLines.map(parseLine), checklist);
@@ -820,8 +824,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const submit = () => {
-    if (speaking) return;
-    voice?.done(speech);
+    if (voiceBusy(speech)) return;
     if (pendingSave.current) return void finishSave();
     if (isMultiLine) return submitBatch();
     const singleSource = checklistMode ? firstLine : text;
@@ -1029,6 +1032,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const openAiOrganize = () => {
     haptic.tap();
     const memo = text.trim();
+    // They go along to that page.
+    voice?.done(speech);
     closeSheet(true);
     const saved = drafts.get(key);
     router.push({ pathname: AI_ROUTES.organize, params: { text: memo, draftId: saved ? String(saved.savedAt) : '' } });
@@ -1348,7 +1353,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           ) : null}
           {parent || retryOnly ? null : (
             <Pressable
-              disabled={!!saving} accessibilityRole="button" accessibilityLabel="AI로 정리"
+              disabled={!!saving || speaking} accessibilityRole="button" accessibilityLabel="AI로 정리"
               onPress={openAiOrganize}
               style={({ pressed }) => [styles.topPill, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 }]}>
               <AiIcon size={14} color={colors.textMuted} />

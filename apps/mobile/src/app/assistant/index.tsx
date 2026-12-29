@@ -28,7 +28,7 @@ import { AI_ROUTES } from '@/features/ai/routes';
 import { useAiChannelStatus } from '@/features/ai/useAiRequest';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -80,11 +80,11 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
   const { colors } = useTheme();
   const [prompt, setPrompt] = useState('');
   const input = useRef<TextInputInstance>(null);
-  const speech = useVoice(input, { active: useScreenFocused() });
+  const speech = useVoice(input, { active: useScreenFocused(), unsent: () => prompt });
   const speaking = useVoiceBusy(speech);
 
   const submitPrompt = useCallback(() => {
-    if (speaking) return;
+    if (voiceBusy(speech)) return;
     voice?.done(speech);
     const trimmed = prompt.trim();
     if (!trimmed) {
@@ -95,7 +95,7 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
     setPrompt('');
     hubSubmitSeq += 1;
     router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
-  }, [prompt, busy, speaking, speech]);
+  }, [prompt, busy, speech]);
   useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() && !speaking });
 
   const [label, example] = contextExample(source);

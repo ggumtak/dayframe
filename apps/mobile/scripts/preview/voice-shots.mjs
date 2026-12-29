@@ -10,7 +10,7 @@ const phone = `(() => {
   const heard = new Set();
   let id = 0;
   const say = (type, text = '') => heard.forEach(fn => fn({ id, type, text }));
-  const voice = window.voice = { say, device: 'ready', phone: true, calls: [] };
+  const voice = window.voice = { say, device: 'ready', phone: true, composing: false, calls: [] };
   window.ExpoDomWebView = { expoModulesProxy: { DayframeVoiceInput: {
     addListener(_, fn) { heard.add(fn); return { remove() { heard.delete(fn); } }; },
     async check() { return { device: voice.device, phone: voice.phone }; },
@@ -18,12 +18,16 @@ const phone = `(() => {
     async stop() { voice.calls.push('stop'); },
     async finish() { say('end', 'stopped'); },
     async download() { voice.calls.push('download'); return true; },
-    async readField(box) {
+    async leaveField() {},
+    async readField(box, settle) {
+      if (settle) voice.composing = false;
       if (!box.isConnected) throw Error('gone');
-      return { text: box.value, start: box.selectionStart, end: box.selectionEnd, focused: document.activeElement === box, composing: false };
+      return { text: box.value, start: box.selectionStart, end: box.selectionEnd, focused: document.activeElement === box, composing: voice.composing };
     },
-    async replaceInField(box, expected, start, end, insert) {
-      if (box.value !== expected) return false;
+    async replaceInField(box, { expected, start, end, insert, atSelection, force }) {
+      if (box.value !== expected || (voice.composing && !force)) return false;
+      if (atSelection && (box.selectionStart !== start || box.selectionEnd !== end)) return false;
+      voice.composing = false;
       const type = box.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
       Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(box, expected.slice(0, start) + insert + expected.slice(end));
       box.setSelectionRange(start + insert.length, start + insert.length);
@@ -52,12 +56,12 @@ const button = label => ({ measure: async page => {
 
 const start = tap('말로 쓰기'), stop = tap('듣기 멈추기');
 /** The whole way through one box: speaking, two parts, stopping, and taking it back. */
-const speak = (label, before) => [
+const speak = (label, before, digits = said => said) => [
   ...(before ? [fill(label, before)] : []), button('말로 쓰기'), snap('idle'), start, { expectText: '준비하고 있어요' }, say('ready'),
   { expectText: '듣고 있어요' }, say('partial', '내일 오후 세 시에 치과'), { wait: 200 }, button('듣기 멈추기'), snap('listening'), holds(label, before),
   say('final', '내일 오후 세 시에 치과 가고'), { wait: 100 }, say('partial', '끝나면 장도 봐야지'), stop, { expectText: '글로 옮기고 있어요' },
   say('final', '끝나면 장도 봐야지'), say('end', 'stopped'), { expectText: '말한 내용을 넣었어요.' }, snap('placed'),
-  holds(label, (before ? before + ' ' : '') + '내일 오후 세 시에 치과 가고 끝나면 장도 봐야지'), words('되돌리기'), { wait: 200 }, holds(label, before),
+  holds(label, (before ? before + ' ' : '') + digits('내일 오후 세 시에 치과 가고') + ' 끝나면 장도 봐야지'), words('되돌리기'), { wait: 200 }, holds(label, before),
 ];
 const ailey = [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()];
 const boxes = {
@@ -67,7 +71,7 @@ const boxes = {
   diary: { path: '/diary?section=thought', steps: speak('관찰일기 본문', '점심을 먹었다.') },
   mistake: { path: '/diary?section=mistake', steps: speak('실수 입력', '') },
   rewrite: { path: '/diary?section=rewrite', steps: speak('솔직한 마음', '속상했다.') },
-  quick: { path: '/', steps: [tap('할 일 빠른 추가'), ...speak('할 일 입력', '우유')] },
+  quick: { path: '/', steps: [tap('할 일 빠른 추가'), ...speak('할 일 입력', '우유', said => said.replace('세 시', '3시'))] },
 };
 const base = { initScript: phone + rpc + releases, viewport: { width: 360, height: 780 } };
 // Quick add is the box to get to in one tap.
@@ -110,6 +114,22 @@ export default [
   // Left in the middle of a word: nothing said is lost.
   { ...base, name: 'voice-left', path: '/', steps: [quick, start, say('ready'), say('partial', '아직 말하는 중'),
     { press: 'Escape' }, { expectText: '말한 내용을 넣기 전에 화면이 닫혔어요.' }] },
+  { ...base, name: 'voice-unsent', path: '/', steps: [{ measure: page => page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; }) }, quick, start, say('ready'), say('final', '우유 사기'), { wait: 100 }, say('partial', '그리고 빵'),
+    { press: 'Escape' }, { expectText: '말한 내용이 아직 전송되지 않았어요. 복사할 수 있어요.' }, words('복사'), { wait: 300 },
+    { measure: async page => assert.equal(await page.evaluate(() => window.copied), '우유 사기 그리고 빵') }] },
+  // The shortcuts wait for the words too.
+  { ...box, name: 'voice-shortcut', steps: [quick, start, say('ready'), say('final', '우유 사기'), { wait: 100 }, { press: 'Control+Enter' }, { wait: 300 },
+    holds('할 일 입력', '우유 사기'), { press: 'Control+Shift+Enter' }, { wait: 300 }, holds('할 일 입력', '우유 사기')] },
+  ...[360, 320].map(width => ({ ...box, name: 'voice-holding' + (width === 320 ? '-320-large' : ''), viewport: { width, height: 740 },
+    initScript: base.initScript + (width === 320 ? text13 : ''), steps: [quick, start, say('ready'), set({ composing: true }), say('final', '우유 사기'),
+      { expectText: '글자를 다 쓰면 말한 내용을 넣을게요.' }, snap('waiting'), holds('할 일 입력', ''), words('지금 넣기'), { wait: 200 }, holds('할 일 입력', '우유 사기')] })),
+  ...[360, 320].map(width => ({ ...base, path: '/diary?section=mistake', name: 'voice-full' + (width === 320 ? '-320-large' : ''), viewport: { width, height: 740 },
+    initScript: base.initScript + (width === 320 ? text13 : ''), steps: [fill('실수 입력', '가'.repeat(1994)), start, say('ready'), say('final', '늦잠 자서 지각했다'),
+      { expectText: '칸이 꽉 차서 남은 말은 못 넣었어요.' }, { expectText: '복사' }, snap('full'), words('되돌리기'), { wait: 200 }, holds('실수 입력', '가'.repeat(1994))] })),
+  { ...base, path: '/diary?section=mistake', name: 'voice-no-undo', viewport: { width: 320, height: 740 }, initScript: base.initScript + text13,
+    steps: [fill('실수 입력', '원본'), { measure: page => page.evaluate(() => document.querySelector('[aria-label="실수 입력"]').setSelectionRange(0, 2)) },
+      start, say('ready'), say('final', '비'), stop, say('end', 'stopped'), { expectText: '말한 내용을 넣었어요.' }, fill('실수 입력', '비밀 비'), words('되돌리기'),
+      { expectText: '그사이 글이 바뀌어 되돌리지 못했어요. 그대로 두었어요.' }, holds('실수 입력', '비밀 비')] },
   // Without the module nothing about speaking is there.
   { ...box, name: 'voice-off', initScript: rpc + releases, steps: [quick, { measure: async page => assert.equal(await page.locator('[aria-label="말로 쓰기"]').count(), 0) }] },
 ];

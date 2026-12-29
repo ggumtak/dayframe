@@ -37,7 +37,7 @@ import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
 import { useScreenFocused } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, voice } from '@/features/voice/useVoice';
+import { dropSpeech, useVoice, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -864,10 +864,21 @@ export function ThoughtDiaryView({
     }
   }, []);
 
-  const discardBlock = useCallback((dateIso?: string) => {
-    const target = dateIso ?? displayDateRef.current;
-    handlesRef.current.get(target)?.discard();
+  // Into the day the screen shows, also while the cursor is still in another one.
+  const speech = useVoice(() => handlesRef.current.get(displayDateRef.current)?.input() ?? null, {
+    max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
+  });
+
+  /** Going to another day takes the cursor out of the one left behind. */
+  const leaveOtherDays = useCallback((iso: string) => {
+    for (const [day, handle] of handlesRef.current) if (day !== iso && handle.isFocused()) handle.input()?.blur();
   }, []);
+
+  const discardBlock = useCallback((dateIso?: string) => {
+    const handle = handlesRef.current.get(dateIso ?? displayDateRef.current);
+    dropSpeech(speech, handle?.input());
+    handle?.discard();
+  }, [speech]);
 
   const loadOlderDays = useCallback(() => {
     if (loadingOlderRef.current || loadedDays >= MAX_STREAM_DAYS) return;
@@ -885,6 +896,7 @@ export function ThoughtDiaryView({
     const plan = planDiaryDateJump(iso, today, streamBottomIso, loadedDays, STREAM_BOUNDS);
     if (!plan) return;
     flushAllBlocks();
+    if (!shouldFocus) leaveOtherDays(iso);
     userScrolledRef.current = true;
     activeDateRef.current = iso;
     setDisplayDateIso(iso);
@@ -909,11 +921,12 @@ export function ThoughtDiaryView({
     pendingBottomSyncRef.current = plan.toEnd;
     if (plan.streamBottomIso !== streamBottomIso) setStreamBottomIso(plan.streamBottomIso);
     if (plan.loadedDays !== loadedDays) setLoadedDays(plan.loadedDays);
-  }, [flushAllBlocks, listRef, loadedDays, onSelectDate, scrollToBottomExact, scrollToStreamIndex, streamBottomIso, today]);
+  }, [flushAllBlocks, leaveOtherDays, listRef, loadedDays, onSelectDate, scrollToBottomExact, scrollToStreamIndex, streamBottomIso, today]);
 
   const handleReturnTodayPress = useCallback(() => {
     haptic.tap();
     flushAllBlocks();
+    leaveOtherDays(todayIso);
     activeDateRef.current = todayIso;
     setDisplayDateIso(todayIso);
     onReturnToday();
@@ -927,7 +940,7 @@ export function ThoughtDiaryView({
       pendingBottomSyncRef.current = false;
       scrollToBottomExact(true);
     }
-  }, [flushAllBlocks, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [flushAllBlocks, leaveOtherDays, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
 
   // Execute deferred jump once FlatList is mounted (`listHeight > 0`) and holds the target date.
   useEffect(() => {
@@ -1127,10 +1140,6 @@ export function ThoughtDiaryView({
     return displayDateRef.current;
   }, []);
 
-  const speech = useVoice(() => handlesRef.current.get(resolveTargetDateIso())?.input() ?? null, {
-    max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
-  });
-
   const handleQuickInsert = useCallback((kind: DiaryQuickInsertKind) => {
     haptic.tap();
     const currentHHMM = formatCurrentHHMM(Temporal.Now.instant(), timeZone);
@@ -1233,6 +1242,7 @@ export function ThoughtDiaryView({
       scrollToDate: (iso: string) => {
         if (iso === todayIso) {
           flushAllBlocks();
+          leaveOtherDays(todayIso);
           activeDateRef.current = todayIso;
           setDisplayDateIso(todayIso);
           if (streamBottomIso !== null) {
@@ -1253,7 +1263,7 @@ export function ThoughtDiaryView({
     return () => {
       actionsRef.current = null;
     };
-  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, leaveOtherDays, scrollToBottomExact, streamBottomIso, todayIso]);
 
   const handleNextPrompt = useCallback(() => {
     haptic.tap();
