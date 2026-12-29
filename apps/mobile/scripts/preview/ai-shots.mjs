@@ -32,7 +32,28 @@ const workoutRequest = (message, text) => [
   { expectText: text }, { click: { label: '선택한 1개 적용' } },
 ];
 
+// 보내기 twice in one go, and something new in the box while the attachment is read.
+let asked = 0;
+const twice = page => {
+  page.on('request', request => { if (request.url().includes('api.anthropic.com')) asked++; });
+  return page.evaluate(() => {
+    const send = document.querySelector('[aria-label="보내기"]'), box = document.querySelector('[aria-label="자유 대화 메시지"]');
+    send.click();
+    send.click();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, '그사이에 쓴 글');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const sentOnce = async page => {
+  const left = await page.locator('[aria-label="자유 대화 메시지"]').inputValue();
+  if (asked !== 1 || left !== '그사이에 쓴 글') throw Error(JSON.stringify({ asked, left }));
+};
+
 export default [
+  { name: 'ai-send-once', path: '/assistant', steps: [
+    ...saveKey(), { click: { label: '자유 대화' } }, { click: { label: '자료' } }, { click: { label: '버킷리스트' } },
+    { fill: { label: '자유 대화 메시지', value: '버킷리스트 읽어 줘' } }, { wait: 300 }, { measure: twice }, { wait: 1500 }, { measure: sentOnce },
+  ] },
   { name: 'ai-workout-writing', path: '/workout', initScript: rpc + releases, storage: {
     'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
     [prefix]: page(paper), [prefix + '-' + new Date(log.start).toISOString().slice(0, 7)]: page(log),

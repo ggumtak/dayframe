@@ -65,6 +65,8 @@ const LANGUAGE = 'ko-KR';
 /** Nobody types for this long: words may go in without breaking a syllable. */
 const TYPING_MS = 700;
 const NOTE_MS = 20_000;
+/** A text event that is on its way comes sooner than this. Later the same text can only be typed. */
+const LATE_MS = 400;
 const REST_MS = 60_000;
 const TIDY_MS = 90_000;
 /** So many tries while a syllable stays open: then the tidy words are only offered. */
@@ -193,7 +195,9 @@ export function createVoice(world: VoiceWorld) {
     const after = change.expected.slice(0, change.start) + change.insert + change.expected.slice(change.end);
     const now: Written = { target, tag, after, words, took, seen: false, stale: false, done: Promise.resolve(false) };
     writing = now;
-    unseen.push(now);
+    // Android tells of no change that leaves the same text.
+    if (after === change.expected) now.seen = true;
+    else unseen.push(now);
     now.done = native.replaceInField(tag, { follow: false, force: false, focused: null, from: null, to: null, ...change }).catch(() => false);
     const done = await now.done;
     if (writing === now) writing = null;
@@ -425,10 +429,11 @@ export function createVoice(world: VoiceWorld) {
     if (owner === target) idle();
   }
 
-  /** An insertion belongs to the text it was made in. When that is over its text event, still to come, is refused. */
+  /** An insertion belongs to the text it was made in. When that is over its text event, if it comes next, is refused. */
   function outdate(target: VoiceTarget): Written[] {
     const late = unseen.filter((other) => other.target === target && !other.stale);
     late.forEach((other) => { other.stale = true; });
+    if (late.length) world.after(LATE_MS, () => { unseen = unseen.filter((other) => !late.includes(other)); });
     return late;
   }
 
@@ -532,17 +537,19 @@ export function createVoice(world: VoiceWorld) {
     drop,
     /**
      * Called with every new text of a box. After a change by hand there is no undo. True for spoken words that were put in
-     * before the box was cleared or got another text: they are not its text, and the screen shows its own again.
+     * before the box was cleared or got another text: they are not its text, and the screen shows its own again. Anything
+     * that may have been typed is taken.
      */
     typed(target: VoiceTarget, text: string): boolean {
       const own = (other: Written) => other.target === target || (!!target.box && other.target.box === target.box);
-      const at = unseen.findIndex((other) => own(other) && other.after === text);
-      if (at >= 0) {
-        const now = unseen[at];
-        unseen = unseen.filter((other, i) => i > at || !own(other));
-        now.seen = true;
-        return now.stale;
+      const next = unseen.find(own);
+      if (next?.after === text) {
+        unseen = unseen.filter((other) => other !== next);
+        next.seen = true;
+        return next.stale;
       }
+      // They come in the order they were made: after any other text none of them is waited for.
+      if (next) unseen = unseen.filter((other) => !own(other));
       if (owner !== target) return false;
       const put = run ? run.put : last;
       if (put && !put.changed && put.after !== text) changedByHand(put);
