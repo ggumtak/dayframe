@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { resolutionFace, widgetResolution } from './resolution.ts';
+import { resolutionFace, resolutionLabel, widgetResolution } from './resolution.ts';
 
 const resolution = { text: '천천히, 끝까지.', yesterday: { '2026-12-29': '서두르다 멈췄다.' }, done: [] as string[] };
 const at = (hour: number, day = '2026-12-29', dayStartHour = 0, done: string[] = []) =>
@@ -38,6 +38,13 @@ test('keeps tonight’s line for tomorrow, so the widget has it before the app i
   assert.deepEqual(kept, { text: '다짐', yesterday: lines, done: ['2026-12-31'] });
   assert.deepEqual(resolutionFace({ signedIn: true, resolution: kept }, '2027-01-01', 8, 0), { kind: 'day', text: '다짐', yesterday: '오늘 저녁 것' });
   assert.equal(widgetResolution('2026-12-31', () => null, () => false), null);
+});
+
+test('every face has a label of its own, and only the 다짐 by day reads out a sentence', () => {
+  const labels = [{ kind: 'signedOut' }, { kind: 'none' }, { kind: 'evening', text: '비밀' }].map((face) => resolutionLabel(face as never));
+  assert.ok(labels.every((label) => label && !label.includes('비밀')));
+  assert.equal(new Set(labels).size, 3);
+  assert.match(resolutionLabel({ kind: 'day', text: '천천히', yesterday: null }), /천천히/);
 });
 
 test('the widgets hold no fragment, which the library calls as a function and fails on', () => {

@@ -30,7 +30,7 @@ import { type AccentId, accentPalette, DEFAULT_ACCENT, parseAccent } from '@/fea
 import { DEFAULT_PERSONAL_PREFS, parsePersonalPrefs, type StartOfWeek, type TimeFormat } from '@/features/settings/prefs';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
 import { ApiFailure, api, accountApi } from '@/lib/api';
-import { deviceTimeZone, instantFor, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
+import { deviceTimeZone, instantFor, logicalDayStart, logicalToday, refreshDeviceTimeZone, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { countByDate } from '@/lib/occurrences';
 import { analyzeTask, type Habit, movedOccurrenceSlot, nextOccurrence, type Priority, type Task } from '@/lib/shared';
@@ -229,7 +229,9 @@ let edits = 0;
 
 function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>, edit = true): Promise<WidgetSnapshot> {
   const run = queue.then(async () => {
-    const next = repairNotice(await change(await readSnapshot()));
+    const current = await readSnapshot(), changed = await change(current);
+    if (changed === current && !edit) return current;
+    const next = repairNotice(changed);
     if (edit) edits += 1;
     await writeSnapshot(next);
     await redrawWidgets(next);
@@ -251,10 +253,9 @@ export async function saveWidget(
     subtaskLabel?: (taskId: string) => string | undefined;
   } = {},
 ): Promise<void> {
-  const taskById = tasks && extra.projectName ? new Map(tasks.map((item) => [item.id, item])) : null;
-  // Signed out: the lock screen lets go of the 다짐 too.
-  if (!tasks) void resolutionWall?.forget().catch(() => {});
-  await update((previous) => (tasks ? {
+  if (!tasks) { await leaveAccount(); return; }
+  const taskById = extra.projectName ? new Map(tasks.map((item) => [item.id, item])) : null;
+  await update((previous) => ({
     signedIn: true,
     tasks: snapshotTasks(tasks, Date.now(), {
       projectName: extra.projectName && taskById
@@ -273,14 +274,27 @@ export async function saveWidget(
     calendarSelectedDate: previous.calendarSelectedDate,
     repairs: previous.repairs,
     resolution: previous.resolution,
-  } : { signedIn: false, tasks: [] }));
+  }));
+}
+
+/**
+ * Signed out, or another account: nothing of the last one stays on the widgets or the lock screen. False when Android
+ * kept the picture there. Doing it again costs nothing and tries that again.
+ */
+export async function leaveAccount(): Promise<boolean> {
+  // A list still on its way for that account is not put over this (see `fetched`).
+  edits += 1;
+  const [cleared] = await Promise.all([
+    resolutionWall?.forget().catch(() => false),
+    update((previous) => (previous.signedIn || previous.tasks.length || previous.resolution ? { signedIn: false, tasks: [] } : previous), false),
+  ]);
+  return cleared !== false;
 }
 
 /** The 다짐 for its widget. Written only when it changed, since every write draws all widgets. */
 export async function saveResolution(resolution: WidgetResolution | null): Promise<void> {
-  const { resolution: saved } = await readSnapshot();
-  if (saved !== undefined && JSON.stringify(saved) === JSON.stringify(resolution)) return;
-  await update((previous) => ({ ...previous, resolution }), false);
+  // Compared inside the queue: a change taken back at once must not leave the one in between.
+  await update((previous) => (JSON.stringify(previous.resolution ?? null) === JSON.stringify(resolution) ? previous : { ...previous, resolution }), false);
 }
 
 /** Applies a completion or reschedule made outside the app to the widgets. */
@@ -437,7 +451,9 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     const newest = await readSnapshot();
     return again ? await fetched(newest, includeHabits, false) : newest;
   } catch {
-    return snapshot;
+    // The session may have ended with this very request, and its widgets with it.
+    await queue;
+    return readSnapshot();
   }
 }
 
@@ -1141,6 +1157,8 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
 
 export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetAction, clickAction, clickActionData, renderWidget }) => {
   if (widgetAction === 'WIDGET_DELETED') return;
+  // The phone may have changed its zone while this runtime was kept for the next widget.
+  refreshDeviceTimeZone();
   const name = widgetInfo.widgetName as WidgetName;
   const data = clickActionData ?? {};
   const captureOwner = clickAction === ACTIONS.quickAdd || clickAction === ACTIONS.repairKind ? await account() : null;

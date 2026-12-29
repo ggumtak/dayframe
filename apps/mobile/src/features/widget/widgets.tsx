@@ -5,7 +5,7 @@ import { type AccentId, accentPalette, DEFAULT_ACCENT } from '../settings/palett
 import type { StartOfWeek } from '../settings/prefs';
 import type { TodayWidgetItem, UpcomingRow, WidgetRow } from './items';
 import { ACTIONS } from './names';
-import type { ResolutionFace } from './resolution';
+import { RESOLUTION_SIGNED_OUT, type ResolutionFace, resolutionLabel } from './resolution';
 import type { Priority } from '@/lib/shared';
 import { priorityMark, taskA11yLabel } from '../tasks/priority';
 import { BASES, type BaseColors } from '../../theme/tokens';
@@ -156,7 +156,7 @@ const SIGNED_OUT = {
   habits: '앱에서 로그인하면 습관이 보여요.',
   focus: '앱에서 로그인하면 집중을 시작할 수 있어요.',
   calendar: '앱에서 로그인하면 일정이 보여요.',
-  resolution: '앱에서 로그인하면 다짐이 보여요.',
+  resolution: RESOLUTION_SIGNED_OUT,
 } as const;
 
 function SectionLabel({ label, danger, palette, uri, actionLabel, actionClick, actionData }: {
@@ -720,7 +720,7 @@ function ResolutionCard({ face, wall }: { face: ResolutionFace; wall: Wall }) {
   const uri = evening ? 'dayframe:///resolution/evening' : face.kind === 'none' ? 'dayframe:///diary?section=insight' : 'dayframe:///';
   return (
     <OverlapWidget
-      clickAction="OPEN_URI" clickActionData={{ uri }} accessibilityLabel={face.kind === 'day' ? face.text + ', 앱에서 다짐 보기' : undefined}
+      clickAction="OPEN_URI" clickActionData={{ uri }} accessibilityLabel={resolutionLabel(face)}
       style={{ height: 'match_parent', width: 'match_parent', borderRadius: RADIUS, overflow: 'hidden', backgroundGradient: { from: wall.from, to: wall.to, orientation: 'TL_BR' } }}>
       <SvgWidget svg={windowLight(wall)} style={{ height: 'match_parent', width: 'match_parent' }} />
       <FlexWidget style={{ height: 'match_parent', width: 'match_parent', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>

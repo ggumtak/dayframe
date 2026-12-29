@@ -8,7 +8,8 @@ import { beforeFetch } from '@/features/reminders/fetched';
 import { handleReminderAction, scheduleSingleTaskAlert } from '@/features/reminders/notify';
 import { cancelIdleInstall } from '@/features/update/apkCancel';
 import { widgetAlerts } from '@/features/widget/events';
-import { widgetTaskHandler } from '@/features/widget/render';
+import { saveWidget, widgetTaskHandler } from '@/features/widget/render';
+import { auth } from '@/lib/auth';
 import { whileBusy } from '@/lib/inUse';
 
 const NOTIFICATION_TASK = 'dayframe-notification-actions';
@@ -24,6 +25,10 @@ Notifications.registerTaskAsync(NOTIFICATION_TASK).catch(() => {});
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
 });
+
+// A session the server ends while only a widget or an alert runs: no screen is there to clear up after it. Not awaited,
+// since auth holds its lock meanwhile and a tap in the widget's queue may be waiting for that.
+auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') void saveWidget(null).catch(() => {}); });
 
 Object.assign(widgetAlerts, { beforeFetch, forTask: scheduleSingleTaskAlert });
 registerWidgetTaskHandler((props) => {

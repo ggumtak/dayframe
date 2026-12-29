@@ -173,7 +173,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
-        void Promise.all([silenced, clearReminders(), saveWidget(null)]).catch(() => {});
+        // The widgets and the lock screen let go in src/background.ts, which hears this with the app closed too.
+        void Promise.all([silenced, clearReminders()]).catch(() => {});
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;
@@ -185,6 +186,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       else void storedAccount().then((stored) => {
         // Only without an account there is no workout either. One that could not be opened keeps its title and its alert.
         if (stored === null) dropWorkoutPill();
+        // It may have ended while the app was closed, before anything here could hear of it.
+        if (stored === null) void saveWidget(null).catch(() => {});
         apply(stored ?? null);
       });
     });

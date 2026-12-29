@@ -15,10 +15,11 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
+    forget: async () => { state.forgotten = true; return true; },
     defineTask: (_, run) => { state.button = run; }, disarmIdleInstall: () => { state.disarmed++; } };
   export const defineTask = (_, run) => { state.button = run; };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
-  export const auth = { getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
+  export const auth = { onAuthStateChange: run => { state.auth = run; }, getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
   export const accountApi = () => state.api;
   export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) });
   export { ApiFailure } from '${new URL('../../lib/apiErrors.ts', import.meta.url).href}';
@@ -297,4 +298,14 @@ test('an answer about the sign-in that never comes holds up no other plan and no
   await new Promise(resolve => setTimeout(resolve, 20));
   await Promise.race([app([milk]), new Promise((_, reject) => setTimeout(() => reject(new Error('stuck')), 1000))]);
   assert.deepEqual(planned(), [alertOf(milk)]);
+});
+
+test('a session the server ends while the app is closed leaves nothing of the account on a widget', async () => {
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [task(1, soon(DAY))], resolution: { text: 'mine', yesterday: {}, done: [] } }));
+  state.forgotten = false;
+  state.api.openTasks = async () => { state.auth('SIGNED_OUT', null); throw new Error('401'); };
+  await refresh('Upcoming');
+  assert.deepEqual(JSON.parse(state.disk.get('dayframe-widget')), { signedIn: false, tasks: [] });
+  assert.deepEqual(state.drawn, []);
+  assert.equal(state.forgotten, true);
 });

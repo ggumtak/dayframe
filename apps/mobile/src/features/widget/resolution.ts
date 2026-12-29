@@ -18,6 +18,15 @@ export type ResolutionFace =
   | { kind: 'day'; text: string; yesterday: string | null }
   | { kind: 'evening'; text: string };
 
+export const RESOLUTION_SIGNED_OUT = '앱에서 로그인하면 다짐이 보여요.';
+
+/** Never empty: without one Android keeps reading out the last, which may be a sentence of an account that has left. */
+export function resolutionLabel(face: ResolutionFace): string {
+  if (face.kind === 'signedOut') return RESOLUTION_SIGNED_OUT;
+  if (face.kind === 'none') return '아직 고른 다짐이 없어요. 눌러서 고를 수 있어요.';
+  return face.kind === 'evening' ? '오늘, 이 말이 필요했던 순간은? 한 줄 적기' : face.text + ', 앱에서 다짐 보기';
+}
+
 export function widgetResolution(
   today: string,
   read: (day: string) => { text: string; yesterday: string | null } | null,

@@ -19,6 +19,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     setFocusQuietUntil() { throw new Error('gone'); },
     setBreakBanners(json) { state.android.push(['banners', json]); },
     dismiss() { state.android.push(['live']); },
+    setTurns() {},
+    async forget() { state.android.push(['forget']); return state.cleared; },
     async multiGet(keys) { return keys.map(key => [key, state.disk.get(key) ?? null]); },
   };
   export const accountApi = owner => { state.owners.push(owner); return state.api; };
@@ -30,10 +32,11 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const uuid = () => 'id' + ++state.ids;
   export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {} };
   const noop = () => null;
+  export const resolutionWidget = ({ face }) => face;
   export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
-    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget, noop as upcomingWidget };
-  export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];
+    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget, noop as upcomingWidget };
+  export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: state.zone ?? 'Asia/Seoul' }];
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', '../../../modules/widget-quick-add', '../../../modules/resolution-wall',
   '../../../modules/focus-app-guard', '../../../modules/focus-live-notification',
@@ -43,6 +46,7 @@ const { state } = await import(mock);
 let tap: (text: string) => Promise<void>;
 let send: () => Promise<void>;
 let click: (clickAction: string, clickActionData?: object) => Promise<void>;
+let render: typeof import('./render.ts');
 before(async () => {
   const src = new URL('../../', import.meta.url).href;
   const hooks = registerHooks({ resolve(name, context, next) {
@@ -52,7 +56,8 @@ before(async () => {
     return next(name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, context);
   } });
   try {
-    const { widgetTaskHandler, retryPendingQuickAdds } = await import('./render.ts');
+    render = await import('./render.ts');
+    const { widgetTaskHandler, retryPendingQuickAdds } = render;
     const { ACTIONS } = await import('./names.ts');
     send = retryPendingQuickAdds;
     click = (clickAction, clickActionData) => widgetTaskHandler({ widgetInfo: { widgetName: 'QuickAdd' }, widgetAction: 'WIDGET_CLICK',
@@ -209,4 +214,43 @@ test('ending the timer from the widget with the app closed also ends the blockin
     await click(action, { id: 'f' });
     assert.deepEqual(state.android, [['block', 0], ['banners', '[]'], ['live']]);
   }
+});
+
+const words = (text: string) => ({ text, yesterday: {}, done: [] });
+
+test('a 다짐 changed and changed back at once ends as it began', async () => {
+  const { saveResolution } = render;
+  await saveResolution(words('A'));
+  await Promise.all([saveResolution(words('B')), saveResolution(words('A'))]);
+  assert.equal(snapshot().resolution.text, 'A');
+  await saveResolution(null);
+  await Promise.all([saveResolution(words('A')), saveResolution(null)]);
+  assert.equal(snapshot().resolution, null);
+});
+
+test('an account that leaves takes its whole snapshot and its lock screen with it', async () => {
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [{ id: 'a' }], habits: [{ id: 'h' }], focus: { running: null },
+    calendar: { '2026-12-29': 2 }, resolution: words('A') }));
+  state.cleared = true;
+  assert.equal(await render.leaveAccount(), true);
+  assert.deepEqual(snapshot(), { signedIn: false, tasks: [] });
+  // What is said to someone signed out stays, and Android is asked once more.
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: false, tasks: [], notice: 'kept' }));
+  state.cleared = false;
+  assert.equal(await render.leaveAccount(), false);
+  assert.equal(notice(), 'kept');
+  assert.deepEqual(state.android, [['forget'], ['forget']]);
+});
+
+test('a changed time zone reaches the widget although the runtime stays', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T12:30:00Z') });
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [], resolution: words('A') }));
+  const drawn: { kind: string }[] = [];
+  const redraw = () => render.widgetTaskHandler({ widgetInfo: { widgetName: 'Resolution' }, widgetAction: 'WIDGET_RESIZED',
+    renderWidget: (picture: unknown) => { drawn.push(picture as never); } } as never);
+  await redraw();
+  state.zone = 'Asia/Bangkok';
+  await redraw();
+  state.zone = undefined;
+  assert.deepEqual(drawn.map(({ kind }) => kind), ['evening', 'day']);
 });
