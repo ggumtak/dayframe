@@ -77,6 +77,7 @@ import { DayPanel } from '@/features/today/DayPanel';
 import { DaySummary } from '@/features/today/DaySummary';
 import { QuietLine } from '@/features/today/QuietLine';
 import { SectionLine } from '@/features/today/SectionLine';
+import { closeDrawer } from '@/features/drawer/store';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { taskRun } from '@/features/taskRun/store';
 import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
@@ -703,7 +704,11 @@ export default function Today() {
   const toTop = !!link && params.day === 'today';
   useEffect(() => {
     if (!link || link !== appliedLink) return;
-    if (toTop) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    if (toTop) {
+      // Left open in another tab, it would lie over the sentence.
+      closeDrawer();
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
     router.setParams({ view: undefined, overview: undefined, day: undefined, at: undefined });
   }, [link, appliedLink, toTop]);
 
