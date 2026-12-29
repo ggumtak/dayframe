@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -224,7 +225,7 @@ internal object FocusOverlay {
     watchLock(app, view != null)
     val ended = !appVisible && state?.let { pillEnded(it, System.currentTimeMillis()) } == true
     standsIn = pillStandsIn(view != null, covered(app), ended, standsIn)
-    state?.let { runCatching { FocusLiveRenderer.keepOnPill(app, it.routine, view != null) } }
+    if (state != null) runCatching { FocusLiveRenderer.keepOnPill(app, view != null) }
     runCatching { FocusLiveRenderer.matchChips(app) }
   }
 
@@ -590,19 +591,16 @@ internal object FocusOverlay {
 
   private fun build(context: Context, wm: WindowManager) {
     val app = context.applicationContext
-    val saved = prefs(app)
     val layout = WindowManager.LayoutParams(
       WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+      // Within the system bars, which `clampToScreen` does not count: Android itself keeps the pill whole there.
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.START
-      // The top left, just under the status bar.
-      x = saved.getInt("x", dp(app, 14f))
-      y = saved.getInt("y", statusBarHeight(app) + dp(app, 6f))
     }
+    putWhereSaved(app, layout)
 
     val pill = DraggablePillLayout(app, wm, layout).apply {
       orientation = LinearLayout.HORIZONTAL
@@ -722,6 +720,13 @@ internal object FocusOverlay {
     }
   }
 
+  private fun putWhereSaved(app: Context, layout: WindowManager.LayoutParams) {
+    val saved = prefs(app)
+    // The top left, just under the status bar.
+    layout.x = saved.getInt("x", dp(app, 14f))
+    layout.y = saved.getInt("y", statusBarHeight(app) + dp(app, 6f))
+  }
+
   private fun statusBarHeight(context: Context): Int {
     val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
     return if (id > 0) context.resources.getDimensionPixelSize(id) else dp(context, 24f)
@@ -822,6 +827,16 @@ internal object FocusOverlay {
         }
       }
       return super.onTouchEvent(event)
+    }
+
+    /** The screen turned: from its own place back onto what is there now, or it could stay below the edge unseen. */
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+      super.onConfigurationChanged(newConfig)
+      post {
+        if (dragging || view !== this) return@post
+        putWhereSaved(context, layout)
+        clampToScreen(context, wm, this, layout, save = false)
+      }
     }
 
     override fun performClick(): Boolean {

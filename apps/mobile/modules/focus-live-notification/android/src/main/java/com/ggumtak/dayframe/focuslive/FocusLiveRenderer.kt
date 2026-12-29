@@ -229,11 +229,18 @@ internal object FocusLiveRenderer {
    * Remembers whether the pill has a timer, for a later process: its notification may have been swiped away meanwhile,
    * and then nothing else says that the timer still runs.
    */
-  @Synchronized
-  fun keepOnPill(app: Context, routine: Boolean, onPill: Boolean) {
+  private fun keepOnPill(app: Context, routine: Boolean, onPill: Boolean) {
     val slot = slotPrefs(app, routine)
     if (onPillBefore(app, routine) == onPill) return
     if (onPill) slot.edit().putInt(KEY_ON_PILL, boot(app)).apply() else slot.edit().remove(KEY_ON_PILL).apply()
+  }
+
+  /** Also for a second timer beside the one on the pill: its chip is left out just the same. */
+  @Synchronized
+  fun keepOnPill(app: Context, onPill: Boolean) {
+    // Also one that only its notification from an earlier process tells of: that can be swiped away from here on.
+    val kept = if (onPill) running(app, unsure = false).filter { it.routine || !appDraws || known(it) } else shownSlots(app).filter { known(it) }
+    kept.forEach { keepOnPill(app, it.routine, onPill) }
   }
 
   private fun onPillBefore(app: Context, routine: Boolean): Boolean =
@@ -253,6 +260,8 @@ internal object FocusLiveRenderer {
   fun returnPill(app: Context) {
     val saved = listOfNotNull(if (appDraws) null else loadSlot(app, routine = false), loadSlot(app, routine = true))
     if (saved.isEmpty()) return
+    // Over: a clock set back later must not bring it back.
+    saved.filter { pillEnded(it, System.currentTimeMillis()) }.forEach { keepOnPill(app, it.routine, onPill = false) }
     val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
     val state = pillToReturn(saved, System.currentTimeMillis()) { slot ->
       leftOnPill(app, slot.routine) || manager.activeNotifications.any { it.id == notificationId(slot.routine) }
@@ -329,7 +338,7 @@ internal object FocusLiveRenderer {
     val wrong = shownSlots(app).filter { !pillEnded(it, now) && !fitsPill(it) }
     if (wrong.isEmpty()) return
     for (state in wrong) {
-      if (drawAgain(chip, known(state)) { posted(app, state.routine) }) runCatching { post(app, state) }
+      if (drawAgain(chip, known(state) || leftOnPill(app, state.routine)) { posted(app, state.routine) }) runCatching { post(app, state) }
       // Swiped away: how it was drawn no longer counts, or it would seem to have its chip when the pill goes.
       else chipDrawn -= state.routine
     }
