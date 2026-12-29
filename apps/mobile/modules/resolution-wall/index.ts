@@ -15,8 +15,11 @@ export interface LockScreenState {
 
 interface Resolution {
   lockScreen(): LockScreenState;
-  /** The 다짐 to draw, kept natively so the picture changes with the app closed. Null leaves the picture as it is. */
-  setText(text: string | null): Promise<void>;
+  /**
+   * The 다짐 to draw, kept natively so the picture changes with the app closed. Null leaves the picture as it is. The
+   * hours are those of `setTurns`.
+   */
+  show(text: string | null, dayStartHour: number, eveningHour: number): Promise<void>;
   /** Puts the picture up at once, over whatever is there. False when Android refused. */
   turnOn(): Promise<boolean>;
   turnOff(): Promise<void>;
@@ -31,7 +34,7 @@ interface Resolution {
   forget(): Promise<boolean>;
   openWallpapers(): void;
   /** The hours at which the widget is redrawn: the start of the day and the evening. */
-  setTurns(dayStartHour: number, eveningHour: number): void;
+  setTurns(dayStartHour: number, eveningHour: number): Promise<void>;
   /**
    * The texts shared while this account was signed in, or while none was, oldest first. They stay until dropShared, so
    * none is lost on the way to its screen. From now until `forget` what is shared belongs to this account.

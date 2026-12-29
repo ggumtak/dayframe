@@ -6,6 +6,7 @@ import { dailyResolution } from '@/features/insights/daily';
 import { insights, resolutionSelection } from '@/features/insights/store';
 import { LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { EVENING_HOUR } from '@/features/widget/resolution';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
@@ -54,7 +55,7 @@ export default function LockScreenScreen() {
     }
   };
   const putUp = () => run(async () => {
-    await wall.setText(text);
+    await wall.show(text, dayStartHour, EVENING_HOUR);
     await wall.usePhoto(photo);
     if (!await wall.turnOn()) throw new Error('refused');
   }, '잠금화면에 적용하지 못했어요. 다시 시도해 주세요.');

@@ -1,48 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { deliver, gaveUp, nextShared, noDelivery, opened } from './shared.ts';
+import { nextShares, shareIds } from './shared.ts';
 
 const text = (id: string, length: number) => ({ id, text: id.repeat(length) });
+const none = new Set<string>();
 
-test('hands over what fits together, and leaves the rest waiting', () => {
-  assert.equal(nextShared([]), null);
-  assert.deepEqual(nextShared([text('a', 2), text('b', 1)]), { ids: ['a', 'b'], text: 'aa\n\nb' });
-  assert.deepEqual(nextShared([text('a', 15_000), text('b', 6_000), text('c', 1)])?.ids, ['a']);
+test('opens with what fits together, and leaves the rest waiting', () => {
+  assert.deepEqual(nextShares([], null, none), []);
+  assert.deepEqual(nextShares([text('a', 2), text('b', 1)], null, none), ['a', 'b']);
+  assert.deepEqual(nextShares([text('a', 15_000), text('b', 6_000), text('c', 1)], null, none), ['a']);
+  // One text too long still goes: the screen cuts it and says so.
+  assert.deepEqual(nextShares([text('a', 900_000), text('b', 1)], null, none), ['a']);
 });
 
-test('one text too long still goes, long enough for the screen to say that it cuts it', () => {
-  const next = nextShared([text('a', 900_000), text('b', 1)]);
-  assert.deepEqual(next?.ids, ['a']);
-  assert.ok(next.text.length > 20_000 && next.text.length < 50_000);
+test('the open screen gets the next ones only when it has taken the last', () => {
+  assert.deepEqual(nextShares([text('a', 1), text('b', 1)], ['a'], new Set(['a'])), []);
+  assert.deepEqual(nextShares([text('b', 1)], ['a'], new Set(['a'])), ['b']);
+  assert.deepEqual(nextShares([text('b', 1)], [], none), ['b']);
 });
 
-test('from another screen: opened, seen there, and let go of only once it was taken', () => {
-  let at = noDelivery();
-  assert.equal(deliver(at, false, false), 'open');
-  at = opened(at, ['a'], false);
-  assert.equal(deliver(at, true, true), 'wait');
-  assert.equal(deliver(at, true, false), 'taken');
-  assert.deepEqual(at.ids, ['a']);
+test('leaving the screen without taking a text does not bring it straight back, but another text opens it', () => {
+  const sent = new Set(['a']);
+  assert.deepEqual(nextShares([text('a', 1)], null, sent), []);
+  assert.deepEqual(nextShares([text('a', 1), text('b', 1)], null, sent), ['b']);
+  // The app was left and opened again.
+  assert.deepEqual(nextShares([text('a', 1)], null, none), ['a']);
 });
 
-test('with the screen open already, its empty address from before does not count as taken', () => {
-  let at = noDelivery();
-  assert.equal(deliver(at, true, false), 'open');
-  at = opened(at, ['a'], true);
-  assert.equal(deliver(at, true, false), 'wait');
-  assert.equal(deliver(at, true, true), 'wait');
-  assert.equal(deliver(at, true, false), 'taken');
-});
-
-test('waits while the screen still holds another text', () => assert.equal(deliver(noDelivery(), true, true), 'wait'));
-
-test('a screen that does not come up is not opened for ever', () => {
-  let at = noDelivery();
-  for (let i = 0; i < 3; i++) {
-    assert.equal(deliver(at, false, false), 'open');
-    at = opened(at, ['a'], false);
-  }
-  assert.equal(deliver(at, false, false), 'wait');
-  assert.ok(gaveUp(at));
+test('reads its own address back', () => {
+  assert.deepEqual(shareIds(undefined), []);
+  assert.deepEqual(shareIds(''), []);
+  assert.deepEqual(shareIds('a,b'), ['a', 'b']);
+  assert.deepEqual(shareIds(['a', 'b']), ['a', 'b']);
 });

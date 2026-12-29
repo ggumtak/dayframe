@@ -20,12 +20,13 @@ const native = (state, shared = []) => `(() => {
   const picture = (text, photo) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="540" height="1170"><rect width="540" height="1170" fill="'
     + (photo ? '#54606b' : '#d2ccc4') + '"/><text x="270" y="585" text-anchor="middle" font-size="30" fill="' + (photo ? '#faf6ee' : '#2b2a28') + '">' + (text ?? '') + '</text></svg>');
   window.ExpoDomWebView = { expoModulesProxy: { DayframeResolution: {
-    lockScreen: () => ({ ...state }), setText: said('setText'),
+    lockScreen: () => ({ ...state }), show: said('show'),
     turnOn: said('turnOn', () => { Object.assign(state, { on: true, ours: true, replaced: false }); return true; }),
     turnOff: said('turnOff', () => { state.on = false; }), pickPhoto: said('pickPhoto', () => { state.hasPhoto = true; return true; }),
     usePhoto: said('usePhoto', (on) => { state.photo = on; }), preview: async (text, photo) => picture(text, photo),
     clearPicture: said('clearPicture', () => { state.ours = false; return true; }), forget: said('forget', () => true), openWallpapers: said('openWallpapers'),
-    setTurns: said('setTurns'), waitingShared: async () => shared.map((text, i) => ({ id: String(i), text })), dropShared: said('dropShared'), addListener: () => ({ remove() {} }),
+    setTurns: said('setTurns'), dropShared: said('dropShared'),
+    waitingShared: async () => shared.map((text, i) => ({ id: 'id' + i, text })), addListener: () => ({ remove() {} }),
   } } };
 })();`;
 const button = (page, label) => page.getByRole('button', { name: label, exact: true }).filter({ visible: true }).last();
@@ -33,13 +34,13 @@ const calls = (page) => page.evaluate(() => window.nativeCalls);
 
 const cases = [
   { name: 'off', state: {}, measure: async (page) => {
-    assert.ok((await calls(page)).some(([name, text]) => name === 'setText' && text === TEXT), 'the app names the text at its start');
+    assert.ok((await calls(page)).some(([name, text]) => name === 'show' && text === TEXT), 'the app names the text at its start');
   } },
   { name: 'on', state: {}, measure: async (page) => {
     const before = (await calls(page)).length;
     await button(page, '잠금화면에 적용하기').click();
     await button(page, '그만 쓰기').waitFor({ timeout: 4000 });
-    assert.deepEqual((await calls(page)).slice(before), [['setText', TEXT], ['usePhoto', false], ['turnOn']]);
+    assert.deepEqual((await calls(page)).slice(before), [['show', TEXT, 0, 21], ['usePhoto', false], ['turnOn']]);
   } },
   { name: 'photo', state: { on: true, ours: true }, measure: async (page) => {
     await page.getByText('내 사진', { exact: true }).filter({ visible: true }).last().click();
@@ -68,7 +69,9 @@ export default [
   }))),
   { ...base(360), name: 'resolution-shared', path: '/', storage: { ...storage, ...chosen }, initScript: rpc + releases + native({}, ['첫 문장', '둘째 & 문장']),
     steps: [{ wait: 1200 }, { measure: async (page) => {
-      await page.waitForURL(/\/resolution\/capture\?text=/, { timeout: 4000 });
-      assert.equal(new URL(page.url()).searchParams.get('text'), '첫 문장\n\n둘째 & 문장');
+      await page.waitForURL(/\/resolution\/capture\?shares=/, { timeout: 4000 });
+      const url = decodeURIComponent(page.url());
+      assert.ok(url.endsWith('?shares=id0,id1'), url);
+      assert.ok(!url.includes('문장'), 'the address holds none of the text');
     } }] },
 ];

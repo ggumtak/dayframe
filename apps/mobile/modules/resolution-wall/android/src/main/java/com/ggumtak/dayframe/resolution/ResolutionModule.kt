@@ -40,7 +40,19 @@ class ResolutionModule : Module() {
         "replaced" to LockScreen.replaced(context),
       )
     }
-    AsyncFunction("setText") { text: String?, promise: Promise -> work(promise) { LockScreen.setText(it, text) } }
+    AsyncFunction("show") { text: String?, day: Int, evening: Int, promise: Promise ->
+      work(promise) {
+        DayAlarms.setTurns(it, day, evening)
+        LockScreen.setText(it, text)
+      }
+    }
+    AsyncFunction("setTurns") { day: Int, evening: Int, promise: Promise ->
+      work(promise) {
+        DayAlarms.setTurns(it, day, evening)
+        DayAlarms.plan(it)
+        Unit
+      }
+    }
     AsyncFunction("turnOn") { promise: Promise -> work(promise) { LockScreen.turnOn(it) } }
     AsyncFunction("turnOff") { promise: Promise -> work(promise) { LockScreen.turnOff(it) } }
     AsyncFunction("usePhoto") { on: Boolean, promise: Promise -> work(promise) { LockScreen.usePhoto(it, on) } }
@@ -96,7 +108,6 @@ class ResolutionModule : Module() {
       appContext.throwingActivity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), null))
     }
 
-    Function("setTurns") { day: Int, evening: Int -> DayAlarms.setTurns(context, day, evening) }
     AsyncFunction("waitingShared") { account: String, promise: Promise ->
       work(promise, Shared.filing) { app -> Shared.signedIn(app, account).map { mapOf("id" to it.id, "text" to it.text) } }
     }

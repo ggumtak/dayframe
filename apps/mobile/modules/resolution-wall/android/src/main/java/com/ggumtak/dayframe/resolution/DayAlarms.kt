@@ -32,13 +32,12 @@ internal object DayAlarms {
   private fun widgetIds(context: Context): IntArray =
     runCatching { AppWidgetManager.getInstance(context)?.getAppWidgetIds(widget(context)) }.getOrNull() ?: IntArray(0)
 
-  /** The hours at which the widget turns to the evening's question and back. */
+  /** The hours at which the widget turns to the evening's question and back. [plan] goes by them. */
   fun setTurns(context: Context, day: Int, evening: Int) {
     val prefs = prefs(context)
     if (prefs.getInt(KEY_DAY, -1) != day || prefs.getInt(KEY_EVENING, -1) != evening) {
       prefs.edit().putInt(KEY_DAY, day).putInt(KEY_EVENING, evening).apply()
     }
-    plan(context)
   }
 
   /**
