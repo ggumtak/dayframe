@@ -224,6 +224,7 @@ internal object FocusOverlay {
     watchLock(app, view != null)
     val ended = !appVisible && state?.let { pillEnded(it, System.currentTimeMillis()) } == true
     standsIn = pillStandsIn(view != null, covered(app), ended, standsIn)
+    state?.let { runCatching { FocusLiveRenderer.keepOnPill(app, it.routine, view != null) } }
     runCatching { FocusLiveRenderer.matchChips(app) }
   }
 

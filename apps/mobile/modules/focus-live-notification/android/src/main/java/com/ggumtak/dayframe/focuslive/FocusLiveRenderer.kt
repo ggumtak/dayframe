@@ -130,6 +130,7 @@ internal object FocusLiveRenderer {
   private const val ROUTINE_PAUSE = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE"
   private const val ROUTINE_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
   private const val REQ_ROUTINE_TOGGLE = 42109
+  private const val KEY_ON_PILL = "onPill"
   private const val ANDROID_17 = 37
 
   // Undocumented One UI keys, read by its SystemUI (One UI 8.5 and 9): they let a notification that already
@@ -221,6 +222,26 @@ internal object FocusLiveRenderer {
 
   private fun known(state: LiveState) = state.routine in shownHere || state.routine in returned
 
+  /** Which start of the phone this is: a timer from before a restart is over. */
+  private fun boot(app: Context): Int = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+
+  /**
+   * Remembers whether the pill has a timer, for a later process: its notification may have been swiped away meanwhile,
+   * and then nothing else says that the timer still runs.
+   */
+  @Synchronized
+  fun keepOnPill(app: Context, routine: Boolean, onPill: Boolean) {
+    val slot = slotPrefs(app, routine)
+    if (onPillBefore(app, routine) == onPill) return
+    if (onPill) slot.edit().putInt(KEY_ON_PILL, boot(app)).apply() else slot.edit().remove(KEY_ON_PILL).apply()
+  }
+
+  private fun onPillBefore(app: Context, routine: Boolean): Boolean =
+    boot(app).let { it >= 0 && slotPrefs(app, routine).getInt(KEY_ON_PILL, -1) == it }
+
+  /** As above, and for the focus timer only until the app's screens speak for it: it may have ended on another device. */
+  private fun leftOnPill(app: Context, routine: Boolean) = (routine || !appDraws) && onPillBefore(app, routine)
+
   /** Whether the app's screens draw the focus timer in this process: what an earlier one saved no longer counts. */
   private var appDraws = false
 
@@ -234,7 +255,7 @@ internal object FocusLiveRenderer {
     if (saved.isEmpty()) return
     val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
     val state = pillToReturn(saved, System.currentTimeMillis()) { slot ->
-      manager.activeNotifications.any { it.id == notificationId(slot.routine) }
+      leftOnPill(app, slot.routine) || manager.activeNotifications.any { it.id == notificationId(slot.routine) }
     } ?: return
     returned += state.routine
     FocusOverlay.returned(if (state.routine) state.copy(accentColor = lastAccent(app)) else state)
@@ -249,6 +270,7 @@ internal object FocusLiveRenderer {
     if (appDraws) return
     appDraws = true
     returned -= false
+    if (false !in shownHere) keepOnPill(context.applicationContext, routine = false, onPill = false)
     FocusOverlay.forgetReturnedFocus(context.applicationContext)
   }
 
@@ -271,7 +293,7 @@ internal object FocusLiveRenderer {
    */
   private fun running(app: Context, unsure: Boolean): List<LiveState> {
     val now = System.currentTimeMillis()
-    return shownSlots(app).filter { !pillEnded(it, now) && (known(it) || posted(app, it.routine) ?: unsure) }
+    return shownSlots(app).filter { !pillEnded(it, now) && (known(it) || leftOnPill(app, it.routine) || posted(app, it.routine) ?: unsure) }
   }
 
   /** The countdown on the pill is over and the app asleep: the other timer has the pill from here, if one still runs. */
@@ -324,7 +346,7 @@ internal object FocusLiveRenderer {
   @Synchronized
   fun dismiss(context: Context, routine: Boolean = false) {
     val app = context.applicationContext
-    slotPrefs(app, routine).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
+    slotPrefs(app, routine).edit().putBoolean(LiveState.KEY_SHOWN, false).remove(KEY_ON_PILL).apply()
     NotificationManagerCompat.from(app).cancel(notificationId(routine))
     if (routine && LiveState.load(prefs(app))?.routine == true) {
       prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
