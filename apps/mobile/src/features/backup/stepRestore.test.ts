@@ -32,7 +32,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     restoreRecord = (_,k,prev,v) => state.device[k] = v, restorePreference = restoreRecord,
     preferenceKeys = [], recordKeys = [], diaryKey = 'diary', rewriteKey = 'rewrite',
     mistakeMemoKey = 'mistake memo', weeklyMemoKey = 'weekly memo', feedbackDomain = 'feedback', resolutionLinesKey = 'lines',
-    unpack = none, brokenDay = () => false;
+    unpack = none, damagedLines = () => false;
   export const backupApi = () => ({ me: () => null, habits: () => state.live.habits, projects: empty, sections: empty,
     tasks: empty, taskTags: empty, tags: empty, completionsSince: empty, focusSessions: empty, habitLogs: empty,
     insert: (table, rows) => state.sent[table] = rows });

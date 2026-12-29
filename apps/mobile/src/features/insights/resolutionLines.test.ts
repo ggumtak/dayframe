@@ -52,8 +52,14 @@ test('writing over a line, clearing it, and fields of a later version', () => {
   assert.deepEqual(cleared, { edits: [], gone: ['a', 'b'] });
   // A line stays with its 다짐.
   assert.equal(dayLines(edit(a, 'b', say('다', '', { resolutionId: 'q' })))[0].resolutionId, 'r');
-  const later = parseLines({ [day]: { edits: [{ ...a.edits[0], mood: 3, from: 'x' }, { id: 1 }, null] }, bad: a, '2026-12-27': { situation: 1 } });
+  const later = parseLines({ [day]: { edits: [{ ...a.edits[0], mood: 3 }] }, bad: a, '2026-12-27': { situation: 1 } });
   assert.deepEqual(later, { [day]: { edits: [{ ...a.edits[0], mood: 3 }] } });
+  // A day is read whole or not at all.
+  const [line] = a.edits, { kept: _kept, ...unsaid } = line;
+  const damaged: unknown[] = [null, { id: 1 }, unsaid, ...[{ kept: 'yes' }, { at: '어제' }, { from: 'x' }, { from: [''] }, { from: ['a'] }, { from: ['z\u0000'] },
+    { since: { action: 1 } }, { resolutionId: '' }, { situation: '가\ud800' }, { mood: '\u0000' }].map(change => ({ ...line, ...change }))];
+  for (const edit of damaged) assert.deepEqual(parseLines({ [day]: { edits: [{ ...line, id: 'whole' }, edit] } }), {}, JSON.stringify(edit));
+  for (const gone of ['a', [1], ['a']]) assert.deepEqual(parseLines({ [day]: { ...a, gone } }), {});
   assert.equal((edit(later[day], 'b', say('라')).edits[0] as { mood?: number }).mood, 3);
 });
 
@@ -233,6 +239,12 @@ test('restored lines and the choice follow their 다짐 to the ID it gets here',
   assert.deepEqual(dayLines(parseLines(JSON.parse(written[resolutionLinesKey]))[day]).map(line => [line.resolutionId, line.action]).sort(), [[own, '나'], ['s', '셋']].sort());
   // Restored once more it finds its way again and adds nothing.
   assert.deepEqual(mergeDevice({ ...here, ...written }, file), {});
+  // The same words as a 깨달음 are no 다짐: the choice and the lines need one.
+  const same = { [list]: JSON.stringify([{ ...item, kind: 'insight' }]) }, beside = mergeDevice(same, file);
+  const made = (JSON.parse(beside[list]) as { id: string; kind: string; text: string }[]).filter(row => row.text === '천천히');
+  assert.deepEqual(made.map(row => [row.id, row.kind]), [['r', 'insight'], ['file-r', 'resolve']]);
+  assert.equal(JSON.parse(beside[chosen]).id, 'file-r');
+  assert.deepEqual(mergeDevice({ ...same, ...beside }, file), {});
 });
 
 test('no letter the server refuses gets in from a file, in a text or an ID', () => {

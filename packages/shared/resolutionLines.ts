@@ -1,4 +1,4 @@
-import { cleanFeedbackText } from './scheduleFeedback.ts';
+import { cleanFeedbackText, invalidFeedbackUnit } from './scheduleFeedback.ts';
 import { parseRecordDate } from './recordDate.ts';
 
 // 오늘의 한 줄: what an evening wrote about the 하루의 다짐, one synced row per day. A later format needs a new key: this
@@ -45,22 +45,24 @@ const isId = (value: unknown): value is string => typeof value === 'string' && v
 const ids = (value: unknown) => Array.isArray(value) ? [...new Set(value.filter(isId))].sort() : [];
 const isAt = (value: unknown): value is string => typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value));
 
-/** Fields of a later version stay on the edit. */
-function parseEdit(value: unknown): LineEdit[] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  const { from, since, ...row } = value as Record<string, unknown>;
-  const { id, resolutionId, situation, action, at } = row;
-  if (!isId(id) || typeof resolutionId !== 'string' || typeof situation !== 'string' || typeof action !== 'string' || !isAt(at)) return [];
-  const parents = ids(from), earlier = since && typeof since === 'object' ? since as Record<string, unknown> : {};
-  const kept = Object.fromEntries(BLANKS.flatMap(blank => isId(earlier[blank]) ? [[blank, earlier[blank]]] : []));
-  return [{ ...row, id, resolutionId, situation, action, at, kept: row.kept !== false,
-    ...(parents.length ? { from: parents } : {}), ...(Object.keys(kept).length ? { since: kept } : {}) }];
+const isRow = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const areIds = (value: unknown): value is string[] | undefined => value === undefined || (Array.isArray(value) && value.every(isId));
+/** Nothing the server would refuse, in any field. */
+const isStorable = (value: unknown): boolean => typeof value === 'string' ? !invalidFeedbackUnit.test(value)
+  : !value || typeof value !== 'object' || Object.entries(value).every(pair => pair.every(isStorable));
+
+/** Whole or not at all. Fields of a later version stay on the edit. */
+function isEdit(value: unknown): value is LineEdit {
+  return isRow(value) && isId(value.id) && isId(value.resolutionId) && typeof value.situation === 'string' && typeof value.action === 'string'
+    && typeof value.kept === 'boolean' && isAt(value.at) && areIds(value.from)
+    && (value.since === undefined || (isRow(value.since) && areIds(BLANKS.flatMap(blank => (value.since as Record<string, unknown>)[blank] ?? []))));
 }
 
 /** A line kept outside its day. */
 export function readLine(value: unknown): ResolutionLine | null {
-  const [edit] = parseEdit(value), own = edit && ids((value as Record<string, unknown>).ids);
-  return own?.length ? { ...edit, ids: own } : null;
+  if (!isEdit(value)) return null;
+  const own = ids((value as Partial<ResolutionLine>).ids);
+  return own.length ? { ...value, ids: own } : null;
 }
 
 /** The one form of a row: dead edits left out, the rest by ID, `gone` only what no live edit names. */
@@ -77,18 +79,13 @@ function dayOf(edits: LineEdit[], dead: Set<string>): LineDay {
 }
 const deadOf = (row: LineDay) => [...row.gone ?? [], ...row.edits.flatMap(edit => edit.from ?? [])];
 
+/** A stored day, whole or not at all: one with a part that can't be read must not pass for a day with less written on it. */
 export function parseLineDay(day: string, value: unknown): LineDay | null {
-  if (!parseRecordDate(day) || !value || typeof value !== 'object' || !('edits' in value) || !Array.isArray(value.edits)) return null;
-  const edits = value.edits.flatMap(parseEdit), gone = 'gone' in value ? ids(value.gone) : [];
-  return dayOf(edits, new Set(deadOf({ edits, gone })));
+  if (!parseRecordDate(day) || !isRow(value) || !Array.isArray(value.edits) || !value.edits.every(isEdit) || !areIds(value.gone)) return null;
+  const { edits, gone } = value, dead = new Set(deadOf({ edits, gone }));
+  // No row holds an edit it calls dead, itself least of all: reading it would drop words.
+  return isStorable(value) && !edits.some(({ id }) => dead.has(id)) ? dayOf(edits, dead) : null;
 }
-
-/** Whether all of a stored day can be read. One that can't must not pass for a day with less written on it. */
-export const isLineDay = (day: string, value: unknown): boolean => {
-  const { edits, gone } = (value ?? {}) as Partial<Record<keyof LineDay, unknown>>;
-  const areIds = (list: unknown) => list === undefined || (Array.isArray(list) && list.every(isId));
-  return !!parseRecordDate(day) && Array.isArray(edits) && areIds(gone) && edits.every(edit => parseEdit(edit).length && areIds(edit.from));
-};
 
 export function parseLines(value: unknown): ResolutionLines {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};

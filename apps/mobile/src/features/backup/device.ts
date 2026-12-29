@@ -324,9 +324,9 @@ function append(local: Json[], incoming: Json[], limit = Infinity): Json[] {
   return result;
 }
 
-/** `row` says all that `item` does. */
+/** `row` says all that `item` does, as the same kind. */
 const holds = (row: Json | undefined, item: Row): row is Row =>
-  row !== undefined && object(row) && row.text === item.text && INSIGHT_EXTRAS.every(name => !item[name] || row[name] === item[name]);
+  row !== undefined && object(row) && row.kind === item.kind && row.text === item.text && INSIGHT_EXTRAS.every(name => !item[name] || row[name] === item[name]);
 
 /** The file's 다짐 that got another ID here, because its own says something else on this phone. */
 function movedInsights(here: string | undefined, file: string | undefined): Map<Json, string> {
@@ -341,7 +341,7 @@ function movedInsights(here: string | undefined, file: string | undefined): Map<
 }
 
 /**
- * A 깨달음 that is here and in the file: what was not written here is filled in. Words that differ stay as they are, and
+ * A 깨달음 that is here and in the file: what was not written here is filled in. Words or a kind that differ stay as they are, and
  * the file's stand beside them as an entry of their own, the same one each time.
  */
 function importInsights(local: Json[], incoming: Json[]): Json[] {
@@ -349,7 +349,7 @@ function importInsights(local: Json[], incoming: Json[]): Json[] {
   for (const item of incoming.filter(object)) {
     const at = result.findIndex(row => object(row) && row.id === item.id), here = result[at];
     if (!object(here)) result.push(item);
-    else if (here.text === item.text && INSIGHT_EXTRAS.every(name => !here[name] || !item[name] || here[name] === item[name])) {
+    else if (here.kind === item.kind && here.text === item.text && INSIGHT_EXTRAS.every(name => !here[name] || !item[name] || here[name] === item[name])) {
       const fill = INSIGHT_EXTRAS.filter(name => !here[name] && item[name]);
       if (fill.length) result[at] = { ...here, ...Object.fromEntries(fill.map(name => [name, item[name]])) };
     } else if (!result.some(row => holds(row, item))) {

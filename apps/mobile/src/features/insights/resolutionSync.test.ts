@@ -153,26 +153,61 @@ test('another account and an older app never take or delete the lines', async ()
   assert.equal(await text(one), '나는 내 것');
 });
 
-test('a day that can no longer be read stays as it is, never goes over the good one, and a missing line is no removal', async () => {
-  const host = server(), label = name('one'), one = await phone(label), disk = disks[label];
+const beside = '2026-12-27', besideKey = resolutionLinesKey + '/' + beside;
+type Phone = Awaited<ReturnType<typeof phone>>;
+const stored = async (p: Phone) => JSON.parse(await p.storage.recordStorage.getItem(resolutionLinesKey) ?? '{}');
+const writeOn = async (p: Phone, on: string, action: string) => p.storage.recordStorage.setItem(resolutionLinesKey,
+  JSON.stringify(writeLine(await p.read(), on, null, { resolutionId: 'r', situation: '', action, kept: true }, 'e' + ++runs)));
+/** One edit of a day, as something broke it. */
+const damages: Record<string, object> = { time: { at: '어제' }, kept: { kept: undefined }, itself: { from: ['self'], id: 'self' }, letter: { from: ['x\u0000'] }, half: { action: '\ud800' } };
+
+for (const [what, change] of Object.entries(damages)) test('a damaged day stays where it is, here and on the server, and stops nothing else · ' + what, async () => {
+  const damage = (row: LineDay) => JSON.parse(JSON.stringify({ ...row, edits: row.edits.map(edit => ({ ...edit, ...change })) })) as LineDay;
+  // On this phone, over a whole one on the server.
+  const host = server(), label = name('here'), one = await phone(label), disk = disks[label];
   await one.write({ action: '하나' });
   await one.sync(host);
-  const good = structuredClone(host.rows.get(key)!), stored = [...disk.keys()].find(at => at.includes(resolutionLinesKey) && disk.get(at)!.includes('하나') && disk.get(at)!.includes(day))!;
-  assert.ok(stored);
-  // Every copy of the record on this phone loses its time. The acknowledged row is another record.
-  const broken = (raw: string) => raw.replace(/"at":"[^"]+"/, '"at":"어제"');
-  const record = await one.storage.recordStorage.getItem(resolutionLinesKey);
-  for (const [at, raw] of disk) if (raw === record) disk.set(at, broken(raw));
+  const good = structuredClone(host.rows.get(key)!), record = (await one.storage.recordStorage.getItem(resolutionLinesKey))!;
+  const damaged = damage(JSON.parse(record)[day]);
+  for (const [at, raw] of disk) if (raw === record) disk.set(at, JSON.stringify({ [day]: damaged }));
   await one.restart('a', 'a');
   await one.sync(host);
-  assert.deepEqual(host.rows.get(key), good, 'the server keeps the writing');
-  // Another day written beside it leaves it alone too.
-  await one.storage.recordStorage.setItem(resolutionLinesKey, JSON.stringify(writeLine(await one.read(), '2026-12-27', null, { resolutionId: 'r', situation: '', action: '둘', kept: true }, 'x')));
+  assert.deepEqual([host.rows.get(key), (await stored(one))[day], await one.read()], [good, damaged, {}]);
+  // Another day and another record go on.
+  await writeOn(one, beside, '둘');
+  await one.storage.recordStorage.setItem(insightsKey, JSON.stringify([{ id: 'i', kind: 'insight', text: '말', createdAt: '2026-12-28T00:00:00.000Z' }]));
   await one.sync(host);
-  assert.deepEqual(host.rows.get(key), good);
-  assert.equal(say(host.rows.get(resolutionLinesKey + '/2026-12-27')!.payload), '나는 둘');
+  assert.equal(say(host.rows.get(besideKey)!.payload), '나는 둘');
+  assert.ok(host.rows.has(insightsKey));
+  // Writing for that very day is refused, and changes neither the day nor what is sent.
+  await assert.rejects(writeOn(one, day, '셋'));
+  const two = await phone(name('two'));
+  await two.sync(host);
+  await two.write({ action: '넷' });
+  await two.sync(host);
+  await one.sync(host);
+  await one.restart('a', 'a');
+  await one.sync(host);
+  assert.deepEqual([(await stored(one))[day], say((await one.read())[beside]), say(host.rows.get(key)!.payload)], [damaged, '나는 둘', '나는 넷']);
 
-  // A sibling this phone lost without a mark comes back from the server; only a clear takes it off.
+  // On the server, for a new phone and for one that has writing of its own for that day.
+  const other = server(), bad = { record_key: key, revision: 4, payload: damaged };
+  other.rows.set(key, structuredClone(bad));
+  for (const own of ['', '내 것']) {
+    const p = await phone(name('other'));
+    if (own) await writeOn(p, day, own);
+    const before = (await stored(p))[day];
+    await writeOn(p, beside, own || '새 것');
+    await p.sync(other);
+    await p.restart('a', 'a');
+    await p.sync(other);
+    assert.deepEqual([other.rows.get(key), (await stored(p))[day]], [bad, before]);
+    assert.ok(say(other.rows.get(besideKey)!.payload).includes(own || '새 것'));
+  }
+});
+
+test('a missing line is no removal', async () => {
+  // One this phone lost without a mark comes back from the server; only a clear takes it off.
   const pair = server(), two = await phone(name('two')), three = await phone(name('three'));
   await two.write({ action: '하나' });
   await two.sync(pair);

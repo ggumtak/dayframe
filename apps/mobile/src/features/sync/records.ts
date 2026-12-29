@@ -1,5 +1,5 @@
 import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
-import { isLineDay, mergeLineDays, parseLineDay, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
+import { mergeLineDays, parseLineDay, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
@@ -84,18 +84,16 @@ export function readRecords(key: string, raw: string | null): Record<string, Jso
   return Object.fromEntries(
     Object.entries(key === feedbackDomain ? parseFeedbacks(value) : value)
       .filter(([date]) => ISO_DATE_RE.test(date))
-      .map(([date, entry]) => [key + '/' + date, key === resolutionLinesKey && isLineDay(date, entry) ? parseLineDay(date, entry) as unknown as Json : entry]),
+      .map(([date, entry]) => [key + '/' + date, entry]),
   );
 }
 
-/** The records whose days can be stored but broken. */
-export const guardedDays: readonly string[] = [diaryKey, resolutionLinesKey];
-/** A stored day that is no diary entry, or holds a line that can't be read. Kept as it is, never sent, never taken for a deletion. */
-export function brokenDay(key: string, value: Json | undefined): boolean {
-  if (value == null) return false;
-  if (key.startsWith(diaryKey + '/')) return !(obj(value) && typeof value.content === 'string');
-  return key.startsWith(resolutionLinesKey + '/') && !isLineDay(key.slice(resolutionLinesKey.length + 1), value);
-}
+/** A stored diary day that is not a diary entry. Kept as it is, never sent, never taken for a deletion. */
+export const brokenDay = (key: string, value: Json | undefined) => key.startsWith(diaryKey + '/') && value != null
+  && !(obj(value) && typeof value.content === 'string');
+/** A day of 오늘의 한 줄, here or from the server, that can't be read whole. It stays where it is: never sent, merged or written over. */
+export const damagedLines = (key: string, value: Json | undefined) => value != null && key.startsWith(resolutionLinesKey + '/')
+  && !parseLineDay(key.slice(resolutionLinesKey.length + 1), value);
 
 export function pack(key: string, records: Record<string, Json>): string | null {
   if (isDailyRecord(key)) {
