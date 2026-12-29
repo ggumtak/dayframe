@@ -75,6 +75,16 @@ const speak = (label, before, digits = said => said) => [
   say('final', '끝나면 장도 봐야지'), say('end', 'stopped'), { expectText: '말한 내용을 넣었어요.' }, snap('placed'),
   holds(label, (before ? before + ' ' : '') + digits('내일 오후 세 시에 치과 가고') + ' 끝나면 장도 봐야지'), words('되돌리기'), { wait: 200 }, holds(label, before),
 ];
+const today = Temporal.Now.plainDateISO(TIME_ZONE).toString(), at = today + 'T00:00:00.000Z';
+const own = 'account-sync/local/' + USER_ID + '/', WRITING = 'dayframe-writing-drafts-v1', LINES = own + 'dayframe-resolution-lines-v1';
+const chosen = {
+  'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID, [own + 'dayframe-active-resolution-v1']: JSON.stringify({ id: 'r1', at }),
+  'dayframe-insights-v1': JSON.stringify([{ id: 'r1', kind: 'resolve', text: '천천히 가도 괜찮다. 멈추지만 않으면 된다.', createdAt: at }]),
+};
+const WHEN = '필요했던 순간', DID = '내가 한 일', NEXT = '다음에 할 일', WORDS = '마음에 남은 말', MOMENT = '그때 나는', MEANING = '내 말로 풀면';
+const evening = { path: '/resolution/evening', storage: chosen }, capture = { path: '/resolution/capture', storage: chosen };
+const stored = (key, check) => ({ measure: async page => check(await page.evaluate(k => JSON.parse(localStorage.getItem(k) ?? 'null'), key)) });
+const go = path => ({ measure: page => page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, path) });
 const ailey = [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()];
 const boxes = {
   hub: { path: '/', steps: [...ailey, ...speak('무엇을 도와드릴까요?', '메모 하나')] },
@@ -84,6 +94,8 @@ const boxes = {
   mistake: { path: '/diary?section=mistake', steps: speak('실수 입력', '') },
   rewrite: { path: '/diary?section=rewrite', steps: speak('솔직한 마음', '속상했다.') },
   quick: { path: '/', steps: [tap('할 일 빠른 추가'), ...speak('할 일 입력', '우유', said => said.replace('세 시', '3시'))] },
+  evening: { ...evening, steps: speak(WHEN, '') },
+  capture: { ...capture, steps: speak(WORDS, '적던 말') },
 };
 const base = { initScript: phone + rpc + releases, viewport: { width: 360, height: 780 } };
 // Quick add is the box to get to in one tap.
@@ -91,7 +103,6 @@ const quick = tap('할 일 빠른 추가');
 const box = { ...base, path: '/' };
 const note = (name, why, text, heard) => ({ ...box, name, steps: [quick, start, say('ready'), ...(heard ? [say('final', heard)] : []), say('end', why), { expectText: text }] });
 
-const today = Temporal.Now.plainDateISO(TIME_ZONE).toString(), at = today + 'T00:00:00.000Z';
 const draft = (id, text) => ({ id, date: today, original: '', rewrite: '', draft: text, createdAt: at, updatedAt: at });
 const drafts = {
   'account-sync/mirror-owner': USER_ID, 'dayframe-diary-rewrites-v1': JSON.stringify({ [today]: { ...draft('a', '하나'), more: [draft('b', '둘')] } }),
@@ -165,6 +176,21 @@ export default [
   { ...box, name: 'voice-chat', steps: [spy, ...ailey, tap('자유 대화'), start, say('ready'), say('final', '부탁 하나'), { wait: 100 }, { press: 'Control+Enter' }, { wait: 300 },
     holds('자유 대화 메시지', '부탁 하나'), say('partial', '더 있어'), tap('새 대화'), { expectText: UNSENT }, holds('자유 대화 메시지', ''),
     ...copied('복사', '부탁 하나 더 있어'), ...over, holds('자유 대화 메시지', '')] },
+  // Both blanks by voice in one go: the first empty one, then the one tapped. Sent only once it is over, and kept as a draft before.
+  { ...base, ...evening, name: 'voice-evening-missed', steps: [words('마음처럼 안 됐다면, 다음엔 어떻게 할지 적기'), start, say('ready'), say('final', '마음이 급했을'), stop, say('end', 'stopped'),
+    holds(WHEN, '마음이 급했을'), tap(NEXT), start, say('ready'), say('final', '물 한 잔'), { wait: 1300 }, { press: 'Control+Enter' }, { wait: 300 },
+    stored(WRITING, all => assert.deepEqual(Object.values(all).map(it => [it.situation, it.action, it.kept]), [['마음이 급했을', '물 한 잔', false]])), stored(LINES, all => assert.equal(all?.[today], undefined)),
+    say('final', '마시기'), stop, say('end', 'stopped'), { wait: 200 }, holds(NEXT, '물 한 잔 마시기'), holds(WHEN, '마음이 급했을'), snap('both'), words('적어 두기'), { expectText: '오늘의 한 줄을 남겼어요.' },
+    stored(LINES, all => assert.deepEqual([all[today].edits.at(-1).situation, all[today].edits.at(-1).action], ['마음이 급했을', '물 한 잔 마시기'])), stored(WRITING, all => assert.deepEqual(all, {}))] },
+  { ...base, ...evening, path: '/', name: 'voice-evening-left', steps: [spy, go('/resolution/evening'), { wait: 1000 }, fill(DID, '숨을'), start, say('ready'), say('final', '골랐다'), { wait: 200 }, say('partial', '그리고 걸었다'), tap('닫기'),
+    { expectText: LEFT }, { wait: 300 }, snap('toast'), ...copied('복사', '그리고 걸었다'), ...over, go('/resolution/evening'), { wait: 1000 }, holds(DID, '숨을 골랐다')] },
+  { ...base, ...capture, name: 'voice-capture-notes', steps: [fill(WORDS, '걷는 동안은 괜찮다'), tap(MOMENT), start, say('ready'), say('final', '점심 먹고'), { wait: 100 }, fill(MEANING, '쉬어 가자'), say('final', '걷다가'), { wait: 1500 }, stop, say('end', 'stopped'),
+    { wait: 200 }, holds(MOMENT, '점심 먹고 걷다가'), holds(MEANING, '쉬어 가자'), holds(WORDS, '걷는 동안은 괜찮다'), snap('spoken'), words('되돌리기'), { wait: 200 }, holds(MOMENT, ''), holds(MEANING, '쉬어 가자')] },
+  // 새로 적기 and a shared text end it: nothing said for the old text gets into the new one.
+  { ...base, ...capture, name: 'voice-capture-fresh', storage: { ...chosen, [WRITING]: JSON.stringify({ 'note:capture': { text: '예전 글', moment: '', meaning: '', link: '' } }) },
+    steps: [tap(WORDS), start, say('ready'), say('partial', '더 있어'), tap('새로 적기'), holds(WORDS, ''), words('실행 취소'), { wait: 300 }, holds(WORDS, '예전 글'), ...over, holds(WORDS, '예전 글'), { rejectText: LEFT }] },
+  { ...base, ...capture, name: 'voice-capture-shared', steps: [spy, fill(WORDS, '적던 말'), start, say('ready'), say('final', '하나'), { wait: 100 }, say('partial', '둘'),
+    go('/resolution/capture?text=' + encodeURIComponent('나눈 글')), { wait: 1000 }, { expectText: LEFT }, ...copied('복사', '둘'), ...over, holds(WORDS, '적던 말 하나\n\n나눈 글')] },
   ...[360, 320].map(width => ({ ...box, name: 'voice-holding' + (width === 320 ? '-320-large' : ''), viewport: { width, height: 740 },
     initScript: base.initScript + (width === 320 ? text13 : ''), steps: [quick, start, say('ready'), set({ composing: true }), say('final', '우유 사기'),
       { expectText: '글자를 다 쓰면 말한 내용을 넣을게요.' }, snap('waiting'), holds('할 일 입력', ''), words('지금 넣기'), { wait: 200 }, holds('할 일 입력', '우유 사기')] })),

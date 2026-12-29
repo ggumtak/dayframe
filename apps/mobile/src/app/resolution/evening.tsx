@@ -7,6 +7,7 @@ import { useSession } from '@/data/session';
 import { formatDiaryDay } from '@/features/diary/model';
 import * as copy from '@/features/insights/copy';
 import { DraftBox } from '@/features/insights/DraftBox';
+import { useDraftVoice, VoiceFooter } from '@/features/insights/DraftVoice';
 import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { LineRow } from '@/features/insights/LineRow';
 import { LostDrafts } from '@/features/insights/LostDrafts';
@@ -19,6 +20,7 @@ import { useDraft, useDrafts, useDraftsReady } from '@/features/insights/writing
 import { type EveningDraft, type EveningPage, eveningPage, lastUnsavedEvening, otherLines, targetOf } from '@/features/insights/writingDraftsModel';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { stillListening, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -56,6 +58,8 @@ export default function EveningRoute() {
   );
 }
 
+const BLANKS = ['situation', 'action'] as const;
+
 function Evening({ past, page, others, saying, onBegin }: {
   past: boolean; page: EveningPage; others: ResolutionLine[]; saying?: string; onBegin: () => void;
 }) {
@@ -64,11 +68,17 @@ function Evening({ past, page, others, saying, onBegin }: {
   const { value, round, saving, shown, type, save: saveDraft } = useDraft(page.key, page.saved, page.left);
   const mode = value.kept ? 'kept' : 'missed', other = value.kept ? 'missed' : 'kept';
   const write = (patch: Partial<EveningDraft>) => { type(patch); onBegin(); };
+  const { speech, box, late } = useDraftVoice(BLANKS, value, [page.key, page.saved.resolutionId].join());
+  const speaking = useVoiceBusy(speech);
+  const blank = (name: typeof BLANKS[number]) => ({
+    ...box(name), value: value[name], onText: (text: string) => { if (!late(name, text)) write({ [name]: text }); },
+  });
   const unsaved = lastUnsavedEvening(useDrafts(), day);
 
   const canSave = !saving && (hasWriting(value) || !!before);
   const save = async () => {
-    if (!canSave) return;
+    if (!canSave || stillListening()) return;
+    voice?.drop(speech);
     onBegin();
     let undo: Awaited<ReturnType<typeof saveLine>> | undefined;
     if (!await saveDraft(async (it, id) => { undo = await saveLine(day, before, it, id); })) return;
@@ -77,7 +87,7 @@ function Evening({ past, page, others, saying, onBegin }: {
     else showToast(copy.cleared, { actionLabel: '실행 취소', onAction: () => { undo?.().catch(saveFailed); } });
     if (shown.current) safeBack();
   };
-  useSubmitShortcut(() => void save(), { canSubmit: canSave });
+  useSubmitShortcut(() => void save(), { canSubmit: canSave && !speaking });
   const input = {
     round, editable: !saving, placeholderTextColor: colors.textFaint,
     style: [styles.input, { color: colors.text, borderBottomColor: colors.control }],
@@ -85,7 +95,9 @@ function Evening({ past, page, others, saying, onBegin }: {
 
   return (
     <SayingScreen title={copy.eveningTitle} footer={<>
-      <Button label={copy.writeDown} disabled={!canSave} onPress={() => void save()} />
+      <VoiceFooter speech={speech} saving={saving}>
+        <Button label={copy.writeDown} disabled={!canSave || speaking} onPress={() => void save()} />
+      </VoiceFooter>
       {before ? null : <Txt variant="small" tone="faint" style={styles.center}>{copy.mayClose}</Txt>}
     </>}>
       <LostDrafts />
@@ -93,13 +105,13 @@ function Evening({ past, page, others, saying, onBegin }: {
       <Txt variant="heading">{past ? copy.pastAsk : copy.eveningAsk}</Txt>
       <Card style={styles.card}>
         <View style={styles.line}>
-          <DraftBox value={value.situation} onText={situation => write({ situation })} {...input}
+          <DraftBox {...blank('situation')} {...input}
             accessibilityLabel={copy.situationLabel} placeholder={copy.situationHint} />
           <Txt style={styles.word}>{copy.when}</Txt>
         </View>
         <View style={[styles.line, styles.top]}>
           <Txt style={styles.word}>{copy.lead[mode]}</Txt>
-          <DraftBox value={value.action} onText={action => write({ action })} {...input}
+          <DraftBox {...blank('action')} {...input}
             accessibilityLabel={copy.actionLabel[mode]} placeholder={copy.actionHint[mode]} />
         </View>
         <Pressable accessibilityRole="button" disabled={saving} onPress={() => { haptic.tap(); write({ kept: !value.kept }); }}

@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Txt } from '@/components/ui';
@@ -10,8 +11,9 @@ import type { NoteDraft } from './writingDraftsModel';
 export const hasNotes = ({ moment, meaning }: NoteDraft): boolean => !!(moment.trim() || meaning.trim());
 
 /** 그때의 나 and 내 말로 푼 뜻: both optional. */
-export function ExtraFields({ value, round, onChange, editable }: {
+export function ExtraFields({ value, round, onChange, editable, box }: {
   value: NoteDraft; round: number; onChange: (patch: Partial<NoteDraft>) => void; editable: boolean;
+  box?: (name: 'moment' | 'meaning') => Pick<ComponentProps<typeof DraftBox>, 'ref' | 'onFocus'>;
 }) {
   const { colors } = useTheme();
   return (['moment', 'meaning'] as const).map((name) => (
@@ -20,7 +22,7 @@ export function ExtraFields({ value, round, onChange, editable }: {
         <Txt variant="smallStrong" tone="muted">{copy.extraLabel[name]}</Txt>
         <Txt variant="small" tone="faint">{copy.optional}</Txt>
       </View>
-      <DraftBox value={value[name]} round={round} onText={(text) => onChange({ [name]: text })}
+      <DraftBox {...box?.(name)} value={value[name]} round={round} onText={(text) => onChange({ [name]: text })}
         textAlignVertical="top" editable={editable} accessibilityLabel={copy.extraLabel[name]}
         placeholder={copy.extraHint[name]} placeholderTextColor={colors.textFaint}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />

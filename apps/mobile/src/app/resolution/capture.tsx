@@ -7,6 +7,7 @@ import { useSession } from '@/data/session';
 import { takeShared, undoStartOver } from '@/features/insights/capture';
 import * as copy from '@/features/insights/copy';
 import { DraftBox } from '@/features/insights/DraftBox';
+import { useDraftVoice, VoiceFooter } from '@/features/insights/DraftVoice';
 import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { ExtraFields } from '@/features/insights/ExtraFields';
 import { LostDrafts } from '@/features/insights/LostDrafts';
@@ -19,6 +20,7 @@ import { Settled } from '@/features/insights/useSaving';
 import { useDraft, useDrafts, useDraftsReady } from '@/features/insights/writingDrafts';
 import { CAPTURE, EMPTY_NOTE, type NoteDraft, readNote } from '@/features/insights/writingDraftsModel';
 import { useSubmitShortcut } from '@/features/keyboard';
+import { stillListening, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { acceptShares, readShares } from '@/features/widget/incoming';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
@@ -33,15 +35,23 @@ export default function CaptureRoute() {
   return <Settled key={account.id} target={CAPTURE} wait={wait}><Capture left={left} /></Settled>;
 }
 
+const BOXES = ['text', 'moment', 'meaning'] as const;
 const one = (param?: string | string[]) => Array.isArray(param) ? param[0] : param;
 
 function Capture({ left }: { left: NoteDraft | null }) {
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ text?: string | string[]; shares?: string | string[] }>();
   const text = one(params.text), shares = one(params.shares);
-  const { value, round, resumed, saving, shown, type, amend, settle, save: saveDraft } = useDraft(CAPTURE, EMPTY_NOTE, left);
+  const { value, round, resumed, saving, shown, type, amend: change, settle, save: saveDraft } = useDraft(CAPTURE, EMPTY_NOTE, left);
+  const { speech, box, late } = useDraftVoice(BOXES, value, CAPTURE);
+  const speaking = useVoiceBusy(speech);
   const [fresh, setFresh] = useState(false), [taking, setTaking] = useState(false);
   const lastShared = useRef<string[]>([]);
+  /** What is spoken belongs to the text it was begun in: another one ends it. */
+  const amend = useCallback((next: (now: NoteDraft) => NoteDraft) => {
+    voice?.leave(speech, true);
+    change(next);
+  }, [change, speech]);
 
   /** Puts shared texts after what is there. */
   const join = useCallback((texts: string[], start: (now: NoteDraft) => NoteDraft = now => now) => {
@@ -87,6 +97,7 @@ function Capture({ left }: { left: NoteDraft | null }) {
   }, [text, shares, take]);
 
   const startOver = () => {
+    voice?.drop(speech);
     let before = EMPTY_NOTE;
     const after = join(lastShared.current, now => {
       before = now;
@@ -97,7 +108,8 @@ function Capture({ left }: { left: NoteDraft | null }) {
   };
   const long = overLength(value.text), canSave = !!value.text.trim() && !long && !saving && !taking;
   const save = async () => {
-    if (!canSave || busy.current) return;
+    if (!canSave || busy.current || stillListening()) return;
+    voice?.drop(speech);
     busy.current = true;
     const saved = await saveDraft((it, id) => keepInsight('insight', it.text, it, id));
     busy.current = false;
@@ -110,10 +122,14 @@ function Capture({ left }: { left: NoteDraft | null }) {
     }
     if (queue.current.length) void take();
   };
-  useSubmitShortcut(() => void save(), { canSubmit: canSave });
+  useSubmitShortcut(() => void save(), { canSubmit: canSave && !speaking });
 
   return (
-    <SayingScreen title={copy.captureTitle} footer={<Button label="저장" disabled={!canSave} onPress={() => void save()} />}>
+    <SayingScreen title={copy.captureTitle} footer={
+      <VoiceFooter speech={speech} saving={saving}>
+        <Button label="저장" disabled={!canSave || speaking} onPress={() => void save()} />
+      </VoiceFooter>
+    }>
       <LostDrafts />
       {resumed && !fresh ? (
         <View style={styles.resumed}>
@@ -123,13 +139,14 @@ function Capture({ left }: { left: NoteDraft | null }) {
       ) : null}
       <View style={styles.block}>
         <Txt variant="smallStrong" tone="muted">{copy.words}</Txt>
-        <DraftBox value={value.text} round={round} onText={words => type({ text: words })}
+        <DraftBox {...box('text')} value={value.text} round={round} onText={words => { if (!late('text', words)) type({ text: words }); }}
           textAlignVertical="top" editable={!saving} accessibilityLabel={copy.words}
           placeholder={copy.wordsHint} placeholderTextColor={colors.textFaint}
           style={[saying, styles.words, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
         <TooLong length={long} />
       </View>
-      <ExtraFields value={value} round={round} onChange={type} editable={!saving} />
+      <ExtraFields value={value} round={round} box={box} editable={!saving}
+        onChange={patch => { if (!BOXES.some(name => patch[name] !== undefined && late(name, patch[name]))) type(patch); }} />
       {value.link ? (
         <View style={[styles.link, { backgroundColor: colors.surfaceMuted }]}>
           <Icon name={isVideoLink(value.link) ? 'youtube' : 'link'} size={14} color={colors.textMuted} />
