@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { type Insight } from '../insights/model.ts';
 import { saveInsightDraft } from '../insights/resolutionDraft.ts';
 import { recordKeys } from '../sync/records.ts';
-import { lastUnsavedEvening, NEW_RESOLUTION, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
+import { joinTexts, lastUnsavedEvening, mergeEarlyDrafts, NEW_RESOLUTION, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel.ts';
 
 const key = 'insight:a';
 const saved = '걷기는 아침이 낫다';
@@ -54,7 +54,9 @@ test('only whole drafts come back from the phone', () => {
   assert.deepEqual(parseEditDrafts(JSON.stringify({ 'mistake:m': good, 'insight:a': { from: 'x' }, 'insight:b': null, other: good, 'insight:': good })), { 'mistake:m': good });
   assert.deepEqual(parseEditDrafts('null'), {});
   assert.deepEqual(parseEditDrafts('[1]'), {});
-  assert.ok(parseEditDrafts(JSON.stringify({ 'mistake:m': { from: '', text: 'ㄱ'.repeat(200_000) } }))['mistake:m'].text.length < 200_000);
+  // Never cut: a restart must give back all she typed.
+  const long = 'ㄱ'.repeat(200_000);
+  assert.equal(parseEditDrafts(JSON.stringify({ 'mistake:m': { from: '', text: long } }))['mistake:m'].text, long);
 });
 
 test('an edit draft stays on this phone', () => {
@@ -64,8 +66,18 @@ test('an edit draft stays on this phone', () => {
 test('the fields beside an insight and the evening blanks are kept too, and an evening left behind is found', () => {
   const draft = { from: '', text: '글' };
   const drafts = parseEditDrafts(JSON.stringify({ 'moment:a': draft, 'meaning:box': draft, 'capture:words': draft, 'other:a': draft,
-    'evening:2026-12-25:action': draft, 'evening:2026-12-27:situation': draft, 'evening:2026-12-28:mode': draft, 'evening:2026-12-29:action': draft }));
+    'evening:2026-12-25:new:action': draft, 'evening:2026-12-27:a:b:situation': draft, 'evening:2026-12-28:new:about': draft, 'evening:2026-12-29:new:action': draft }));
   assert.equal(Object.keys(drafts).length, 7);
   assert.equal(lastUnsavedEvening(drafts, '2026-12-29'), '2026-12-27');
   assert.equal(lastUnsavedEvening(drafts, '2026-12-25'), undefined);
+});
+
+test('what was typed before the drafts were read joins them, for every kind, and is never doubled', () => {
+  const stored = { 'insight:a': { from: '원래', text: '예전에 고치던 글' }, 'mistake:m': { from: '우산', text: '우산을 두고' }, 'capture:link': { from: '', text: 'https://a.b' } };
+  const merged = mergeEarlyDrafts(stored, {
+    'insight:a': { from: '원래', text: '방금 친 글' }, 'insight:b': { from: '', text: '새 글' }, 'capture:link': { from: '', text: 'https://c.d' } });
+  assert.deepEqual(merged, { 'insight:a': { from: '원래', text: '예전에 고치던 글\n\n방금 친 글' }, 'mistake:m': stored['mistake:m'],
+    'capture:link': { from: '', text: 'https://c.d' }, 'insight:b': { from: '', text: '새 글' } });
+  assert.deepEqual(mergeEarlyDrafts(merged, { 'insight:a': { from: '원래', text: '방금 친 글' } }), merged);
+  assert.deepEqual([joinTexts('가', ''), joinTexts('', '가'), joinTexts('가', '가 나'), joinTexts('가 나', '나')], ['가', '가', '가 나', '가 나']);
 });

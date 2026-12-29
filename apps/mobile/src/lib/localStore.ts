@@ -20,6 +20,11 @@ export interface LocalStoreOptions<T> {
    * the in-memory cache and the AsyncStorage key so another account never inherits it.
    */
   accountScoped?: boolean;
+  /**
+   * For writing that is only on this phone: a failed first read is tried again until it works. Until then the store is not
+   * hydrated, so an early write waits in memory for `mergeOnHydrate` instead of replacing what could not be read.
+   */
+  retryRead?: boolean;
   /** Report disk failures without passing the stored value or the underlying error to the UI. */
   onError?: (operation: 'read' | 'write') => void;
 }
@@ -43,6 +48,7 @@ export interface LocalStore<T> {
   reload: () => Promise<void>;
 }
 
+const RETRY_FIRST = 1000, RETRY_LONGEST = 30_000;
 const accountResetters = new Set<() => void | Promise<void>>();
 const accountReloaders = new Set<() => void | Promise<void>>();
 
@@ -134,7 +140,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     if (loaded) return;
     if (waiting) return receive(waiting.raw);
     loaded = true;
-    const gen = resetGeneration;
+    read(resetGeneration, RETRY_FIRST);
+  };
+
+  const read = (gen: number, retryIn: number) => {
     recordStorage.getItem(key)
       .then((raw) => {
         if (gen !== resetGeneration) return;
@@ -182,6 +191,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       })
       .catch(() => {
         if (gen !== resetGeneration) return;
+        if (options.retryRead) {
+          setTimeout(() => { if (gen === resetGeneration) read(gen, Math.min(retryIn * 2, RETRY_LONGEST)); }, retryIn);
+          return;
+        }
         options.onError?.('read');
         readFailed = true;
         hydrated = true;
@@ -313,6 +326,8 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   const reload = async (): Promise<void> => {
     // Shown until the new read is back, so that a write meanwhile builds on it.
     if (waiting) receive(waiting.raw);
+    // A read that fails is being tried again already, and nothing may wait for it.
+    if (!hydrated && options.retryRead) return ensureLoaded();
     if (!hydrated) {
       const started = reloadGeneration;
       await whenHydrated();

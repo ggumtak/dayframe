@@ -136,3 +136,56 @@ test('a record handed over before anyone asked for it is read on first use, and 
   await left.reset();
   assert.deepEqual(left.get(), []);
 });
+
+test('writing that is only on this phone survives a first read that fails, and an early write never replaces it', async t => {
+  const mock = `
+    export const onRecordChange = () => {};
+    export const disk = new Map(), writes = [], reads = { fail: 0 };
+    export const recordStorage = {
+      getItem: async key => { if (reads.fail) { reads.fail -= 1; throw new Error('busy'); } return disk.get(key) ?? null; },
+      setItem: async (key, value) => { writes.push(value); disk.set(key, value); },
+      removeItem: async key => { disk.delete(key); },
+    };
+  `;
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '@/features/sync/storage') return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
+    return next(specifier, context);
+  } });
+  t.after(() => hooks.deregister());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+  const { createLocalStore } = await import('./localStore.ts?retry' as './localStore.ts');
+  const { mergeEarlyDrafts, parseEditDrafts, putEditDraft } = await import('../features/diary/editDraftsModel.ts');
+  const storage = await import('@/features/sync/storage') as unknown as { disk: Map<string, string>; writes: string[]; reads: { fail: number } };
+  const kept = { 'insight:a': { from: '원래', text: '고치던 글' }, 'mistake:m': { from: '우산', text: '우산을 두고' }, 'resolution:new': { from: '', text: '새 다짐' } };
+  storage.disk.set('drafts', JSON.stringify(kept));
+  storage.reads.fail = 3;
+  const store = createLocalStore({ key: 'drafts', initial: {}, parse: parseEditDrafts, mergeOnHydrate: mergeEarlyDrafts, retryRead: true });
+  store.get();
+  await settle();
+  const early = { from: '', text: '읽기 전에 친 글' };
+  store.set(drafts => putEditDraft(drafts, 'evening:2026-12-28:new:action', early));
+  store.set(drafts => putEditDraft(drafts, 'mistake:m', { from: '우산', text: '방금' }));
+  await settle();
+  // A restored backup asks for a new read: that is no reason to write either, and nothing waits for it.
+  await store.reload();
+  for (const wait of [1000, 2000, 4000]) {
+    assert.deepEqual(storage.writes, [], 'nothing is written before the drafts are read');
+    t.mock.timers.tick(wait);
+    await settle();
+  }
+  const all = { ...kept, 'mistake:m': { from: '우산', text: '우산을 두고\n\n방금' }, 'evening:2026-12-28:new:action': early };
+  assert.deepEqual(store.get(), all);
+  assert.deepEqual(storage.writes.map(raw => JSON.parse(raw)), [all]);
+
+  // Signed out before a read worked: the old account's try does not come back.
+  storage.reads.fail = 1;
+  const left = createLocalStore({ key: 'left', initial: {}, parse: parseEditDrafts, mergeOnHydrate: mergeEarlyDrafts, retryRead: true });
+  left.get();
+  await settle();
+  await left.reset();
+  storage.disk.set('left', JSON.stringify(kept));
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.deepEqual(left.get(), {});
+});
