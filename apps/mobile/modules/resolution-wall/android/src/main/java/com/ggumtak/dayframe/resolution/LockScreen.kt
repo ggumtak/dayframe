@@ -76,7 +76,16 @@ internal object LockScreen {
   /** Switched on, but the owner's own picture is there, or it is unknown whose. It is left alone until they ask again. */
   fun replaced(context: Context) = isOn(context) && !ours(context)
 
-  /** Null: no 다짐 is chosen, and the picture stays as it is. Also sets the alarms anew. */
+  /** Written on the picture there now, if that is certainly ours. */
+  fun shown(context: Context): String? = if (ours(context)) WallRules.sentence(state(context).drawn) else null
+
+  /** Android did not take the last change: the picture before it is still there. */
+  fun refused(context: Context): Boolean {
+    val state = state(context)
+    return ours(context) && WallRules.refused(state, wanted(context, state, System.currentTimeMillis()))
+  }
+
+  /** Null: the owner has certainly none any more, and what is written on our picture goes. Also sets the alarms anew. */
   @Synchronized
   fun setText(context: Context, text: String?) {
     kept.write(context, kept.read(context).copy(text = text))
@@ -109,20 +118,20 @@ internal object LockScreen {
     val now = System.currentTimeMillis()
     val state = state(app)
     val wanted = wanted(app, state, now)
-    val change = wanted != null && (asked || state.on && ours(app) && state.drawn != wanted
-      && WallRules.heldUntil(state.tried, wanted, state.retryAt, now) == 0L)
-    if (!change || wanted == null) {
+    val change = if (asked) WallRules.sentence(wanted) != null else ours(app) && WallRules.outdated(state, wanted)
+      && WallRules.heldUntil(state.tried, wanted, state.retryAt, now) == 0L
+    if (!change) {
       DayAlarms.plan(app)
       return !asked
     }
     val done = runCatching {
       val size = screen(app)
-      val picture = render(app, state.text, usesPhoto(app), day(now), size.x, size.y)
+      val picture = render(app, WallRules.sentence(wanted), usesPhoto(app), day(now), size.x, size.y)
       try { put(app, picture, wanted, asked) } finally { picture.recycle() }
     }.onFailure { Log.w(TAG, "The lock screen picture was not set", it) }.getOrDefault(false)
     // Read anew: [put] may have noted a picture it could not take down.
     val left = state(app)
-    if (!done && left.on && left.drawn != wanted) {
+    if (!done && (left.on || !asked) && left.drawn != wanted) {
       val failed = if (left.tried == wanted) left.failed + 1 else 1
       val later = left.copy(tried = wanted, failed = failed, retryAt = WallRules.retryAt(failed, now, TimeZone.getDefault()))
       // Not even that could be written: no alarm before the next morning, or it would come back every minute.
@@ -135,12 +144,9 @@ internal object LockScreen {
 
   private fun day(now: Long) = WallRules.pictureDay(now, TimeZone.getDefault())
 
-  /** Names the picture that belongs there now. Our wall has new light every day; the owner's photo stays as they took it. */
-  private fun wanted(context: Context, state: Wall, now: Long): String? = when {
-    state.text.isNullOrBlank() -> null
-    state.photo && hasPhoto(context) -> "photo ${photoFile(context).lastModified()} ${state.text}"
-    else -> "wall ${day(now)} ${state.text}"
-  }
+  /** Names the picture that belongs there now. */
+  private fun wanted(context: Context, state: Wall, now: Long) =
+    WallRules.name(state.text, if (state.photo && hasPhoto(context)) photoFile(context).lastModified() else null, day(now))
 
   private fun put(context: Context, picture: Bitmap, drawn: String, asked: Boolean): Boolean {
     // The owner may have put up a picture of their own while this one was drawn.
@@ -148,7 +154,8 @@ internal object LockScreen {
     // Not in the wallpaper backup: the text is the owner's own.
     val id = manager(context).setBitmap(picture, null, false, WallpaperManager.FLAG_LOCK)
     if (id <= 0) return false
-    val state = kept.read(context).copy(on = true, drawn = drawn, id = id, tried = null, failed = 0, retryAt = 0)
+    val before = kept.read(context)
+    val state = before.copy(on = asked || before.on, drawn = drawn, id = id, tried = null, failed = 0, retryAt = 0)
     try {
       kept.write(context, state)
     } catch (error: IOException) {
@@ -171,10 +178,7 @@ internal object LockScreen {
   /** When the picture is to be drawn next with the app closed, or null. */
   fun nextLight(context: Context, now: Long): Long? {
     val state = state(context)
-    if (!state.on || usesPhoto(context) || !ours(context)) return null
-    val wanted = wanted(context, state, now) ?: return null
-    if (state.drawn == wanted) return WallRules.next(now, WallRules.NEW_LIGHT_HOUR, TimeZone.getDefault())
-    return maxOf(now + 60_000L, WallRules.heldUntil(state.tried, wanted, state.retryAt, now))
+    return if (ours(context)) WallRules.nextDrawing(state, wanted(context, state, now), now, TimeZone.getDefault()) else null
   }
 
   /**

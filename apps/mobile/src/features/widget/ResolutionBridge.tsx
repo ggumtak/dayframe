@@ -5,21 +5,27 @@ import { AppState } from 'react-native';
 import { claimedAccountId } from '@/data/client';
 import { useSession } from '@/data/session';
 import { dailyReady, dailyResolution, eveningDone, subscribeDaily } from '@/features/insights/daily';
+import { resolutionSelection } from '@/features/insights/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 
 import resolutionWall from '../../../modules/resolution-wall';
 import { onAccepted, waitingShares } from './incoming';
 import { saveResolution } from './render';
-import { EVENING_HOUR, widgetResolution } from './resolution';
+import { EVENING_HOUR, lockText, widgetResolution } from './resolution';
 import { nextShares, shareIds, type SharedText } from './shared';
+
+/** The 다짐 published last. */
+let seen: string | undefined;
 
 function publish(dayStartHour: number): void {
   if (!claimedAccountId()) return;
   const today = logicalToday(deviceTimeZone(), dayStartHour).toString();
-  const resolution = widgetResolution(today, dailyResolution, eveningDone);
-  void saveResolution(resolution).catch(() => {});
-  void resolutionWall?.show(resolution?.text ?? null, dayStartHour, EVENING_HOUR).catch(() => {});
+  void saveResolution(widgetResolution(today, dailyResolution, eveningDone)).catch(() => {});
+  const current = dailyResolution(today);
+  const text = lockText(current, resolutionSelection.get(), seen);
+  if (current) seen = current.id;
+  if (text !== undefined) void resolutionWall?.show(text, dayStartHour, EVENING_HOUR).catch(() => {});
 }
 
 const CAPTURE = '/resolution/capture';

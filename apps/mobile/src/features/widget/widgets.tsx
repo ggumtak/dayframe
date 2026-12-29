@@ -724,10 +724,14 @@ function windowLight({ light, shine }: Wall): string {
 const sentenceSize = (text: string) => (text.length <= 22 ? 20 : text.length <= 48 ? 17 : 15);
 const myeongjo = { fontFamily: 'DayframeMyeongjo', fontWeight: '400' } as const;
 
+/** With a parameter the app neither moves on to its first tab nor keeps another view or day: the sentence stands on today's list. */
+const TODAYS_SENTENCE = 'dayframe:///?view=list&day=today&at=widget';
+
 /** No fragments here: the library cannot draw them. */
 function ResolutionCard({ face, wall }: { face: ResolutionFace; wall: Wall }) {
   const evening = face.kind === 'evening';
-  const uri = evening ? 'dayframe:///resolution/evening' : face.kind === 'none' ? 'dayframe:///diary?section=insight' : 'dayframe:///';
+  const uri = evening ? 'dayframe:///resolution/evening' : face.kind === 'none' ? 'dayframe:///diary?section=insight'
+    : face.kind === 'signedOut' ? 'dayframe:///' : TODAYS_SENTENCE;
   return (
     <OverlapWidget
       clickAction="OPEN_URI" clickActionData={{ uri }} accessibilityLabel={resolutionLabel(face)}

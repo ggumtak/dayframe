@@ -49,6 +49,29 @@ internal object WallRules {
   fun heldUntil(tried: String?, wanted: String, retryAt: Long, now: Long): Long =
     if (tried == wanted && retryAt > now && retryAt - now <= 25 * 3_600_000L) retryAt else 0L
 
+  /** Names a picture by all it is drawn from. The wall has new light every day; the owner's photo stays as they took it. */
+  fun name(text: String?, photo: Long?, day: Long) = (if (photo != null) "photo $photo " else "wall $day ") + (text?.takeIf { it.isNotBlank() } ?: "")
+
+  /** What is written on the picture of that name. */
+  fun sentence(name: String?): String? = name?.split(' ', limit = 3)?.getOrNull(2)?.takeIf { it.isNotEmpty() }
+
+  /**
+   * Whether the picture put up here is to give way to `wanted`. With no 다짐 chosen only to take the last one off, but then
+   * also when switched off: the owner took the sentence back, not just the changes.
+   */
+  fun outdated(wall: Wall, wanted: String) =
+    if (sentence(wanted) == null) sentence(wall.drawn) != null else wall.on && wall.drawn != wanted
+
+  /** Android did not take `wanted`, and the picture before it is still up. */
+  fun refused(wall: Wall, wanted: String) = wall.tried == wanted && outdated(wall, wanted)
+
+  /** When a picture of ours is drawn next with the app closed: again soon if it is outdated, else for the wall's new light. */
+  fun nextDrawing(wall: Wall, wanted: String, now: Long, zone: TimeZone): Long? = when {
+    outdated(wall, wanted) -> maxOf(now + 60_000L, heldUntil(wall.tried, wanted, wall.retryAt, now))
+    wall.on && sentence(wanted) != null && wanted.startsWith("wall ") -> next(now, NEW_LIGHT_HOUR, zone)
+    else -> null
+  }
+
   /** Whether the widget's turn planned for `planned` has come, though its alarm may still be on its way. */
   fun passed(planned: Long, now: Long) = planned in 1..now
 

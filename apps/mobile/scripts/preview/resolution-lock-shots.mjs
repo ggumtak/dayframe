@@ -12,16 +12,17 @@ const storage = {
   'dayframe-insights-v1': JSON.stringify([{ id: 'r1', kind: 'resolve', text: TEXT, createdAt }]),
 };
 const chosen = { ['account-sync/local/' + USER_ID + '/dayframe-active-resolution-v1']: JSON.stringify({ id: 'r1', at: createdAt }) };
+const takenBack = { [Object.keys(chosen)[0]]: JSON.stringify({ id: null, at: createdAt }) };
 
 const native = (state, shared = []) => `(() => {
-  const state = ${JSON.stringify({ supported: true, on: false, photo: false, hasPhoto: false, ours: false, replaced: false, ...state })};
+  const state = ${JSON.stringify({ supported: true, on: false, photo: false, hasPhoto: false, ours: false, replaced: false, refused: false, shown: null, ...state })};
   const shared = ${JSON.stringify(shared)}, calls = window.nativeCalls = [];
   const said = (name, change) => async (...args) => { calls.push([name, ...args]); return change?.(...args); };
   const picture = (text, photo) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="540" height="1170"><rect width="540" height="1170" fill="'
     + (photo ? '#54606b' : '#d2ccc4') + '"/><text x="270" y="585" text-anchor="middle" font-size="30" fill="' + (photo ? '#faf6ee' : '#2b2a28') + '">' + (text ?? '') + '</text></svg>');
   window.ExpoDomWebView = { expoModulesProxy: { DayframeResolution: {
     lockScreen: () => ({ ...state }), show: said('show'),
-    turnOn: said('turnOn', () => { Object.assign(state, { on: true, ours: true, replaced: false }); return true; }),
+    turnOn: said('turnOn', () => { Object.assign(state, { on: true, ours: true, replaced: false, refused: false }); return true; }),
     turnOff: said('turnOff', () => { state.on = false; }), pickPhoto: said('pickPhoto', () => { state.hasPhoto = true; return true; }),
     usePhoto: said('usePhoto', (on) => { state.photo = on; }), preview: async (text, photo) => picture(text, photo),
     clearPicture: said('clearPicture', () => { state.ours = false; return true; }), forget: said('forget', () => true), openWallpapers: said('openWallpapers'),
@@ -58,15 +59,43 @@ const cases = [
     await button(page, '그만 쓰기').waitFor({ state: 'detached', timeout: 4000 });
     assert.deepEqual((await calls(page)).at(-1), ['turnOff']);
   } },
+  // 표시 해제: the sentence is off the picture, or Android would not take it off yet.
+  { name: 'taken-back', state: { on: true, ours: true }, cleared: true, measure: async (page) => {
+    assert.ok((await calls(page)).some(([name, text]) => name === 'show' && text === null), 'the app has it taken off');
+    await page.getByText('아직 고른 다짐이 없어요.').filter({ visible: true }).last().waitFor({ timeout: 4000 });
+    assert.equal(await page.getByText('홈 화면 배경으로 맞추기').filter({ visible: true }).count(), 0);
+  } },
+  { name: 'left-over', state: { on: true, ours: true, refused: true, shown: TEXT }, cleared: true, measure: async (page) => {
+    await page.getByLabel('다짐이 적힌 잠금화면 미리보기: ' + TEXT).waitFor({ timeout: 4000 });
+    await page.getByText('홈 화면 배경으로 맞추기').filter({ visible: true }).last().scrollIntoViewIfNeeded();
+  } },
+  { name: 'refused', state: { on: true, ours: true, refused: true, photo: true, hasPhoto: true, shown: '어제 다짐' }, measure: async (page) => {
+    await button(page, '다시 적용하기').click();
+    await button(page, '다시 적용하기').waitFor({ state: 'detached', timeout: 4000 });
+    assert.deepEqual((await calls(page)).at(-1), ['turnOn']);
+  } },
   { name: 'unsupported', state: { supported: false } },
   { name: 'unsupported-on', state: { supported: false, on: true, replaced: true }, measure: (page) => button(page, '그만 쓰기').waitFor({ timeout: 4000 }) },
 ];
+const TAP = '/?view=list&day=today&at=widget';
 const base = (width) => ({ viewport: { width, height: 780 } });
 export default [
-  ...[360, 320].flatMap((width) => cases.map(({ name, state, bare, measure }) => ({
-    ...base(width), name: `resolution-lock-${name}-${width}`, path: '/resolution/lock-screen', storage: bare ? storage : { ...storage, ...chosen },
+  ...[360, 320].flatMap((width) => cases.map(({ name, state, bare, cleared, measure }) => ({
+    ...base(width), name: `resolution-lock-${name}-${width}`, path: '/resolution/lock-screen', storage: { ...storage, ...(cleared ? takenBack : bare ? {} : chosen) },
     initScript: rpc + releases + native(state) + (width === 320 ? largeText : ''), steps: [{ wait: 800 }, ...(measure ? [{ measure }, { wait: 300 }] : [])],
   }))),
+  // A tap on the widget by day, with another first tab and another view of 할 일 kept from before; then the same tap again.
+  { ...base(360), name: 'resolution-widget-tap', path: TAP, initScript: rpc + releases + native({}),
+    storage: { ...storage, ...chosen, 'dayframe-today-view': 'matrix', 'dayframe-personal-prefs-v1': JSON.stringify({ startupTab: 'habits' }) },
+    steps: [{ wait: 1500 }, { measure: async (page) => {
+      const sentence = page.getByRole('button', { name: '하루의 다짐: ' + TEXT }).filter({ visible: true }).last();
+      await sentence.waitFor({ timeout: 4000 });
+      assert.equal(new URL(page.url()).search, '');
+      await page.getByRole('button', { name: /시간표 보기/ }).filter({ visible: true }).last().click();
+      await sentence.waitFor({ state: 'detached', timeout: 4000 });
+      await page.evaluate((path) => { history.pushState(null, '', path); dispatchEvent(new PopStateEvent('popstate')); }, TAP);
+      await sentence.waitFor({ timeout: 4000 });
+    } }] },
   { ...base(360), name: 'resolution-shared', path: '/', storage: { ...storage, ...chosen }, initScript: rpc + releases + native({}, ['첫 문장', '둘째 & 문장']),
     steps: [{ wait: 1200 }, { measure: async (page) => {
       await page.waitForURL(/\/resolution\/capture/, { timeout: 4000 });

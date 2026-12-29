@@ -28,6 +28,10 @@ export default function LockScreenScreen() {
   // Counts the photos picked here, so the preview is drawn again for another one.
   const [picked, setPicked] = useState(0);
   const refresh = useCallback(() => setState(resolutionWall?.lockScreen() ?? null), []);
+  // Whatever the lock screen was still to get is drawn before the first preview, one after the other.
+  const [settled, setSettled] = useState(false);
+  const drawn = useCallback(() => { refresh(); setSettled(true); }, [refresh]);
+  const known = [insights.useHydrated(), resolutionSelection.useHydrated()].every(Boolean);
   useEffect(() => {
     const app = AppState.addEventListener('change', (next) => { if (next === 'active') refresh(); });
     return () => app.remove();
@@ -68,7 +72,9 @@ export default function LockScreenScreen() {
     await wall.usePhoto(own);
   }, '사진을 열지 못했어요. 다른 사진을 골라 주세요.');
 
-  const showing = state.on && !state.replaced;
+  const showing = state.on && !state.replaced && !state.refused;
+  // Without a 다짐 none belongs there any more.
+  const leftOver = known && settled && text === null ? state.shown : null;
   // There whenever it is on, whatever else is missing: without a 다짐 the next one chosen would change the lock screen again.
   const stop = state.on ? <Button label="그만 쓰기" kind="secondary" disabled={busy}
     onPress={() => run(() => wall.turnOff(), '변경 내용이 저장되지 않아 잠금화면이 계속 바뀌어요. 다시 시도해 주세요.')} /> : null;
@@ -82,7 +88,7 @@ export default function LockScreenScreen() {
   }
   return (
     <SettingsPage title="잠금화면 다짐">
-      <Preview text={text} photo={photo} version={picked} />
+      <Preview text={text ?? leftOver} photo={photo} version={picked} onDrawn={drawn} />
       {text === null ? (
         <>
           <SettingsGroup list>
@@ -99,13 +105,15 @@ export default function LockScreenScreen() {
           {stop}
           <Txt variant="small" tone="muted">{
             showing ? (photo ? '다짐을 바꾸면 사진 위 글도 함께 바뀌어요.' : '다짐을 바꾸면 배경도 함께 바뀌어요. 빛은 하루에 한 번 조금씩 옮겨 가요.')
+              : state.refused ? '잠금화면에 적용하지 못했어요. 다시 시도해 주세요.'
               : (state.on ? '잠금화면을 다른 배경으로 바꾸셔서 그대로 두었어요. ' : '')
                 + '적용하면 지금 잠금화면 배경이 바뀌고, 홈 화면은 그대로예요. 안드로이드에서는 앱이 원래 배경을 저장해 둘 수 없어, 되돌리려면 직접 다시 골라야 해요.'
           }</Txt>
         </View>
       )}
-      {!state.on && state.ours ? (
-        <SettingsGroup list note="이제 자동으로 바뀌지 않아요. 마지막 배경은 잠금화면에 그대로 남아 있어요.">
+      {state.ours && (!state.on || leftOver !== null) ? (
+        <SettingsGroup list note={state.on ? '잠금화면 다짐 배경을 지우지 못했어요. 휴대폰 설정에서 다른 배경을 골라 주세요.'
+          : '이제 자동으로 바뀌지 않아요. 마지막 배경은 잠금화면에 그대로 남아 있어요.'}>
           <LinkRow icon="home" label="홈 화면 배경으로 맞추기" disabled={busy}
             onPress={() => run(async () => { if (!await wall.clearPicture()) throw new Error('still there'); }, '잠금화면 다짐 배경을 지우지 못했어요. 휴대폰 설정에서 다른 배경을 골라 주세요.')} />
           <LinkRow icon="image" label="휴대폰에서 배경 고르기" external onPress={() => { try { wall.openWallpapers(); } catch { /* No such screen on this phone. */ } }} />
@@ -115,15 +123,19 @@ export default function LockScreenScreen() {
   );
 }
 
-function Preview({ text, photo, version }: { text: string | null; photo: boolean; version: number }) {
+function Preview({ text, photo, version, onDrawn }: { text: string | null; photo: boolean; version: number; onDrawn: () => void }) {
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
   const [uri, setUri] = useState<string | null>(null);
   useEffect(() => {
     let left = false;
-    void resolutionWall?.preview(text, photo, WIDTH).then((next) => { if (!left) setUri(next); }).catch(() => {});
+    void resolutionWall?.preview(text, photo, WIDTH).then((next) => {
+      if (left) return;
+      setUri(next);
+      onDrawn();
+    }).catch(() => {});
     return () => { left = true; };
-  }, [text, photo, version]);
+  }, [text, photo, version, onDrawn]);
   const ratio = Math.min(width, height) / Math.max(width, height);
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={'다짐이 적힌 잠금화면 미리보기' + (text ? `: ${text}` : '')}

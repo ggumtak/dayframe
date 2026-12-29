@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { resolutionFace, resolutionLabel, widgetResolution } from './resolution.ts';
+import { lockText, resolutionFace, resolutionLabel, widgetResolution } from './resolution.ts';
 
 const resolution = { text: '천천히, 끝까지.', yesterday: { '2026-12-29': '서두르다 멈췄다.' }, done: [] as string[] };
 const at = (hour: number, day = '2026-12-29', dayStartHour = 0, done: string[] = []) =>
@@ -46,6 +46,16 @@ test('a day that comes back, after a flight west, is not asked about again', () 
   const kept = widgetResolution('2026-12-29', (day) => ({ text: '다짐', yesterday: lines[day] ?? null }), (day) => day === '2026-12-28');
   assert.deepEqual(resolutionFace({ signedIn: true, resolution: kept }, '2026-12-28', 2, 4), { kind: 'day', text: '다짐', yesterday: '일요일 것' });
   assert.equal(resolutionFace({ signedIn: true, resolution: kept }, '2026-12-29', 22, 4).kind, 'evening');
+});
+
+test('the lock screen loses its sentence only when the owner took it back', () => {
+  assert.equal(lockText({ text: '가' }, { id: 'a' }, undefined), '가');
+  assert.equal(lockText(null, { id: null }, undefined), null);
+  assert.equal(lockText(null, { id: 'a' }, 'a'), null);
+  // Not read yet, never chosen, or chosen elsewhere with its words still to come.
+  assert.equal(lockText(null, null, 'a'), undefined);
+  assert.equal(lockText(null, { id: 'b' }, 'a'), undefined);
+  assert.equal(lockText(null, { id: 'a' }, undefined), undefined);
 });
 
 test('every face has a label of its own, and only the 다짐 by day reads out a sentence', () => {
