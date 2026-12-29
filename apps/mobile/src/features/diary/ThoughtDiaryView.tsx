@@ -35,7 +35,6 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
-import { useScreenFocused } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
 import { useVoice, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
@@ -439,7 +438,7 @@ function DiaryEditor({
   }, [dateIso, onDraftLengthChange, replaceText]);
 
   const handleChangeText = useCallback((text: string) => {
-    if (tooLate(dateIso, text)) return;
+    if (tooLate(dateIso, text)) return replaceText(draftRef.current);
     draftRef.current = text;
     setBlank(!text);
     dirtyRef.current = true;
@@ -447,7 +446,7 @@ function DiaryEditor({
     onDraftLengthChange(dateIso, text.length);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
-  }, [dateIso, flush, onDraftLengthChange, tooLate, typedText]);
+  }, [dateIso, flush, onDraftLengthChange, replaceText, tooLate, typedText]);
 
   const moveCaret = useCallback((pos: number) => {
     selectionRef.current = { start: pos, end: pos };
@@ -866,7 +865,7 @@ export function ThoughtDiaryView({
 
   // Into the day the screen shows, also while the cursor is still in another one.
   const speech = useVoice(() => handlesRef.current.get(displayDateIso)?.input() ?? null, {
-    of: displayDateIso, max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
+    of: displayDateIso, max: MAX_DIARY_CHARS, tidy: useDictationTidy(),
   });
   const speechRef = useRef(speech);
   useLayoutEffect(() => { speechRef.current = speech; }, [speech]);

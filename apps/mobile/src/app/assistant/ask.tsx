@@ -1730,13 +1730,15 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
   loading: boolean;
   hasMessages: boolean;
   showDrafts: boolean;
+  /** A send is still reading what goes with it: what is said now would be cleared with the text it sends. */
+  sending: boolean;
   onSubmit: (text: string) => void;
-}>(function AskComposer({ roomId, initialText, loading, hasMessages, showDrafts, onSubmit }, ref) {
+}>(function AskComposer({ roomId, initialText, loading, hasMessages, showDrafts, sending, onSubmit }, ref) {
   const { colors } = useTheme();
   const [text, setText] = useState(initialText);
   const textRef = useRef(text);
   const input = useRef<TextInputInstance>(null);
-  const speech = useVoice(input, { active: useScreenFocused(), of: roomId, unsent: () => textRef.current });
+  const speech = useVoice(input, { of: roomId, unsent: () => textRef.current });
   const speaking = useVoiceBusy(speech);
 
   const handlePress = useCallback(() => {
@@ -1786,7 +1788,7 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
           placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '화면 찾기, 할 일 수정, 집중 시작…'}
           placeholderTextColor={colors.textFaint}
           style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
-        <VoiceButton target={speech} disabled={loading} />
+        <VoiceButton target={speech} disabled={loading || sending} />
         <Button
           label="보내기"
           kind={showDrafts ? 'secondary' : 'primary'}
@@ -1843,6 +1845,7 @@ export default function AskAssistant() {
   const [attachment, setAttachment] = useState<Attachment>();
   const [picking, setPicking] = useState(false);
   const [attachWriting, setAttachWriting] = useState(false);
+  const [sending, setSending] = useState(false);
   const [originLabel] = useState(() => screenTitle(origin.screen, appGuide(getTabBarConfig(), Platform.OS === 'android')));
   const selectionCount = (origin.taskIds?.length ?? 0) + (origin.habitIds?.length ?? 0);
 
@@ -4064,8 +4067,10 @@ export default function AskAssistant() {
     }
     if (included) {
       if (!account || claimedAccountId() !== account.id) return;
+      setSending(true);
       try { extra = await loadAttachment(account.id, included, included === programAi.area ? todayIso : origin.date ?? todayIso, startOfWeek, zone, dayStartHour, text); }
       catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
+      finally { setSending(false); }
     }
     if (scope.signal.aborted) return;
     setAttachWriting(false);
@@ -4849,6 +4854,7 @@ export default function AskAssistant() {
         loading={loading}
         hasMessages={messages.length > 0}
         showDrafts={showDrafts}
+        sending={sending}
         onSubmit={handleComposerSubmit}
       />
     </View>

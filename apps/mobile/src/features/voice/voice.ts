@@ -11,6 +11,8 @@ type Tidy = (spoken: string, signal: AbortSignal) => Promise<string>;
 /** What is spoken into: a text box, for one chat, day, week or draft. For the next of those it is another target. */
 export interface VoiceTarget {
   of?: string;
+  /** The same for all targets of one box, which turns from one to the next. */
+  box?: object;
   /** The React tag of the box, null while it is not on screen. */
   field: () => number | null;
   max?: () => number | undefined;
@@ -71,6 +73,9 @@ export const VOICE_IDLE: VoiceState = {
   phase: 'idle', shown: '', holding: false, note: null, rest: '', canUndo: false, over: '', canDownload: false, tidy: null,
 };
 
+/** `turned`: the box has its text for something else now. `gone`: its text went, or was replaced. */
+type Leaving = 'covered' | 'turned' | 'gone';
+
 /** What one dictation put into its box. */
 interface Put {
   target: VoiceTarget;
@@ -83,6 +88,20 @@ interface Put {
   over: string;
   changed: boolean;
   tidy?: string;
+}
+
+/** A change of a box that the screen has not heard of: its text event is still to come. */
+interface Written {
+  target: VoiceTarget;
+  tag: number;
+  after: string;
+  /** What of the spoken words it puts in, and how many waiting letters that uses up. */
+  words: string;
+  took: number;
+  seen: boolean;
+  /** The text of the box went meanwhile, or belongs to something else now. */
+  stale: boolean;
+  done: Promise<boolean>;
 }
 
 interface Run {
@@ -132,10 +151,9 @@ export function createVoice(world: VoiceWorld) {
   let state = VOICE_IDLE;
   let last: Put | null = null;
   let request: AbortController | null = null;
-  /** The change on its way to the box, and the text it will leave. `seen`: the screen has got that text. */
-  let writing: { after: string; words: number; seen: boolean; done: Promise<boolean> } | null = null;
-  /** What a change on its way will leave in a box that was cleared meanwhile. */
-  let stale: { target: VoiceTarget; text: string } | null = null;
+  /** The change on its way to the box, and all whose text event is, in the order they were made. */
+  let writing: Written | null = null;
+  let unseen: Written[] = [];
   let ids = 0;
   let clearNote = nothing;
   const listeners = new Set<() => void>();
@@ -171,13 +189,15 @@ export function createVoice(world: VoiceWorld) {
     clearNote = world.after(next.rest ? REST_MS : NOTE_MS, idle);
   }
 
-  async function write(tag: number, change: Partial<Replacement> & Pick<Replacement, 'expected' | 'start' | 'end' | 'insert'>, words = 0): Promise<string | null> {
+  async function write(target: VoiceTarget, tag: number, change: Partial<Replacement> & Pick<Replacement, 'expected' | 'start' | 'end' | 'insert'>, words = '', took = 0): Promise<string | null> {
     const after = change.expected.slice(0, change.start) + change.insert + change.expected.slice(change.end);
-    const now = { after, words, seen: false, done: Promise.resolve(false) };
+    const now: Written = { target, tag, after, words, took, seen: false, stale: false, done: Promise.resolve(false) };
     writing = now;
+    unseen.push(now);
     now.done = native.replaceInField(tag, { follow: false, force: false, focused: null, from: null, to: null, ...change }).catch(() => false);
     const done = await now.done;
     if (writing === now) writing = null;
+    if (!done) unseen = unseen.filter((other) => other !== now);
     return done ? after : null;
   }
 
@@ -191,7 +211,7 @@ export function createVoice(world: VoiceWorld) {
       wake: nothing, release: nothing, sleep: nothing,
     };
     run = r;
-    stale = null;
+    unseen = [];
     draw(r);
     try {
       const can = await native.check(LANGUAGE);
@@ -304,10 +324,11 @@ export function createVoice(world: VoiceWorld) {
       const change = piece && target.write ? placeSpoken(text, piece.at, to, target.write(raw), target.max?.())
         : placeSpoken(text, from, to, target.write?.(words) ?? words, target.max?.());
       if (change.insert) {
-        const after = await write(r.tag, {
+        const { rest } = change;
+        const after = await write(target, r.tag, {
           expected: text, start: change.start, end: change.end, insert: change.insert, follow: true, force: r.now, focused,
           ...(atCursor ? { from, to } : {}),
-        }, words.length);
+        }, rest && words.endsWith(rest) ? words.slice(0, -rest.length).trimEnd() : words, words.length);
         if (run !== r) return;
         if (after === null) {
           missed++;
@@ -360,10 +381,10 @@ export function createVoice(world: VoiceWorld) {
   }
 
   /** Ends the dictation of a target that is no longer in front, or the request for its words. Text in the box stays. */
-  function pause(target: VoiceTarget, gone = false) {
+  function pause(target: VoiceTarget, how: Leaving = 'covered') {
     const r = run;
     if (r?.target === target) {
-      offer(target, r, gone);
+      offer(target, r, how);
       quit(r);
       if (r.sent) void native.finish();
       idle();
@@ -374,41 +395,47 @@ export function createVoice(world: VoiceWorld) {
   }
 
   /** Words nobody has yet are offered for copying, once. */
-  function offer(target: VoiceTarget, r: Run | null, gone: boolean) {
+  function offer(target: VoiceTarget, r: Run | null, how: Leaving) {
     const box = target.unsent, now = r && writing;
     const rest = r ? r.rest : owner === target ? state.rest : '';
-    const text = box?.text() ?? '', waiting = r?.waiting ?? '', partial = r?.partial ?? '';
+    const waiting = r?.waiting ?? '', partial = r?.partial ?? '';
+    // Words whose text event is refused are not in the text of the screen.
+    const refused = how === 'covered' ? [] : outdate(target).filter((other) => other !== now).map((other) => other.words);
     const say = (landed: boolean) => {
-      const words = [rest, landed && now ? waiting.slice(now.words).trimStart() : waiting, partial].reduce(joinSpoken, '');
-      if (!words && !(gone && box?.spoken)) return;
-      if (!box || !gone) return world.lost(words, false);
+      const words = [rest, ...refused, landed && now ? waiting.slice(now.took).trimStart() : waiting, partial].reduce(joinSpoken, '');
+      if (!words && !(how === 'gone' && box?.spoken)) return;
+      if (!box || how !== 'gone') return world.lost(words, false);
       box.spoken = false;
-      const all = joinSpoken((landed && now ? now.after : text).trim(), words);
+      const all = joinSpoken(box.text().trim(), words);
       if (all) world.lost(all, true);
     };
-    // A box that is gone tells nobody of a change that comes too late for it.
-    if (!now || now.seen) say(!!now);
-    else void now.done.then((done) => say(done && !gone));
+    if (!now || now.seen || how !== 'covered') say(!!now?.seen);
+    else void now.done.then(say);
   }
 
-  /** The target is not the one of the box any more. `gone`: the text went with it. */
+  /**
+   * The target is not the one of the box any more. `gone`: the text went with it. Otherwise the box holds the text for the
+   * next target, or keeps it for its own while the microphone goes on to another box.
+   */
   function leave(target: VoiceTarget, gone = false) {
-    if (run?.target === target) {
-      if (gone) outdate(target);
-      return pause(target, gone);
-    }
-    offer(target, null, gone);
+    const tag = run?.target === target ? run.tag : unseen.find((other) => other.target === target)?.tag;
+    const how = gone ? 'gone' : tag !== undefined && target.field() === tag ? 'turned' : 'covered';
+    if (run?.target === target) return pause(target, how);
+    offer(target, null, how);
     if (owner === target) idle();
   }
 
-  function outdate(target: VoiceTarget) {
-    stale = writing && !writing.seen ? { target, text: writing.after } : null;
+  /** An insertion belongs to the text it was made in. When that is over its text event, still to come, is refused. */
+  function outdate(target: VoiceTarget): Written[] {
+    const late = unseen.filter((other) => other.target === target && !other.stale);
+    late.forEach((other) => { other.stale = true; });
+    return late;
   }
 
   function drop(target: VoiceTarget) {
     if (target.unsent) target.unsent.spoken = false;
+    outdate(target);
     if (run?.target === target) {
-      outdate(target);
       const { sent } = run;
       quit(run);
       if (sent) void native.finish();
@@ -461,7 +488,7 @@ export function createVoice(world: VoiceWorld) {
   async function swap(put: Put, from: string, to: string, force: boolean): Promise<boolean> {
     const { at, text, raw } = put.piece!;
     const start = at + text.indexOf(from);
-    const after = await write(put.tag, { expected: put.after, start, end: start + from.length, insert: to, force });
+    const after = await write(put.target, put.tag, { expected: put.after, start, end: start + from.length, insert: to, force });
     if (after === null) return false;
     put.after = after;
     put.piece = { at, text: text.replace(from, () => to), raw };
@@ -491,8 +518,12 @@ export function createVoice(world: VoiceWorld) {
       run.now = true;
       run.wake();
     },
-    pause,
+    pause: (target: VoiceTarget) => pause(target),
     leave,
+    /** A text box got the cursor. Another one than that being spoken into ends it like the button does. */
+    focused(tag: number | null) {
+      if (run && tag !== null && tag !== run.tag) stop(run);
+    },
     /** Another app, or with `sheet` a sheet, stands in front. The one with the question for the voice does not count. */
     away(sheet = false) {
       if (run ? !run.dialog && !(sheet && run.phase === 'asking') : request) pause(owner!);
@@ -500,19 +531,19 @@ export function createVoice(world: VoiceWorld) {
     /** Its text was sent, saved, cleared or deleted. Only words that did not fit can still be copied. */
     drop,
     /**
-     * Called with every new text of a box. After a change by hand there is no undo. True for spoken words that reached the
-     * box after it was cleared: they are not its text.
+     * Called with every new text of a box. After a change by hand there is no undo. True for spoken words that were put in
+     * before the box was cleared or got another text: they are not its text, and the screen shows its own again.
      */
     typed(target: VoiceTarget, text: string): boolean {
-      if (stale?.target === target && stale.text === text) {
-        stale = null;
-        return true;
+      const own = (other: Written) => other.target === target || (!!target.box && other.target.box === target.box);
+      const at = unseen.findIndex((other) => own(other) && other.after === text);
+      if (at >= 0) {
+        const now = unseen[at];
+        unseen = unseen.filter((other, i) => i > at || !own(other));
+        now.seen = true;
+        return now.stale;
       }
       if (owner !== target) return false;
-      if (writing?.after === text) {
-        writing.seen = true;
-        return false;
-      }
       const put = run ? run.put : last;
       if (put && !put.changed && put.after !== text) changedByHand(put);
       if (!text && run?.put) drop(target);
@@ -536,7 +567,7 @@ export function createVoice(world: VoiceWorld) {
       const { before, after, target } = put;
       const fits = before.length <= Math.max(after.length, target.max?.() ?? Infinity);
       const { start, end, insert } = changeBetween(after, before);
-      const done = fits && await write(put.tag, { expected: after, start, end, insert, force: true }) !== null;
+      const done = fits && await write(target, put.tag, { expected: after, start, end, insert, force: true }) !== null;
       if (last !== put) return;
       if (done) idle();
       else changedByHand(put);

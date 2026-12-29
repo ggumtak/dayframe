@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { type RefObject, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, findNodeHandle, PermissionsAndroid, Platform, type TextInputInstance } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, findNodeHandle, PermissionsAndroid, Platform, TextInput, type TextInputInstance } from 'react-native';
 
 import { showCopied } from '@/lib/copiedToast';
 import { noteOpen, onCovered, whileBusy } from '@/lib/inUse';
@@ -79,13 +80,23 @@ function tagOf(input: TextInputInstance | null): number | null {
   return Platform.OS === 'web' ? input as unknown as number : findNodeHandle(input) ?? null;
 }
 
+/** `onFocus` of the root view, which gets it from every text box, and on some phones from buttons too. */
+export function noteTextFocus(): void {
+  if (!voice?.busy()) return;
+  const { State } = TextInput;
+  // The web has only the older name.
+  const input = Platform.OS === 'web' ? State.currentlyFocusedField() : State.currentlyFocusedInput();
+  voice.focused(tagOf(input as TextInputInstance | null));
+}
+
 interface VoiceOptions extends Pick<VoiceTarget, 'of' | 'tidy' | 'write'> { max?: number; active?: boolean; unsent?: () => string }
 
 /**
  * Lets a text box be spoken into: give the result to a `VoiceButton` beside the box and a `VoiceStrip` where it cannot
- * scroll away. The words arrive in the box like typed ones, through its own `onChangeText`, which calls `voice.typed()`;
+ * scroll away. The words arrive in the box like typed ones, through its own `onChangeText`, which calls `voice.typed()`
+ * and when that says no shows its own text again;
  * `max` is its `maxLength`. `field` may also be a function, for a screen with several boxes. `of` is what the box writes
- * for: another one, `active: false`, a sheet in front or the box going away ends the dictation at once. With `tidy` the
+ * for: another one, `active: false`, another screen or a sheet in front, or the box going away ends the dictation at once. With `tidy` the
  * words are tidied once it is over. A box that loses its text with its screen gives `unsent`. After sending, saving,
  * clearing or deleting call `voice.drop()`.
  */
@@ -94,7 +105,7 @@ export function useVoice(field: RefObject<TextInputInstance | null> | (() => Tex
   // The text of the box stays when it turns to another room.
   const [unsent] = useState(() => rest.unsent && { text: () => box.current.unsent?.() ?? '', spoken: false });
   const target = useMemo<VoiceTarget>(() => ({
-    of, write, unsent,
+    of, write, unsent, box,
     field: () => {
       const { field: input } = box.current;
       return tagOf(typeof input === 'function' ? input() : input.current);
@@ -103,13 +114,16 @@ export function useVoice(field: RefObject<TextInputInstance | null> | (() => Tex
     tidy: () => box.current.tidy?.() ?? null,
   }), [of, unsent, write]);
   const now = useRef(target);
-  // Before the screen shows the next one. When the box itself is gone its text is too.
+  // When the box itself is gone its text is too.
   useLayoutEffect(() => () => voice?.leave(now.current, true), []);
-  useLayoutEffect(() => {
-    now.current = target;
-    return () => voice?.leave(target);
-  }, [target]);
   useLayoutEffect(() => { box.current = { field, ...rest }; });
+  // Before the screen shows the next one.
+  useLayoutEffect(() => {
+    const before = now.current;
+    now.current = target;
+    if (before !== target) voice?.leave(before);
+  }, [target]);
+  useFocusEffect(useCallback(() => () => voice?.pause(now.current), []));
   useLayoutEffect(() => { if (!active) voice?.pause(target); }, [active, target]);
   return target;
 }

@@ -7,7 +7,7 @@ import {
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt } from '@/components/ui';
-import { useAddShortcut, useScreenFocused } from '@/features/keyboard';
+import { useAddShortcut } from '@/features/keyboard';
 import { VoiceStrip } from '@/features/voice/VoiceInput';
 import { useVoice, voice } from '@/features/voice/useVoice';
 import { onBack } from '@/lib/back';
@@ -153,7 +153,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const written = activeEdit ?? draft;
   const speech = useVoice(() => editor.current?.input() ?? null, {
     of: !written && !adding && saved.length ? undefined : written?.original ? rewriteId(written) : 'raw',
-    max: MAX_DIARY_CHARS, active: useScreenFocused(),
+    max: MAX_DIARY_CHARS,
   });
 
   const search = useCallback((query: string) => savedRewrites(map, query), [map]);

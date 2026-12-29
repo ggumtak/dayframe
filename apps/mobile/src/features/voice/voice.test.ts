@@ -565,6 +565,81 @@ test('words on their way as the box is left are offered only if they did not lan
   }
 });
 
+test('words the screen has not heard of yet are refused and offered once its text was replaced', async () => {
+  for (const go of ['leave', 'drop'] as const) {
+    const p = phone(), box = p.box('적던 글'), t = open(p);
+    p.queued = [];
+    await p.voice.toggle(t);
+    await p.say('final', '첫 마디');
+    await p.say('final', '둘째');
+    await p.say('partial', '셋째');
+    assert.equal(box.text, '적던 글 첫 마디 둘째');
+    // The text events of both are still on their way: a shared text joins, or the box is cleared.
+    if (go === 'leave') p.voice.leave(t, true);
+    else p.voice.drop(t);
+    assert.deepEqual(p.queued.map(text => p.typed(text)), [false, false], go);
+    assert.deepEqual(p.lost, go === 'leave' ? ['첫 마디 둘째 셋째'] : [], go);
+    // Typed by hand afterwards: its text again.
+    assert.equal(p.typed('적던 글 첫 마디'), true);
+  }
+});
+
+test('the same once the dictation is over', async () => {
+  const p = phone(), t = open(p);
+  p.box();
+  p.queued = [];
+  await p.voice.toggle(t);
+  await p.say('final', '첫 마디');
+  await p.say('end', 'stopped');
+  p.voice.leave(t, true);
+  assert.deepEqual([p.typed('첫 마디'), p.lost], [false, ['첫 마디']]);
+});
+
+test('a box that turns to another room or week takes no late words along; what it held stays', async () => {
+  const p = phone(), shared = {}, box = p.box(), a = open(p, { of: 'a', box: shared });
+  await p.voice.toggle(a);
+  await p.say('final', '첫 마디');
+  p.queued = [];
+  await p.say('final', '둘째');
+  await p.say('partial', '셋째');
+  p.voice.leave(a);
+  open(p, { of: 'b', box: shared });
+  assert.deepEqual([p.typed(p.queued[0]), p.lost, p.voice.busy()], [false, ['둘째 셋째'], false]);
+  await p.say('final', '셋째');
+  await p.pass(2000);
+  assert.equal(box.text, '첫 마디 둘째');
+});
+
+test('words on their way stay in a box that keeps its own text, when the microphone moves to the box of another day', async () => {
+  const p = phone();
+  let tag = 1;
+  const t = open(p, { field: () => tag });
+  p.box();
+  p.queued = [];
+  await p.voice.toggle(t);
+  await p.say('final', '첫 마디');
+  tag = 2;
+  p.voice.leave(t);
+  assert.deepEqual([p.typed('첫 마디'), p.lost], [true, []]);
+});
+
+test('another text box that gets the cursor ends it as a tap on stop does', async () => {
+  const p = phone(), box = p.box(), t = open(p);
+  await p.voice.toggle(t);
+  await p.say('ready');
+  await p.say('partial', '첫 마');
+  p.voice.focused(1);
+  assert.equal(p.voice.get(t).phase, 'listening');
+  box.focused = false;
+  p.voice.focused(2);
+  assert.deepEqual([p.voice.get(t).phase, p.calls.at(-1)], ['finishing', 'stop']);
+  await p.say('final', '첫 마디');
+  await p.say('end', 'stopped');
+  assert.deepEqual([box.text, p.lost, p.voice.busy(), p.voice.get(t).canUndo], ['첫 마디', [], false, true]);
+  p.voice.focused(2);
+  assert.equal(p.calls.filter(call => call === 'stop').length, 1);
+});
+
 test('a box that loses its text gives back all of it if words in it were spoken', async () => {
   const p = phone(), box = p.box('부탁'), unsent = { text: () => box.text, spoken: false };
   const t = open(p, { unsent });

@@ -90,7 +90,7 @@ export function RewriteEditor({ date, entry, autoFocus, speech, actions, origina
   }, [entry, replaceText, speech, stored]);
 
   function change(text: string) {
-    if (voice?.typed(speech, text)) return;
+    if (voice?.typed(speech, text)) return replaceText(draft.current);
     endSweep();
     if (text.length >= MAX_DIARY_CHARS && draft.current.length < MAX_DIARY_CHARS) {
       showToast(LIMIT_MESSAGE, { tone: 'error' });

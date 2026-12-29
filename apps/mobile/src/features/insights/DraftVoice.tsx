@@ -8,7 +8,7 @@ import { space } from '@/theme';
 
 /**
  * One microphone for all boxes of a draft: it speaks into the box used last, else into the first empty one. Each box gets
- * `box(name)`, and its new text counts only when `late` says no: then it is no word for a text that was replaced meanwhile.
+ * `box(name)`. With it goes `late`: whether a new text is one that was replaced meanwhile.
  */
 export function useDraftVoice<Name extends string>(names: readonly Name[], value: Record<Name, string>, of: string) {
   const inputs = useRef<Partial<Record<Name, TextInputInstance | null>>>({});
@@ -22,8 +22,8 @@ export function useDraftVoice<Name extends string>(names: readonly Name[], value
     box: (name: Name) => ({
       ref: (input: TextInputInstance | null) => { inputs.current[name] = input; },
       onFocus: () => { used.current = name; },
+      late: (text: string) => name === into.current && !!voice?.typed(speech, text),
     }),
-    late: (name: Name, text: string) => name === into.current && !!voice?.typed(speech, text),
   };
 }
 

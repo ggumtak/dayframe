@@ -35,6 +35,7 @@ import { PlanningActiveBanner, usePlanningBannerShown } from '@/features/plannin
 import { PlanningBridge } from '@/features/planning/PlanningBridge';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
+import { noteTextFocus } from '@/features/voice/useVoice';
 import { ResolutionBridge } from '@/features/widget/ResolutionBridge';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { AutoUpdate } from '@/features/update/AutoUpdate';
@@ -264,8 +265,8 @@ const handleTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
   cancelBackExitOnTouch(nativeEvent.pageX, Dimensions.get('window').width);
 };
 
-// A text box's change event bubbles up to here, though the types know `onChange` only on the box itself.
-const typing = { onChange: noteTyped } as object;
+// The events of a text box bubble up to here, though the types know them only on the box itself.
+const typing = { onChange: noteTyped, onFocus: noteTextFocus } as object;
 
 export default function RootLayout() {
   return (

@@ -16,7 +16,7 @@ import { savedScope } from '@/features/ai/savedPlace';
 import { type OrganizedTask, organizeSchema } from '@/features/ai/schemas';
 import { nowContext, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
-import { useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { finishOrganizedDraft, organizedDraftNotes } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -215,7 +215,7 @@ export default function Organize() {
   });
   const [editing, setEditing] = useState<Draft | null>(null);
   const memoBox = useRef<TextInputInstance>(null);
-  const speech = useVoice(memoBox, { active: useScreenFocused(), unsent: () => memo });
+  const speech = useVoice(memoBox, { unsent: () => memo });
   const speaking = useVoiceBusy(speech);
 
   const appliedCarriedRef = useRef(false);

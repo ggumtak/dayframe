@@ -287,7 +287,7 @@ export default function AssistantHub() {
   const activeRuntime = useAskRoomRuntime(activeRoom.id);
   const promptInput = useRef<TextInputInstance>(null);
   const promptText = useRef('');
-  const speech = useVoice(promptInput, { active: isFocused, unsent: () => promptText.current });
+  const speech = useVoice(promptInput, { unsent: () => promptText.current });
   const speechShown = useVoiceState(speech, (state) => state.phase !== 'asking' && state !== VOICE_IDLE);
 
   const organizeStatus = useAiChannelStatus('organize');

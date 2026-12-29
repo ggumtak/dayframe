@@ -13,7 +13,7 @@ export const hasNotes = ({ moment, meaning }: NoteDraft): boolean => !!(moment.t
 /** 그때의 나 and 내 말로 푼 뜻: both optional. */
 export function ExtraFields({ value, round, onChange, editable, box }: {
   value: NoteDraft; round: number; onChange: (patch: Partial<NoteDraft>) => void; editable: boolean;
-  box?: (name: 'moment' | 'meaning') => Pick<ComponentProps<typeof DraftBox>, 'ref' | 'onFocus'>;
+  box?: (name: 'moment' | 'meaning') => Pick<ComponentProps<typeof DraftBox>, 'ref' | 'onFocus' | 'late'>;
 }) {
   const { colors } = useTheme();
   return (['moment', 'meaning'] as const).map((name) => (

@@ -43,7 +43,7 @@ function Capture({ left }: { left: NoteDraft | null }) {
   const params = useLocalSearchParams<{ text?: string | string[]; shares?: string | string[] }>();
   const text = one(params.text), shares = one(params.shares);
   const { value, round, resumed, saving, shown, type, amend: change, settle, save: saveDraft } = useDraft(CAPTURE, EMPTY_NOTE, left);
-  const { speech, box, late } = useDraftVoice(BOXES, value, CAPTURE);
+  const { speech, box } = useDraftVoice(BOXES, value, CAPTURE);
   const speaking = useVoiceBusy(speech);
   const [fresh, setFresh] = useState(false), [taking, setTaking] = useState(false);
   const lastShared = useRef<string[]>([]);
@@ -139,14 +139,13 @@ function Capture({ left }: { left: NoteDraft | null }) {
       ) : null}
       <View style={styles.block}>
         <Txt variant="smallStrong" tone="muted">{copy.words}</Txt>
-        <DraftBox {...box('text')} value={value.text} round={round} onText={words => { if (!late('text', words)) type({ text: words }); }}
+        <DraftBox {...box('text')} value={value.text} round={round} onText={words => type({ text: words })}
           textAlignVertical="top" editable={!saving} accessibilityLabel={copy.words}
           placeholder={copy.wordsHint} placeholderTextColor={colors.textFaint}
           style={[saying, styles.words, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
         <TooLong length={long} />
       </View>
-      <ExtraFields value={value} round={round} box={box} editable={!saving}
-        onChange={patch => { if (!BOXES.some(name => patch[name] !== undefined && late(name, patch[name]))) type(patch); }} />
+      <ExtraFields value={value} round={round} box={box} editable={!saving} onChange={type} />
       {value.link ? (
         <View style={[styles.link, { backgroundColor: colors.surfaceMuted }]}>
           <Icon name={isVideoLink(value.link) ? 'youtube' : 'link'} size={14} color={colors.textMuted} />

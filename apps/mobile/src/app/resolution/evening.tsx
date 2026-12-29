@@ -68,10 +68,10 @@ function Evening({ past, page, others, saying, onBegin }: {
   const { value, round, saving, shown, type, save: saveDraft } = useDraft(page.key, page.saved, page.left);
   const mode = value.kept ? 'kept' : 'missed', other = value.kept ? 'missed' : 'kept';
   const write = (patch: Partial<EveningDraft>) => { type(patch); onBegin(); };
-  const { speech, box, late } = useDraftVoice(BLANKS, value, [page.key, page.saved.resolutionId].join());
+  const { speech, box } = useDraftVoice(BLANKS, value, [page.key, page.saved.resolutionId].join());
   const speaking = useVoiceBusy(speech);
   const blank = (name: typeof BLANKS[number]) => ({
-    ...box(name), value: value[name], onText: (text: string) => { if (!late(name, text)) write({ [name]: text }); },
+    ...box(name), value: value[name], onText: (text: string) => write({ [name]: text }),
   });
   const unsaved = lastUnsavedEvening(useDrafts(), day);
 

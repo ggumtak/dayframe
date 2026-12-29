@@ -34,7 +34,7 @@ import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { addInsight, removeInsight } from '@/features/insights/store';
-import { useAddShortcut, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
+import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
 import { onBack } from '@/lib/back';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
@@ -540,7 +540,7 @@ export function MistakeNoteView({
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
   const showComposer = !reviewFocusMode || composerOpenOnReview;
   const speech = useVoice(composerInput, {
-    max: MAX_MISTAKE_RAW_CHARS, active: useScreenFocused() && showComposer, of: selectedSaturdayIso,
+    max: MAX_MISTAKE_RAW_CHARS, active: showComposer, of: selectedSaturdayIso,
   });
   const speaking = useVoiceBusy(speech);
   const composer = useWritingInput('');
@@ -905,7 +905,7 @@ export function MistakeNoteView({
             editable={draftReady}
             maxLength={MAX_MISTAKE_RAW_CHARS}
             onChangeText={(text) => {
-              if (voice?.typed(speech, text)) return;
+              if (voice?.typed(speech, text)) return resetComposer(newRawText.current);
               newRawText.current = text;
               typedDraft();
               composer.typedText(text);
