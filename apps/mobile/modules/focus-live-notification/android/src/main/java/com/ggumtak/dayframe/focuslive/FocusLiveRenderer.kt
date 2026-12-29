@@ -237,8 +237,11 @@ internal object FocusLiveRenderer {
 
   /** Also for a second timer beside the one on the pill: its chip is left out just the same. */
   @Synchronized
-  fun keepOnPill(app: Context, onPill: Boolean) =
-    shownSlots(app).filter { known(it) }.forEach { keepOnPill(app, it.routine, onPill) }
+  fun keepOnPill(app: Context, onPill: Boolean) {
+    // Also one that only its notification from an earlier process tells of: that can be swiped away from here on.
+    val kept = if (onPill) running(app, unsure = false).filter { it.routine || !appDraws || known(it) } else shownSlots(app).filter { known(it) }
+    kept.forEach { keepOnPill(app, it.routine, onPill) }
+  }
 
   private fun onPillBefore(app: Context, routine: Boolean): Boolean =
     boot(app).let { it >= 0 && slotPrefs(app, routine).getInt(KEY_ON_PILL, -1) == it }
