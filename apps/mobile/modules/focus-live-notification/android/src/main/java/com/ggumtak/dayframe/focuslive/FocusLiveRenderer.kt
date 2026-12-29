@@ -229,12 +229,16 @@ internal object FocusLiveRenderer {
    * Remembers whether the pill has a timer, for a later process: its notification may have been swiped away meanwhile,
    * and then nothing else says that the timer still runs.
    */
-  @Synchronized
-  fun keepOnPill(app: Context, routine: Boolean, onPill: Boolean) {
+  private fun keepOnPill(app: Context, routine: Boolean, onPill: Boolean) {
     val slot = slotPrefs(app, routine)
     if (onPillBefore(app, routine) == onPill) return
     if (onPill) slot.edit().putInt(KEY_ON_PILL, boot(app)).apply() else slot.edit().remove(KEY_ON_PILL).apply()
   }
+
+  /** Also for a second timer beside the one on the pill: its chip is left out just the same. */
+  @Synchronized
+  fun keepOnPill(app: Context, onPill: Boolean) =
+    shownSlots(app).filter { known(it) }.forEach { keepOnPill(app, it.routine, onPill) }
 
   private fun onPillBefore(app: Context, routine: Boolean): Boolean =
     boot(app).let { it >= 0 && slotPrefs(app, routine).getInt(KEY_ON_PILL, -1) == it }
