@@ -76,7 +76,7 @@ internal object LockScreen {
   /** Switched on, but the owner's own picture is there, or it is unknown whose. It is left alone until they ask again. */
   fun replaced(context: Context) = isOn(context) && !ours(context)
 
-  /** Null: no 다짐 is chosen, and the picture stays as it is. */
+  /** Null: no 다짐 is chosen, and the picture stays as it is. Also sets the alarms anew. */
   @Synchronized
   fun setText(context: Context, text: String?) {
     kept.write(context, kept.read(context).copy(text = text))
@@ -120,9 +120,14 @@ internal object LockScreen {
       val picture = render(app, state.text, usesPhoto(app), day(now), size.x, size.y)
       try { put(app, picture, wanted, asked) } finally { picture.recycle() }
     }.onFailure { Log.w(TAG, "The lock screen picture was not set", it) }.getOrDefault(false)
-    if (!done && state.on) runCatching {
-      val failed = if (state.tried == wanted) state.failed + 1 else 1
-      kept.write(app, state.copy(tried = wanted, failed = failed, retryAt = WallRules.retryAt(failed, now, TimeZone.getDefault())))
+    // Read anew: [put] may have noted a picture it could not take down.
+    val left = state(app)
+    if (!done && left.on && left.drawn != wanted) {
+      val failed = if (left.tried == wanted) left.failed + 1 else 1
+      val later = left.copy(tried = wanted, failed = failed, retryAt = WallRules.retryAt(failed, now, TimeZone.getDefault()))
+      // Not even that could be written: no alarm before the next morning, or it would come back every minute.
+      runCatching { kept.write(app, later) }
+        .onFailure { kept.hold(later.copy(retryAt = WallRules.next(now, WallRules.NEW_LIGHT_HOUR, TimeZone.getDefault()))) }
     }
     DayAlarms.plan(app)
     return done
@@ -143,8 +148,24 @@ internal object LockScreen {
     // Not in the wallpaper backup: the text is the owner's own.
     val id = manager(context).setBitmap(picture, null, false, WallpaperManager.FLAG_LOCK)
     if (id <= 0) return false
-    kept.write(context, kept.read(context).copy(on = true, drawn = drawn, id = id, tried = null, failed = 0, retryAt = 0))
+    val state = kept.read(context).copy(on = true, drawn = drawn, id = id, tried = null, failed = 0, retryAt = 0)
+    try {
+      kept.write(context, state)
+    } catch (error: IOException) {
+      // Later nobody could tell that it is ours, and it would stay for good: down with it while its number is known.
+      if (!takeDown(context, id)) kept.hold(state)
+      throw error
+    }
     return true
+  }
+
+  /** Clears the lock screen if picture `id` is on it. False when it is still there, or that is unknown. */
+  private fun takeDown(context: Context, id: Int): Boolean {
+    val before = lockId(context) ?: return false
+    if (!WallRules.mine(id, before)) return true
+    runCatching { manager(context).clear(WallpaperManager.FLAG_LOCK) }.onFailure { Log.w(TAG, "The lock screen picture was not cleared", it) }
+    val after = lockId(context)
+    return after != null && !WallRules.mine(id, after)
   }
 
   /** When the picture is to be drawn next with the app closed, or null. */
@@ -165,12 +186,7 @@ internal object LockScreen {
     val app = context.applicationContext
     val state = kept.read(app)
     if (state.id <= 0) return true
-    val before = lockId(app) ?: return false
-    if (WallRules.mine(state.id, before)) {
-      runCatching { manager(app).clear(WallpaperManager.FLAG_LOCK) }.onFailure { Log.w(TAG, "The lock screen picture was not cleared", it) }
-      val after = lockId(app)
-      if (after == null || WallRules.mine(state.id, after)) return false
-    }
+    if (!takeDown(app, state.id)) return false
     kept.write(app, state.copy(id = 0, drawn = null))
     return true
   }
@@ -180,7 +196,10 @@ internal object LockScreen {
   fun forget(context: Context): Boolean {
     owners.incrementAndGet()
     // Off first: whatever fails after this, nothing is drawn again.
-    val off = runCatching { kept.write(context, Wall(id = kept.read(context).id)) }
+    val off = runCatching {
+      val none = Wall(id = kept.read(context).id)
+      try { kept.write(context, none) } catch (error: IOException) { kept.hold(none); throw error }
+    }
     photoFile(context).delete()
     photoCopy(context).delete()
     val cleared = clearPicture(context)
