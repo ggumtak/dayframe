@@ -1782,12 +1782,14 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });
     } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size + (kind === 'add_template' ? repeated.length : 0) && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
-      const unseen = unseenText(kind, input.targetId, input.scalars, context.workspace, todayIso);
+      // One reading of the ID for the check and for the change itself.
+      const targetId = typeof input.targetId === 'string' ? input.targetId.trim() : input.targetId;
+      const unseen = unseenText(kind, targetId, input.scalars, context.workspace, todayIso);
       if (unseen) {
         leftOut.add(unseen);
         continue;
       }
-      const operation = parseWorkspaceOperation(kind, input.targetId,
+      const operation = parseWorkspaceOperation(kind, targetId,
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
       if (operation && 'meditation' in operation && !meditation) continue;
       if (!operation) {

@@ -92,6 +92,7 @@ import {
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
+  writesPrivately,
   blocksBatchUndo,
   isIrreversibleDeleteAction,
   requiresDeleteConfirmation,
@@ -4470,9 +4471,9 @@ export default function AskAssistant() {
             a.stepProposal?.title + '\n' + a.stepProposal?.detail), !actions.length && result.data.notice].filter(Boolean).join('\n') });
           if (!actions.length) return false;
         }
-        const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
-        const privateRequest = extra?.reading || extra?.area === '운동' || extra?.area === '피부' || feedbackWrite;
-        const privateReply = shareWriting || extra || hasFeedback || feedbackWrite;
+        const privateWrite = writesPrivately(actions);
+        const privateRequest = extra?.reading || extra?.area === '운동' || extra?.area === '피부' || privateWrite;
+        const privateReply = shareWriting || extra || hasFeedback || privateWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
@@ -4796,7 +4797,7 @@ export default function AskAssistant() {
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보내요.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 오늘의 한 줄과 깨달음 옆에 적은 ‘그때 나는’·‘내 말로 풀면’도 함께 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

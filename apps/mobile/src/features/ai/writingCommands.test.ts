@@ -44,21 +44,33 @@ test('깨달음 적기: keeps where it was met and what it means, and needs the 
   const add = run('capture_insight', '', { insight_text: '천천히 가도 된다', insight_moment: '버스에서', insight_kind: 'commitment' });
   assert.ok(add?.kind === 'capture_insight');
   assert.deepEqual({ ...add.item, createdAt: '' }, { id: 'new', kind: 'resolve', text: '천천히 가도 된다', createdAt: '', moment: '버스에서' });
-  assert.match(add.detail, /그때 나는: 버스에서/);
+  assert.match(add.detail, /^다짐 · 그때 나는: 버스에서/, 'which of the two it will be is on the card');
   for (const fields of [{}, { insight_moment: '버스에서' }, { insight_text: '글', insight_moment: 'clear' }, { insight_text: '글', insight_kind: 'x' }]) {
     assert.equal(run('capture_insight', '', fields), null, JSON.stringify(fields));
   }
 });
 
 test('오늘의 한 줄: one blank is enough, an earlier line keeps its 다짐, and nothing is written while unread', () => {
-  const lines = { '2026-12-22': { resolutionId: 's', situation: '급하게 먹을', action: '한 번 쉬었다', kept: true, at } };
+  const lines = { '2026-12-22': { edits: [{ id: 'e', resolutionId: 's', situation: '급하게 먹을', action: '한 번 쉬었다', kept: true, at }] } };
   const add = run('set_resolution_line', '', { line_action: '알람을 맞췄다' }, undefined, { lines });
   assert.ok(add?.kind === 'set_resolution_line');
   assert.deepEqual([add.date, add.before, add.writing], [today, undefined, { resolutionId: 'r', situation: '', action: '알람을 맞췄다', kept: true }]);
   const missed = run('set_resolution_line', '', { date: '2026-12-22', line_action: '물부터 마시기', line_kept: 'false' }, undefined, { lines });
   assert.ok(missed?.kind === 'set_resolution_line');
   assert.deepEqual(missed.writing, { resolutionId: 's', situation: '급하게 먹을', action: '물부터 마시기', kept: false });
-  assert.match(missed.detail, /급하게 먹을 때, 다음엔 물부터 마시기[^]*한 번 쉬었다/);
+  // The 다짐 it goes under, how it will read, and all it replaces.
+  assert.match(missed.detail, /천천히 먹기[^]*급하게 먹을 때, 다음엔 물부터 마시기[^]*한 번 쉬었다/);
+  assert.match(add.detail, /일찍 자기/);
+  assert.notEqual(add.detail.split(' · ')[1], missed.detail.split(' · ')[1], '나는 or 다음엔');
+  const action = (operation: typeof add) => ({ kind: 'set_resolution_line', operation }) as unknown as Parameters<typeof isDeleteAction>[0];
+  const long = '가'.repeat(150), full = { '2026-12-22': { edits: [{ ...lines['2026-12-22'].edits[0], action: long }] } };
+  const emptied = run('set_resolution_line', '', { date: '2026-12-22', line_action: 'clear' }, undefined, { lines: full });
+  assert.ok(emptied?.kind === 'set_resolution_line' && emptied.detail.includes(long) && isDeleteAction(action(emptied)));
+  assert.ok(!isDeleteAction(action(add)) && !isDeleteAction(action(missed)));
+  // Two lines of one day: the one about the 다짐 chosen now, else the latest.
+  const two = { '2026-12-22': { edits: [...lines['2026-12-22'].edits, { id: 'f', resolutionId: 'r', situation: '', action: '일찍 누웠다', kept: true, at: '2026-12-19T00:00:00.000Z' }] } };
+  const own = run('set_resolution_line', '', { date: '2026-12-22', line_action: '불을 껐다' }, undefined, { lines: two });
+  assert.ok(own?.kind === 'set_resolution_line' && own.before?.id === 'f' && own.writing.resolutionId === 'r');
   const refused: [string, Record<string, unknown>, Partial<WritingContext>][] = [
     ['set_resolution_line', { line_action: '글' }, {}], ['set_resolution_line', {}, { lines }],
     ['set_resolution_line', { line_action: '글' }, { lines, resolution: null }],
@@ -70,7 +82,7 @@ test('오늘의 한 줄: one blank is enough, an earlier line keeps its 다짐, 
     ['delete_resolution_line', {}, { lines }],
   ];
   for (const [kind, fields, more] of refused) assert.equal(run(kind, '', fields, undefined, more), null, JSON.stringify(fields));
-  assert.equal(run('delete_resolution_line', '', { date: '2026-12-22' }, undefined, { lines })?.detail, '급하게 먹을 때, 나는 한 번 쉬었다');
+  assert.equal(run('delete_resolution_line', '', { date: '2026-12-22' }, undefined, { lines })?.detail, '\'천천히 먹기\' 다짐의 한 줄이에요 · 급하게 먹을 때, 나는 한 번 쉬었다');
 });
 
 test('실수노트: the week text is whole, shows what it replaces, and a task link must be real', () => {

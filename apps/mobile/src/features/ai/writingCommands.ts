@@ -3,12 +3,12 @@ import { MAX_COMMITMENT_CHARS, type MistakeEntry } from '../diary/model.ts';
 import { addDays, type Commitment, type Entry, type Item, type Link, type Practice, TEXT_LIMIT } from '../growth/model.ts';
 import { dayLabel } from '../growth/journal.ts';
 import {
-  activeResolution, type Insight, insightExtras, type InsightPatch, MAX_INSIGHT_CHARS, type ResolutionSelection,
+  activeResolution, type Insight, INSIGHT_KIND_LABEL, insightExtras, type InsightPatch, MAX_INSIGHT_CHARS, type ResolutionSelection,
 } from '../insights/model.ts';
 import { mark, plan, type Checks, type Routine } from '../../../../../packages/shared/skincare.ts';
 import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
 import {
-  hasWriting, lineText, type LineWriting, MAX_LINE_CHARS, type ResolutionLine, type ResolutionLines, writeLine,
+  dayLines, hasWriting, lineText, type LineWriting, MAX_LINE_CHARS, type ResolutionLine, type ResolutionLines, sameWriting,
 } from '../../../../../packages/shared/resolutionLines.ts';
 import { placeFirst } from '../../../../../packages/shared/taskOrdering.ts';
 import {
@@ -56,7 +56,7 @@ export interface WritingContext {
 export type WritingOperation =
   | { kind: 'choose_resolution' | 'clear_resolution'; id: string | null; expected: ResolutionSelection | null }
   | { kind: 'capture_insight'; item: Insight }
-  | { kind: 'set_resolution_line' | 'delete_resolution_line'; date: string; before?: ResolutionLine; writing: LineWriting }
+  | { kind: 'set_resolution_line' | 'delete_resolution_line'; date: string; before?: ResolutionLine; writing: LineWriting; removes?: boolean }
   | { kind: 'set_week_commitment'; week: string; before: string; text: string }
   | { kind: 'link_mistake_task'; id: string; before?: string; task?: string }
   | { kind: 'add_wish'; wish: { id: string; title: string } }
@@ -95,16 +95,23 @@ const sentences = (...parts: (string | false)[]) => parts.filter(Boolean).join('
 /** The week as 성장 writes it. A card may be about one that is over. */
 const weekName = (week: string) => dayLabel(week) + ' – ' + dayLabel(addDays(week, 6));
 
-/** 그때의 나 and 내 말로 푼 뜻 as a request gives them: "clear" empties one, a missing one stays. */
-export function extrasPatch(get: (key: string) => string | undefined): { patch: Pick<InsightPatch, 'moment' | 'meaning'>; detail: string[] } {
+/**
+ * 그때의 나 and 내 말로 푼 뜻 as a request gives them: "clear" empties one, a missing one stays. What it empties in `held` is
+ * named whole, and such a change asks like a deletion (`removes`).
+ */
+export function extrasPatch(get: (key: string) => string | undefined, held?: Insight):
+  { patch: Pick<InsightPatch, 'moment' | 'meaning'>; detail: string[]; removes: boolean } {
   const patch: Pick<InsightPatch, 'moment' | 'meaning'> = {}, detail: string[] = [];
+  let removes = false;
   for (const name of ['moment', 'meaning'] as const) {
     const value = get('insight_' + name);
     if (value === undefined) continue;
     patch[name] = value === 'clear' ? '' : wholeText(value, name, MAX_INSIGHT_CHARS);
-    detail.push(value === 'clear' ? copy.cleared(copy[name]) : copy[name] + ': ' + value);
+    const old = value === 'clear' ? held?.[name] : undefined;
+    removes ||= !!old;
+    detail.push(old ? copy.removed(copy[name], old) : value === 'clear' ? copy.cleared(copy[name]) : copy[name] + ': ' + value);
   }
-  return { patch, detail };
+  return { patch, detail, removes };
 }
 
 /** Null for anything that names no live item, breaks a limit or changes nothing. Text is never shortened to fit. */
@@ -150,25 +157,27 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       const text = wholeText(fields.get('insight_text'), 'insight_text', MAX_INSIGHT_CHARS), type = fields.get('insight_kind') ?? 'insight';
       if ((type !== 'insight' && type !== 'commitment') || ['insight_moment', 'insight_meaning'].some(key => fields.get(key) === 'clear')) return null;
       const { patch, detail } = extrasPatch(key => fields.get(key));
-      return { kind, title: snippet(text), detail: lines(text.length > 60 && text, ...detail), item: { id: w.newId(), kind: type === 'commitment' ? 'resolve' : 'insight', text,
+      return { kind, title: snippet(text), detail: lines(INSIGHT_KIND_LABEL[type === 'commitment' ? 'resolve' : 'insight'], text.length > 60 && text, ...detail), item: { id: w.newId(), kind: type === 'commitment' ? 'resolve' : 'insight', text,
         createdAt: new Date(now).toISOString(), ...insightExtras(patch) } };
     }
     case 'set_resolution_line':
     case 'delete_resolution_line': {
-      const date = fields.get('date') ?? today, before = w.lines?.[date];
+      const date = fields.get('date') ?? today;
       if (!w.lines || !parseRecordDate(date) || date > today) return null;
-      if (kind === 'delete_resolution_line') {
-        return before && hasWriting(before) ? { kind, date, before, writing: { ...before, situation: '', action: '' }, title: date, detail: lineText(before) } : null;
-      }
+      const active = activeResolution(w.insights, w.resolution ?? null), rows = dayLines(w.lines[date]);
       // An earlier line keeps the 다짐 it was written for.
-      const kept = before && hasWriting(before) ? before : undefined;
-      const resolutionId = kept?.resolutionId ?? activeResolution(w.insights, w.resolution ?? null)?.id;
+      const before = rows.find(row => row.resolutionId === active?.id) ?? rows[0], resolutionId = before?.resolutionId ?? active?.id;
       if (!resolutionId) return null;
+      const resolution = w.insights.find(row => row.id === resolutionId), about = resolution && copy.about(resolution.text);
+      if (kind === 'delete_resolution_line') {
+        return before ? { kind, date, before, writing: { resolutionId, situation: '', action: '', kept: before.kept }, title: date, detail: lines(about, lineText(before)) } : null;
+      }
       const blank = (key: string, old = '') => fields.get(key) === 'clear' ? '' : fields.has(key) ? wholeText(fields.get(key), key, MAX_LINE_CHARS) : old;
-      const writing = { resolutionId, situation: blank('line_situation', kept?.situation), action: blank('line_action', kept?.action), kept: flag('line_kept') ?? kept?.kept ?? true };
-      const after = writeLine(before ? { [date]: before } : {}, date, writing)[date];
-      if (after === before || !hasWriting(after)) return null;
-      return { kind, date, before, writing, title: date, detail: lines(lineText(after), kept && copy.replaces(snippet(lineText(kept)))) };
+      const writing = { resolutionId, situation: blank('line_situation', before?.situation), action: blank('line_action', before?.action), kept: flag('line_kept') ?? before?.kept ?? true };
+      if (!hasWriting(writing) || (before && sameWriting(before, writing))) return null;
+      const removed = (['situation', 'action'] as const).flatMap(name => before?.[name].trim() && !writing[name] ? [copy.removed(copy.blanks[name], before[name].trim())] : []);
+      return { kind, date, before, writing, ...(removed.length && { removes: true }), title: date,
+        detail: lines(about, writing.kept ? copy.line.kept : copy.line.missed, lineText(writing), ...removed, before && copy.replaces(lineText(before))) };
     }
     case 'set_week_commitment': {
       const day = parseRecordDate(fields.get('date') ?? today), value = fields.get('commitment');
@@ -283,7 +292,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
 }
 
 export const writingPrompt = '- capture_insight: a new 깨달음 or 다짐 together with 그때의 나 (where the owner was, doing what, why it struck them) and/or its meaning in their own words. No target. insight_text required, insight_moment and/or insight_meaning, optional insight_kind (insight or commitment). Without either of the two use add_insight.\n'
-  + '- 오늘의 한 줄 (resolutionLines in screen_state, one a day about the 하루의 다짐): set_resolution_line: no target, optional date (today or earlier), line_situation = the words before 때 ("답장이 짧게 왔을"), line_action = what the owner did, line_kept true or false. When it was missed (false), line_action is what they will do next time. One blank alone is enough. A missing param keeps what is there and "clear" empties it. For a new line a 하루의 다짐 must be chosen. Only what the owner told you happened. Never remind, praise or blame them for a missing day. delete_resolution_line: optional date, only on explicit request.\n'
+  + '- 오늘의 한 줄 (resolutionLines in screen_state, usually one a day about the 하루의 다짐): set_resolution_line: no target, optional date (today or earlier), line_situation = the words before 때 ("답장이 짧게 왔을"), line_action = what the owner did, line_kept true or false. When it was missed (false), line_action is what they will do next time. One blank alone is enough. A day can hold more than one line: this changes the one about the 하루의 다짐 chosen now, or the latest. A missing param keeps what is there and "clear" empties it. For a new line a 하루의 다짐 must be chosen. Only what the owner told you happened. Never remind, praise or blame them for a missing day. delete_resolution_line: optional date, only on explicit request.\n'
   + '- 하루의 다짐: choose_resolution target_id = an existing commitment ID from insights, no params. clear_resolution: no target or params, only while an entry is marked active_resolution. The entry stays.\n'
   + '- set_week_commitment (실수노트 다음 주 한 가지 다짐): commitment = the full text in the owner\'s words (1–2000), or "clear"; optional date in that week. It replaces the text now there (weekCommitments), so only on explicit request, and never when that week has one you cannot see. link_mistake_task: target_id from mistakes, linked_task = an open task ID or "clear".\n'
   + '- 버킷리스트: add_wish: title only. The rest needs an attached 버킷리스트: update_wish target_id with title and/or wish_done (true/false), reorder_wishes ordered_ids = 2 or more IDs that come first, delete_wish target_id only.\n'

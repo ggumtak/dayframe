@@ -15,7 +15,7 @@ import { isCollection, SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
-import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation } from './commandMeta.ts';
+import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation, writesPrivately } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
@@ -30,7 +30,7 @@ import { createDirectoryReader, attachmentExcerpt, parseWorkspaceOperation, plan
 
 const today = Temporal.PlainDate.from('2026-12-12');
 const date = today.toString();
-const nowIso = date + 'T10:00:00Z';
+const nowIso = date + 'T10:00:00Z', lineAt = date + 'T10:00:00.000Z';
 const tabs = setTabHidden(DEFAULT_TAB_BAR, 'diary', true);
 const diary = upsertDiaryEntry({}, date, '개인 일기 원문', nowIso)[date];
 const workspace: Workspace = {
@@ -152,7 +152,7 @@ test('screen finder and AI use the actual tab order, visibility and registered s
 });
 
 test('writing beside an insight and the evening lines reach the prompt, and are replaced, only with 일기·돌아보기', () => {
-  const lines = { '2026-12-11': { resolutionId: 'i', situation: '비밀 상황', action: '', kept: true, at: nowIso } };
+  const lines = { '2026-12-11': { edits: [{ id: 'e', resolutionId: 'i', situation: '비밀 상황', action: '', kept: true, at: lineAt }] } };
   const quiet: Workspace = { ...workspace, insights: [{ ...workspace.insights[0], moment: '비밀 순간' }], planningAssist: { ...planned.planningAssist!, resolutionLines: lines } };
   const open = { ...quiet, shareWriting: true };
   assert.doesNotMatch(workspacePrompt(quiet), /비밀/);
@@ -168,6 +168,21 @@ test('writing beside an insight and the evening lines reach the prompt, and are 
   const edit = parseWorkspaceOperation('update_insight', 'i', new Map([['insight_moment', 'clear'], ['insight_meaning', '뜻']]), open, date);
   assert.ok(edit?.kind === 'update_insight');
   assert.deepEqual(edit.patch, { moment: '', meaning: '뜻' });
+  // What is emptied is named whole, and it asks like a deletion.
+  assert.match(edit.detail, /비밀 순간/);
+  const action = (operation: typeof edit) => ({ kind: 'update_insight', operation }) as unknown as Parameters<typeof isDeleteAction>[0] & object;
+  assert.ok(isDeleteAction(action(edit)));
+  const kept = parseWorkspaceOperation('update_insight', 'i', new Map([['insight_meaning', '뜻']]), open, date);
+  assert.ok(kept?.kind === 'update_insight' && !isDeleteAction(action(kept)));
+  // A space around the ID is the same entry for the check and for the change.
+  for (const id of [' i', 'i ', '\ti\n']) {
+    const ask = [make('update_insight', id, { insight_moment: '글' })];
+    assert.deepEqual([parse(ask, quiet).actions.length, parse(ask, open).actions.length], [0, 1], JSON.stringify(id));
+  }
+  // The words of such a request and its answer stay on this phone.
+  const kinds = (kind: string, operation?: object) => writesPrivately([{ kind, operation } as unknown as Parameters<typeof writesPrivately>[0][number]]);
+  assert.ok(writesPrivately([action(kept)]) && ['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line'].every(kind => kinds(kind)));
+  assert.ok(!kinds('add_task') && !kinds('update_insight', { kind: 'update_insight', patch: { text: '글' } }));
 });
 
 test('screen snapshot represents the selected IDs and guides, excludes free text unless attached, and bounds attachments', () => {
@@ -301,7 +316,7 @@ test('every workspace action produces an identified preview and none can auto-ap
   const growth: Workspace = { ...mine, attachment: { area: '성장', date, record: { practices: [practice], day: [log], week: [pledge] },
     writing: { practices: [practice], sessions: [log], week: '2026-12-07', pledge } } };
   const lined: Workspace = { ...mine, resolution: { id: 'i', at: nowIso }, planningAssist: { ...planned.planningAssist!, resolutionLines: {
-    '2026-12-01': { resolutionId: 'i', situation: '회의', action: '', kept: true, at: nowIso } } } };
+    '2026-12-01': { edits: [{ id: 'e', resolutionId: 'i', situation: '회의', action: '', kept: true, at: lineAt }] } } } };
   const breaks = { ...workspace, breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],

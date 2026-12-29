@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { dayLines } from '../../../../../packages/shared/resolutionLines.ts';
 import type { Commitment, Entry, Practice } from '../growth/model.ts';
 
 // Invented text only. The stores are the real ones over a small in-memory disk.
@@ -43,7 +44,7 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   const { checksOf } = await import('../skin/state.ts');
   const { undoBatch } = await import('../habitSteps/assistant.ts');
   const { createMistake, getMistakeStore } = await import('../diary/store.ts');
-  const { addInsight, insights, resolutionLines, resolutionSelection, saveLine, updateInsight } = await import('../insights/store.ts');
+  const { addInsight, insights, removeInsight, resolutionLines, resolutionSelection, restoreInsight, saveLine, setResolution, updateInsight } = await import('../insights/store.ts');
   const today = '2026-12-23';
   type Op = Parameters<typeof applyWriting>[1];
   const apply = async (op: Op) => {
@@ -147,19 +148,37 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   assert.equal(insights.get().at(-1)?.meaning, '덧붙인 글');
 
   const writing = { resolutionId: resolve.id, situation: '늦게 누웠을', action: '불부터 껐다', kept: true };
+  const now = () => dayLines(resolutionLines.get()[today]), actions = () => now().map(line => line.action).sort();
+  // No 다짐 is chosen by now: nothing may be written under one that no screen would show.
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  setResolution(resolve.id, resolutionSelection.get());
   undo = await apply({ kind: 'set_resolution_line', date: today, writing });
-  const first = resolutionLines.get()[today];
-  assert.equal(first.action, '불부터 껐다');
+  assert.deepEqual(actions(), ['불부터 껐다']);
   // Shown for a day that was empty then.
   assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
   await undo();
-  assert.equal(resolutionLines.get()[today].action, '');
-  saveLine(today, writing);
-  undo = await apply({ kind: 'delete_resolution_line', date: today, before: resolutionLines.get()[today], writing: { ...writing, situation: '', action: '' } });
-  assert.equal(resolutionLines.get()[today].situation, '');
-  saveLine(today, { ...writing, action: '새로 적은 글' });
-  assert.throws(() => undo());
-  assert.equal(resolutionLines.get()[today].action, '새로 적은 글');
+  assert.deepEqual(actions(), []);
+  // Another one was chosen while the card waited, or this one was deleted.
+  const other = addInsight('resolve', '물 마시기')!;
+  setResolution(other.id, resolutionSelection.get());
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  setResolution(resolve.id, resolutionSelection.get());
+  removeInsight(resolve.id);
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  assert.deepEqual(actions(), []);
+  restoreInsight(resolve);
+
+  await saveLine(today, null, writing);
+  const shown = now()[0];
+  await saveLine(today, shown, { ...writing, action: '고친 글' });
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, before: shown, writing: { ...writing, action: '' } }, today), null);
+  undo = await apply({ kind: 'delete_resolution_line', date: today, before: now()[0], writing: { ...writing, situation: '', action: '' } });
+  assert.deepEqual(actions(), []);
+  // 실행 취소 puts it back beside what was written since, and works once.
+  await saveLine(today, null, { ...writing, action: '새로 적은 글' });
+  await undo();
+  assert.deepEqual(actions(), ['고친 글', '새로 적은 글']);
+  await assert.rejects(async () => undo());
   assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: '2026-12-24', writing }, today), null);
 
   // A failed disk is reported, and another account gets nothing, neither the change nor its 실행 취소.

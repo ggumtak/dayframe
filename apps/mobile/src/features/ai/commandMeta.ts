@@ -36,12 +36,22 @@ function kindOf(input: CommandAction | CommandActionKind): CommandActionKind {
   return typeof input === 'string' ? input : input.kind;
 }
 
-function clearsFeedback(input: CommandAction | CommandActionKind) {
-  return typeof input !== 'string' && input.operation?.kind === 'set_schedule_feedback' && input.operation.text === '';
+/** An edit that empties something she wrote asks like a deletion. */
+function clearsWriting(input: CommandAction | CommandActionKind) {
+  const op = typeof input === 'string' ? undefined : input.operation;
+  return (op?.kind === 'set_schedule_feedback' && op.text === '')
+    || ((op?.kind === 'set_resolution_line' || op?.kind === 'update_insight') && op.removes === true);
+}
+
+const PRIVATE_KINDS = new Set<CommandActionKind>(['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line']);
+/** The request holds writing she shares only with 일기·돌아보기 on: neither side of it goes along with a later request. */
+export function writesPrivately(actions: readonly CommandAction[]): boolean {
+  return actions.some(({ kind, operation: op }) => PRIVATE_KINDS.has(kind)
+    || (op?.kind === 'update_insight' && (op.patch.moment !== undefined || op.patch.meaning !== undefined)));
 }
 
 export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {
-  return clearsFeedback(input) || DELETE_KIND_SET.has(kindOf(input));
+  return clearsWriting(input) || DELETE_KIND_SET.has(kindOf(input));
 }
 
 /** Applied with others, this leaves the whole batch without an undo. */
