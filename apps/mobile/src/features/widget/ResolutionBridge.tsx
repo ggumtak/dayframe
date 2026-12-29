@@ -8,6 +8,7 @@ import { dailyReady, dailyResolution, eveningDone, subscribeDaily } from '@/feat
 import { resolutionSelection } from '@/features/insights/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
+import { showToast } from '@/lib/toast';
 
 import resolutionWall from '../../../modules/resolution-wall';
 import { onAccepted, waitingShares } from './incoming';
@@ -17,6 +18,15 @@ import { nextShares, shareIds, type SharedText } from './shared';
 
 /** The 다짐 published last. */
 let seen: string | undefined;
+/** Said once, until it is off or another one stands there. */
+let told: string | null = null;
+
+/** The owner took the 다짐 back. If Android keeps the picture with it, they hear so at once, not only in 설정. */
+function tellWhatIsLeft(): void {
+  const left = resolutionWall?.lockScreen().shown ?? null;
+  if (left && left !== told) showToast('잠금화면에 마지막 다짐이 남아 있어요. 휴대폰 설정에서 바꿀 수 있어요.', { tone: 'error' });
+  told = left;
+}
 
 function publish(dayStartHour: number): void {
   if (!claimedAccountId()) return;
@@ -24,8 +34,8 @@ function publish(dayStartHour: number): void {
   void saveResolution(widgetResolution(today, dailyResolution, eveningDone)).catch(() => {});
   const current = dailyResolution(today);
   const text = lockText(current, resolutionSelection.get(), seen);
-  if (current) seen = current.id;
-  if (text !== undefined) void resolutionWall?.show(text, dayStartHour, EVENING_HOUR).catch(() => {});
+  if (current) { seen = current.id; told = null; }
+  if (text !== undefined) void resolutionWall?.show(text, dayStartHour, EVENING_HOUR).then(() => { if (text === null) tellWhatIsLeft(); }).catch(() => {});
 }
 
 const CAPTURE = '/resolution/capture';

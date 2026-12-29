@@ -68,6 +68,7 @@ const cases = [
   { name: 'left-over', state: { on: true, ours: true, refused: true, shown: TEXT }, cleared: true, measure: async (page) => {
     await page.getByLabel('다짐이 적힌 잠금화면 미리보기: ' + TEXT).waitFor({ timeout: 4000 });
     await page.getByText('홈 화면 배경으로 맞추기').filter({ visible: true }).last().scrollIntoViewIfNeeded();
+    await page.getByText(/^잠금화면에 마지막 다짐이 남아 있어요/).filter({ visible: true }).last().waitFor({ timeout: 4000 });
   } },
   { name: 'refused', state: { on: true, ours: true, refused: true, photo: true, hasPhoto: true, shown: '어제 다짐' }, measure: async (page) => {
     await button(page, '다시 적용하기').click();
@@ -95,6 +96,13 @@ export default [
       await sentence.waitFor({ state: 'detached', timeout: 4000 });
       await page.evaluate((path) => { history.pushState(null, '', path); dispatchEvent(new PopStateEvent('popstate')); }, TAP);
       await sentence.waitFor({ timeout: 4000 });
+      // Left with the drawer open, which would lie over the sentence.
+      await button(page, '메뉴 열기').click({ timeout: 4000 });
+      const drawer = page.getByRole('button', { name: '메뉴 닫기' }).filter({ visible: true });
+      await drawer.last().waitFor({ timeout: 4000 });
+      await page.evaluate((path) => { history.pushState(null, '', path); dispatchEvent(new PopStateEvent('popstate')); }, TAP);
+      await sentence.waitFor({ timeout: 4000 });
+      await drawer.last().waitFor({ state: 'detached', timeout: 4000 });
     } }] },
   { ...base(360), name: 'resolution-shared', path: '/', storage: { ...storage, ...chosen }, initScript: rpc + releases + native({}, ['첫 문장', '둘째 & 문장']),
     steps: [{ wait: 1200 }, { measure: async (page) => {
