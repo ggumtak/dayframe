@@ -75,6 +75,47 @@ for (const [status, code] of [[400, 'refresh_token_not_found'], [400, 'refresh_t
   });
 }
 
+const offline = async () => { throw new TypeError('Network request failed'); };
+const without = (...fields: string[]) => {
+  const stored: Record<string, unknown> = session(3600);
+  for (const field of fields) delete stored[field];
+  return JSON.stringify(stored);
+};
+for (const [name, raw] of Object.entries({
+  'no end': without('expires_at'), 'no access token': without('access_token'), 'no user': without('user'),
+  'a blank user': JSON.stringify({ ...session(3600), user: { id: ' ' } }), 'an end that is no number': JSON.stringify({ ...session(3600), expires_at: null }),
+})) {
+  test('a stored session with a gap is kept as it is until the server is asked: ' + name, async () => {
+    disk.set(KEY, raw);
+    let now: () => Promise<Response> = offline;
+    const { renewed, accessToken, events } = await start(() => now());
+    await renewed();
+    assert.deepEqual([disk.get(KEY), events], [raw, []]);
+    now = says(200, session(3600, 'new'));
+    assert.equal(await accessToken('me'), 'a.b.c');
+    assert.equal(JSON.parse(disk.get(KEY)).refresh_token, 'new');
+    assert.ok(!events.includes('SIGNED_OUT'));
+  });
+  test('the server still ends a session with a gap: ' + name, async () => {
+    disk.set(KEY, raw);
+    const { renewed, events } = await start(says(400, { code: 400, error_code: 'refresh_token_not_found', msg: 'x' }));
+    await renewed();
+    await settle();
+    assert.deepEqual([disk.has(KEY), events.includes('SIGNED_OUT')], [false, true]);
+  });
+}
+
+for (const [name, raw] of Object.entries({ 'no refresh token': without('refresh_token'), 'a blank one': JSON.stringify(session(-60, '')), 'no JSON': '{"access', 'an empty row': '' })) {
+  test('what the server cannot be asked about is no session, and stays where it is: ' + name, async () => {
+    disk.set(KEY, raw);
+    const { renewed, accessToken, events, asked } = await start(says(400));
+    await renewed();
+    assert.equal(await accessToken(), null);
+    await settle();
+    assert.deepEqual([asked(), disk.get(KEY), events], [0, raw, ['INITIAL_SESSION']]);
+  });
+}
+
 test('a start that has not yet read the session is waited for', async () => {
   slow.ms = 5;
   try {

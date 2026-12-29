@@ -80,7 +80,7 @@ const allowed = new Set(recordKeys);
 const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain, resolutionLinesKey]);
 const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, resolutionLinesKey, taskAppsKey, taskPomosKey].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
-const ownerKey = 'account-sync/mirror-owner';
+export const recordOwnerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
 const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + key;
 const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
@@ -781,14 +781,14 @@ export async function detachRecords(previous: string | null) {
   replica = undefined;
   if (account) for (const book of books) publish(book.prefixFor(account), null);
   await ordered(async () => {
-    const marker = await recordDisk.getItem(ownerKey);
+    const marker = await recordDisk.getItem(recordOwnerKey);
     const outgoing = marker ?? previous;
     if (outgoing) {
       const pairs = await recordDisk.multiGet(mirrorKeys);
       const backup: [string,string][] = pairs.map(([k,v]) => [shadow(outgoing,k),JSON.stringify(v)]);
-      await recordDisk.multiSet([...backup, [ownerKey, '']]);
+      await recordDisk.multiSet([...backup, [recordOwnerKey, '']]);
     } else {
-      await recordDisk.setItem(ownerKey, '');
+      await recordDisk.setItem(recordOwnerKey, '');
     }
     await recordDisk.multiRemove(recordKeys);
     recordKeys.forEach(key => publish(key, null));
@@ -820,7 +820,7 @@ export async function bindRecords(id: string, previous: string | null) {
     const resolutionKey = diskKey(id, activeResolutionKey);
     const lostScoped = new Map<string, string>();
     const [[, marker], [, selection], [, flagged], ...scoped] = await recordDisk.multiGet(
-      [ownerKey, resolutionKey, unreadableKey(id), ...scopedKeys.map(key => diskKey(id, key))], false, lostScoped);
+      [recordOwnerKey, resolutionKey, unreadableKey(id), ...scopedKeys.map(key => diskKey(id, key))], false, lostScoped);
     const unreadable = new Set<string>();
     try {
       const listed: unknown = flagged === null ? [] : JSON.parse(flagged);
@@ -868,10 +868,10 @@ export async function bindRecords(id: string, previous: string | null) {
       raw.forEach((v,k) => { if (v !== null && !ownerKeys.has(k)) restored.push([k,v]); });
       const absent = mirrorKeys.filter(k => raw.get(k) === null);
       if (absent.length) await recordDisk.multiRemove(absent);
-      await recordDisk.multiSet([...restored,[ownerKey,id]]);
+      await recordDisk.multiSet([...restored,[recordOwnerKey,id]]);
       await recordDisk.multiRemove(mirrorKeys.map(k => shadow(id,k)));
     }
-    if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
+    if (marker === null && previous === id) await recordDisk.setItem(recordOwnerKey,id);
     raw.set(activeResolutionKey, await loadResolution(resolutionKey, selection));
     // Defer loading `account-sync/base/*` until the first `exchangeRecords()` so cold start stays fast.
     replica = {

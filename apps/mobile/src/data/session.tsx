@@ -3,9 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { flushWriters } from '@/features/notes/writer';
-import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
+import { bindPreferences, preferenceOwnerKey, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
+import {
+  bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, recordOwnerKey, workoutSnapshot,
+} from '@/features/sync/storage';
 import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
@@ -21,11 +23,13 @@ import { auth, AUTH_STORAGE_KEY } from '@/lib/auth';
 import { deviceTimeZone } from '@/lib/dates';
 import { isConfigured } from '@/lib/env';
 import type { NewTaskDate, User } from '@/lib/shared';
+import { sessionOwner } from '@/lib/storedSession';
 import { showToast } from '@/lib/toast';
 
 import FocusLiveNotification from '../../modules/focus-live-notification';
 import { clearLocalData, queryClient, resumePendingWritesIfReady, setClaimedAccount, trackSessionClaim } from './client';
 import { keys } from './keys';
+import { claimPlan } from './ownership';
 
 export interface Account { id: string; email: string | null }
 
@@ -35,16 +39,8 @@ const SessionContext = createContext<SessionValue>({ account: null, isLoading: t
 const ACCOUNT_KEY = 'dayframe-account';
 
 /** The account saved on this device, read without the network. Null only without a session; undefined: whose it is cannot be read. */
-async function storedAccount(): Promise<Account | null | undefined> {
-  try {
-    const raw = await AsyncStorage.getItem(AUTH_STORAGE_KEY);
-    if (raw === null) return null;
-    const user = JSON.parse(raw)?.user;
-    return typeof user?.id === 'string' ? { id: user.id, email: user.email ?? null } : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const storedAccount = (): Promise<Account | null | undefined> =>
+  AsyncStorage.getItem(AUTH_STORAGE_KEY).then(sessionOwner, () => undefined);
 
 // Cached lists and queued writes belong to one account. They are wiped only when a different
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
@@ -63,15 +59,17 @@ function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
   // Before anything is awaited: what is still being saved must not bring its title back.
   if (open && open !== account.id) dropWorkoutPill();
   const claim = ownership.then(async () => {
-    const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
-    if (previous !== account.id) {
+    const found = await AsyncStorage.multiGet([ACCOUNT_KEY, recordOwnerKey, preferenceOwnerKey]);
+    const [marker, records, preferences] = found.map(([, value]) => value);
+    const { clear, previous } = claimPlan(account.id, { marker, records, preferences });
+    if (clear) {
       await cancelAlert('workout');
       await detachAccount(previous);
       await clearLocalData(null);
     }
     await bindRecords(account.id, previous);
     await bindPreferences(account.id, previous, metadata);
-    if (previous !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
+    if (marker !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
   });
   trackSessionClaim(claim);
   ownership = claim.catch(() => {});
@@ -162,7 +160,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     const { data } = auth.onAuthStateChange((event, session) => {
       // One stored without its user belongs to nobody known: that is not a sign-out either.
-      if (session?.user?.id) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
+      if (session?.user?.id?.trim()) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
         // Both at once, Android told of the alert first: at the very end of a rest it would still sound.
